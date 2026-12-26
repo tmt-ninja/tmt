@@ -95,8 +95,10 @@ export function DrawOn() {
       const node = event.target as Element | null;
       if (node?.closest('.board-draw-on')) return;
       const [x, y] = pressed.current ?? [];
-      if (event instanceof PointerEvent && x !== undefined && y !== undefined)
-        if (Math.hypot(event.clientX - x, event.clientY - y) < 4) return;
+      if (event.type === 'pointerover' && x !== undefined && y !== undefined) {
+        const { clientX, clientY } = event as PointerEvent;
+        if (Math.hypot(clientX - x, clientY - y) < 4) return;
+      }
       pressed.current = undefined;
       const block = node?.closest('.tmt-block-images figure, .tmt-block-mockup');
       const target = block?.closest('.canvas-structured') && block.querySelector(PLACES);
