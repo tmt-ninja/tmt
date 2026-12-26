@@ -1,5 +1,5 @@
 // The board of a conversation, beside its message box (#9466).
-import './message.css';
+import './page.css';
 import { BrowserIconAction } from '@tmt/browser-ui/react';
 import { Presentation } from 'lucide-react';
 import { useEffect, useMemo } from 'react';

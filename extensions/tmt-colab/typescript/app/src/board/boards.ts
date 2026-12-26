@@ -56,6 +56,12 @@ export function agentDraws(key: string, drawing: FromAgent) {
   fromAgent.set(key, [...(fromAgent.get(key) ?? []), drawing]);
   set(open && { ...open });
 }
+// The trial's way in for an agent's drawing, as `tmt-board-given` is the way out. The record of step 2
+// replaces both.
+addEventListener('tmt-board-drawn', (event) => {
+  const { key, ...drawing } = (event as CustomEvent<{ key: string } & FromAgent>).detail;
+  agentDraws(key, drawing);
+});
 export const takeFromAgent = (key: string) => {
   const drawn = fromAgent.get(key) ?? [];
   fromAgent.delete(key);

@@ -1,15 +1,7 @@
 // The board beside its conversation (#9466). It lies over the page, never over the conversation.
 import './dock.css';
 import { Maximize2, Minimize2, Plus, Presentation, X } from 'lucide-react';
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { getTheme, subscribeTheme } from '../theme.js';
 import {
   closeBoard,
@@ -24,18 +16,9 @@ import {
   useOpenBoard,
   type FromAgent,
 } from './boards.js';
-import type { BoardHandle, KeptBoard } from './canvas.js';
+import { BoardCanvas, type BoardHandle, type KeptBoard } from './canvas.js';
 import type { Area, BoardItem } from './structure.js';
 
-const Canvas = lazy(async () => {
-  // A build gives the component its fonts (`board-assets.ts`). The dev server does not, and without
-  // a place of its own the component asks a public host, so the place stands before the import.
-  if (import.meta.hot)
-    Object.assign(window, {
-      EXCALIDRAW_ASSET_PATH: '/node_modules/@excalidraw/excalidraw/dist/prod/',
-    });
-  return { default: (await import('./canvas.js')).BoardCanvas };
-});
 const phone = () => matchMedia('(max-width: 760px)').matches;
 
 /** What an agent adds is blue unless it says otherwise, so that a person sees whose it is. */
@@ -233,28 +216,20 @@ export function BoardDock() {
           </button>
         </header>
         <div className="board-body">
-          <Suspense
-            fallback={
-              <p role="status" className="board-opening">
-                Opening the board…
-              </p>
-            }
-          >
-            {loaded?.key === key && (
-              <Canvas
-                key={key}
-                kept={loaded!.board}
-                dark={dark}
-                hand={hand}
-                onHand={() => setHand(!hand)}
-                onKeep={(board) => {
-                  keepBoard(key!, board);
-                }}
-                onAreas={setCount}
-                onReady={setReady}
-              />
-            )}
-          </Suspense>
+          {loaded?.key === key && (
+            <BoardCanvas
+              key={key}
+              kept={loaded!.board}
+              dark={dark}
+              hand={hand}
+              onHand={() => setHand(!hand)}
+              onKeep={(board) => {
+                keepBoard(key!, board);
+              }}
+              onAreas={setCount}
+              onReady={setReady}
+            />
+          )}
           {areas && (
             <div className="board-areas" role="group" aria-label="Areas">
               {areas.map((area, at) => (
