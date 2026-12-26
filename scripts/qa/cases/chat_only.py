@@ -9,11 +9,11 @@ UP, DOWN, LEFT, RIGHT, ENTER, ESC, TAB = '\x1b[A', '\x1b[B', '\x1b[D', '\x1b[C',
 class Member:
     """An existing Codex member with a conversation, and the board beside it."""
 
-    def __init__(self, w, host='tmux', size=None):
+    def __init__(self, w, host='tmux', size=None, provider='codex'):
         self.w = w
         w.must('config', 'set', 'experimental.headless', 'true', '--global')
         w.must('config', 'set', 'user.name', 'qa-person', '--global')
-        w.member('bert', 'codex', host)
+        w.member('bert', provider, host)
         w.squad('qa', 'bert')
         w.must('talk', '--detach', '--no-reply', 'bert', 'hello from before')
         until('its first turn', lambda: self.turns())
@@ -205,6 +205,36 @@ def way_out(w):
     w.check(not m.answers(), 'nothing was answered for the person', m.answers())
 
 
+def options(w):
+    """A start that would lose an option of the member asks first, and has stopped nothing by then."""
+    m = Member(w, 'headless', provider=['codex', '-c', 'mcp_servers.docs.command="/usr/bin/false"'])
+    m.board.wait('chat only')
+    m.board.send(ENTER, 1)
+    m.board.send(ENTER, 1)
+    m.board.send('please ask:command', .5)
+    m.board.send(ENTER)
+    m.board.wait('Run this command?')
+    time.sleep(.7)
+    m.board.send(ESC, .5)
+    if 'go to the question' in m.shown():
+        m.board.send(ENTER, 1)
+    m.board.send('t', .7)
+    m.pressed(' Go on in a terminal ')
+    m.board.wait('without these options?')
+    w.check('-c' in m.shown(), 'the board names the option', m.shown())
+    w.check((m.listed().get('wait') or {}).get('kind') == 'approval', 'its question is still open', m.listed())
+    m.board.send('y', 1)
+    w.check('without these options?' not in m.shown() and 'Run this command?' in m.shown(), 'a letter leaves all as it is, with the question open', m.shown())
+    w.check(m.listed().get('headless') and not m.listed().get('operation'), 'nothing was started', m.listed())
+    m.board.send('t', .7)
+    m.pressed(' Go on in a terminal ')
+    m.board.wait('without these options?')
+    m.pressed(' Start without them ')
+    until('the way back', lambda: not m.listed().get('headless'), 30)
+    m.moved(False)
+    w.check(not m.answers(), 'nothing was answered for the person', m.answers())
+
+
 def fails(w):
     """The start without a terminal fails: the member is back, and the board says why."""
     m = Member(w)
@@ -370,6 +400,6 @@ def off(w):
 
 if __name__ == '__main__':
     main({'there-and-back': there_and_back('tmux'), 'there-and-back-pty': there_and_back('pty'), 'approve': approve, 'refuse': refuse,
-          'choose': choose, 'long': long, 'elsewhere': elsewhere, 'way-out': way_out, 'fails': fails, 'untrusted': untrusted,
+          'choose': choose, 'long': long, 'elsewhere': elsewhere, 'way-out': way_out, 'options': options, 'fails': fails, 'untrusted': untrusted,
           'stop': stop, 'lost': lost, 'limit': limit, 'signed-out': signed_out, 'unknown': unknown, 'command': command, 'crash': crash,
           'chat': lambda w: chat(w, True), 'chat-no-hooks': lambda w: chat(w, False), 'off': off}, __doc__)

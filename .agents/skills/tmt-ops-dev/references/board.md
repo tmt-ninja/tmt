@@ -546,6 +546,8 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
   squad, and the attention list use it.
   `board_member_place.go` owns the move in Edit, the stop and the way out. A letter key (`s`, `t`)
   only opens a question that any further letter closes, since it may start a message. QA-421 plays them.
+  `sendRestart` asks Core for the restart before it interrupts, so a refusal has stopped nothing; missing
+  start options are named and need the person's own yes.
 - What a chat only member says comes from its `member.stream` when Core's record lacks it
   (`board_said.go`), for a provider may run no hooks there. `convSession.timeline` joins the two and
   shows each answer once; read that, not the page of Core, for what the chat shows. The runner keeps

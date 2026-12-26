@@ -54,6 +54,11 @@
   "run": "chat_only.py",
   "variants": [
     {
+      "name": "options",
+      "runs": 3,
+      "what": "the way out would lose a start option: the board names it and asks before anything stops"
+    },
+    {
       "name": "chat",
       "runs": 3,
       "what": "a plain question of the agent and its answer are in Chat live, with both filters and later"

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -412,26 +413,117 @@ func TestAChatOnlyMemberThatNeedsThePersonCountsForItsSquad(t *testing.T) {
 // When the runner does not confirm the stop, nothing is restarted, and the
 // person reads the command that moves the member from a terminal.
 func TestAWayOutThatCannotStopTheTurnNamesTheCommand(t *testing.T) {
-	folder := t.TempDir()
-	program, calls := filepath.Join(folder, "tmt"), filepath.Join(folder, "calls")
-	script := "#!/bin/sh\necho \"$*\" >> '" + calls + "'\ncat > /dev/null\n" +
-		`echo '{"version":1,"error":{"code":"MEMBER_UNAVAILABLE","message":"The runner did not confirm.","fix":"tmt restart --host pty --now -- ID"}}'` + "\nexit 1\n"
-	if err := os.WriteFile(program, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	core, calls := wayOutTMT(t, `restart*) echo '{"identity":{"id":"`+sceneMember+`"},"operation":{"id":"op-1"}}' ;;
+*) echo '{"version":1,"error":{"code":"MEMBER_UNAVAILABLE","message":"The runner did not confirm.","fix":"tmt restart --host pty --now -- ID"}}'; exit 1 ;;`)
 	a, draw := askScene(t, askCommand("make"))
 	a.focus = 0
 	a.sendRestart("worker", restartRequest{identity: sceneMember, host: placeTerminal}, true)
-	if len(a.jobs) != 1 {
-		t.Fatalf("%d jobs", len(a.jobs))
-	}
-	a.jobs[0].work(&Core{executable: program})(a)
+	runJobs(t, a, core)
 	screen := draw()
 	show(t, screen)
 	if !strings.Contains(screen, "tmt restart --host pty --now -- ID") {
 		t.Errorf("no command:\n%s", screen)
 	}
-	if got, _ := os.ReadFile(calls); string(got) != "api\n" {
-		t.Errorf("calls %q, want only the interrupt", got)
+	want := []string{"restart --host=pty --json -- " + sceneMember, "api", "restart --cancel --json -- " + sceneMember}
+	if got := calls(); !slices.Equal(got, want) {
+		t.Errorf("calls %q, want the restart, the interrupt and no restart left behind", got)
+	}
+}
+
+// wayOutTMT is a tmt that answers by the cases of a shell and notes its calls.
+func wayOutTMT(t *testing.T, cases string) (*Core, func() []string) {
+	t.Helper()
+	folder := t.TempDir()
+	program, calls := filepath.Join(folder, "tmt"), filepath.Join(folder, "calls")
+	script := "#!/bin/sh\necho \"$*\" >> '" + calls + "'\ncat > /dev/null\ncase \"$*\" in\n" + cases + "\nesac\n"
+	if err := os.WriteFile(program, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return &Core{executable: program}, func() []string {
+		got, _ := os.ReadFile(calls)
+		return strings.Split(strings.TrimSpace(string(got)), "\n")
+	}
+}
+
+// A start that would miss options stops nothing. The person reads which, and
+// only the button goes on: neither a letter nor Enter does.
+func TestAStartWithoutItsOptionsAsksBeforeItStopsTheTurn(t *testing.T) {
+	core, calls := wayOutTMT(t, `restart*--accept-missing-options*) echo '{"identity":{"id":"`+sceneMember+`"},"operation":{"id":"op-1"}}' ;;
+restart*) echo '{"error":{"code":"START_OPTIONS_MISSING","message":"worker was not started, and nothing was stopped. It would start without these options: -c.","suggestion":"To start it like this, run: tmt"}}'; exit 5 ;;
+*) echo '{"version":1,"ok":true}' ;;`)
+	first := "restart --host=pty --json -- " + sceneMember
+	for name, away := range map[string]func(*boardApp){
+		"a letter": func(a *boardApp) { typeText(a, "y") },
+		"Enter":    func(a *boardApp) { pressKey(a, tui.KeyEnter, 0) },
+	} {
+		a, draw := askScene(t, askCommand("make"))
+		a.sendRestart("worker", restartRequest{identity: sceneMember, host: placeTerminal}, true)
+		runJobs(t, a, core)
+		screen := draw()
+		show(t, screen)
+		for _, words := range []string{"Start worker without these options?", "-c.", "this turn is stopped"} {
+			if !strings.Contains(screen, words) {
+				t.Fatalf("%s: no %q:\n%s", name, words, screen)
+			}
+		}
+		a.jobs = nil
+		if away(a); a.confirm != nil || len(a.jobs) != 0 {
+			t.Fatalf("%s started it (%d jobs)", name, len(a.jobs))
+		}
+	}
+	if got := calls(); !slices.Equal(got, []string{first, first}) {
+		t.Fatalf("calls %q, want no interrupt", got)
+	}
+	a, draw := askScene(t, askCommand("make"))
+	a.sendRestart("worker", restartRequest{identity: sceneMember, host: placeTerminal}, true)
+	runJobs(t, a, core)
+	draw()
+	a.jobs = nil
+	pressKey(a, tui.KeyLeft, 0)
+	pressKey(a, tui.KeyEnter, 0)
+	runJobs(t, a, core)
+	if got := calls()[3:]; !slices.Equal(got, []string{"restart --accept-missing-options --host=pty --json -- " + sceneMember, "api"}) {
+		t.Errorf("after the yes: %q", got)
+	}
+}
+
+// A long command never takes the warning and the way out off the row.
+func TestALongCommandKeepsTheWayOutInView(t *testing.T) {
+	for _, size := range [][2]uint16{{155, 48}, {200, 50}, {100, 40}, {80, 30}} {
+		a, _ := askScene(t)
+		wait, err := Decode([]byte(`{"kind":"command","line":"Runs npm run e2e -- --project chromium --grep 'the whole of a long name' · If it waits for a key, continue in a terminal","sinceMs":1,"actions":["interrupt","moveNow"]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.references.agents[sceneMember].parameters.Set("wait", wait)
+		a.focus = 1
+		screen := screenOf(a, size[0], size[1])
+		show(t, screen)
+		if !strings.Contains(screen, "waits for a key?") || !strings.Contains(screen, " t  ") || !strings.Contains(screen, "Runs") {
+			t.Errorf("%v: the warning or the way out is not in view:\n%s", size, screen)
+		}
+		hit := a.glance.leaveHit
+		if !a.glanceMouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: hit.X + 1, Row: hit.Y}) || a.confirm == nil {
+			t.Errorf("%v: the button does nothing", size)
+		}
+	}
+}
+
+// A notice in the background does not hide that a question was lost.
+func TestALostQuestionShowsBesideAnMCPNotice(t *testing.T) {
+	a, _ := askScene(t)
+	wait, err := Decode([]byte(`{"kind":"mcpFailed","line":"The MCP server docs did not start.","sinceMs":1,"actions":["moveNow"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parameters := a.references.agents[sceneMember].parameters
+	parameters.Set("wait", wait)
+	parameters.Set("questionLost", true)
+	if state := a.stateOf(sceneMember); state == nil || state.kind != "questionLost" {
+		t.Errorf("state %+v", state)
+	}
+	a.glance.askedAgain = map[string]bool{sceneMember: true}
+	if state := a.stateOf(sceneMember); state == nil || state.kind != "mcpFailed" {
+		t.Errorf("after it was asked again: %+v", state)
 	}
 }

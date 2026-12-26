@@ -179,29 +179,48 @@ func (a *boardApp) leaveChatOnly(id string) {
 	})
 }
 
-// sendRestart asks for one restart; stops ends the running turn before it.
+// sendRestart asks for one restart; stops ends the running turn for it. Core
+// takes the restart first, which waits for the end of the turn: what it refuses
+// has then stopped nothing.
 func (a *boardApp) sendRestart(name string, request restartRequest, stops bool) {
 	a.submit("", func(core *Core) func(*boardApp) {
-		// A turn that ended meanwhile is no error. Without the runner's word a
-		// restart would wait for an end that may not come, so the person gets
-		// Core's command for a terminal instead.
-		var err *SquadError
-		if stops {
-			_, err = core.APIWithin("member.interrupt", Obj("identityId", request.identity), interruptWithin)
-			if err != nil && err.Fix != "" {
-				err.Suggestion = "Run there: " + err.Fix
+		_, _, err := request.attempt(core)
+		if err == nil && stops {
+			// A turn that ended meanwhile is no error. Without the runner's word
+			// the end may not come, so the person gets Core's command for a
+			// terminal instead, and the restart does not stay behind.
+			if _, err = core.APIWithin("member.interrupt", Obj("identityId", request.identity), interruptWithin); err != nil {
+				_, _ = restartRequest{identity: request.identity, cancel: true}.send(core)
+				if err.Fix != "" {
+					err.Suggestion = "Run there: " + err.Fix
+				}
 			}
-		}
-		if err == nil {
-			_, _, err = request.attempt(core)
 		}
 		return func(a *boardApp) {
-			if err != nil {
+			a.refreshWanted = true
+			switch {
+			case err == nil:
+			case err.Code == "START_OPTIONS_MISSING" && !request.accepted && !a.modalOpen() && !a.isFramed() && a.newMember == nil:
+				a.askMissingOptions(name, request, stops, err)
+			default:
 				a.restartsRefused([]refusedRestart{{request: request, name: name, err: err}}, err.Message)
 			}
-			a.refreshWanted = true
 		}
 	})
+}
+
+// askMissingOptions shows which options the start would miss. Only a person's
+// yes goes on without them; Core refuses it from anybody else.
+func (a *boardApp) askMissingOptions(name string, request restartRequest, stops bool, err *SquadError) {
+	lines := []string{singleLine(err.Message), "An option can limit what it may do or give it a tool. Cancel leaves everything as it is."}
+	if stops {
+		lines = append(lines, "If you go on, this turn is stopped.")
+	}
+	a.confirmWith("Start "+name+" without these options?", lines, "Start without them", false, func(a *boardApp) {
+		request.accepted = true
+		a.sendRestart(name, request, stops)
+	})
+	a.confirm.typed = true // it comes by itself, so no letter may agree
 }
 
 const interruptWithin = 8 * time.Second

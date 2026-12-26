@@ -871,9 +871,20 @@ func (a *boardApp) paintWorkingStatus(buffer *tui.Buffer, r tui.Rect, text strin
 		a.pulse.spinner = workingPulse{at: tui.Position{X: x, Y: r.Y}, glyph: mark}
 	}
 	w := int(r.Width) - 4
+	if state != nil && state.mayWait {
+		// The way out comes first, then stopping the turn, then the command.
+		span := " t  " + stateLeave + " "
+		if w < 60 {
+			span = " t  Terminal "
+		}
+		a.glance.leaveHit = tui.NewRect(r.Right()-uint16(len(span)), r.Y, uint16(len(span)), 1)
+		buffer.SetString(a.glance.leaveHit.X, r.Y, span, a.look.keycap(a.pointerCue == a.glance.leaveHit))
+		w -= len(span) + 1
+		r.Width -= uint16(len(span)) + 1
+	}
 	if state != nil && state.busy {
 		span := " s  " + stateStop + " "
-		if w-len(span) > 18 {
+		if w-len(span) > 18 && (!state.mayWait || w-len(span) > 38) {
 			a.glance.stopHit = tui.NewRect(r.Right()-uint16(len(span)), r.Y, uint16(len(span)), 1)
 			buffer.SetString(a.glance.stopHit.X, r.Y, span, a.look.keycap(a.pointerCue == a.glance.stopHit))
 			w -= len(span)
@@ -895,7 +906,11 @@ func (a *boardApp) paintWorkingStatus(buffer *tui.Buffer, r tui.Rect, text strin
 		}
 	}
 	// Fit the potentially long tool label between the name and elapsed time.
-	if at := strings.LastIndex(body, " · "); at >= 0 && clistyle.DisplayWidth(body) > w && at+1 < len(body) {
+	at := strings.LastIndex(body, " · ")
+	if advice := strings.LastIndex(body, keyAdvice); state != nil && state.mayWait && advice >= 0 {
+		at = advice
+	}
+	if at >= 0 && clistyle.DisplayWidth(body) > w && at+1 < len(body) {
 		rest := body[at:]
 		if room := w - clistyle.DisplayWidth(rest); room >= 5 {
 			body = fit(body[:at], room) + rest

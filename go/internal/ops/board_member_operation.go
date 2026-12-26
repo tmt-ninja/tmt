@@ -172,6 +172,8 @@ func (a *boardApp) shortcut(is func(*Action) bool) string {
 type restartRequest struct {
 	identity, driver, model, effort string
 	fresh, whenIdle, cancel         bool
+	// accepted: the person read which start options are not known, and said yes.
+	accepted bool
 	// host moves the member there, and takes nothing else with it.
 	host string
 	// agreed is what the person saw in the terminal and said yes to end.
@@ -182,6 +184,9 @@ func (r restartRequest) args() []string {
 	args := []string{"restart"}
 	if r.cancel {
 		return append(args, "--cancel")
+	}
+	if r.accepted {
+		args = append(args, "--accept-missing-options")
 	}
 	if r.host != "" {
 		return append(args, "--host="+r.host)

@@ -95,6 +95,8 @@ type glanceState struct {
 	ask   askView
 	// stopHit is Stop this turn in the row above the message field.
 	stopHit tui.Rect
+	// leaveHit is Go on in a terminal in that row.
+	leaveHit tui.Rect
 	// stopped is when the person stopped the turn of a member that still runs.
 	stopped    map[string]uint64
 	askedAgain map[string]bool // members asked to repeat a lost question
@@ -657,6 +659,12 @@ func (a *boardApp) glanceMouse(event tui.MouseEvent) bool {
 	if !a.modalOpen() && a.menu == nil && left(event, tui.MouseDown) && a.glance.stopHit.Contains(tui.Position{X: event.Column, Y: event.Row}) {
 		if id, ok := a.conversationMemberID(); ok {
 			a.stopTurn(id)
+			return true
+		}
+	}
+	if !a.modalOpen() && a.menu == nil && left(event, tui.MouseDown) && a.glance.leaveHit.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+		if id, ok := a.conversationMemberID(); ok {
+			a.leaveChatOnly(id)
 			return true
 		}
 	}

@@ -205,7 +205,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.conversation.usHits = nil
 	a.glance.hits, a.glance.shown = a.glance.hits[:0], ""
 	a.conversation.statusShown = false
-	a.glance.stopHit = tui.Rect{}
+	a.glance.stopHit, a.glance.leaveHit = tui.Rect{}, tui.Rect{}
 	a.conversation.sendNowHit, a.conversation.jumpHit = nil, nil
 	a.unread.painted = nil
 	a.providerAnswer.actionHit = nil

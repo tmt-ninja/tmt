@@ -21,9 +21,12 @@ type askState struct {
 	sinceMS    uint64
 	busy       bool // its turn runs, so it can be stopped
 	stands     bool // it goes on only when the person does something
+	mayWait    bool // its command runs so long that it may wait for a key
 }
 
 const (
+	// waitsForKey is how Core ends the line of a command that runs for long.
+	waitsForKey  = " · If it waits for a key, continue in a terminal"
 	stateGoOn    = "Send “Go on”"
 	stateStop    = "Stop this turn"
 	stateStart   = "Start it again"
@@ -58,6 +61,7 @@ func (a *boardApp) stateOf(identity string) *askState {
 	if Path(parameters, "questionLost") != true {
 		delete(a.glance.askedAgain, identity)
 	}
+	lost := Path(parameters, "questionLost") == true && !inTurn(parameters) && !a.glance.askedAgain[identity]
 	wait := Path(parameters, "wait")
 	state := &askState{}
 	state.kind, _ = Str(Path(wait, "kind"))
@@ -70,17 +74,26 @@ func (a *boardApp) stateOf(identity string) *askState {
 	switch state.kind {
 	case "", "message", "question", "approval":
 		// The answer, or the form, stands in the chat. A lost question has neither.
-		if state.kind == "" && Path(parameters, "questionLost") == true && !inTurn(parameters) && !a.glance.askedAgain[identity] {
-			return &askState{kind: "questionLost", line: "It started again, and its open question was lost without an answer.", stands: true}
+		if state.kind == "" && lost {
+			return lostQuestion()
 		}
 		return nil
 	case "command", "retrying", "network":
 		state.stands = !state.busy
+		// Core adds this after minutes: nobody can press a key without a terminal.
+		state.line, state.mayWait = strings.CutSuffix(state.line, waitsForKey)
 	case "notice", "updated", "mcpFailed", "mcpSignIn":
+		if lost {
+			return lostQuestion() // what only informs does not hide it
+		}
 	default:
 		state.stands = true
 	}
 	return state
+}
+
+func lostQuestion() *askState {
+	return &askState{kind: "questionLost", line: "It started again, and its open question was lost without an answer.", stands: true}
 }
 
 // word is the state in the member's row; empty while it only informs.
@@ -200,6 +213,9 @@ func (a *boardApp) asksNow(identity string) bool {
 	return menu != nil && (menu.ask == nil || menu.ask.kind != stateForm) || len(a.openForms(a.snapshot(), identity)) > 0
 }
 
+// keyAdvice stands in the row beside the button that goes on in a terminal.
+const keyAdvice = " · waits for a key?"
+
 // stateLine is a state that passes, in the row above the message field.
 func (a *boardApp) stateLine(identity string) (*askState, string) {
 	state := a.stateOf(identity)
@@ -207,6 +223,9 @@ func (a *boardApp) stateLine(identity string) (*askState, string) {
 		return nil, ""
 	}
 	text := singleLine(state.line)
+	if state.mayWait {
+		text += keyAdvice
+	}
 	if now := nowMS(); state.sinceMS > 0 && now > state.sinceMS {
 		text += " · " + workingElapsed((now-state.sinceMS)/1000)
 		a.clock.changesAt(now - now%1000 + 1000)

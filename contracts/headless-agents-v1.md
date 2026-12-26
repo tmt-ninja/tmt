@@ -52,8 +52,11 @@ another start clears that warning. The mark contains no question or answer and c
   again. The runner interrupts on shutdown. Only then can the same conversation resume.
 - On a screen, `moveNow` first asks the person the same question. “Move this member to a
   terminal now? The running step will end. An open question will not be asked again.”
-  On confirmation call `member.interrupt` once with the member's `identityId`, then on success
-  run `tmt restart --host pty -- ID` with that same identity. The old question closes with
+  On confirmation run `tmt restart --host pty -- ID` first, which waits for the end of the turn.
+  When Core refuses it, as with `START_OPTIONS_MISSING`, nothing is interrupted: show the refusal,
+  and go on without the options only after the person's own yes. When Core takes it, call
+  `member.interrupt` once with the same `identityId`. When that fails, take the restart back with
+  `tmt restart --cancel -- ID`. The old question closes with
   `questionGone` and state `over`. No answer is sent. Follow the returned operation in
   `board.members` until `done` or `failed`. If a queued message starts another turn between
   calls, show `waiting` and let that turn finish. Never interrupt it on the earlier consent.
