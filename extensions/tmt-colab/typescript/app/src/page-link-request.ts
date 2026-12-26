@@ -1,5 +1,12 @@
+import { pageHome } from '@tmt/browser-ui/shell';
 import { inShell } from './entry.js';
-import { pageSelector, shortLocationPrefix, validPagePrefix, workNumber } from './short-links.js';
+import {
+  addressSelector,
+  pageSelector,
+  shortLocationPrefix,
+  validPagePrefix,
+  workNumber,
+} from './short-links.js';
 import { validShellAnchor } from './shell.js';
 
 export const PAGE_LINK_BYTES = 8 * 1024;
@@ -54,9 +61,9 @@ export type PageLinkTarget =
 
 const PAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-/** The Colab page link forms remote-channel-v1 names (#7353): `/p/<id>`, `/colab/p/<id>` and the
+/** The page link forms remote-channel-v1 names (#7353): `/page/<id>`, `/p/<id>`, `/colab/p/<id>` and the
  * reader entry `/read/<linkId>`, each 4 to 64 of [A-Za-z0-9_-], with no query or credentials. */
-const COLAB_PATH = /^\/(?:(read)|(?:colab\/)?p)\/([A-Za-z0-9_-]{4,64})$/u;
+const COLAB_PATH = /^\/(?:(read)|page|(?:colab\/)?p)\/([A-Za-z0-9_-]{4,64})$/u;
 
 export interface ColabLink {
   origin: string;
@@ -76,6 +83,7 @@ export function colabLink(value: string): ColabLink | undefined {
     return;
   }
   const match = COLAB_PATH.exec(url.pathname);
+  if (url.pathname.startsWith(pageHome) && !addressSelector(url.pathname)) return;
   if (!match || url.username || url.password || url.search) return;
   return { origin: url.origin, kind: match[1] ? 'reader' : 'page', id: match[2]!, hash: url.hash };
 }
@@ -160,7 +168,7 @@ export function classifyPageLink(
       href: url.href,
       route,
       ...(anchor ? { anchor } : {}),
-      label: `/p/${prefix}${anchor ? `#${anchor}` : ''}`,
+      label: `${pageHome}${prefix}${anchor ? `#${anchor}` : ''}`,
     };
   }
   // URL canonicalization accepts legacy numeric IPv4 and expanded IPv6 spellings. The HTTP

@@ -80,16 +80,16 @@ beforeEach(() => history.replaceState(null, '', '/'));
 afterEach(close);
 
 it.each([
-  ['a number', '/colab/p/W-116', '/colab/p/W-116', plan],
-  ['a number in lower case', '/colab/p/w-116', '/colab/p/W-116', plan],
-  ['a full ID', `/colab/pages/${plan}`, '/colab/p/W-116', plan],
-  ['an ID prefix', '/colab/p/10000000', '/colab/p/W-116', plan],
-  ['an ID without a number', `/colab/pages/${plain}`, `/colab/pages/${plain}`, plain],
-  ['a prefix without a number', '/colab/p/30000000', `/colab/pages/${plain}`, plain],
-  ['a number with a hint', '/colab/p/W-116#anchor=risks', '/colab/p/W-116?anchor=risks', plan],
-  ['an ID with a hint', `/colab/pages/${plan}?anchor=risks`, '/colab/p/W-116?anchor=risks', plan],
-  ['a number with a thread', `/colab/p/W-116#t=${thread}`, `/colab/p/W-116#t=${thread}`, plan],
-  ['an ID with a thread', `/colab/pages/${plan}#t=${thread}`, `/colab/p/W-116#t=${thread}`, plan],
+  ['a number', '/page/W-116', '/page/W-116', plan],
+  ['a number in lower case', '/page/w-116', '/page/W-116', plan],
+  ['a full ID', `/page/${plan}`, '/page/W-116', plan],
+  ['an ID prefix', '/page/10000000', '/page/W-116', plan],
+  ['an ID without a number', `/page/${plain}`, `/page/${plain}`, plain],
+  ['a prefix without a number', '/page/30000000', `/page/${plain}`, plain],
+  ['a number with a hint', '/page/W-116#anchor=risks', '/page/W-116?anchor=risks', plan],
+  ['an ID with a hint', `/page/${plan}?anchor=risks`, '/page/W-116?anchor=risks', plan],
+  ['a number with a thread', `/page/W-116#t=${thread}`, `/page/W-116#t=${thread}`, plan],
+  ['an ID with a thread', `/page/${plan}#t=${thread}`, `/page/W-116#t=${thread}`, plan],
 ])('%s opens its page once and shows its address', async (_name, start, end, page) => {
   for (const known of [true, false]) {
     await open(start, known);
@@ -102,8 +102,8 @@ it.each([
 });
 
 it.each([
-  ['a number', '/colab/p/W-116'],
-  ['a full ID', `/colab/pages/${plan}`],
+  ['a number', '/page/W-116'],
+  ['a full ID', `/page/${plan}`],
 ])('%s keeps its document tabs, also after a reload', async (_name, path) => {
   const tabs = `?tabs=${plain},-,${notes}`;
   for (const known of [true, false]) {
@@ -111,7 +111,7 @@ it.each([
     for (const reload of [false, true]) {
       if (reload) await open(location.pathname + location.search, known);
       await vi.waitFor(() =>
-        expect([decodeURIComponent(address()), shown()]).toEqual([`/colab/p/W-116${tabs}`, plan]),
+        expect([decodeURIComponent(address()), shown()]).toEqual([`/page/W-116${tabs}`, plan]),
       );
       expect(documentIds(router!.state.location.search, plan)).toEqual([plain, plan, notes]);
       expect(reads).toEqual([plan]);
@@ -120,42 +120,42 @@ it.each([
 });
 
 it('switching document tabs shows each page by its own address', async () => {
-  await open(`/colab/p/W-116?tabs=-%2C${plain}`);
-  await at(`/colab/p/W-116?tabs=-%2C${plain}`, plan);
+  await open(`/page/W-116?tabs=-%2C${plain}`);
+  await at(`/page/W-116?tabs=-%2C${plain}`, plan);
   await router!.navigate({
     to: '/pages/$pageId',
     params: { pageId: plain },
     search: { tabs: tabValue([plan, plain], plain) },
   });
-  await at(`/colab/pages/${plain}?tabs=${plan}%2C-`, plain);
+  await at(`/page/${plain}?tabs=${plan}%2C-`, plain);
   history.back();
-  await at(`/colab/p/W-116?tabs=-%2C${plain}`, plan);
+  await at(`/page/W-116?tabs=-%2C${plain}`, plan);
 });
 
 it('a known number opens without reading the catalog', async () => {
-  await open('/colab/p/W-116');
-  await at('/colab/p/W-116', plan);
+  await open('/page/W-116');
+  await at('/page/W-116', plan);
   expect(catalogs).toBe(0);
   await router!.navigate({ to: '/short/$prefix', params: { prefix: 'COLAB-7' }, search: {} });
-  await at('/colab/p/COLAB-7', notes);
+  await at('/page/COLAB-7', notes);
   expect(catalogs).toBe(0);
 });
 
 it('a link in the page to the page itself keeps it open', async () => {
-  await open('/colab/p/W-116');
-  await at('/colab/p/W-116', plan);
+  await open('/page/W-116');
+  await at('/page/W-116', plan);
   await router!.navigate({
     to: '/short/$prefix',
     params: { prefix: 'W-116' },
     search: { anchor: 'risks' },
   });
-  await at('/colab/p/W-116?anchor=risks', plan);
+  await at('/page/W-116?anchor=risks', plan);
   expect(reads).toEqual([plan]);
 });
 
 it('a block a numbered link names keeps its place: the redirect leaves the scroll alone', async () => {
   for (const known of [true, false]) {
-    await open('/colab/', known);
+    await open('/page/', known);
     const commit = vi.spyOn(router!, 'commitLocation');
     await router!.navigate({
       to: '/short/$prefix',
@@ -163,44 +163,44 @@ it('a block a numbered link names keeps its place: the redirect leaves the scrol
       search: { anchor: `block-${thread}` },
       resetScroll: false,
     });
-    await at(`/colab/p/W-116?anchor=block-${thread}`, plan);
+    await at(`/page/W-116?anchor=block-${thread}`, plan);
     expect(commit.mock.lastCall![0].resetScroll).toBe(false);
   }
 });
 
 it('Back and Forward return to the same pages, with and without a number', async () => {
-  await open(`/colab/pages/${plan}`);
-  await at('/colab/p/W-116', plan);
+  await open(`/page/${plan}`);
+  await at('/page/W-116', plan);
   await router!.navigate({ to: '/pages/$pageId', params: { pageId: plain } });
-  await at(`/colab/pages/${plain}`, plain);
+  await at(`/page/${plain}`, plain);
   await router!.navigate({ to: '/pages/$pageId', params: { pageId: notes } });
-  await at('/colab/p/COLAB-7', notes);
+  await at('/page/COLAB-7', notes);
   const length = history.length;
   history.back();
-  await at(`/colab/pages/${plain}`, plain);
+  await at(`/page/${plain}`, plain);
   history.back();
-  await at('/colab/p/W-116', plan);
+  await at('/page/W-116', plan);
   history.forward();
-  await at(`/colab/pages/${plain}`, plain);
+  await at(`/page/${plain}`, plain);
   history.forward();
-  await at('/colab/p/COLAB-7', notes);
+  await at('/page/COLAB-7', notes);
   expect(history.length).toBe(length);
 });
 
 it('a link names a numbered page by its number and keeps its search and fragment', async () => {
-  await open('/colab/');
+  await open('/page/');
   const href = (path: string) => router!.history.createHref(path);
-  expect(href(`/colab/pages/${plan}?anchor=risks#t=${thread}`)).toBe(
-    `/colab/p/W-116?anchor=risks#t=${thread}`,
+  expect(href(`/page/pages/${plan}?anchor=risks#t=${thread}`)).toBe(
+    `/page/W-116?anchor=risks#t=${thread}`,
   );
-  expect(href(`/colab/pages/${plain}?anchor=risks`)).toBe(`/colab/pages/${plain}?anchor=risks`);
-  expect(href('/colab/short/10000000')).toBe('/colab/short/10000000');
-  expect(href('/colab/work/list')).toBe('/colab/work/list');
+  expect(href(`/page/pages/${plain}?anchor=risks`)).toBe(`/page/${plain}?anchor=risks`);
+  expect(href('/page/short/10000000')).toBe('/page/10000000');
+  expect(href('/page/work/list')).toBe('/page/work/list');
 });
 
 it('an unknown number stays in the address and opens no page', async () => {
-  await open('/colab/p/W-999');
+  await open('/page/W-999');
   await vi.waitFor(() => expect(router!.state.matches.at(-1)!.status).toBe('error'));
-  expect(address()).toBe('/colab/p/W-999');
+  expect(address()).toBe('/page/W-999');
   expect(reads).toEqual([]);
 });

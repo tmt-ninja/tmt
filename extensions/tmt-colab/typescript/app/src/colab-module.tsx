@@ -1,6 +1,6 @@
 /**
  * Colab as a route of the one TMT web app (#3937): the host imports this from Colab's own mount
- * and mounts it into its shell at `/colab/...`. The host owns the rail; Colab renders its header
+ * and mounts it into its shell at `/page/...`. The host owns the rail; Colab renders its header
  * into the host's slot and gives the host its module menu. Leaving the route suspends it (the
  * shell keeps it); releasing it closes the page bindings and the React root.
  */
