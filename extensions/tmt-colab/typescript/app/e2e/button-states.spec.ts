@@ -56,11 +56,24 @@ async function mount(page: Page, theme: 'light' | 'dark') {
   });
 }
 
-/** What the palette gives today at its faintest (QA-412). A selected block is tinted over, its
- * buttons too, and words of a disabled button are faint on purpose. A label in the color of its
- * fill is 1. */
-const least = (place: string, disabled: boolean) =>
-  disabled ? 1.7 : place === 'selected block' ? 2.7 : 4.1;
+/** Labels that the palette gives less than 4.5 today, at the least in light and in dark (QA-412). A
+ * selected block is tinted over, its buttons too. Every other label has 4.5. An entry goes once the
+ * palette is better; none is added for a new button. */
+const faint: readonly (readonly [place: string, control: RegExp, light: number, dark: number])[] = [
+  ['page', /^Button destructive, \w+ (at rest|with focus)$/, 4.5, 4.1],
+  ['selected block', /^Button destructive, \w+ (at rest|with focus)$/, 3.9, 2.7],
+  ['selected block', /^Button destructive, (button|link) (under the pointer|pressed)$/, 3.7, 3.2],
+  ['selected block', /^Button \w+, busy /, 3.1, 3.2],
+  ['selected block', /^BrowserAction ghost, (button at rest|busy )/, 3, 2.8],
+  ['selected block', /^BrowserAction destructive, /, 4, 3],
+];
+/** Words of a disabled button are faint on purpose, but a label in the color of its fill is 1. */
+const DISABLED = 1.7;
+const least = (theme: 'light' | 'dark', place: string, control: string) => {
+  if (control.includes(', disabled ')) return DISABLED;
+  const known = faint.find(([where, which]) => where === place && which.test(control));
+  return known ? known[theme === 'light' ? 2 : 3] : 4.5;
+};
 
 for (const theme of ['light', 'dark'] as const)
   test(`every button keeps readable words in every state, ${theme}`, async ({ page }) => {
@@ -78,7 +91,7 @@ for (const theme of ['light', 'dark'] as const)
           const { ratio, words, fill } = await contrast(control);
           const line = `${place}, ${variant}, ${state}: ${ratio.toFixed(2)} (${words} on ${fill})`;
           if (process.env.BUTTON_STATES) console.log(`${theme}, ${line}`);
-          if (ratio < least(place, state.startsWith('disabled'))) faults.push(line);
+          if (ratio < least(theme, place, `${variant}, ${state}`)) faults.push(line);
         };
         const link = row.getByRole('link', { name: 'Link' });
         for (const [kind, control] of [
