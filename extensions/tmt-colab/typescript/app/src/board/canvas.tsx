@@ -334,14 +334,6 @@ export function BoardCanvas({
         // On an empty board the component's grey stand-in would be the first thing to see.
         const first = surface.current;
         if (first && !api.getSceneElements().length) first.dataset.arriving = '';
-        api.addFiles([
-          {
-            id,
-            dataURL: dataURL as never,
-            mimeType: file.type as never,
-            created: Date.now(),
-          },
-        ]);
         const { right, top } = bounds(api.getSceneElements());
         const by = Math.min(1, 720 / width);
         const item = {
@@ -351,6 +343,15 @@ export function BoardCanvas({
           at: [right + GAP, top, Math.round(width * by), Math.round(height * by)],
         };
         change(editScene(api.getSceneElements(), { put: [item] }, handRef.current));
+        // After its element: for a file that comes first the component waits half a second.
+        api.addFiles([
+          {
+            id,
+            dataURL: dataURL as never,
+            mimeType: file.type as never,
+            created: Date.now(),
+          },
+        ]);
         const added = api.getSceneElements().filter((one) => one.id === item.id);
         const [one] = added;
         // Room beside it for the first remark, where the board is wide enough.
