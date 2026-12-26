@@ -200,7 +200,7 @@ button:where(:not(.tmt-ui-document-tabs *)) {
     width: 276px;
     max-height: min(65dvh, calc(100dvh - 88px));
     padding: 8px;
-    border-radius: 16px;
+    border-radius: var(--tmt-ui-radius-menu);
     transform-origin: top right;
     box-shadow: var(--tmt-ui-shadow-elevation-2);
   }
@@ -234,7 +234,7 @@ button:where(:not(.tmt-ui-document-tabs *)) {
   :is(.page-outline-slot, .chat-outline-dock) .page-outline-list li button {
     min-height: 32px;
     font-size: 13px;
-    border-radius: 8px;
+    border-radius: var(--tmt-ui-radius-field);
   }
   :is(.page-outline-slot, .chat-outline-dock) .page-outline-list li[data-level='2'] button {
     color: var(--tmt-ui-color-text);
@@ -250,7 +250,7 @@ button:where(:not(.tmt-ui-document-tabs *)) {
   }
   :is(.page-outline-slot, .chat-outline-dock) .page-outline-list li button[aria-current]::before {
     inset-block: 9px;
-    border-radius: 3px;
+    border-radius: var(--tmt-ui-radius-pill);
     width: 2px;
   }
   .tmt-ui-shell[data-side-rail]:has(.workspace ~ .tmt-side-rail) {
@@ -357,7 +357,7 @@ button:where(:not(.tmt-ui-document-tabs *)) {
     width: 38px;
     height: 38px;
     min-height: 38px;
-    border-radius: 12px;
+    border-radius: var(--tmt-ui-radius-field);
     color: var(--tmt-ui-color-secondary);
   }
   :is(.page-outline-slot .outline-column-toggle, .chat-outline-dock .page-outline-inline-head)
@@ -472,6 +472,7 @@ button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(.tm
     .board-dock *,
     .board-switch *,
     .board-draw-on,
+    .structured-annotation-markers .annotation-number,
     .page-tab-pin,
     .page-share,
     .page-outline *,
@@ -1043,15 +1044,13 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
     width: 42px;
     height: 42px;
   }
-  .tmt-ui-shell .tmt-ui-shell-bar:has(.page-more-sticky) {
+  .tmt-ui-shell:has(.tmt-side-panel[data-above-rail]:not([hidden]))
+    .tmt-ui-shell-bar:has(.page-more-sticky) {
     background: var(--tmt-ui-surface-paper);
   }
   .page-title-row > .page-header-actions {
     gap: 0;
     align-self: flex-start;
-  }
-  .page-title-row:has(> .page-header-actions) {
-    gap: 10px;
   }
   .page-title-row[data-number]:has(> .page-header-actions) {
     position: relative;
@@ -1116,9 +1115,8 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   }
 }
 @media (max-width: 480px) {
-  .page-mobile-title .page-meta-tags {
-    width: auto;
-    padding-inline-start: 0;
+  .tmt-ui-topbar:has(.colab-document-tabs) .tmt-ui-topbar-title-current .colab-work-number {
+    display: none;
   }
   .page-mobile-title .page-meta-state {
     min-inline-size: 0;
@@ -1131,13 +1129,15 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  /* Keep the title, state count and More on one line down to 320px. */
-  .tmt-ui-topbar:has(.colab-document-tabs) {
-    padding-inline: var(--tmt-ui-space-s);
-    --tmt-ui-header-gap: var(--tmt-ui-space-xs);
-  }
+  /* Compact the controls inside the shared bar without shifting its edges between screens. */
   .tmt-ui-topbar:has(.colab-document-tabs)
-    :is(.tmt-ui-topbar-controls, .tmt-ui-topbar-title, .tmt-ui-shell-open, .page-state-chip) {
+    :is(
+      .tmt-ui-topbar-navigation,
+      .tmt-ui-topbar-controls,
+      .tmt-ui-topbar-title,
+      .tmt-ui-shell-open,
+      .page-state-chip
+    ) {
     gap: var(--tmt-ui-space-xs);
   }
   .tmt-ui-topbar:has(.colab-document-tabs) :is(.tmt-ui-shell-open, .page-state-chip) {
@@ -1211,9 +1211,12 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   min-width: 0;
   min-height: 0;
 }
+/* A hosted title starts below the pill. Counting only the physical bar leaves a short
+   page scrollable when the Chat editor takes focus. */
 .canvas-structured {
   min-height: calc(
-    100dvh - var(--page-bar-size) - var(--tmt-ui-shell-lead, 0px) - var(--colab-work-band-size, 0px)
+    100dvh - max(var(--page-bar-size), var(--tmt-ui-shell-head-top, 0px)) -
+      var(--tmt-ui-shell-lead, 0px) - var(--colab-work-band-size, 0px)
   );
 }
 /* A page of blocks (#6273): the handle hangs 48px left of its block, so the page gives every block
@@ -3407,7 +3410,7 @@ p.question-history,
    specificity of the global `button` rule above, which it follows, so any control that owns its look
    (the leaf's actions, tabs and menus, the list row's rule, the send button) wins with its own class
    and needs no entry here. */
-:where(.tmt-ui-drawer, .tmt-side-panel) button {
+:where(.tmt-ui-drawer, .tmt-side-panel, .inline-discussion) button {
   background: transparent;
   border: 0;
   box-shadow: none;
@@ -4583,12 +4586,16 @@ html[data-machine-asked]
   z-index: 2;
 }
 .inline-discussion .discussion-status {
-  min-height: 32px;
+  min-height: 34px;
+  margin-bottom: 0;
 }
 .inline-discussion .comments-panel .conversation-composer {
   background: var(--tmt-ui-surface-sheet);
 }
-.inline-discussion .comment-thread[data-anchor='attached'] .discussion-quote {
+.inline-discussion
+  .comment-thread[data-anchor='attached']
+  :is(.discussion-quote, .comment-status[aria-hidden='true']),
+.inline-discussion .comment-thread .conversation-turn-status:empty {
   display: none;
 }
 .inline-discussion .comments-panel {
@@ -4598,11 +4605,8 @@ html[data-machine-asked]
   overflow: visible;
 }
 .inline-discussion .conversation-composer {
+  padding-block: 8px 0;
   scroll-margin-bottom: 16px;
-}
-[data-block-id]:has(+ .inline-discussion) > .structured-annotation-markers .annotation-number {
-  color: var(--tmt-ui-surface-sheet);
-  background: var(--tmt-ui-color-text);
 }
 @media (prefers-reduced-motion: no-preference) {
   .inline-discussion {

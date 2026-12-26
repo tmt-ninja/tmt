@@ -989,7 +989,7 @@ function OpeningTools() {
         onTab={(next) => choose(next as WindowPanel)}
       >
         {(tab) =>
-          tab.id === 'chat' && tools.length === 1
+          tab.id === 'chat' && conversation === 'chat' && tools.length === 1
             ? {
                 ...waiting,
                 caption: (
@@ -3425,10 +3425,18 @@ function OpenPage({
     };
   }, [discussionRest, annotationSlot, inlineMarker, inlineTarget]);
   useLayoutEffect(() => {
-    if (!inlineTarget) return;
-    if (!structuredStage.current?.contains(inlineTarget)) setInlineMarker(undefined);
-    else if (inlineTarget.nextElementSibling !== discussionRest) inlineTarget.after(discussionRest);
-  }, [inlineTarget, discussionRest, drawnBlocks]);
+    if (!inlineTarget || !inlineMarker) return;
+    if (!structuredStage.current?.contains(inlineTarget)) {
+      setInlineMarker(undefined);
+      return;
+    }
+    if (inlineTarget.nextElementSibling !== discussionRest) inlineTarget.after(discussionRest);
+    const marker = inlineTarget.querySelector<HTMLElement>(
+      `[data-structured-marker="${CSS.escape(inlineMarker.key)}"]`,
+    );
+    marker?.setAttribute('data-colab-selected', '');
+    return () => marker?.removeAttribute('data-colab-selected');
+  }, [inlineTarget, inlineMarker, discussionRest, drawnBlocks]);
 
   useEffect(() => {
     if (state !== 'ready') return;
@@ -4170,8 +4178,13 @@ function OpenPage({
           }
           actions={
             <>
-              {stickyMore && (
-                <div className="page-header-actions page-more-sticky" ref={setMenuSlot} />
+              {pageHead && (stickyMore || !compactBar) && (
+                <div
+                  className={
+                    stickyMore ? 'page-header-actions page-more-sticky' : 'page-more-reserve'
+                  }
+                  ref={setMenuSlot}
+                />
               )}
               {view.template && transport.management && !archived && (
                 <span className="page-use-template">

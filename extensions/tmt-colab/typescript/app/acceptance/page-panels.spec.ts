@@ -26,6 +26,9 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
       cli('block', 'insert', created.pageId, '--type', 'heading', '--text', heading);
     const { context } = await pairBrowser(world, 'page-panels');
     const page = await context.newPage();
+    const titleTop = () =>
+      page.locator('.page-title-row').evaluate((node) => node.getBoundingClientRect().top);
+    let desktopTop: number;
     const showTheme = async (colorScheme: 'light' | 'dark') => {
       await page.emulateMedia({ colorScheme });
       await page.evaluate((theme) => {
@@ -49,6 +52,14 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
       for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         await expect(header).toBeVisible();
+        if (width === 390) {
+          const add = page.locator('.page-meta-tags .page-meta-add');
+          await expect(add).toBeVisible();
+          expect((await add.boundingBox())!.x).toBeCloseTo((await header.boundingBox())!.x, 0);
+        } else {
+          desktopTop = await titleTop();
+          expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(900);
+        }
         await expect(page.getByTestId('chat-panel')).toBeHidden();
         for (const theme of ['dark', 'light'] as const) {
           await showTheme(theme);
@@ -84,6 +95,7 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
       const standalone = page.locator('.tmt-side-rail .page-outline[data-inline-pinned]');
       await page.getByRole('button', { name: 'Open outline column' }).click();
       await expect(standalone).toBeVisible();
+      expect(await titleTop(), 'outline').toBe(desktopTop);
       await expect(page.getByTestId('chat-panel')).toBeHidden();
       await page.screenshot({
         path: test.info().outputPath('outline-alone.png'),
@@ -92,7 +104,9 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
       await standalone.getByRole('button', { name: 'Collapse outline column' }).click();
       await page.locator('.tmt-side-rail .page-outline-strip').hover();
       await expect(page.locator('.tmt-side-rail .page-outline-float')).toBeVisible();
+      expect(await titleTop(), 'preview').toBe(desktopTop);
       await openChat(page);
+      expect(await titleTop(), 'chat').toBe(desktopTop);
       const chatHeading = page.locator('.page-chat-heading');
       await expect(chatHeading.getByRole('button', { name: 'Pin tab' })).toHaveCount(0);
       await expect(keep).toHaveAttribute('aria-pressed', 'true');
@@ -103,6 +117,7 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
       const chatHeading = page.locator('.page-chat-heading');
       const composer = await annotationInput(page.getByTestId('chat-panel'));
       await composer.fill('Keep this draft');
+      expect(await titleTop(), 'draft').toBe(desktopTop);
       const originalField = await composer.elementHandle();
       const strip = page.locator('.page-outline-slot .page-outline-strip');
       await expect
@@ -125,6 +140,7 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
       await expect(page.locator('.tmt-side-rail')).toBeHidden();
       const preview = page.locator('.chat-outline-dock .page-outline-float');
       await expect(preview).toBeVisible();
+      expect(await titleTop(), 'preview in chat').toBe(desktopTop);
       await expect
         .poll(() => preview.evaluate((node) => node.clientHeight / innerHeight))
         .toBeGreaterThan(0.9);
@@ -193,6 +209,7 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
         )
         .toBeLessThanOrEqual(1);
       await expect(composer).toHaveText('Keep this draft');
+      expect(await titleTop(), 'docked').toBe(desktopTop);
       expect(await composer.evaluate((node, first) => node === first, originalField)).toBe(true);
       await page.screenshot({
         path: test.info().outputPath('docked.png'),
@@ -251,6 +268,7 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
     await test.step('Reopen an inline reply and verify the saved discussion from another tab', async () => {
       await page.setViewportSize({ width: 1440, height: 900 });
       await showTheme('light');
+      expect(await titleTop(), 'back to desktop').toBe(desktopTop);
       await block.hover();
       await block.getByRole('button', { name: 'Comment on block', exact: true }).click();
       const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
@@ -259,15 +277,36 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
       const marker = block.getByRole('button', { name: 'Open comment 1' });
       await expect(marker).toBeAttached();
       await page.keyboard.press('Escape');
+      expect(await titleTop(), 'before inline').toBe(desktopTop);
       await marker.click();
       const inline = page.locator('.inline-discussion');
       await expect(inline.getByTestId('comment-entry')).toContainText('A note on this paragraph');
       const reply = await annotationInput(inline);
       await expect(reply).toBeFocused();
       await reply.fill('Reply draft');
+      expect(await titleTop(), 'inline').toBe(desktopTop);
+      await expect(marker).toHaveText('1');
+      await expect(marker).toHaveAttribute('data-colab-selected', '');
+      await marker.hover();
+      await expect(marker).toHaveCSS('background-clip', 'content-box');
+      expect(
+        await marker.evaluate((node) => {
+          const style = getComputedStyle(node);
+          return style.color !== style.backgroundColor;
+        }),
+      ).toBe(true);
+      await expect(inline.locator('.tmt-chat-composer-send')).toHaveCSS('border-top-width', '0px');
+      const gap = await inline.evaluate(
+        (node) =>
+          node.querySelector('.comment-main')!.getBoundingClientRect().top -
+          node.querySelector('.inline-discussion-actions')!.getBoundingClientRect().bottom,
+      );
+      expect(gap).toBeGreaterThanOrEqual(0);
+      expect(gap).toBeLessThan(16);
       await page.screenshot({ path: test.info().outputPath('inline.png') });
       await reply.press('Escape');
       await expect(marker).toBeFocused();
+      await expect(marker).not.toHaveAttribute('data-colab-selected', '');
       await marker.click();
       await expect(reply).toHaveText('Reply draft');
       await reply.press('Escape');
