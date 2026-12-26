@@ -1018,7 +1018,22 @@ const page = createRoute({
     ...pageSearch(search),
     ...openSearch(search),
   }),
-  beforeLoad: () => markOpen(openMarks.start),
+  beforeLoad: ({ location, params }) => {
+    // Opening a fragment on the current document bypasses shellLocation. Replace just this
+    // entry so the block positions itself once and later history visits restore their own depth.
+    if (inShell() && location.hash.startsWith('anchor=')) {
+      const { anchor } = pageSearch({ anchor: new URLSearchParams(location.hash).get('anchor') });
+      if (anchor)
+        throw redirect({
+          to: '/pages/$pageId',
+          params: { pageId: params.pageId },
+          search: { ...location.search, anchor },
+          replace: true,
+          resetScroll: resetsScroll(anchor),
+        });
+    }
+    markOpen(openMarks.start);
+  },
   loader: async ({ context, params, route, abortController: { signal } }) => {
     // The router's wait is a clock, which also runs while the computer draws.
     route.update({
@@ -5373,13 +5388,6 @@ function shellHistory(pages: () => KnownPages) {
     parseLocation: () => {
       const own = location.pathname === pageBase || location.pathname.startsWith(pageHome);
       if (last && !own) return last;
-      // A fragment-only navigation fires popstate without mounting the module again.
-      // Normalize it before the router snapshots the entry, using the unwrapped history.
-      if (location.hash.startsWith('#anchor=') && addressSelector(location.pathname)) {
-        const keys = new URLSearchParams(location.search);
-        keys.set('anchor', new URLSearchParams(location.hash.slice(1)).get('anchor')!);
-        replaceState(window.history.state, '', location.pathname + '?' + keys);
-      }
       const state = window.history.state;
       const pathname = routed(location.pathname);
       last = {
@@ -5577,13 +5585,7 @@ export function createAppRouter(transport: PageTransport, space?: string, pages:
     history,
     // Back and Forward restore list and page positions (#6612, #7570). Each history entry has its own
     // place, so a new visit to the same address starts at the top as before.
-    scrollRestoration: ({ location }) => {
-      // A same-document browser jump bypasses navigate() and its resetScroll option.
-      // Leave the mounted block in position after the router renders.
-      const isPage = location.pathname.startsWith('/pages/');
-      if (!shell) return isPage;
-      return !isPage || resetsScroll(pageSearch(location.search).anchor) !== false;
-    },
+    scrollRestoration: inShell() || (({ location }) => location.pathname.startsWith('/pages/')),
     getScrollRestorationKey: (location) => location.state.__TSR_key ?? location.href,
     // Design and Work each keep their scroll element across views. Start a new view at the top
     // while preserving each history entry's position on Back and Forward.
