@@ -659,6 +659,26 @@ func TestAVersionMeansItsTables(t *testing.T) {
 	}
 }
 
+// The table of pictures belongs to the same version, and only boards.db has it.
+func TestOnlyTheBoardsHaveFiles(t *testing.T) {
+	if got := fmt.Sprintf("%d %x", schemaVersion, sha256.Sum256([]byte(filesSchema))); got != "2 fce04eacc1e38b4cdfc94a2eed37db9017d83d2e1ebf15392f63606b6789bcb9" {
+		t.Fatal("the table changed without a new version, or this line was not updated with it:", got)
+	}
+	root := newRoot(t)
+	pages := openAt(t, root)
+	defer pages.Close()
+	boards, err := OpenBoards(t.Context(), root, space, keyFile(t, root))
+	must(t, err)
+	defer boards.Close()
+	for s, want := range map[*Store]string{pages: "", boards: "files,files_id"} {
+		var got string
+		must(t, s.db.QueryRowContext(t.Context(), "SELECT coalesce(group_concat(name),'') FROM (SELECT name FROM sqlite_schema WHERE tbl_name='files' ORDER BY name)").Scan(&got))
+		if got != want {
+			t.Errorf("%s has %q, want %q", s.path, got, want)
+		}
+	}
+}
+
 // A store of version 1 had no names. It opens with what it kept, and has the
 // same tables as a new one.
 func TestAStoreFromBeforeTheNamesGoesOn(t *testing.T) {
