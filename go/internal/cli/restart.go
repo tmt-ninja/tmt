@@ -59,6 +59,8 @@ const (
 	// restartLateStopWithin is how much longer than the stop's own limit an
 	// agent that was asked to stop may take, to save a long conversation.
 	restartLateStopWithin = 20 * time.Second
+	// restartOccupantWithin is how long a look at a terminal may be repeated.
+	restartOccupantWithin = 2 * time.Second
 	// restartRelayWithin is how long the launcher above an ended one may take.
 	restartRelayWithin = time.Second
 	// restartStoppedWithin is how long the launcher waits for the worker to
@@ -638,7 +640,16 @@ func (app application) terminalOccupant(ctx context.Context, root home.Root, ide
 	if err == nil && state.Ended != nil || !state.Shell && !pty.TerminalSilent(err) && processAlive(ctx, binding.Session.Runtime) {
 		return nil, nil
 	}
+	gone := func() bool {
+		return newBindingCLI(app.store, nil).processGone(ctx, core.ProcessIncarnation{PID: binding.Server.PID, StartIdentity: binding.Server.StartTime})
+	}
 	programs, err := pty.ReadTerminalPrograms(ctx, root, identity, *binding)
+	// A program that starts or ends during the look spoils it, as in the moment
+	// after an agent was killed.
+	for until := time.Now().Add(restartOccupantWithin); err != nil && !gone() && ctx.Err() == nil && time.Now().Before(until); {
+		waitForTalkTimer(ctx, restartPoll)
+		programs, err = pty.ReadTerminalPrograms(ctx, root, identity, *binding)
+	}
 	refuse := func(code, reason string, answer personAnswer) *output.Failure {
 		failure := restartRefusal(code, reason)
 		failure.Suggestion = "Nothing was ended."
@@ -658,7 +669,7 @@ func (app application) terminalOccupant(ctx context.Context, root home.Root, ide
 	}
 	end := pty.EndTerminalProgram
 	switch {
-	case err != nil && newBindingCLI(app.store, nil).processGone(ctx, core.ProcessIncarnation{PID: binding.Server.PID, StartIdentity: binding.Server.StartTime}):
+	case err != nil && gone():
 		return nil, nil // The terminal is gone, and nothing is left in it.
 	case err != nil:
 		// Never go on as if it were free: a program may run there.
