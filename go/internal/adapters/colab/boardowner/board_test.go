@@ -272,3 +272,52 @@ func TestTheTwoStoresShareAKeyThatIsNeverReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestATabThatMissedNothingIsToldSo(t *testing.T) {
+	set := openSet(t, filepath.Join(t.TempDir(), "data"))
+	defer set.Close()
+	ann, j := set.tab(t, "ann", 0)
+	if !j.Whole {
+		t.Fatal("a new tab gets the whole board")
+	}
+	must(t, ann.do(boxOps("a")))
+	_, j = set.tab(t, "bob", ann.board.now.revision)
+	raw, err := json.Marshal(j)
+	must(t, err)
+	if strings.Contains(string(raw), "items") || !strings.Contains(string(raw), `"whole":false`) {
+		t.Fatal(string(raw)) // else the tab would take it for an empty board
+	}
+}
+
+func TestABoardDrawnWhileTheCleaningReadsThePagesStays(t *testing.T) {
+	set := openSet(t, filepath.Join(t.TempDir(), "data"))
+	defer set.Close()
+	ann, _ := set.tab(t, "ann", 0)
+	must(t, set.Tend(context.Background(), time.UnixMilli(int64(start)), func() ([]string, error) {
+		must(t, ann.do(boxOps("a"))) // on a page that is newer than this list
+		return nil, nil
+	}, func(_, _ string) bool { return false }))
+	must(t, ann.do(boxOps("b")))
+	if ids, err := set.Check(context.Background()); err != nil || len(ids) != 1 {
+		t.Fatal(ids, err)
+	}
+}
+
+func TestABoardWhoseFirstChangeWasCutOffTakesTheNext(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "data")
+	set := openSet(t, root)
+	ann, _ := set.tab(t, "ann", 0)
+	// As a crash, or an error, right after the board was made.
+	must(t, set.store.Create(context.Background(), ann.board.id, start, nil, nil))
+	must(t, ann.do(boxOps("a")))
+	must(t, set.Close())
+	set = openSet(t, root)
+	defer set.Close()
+	if _, j := set.tab(t, "bob", 0); len(j.Items) != 1 {
+		t.Fatal(j)
+	}
+}
+
+func boxOps(id string) string {
+	return fmt.Sprintf(`[{"id":%q,"put":{"id":%q,"kind":"box","at":[0,0,9,9],"order":"a1"}}]`, id, id)
+}

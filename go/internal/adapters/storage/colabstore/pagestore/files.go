@@ -67,7 +67,8 @@ func (s *Store) WithFiles(ctx context.Context) (boards []string, err error) {
 	})
 }
 
-// DropFiles removes files of a board.
+// DropFiles removes files of a board. The next Expire clears what is left of
+// them in the file, so that nobody who draws waits for that.
 func (s *Store) DropFiles(ctx context.Context, p *Page, ids ...string) error {
 	if len(ids) == 0 {
 		return nil
@@ -77,12 +78,12 @@ func (s *Store) DropFiles(ctx context.Context, p *Page, ids ...string) error {
 		// Files are few, so one statement each. The board's name is in both.
 		all = append(all, removal{"DELETE FROM files WHERE page||' '||id=?", p.ID + " " + id})
 	}
-	return s.remove(ctx, all)
+	return s.drop(ctx, all)
 }
 
 // shrink gives the room of deleted rows back a mebibyte at a time. Writing the
 // file anew, as VACUUM does, kept a stroke waiting for more than six seconds
-// with 400 MB of pictures; with these steps the longest wait was 41 ms. SQLite
+// with 400 MB of pictures; with these steps the longest wait was 0.19 s. SQLite
 // has overwritten what was deleted. A short sealed rest of a moved row can stay
 // in a page of the file until that is used again.
 func (s *Store) shrink(ctx context.Context) error {

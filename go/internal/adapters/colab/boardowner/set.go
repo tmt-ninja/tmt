@@ -98,22 +98,27 @@ func (s *Set) Tend(ctx context.Context, now time.Time, list func() ([]string, er
 	if !due {
 		return nil
 	}
+	// The boards first: one of a page that is made after the list stays.
+	before, err := s.store.Pages(ctx)
+	if err != nil {
+		return err
+	}
 	pages, err := list()
 	if err != nil {
 		return err
 	}
 	if err = s.delete(ctx, func(id string) bool {
 		page, conversation, _ := strings.Cut(id, "/")
-		return !slices.Contains(pages, page) || gone(page, conversation)
+		return slices.Contains(before, id) && (!slices.Contains(pages, page) || gone(page, conversation))
 	}); err != nil {
 		return err
 	}
-	// Nobody waits for the cleaning: it holds no board and works in small steps.
 	at := uint64(now.UnixMilli())
-	if err = s.store.Expire(ctx, at); err != nil {
+	if err = s.dropLoose(ctx, at); err != nil {
 		return err
 	}
-	if err = s.dropLoose(ctx, at); err != nil {
+	// Nobody waits for the cleaning: it holds no board and works in small steps.
+	if err = s.store.Expire(ctx, at); err != nil {
 		return err
 	}
 	s.mu.Lock()

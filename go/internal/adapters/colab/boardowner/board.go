@@ -85,6 +85,7 @@ type Joined struct {
 	Revision uint64                           `json:"revision"`
 	Last     uint64                           `json:"last"`
 	Known    bool                             `json:"known"`
+	Whole    bool                             `json:"whole"` // else the tab goes on with what it has
 	Items    colabschema.Board                `json:"items,omitempty"`
 	Missed   []colabschema.AppliedBoardChange `json:"missed,omitempty"`
 }
@@ -148,7 +149,7 @@ func (b *Board) join(s Sub, fresh bool, from uint64) (*Sub, Joined, error) {
 	}
 	b.subs[sub] = true
 	if from == 0 || !b.now.keeps(from) {
-		j.Items = b.now.items
+		j.Whole, j.Items = true, b.now.items
 		return sub, j, nil
 	}
 	for _, c := range b.now.changes {
@@ -238,6 +239,14 @@ func (b *Board) Change(ctx context.Context, from *Sub, c colabschema.BoardChange
 
 // know makes the board when it gets its first change, and notes the writer.
 func (b *Board) know(ctx context.Context, from *Sub, at uint64) error {
+	// Made in more than one step, so a connection that ends must not stop it between them.
+	ctx = context.WithoutCancel(ctx)
+	if b.page == nil {
+		// It is there, and empty, if one of the steps failed before.
+		if err := b.load(ctx); err != nil {
+			return err
+		}
+	}
 	if b.page == nil {
 		if err := b.store.Create(ctx, b.id, at, nil, nil); err != nil {
 			return err

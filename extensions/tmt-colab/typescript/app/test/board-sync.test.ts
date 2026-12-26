@@ -14,7 +14,10 @@ class Serve {
   open = new Map<string, { writer: string; line: { send: ReturnType<typeof vi.fn> } }>();
   /** Answers wait here, as on a slow line. */
   slow?: (() => void)[];
+  parts: Uint8Array[] = [];
   refuse?: string;
+  /** An item that it does not take, and so nothing of that change. */
+  bad?: string;
 
   connect(page: string) {
     const line = {
@@ -23,16 +26,24 @@ class Serve {
           const writer = fields.writer as string;
           this.open.set(page, { writer, line });
           const from = Number(fields.from);
+          const missed = this.changes.filter((c) => c.revision > from);
           this.#tell(page, 'board-joined', {
             board: 'chat',
             revision: this.revision,
             last: this.last.get(writer) ?? 0,
             known: fields.fresh === true || this.last.has(writer),
+            // As the Go side writes it: nothing missed, or an empty board, is not named.
+            whole: !from,
             ...(from
-              ? { missed: this.changes.filter((c) => c.revision > from) }
-              : { items: Object.fromEntries(this.items) }),
+              ? missed.length && { missed }
+              : this.items.size && { items: Object.fromEntries(this.items) }),
           });
-        } else if (type === 'board-change') this.take(page, fields.change as never);
+        } else if (type === 'board-change') {
+          if (fields.change) return this.take(page, fields.change as never);
+          this.parts.push(binary(fields.bytes, 32 * 1024));
+          if (this.parts.length < Number(fields.count)) return;
+          this.take(page, JSON.parse(this.parts.splice(0).map(decodeText).join('')) as never);
+        }
       }),
     };
     boardLine(page, line);
@@ -40,19 +51,24 @@ class Serve {
   }
   take(page: string, { number, ops }: { number: number; ops: BoardOp[] }) {
     const { writer } = this.open.get(page)!;
-    if (this.refuse) {
-      const code = this.refuse;
+    const bad = ops.some(({ id }) => id === this.bad) && 'COLAB_CAPACITY';
+    if (this.refuse || bad) {
+      const code = this.refuse || bad;
       this.refuse = undefined;
       return boardFrame(page, { type: 'board-refused', board: 'chat', number: `${number}`, code });
     }
     expect(number).toBe((this.last.get(writer) ?? 0) + 1);
-    const whole = ops.flatMap((op): BoardOp[] => {
-      const back = 'restore' in op ? this.gone.get(op.id) : undefined;
-      return back ? [{ id: op.id, put: back }] : 'restore' in op ? [] : [op];
-    });
-    for (const op of whole)
-      if ('delete' in op && this.items.has(op.id)) this.gone.set(op.id, this.items.get(op.id)!);
-    this.items = applyOps(this.items, whole);
+    const whole: BoardOp[] = [];
+    for (const op of ops) {
+      const [old, gone] = [this.items.get(op.id), this.gone.get(op.id)];
+      // As the Go side: only restore brings a deleted item back.
+      if ('put' in op ? !old && gone : 'restore' in op ? old || !gone : !old) continue;
+      if ('delete' in op) this.gone.set(op.id, old!);
+      if ('restore' in op) this.gone.delete(op.id);
+      const made: BoardOp = 'restore' in op ? { id: op.id, put: gone! } : op;
+      whole.push(made);
+      this.items = applyOps(this.items, [made]);
+    }
     this.last.set(writer, number);
     const change = { revision: ++this.revision, writer, number, ops: whole };
     this.changes.push(change);
@@ -60,8 +76,13 @@ class Serve {
   }
   #tell(page: string, type: string, value: unknown) {
     const raw = text(JSON.stringify(value));
-    const send = () =>
-      boardFrame(page, { type, index: 0, count: 1, bytes: encodeBinary(raw.slice()) });
+    const send = () => {
+      const count = Math.ceil(raw.length / 32768);
+      for (let index = 0; index < count; index++) {
+        const bytes = encodeBinary(raw.slice(index * 32768, (index + 1) * 32768));
+        boardFrame(page, { type, index, count, bytes });
+      }
+    };
     if (this.slow) this.slow.push(send);
     else send();
   }
@@ -175,6 +196,96 @@ describe('a board in two tabs', () => {
     ann.channel.close();
   });
 
+  it('keeps what it shows after a break in which nothing happened', () => {
+    const serve = new Serve();
+    const ann = tab('c1');
+    const line = serve.connect('c1');
+    put(ann.channel, item('a'));
+    boardLine('c1', line, true);
+    serve.connect('c1');
+    expect([...ann.channel.items.keys()]).toEqual(['a']);
+    put(ann.channel, item('b'));
+    expect([...ann.channel.items.keys()]).toEqual(['a', 'b']);
+    ann.channel.close();
+  });
+
+  it.each(['before the answer', 'without a connection'])('takes back a delete %s', (when) => {
+    const serve = new Serve();
+    const ann = tab('c2');
+    const line = serve.connect('c2');
+    put(ann.channel, item('a', { text: 'Mine' }));
+    if (when === 'before the answer') serve.slow = [];
+    else boardLine('c2', line, true);
+    const before = ann.channel.items;
+    ann.channel.draw(new Map());
+    ann.channel.draw(before);
+    if (serve.slow) while (serve.slow.length) serve.slow.shift()!();
+    else serve.connect('c2');
+    expect(serve.items.get('a')).toMatchObject({ text: 'Mine' });
+    expect(ann.channel.items.get('a')).toMatchObject({ text: 'Mine' });
+    ann.channel.close();
+  });
+
+  it('does not undo what others did since the serve forgot it', () => {
+    const serve = new Serve();
+    const refused = vi.fn();
+    const [ann, bob] = [tab('c3', { refused }), tab('d3')];
+    const line = serve.connect('c3');
+    serve.connect('d3');
+    put(ann.channel, item('a'));
+    serve.slow = []; // stored, and the answer is lost
+    put(ann.channel, item('a', { color: 'blue' }), item('b'));
+    boardLine('c3', line, true);
+    serve.open.delete('c3');
+    for (const send of serve.slow.splice(0)) send();
+    serve.slow = undefined;
+    put(bob.channel, item('a', { color: 'red' }), item('b', { color: 'red' }));
+    serve.last.clear();
+    serve.connect('c3');
+    for (const id of ['a', 'b']) {
+      expect(serve.items.get(id)).toMatchObject({ color: 'red' });
+      expect(ann.channel.items.get(id)).toMatchObject({ color: 'red' });
+    }
+    expect(refused).toHaveBeenCalledWith('COLAB_STALE_BASE');
+    ann.channel.close();
+    bob.channel.close();
+  });
+
+  it('loses only the drawing that is refused, not those that waited with it', () => {
+    const serve = new Serve();
+    const refused = vi.fn();
+    const ann = tab('c4', { refused });
+    serve.bad = 'large';
+    put(ann.channel, item('a'));
+    put(ann.channel, item('large'));
+    put(ann.channel, item('b'));
+    serve.connect('c4');
+    expect([...serve.items.keys()]).toEqual(['a', 'b']);
+    expect([...ann.channel.items.keys()]).toEqual(['a', 'b']);
+    expect(refused).toHaveBeenCalledTimes(1);
+    ann.channel.close();
+  });
+
+  it('sends much that waited in changes of a size that the serve takes', () => {
+    const serve = new Serve();
+    const ann = tab('c5');
+    const line = serve.connect('c5');
+    put(ann.channel, item('a'));
+    boardLine('c5', line, true);
+    for (let n = 0; n < 150; n++)
+      put(ann.channel, item('a', { text: String(n).padEnd(30_000, 'x') }));
+    const sizes: number[] = [];
+    const take = serve.take.bind(serve);
+    serve.take = (page, change) => {
+      sizes.push(JSON.stringify(change).length);
+      take(page, change);
+    };
+    serve.connect('c5');
+    expect(serve.items.get('a')!.text).toMatch(/^149x/);
+    expect(Math.max(...sizes)).toBeLessThan(1.1 * 1024 * 1024);
+    ann.channel.close();
+  });
+
   it('takes a refused change off and goes on with the next', () => {
     const serve = new Serve();
     const refused = vi.fn();
@@ -202,7 +313,7 @@ describe('a board in two tabs', () => {
       index: 0,
       count: 1,
       bytes: encodeBinary(
-        text(JSON.stringify({ board: 'chat', revision: 0, last: 0, known: true })),
+        text(JSON.stringify({ board: 'chat', revision: 0, last: 0, known: true, whole: true })),
       ),
     });
     put(ann.channel, ...Array.from({ length: 3000 }, (_, n) => item(`i${n}`)));
