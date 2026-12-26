@@ -67,9 +67,6 @@ type PageJoined struct {
 	// ChangeBytes is the most that a change may take in parts, for a tab that may
 	// change the page. A tab sends a change whole to a host that does not say it.
 	ChangeBytes int `json:"changeBytes,omitempty"`
-	// ChangeBytes is the most that a change may take in parts, for a tab that may
-	// change the page. A tab sends a change whole to a serve that does not say it.
-	ChangeBytes int `json:"changeBytes,omitempty"`
 	// Splits says that a change may have a split, and Follows.
 	Splits bool `json:"splits,omitempty"`
 }
