@@ -1,0 +1,10 @@
+/* The page and the agent in the line under the title of a topic opened on its own (#9479). */
+.topic-place-name {
+  color: var(--tmt-ui-color-text);
+  font-weight: 500;
+}
+a.topic-place-name {
+  text-decoration: underline;
+  text-decoration-color: var(--tmt-ui-color-secondary);
+  text-underline-offset: 3px;
+}

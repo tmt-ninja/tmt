@@ -1238,6 +1238,15 @@ export const text = {
     archived: (at: number) =>
       `Archived ${new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`,
     menu: 'Topic actions',
+    /** Before the name of the page that a topic opened on its own is in. */
+    placeIn: 'Topic in',
+    linkCopied: 'Topic link copied.',
+    /** The first entry of a topic's menu. */
+    open: 'Open on its own',
+    untitled: 'Untitled topic',
+    /** An address that names more than one thing. */
+    choose: (pages: boolean) => (pages ? 'Choose a topic or a page' : 'Choose a topic'),
+    chooseFrom: (code: string) => `More than one matches ${code}. Choose what you want to open.`,
     copyLink: (code: string) => `Copy link to ${code}`,
     copyReference: (code: string) => `Copy reference for ${code}`,
     referenceCopied: 'Topic reference copied',

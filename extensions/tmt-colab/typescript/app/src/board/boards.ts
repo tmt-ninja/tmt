@@ -136,10 +136,13 @@ function showConversation(key: string) {
   const [kind, writer, id] = key.split(':');
   show?.(kind === 'thread' ? { writer: writer!, id: id! } : undefined);
 }
+let pageOpen: string | undefined;
 let pageChat: Conversation | undefined;
-export function onPage(page: string, opens: Show) {
+/** `inTopic`: one topic of the page, whose Chat is a thread and not the page's Chat (#9479). */
+export function onPage(page: string, opens: Show, inTopic = false) {
   show = opens;
-  pageChat = chatOf(page);
+  pageOpen = page;
+  pageChat = inTopic ? undefined : chatOf(page);
   // The trial's way in for an agent's drawing, as `tmt-board-given` is the way out. The record of
   // step 2 replaces both.
   const drawn = (event: Event) => {
@@ -152,6 +155,7 @@ export function onPage(page: string, opens: Show) {
     removeEventListener('pagehide', flush);
     removeEventListener('tmt-board-drawn', drawn);
     show = undefined;
+    pageOpen = undefined;
     pageChat = undefined;
     arriving = undefined;
     closeBoard();
@@ -173,7 +177,7 @@ export const drawOn = (drawing: Drawing) => {
 const boxes = new Map<string, (files: readonly File[]) => void>();
 export function registerBox(conversation: Conversation, take: (files: readonly File[]) => void) {
   boxes.set(conversation.key, take);
-  if (!atHand || conversation.key.startsWith('chat:')) atHand = conversation;
+  if (!atHand || conversation.label === 'Chat') atHand = conversation;
   if (arriving) {
     const drawing = arriving;
     arriving = undefined;
@@ -201,7 +205,7 @@ export const PASSAGE = 'passage';
 /** Which board of which page, as the serve names them. */
 export function boardOf(key: string): readonly [page: string, board: string] {
   const [kind, , thread] = key.split(':');
-  const page = pageChat?.key.slice('chat:'.length) ?? key.split(':')[1]!;
+  const page = pageOpen ?? key.split(':')[1]!;
   return [page, kind === 'thread' ? thread! : 'chat'];
 }
 /** Where a person left a board, in this browser. */
