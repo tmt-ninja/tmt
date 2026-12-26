@@ -27,7 +27,7 @@ for (const width of [1440, 390])
       await trigger(page).click();
       const list = page.getByRole('listbox');
       await expect(list.getByRole('option')).toHaveText([
-        'The page creator (Page creator)',
+        'The page owner (Page owner)',
         'First reviewer',
         'Next builder',
         'An agent with a very long name that has to truncate instead of pushing the line wider',
@@ -82,7 +82,7 @@ test('choosing an agent sends its ID once and the line shows who receives answer
   page,
 }) => {
   await page.goto(fixture());
-  await expect(trigger(page)).toHaveText('The page creator (Page creator)');
+  await expect(trigger(page)).toHaveText('The page owner (Page owner)');
   await expect(trigger(page)).not.toHaveAttribute('data-own');
   await trigger(page).click();
   await page.getByRole('option', { name: 'Next builder', exact: true }).click();
@@ -92,11 +92,11 @@ test('choosing an agent sends its ID once and the line shows who receives answer
   expect((await chosen(page))[0]).toMatch(/^[0-9a-f-]{36}$/);
 });
 
-test('"The page creator" clears the recipient', async ({ page }) => {
+test('"The page owner" clears the recipient', async ({ page }) => {
   await page.goto(fixture('?own=1'));
   await trigger(page).click();
-  await page.getByRole('option', { name: 'The page creator (Page creator)' }).click();
-  await expect(trigger(page)).toHaveText('The page creator (Page creator)');
+  await page.getByRole('option', { name: 'The page owner (Page owner)' }).click();
+  await expect(trigger(page)).toHaveText('The page owner (Page owner)');
   expect(await chosen(page)).toEqual([null]);
 });
 
@@ -146,7 +146,7 @@ test('a directory that is loading, failed, empty or missing offers nothing to ch
   await page.goto(fixture('?directory=failed'));
   await expect(trigger(page)).toBeDisabled();
   await expect(recipient(page)).toContainText(
-    'Agent directory unavailable (COLAB_REMOTE_UNAVAILABLE)',
+    'The list of agents could not be read (COLAB_REMOTE_UNAVAILABLE)',
   );
   await recipient(page).getByRole('button', { name: 'Retry' }).click();
   expect(
@@ -203,7 +203,7 @@ for (const width of [1440, 390])
       await pick.click();
       const list = page.getByRole('listbox');
       await expect(list.getByRole('option')).toHaveText([
-        'The page creator (gui-2)',
+        'The page owner (gui-2)',
         'First reviewer',
         'Next builder',
         'An agent with a very long name that has to truncate instead of pushing the line wider',
@@ -222,7 +222,7 @@ for (const width of [1440, 390])
     });
   }
 
-test('choosing in the editor keeps it open, sends one ID, and clearing follows the creator', async ({
+test('choosing in the editor keeps it open, sends one ID, and clearing follows the owner', async ({
   page,
 }) => {
   const { block, edit, line } = await openEditor(page, { recipients: true });
@@ -232,13 +232,13 @@ test('choosing in the editor keeps it open, sends one ID, and clearing follows t
   await expect(pick).toHaveText('Next builder');
   await expect(edit).toBeVisible();
   expect(await asked(page)).toEqual(['00000000-0000-4000-8000-000000000007']);
-  // The same agent again sends nothing; the creator is one more request with no selector.
+  // The same agent again sends nothing; the owner is one more request with no selector.
   await pick.click();
   await page.getByRole('option', { name: 'Next builder', exact: true }).click();
   expect(await asked(page)).toHaveLength(1);
   await pick.click();
-  await page.getByRole('option', { name: 'The page creator (gui-2)', exact: true }).click();
-  await expect(pick).toHaveText('The page creator (gui-2)');
+  await page.getByRole('option', { name: 'The page owner (gui-2)', exact: true }).click();
+  await expect(pick).toHaveText('The page owner (gui-2)');
   expect(await asked(page)).toEqual(['00000000-0000-4000-8000-000000000007', null]);
   // Choosing again, then Done: the answer card names who receives the answer.
   await pick.click();

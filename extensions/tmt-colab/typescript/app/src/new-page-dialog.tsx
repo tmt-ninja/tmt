@@ -43,10 +43,9 @@ import './new-page-dialog.css';
 const t = text.templates;
 /** The filter field and source chips appear once the list is longer than this. */
 const FILTER_FROM = 6;
-/** The Creator's No agent item; the design system's Select reserves the empty value. */
-const NO_AGENT = 'none';
 const RECENT_KEY = 'colab-recent-templates';
-const CREATOR_KEY = 'colab-new-page-creator';
+/** Named for the creator it held before #9439; the value is the same agent. */
+const OWNER_KEY = 'colab-new-page-creator';
 
 function stored(key: string): string | null {
   try {
@@ -101,7 +100,7 @@ const BLANK = 'blank:';
 const NO_PROJECT = '\u0000none';
 
 /**
- * New page (#5076, #5077): a title, a template from cards, and a creator. Create page makes the
+ * New page (#5076, #5077): a title, a template from cards, and an owner. Create page makes the
  * page on this machine through the owner (`page.new`) and opens it. An attempt that may have
  * reached the owner keeps its operation ID, so a retry after a lost reply finds the page it made.
  */
@@ -134,8 +133,15 @@ function NewPage({
   const form = useTeamFields(transport, management);
   const [query, setQuery] = useState('');
   const [source, setSource] = useState<Source>('all');
-  const agents = form.agents;
-  const [creator, setCreator] = useState<string>(() => stored(CREATOR_KEY) ?? '');
+  const { agents, setOwnerId } = form;
+  // The last page's owner is the next one's, once the list says that the agent is still there.
+  const remembered = useRef(stored(OWNER_KEY));
+  useEffect(() => {
+    if (!agents) return;
+    const last = agents.find((agent) => agent.id === remembered.current);
+    remembered.current = null;
+    if (last) setOwnerId((chosen) => chosen || last.id);
+  }, [agents, setOwnerId]);
   const [project, setProject] = useState(viewProject);
   const theme = useSyncExternalStore(subscribeTheme, getTheme);
   const [error, setError] = useState<string>();
@@ -203,7 +209,6 @@ function NewPage({
     blank && html,
     typeof given === 'object' ? given.reason : undefined,
   );
-  const creatorAgent = agents?.find((agent) => agent.id === creator);
 
   async function create() {
     if (busy || created || !form.valid || !management || (!chosen && !blank)) return;
@@ -217,7 +222,6 @@ function NewPage({
       name,
       chosen?.name ?? BLANK,
       project ?? '',
-      creatorAgent?.id ?? '',
       blank && html,
       form.team,
       form.parent,
@@ -240,10 +244,9 @@ function NewPage({
         ...(form.parent ? { parentPageId: form.parent } : {}),
         ...(form.owner ? { owner: form.owner } : {}),
         ...(project ? { project } : {}),
-        ...(creatorAgent ? { creator: { agent: creatorAgent } } : {}),
       });
       if (chosen) rememberTemplate(chosen.name);
-      store(CREATOR_KEY, creatorAgent?.id ?? '');
+      store(OWNER_KEY, form.owner?.id ?? '');
       if (!alive.current) return;
       onCreated?.(pageId);
       onClose();
@@ -409,6 +412,7 @@ function NewPage({
               </label>
             </fieldset>
             <TeamFields form={form} disabled={busy} onOpen={openPage} />
+            {form.agentError && <p className="new-page-note">{t.agentsUnavailable}</p>}
             <BrowserDisclosure
               summary={chosen ? t.templateLabel + ' · ' + chosen.name : t.chooseTemplate}
               open={initialTemplate ? true : undefined}
@@ -559,37 +563,6 @@ function NewPage({
                     {[...new Set([...(project ? [project] : []), ...projects])].map((name) => (
                       <SelectItem key={name} value={name}>
                         {name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </UiTheme>
-            )}
-          />
-        )}
-        {management && (
-          <BrowserField
-            controlId={`${ids}-creator`}
-            label={t.creatorLabel}
-            descriptionId={`${ids}-creator-note`}
-            description={form.agentError ? t.agentsUnavailable : undefined}
-            renderControl={(props) => (
-              // The design system's Select, as the page view's Group by (#6292); it opens in this
-              // dialog's own layer.
-              <UiTheme theme={theme}>
-                <Select
-                  value={creatorAgent ? creator : NO_AGENT}
-                  disabled={!agents}
-                  onValueChange={(value) => setCreator(value === NO_AGENT ? '' : value)}
-                >
-                  <SelectTrigger {...props} className="tmt:w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NO_AGENT}>{t.noAgent}</SelectItem>
-                    {agents?.map((agent) => (
-                      <SelectItem key={agent.id} value={agent.id}>
-                        {agent.name} · {t.myMachine}
                       </SelectItem>
                     ))}
                   </SelectContent>

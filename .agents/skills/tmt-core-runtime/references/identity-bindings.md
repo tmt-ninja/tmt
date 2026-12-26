@@ -671,10 +671,12 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   caller it cannot verify is that failure line, not a silent success; a turn end stays
   silent. External caller discovery and server-incarnation verification use the earlier of
   the hook's absolute deadline and each operation's existing cap.
-  Hook storage opens wait at most 500 ms. Verified managed Claude SessionStart
-  and embedded Codex lifecycle writes can use the remaining worker budget less
-  100 ms for commit and context completion. Budget exhaustion keeps the
-  unavailable-context behavior.
+  Hook storage opens wait at most 500 ms. Verified managed Claude SessionStart,
+  Pi start and embedded Codex lifecycle writes, before or after launch admission, can use the
+  remaining worker budget less 100 ms for commit and context completion. A start that waited
+  through its own launch admission is learned on that admitted binding, and an admission takes
+  its time only once it holds the writer, so a start staged before it is never later. Budget exhaustion
+  keeps the unavailable-context behavior.
 - With its provisioned queue, Stop durably enqueues capture without taking the Core writer;
   an otherwise current main store with an unavailable queue keeps bounded direct capture. Its finite flusher owns
   capture ingestion, the existing consented Stop usage follow-up and terminal launch diagnostic;
@@ -890,8 +892,9 @@ or X acknowledgment. There is no Digest timer, polling worker or settings instal
   observations, outside transactions.
 - A Ctrl-Z never stops `tmt` while it holds the store lock. The process catches SIGTSTP from
   its start (`process.SuspendBetweenWrites`), and stops with the default action once no store
-  step holds it (`sys.HoldSuspend`: a write, the close checkpoint, opening and compaction).
-  A step that locks the store without `transactOn` needs its own hold. Never catch SIGTSTP
+  step holds it (`sys.HoldSuspend`: a write, opening, closing and compaction). Opening
+  counts for a reader too: the first one writes the WAL index under the write lock.
+  A step that locks a store without `transactOn` needs its own hold. Never catch SIGTSTP
   for one step only: Go drops the signal after `signal.Stop`. SIGSTOP and other signals stay
   unchanged, and a spawned provider has normal signal state.
 - On macOS, SIGCONT also continues the direct children that have left the process group

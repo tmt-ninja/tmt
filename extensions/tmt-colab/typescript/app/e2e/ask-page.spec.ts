@@ -66,7 +66,7 @@ test('Chat retains drafts across close and live edits; only trusted Enter freeze
   await (await pageAction(page.locator('#ask-page-fixture'), 'Comments')).click();
   await expect(page.getByTestId('annotation-row')).toHaveCount(0);
   await (await pageAction(page.locator('#ask-page-fixture'), 'Chat')).click();
-  await run(page, 'syncRecords');
+  await run(page, 'syncOldRecords');
   await expect(
     page.locator('[data-turn-role="user"] .tmt-chat-bubble-body > .markdown-body', {
       hasText: '<script>',
@@ -202,7 +202,7 @@ test('read refusals show ephemeral copy without changing the admitted operation 
   page,
 }) => {
   await mount(page);
-  await run(page, 'syncRecords');
+  await run(page, 'syncOldRecords');
   for (const [code, copy] of [
     ['REMOTE_INPUT_TOO_LARGE', 'Remote rejected the message size. Write a shorter message.'],
     ['REMOTE_STATE_UNAVAILABLE', 'Remote cannot read this operation yet. Check again later.'],
@@ -227,7 +227,7 @@ test('an action error stays through a refresh of the same records and clears whe
   page,
 }) => {
   await mount(page);
-  await run(page, 'syncRecords');
+  await run(page, 'syncOldRecords');
   await run(page, 'refuseRead', 'REMOTE_CORE_UNAVAILABLE');
   await page.getByRole('button', { name: 'Check again' }).click();
   const alert = page.locator('.ask-panel [role=alert]');
@@ -241,7 +241,7 @@ test('an action error stays through a refresh of the same records and clears whe
   const issuedAt = async () => Date.parse((await issued.getAttribute('datetime')) ?? '');
   const before = await issuedAt();
   expect(Number.isFinite(before)).toBe(true);
-  await run(page, 'syncRecords');
+  await run(page, 'syncOldRecords');
   await expect.poll(issuedAt).toBeGreaterThan(before);
   await expect(alert).toContainText('The agent service is unavailable.');
   // The ask itself moved on: its old error no longer describes it.
@@ -1632,6 +1632,33 @@ for (const width of [390, 900])
         'aria-current',
         'location',
       );
+  });
+
+// The browser scrolls to whole pixels, so a heading stands up to half a pixel beside its place.
+for (const width of [1440, 390])
+  test(`the outline marks the heading that a link brought to the top at ${width} (#9381)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await load(page);
+    await run(page, 'mount', { structuredOutline: true, outlineSections: 16 });
+    const stage = page.locator('.structured-page-stage');
+    for (let section = 4; section <= 12; section++) {
+      const heading = stage.getByRole('heading', { name: `Section ${section}`, exact: true });
+      // Each heading a little further below its place, up to the half pixel.
+      await heading.evaluate(
+        (element, below) => {
+          const block = element.closest<HTMLElement>('[data-block-id]')!;
+          block.scrollIntoView({ block: 'start', behavior: 'instant' });
+          const place = parseFloat(getComputedStyle(block).scrollMarginTop);
+          const now = block.getBoundingClientRect().top;
+          block.style.translate = `0 ${place + below - now}px`;
+          window.dispatchEvent(new Event('scroll'));
+        },
+        (section - 4) / 16,
+      );
+      await expectCurrent(page, width, `Section ${section}`, section - 1);
+    }
   });
 
 test('phone outline keeps the tapped heading through a long smooth jump', async ({ page }) => {
@@ -4272,7 +4299,7 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
     presentation: ['Board agent'],
   });
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
-  await run(page, 'setCreatorActivity', 'idle');
+  await run(page, 'setOwnerActivity', 'idle');
   // The owner read runs at the Ask observation's floor while the page is visible.
   await page.clock.runFor(60_000);
   const pill = page.locator('.tmt-ui-topbar:visible .tmt-ui-shell-open');
@@ -4340,7 +4367,7 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
   await expect(send).toBeEnabled();
 
   // While the creator's agent works, Send waits with its reason, and the pill says so.
-  await run(page, 'setCreatorActivity', 'working');
+  await run(page, 'setOwnerActivity', 'working');
   await page.clock.runFor(60_000);
   await expect(send).toBeDisabled();
   await expect(send).toHaveAccessibleDescription(/is working on a request/);
@@ -4376,7 +4403,7 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
     ['unknown', 'is in an unknown state'],
     ['ended', 'is offline'],
   ] as const) {
-    await run(page, 'setCreatorActivity', state);
+    await run(page, 'setOwnerActivity', state);
     await page.clock.runFor(60_000);
     await expect(pill).toHaveAccessibleName(new RegExp(` · Board agent ${phrase}$`));
     await expect(agentMark.locator('.tmt-ui-busy-mark')).toBeHidden();
@@ -4384,12 +4411,12 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
     await expect(tell).toBeEnabled();
   }
   // No activity on the row holds nothing back and says nothing.
-  await run(page, 'setCreatorActivity', null);
+  await run(page, 'setOwnerActivity', null);
   await page.clock.runFor(60_000);
   await expect(send).toBeEnabled();
   await expect(tell).toBeEnabled();
   await expect(pill).not.toHaveAccessibleName(/Board agent/);
-  await run(page, 'setCreatorActivity', 'idle');
+  await run(page, 'setOwnerActivity', 'idle');
   await page.clock.runFor(60_000);
   await expect(send).toBeEnabled();
   await send.click();
@@ -4504,7 +4531,7 @@ for (const width of [1440, 390])
       expect(darkBody).toBe(theme === 'dark');
       const pill = page.locator('.tmt-ui-topbar:visible .tmt-ui-shell-open');
       const mark = pill.locator('.tmt-ui-shell-open-state');
-      await run(page, 'setCreatorActivity', 'idle');
+      await run(page, 'setOwnerActivity', 'idle');
       await page.clock.runFor(60_000);
       await expect(mark).toHaveAttribute('title', 'Board agent is idle');
       await pill.screenshot({ path: shot('pill-idle'), animations: 'disabled' });
@@ -4515,7 +4542,7 @@ for (const width of [1440, 390])
       const panel = page.locator('.tmt-side-panel[aria-label="Page panel"]');
       await expect(panel.getByRole('region', { name: 'Overview', exact: true })).toBeVisible();
       await page.screenshot({ path: shot('panel-idle'), animations: 'disabled' });
-      await run(page, 'setCreatorActivity', 'working');
+      await run(page, 'setOwnerActivity', 'working');
       await page.clock.runFor(60_000);
       await expect(panel.getByRole('button', { name: /^Send to / })).toBeDisabled();
       await expect(mark).toHaveAttribute('title', 'Board agent is working');
@@ -4531,7 +4558,7 @@ for (const width of [1440, 390])
         ['unknown', 'is in an unknown state'],
         ['ended', 'is offline'],
       ] as const) {
-        await run(page, 'setCreatorActivity', state);
+        await run(page, 'setOwnerActivity', state);
         await page.clock.runFor(60_000);
         await expect(mark).toHaveAttribute('title', `Board agent ${words}`);
         await pill.screenshot({ path: shot(`pill-${state}`), animations: 'disabled' });

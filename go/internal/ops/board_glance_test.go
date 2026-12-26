@@ -195,3 +195,225 @@ func TestStatusLineSaysWhatBecameOfMyMessage(t *testing.T) {
 		t.Fatalf("answered: %q", got)
 	}
 }
+
+// Core says after a minute that an idle agent shows no sign of a text. Nothing
+// changes in Core at that moment, so the open board has to ask again itself.
+func TestOpenBoardReadsASilentMessageAgain(t *testing.T) {
+	a, _ := glanceScene(t)
+	a.setGlance(sceneMember, nil)
+	target, member := *a.workspace.Selected, a.snapshot().Roster.Members[sceneMember]
+	session := a.conversation.session(keyOf(a.viewerID(), sceneMember))
+	session.outgoing = nil
+	asks := func(sentAgo, idleFor uint64, phase Phase, feedback deliveryFeedback) bool {
+		now := nowMS()
+		since := now - idleFor
+		member.Activity = ObservedActivity{Phase: phase, SinceMS: &since}
+		session.sent = []restoredSend{{request: "r", atMS: now - sentAgo, messageState: &feedback}}
+		session.silent, a.rowDetails.sentStale = silentRead{}, false
+		a.workingStatusFor(target)
+		first := a.rowDetails.sentStale
+		a.rowDetails.sentStale = false
+		a.workingStatusFor(target)
+		if a.rowDetails.sentStale {
+			t.Error("the same moment is read twice")
+		}
+		return first
+	}
+	delivered := deliveryFeedback{state: feedbackDelivered, text: "delivered"}
+	for _, test := range []struct {
+		name             string
+		sentAgo, idleFor uint64
+		phase            Phase
+		feedback         deliveryFeedback
+		want             bool
+	}{
+		{"a minute has passed", 63_000, 90_000, PhaseIdle, delivered, true},
+		{"not yet", 55_000, 90_000, PhaseIdle, delivered, false},
+		{"idle only now", 90_000, 5_000, PhaseIdle, delivered, false},
+		{"idle for a minute after another turn", 200_000, 63_000, PhaseIdle, delivered, true},
+		{"at work", 90_000, 80_000, PhaseWorking, delivered, false},
+		{"answered", 90_000, 95_000, PhaseIdle, deliveryFeedback{state: feedbackAnswered, text: "answered"}, false},
+		{"long ago", unseenLimitMS + 60_000, unseenLimitMS + 90_000, PhaseIdle, delivered, false},
+	} {
+		if got := asks(test.sentAgo, test.idleFor, test.phase, test.feedback); got != test.want {
+			t.Errorf("%s: asks again %t", test.name, got)
+		}
+	}
+	command := deliveryFeedback{state: feedbackDelivered, text: "sent, a command of the agent's own"}
+	now := nowMS()
+	since := now - 90_000
+	member.Activity = ObservedActivity{Phase: PhaseIdle, SinceMS: &since}
+	session.sent = []restoredSend{{request: "r", atMS: now - 70_000, messageState: &command}}
+	if got := a.workingStatusFor(target); got != "" {
+		t.Errorf("a command waits for no turn: %q", got)
+	}
+}
+
+// A person cannot allow a command that the card has no room to show.
+func TestAPermissionIsReadBeforeItIsAnswered(t *testing.T) {
+	const command = "npm run test:contract -- --update-snapshots && rm -rf build"
+	for _, size := range [][2]uint16{{80, 24}, {80, 30}, {80, 34}, {100, 30}, {80, 40}, {160, 50}} {
+		open := func() (*boardApp, func() string) {
+			a := sceneBoard(t, boardLooks()[0].look)
+			a.focus = 1
+			draw := func() string { return screenOf(a, size[0], size[1]) }
+			draw()
+			a.setGlance(sceneMember, &memberGlance{phase: "menu", answerable: true, menu: &glanceMenu{id: "p", state: "p.0", title: "Do you want to proceed?", hint: "Esc to cancel",
+				body:    []string{"Bash command", "", command, "Run the contract tests", "", "This command requires approval"},
+				options: []glanceOption{{label: "Yes", cursor: true}, {label: "Yes, and don't ask again for: npm run"}, {label: "No"}}}})
+			draw()
+			a.glance.armedMS, a.jobs = 0, nil
+			return a, draw
+		}
+		a, draw := open()
+		screen, seen := draw(), false
+		if strings.Contains(screen, "3  No") {
+			if !strings.Contains(screen, command) {
+				t.Fatalf("%v: choices without the command\n%s", size, screen)
+			}
+			continue
+		}
+		typeText(a, "1 2")
+		a.answerGlance(sceneMember, a.menuOf(sceneMember))
+		if len(a.jobs) != 0 || a.glance.choice != 0 {
+			t.Fatalf("%v: a hidden choice was taken", size)
+		}
+		for range 20 {
+			screen = draw()
+			seen = seen || strings.Contains(screen, command)
+			if strings.Contains(screen, "3  No") {
+				break
+			}
+			a.glance.armedMS = 0
+			pressKey(a, tui.KeyEnter, 0)
+			if len(a.jobs) != 0 {
+				t.Fatalf("%v: Enter answered while reading\n%s", size, screen)
+			}
+		}
+		if !seen || !strings.Contains(screen, "3  No") {
+			t.Fatalf("%v: read %v, then no choices\n%s", size, seen, screen)
+		}
+		pressKey(a, tui.KeyEnter, 0)
+		if len(a.jobs) != 0 {
+			t.Fatalf("%v: the Enter that opened the choices answered", size)
+		}
+		a.glance.armedMS = 0
+		pressKey(a, tui.KeyEnter, 0)
+		if len(a.jobs) != 1 {
+			t.Fatalf("%v: the read request takes its answer", size)
+		}
+
+		// The mouse goes the same way.
+		a, draw = open()
+		draw()
+		for _, hit := range a.glance.hits {
+			if hit.option >= 0 || hit.option == glanceAnswer {
+				t.Fatalf("%v: a click can answer: %+v", size, hit)
+			}
+		}
+
+		// Also with no card at all, and before the first frame of a new menu.
+		a.paintFormCard(tui.EmptyBuffer(tui.NewRect(0, 0, 20, 3)), tui.NewRect(0, 0, 20, 3), a.openForm(a.snapshot(), sceneMember))
+		a.glance.unread, a.glance.armedMS = "", 0
+		pressKey(a, tui.KeyEnter, 0)
+		if len(a.jobs) != 0 || a.notice == nil {
+			t.Fatalf("%v: a form without room was answered", size)
+		}
+	}
+}
+
+func TestAQuestionShowsBeforeARestartThatWaitsForIt(t *testing.T) {
+	a := restartCase(t, "restart-rows", boardLooks()[0].look, [2]uint16{160, 40})
+	if screen := screenOf(a, 160, 40); !strings.Contains(screen, "◷ restarts") {
+		t.Fatal(screen)
+	}
+	a.setGlance(sceneMember, &memberGlance{phase: "menu", answerable: true, menu: &glanceMenu{id: "q", state: "q.0", title: "Which drink?", options: []glanceOption{{label: "Tea", cursor: true}, {label: "Coffee"}}}})
+	if screen := screenOf(a, 160, 40); !strings.Contains(screen, "◆ question") || strings.Contains(screen, "◷ restarts") || !strings.Contains(screen, "⠋ handoff") {
+		t.Fatal(screen)
+	}
+	a.setGlance(sceneMember, nil)
+	if screen := screenOf(a, 160, 40); !strings.Contains(screen, "◷ restarts") {
+		t.Fatal(screen)
+	}
+}
+
+func TestACutRequestOffersNoChoice(t *testing.T) {
+	a, draw := glanceScene(t)
+	show := func(title, options string) string {
+		value, err := Decode([]byte(`{"phase":"menu","answerable":true,"menu":{"id":"` + title + `","state":"` + title + `","title":"` + title + `","body":["rm -rf build"],"hint":"Esc to cancel","cut":true,"options":[` + options + `]}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.focus = 1
+		a.setGlance(sceneMember, parseGlance(value))
+		screen := draw()
+		a.glance.armedMS, a.jobs, a.notice = 0, nil, nil
+		return screen
+	}
+	screen := show("Do you want to proceed?", `{"label":"Yes","cursor":true},{"label":"No"}`)
+	if strings.Contains(screen, "1  Yes") || !strings.Contains(screen, "Only a part of this request can be read here · t answers in the terminal") || !strings.Contains(screen, "Esc Cancel") {
+		t.Fatal(screen)
+	}
+	typeText(a, "1")
+	pressKey(a, tui.KeyEnter, 0)
+	if len(a.jobs) != 0 || a.notice == nil {
+		t.Fatal("a cut request was answered")
+	}
+	for _, hit := range a.glance.hits {
+		if hit.option != glanceCancel {
+			t.Fatalf("a click can answer: %+v", hit)
+		}
+	}
+	const text = `{"label":"Tea","cursor":true},{"label":"Type something.","text":true}`
+	if screen := show("Do you want to proceed?", text); strings.Contains(screen, "1  Tea") {
+		t.Fatal(screen)
+	}
+	// A question asks for no permission.
+	if screen := show("Which drink?", text); !strings.Contains(screen, "1  Tea") {
+		t.Fatal(screen)
+	}
+}
+
+// What the person saw is what the key answers.
+func TestAKeyNeverAnswersARequestThatWasNotDrawn(t *testing.T) {
+	a, draw := glanceScene(t)
+	a.focus = 1
+	ask := func(id string) {
+		a.setGlance(sceneMember, &memberGlance{phase: "menu", answerable: true, menu: &glanceMenu{id: id, state: id + ".0", title: "Allow " + id + "?", options: []glanceOption{{label: "Yes", cursor: true}, {label: "No"}}}})
+	}
+	ask("one")
+	draw()
+	a.glance.armedMS, a.jobs = 0, nil
+	var answer glanceHit
+	for _, hit := range a.glance.hits {
+		if hit.option == glanceAnswer {
+			answer = hit
+		}
+	}
+	click := func() {
+		a.glanceMouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: answer.area.X, Row: answer.area.Y})
+	}
+	ask("two")
+	for range 2 {
+		pressKey(a, tui.KeyEnter, 0)
+		click()
+		a.glance.armedMS = 0 // However long the frame takes.
+	}
+	if len(a.jobs) != 0 {
+		t.Fatal("the choice for the old request answered the new one")
+	}
+	draw()
+	pressKey(a, tui.KeyEnter, 0)
+	click()
+	if len(a.jobs) != 0 || a.glance.armedMS == 0 {
+		t.Fatal("the half second counts from the frame that drew the card")
+	}
+	armed := a.glance.armedMS
+	if draw(); a.glance.armedMS != armed {
+		t.Fatal("a later frame of the same card starts it again")
+	}
+	a.glance.armedMS = 0
+	if pressKey(a, tui.KeyEnter, 0); len(a.jobs) != 1 {
+		t.Fatal("the drawn request takes its answer")
+	}
+}

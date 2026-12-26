@@ -2,6 +2,10 @@
 # in place of ten runs by hand. Advisory: its job names match no required check. Read-only, no
 # secrets, no cache writes; typescript/scripts/repeat-runs.mjs owns the selection and the runs.
 #
+# The ten runs are shared out over the jobs of `repeat`, each named after the runs it makes: ten
+# rounds of a slow package do not fit into one job (#9527). Proved only when all of them are green;
+# a job that is ended early is cancelled, and its runs prove nothing.
+#
 # Green: every named test passed in all its runs; what the selection could not trace to a test was
 # not run. Skipped: nothing was proved; start it again later, or make the runs by hand. Linux only:
 # a test that only macOS runs still needs its runs on a Mac.
@@ -69,12 +73,23 @@ jobs:
         run: node typescript/scripts/repeat-runs.mjs plan
 
   repeat:
-    name: Ten runs of the changed process tests
+    name: Runs ${{ matrix.runs }} of 10 of the changed process tests${{ matrix.load }}
     needs: select
     # Skipped is shown as skipped; the selection job's warning says why.
     if: needs.select.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      # A failure in one job says nothing about the runs of the others.
+      fail-fast: false
+      matrix:
+        # Even runs are under load and take twice as long, so they have two jobs.
+        include:
+          - runs: 1 3 5 7 9
+          - runs: 2 4 6
+            load: ' under load'
+          - runs: 8 10
+            load: ' under load'
     env:
       CGO_ENABLED: '0'
     steps:
@@ -114,11 +129,16 @@ jobs:
           mkdir -p ../rust/target/debug && cp bin/tmt-driver-herdr ../rust/target/debug/
           go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version
           CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/ ./test/fixtures/runtime-caller-fixture ./test/fixtures/colab-runtime-fixture
+      - name: Prepare Ruby before the lockfile tests
+        # The first start on a runner reads 6 MB from a cold disk, which once took more than the parser's 5 s (#9501).
+        if: needs.select.outputs.ts == 'true'
+        run: ruby -rpsych -rjson -e 'JSON.generate(Psych.parse_stream("a").children.length)'
       - name: Prepare pinned Cargo before historical release fixtures
         if: needs.select.outputs.ts == 'true'
         working-directory: typescript/test/fixtures/cargo
         run: env -u RUSTUP_TOOLCHAIN cargo --version
-      - name: Run ten times, half under load
+      - name: Make this job's runs
         env:
+          RUNS: ${{ matrix.runs }}
           SELECTION: ${{ needs.select.outputs.selection }}
         run: env -u TMUX -u TMUX_PANE node typescript/scripts/repeat-runs.mjs run

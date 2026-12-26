@@ -1,4 +1,4 @@
-import { classify } from './connection-state.js';
+import { classify, passes } from './connection-state.js';
 
 /** At most `limit` automatic reopens inside `windowMs`; a page that keeps failing then stops. */
 export class ReadmitBudget {
@@ -24,17 +24,45 @@ export function nextMountProbeDelay(delayMs: number): number {
   return Math.min(delayMs * 2, 30_000);
 }
 
+/** How often a view may fail alike while Colab answers: over 15 seconds, by the probe's waits. */
+const FAILURES_WHILE_ANSWERED = 5;
+
+/**
+ * Tells a fault of this app from a stop of Colab (#9434): both can be a `TypeError`, but only the
+ * fault comes again each time while Colab answers the whole time.
+ */
+export class AnsweredFailures {
+  #failure: string | undefined;
+  #tries = 0;
+  /** Colab answered and the view is tried again, after `error`. `away`: it had not answered before,
+   * so this was a stop, and the count begins again. */
+  again(error: unknown, away: boolean): void {
+    const failure = String(error);
+    this.#tries = away ? 0 : failure === this.#failure ? this.#tries + 1 : 1;
+    this.#failure = failure;
+  }
+  /** Whether waiting any longer for `error` to pass would promise too much. */
+  stays(error: unknown): boolean {
+    return (
+      error instanceof TypeError &&
+      String(error) === this.#failure &&
+      this.#tries >= FAILURES_WHILE_ANSWERED - 1
+    );
+  }
+}
+
 /** A failed reopen worth another attempt: a readmittable refusal or a cause nobody classified. */
 export function retryableReopen(error: Error): boolean {
   const { recovery, cause } = classify(error);
-  return recovery === 'reopen' || cause === 'generic';
+  return recovery === 'reopen' || cause === 'generic' || passes(error);
 }
 
 export type Reopened<T> = { readonly value: T } | { readonly error: Error };
 
 /**
  * Reopen a page for its new epoch, retrying a lagging epoch or a transient refusal with the
- * delays above. A refusal that says the access ended, or the last failed attempt, is the answer.
+ * delays above. A refusal that says the access ended, or the last failed attempt, is the answer; a
+ * failure that passes is no answer.
  */
 export async function reopenWithBackoff<T>(
   open: () => Promise<T>,
@@ -48,7 +76,9 @@ export async function reopenWithBackoff<T>(
   const delays = options.delays ?? READMIT_DELAYS_MS;
   const wait = options.wait ?? waitReadmitDelay;
   let last = new Error('Reopen aborted');
-  for (const delay of delays) {
+  // One that passes is waited out, however long Colab is away (#8174).
+  for (let index = 0; index < delays.length || passes(last); index++) {
+    const delay = delays[Math.min(index, delays.length - 1)]!;
     if (delay > 0) await wait(delay, options.signal);
     if (options.signal.aborted) return { error: last };
     try {

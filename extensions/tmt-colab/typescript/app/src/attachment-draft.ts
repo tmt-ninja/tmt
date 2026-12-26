@@ -61,6 +61,8 @@ export class AttachmentDraft {
   #listeners = new Set<() => void>();
   #snapshot: DraftSnapshot;
   #previews = new Map<string, Promise<string | undefined>>();
+  /** How far each chip's upload came; what goes on after a cut goes on from there. */
+  #reached = new Map<string, { sent: number; total: number }>();
   /** The binding is read at each use: it may appear or be replaced while the composer lives. */
   constructor(
     private source: () => AttachmentBinding | undefined,
@@ -95,16 +97,22 @@ export class AttachmentDraft {
     if (chip) chip.state = state;
     this.#emit();
   }
-  /** The part of the picked bytes that is stored, 0 to 100. */
+  #progress(id: string, sent: number, total: number) {
+    this.#reached.set(id, { sent, total });
+    this.#set(id, { kind: 'uploading', sent, total });
+  }
+  /** The part of the picked bytes that is stored, 0 to 99: they are read back before the message is
+   * recorded, and only that ends it. */
   get uploaded() {
     let done = 0,
       all = 0;
-    for (const { size, state } of this.#chips) {
+    for (const { id, size, state } of this.#chips) {
       all += size;
+      const reached = state.kind === 'unknown' ? this.#reached.get(id) : state;
       if (state.kind === 'stored') done += size;
-      else if (state.kind === 'uploading') done += (size * state.sent) / state.total;
+      else if (reached && 'sent' in reached) done += (size * reached.sent) / reached.total;
     }
-    return all ? Math.floor((100 * done) / all) : 0;
+    return all ? Math.min(99, Math.floor((100 * done) / all)) : 0;
   }
   get uploading() {
     return this.#chips.some((c) => c.state.kind === 'uploading');
@@ -164,6 +172,7 @@ export class AttachmentDraft {
     if (!chip || chip.state.kind === 'uploading') return;
     this.#chips = this.#chips.filter((c) => c !== chip);
     this.#previews.delete(id);
+    this.#reached.delete(id);
     this.#release(chip.state);
     this.#emit();
   }
@@ -188,12 +197,12 @@ export class AttachmentDraft {
     const chip = this.#chips.find((c) => c.id === id);
     if (!chip || chip.state.kind !== 'unknown') return;
     const { original } = chip.state;
-    this.#set(id, { kind: 'uploading', sent: 0, total: 1 });
+    this.#set(id, { kind: 'uploading', ...(this.#reached.get(id) ?? { sent: 0, total: 1 }) });
     try {
       const stored = await this.binding.resume(
         original,
         { filename: chip.filename, size: chip.size },
-        (sent, total) => this.#set(id, { kind: 'uploading', sent, total }),
+        (sent, total) => this.#progress(id, sent, total),
       );
       this.#set(id, { kind: 'stored', stored });
     } catch (error) {
@@ -224,7 +233,7 @@ export class AttachmentDraft {
         const stored = await this.binding.upload(
           { filename: chip.filename, mediaType: chip.mediaType, bytes: chip.bytes },
           this.target?.() ?? { kind: 'message', messageId: this.#messageId },
-          (sent, total) => this.#set(chip.id, { kind: 'uploading', sent, total }),
+          (sent, total) => this.#progress(chip.id, sent, total),
         );
         if (old) void this.binding.discard(old);
         this.#set(chip.id, { kind: 'stored', stored });
@@ -265,6 +274,15 @@ export class AttachmentDraft {
     for (const { id, state } of this.#chips) if (state.kind === 'unknown') await this.check(id);
     return true;
   }
+  /** An explicit second try of the whole message: a part that was cut off goes on where it stopped,
+   * and what was refused goes again. Waits up to `ms` for a lost connection. */
+  async again(ms: number): Promise<void> {
+    const { line } = this.binding;
+    if (line && !this.binding.line?.()) await this.reconnected(Date.now() + ms);
+    for (const { id, state } of this.#chips)
+      if (state.kind === 'unknown') await this.check(id);
+      else this.retry(id);
+  }
   /** The page moved after these originals froze their base. */
   stale(ids: readonly string[]) {
     for (const chip of this.#chips)
@@ -287,6 +305,7 @@ export class AttachmentDraft {
   dispose() {
     this.#messageId = crypto.randomUUID();
     this.#previews.clear();
+    this.#reached.clear();
     for (const chip of this.#chips) this.#release(chip.state);
     this.#chips = [];
   }

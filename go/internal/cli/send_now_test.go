@@ -88,6 +88,8 @@ func TestSendNowUncertainPasteIsNeverRepeated(t *testing.T) {
 	if err := json.Unmarshal(run(0, "talk", "Worker", message, "--identity", "Sender", "--detach"), &queued); err != nil || queued.RequestID == "" {
 		t.Fatalf("queued = %+v, %v", queued, err)
 	}
+	// Past the hour of an ordinary wake: the text must still reach the pane.
+	app.requests = storage.NewRequestService(store, laterClock{2 * core.RequestMinExpiryMs})
 	checkError := func(raw []byte, code string) {
 		t.Helper()
 		var report struct{ Error struct{ Code string } }

@@ -23,8 +23,8 @@ non-stolen focus and Return to Remote behavior. Failed setup never enables enrol
 manual/foreign-origin/expiry/proof controls remain.
 
 `go/internal/adapters/remote/door/pages.go` embeds the door assets with
-`go:embed`. It joins the shared `static.css` and `shell-current-menu.css`
-with Remote's `pages.css` and `tmt-settings.css`, in that order.
+`go:embed`. It joins the shared `static.css`, `shell-current-menu.css` and
+`busy-steps.css` with Remote's `pages.css` and `tmt-settings.css`, in that order.
 `pages_test.go` compares embedded bytes with the browser UI and Remote
 sources and checks served bytes, content types and policy. Neither the Go
 build nor installed serving runs Node or a generator. The shared package owns

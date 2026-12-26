@@ -63,9 +63,10 @@ func TestDirectDispatchRecoversReceiptWithoutReplayWake(t *testing.T) {
 		fresh.Wake == nil || *fresh.Wake != (core.DirectDispatchWake{SenderName: "Alice", Message: input.Message}) {
 		t.Fatalf("fresh dispatch = %+v, %v", fresh, err)
 	}
-	// The native queued path commits nine changes before the host wake claim and settlement.
-	if delta := roomFixtureCursor(t, store) - beforeDispatch; delta != 9 {
-		t.Fatalf("fresh dispatch advanced cursor by %d, want 9", delta)
+	// The queued path commits nine changes and the message's place in the
+	// timeline before the host wake claim and settlement.
+	if delta := roomFixtureCursor(t, store) - beforeDispatch; delta != 10 {
+		t.Fatalf("fresh dispatch advanced cursor by %d, want 10", delta)
 	}
 	item := fresh.Receipt.Items[0]
 	if item.RecipientID != input.RecipientID || item.Acceptance != core.DispatchQueued {

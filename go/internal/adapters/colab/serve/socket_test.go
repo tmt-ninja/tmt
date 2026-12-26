@@ -42,7 +42,10 @@ func TestMain(m *testing.M) {
 		os.Exit(colabpages.Run(func() int { return serveUntilKilled(os.Args[2]) }))
 	}
 	if len(os.Args) == 3 && os.Args[1] == "__share" {
-		os.Exit(shareUntilKilled(os.Args[2]))
+		os.Exit(shareUntilKilled(os.Args[2], func(l net.Listener) net.Listener { return l }))
+	}
+	if len(os.Args) == 3 && os.Args[1] == "__share-end-unanswered" {
+		os.Exit(shareUntilKilled(os.Args[2], func(l net.Listener) net.Listener { return &unanswered{Listener: l} }))
 	}
 	watchLockOrder()
 	os.Exit(colabpages.Twice(m, func(m interface{ Run() int }) int { return clitest.RunGuarded(m, false) }))
@@ -904,8 +907,9 @@ esac
 		t.Fatal(retry)
 	}
 	rev = read().Revision
+	// The owner's own tab from before #9439: an answer with the next step, and no write.
 	creator := meta(82, "creator.set", object{"agent": owner})
-	if creator["state"] != "committed" || read().Content["meta"].(object)["creator"].(object)["agent"].(object)["id"] != id(84) {
+	if creator["state"] != "rejected" || creator["message"] != creatorGone || read().Revision != rev {
 		t.Fatal(creator)
 	}
 }
@@ -913,7 +917,6 @@ esac
 func TestStructuredSelectionRejectsInjectedFields(t *testing.T) {
 	for action, bodies := range map[string][]object{
 		"page.set":       {{"agent": nil}, {"owner": object{"id": id(3), "name": "label"}}, {"owner": " padded"}, {"owner": "a\nb"}},
-		"creator.set":    {{"agent": object{"id": id(3), "name": "label"}, "machineId": id(4)}},
 		"question.agent": {{"id": id(3), "selector": nil}, {"id": id(3), "agent": object{}}, {"id": id(3), "selector": "recipient", "name": "label"}},
 	} {
 		for _, body := range bodies {

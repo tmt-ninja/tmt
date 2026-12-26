@@ -1,0 +1,26 @@
+{
+  "id": "QA-404",
+  "title": "A phone whose clock is wrong is told so, and gets in once it is right",
+  "area": "colab",
+  "severity": "medium",
+  "origin": [9382],
+  "start": [
+    "A test build that opens Colab for the owner's phone, with pages made for the test only.",
+    "A real phone that is paired and confirmed, and has opened a page once."
+  ],
+  "steps": [
+    "On the phone, turn off the automatic time and set the clock 3 minutes back. Open the page again.",
+    "Turn the automatic time on again, and go back to the browser without a reload.",
+    "Do both steps once more with the clock 3 minutes ahead."
+  ],
+  "expect": [
+    "The phone says \"Check the clock\", and that its clock is about 3 minutes behind, or ahead of, the machine that runs Remote.",
+    "With the clock right again, the page opens by itself within 30 seconds. The phone is not paired again."
+  ],
+  "symptom": [
+    "The phone says that the space could not be opened and that it may have made too many requests. Nobody thinks of the clock."
+  ],
+  "control": "The same phone opens the page while its clock is right.",
+  "needs": { "platform": ["macos", "linux"], "tools": ["phone"], "provider": "none" },
+  "automated_by": "acceptance/clock.spec.ts moves the clock inside a browser. Only a real phone shows what its own clock setting does"
+}

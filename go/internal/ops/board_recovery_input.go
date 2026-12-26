@@ -684,11 +684,7 @@ func (a *boardApp) openRecovery() {
 	// The controller is never replaced while the board lives: its store and
 	// submitted results survive closing the window.
 	if a.recovery == nil {
-		zone := a.localZone
-		if zone == nil {
-			zone = time.Local
-		}
-		a.recovery = newRecoveryController(zone)
+		a.recovery = newRecoveryController(a.zone())
 	}
 	a.recoveryRun(a.recovery.open())
 }

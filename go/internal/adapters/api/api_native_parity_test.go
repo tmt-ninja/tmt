@@ -857,8 +857,32 @@ func TestAPITimelineEntriesMatchNativeBytes(t *testing.T) {
 			input["before"] = next
 		}
 		answers[w.rt.name] = strings.Join(pages, "")
-		if !strings.Contains(answers[w.rt.name], `"kind":"failure"`) || !strings.Contains(answers[w.rt.name], `"availability":"unavailable"`) {
+		if !strings.Contains(answers[w.rt.name], `"kind":"failure"`) || !strings.Contains(answers[w.rt.name], `"availability":"unavailable"`) ||
+			!strings.Contains(answers[w.rt.name], `"atMs":`) {
 			t.Fatalf("fixture did not produce every entry kind: %s", answers[w.rt.name])
+		}
+	})
+}
+
+// A message that waits is in the page only when it is asked for, with its state
+// and without an acknowledgement key.
+func TestAPITimelineShowsWaitingMessagesWhenAsked(t *testing.T) {
+	t.Parallel()
+	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
+		sender, id := w.identity("Asker"), w.identity("Waiting Agent")
+		w.jsonCLI("talk", "Waiting Agent", "please check", "--detach", "--identity", sender)
+		if page := w.api("responses.timeline", map[string]any{"identityId": id}); page.status != 0 || len(page.body["entries"].([]any)) != 0 {
+			t.Fatalf("the plain read shows a waiting message: %s", page.stdout)
+		}
+		page := w.api("responses.timeline", map[string]any{"identityId": id, "includeWaiting": true})
+		if page.status != 0 || len(page.body["entries"].([]any)) != 1 {
+			t.Fatalf("timeline = %s", page.stdout)
+		}
+		entry := page.body["entries"].([]any)[0].(map[string]any)
+		state, _ := entry["messageState"].(map[string]any)
+		if entry["delivery"] != "pending" || entry["text"] != "please check" || entry["sentAtMs"] == nil ||
+			state["state"] == nil || state["canSendNow"] == nil || entry["acknowledgements"] != nil || entry["inputBatchId"] != nil {
+			t.Fatalf("entry %v", entry)
 		}
 	})
 }

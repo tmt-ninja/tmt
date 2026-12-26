@@ -1,3 +1,4 @@
+import { heldSends } from './harness/held-sends.js';
 import { execFile } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -194,7 +195,81 @@ for (const viewport of [
     });
   });
 
-// Hold the completion notification of a real draft write until all pointer events have arrived.
+test('a tab pressed right after typing asks nothing while the browser stores slowly (#9344)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'owner');
+    const colab = (...args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const create = (title: string) =>
+      colab('page', 'create', '--title', title, '--structured', '--no-open') as {
+        pageId: string;
+        path: string;
+      };
+    const a = create('First draft');
+    const b = create('Second draft');
+    const { blockIds } = colab(
+      'block',
+      'insert',
+      a.pageId,
+      '--type',
+      'paragraph',
+      '--text',
+      'Plan',
+    ) as { blockIds: string[] };
+    const page = await owner.context.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // Every write of a draft keeps its transaction open for 150 ms.
+    await page.addInitScript(() => {
+      for (const name of ['put', 'delete'] as const) {
+        const write = IDBObjectStore.prototype[name] as (...args: unknown[]) => IDBRequest;
+        (IDBObjectStore.prototype as unknown as Record<string, unknown>)[name] = function (
+          this: IDBObjectStore,
+          ...args: unknown[]
+        ) {
+          const request = write.apply(this, args);
+          const key = name === 'put' ? args[1] : args[0];
+          if (typeof key === 'string' && /^(owner-)?block-drafts:/.test(key)) {
+            const until = performance.now() + 150;
+            const hold = () => {
+              if (performance.now() < until) this.get(key).onsuccess = hold;
+            };
+            hold();
+          }
+          return request;
+        };
+      }
+    });
+    const asked: string[] = [];
+    page.on('dialog', (dialog) => {
+      asked.push(dialog.message());
+      void dialog.accept();
+    });
+    const url = new URL(a.path, door.origin);
+    url.searchParams.set('tabs', `-,${b.pageId}`);
+    await page.goto(url.href);
+    const tab = (id: string) => page.locator(`[data-document-tab="${id}"]`);
+    const block = page.locator(`[data-block-id="${blockIds[0]!}"]`);
+    let words = 'Plan';
+    for (const word of ['one', 'two', 'three', 'four', 'five', 'six']) {
+      await expect(page.locator('.page-connection .status-label')).toHaveText('Live');
+      await expect(block).toContainText(words);
+      await block.click();
+      await block.locator('[contenteditable="true"]').press(textEnd);
+      await page.keyboard.type(` ${word}`);
+      words += ` ${word}`;
+      await tab(b.pageId).click();
+      await expect(tab(b.pageId)).toHaveAttribute('aria-selected', 'true');
+      await page.goBack();
+      await expect(tab(a.pageId)).toHaveAttribute('aria-selected', 'true');
+    }
+    await expect(block).toContainText(words);
+    expect(asked).toEqual([]);
+  });
+});
+
+// Hold the completion notification of a real draft write until all pointer events have arrived, and
+// the page's own sends with it: text that the page has taken needs no draft and no wait (#9344).
 type HeldVisit = Window & { releaseDraft?: () => void; pushes: string[] };
 for (const action of ['drag', 'double click', 'B then C'] as const)
   test(`QA-074 tab choice while storing text: ${action}`, async () => {
@@ -230,6 +305,7 @@ for (const action of ['drag', 'double click', 'B then C'] as const)
           ]),
         ) as { blockIds: string[] }
       ).blockIds[0]!;
+      const sends = await heldSends(owner.context);
       const page = await owner.context.newPage();
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.addInitScript(() => {
@@ -286,6 +362,7 @@ for (const action of ['drag', 'double click', 'B then C'] as const)
         };
         return history.length;
       });
+      sends.hold();
       await page.keyboard.insertText(' tomorrow');
       await page.waitForFunction(() => !!(window as unknown as HeldVisit).releaseDraft, undefined, {
         timeout: 10000,
@@ -320,6 +397,7 @@ for (const action of ['drag', 'double click', 'B then C'] as const)
         (window as unknown as HeldVisit).releaseDraft!();
         return { frames, stop: () => cancelAnimationFrame(frame) };
       });
+      sends.release();
       const chosen = action === 'B then C' ? c : b;
       await expect(tab(chosen.pageId)).toHaveAttribute('aria-selected', 'true');
       await expect(live).toHaveText('Live');

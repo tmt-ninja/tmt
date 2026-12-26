@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { openCard } from '../test/comments-region.js';
 import { pageAction } from '../test/page-actions.js';
 import { rgb, tokens } from './tokens.js';
-import { expectAnswered, openAnsweredQuestion } from './question-line.js';
+import { expectAnswered, expectSending, openAnsweredQuestion } from './question-line.js';
 import { chooseTheme } from '../test/shell-menu.js';
 const fixture = '/test/ask-page-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
@@ -43,11 +43,12 @@ async function mount(page: Page, question = {}, options = {}) {
   ).toBeVisible();
   return card;
 }
-async function send(page: Page) {
+/** `Not delivered` when the agent could not be asked: only a told agent makes it `Answered`. */
+async function send(page: Page, state: 'Answered' | 'Not delivered' = 'Answered') {
   const card = page.locator('.question-group-card');
   await card.getByRole('button', { name: /^Send answer/ }).press('Enter');
   const line = card.locator('.question-line');
-  await expect(line).toHaveAttribute('aria-label', /Answered:/);
+  await expect(line).toHaveAttribute('aria-label', new RegExp(`${state}:`));
   await openAnsweredQuestion(line);
   await expect(card.getByRole('button', { name: 'Change answer', exact: true })).toBeEnabled();
 }
@@ -413,10 +414,11 @@ test('answering a card moves the page once, however late the record and the Ask 
   await run(page, 'releaseQuestionView');
   // The record has landed once the answer's history stands in the folded card.
   await expect(card.locator('.question-history').first()).toBeAttached();
-  await expect(card.locator('.question-line')).toHaveAttribute('aria-label', /Answered:/);
+  await expect(card.locator('.question-line')).toHaveAttribute('aria-label', /Not sent yet:/);
   await page.waitForTimeout(600);
   await slotStep(page, 'ask');
   await run(page, 'resumePrepare');
+  await expect(card.locator('.question-line')).toHaveAttribute('aria-label', /Answered:/);
   await expect(card.locator('.question-line')).toHaveAttribute('aria-expanded', 'false');
   await page.waitForTimeout(600);
   // The sampler sees every frame: the one fold is Send's; the record and the Ask move nothing.
@@ -468,7 +470,7 @@ test('a verified answer before Ask completion releases its recorded draft, with 
       await card.getByRole('button', { name: /^Send answer/ }).click();
       // The answer stands on its folded line at once; no step is spelled out.
       const line = card.locator('.question-line');
-      await expectAnswered(line, `${change ? 'Change it' : 'Keep it'}`);
+      await expectSending(line, `${change ? 'Change it' : 'Keep it'}`);
       await expect(line).toHaveAttribute('aria-expanded', 'false');
       await expect(page.getByText('Sending…', { exact: true })).toHaveCount(0);
       await expect(page.getByText(/waiting for the verified view/)).toHaveCount(0);
@@ -478,6 +480,7 @@ test('a verified answer before Ask completion releases its recorded draft, with 
       expect((await run(page, 'proof')).sends).toHaveLength(change ? 1 : 0);
       await run(page, 'resumePrepare');
       await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(change ? 2 : 1);
+      await expectAnswered(line, `${change ? 'Change it' : 'Keep it'}`);
       await expect(card.locator('.question-line')).toHaveAttribute('aria-expanded', 'false');
       await card.locator('.question-line').click();
       await expect(card.getByRole('button', { name: 'Change answer', exact: true })).toBeEnabled();
@@ -599,8 +602,9 @@ test('uncertain delivery keeps the answer and never resends automatically', asyn
   await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
   await run(page, 'questionAsk', 'uncertain');
   await expect(card.getByTestId('ask-state')).toHaveAttribute('data-state', 'uncertain');
-  await expect(card.getByRole('button', { name: 'Ask again', exact: true })).toHaveCount(0);
-  await card.getByRole('button', { name: 'Check again', exact: true }).click();
+  // Offered, of the same operation (#9404), and never done by itself.
+  await expect(card.getByRole('button', { name: 'Ask again', exact: true })).toHaveCount(1);
+  await expect(card.getByRole('button', { name: 'Check again', exact: true })).toHaveCount(0);
   expect((await run(page, 'proof')).sends).toHaveLength(1);
   expect((await run(page, 'discussionProof'))[0].comments).toHaveLength(1);
 });
@@ -610,11 +614,12 @@ test('preparation refusal retains its comment and explicit retry creates no seco
 }) => {
   const card = await mount(page, {}, { prepareFailures: 1 });
   await card.getByLabel('Keep it', { exact: true }).check();
-  await send(page);
+  await send(page, 'Not delivered');
   await expect(card.getByTestId('recipient-failure')).toBeVisible();
   expect((await run(page, 'proof')).sends).toHaveLength(0);
   await card.getByRole('button', { name: 'Ask again', exact: true }).click();
   await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
+  await expect(card.locator('.question-line')).toHaveAttribute('aria-label', /Answered:/);
   expect((await run(page, 'discussionProof'))[0].comments).toHaveLength(1);
 });
 
@@ -839,7 +844,7 @@ test('question starts as a card and folds to a 32px answered strip', async ({ pa
 test('an answer appears once with its edit and Ask retry actions', async ({ page }) => {
   const card = await mount(page, {}, { prepareFailures: 1 });
   await card.getByLabel('Keep it', { exact: true }).check();
-  await send(page);
+  await send(page, 'Not delivered');
   const entry = card.locator('.question-answer-record');
   await expect(entry).toHaveCount(1);
   await expect(entry).toContainText('Your answer');

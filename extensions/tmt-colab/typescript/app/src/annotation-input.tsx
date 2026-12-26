@@ -32,7 +32,7 @@ import {
   type ComposerEdit,
   type ComposerRecovery,
 } from './components/message-composer-edit.js';
-import type { CreatorTarget } from './creator-default.js';
+import type { RegisteredAgent } from './question-registry.js';
 import { messageRecipient, recipientEdit, recipientMatches } from './message-recipient.js';
 import {
   messageSendRefusal,
@@ -51,7 +51,7 @@ import type { AskBinding, PageAsk } from './ask-panel.js';
 import type { ThreadBinding } from './thread-store.js';
 import { MessageEchoContext, messageEcho, type MessageEcho } from './message-echo.js';
 import { captureConversation } from './thread-store.js';
-import { PendingMessageContext } from './draft-store.js';
+import { copiedMessage, PendingMessageContext } from './draft-store.js';
 import {
   anchorContext,
   COMMENT_BYTES,
@@ -71,13 +71,20 @@ export type { MessageSendFailure } from './comment-send.js';
 const sameKey = (a: { machine?: string; agent: string }, b: { machine?: string; agent: string }) =>
   a.machine === b.machine && a.agent === b.agent;
 
+/** A draft that holds the default mention and no word of the writer's. */
+const untouchedDefault = ({ value, edited, mentions }: ComposerEdit) =>
+  !edited && !!mentions?.[0]?.defaultCreator && value.trimEnd().length === mentions[0].range.end;
+
 /** A trusted page action captured a send independently of the live composer draft. */
 export type QuickChatSend = {
   id: string;
-  creator: CreatorTarget;
+  owner: RegisteredAgent;
   body: string;
   consumed(): void;
 };
+
+/** How long a Retry of a message with files waits for a lost connection to come back. */
+const RETRY_RECONNECT_MS = 30_000;
 
 /** One trusted input. Enter is an explicit effect; disclosure never prepares or sends an intent. */
 export function AnnotationInput({
@@ -87,7 +94,7 @@ export function AnnotationInput({
   thread,
   asks,
   title,
-  creationRecipient,
+  owner,
   initialValue,
   questionTopic,
   diagramReport,
@@ -103,6 +110,7 @@ export function AnnotationInput({
   onUnsent,
   blocked,
   recoveryRequired = false,
+  keepsTyping = false,
   connectionPresentation,
   archived = false,
   cancel,
@@ -119,8 +127,8 @@ export function AnnotationInput({
   thread?: ThreadView;
   asks: readonly PageAsk[];
   title: string;
-  /** Admitted page UUIDs select the recipient; an optional label is display only. */
-  creationRecipient?: CreatorTarget & { label?: string };
+  /** The page's owner, whom a new message asks by default; the name is display only. */
+  owner?: RegisteredAgent;
   /** A draft kept from an earlier close of the same selection. */
   initialValue?: string;
   /** Visible subject of a pre-answer discussion. Only the sent text includes the subject. */
@@ -146,6 +154,9 @@ export function AnnotationInput({
   blocked: boolean;
   /** Recovery keeps local editing available; blocked still fences every publish. */
   recoveryRequired?: boolean;
+  /** While `blocked` holds the send, the field takes text: switched off, it would drop the caret
+   * under the person each time (#9465). */
+  keepsTyping?: boolean;
   connectionPresentation?: ComposerConnectionPresentation;
   archived?: boolean;
   cancel(): void;
@@ -163,30 +174,12 @@ export function AnnotationInput({
   const creatorPreference = useCreatorDefault();
   const { directory, retry } = useAgentDirectory(binding);
   const agents = directory.state === 'ready' ? directory.agents : undefined;
-  // Legacy preferences contain no label. Keep their existing directory lookup;
-  // current creator metadata supplies both identity and presentation immediately.
-  const legacyMatches =
-    creationRecipient && creationRecipient.label === undefined
-      ? agents?.filter(
-          (agent) =>
-            agent.agent === creationRecipient.agentId &&
-            (creationRecipient.machineId === undefined ||
-              agent.machine === creationRecipient.machineId),
-        )
-      : undefined;
-  const legacyCreator = legacyMatches?.length === 1 ? legacyMatches[0] : undefined;
-  const creatorName = creationRecipient?.label ?? legacyCreator?.agentName;
-  // A page the person created has no creator to ask: no default mention and no creator row.
-  const creatorIsPerson = !!agents?.some(
-    (agent) => agent.person && agent.agent === creationRecipient?.agentId,
-  );
+  // The owner's record supplies both identity and label at once, before the directory is read. A
+  // person who owns the page is never asked by default: no default mention and no row for them.
+  const ownerIsPerson = !!agents?.some((agent) => agent.person && agent.agent === owner?.id);
   const creator =
-    creationRecipient && creatorName !== undefined && !creatorIsPerson
-      ? {
-          agent: creationRecipient.agentId,
-          machine: creationRecipient.machineId ?? legacyCreator?.machine,
-          agentName: creatorName,
-        }
+    owner && !ownerIsPerson
+      ? { agent: owner.id, machine: undefined, agentName: owner.name }
       : undefined;
   function freshEdit(): ComposerEdit {
     if (!creator || (!creatorPreference.enabled && !diagramReport))
@@ -334,11 +327,14 @@ export function AnnotationInput({
       : section.current?.querySelector<HTMLElement>('[role="combobox"]')
     )?.focus();
   }, [directory.state, retrying]);
-  useEffect(() => {
+  function reportDraft(current: ComposerEdit) {
     // A retained Chat send already has its own unconfirmed record. Keep the
     // actual composer (including any newer typing) separate on reload.
-    const kept = unsent && !unsent.separate && !(chat && unsent.retained) ? unsent.edit : edit;
+    const kept = unsent && !unsent.separate && !(chat && unsent.retained) ? unsent.edit : current;
     onDraft?.(kept.value, kept);
+  }
+  useEffect(() => {
+    reportDraft(edit);
   }, [value, edit, unsent]); // eslint-disable-line react-hooks/exhaustive-deps
   // The host still sees a send in flight until its Asks are done, as before (#7489).
   useEffect(() => onBusy?.(busy || deliveringCount > 0), [busy, deliveringCount]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -350,18 +346,20 @@ export function AnnotationInput({
         ? previous
         : freshEdit(),
     );
-  }, [creationRecipient, directory, creatorPreference.enabled, diagramReport]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The default was seeded from the page's metadata before the read could say who the person is.
-  // A kept draft is the writer's own: what it mentions stays, and is sent.
-  const keptDraft = useRef(initialEdit !== undefined || !!initialValue);
+  }, [owner, directory, creatorPreference.enabled, diagramReport]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A default that nobody typed follows the page: to its new owner, or away when it has none or the
+  // read says that the owner is the person. A kept draft is the writer's own: what it mentions
+  // stays, and is sent.
+  const keptDraft = useRef(
+    (initialEdit !== undefined && !untouchedDefault(initialEdit)) || !!initialValue,
+  );
   useEffect(() => {
-    if (!creatorIsPerson || keptDraft.current) return;
-    setEdit((previous) =>
-      !previous.edited && previous.mentions?.some((mention) => mention.defaultCreator)
-        ? freshEdit()
-        : previous,
-    );
-  }, [creatorIsPerson]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (keptDraft.current) return;
+    const seeded = latestEdit.current.mentions?.find((mention) => mention.defaultCreator);
+    if (latestEdit.current.edited || !seeded || seeded.key.agent === creator?.agent) return;
+    if (!creator) initialized.current = false;
+    setEdit(freshEdit());
+  }, [creator?.agent]); // eslint-disable-line react-hooks/exhaustive-deps
   const decide = (current: ComposerEdit) =>
     messageRecipient({
       writable: !archived && !blocked && !!discussion,
@@ -555,6 +553,8 @@ export function AnnotationInput({
             { ...current, edited: true },
             captured.thread ?? captured.anchor ?? undefined,
             uploads,
+            // Files are stored under their message's ID, so its copy has the same one.
+            uploads && files.getSnapshot().messageId,
           )
           .catch(() => undefined);
         if (!retained) {
@@ -603,14 +603,20 @@ export function AnnotationInput({
           echoed = { ...echoed, uploaded: files.uploaded };
           echoHost?.show(echoed);
         });
-        prepared = await files.prepare().finally(watched);
+        // Retry is the explicit second try that each file's own button is in the composer (#9339).
+        const ready =
+          uploads && fromUnsentRow ? files.again(RETRY_RECONNECT_MS) : Promise.resolve();
+        prepared = await ready.then(() => files.prepare()).finally(watched);
       }
       if (!prepared.ok) {
         fail('S10');
         return;
       }
       if (uploads && retained) retained = await pendingMessages!.uploaded(retained);
-      const attach = prepared.attach;
+      // The copy names its message, and a retry is the same message (#9419).
+      const attach =
+        prepared.attach ??
+        (retained ? { messageId: copiedMessage(retained), stored: [] } : undefined);
       stage = 'record';
       // A Work page's Chat turn said on a page under it names that page (#7314).
       const from = chat ? fromPage : undefined;
@@ -760,9 +766,9 @@ export function AnnotationInput({
     if (directory.state === 'loading') return;
     quickSendConsumed.current = quickChatSend.id;
     quickChatSend.consumed();
-    const { creator, body } = quickChatSend;
-    const choices = agents?.filter((agent) =>
-      recipientMatches({ agent: creator.agentId, machine: creator.machineId }, agent),
+    const { owner: asked, body } = quickChatSend;
+    const choices = agents?.filter(
+      (agent) => !agent.person && recipientMatches({ agent: asked.id }, agent),
     );
     if (choices?.length !== 1) {
       refuse('S6');
@@ -875,7 +881,7 @@ export function AnnotationInput({
   const framed = chat || (presentation === 'discussion' && !(card && !echoing && !unsent));
   // A send in flight fences the composer without greying it; any other reason keeps the disabled look.
   const inFlight = busy && !echoing && retention !== 'pending',
-    inert = !!unsent || (blocked && !recoveryRequired) || !!recorded || !discussion;
+    inert = !!unsent || (blocked && !recoveryRequired && !keepsTyping) || !!recorded || !discussion;
   const sendActionProps = {
     type: 'button',
     label: text.askSend,
@@ -955,7 +961,10 @@ export function AnnotationInput({
             );
           const seedOnly =
             next.mentions?.some((mention) => mention.defaultCreator) && !remainder?.trim();
-          setEdit({ ...next, edited: !seedOnly });
+          const typed = { ...next, edited: !seedOnly };
+          setEdit(typed);
+          // At once: a composer that is replaced before the next render would lose it (#9459).
+          reportDraft(typed);
           // Mention normalization can report a new edit object without any deliberate text edit.
           if (next.value !== value) setError(undefined);
           if (!next.value.trim() && retention === 'failed') {

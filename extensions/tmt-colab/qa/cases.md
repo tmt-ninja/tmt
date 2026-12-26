@@ -78,10 +78,13 @@ IDs are never reused. A removed case leaves a gap.
   2. Send a photo of about 3 MB with a few words. Read the line under the message.
   3. Close the browser while the line says that the photo uploads. Open the page and Chat again.
   4. Send the photo again. Wait until the line says "Photo saved", then close and open again.
+  5. Send another photo and cut the connection while it uploads. Press Retry when the connection is
+     back.
 - **Expected:** The message stands in Chat at once, and the line under it says "Uploading photo…" with
   a percent. A computer's browser asks before it leaves; a phone's may not. In step 3 the words are
   back with "Not sent. The photo was not saved: attach it again." In step 4 the line changes and
-  nothing moves, and the photo is there after opening again.
+  nothing moves, and the photo is there after opening again. In step 5 the message says "Not sent.",
+  and after Retry the percent goes on from where it stopped.
 - **Automated by:** `acceptance/owner-phone.spec.ts` and `e2e/chat-upload.spec.ts` (#9337).
 
 ### QA-003 See an image from Chat on a second device
@@ -118,6 +121,31 @@ IDs are never reused. A removed case leaves a gap.
 - **Automated by:** the same test. It holds the session for longer than one check waits, in one
   process. The paired-device test in `acceptance/attachments.spec.ts` covers the reload in a browser.
 - **Origin:** #7859
+
+### QA-408 Change the Owner of a page and ask the new one
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Let agent A make a page with a question that names no agent. Open it, and look under the title, in
+     More, in About, and in the Info of a reader by link.
+  2. Change the Owner under the title to agent B. Write in Chat, comment on a passage, and answer the
+     question. Load the page again and repeat.
+  3. Open a page of a version before this one that has only a creator, one whose creator and Owner
+     differ, and one with neither. Send a Chat message on each.
+  4. Set the Owner to Unassigned and write in Chat. Set it with `tmt colab page set PAGE --owner A`, then
+     with `tmt colab page creator PAGE B`.
+  5. Keep a tab of the version before open, upgrade, and change the creator there.
+- **Expected:** The page names one agent, the Owner, in each place, and More and Info offer no creator.
+  About still says who made the page. After step 2 each message goes to B and none to A; what was sent
+  before stays with A. In step 3 the first page shows its creator as the Owner, the second its Owner, and
+  the message goes to that agent; the third asks nobody. With Unassigned nobody is asked. Both commands
+  change the Owner under the title. The tab of step 5 says to load the page again and changes nothing.
+- **Reproduce:** On alpha.771, change the Owner under the title and write in Chat: A gets the message.
+- **Automated by:** "the Owner under the title gets the page's new Chat, comments and answers" in
+  `acceptance/page-author.spec.ts`; the pages of step 3 by `colabschema/owner_test.go`, and step 5 by
+  `serve/edit_requests_test.go` and `serve/socket_test.go`.
+- **Origin:** #9439
 
 ### QA-004 Open a long page with many comments
 
@@ -439,9 +467,10 @@ IDs are never reused. A removed case leaves a gap.
   3. Wait ten seconds without another change.
   4. Repeat at 390 px.
 - **Expected:** The status word never turns into "Status unknown", and the row under the title does
-  not move. After step 3 the word is right without a reload.
+  not move. After step 3 the word is right without a reload. At 390 px the status has its row to
+  itself: no wide gap stands inside a row, and a long owner name stays on one line.
 - **Automated by:** `test/live.test.ts` for the status, `acceptance/block-locks.spec.ts` for the
-  movement (#9224).
+  movement (#9224), `e2e/page-hierarchy.spec.ts` for the rows on a phone (#9406).
 
 ### QA-079 Type while an agent changes the page
 
@@ -510,8 +539,9 @@ IDs are never reused. A removed case leaves a gap.
   9. Select from a callout over a card, code, a picture and a question to a text, in light and in dark.
      Cut it, paste it elsewhere, undo twice.
   10. In a text press Command+A twice (Ctrl+A on Windows and Linux) and Delete, then undo. Repeat
-      with a cut, a paste and two undos. Do the same beside a closed card: cut the block after it,
-      paste, undo twice.
+      with a cut, a paste and two undos, also on a page with a mockup, a picture and a line, which stay:
+      the paste lands beside the last of them, and the line "Deleted …" goes with it. Do the same beside
+      a closed card: cut the block after it, paste, undo twice.
   11. Select blocks by dragging, then mark a word in another block with the mouse and press Delete.
       Start a drag left of the text, right of it, and between two blocks.
   12. Cut a to-do with a date and an assignee, a topic, a quote, code with a file name, and words
@@ -526,6 +556,10 @@ IDs are never reused. A removed case leaves a gap.
   16. Press Enter at the end of a text, Command+Z (Ctrl+Z on Windows and Linux) and type on at once.
       Then type a word, press Command+Z at once and type another word. Empty the page (Command+A twice,
       Delete) and type a word at once; undo, empty it again and paste a word.
+  17. Click into a text and let an agent delete that block (`tmt colab block delete`), then type a word.
+      Repeat, but press Down instead. Repeat with the caret in a table, and with the block selected
+      (Escape). Then make a divider from the menu ("/divider") and one with "--- ", and type a word
+      after each.
 - **Expected:** Each press moves the caret one drawn line or to the next block, near the same
   horizontal place, and it stays in sight, clear of the bars. Closed cards are passed over. While a
   word is composed the arrows belong to the input method. Letters are selected inside one block and
@@ -546,7 +580,10 @@ IDs are never reused. A removed case leaves a gap.
   with the reason and changes nothing. In step 15 every letter is in its block once, the caret is
   never gone, and the arrows never scroll the page instead. In step 16 every letter typed after an undo
   stays, at the end of the text before when the undo took the new paragraph away, and the emptied
-  page takes the first letter and the paste.
+  page takes the first letter and the paste. In step 17 "The block was deleted." shows each time. The word
+  makes a line where the deleted block was; without a letter that empty line goes when the caret does,
+  and the page has no block more. After a deleted selected block the next one is selected. The word
+  after a divider stands in the line below it.
 
 ### QA-010 Recover from a refused Chat send
 
@@ -594,7 +631,7 @@ IDs are never reused. A removed case leaves a gap.
 - **Kind:** functional
 - **Severity:** medium
 - **Steps:**
-  1. Create a structured page without a creator and insert a single-choice question without
+  1. Create a structured page without an Owner and insert a single-choice question without
      assigning an agent. Open it on two paired devices.
   2. Choose an answer on the first device and send it. Reopen the page on the second device.
   3. Check the recorded answer, its comment and the agent delivery history.
@@ -619,6 +656,17 @@ IDs are never reused. A removed case leaves a gap.
   The agent receives the discussion with the second option quoted while the first stays
   selected. Use in draft changes the selection. Only the final Send records an answer, and
   reopening shows that answer and the discussion.
+
+### QA-093 Come back to a mockup screen
+
+- **Kind:** visual
+- **Severity:** low
+- **Steps:**
+  1. Open a page with a mockup of three screens whose content is narrower than the column.
+  2. Go to the next screen and back.
+  3. Go to the next screen, open full screen, close it, and go back to the first.
+- **Expected:** The first screen has the same size and the same place each time, at 1440 and 390.
+- **Automated by:** `e2e/structured-page.spec.ts` (#9336).
 
 ### QA-094 Add files while the connection drops
 
@@ -657,6 +705,31 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** The notice under the question names the agent and says Not delivered. Ask again
   reaches the agent once, adds no second answer, and the notice leaves. After a change, only the
   answer on show can be asked again. An unconfirmed delivery offers no resend.
+
+### QA-412 Answer a question with the mouse
+
+- **Kind:** visual
+- **Severity:** high
+- **Steps:**
+  1. Open a page of blocks with an open question that has choices. Press the words of a choice, Other,
+     Discuss, the arrow that folds it, and Send.
+  2. Before each press, hold the pointer still on the button. Do it in light and in dark.
+  3. Press an empty place of the question, and look at its buttons again under the pointer.
+  4. Open Discuss, press into the message box and type a few sentences without a pause, some of them with
+     an input method (Zhuyin or Pinyin). Do the same in the field of Other, in a comment, in a table cell and
+     in a field that a mockup draws. Do it once more after step 3, with the block still blue.
+- **Expected:** Only step 3 selects the block (it turns blue). In step 4 the caret stays in the field and
+  every letter arrives. Every button shows its words at rest, under the
+  pointer, with keyboard focus, while pressed, while it works and when it is off.
+- **Reproduce:** On a version without the fix, a press on the words of a choice turns the block blue, and Send is
+  an empty dark box under the pointer. A press into the message box turns the block blue and the box takes
+  no key.
+- **Verify:** Each control once in both themes, at 1440 and 390 px.
+- **Automated by:** "a press on a control of a question never selects the block" and "takes every key,
+  also in a selected block" in
+  `e2e/structured-page.spec.ts`, and `e2e/button-states.spec.ts`, which measures the contrast of every
+  button variant in every state.
+- **Origin:** #9465
 
 ## Work, page lists and Design
 
@@ -841,7 +914,7 @@ IDs are never reused. A removed case leaves a gap.
 - **Severity:** high
 - **Steps:**
   1. Compare an idle and a working agent in a sentence, a list and beside an avatar.
-  2. Start Chat on a page without a creator. Send without a login name and dismiss the notice.
+  2. Start Chat on a page without an Owner. Send without a login name and dismiss the notice.
   3. Compare a name already used by an agent and a Remote that omits sender information.
 - **Expected:** Agent names and working cues remain clear. No recipient is invented. Missing
   identity shows the command as code, a collision explains the chosen name, and an older
@@ -1008,15 +1081,20 @@ IDs are never reused. A removed case leaves a gap.
      leave a Chat draft. On the other, open a comment and type in it without sending.
   2. Upgrade Colab with `tmt upgrade` while both pages stay open. Type on during the upgrade.
   3. Wait until `tmt colab ls` names no difference between the installed and the running release.
+  4. With three pages open, type in one and restart `tmt colab serve` ten times, a minute apart.
+     Before every second restart open one more page and restart while it still opens.
 - **Expected:** Colab moves to the new release by itself within about ten seconds. Neither page shows
   "Preview stopped" or needs a reload, and both show every letter that was typed, once. The Chat
-  draft and the open comment are kept.
+  draft and the open comment are kept. In step 4 every page says "Reconnecting…" or that it tries
+  again, and is Live within a minute after Colab is back, without a click.
 - **Reproduce:** On a version without the fix, type in a page for 45 seconds, then restart
   `tmt colab serve`. The page ends with "Preview stopped". With little typing it does not happen.
 - **Verify:** 3 upgrades out of 3 as expected.
 - **Automated by:** "a page with many changes stays open over a restart and keeps every typed text"
-  in `acceptance/connection-reconnect.spec.ts`. It restarts the serve and does not upgrade it.
-- **Origin:** #8716
+  in `acceptance/connection-reconnect.spec.ts`. It restarts the serve and does not upgrade it. "a page
+  whose code is missing when Colab stops…" in `acceptance/structured-page-editing.spec.ts` has the page
+  that still opens.
+- **Origin:** #8716, #8174
 
 ### QA-088 A new Colab with the Remote before it, and the other way round
 
@@ -1026,9 +1104,10 @@ IDs are never reused. A removed case leaves a gap.
   1. Run the new Colab with the last published Remote before it. Open a page of blocks, an HTML page
      and Work, and change between them with the tabs.
   2. Give the agent of a page something to do and look at the menu pill.
-  3. Repeat with the new Remote and the last published Colab before it.
+  3. Type in the page of blocks, which an agent made from its pane. Load the page again.
+  4. Repeat with the new Remote and the last published Colab before it.
 - **Expected:** Every page opens and says Live. The pill shows the working mark while the page's agent
-  works. No error stands in the browser's console.
+  works. What was typed is there after loading again. No error stands in the browser's console.
 - **Reproduce:** Colab 0.1.0-alpha.776 to .778 with Remote 0.1.0-alpha.476 or older: no page opened,
   "Cannot destructure property 'phrase'" (#9299).
 - **Automated by:** `acceptance/other-version.spec.ts`
@@ -1161,13 +1240,55 @@ IDs are never reused. A removed case leaves a gap.
   tabs make room and nothing else moves. A tab let go before its page has loaded keeps its new place, and
   the page opens. Escape puts the tab back in its place, and its page stays open. The order stays after a reload.
 
+### QA-062 Switch between tabs for two hours
+
+- **Kind:** performance
+- **Severity:** medium
+- **Steps:**
+  1. Run this on an isolated test space. Open eight pages as tabs, among them long pages, pictures and
+     mockups. Switch to another tab every five seconds for two hours, without a stop.
+  2. Read the memory of the browser's process for the page after every round of eight, and how long
+     each page takes to be ready.
+  3. Measure without a recording. A trace, a video or a tool that listens to the network keeps
+     what it records and grows by itself.
+- **Expected:** The page stays one process, and its nodes and listeners do not pile up. Memory grows
+  less and less: in the second hour by no more than 0.1 MiB per switch. The last pages are ready as
+  fast as the first.
+- **Reproduce:** On main at b7de9bcc17, 1,440 switches took the process from 310 MiB on average in the
+  first 20 minutes to 380 MiB in the last. It grew by 0.035 MiB per switch in the second hour and had
+  not levelled off. A page was ready in 256 ms at first and 266 ms at last.
+- **Origin:** #9073
+
+### QA-097 Come back to a long page and jump in it at once
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page of at least 200 blocks, with pictures, tables and mockups, and a second page as tabs.
+     Scroll to the middle of the long page and remember the line at the top of the window.
+  2. Go to the other tab. Let an agent add, remove and change blocks above that line. Go back.
+  3. Leave and go back again. In the first second choose a far heading in the outline. Repeat with an
+     open comment on a far block and with a link that names a far block.
+  4. Go back once more and open Find from the browser's menu at once. Search for a word at the end.
+  5. Put the caret at the start of a paragraph, scroll far away, go to the other tab and back. At
+     once press Backspace and type a word.
+  6. Open another long page for the first time and watch its text and the scrollbar.
+- **Expected:** The same line stands at the top of the window after the return. It does not move while
+  the rest of the page comes. Each jump ends at its target, and Find finds the word. After
+  step 5 the paragraph has joined the one before, with the whole word between them. On the first
+  visit no text moves and the page only grows, so the scrollbar's thumb goes one way. If the
+  remembered block was deleted, the next one takes its place.
+- **Automated by:** `acceptance/return-place.spec.ts`
+- **Origin:** #9038
+
 ### QA-061 Leave a page before its text is stored
 
 - **Kind:** functional
 - **Severity:** high
 - **Steps:**
-  1. Open two pages as tabs, on a busy computer or with full browser storage. Type in the first page and
-     press the other tab at once with the mouse. If the page asks about leaving, choose Cancel.
+  1. Open two pages as tabs, on a busy computer with full browser storage and a slow connection.
+     Type in the first page and press the other tab at once with the mouse. If the page asks about
+     leaving, choose Cancel.
   2. Repeat with Close, Back, a link in the page and "+". Then repeat step 1 and choose OK.
   3. Type again and at once drag the open tab to another place.
   4. While the text is being stored, drag another tab, then repeat with a double click (QA-074).
@@ -1200,14 +1321,18 @@ IDs are never reused. A removed case leaves a gap.
 - **Kind:** functional
 - **Severity:** low
 - **Steps:**
-  1. Open A, B and C in order in the built app. Type in A and delay completion of the draft write.
+  1. Open A, B and C in order in the built app. Type in A and delay completion of the draft write
+     and of the page's own save.
   2. Drag B past C. Let the write finish and press Back once.
   3. Start again, double-click B during the write, let it finish and press Back once.
   4. Repeat step 3 choosing B then C. Record each tab’s position and size from the drop or last
      press through the first live frames of the chosen page.
+  5. Make every write of the browser's store take 150 ms. Type a word in A and at once press B.
+     Go back and repeat it a few times.
 - **Expected:** The drop leaves A, C, B with B selected. The double click visits B once. Choosing
   B then C visits only C. Each time the router and browser add one entry, Back returns to A with
-  the typed words, and every tab keeps its position and size (0 px change).
+  the typed words, and every tab keeps its position and size (0 px change). In step 5 no question
+  comes, and every word is there.
 
 ## Page store and backup
 
@@ -1448,13 +1573,232 @@ IDs are never reused. A removed case leaves a gap.
      paragraphs, then a word; a word in one cell of a table, Tab, a word in the next;
      a word, Enter, Backspace, a word, a rest of two seconds, a word.
   4. Press Enter, take the network away at once, type a word, press Enter, and bring the network back.
-  5. Repeat with 0 and 250 ms each way, on a page in the page store and on one that is not.
+  5. Type a word, rest for a second and press Enter while its save is on its way, then type another
+     word. Let the server refuse that save once.
+  6. Repeat with 0 and 250 ms each way, on a page in the page store and on one that is not.
 - **Expected:** Each key does at once what it says to what is on the screen. No letter is lost, stands
   twice or changes its place, and one Undo takes back one press. In step 4 the first Enter and the word
-  stay, and the second Enter does nothing but show a notice. A reload shows the same.
+  stay, and the second Enter does nothing but show a notice. In step 5 both words stand, each in its
+  own line, also when the next keys were Backspace, a paste, or Tab in a table. Refused a second time,
+  the page says so and keeps the text. A reload shows the same.
 - **Reproduce:** On a version without the fix, at 150 ms: the second Backspace of step 2 and the Shift+Tab
   of step 3 do nothing, and Undo takes back another step than the last one.
 - **Verify:** 3 rounds out of 3 at each delay.
 - **Automated by:** "every key takes its turn" in `acceptance/keys-in-order.spec.ts` (23 orders of keys), and
-  `e2e/block-keys-order.spec.ts` (refusals, a reconnect and random keys).
-- **Origin:** #9308
+  `e2e/block-keys-order.spec.ts` (step 5, refusals, a reconnect and
+  random keys).
+- **Origin:** #9308, #9363
+
+### QA-100 Press Enter while the connection is cut twice
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Open a page whose messages need 250 ms to the server and 250 ms back. Click at the end of a text.
+  2. At once type a word, press Enter, type a word, press Enter and type a word.
+  3. Cut the connection as soon as the first change is stored, let it back, and cut it again within
+     two seconds. Let it back.
+  4. Reload.
+- **Expected:** Each word stands once, in its own line, before and after the reload. The page offers back
+  nothing that stands in it.
+- **Reproduce:** On a version without the fix, the first words stand in the old line and in the new one,
+  and the page offers words of a line as deleted.
+- **Verify:** 10 rounds out of 10.
+- **Automated by:** "an Enter at a cut leaves each letter once" in `acceptance/keys-in-order.spec.ts`.
+- **Origin:** #9375
+
+### QA-096 Send the first Chat message of a page from two tabs at once
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Open a page whose Chat has no message of yours in two tabs of the same browser. Open Chat in both.
+  2. Send a message in the first tab and, before it is recorded, another one in the second. A slow
+     connection and a photo of about 3 MB in the first message give the time for it.
+  3. Reload both tabs.
+- **Expected:** Both messages stand in Chat, in both tabs, before and after the reload. Neither says "Not
+  sent."
+- **Reproduce:** On a version without the fix, the second message says "✕ Not sent. (ref S12)".
+- **Verify:** 10 rounds out of 10.
+- **Automated by:** "the first Chat messages of two tabs, sent at once" in
+  `acceptance/discussion.spec.ts`.
+- **Origin:** #9350
+
+### QA-098 Read a new Chat message from another device
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open the same page and its Chat on a paired phone and a paired computer.
+  2. Send from each in turns, six messages of several lines or photos. After each, look at the other
+     device without touching it.
+  3. On the phone, scroll up to the first message. Send one from the computer.
+  4. Press "New messages" on the phone. Reload both.
+  5. Ask an agent something that takes it a while, and send messages until the question has left the
+     screen at the top. Stay at the end until the answer comes. Press "New messages".
+- **Expected:** The messages stand in the order they were sent, the same on both devices and after the
+  reload. In step 2 each new message is at the end and in view. In step 3 nothing moves on the phone and
+  "New messages" shows; it leads to the new message. In step 5 "New messages" shows at the top edge
+  with an up arrow though the reader is at the end, covers nothing of the last message, and leads to
+  the answer.
+- **Reproduce:** On a version without the fix, one device's messages all stand above the other's, so a
+  new one comes in out of sight on one of the two. Which one depends on the pairing.
+- **Verify:** 10 rounds out of 10, with a new pairing each time.
+- **Automated by:** "messages of two devices stand in Chat in the order they were sent" in
+  `acceptance/discussion.spec.ts` and `test/chat-rows.test.ts`; step 5: "above the visible part of
+  Chat" in `e2e/conversation-turn.spec.ts`.
+- **Origin:** #9369
+
+### QA-400 Type lines while an agent deletes the line above them
+
+- **Kind:** functional
+- **Severity:** critical
+- **Steps:**
+  1. Open a page whose messages need 250 ms to the server and 250 ms back. Click at the end of a text and
+     at once type 70 keys, 30 ms apart: letters, and now and then Enter, Home and End.
+  2. After about 30 keys let an agent delete the block that has the caret (`tmt colab block delete`).
+  3. When all is stored, reload. Repeat with 0 and 150 ms, and with other keys.
+  4. Repeat, and cut the connection twice for a moment while you type: with no agent, with the agent of
+     step 2, and with an agent that deletes only blocks you are not in.
+  5. Type a sentence into a block while an agent deletes it. Reload at once and press "Keep as a new block".
+- **Expected:** Each letter that was typed in a line stands on the page, or in the deleted block
+  (`tmt colab block ls --all`), or is offered back, and none stands twice. A letter typed while no line
+  has the caret counts as lost. The lines typed after the deleted one never leave the page. When the agent
+  deletes only other blocks, every letter stands on the page. In step 5 the page offers
+  every word, before and after the reload, and keeps each once.
+- **Reproduce:** On a version without the fix, the letters right after an Enter near the delete are gone.
+- **Verify:** 15 orders of keys for each kind of step 4, and no letter lost or doubled in any. Run it for each
+  version that changes typing.
+- **Automated by:** "a line typed after an Enter stays when somebody deletes the line above it" in
+  `e2e/block-keys-order.spec.ts`. The random keys are `stress/typing-storm.spec.ts`, run by hand on the
+  published version.
+- **Origin:** #9376
+
+### QA-407 Type on when the connection goes away as a save arrives
+
+- **Kind:** functional
+- **Severity:** critical
+- **Steps:**
+  1. Open a page whose messages need 250 ms to the server and 250 ms back. Click at the end of a text and
+     type at once: letters, two or three times Enter, one key about every 35 ms.
+  2. Cut the connection 0 to 10 ms after the answer to the page's first change. Type on for two seconds, and
+     let the connection come back. A person cannot do this by hand: use a script.
+  3. Repeat with `tmt colab settings page-store off`, with the cut after a later change.
+- **Expected:** The lines made before the cut stay on the screen and the caret stays in its line, while the
+  connection is away and while the page catches up. Every letter is stored once.
+- **Reproduce:** On a version without the fix, the page goes back to the text from before the typing until the
+  connection is back, and the letters typed meanwhile are gone. With random keys it was 1 of 15 rounds.
+- **Verify:** 15 rounds of the random keys with cuts only, and no letter lost in any.
+- **Automated by:** "the lines and the caret stay when a cut comes between a save and its view" in
+  `acceptance/keys-in-order.spec.ts`, "a block batch that a cut kept from the page waits for the connection
+  that shows it" in `test/live.test.ts` and "a line that the page does not show yet keeps the caret, and what
+  is typed in it" in `e2e/block-keys-order.spec.ts`.
+- **Origin:** #9436, #9437
+
+### QA-402 Load the page again right after sending in Chat
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Open a page and its Chat. Write "@a @b" with two agents and a few words, and press Enter.
+  2. Load the page again 0 to 20 ms after Enter. A person cannot do this by hand: use a script.
+  3. Open Chat again and look for the words. Repeat 12 times, also with words typed until Enter.
+- **Expected:** The words stand in Chat, in the message box or under "Unconfirmed messages" after each
+  reload. Words that stand in Chat are never in the box too.
+- **Reproduce:** On a version without the fix, the words are nowhere in about a quarter to most of the tries.
+- **Verify:** 12 tries out of 12.
+- **Automated by:** "a page that goes at any moment after Enter keeps the words once, or has sent them" in
+  `e2e/draft-retention.spec.ts`.
+- **Origin:** #9394
+
+### QA-411 Type in Chat right after the page is loaded again
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page and its Chat, and load the page again. As soon as the message box shows, type or paste a
+     sentence without a stop. Repeat 10 times, also with an input method that composes (Chinese).
+  2. Do the same with an older unsent draft in the box, and in a reply box under Comments.
+  3. Stop Colab while the words stand in the box, wait for "Reconnecting…", and start it again.
+- **Expected:** Each word that was typed stays, in order, and the cursor stays in the box. An older draft
+  comes back only into a box in which nothing was typed.
+- **Reproduce:** On a version without the fix, a script that types right after the load loses the words in
+  about 1 of 20 tries.
+- **Verify:** 10 tries out of 10.
+- **Automated by:** "words typed in Chat as the stored drafts arrive stay" in
+  `e2e/draft-retention.spec.ts`, and "Ask publishes owner own envelopes" in `e2e/live.spec.ts`.
+- **Origin:** #9459
+
+### QA-403 Ask again when nobody knows whether the agent has it
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Answer a question that an agent asked, and leave the page about 120 ms after Send. Accept the
+     browser's warning.
+  2. Open the page again. When the answer says "Delivery unconfirmed", press "Ask again".
+  3. Repeat where the agent had received the answer the first time, and with a Chat message and a comment.
+- **Expected:** Nothing is sent before the press. After it the agent has the message exactly once, whether or
+  not it had arrived before, and the line says what became of it. It stays so after a reload.
+- **Reproduce:** On a version without the fix, "Delivery unconfirmed" has no "Ask again".
+- **Verify:** 10 rounds out of 10 for each of the two.
+- **Automated by:** "an answer whose delivery nobody could confirm is asked again once" in
+  `acceptance/discussion.spec.ts`.
+- **Origin:** #9404
+
+### QA-405 A message that arrived is not listed as unconfirmed
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Open a page and its Chat, send a message, and load the page again 0 to 20 ms after Enter. A person
+     cannot do this by hand: use a script. Repeat 24 times.
+  2. Do the same with a comment on a passage and with the answer to a question.
+  3. Send the same words twice, and cut the connection before the second one leaves. Load the page again.
+- **Expected:** After each reload the message stands in its place or under "Unconfirmed messages", never in
+  both, and no notice shows for a moment while the page loads. In step 3 the first stands in Chat and the
+  second under "Unconfirmed messages".
+- **Reproduce:** On a version without the fix, a Chat message stands in both places in about 18 of 48 tries.
+- **Verify:** 24 tries out of 24 for Chat, 10 out of 10 for a comment and for an answer.
+- **Automated by:** "a message that arrived is not unconfirmed too after a reload, and an equal one that did
+  not is" in `acceptance/discussion.spec.ts`.
+- **Origin:** #9419
+
+### QA-406 A question on an HTML page stays when the page grows a few times in a row
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open an HTML page with a question and a button that adds 60 px of content above it. Press the button
+     eight times, once each 200 ms. Load the page again and repeat with 320, 400, 500 and 700 ms.
+  2. Go on pressing for 13 s without a pause.
+  3. Open an HTML page with a question and a part as tall as the window and 120 px more (`100vh`).
+- **Expected:** In steps 1 and 2 the question is still there, in the space that the page keeps for it, and can
+  be answered. In step 3 the page soon stops growing and scrolls in its own frame.
+- **Reproduce:** On a version without the fix the question is gone after eight presses 320 to 500 ms apart,
+  until the page is loaded again.
+- **Verify:** 10 rounds out of 10 at each pace.
+- **Automated by:** the tests of #9432 and "a page whose height follows the window" in
+  `e2e/card-in-its-space.spec.ts`.
+- **Origin:** #9432
+
+### QA-409 Add files in the Files panel and take them off again
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page of blocks that is longer than the window and its Files panel. Choose a picture and a text
+     file, and press Add to page. Read what the panel says and close it.
+  2. Click in a text and press Command+Z (Ctrl+Z on Windows and Linux), then redo. Load the page again.
+  3. In the panel, remove the text file. Read the question, cancel, then confirm.
+  4. Show the picture in a mockup too, and try to remove it in the panel.
+  5. Do steps 1 and 3 on an HTML page.
+- **Expected:** In step 1 a picture and a file card stand at the end of the page, in view, and the panel
+  says so. One undo takes both files and blocks away, and one redo brings them back; they stay after
+  the reload. In step 3 the question says that the card goes too, and nothing is left that cannot open. In
+  step 4 the panel says to take the picture out of the mockup first. On an HTML page only the list changes.
+- **Reproduce:** On a version without the fix, step 1 ends with "Files were not added. The page could not be
+  saved; add them again."
+- **Automated by:** "the Files panel adds files to a page of blocks" and the tests of page files in
+  `acceptance/attachments.spec.ts`.
+- **Origin:** #9447

@@ -1,3 +1,4 @@
+import { heldSends } from './harness/held-sends.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -86,6 +87,81 @@ test('Keep and continue only adds the unsaved end of a partially landed insertio
     expect(stored()).toBe('Plan blue green ');
   });
 });
+
+test('a page whose code is missing when Colab stops opens by itself once Colab is back (#8174)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const { page } = await pairBrowser(world, 'late-code');
+    const colab = world.binaries.colab;
+    const { pageId, path } = JSON.parse(
+      run(world, colab, ['page', 'create', '--title', 'Late code', '--no-open', '--json']),
+    ) as { pageId: string; path: string };
+    run(world, colab, ['block', 'insert', pageId, '--type', 'paragraph', '--text', 'Here']);
+    let asked = 0;
+    let cut = () => {};
+    const stopped = new Promise<void>((resolve) => (cut = resolve));
+    await page.route(/structured-page-live-[^/]*\.js$/, async (route) => {
+      if (asked++) return route.continue();
+      await stopped;
+      await route.abort();
+    });
+    const live = page.locator('.page-connection .status-label');
+    // The page itself is read before the stop, so only its code is missing.
+    let read = false;
+    page.on('websocket', (socket) =>
+      socket.on('framesent', (frame) => (read ||= String(frame.payload).includes('"subscribe"'))),
+    );
+    await page.goto(new URL(path, door.address).href);
+    await expect.poll(() => asked).toBe(1);
+    await expect.poll(() => read).toBe(true);
+    await restartColab(world, door, async () => {
+      // Without its code the page does not say that it is Live.
+      await expect(live).toHaveCount(0);
+      cut();
+      await expect(page.getByTestId('page-open-failure')).toBeVisible();
+    });
+    await expect(page.getByText('Here', { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(live).toHaveText('Live');
+  });
+});
+
+// Each request is one step of an open: the web app loads Colab's module and waits for it
+// itself, Colab starts, it reads the list, the address is resolved.
+for (const [request, nth] of [
+  ['assets/colab-module.js', 1],
+  ['api/session', 1],
+  ['api/pages', 1],
+  ['api/pages', 2],
+] as const)
+  test(`a page whose ${request} request ${nth} is cut when Colab stops opens by itself once Colab is back (#8174)`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const { page } = await pairBrowser(world, 'late-read');
+      const colab = world.binaries.colab;
+      const { pageId, path } = JSON.parse(
+        run(world, colab, ['page', 'create', '--title', 'Late read', '--no-open', '--json']),
+      ) as { pageId: string; path: string };
+      run(world, colab, ['block', 'insert', pageId, '--type', 'paragraph', '--text', 'Here']);
+      // Nothing comes back for that request until Colab stops.
+      let asked = 0;
+      let cut = () => {};
+      const stopped = new Promise<void>((resolve) => (cut = resolve));
+      await page.route(new RegExp(`/${request}$`), async (route) => {
+        if (++asked !== nth) return route.continue();
+        await stopped;
+        await route.abort();
+      });
+      await page.goto(new URL(path, door.address).href);
+      await expect.poll(() => asked).toBe(nth);
+      await restartColab(world, door, async () => {
+        cut();
+        if (request.startsWith('api/'))
+          await expect(page.getByText('This view will come back on its own.')).toBeVisible();
+      });
+      await expect(page.getByText('Here', { exact: true })).toBeVisible({ timeout: 60_000 });
+      await expect(page.locator('.page-connection .status-label')).toHaveText('Live');
+    });
+  });
 
 test('a replacement owner pairing offers the old device’s kept typing without sending it', async () => {
   test.setTimeout(240_000);
@@ -1341,6 +1417,7 @@ test('one press asks once about leaving while text is not stored (#9068)', async
       ).blockIds[0]!;
     const paragraph = add(plan.pageId, 'Plan');
     const other = add(notes.pageId, 'Notes');
+    const sends = await heldSends(browser.context);
     const page = await browser.context.newPage();
     await page.setViewportSize({ width: 1440, height: 900 });
     const address = new URL(plan.path, `${door.address}/`);
@@ -1349,7 +1426,7 @@ test('one press asks once about leaving while text is not stored (#9068)', async
     const tab = (id: string) => page.locator(`[data-document-tab="${id}"]`);
     const block = page.locator(`[data-block-id="${paragraph}"]`);
     await expect(tab(notes.pageId)).toBeVisible();
-    // The text cannot be stored before the test lets it.
+    // The text cannot be stored before the test lets it, and the page does not get it either (#9344).
     await page.evaluate(() => {
       const locks = navigator.locks;
       const request = locks.request.bind(locks);
@@ -1371,9 +1448,12 @@ test('one press asks once about leaving while text is not stored (#9068)', async
     page.on('dialog', async (dialog) => {
       asked.push(dialog.message());
       await (answer === 'stay' ? dialog.dismiss() : dialog.accept());
+      // The other page needs the line.
+      if (answer === 'leave') sends.release();
     });
     await block.click();
     await block.locator('[contenteditable="true"]').press(textEnd);
+    sends.hold();
     await page.keyboard.type(' Friday');
 
     // Another order of the tabs leaves no page, so nothing is asked.

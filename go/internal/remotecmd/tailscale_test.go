@@ -44,3 +44,29 @@ func TestTailscaleSteps(t *testing.T) {
 		}
 	}
 }
+
+// Whoever closes an entry learns that Tailscale goes on, how to look and how to
+// end it, in this order.
+func TestAClosedEntrySaysThatTheForwardingRuleStays(t *testing.T) {
+	var out strings.Builder
+	if err := reopenStep(&out, &door.NetworkBinding{Listen: "127.0.0.1:18762", PublicOrigin: "https://desk.tail-example.ts.net:8443", TLS: "proxy"}); err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(out.String(), "is closed.")
+	for _, next := range []string{"Remote does not change Tailscale. A forwarding rule for this entry stays", "port 18762", "  tailscale serve status\n", "  tailscale serve --https=8443 off\n"} {
+		_, after, found := strings.Cut(rest, next)
+		if !found {
+			t.Fatalf("%q is not said, or too early:\n%s", next, out.String())
+		}
+		rest = after
+	}
+	for _, name := range []string{"stop", "off"} {
+		if !strings.Contains(commandHelp[name].Details, forwardingStays) {
+			t.Errorf("the help of %s does not say it", name)
+		}
+	}
+	out.Reset()
+	if err := tailscaleOff(&out, door.NetworkBinding{Listen: "127.0.0.1:18762", PublicOrigin: "https://desk.example", TLS: "proxy"}); err != nil || out.Len() != 0 {
+		t.Errorf("another proxy: %v %s", err, out.String())
+	}
+}

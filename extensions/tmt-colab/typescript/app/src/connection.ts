@@ -197,6 +197,10 @@ interface SaveRequest {
   reject(error: Error): void;
 }
 
+/** The serve takes eight object requests of one page at once. It gives a place back just after its
+ * answer left, so the page asks for one less. */
+const OBJECT_REQUESTS = 7;
+
 export class Connection {
   get ownerOnlyContent(): boolean {
     return (
@@ -241,6 +245,9 @@ export class Connection {
       timer: ReturnType<typeof setTimeout> | undefined;
     }
   >();
+  #objectPlaces = 0;
+  /** Object requests that wait for a place, in the order they were asked. */
+  #objectWaits: (() => void)[] = [];
   readonly ready: Promise<Projection>;
   #socket: WebSocket;
   #frames: Frames;
@@ -485,12 +492,23 @@ export class Connection {
     progress?: MintProgress,
   ): Promise<AttachmentObjectOutcome> {
     await this.ready;
-    requireValue(
-      !this.#stopped &&
-        !Number.isNaN(deadline) &&
-        performance.now() < deadline &&
-        this.#objectReplies.size < 8,
-    );
+    if (this.#objectPlaces < OBJECT_REQUESTS) this.#objectPlaces++;
+    else await new Promise<void>((go) => this.#objectWaits.push(go));
+    try {
+      return await this.#sendObject(request, deadline, progress);
+    } finally {
+      // A place goes straight to the one that waits longest: an upload's parts keep their order.
+      const next = this.#objectWaits.shift();
+      if (next) next();
+      else this.#objectPlaces--;
+    }
+  }
+  #sendObject(
+    request: AttachmentObjectRequest,
+    deadline: number,
+    progress?: MintProgress,
+  ): Promise<AttachmentObjectOutcome> {
+    requireValue(!this.#stopped && !Number.isNaN(deadline) && performance.now() < deadline);
     const mint =
       request.method === 'httpreadbatch' && progress
         ? { size: request.selectors.length, next: 0, progress }
@@ -581,10 +599,13 @@ export class Connection {
   }
   /** The latest apply: a commit whose stream position the objects already show may still be
    * folding, and `applied()` waits for it. */
-  #applying: Promise<void> = Promise.resolve();
+  #applying: Promise<boolean> = Promise.resolve(true);
   #apply(stream: string, entry: ReceivedEntry, prepared?: PreparedUpdate): Promise<void> {
     const run = this.#applyNow(stream, entry, prepared);
-    this.#applying = run.catch(() => {});
+    this.#applying = run.then(
+      () => !this.#stopped,
+      () => false,
+    );
     return run;
   }
   async #applyNow(stream: string, entry: ReceivedEntry, prepared?: PreparedUpdate) {
@@ -601,9 +622,15 @@ export class Connection {
       update.update.fill(0);
     }
   }
-  /** Resolves once every entry admitted so far has been folded and published to the binding. */
-  applied(): Promise<void> {
-    return this.#applying;
+  /** Resolves once every entry admitted so far has been folded: whether the binding has them. A
+   * connection that ended first published nothing of them, and the next one brings them. */
+  async applied(): Promise<boolean> {
+    const caughtUp = await this.ready.then(
+      () => true,
+      () => false,
+    );
+    // On a new connection the page store's page and what is signed show together.
+    return caughtUp && (await this.#applying) && !this.page?.waits;
   }
   async #receive(frame: Record<string, unknown>, prepared?: PreparedUpdate | null) {
     if (frame.type === 'error') {

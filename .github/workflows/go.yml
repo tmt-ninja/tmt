@@ -3,7 +3,8 @@
 # Runner budget (shared Team cap with main/PR CI): every push gets exactly one
 # ubuntu job (check + build + test, about 1 min). dist runs only for the newest
 # head. Linux dispatches default to the split in ci.yml.
-# Nightly main runs only full race and its nativecompat complement.
+# Nightly main runs only full race, its nativecompat complement and one round of the
+# page store benchmark.
 # Parity jobs run only on workflow_dispatch. The
 # macOS test job shares the macOS pool with main's gate (#3283), so a dispatch
 # runs it only when asked (macos: true), which the lead does for integration
@@ -77,19 +78,20 @@ env:
 jobs:
   test:
     if: github.event_name != 'schedule' && !inputs.release_prepare
-    # macOS runs as six shards (race-shards.py ORDINARY_SHARDS): internal/cli
-    # alone took 12 of the single macOS job's 18 minutes. On Linux dispatches
-    # the race jobs cover the packages excluded from the ordinary run.
+    # A dispatch runs six shards (race-shards.py ORDINARY_SHARDS): internal/cli alone
+    # went past its 14 minutes in one Linux job (#9400). On Linux the race jobs cover
+    # the tests that these shards leave out, and `race` checks that no test is missing.
     name: test (${{ matrix.os }}${{ matrix.shard != 'all' && format(', {0}', matrix.shard) || '' }})
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.macos && '[{"os":"ubuntu-latest","shard":"all"},{"os":"macos-latest","shard":"cli-0"},{"os":"macos-latest","shard":"cli-1"},{"os":"macos-latest","shard":"cli-2"},{"os":"macos-latest","shard":"cli-3"},{"os":"macos-latest","shard":"rest-0"},{"os":"macos-latest","shard":"rest-1"}]' || '[{"os":"ubuntu-latest","shard":"all"}]') }}
+        include: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '[{"os":"ubuntu-latest","shard":"all"}]' || inputs.macos && '[{"os":"ubuntu-latest","shard":"cli-0"},{"os":"ubuntu-latest","shard":"cli-1"},{"os":"ubuntu-latest","shard":"cli-2"},{"os":"ubuntu-latest","shard":"cli-3"},{"os":"ubuntu-latest","shard":"rest-0"},{"os":"ubuntu-latest","shard":"rest-1"},{"os":"macos-latest","shard":"cli-0"},{"os":"macos-latest","shard":"cli-1"},{"os":"macos-latest","shard":"cli-2"},{"os":"macos-latest","shard":"cli-3"},{"os":"macos-latest","shard":"rest-0"},{"os":"macos-latest","shard":"rest-1"}]' || '[{"os":"ubuntu-latest","shard":"cli-0"},{"os":"ubuntu-latest","shard":"cli-1"},{"os":"ubuntu-latest","shard":"cli-2"},{"os":"ubuntu-latest","shard":"cli-3"},{"os":"ubuntu-latest","shard":"rest-0"},{"os":"ubuntu-latest","shard":"rest-1"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 22
     env:
       CGO_ENABLED: '0'
       TEST_SHARD: ${{ matrix.shard }}
+      GO_SPLIT_CONCURRENT: ${{ github.event_name == 'workflow_dispatch' && matrix.os == 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-go-toolchain
@@ -112,7 +114,8 @@ jobs:
           key: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}-newest
           restore-keys: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}-
       - name: check
-        if: runner.os == 'Linux'
+        # One Linux job checks: the only one, or the first shard.
+        if: runner.os == 'Linux' && (matrix.shard == 'all' || matrix.shard == 'cli-0')
         run: |
           start=$(date +%s)
           test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
@@ -140,16 +143,14 @@ jobs:
           # Package budget, matching the local gate: internal/cli alone runs about
           # 8 minutes on macOS runners. Per-test deadlines are unchanged.
           if [ "$TEST_SHARD" != all ]; then
-            env -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "ordinary-$TEST_SHARD" "$RUNNER_TEMP/go-test-$TEST_SHARD.json"
-          elif [ "$RUNNER_OS" = Linux ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            env -u TMUX -u TMUX_PANE python3 scripts/race-shards.py ordinary "$RUNNER_TEMP/go-race-ordinary/ordinary.json"
+            env -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "ordinary-$TEST_SHARD" "$RUNNER_TEMP/go-race-ordinary/ordinary-$TEST_SHARD.json"
           else
             env -u TMUX -u TMUX_PANE go test -count=1 -timeout 14m -skip "$WORKSPACE_BUDGET_TESTS" ./...
           fi
           echo "${{ matrix.os }} $TEST_SHARD test: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
       - name: workspace budget tests
         # Runs even when the parallel step failed, so these tests are always
-        # reported. On macOS the last rest shard runs them.
+        # reported. In a sharded run the last rest shard runs them.
         if: ${{ !cancelled() && (matrix.shard == 'all' || matrix.shard == 'rest-1') }}
         env:
           TAGS: ''
@@ -166,7 +167,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && runner.os == 'Linux' && github.event_name == 'workflow_dispatch' }}
         with:
-          name: go-race-ordinary
+          name: go-race-ordinary-${{ matrix.shard }}
           path: ${{ runner.temp }}/go-race-ordinary/*.json
           if-no-files-found: error
           overwrite: true
@@ -189,7 +190,7 @@ jobs:
       - name: fish completion
         # CLI-43: fish has no local runner; check syntax and one runtime
         # completion of the nativecompat script in a private home.
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && (matrix.shard == 'all' || matrix.shard == 'cli-0')
         run: |
           start=$(date +%s)
           trap 'echo "fixture and test (fish completion): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
@@ -319,8 +320,32 @@ jobs:
         if: always()
         run: python3 scripts/race-shards.py verify "$RUNNER_TEMP/go-race"
 
+  # No pull request runs a Go benchmark, so one can break unseen (#9329). This says only
+  # that it still runs for each of its pages: the times are for reading and have no limit.
+  page-store-benchmark:
+    if: (github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && !inputs.release_prepare)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      - *go-cache-restore
+      - name: Run each page once
+        run: |
+          set -o pipefail
+          env -u TMUX -u TMUX_PANE go test -count=1 -timeout 8m -run '^$' -bench '^BenchmarkPageStore$' -benchtime 1x ./internal/adapters/colab/serve | tee "$RUNNER_TEMP/bench.txt"
+          # Go also succeeds when no benchmark has the name.
+          pages=$(grep -c '^BenchmarkPageStore/.*/delete-and-restore' "$RUNNER_TEMP/bench.txt" || true)
+          [ "$pages" = 5 ] || { echo "the benchmark ended for $pages of 5 pages"; exit 1; }
+
   report-nightly:
-    needs: race
+    needs: [race, page-store-benchmark]
     if: failure() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'
     permissions:
       issues: write

@@ -16,6 +16,9 @@ on:
       go:
         description: Go packages under go/, space separated; empty skips the Go job
         default: ''
+      go_parts:
+        description: JSON list of Go jobs, from hosted-test.mjs; internal/cli runs in parts (#9493)
+        default: '["all"]'
       ts:
         description: Tooling test files, space separated, or all; empty skips the TypeScript job
         default: ''
@@ -32,8 +35,12 @@ env:
 
 jobs:
   go:
-    name: Hosted Go tests
+    name: Hosted Go tests${{ matrix.part != 'all' && format(' ({0})', matrix.part) || '' }}
     if: inputs.go != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.go_parts) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -75,6 +82,7 @@ jobs:
       - name: Test the selected packages
         env:
           HOSTED_GO: ${{ inputs.go }}
+          HOSTED_PART: ${{ matrix.part }}
         run: env -u TMUX -u TMUX_PANE node typescript/scripts/hosted-test.mjs run-go
 
   typescript:
@@ -103,6 +111,9 @@ jobs:
           mkdir -p ../rust/target/debug && cp bin/tmt-driver-herdr ../rust/target/debug/
           go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version
           CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/ ./test/fixtures/runtime-caller-fixture ./test/fixtures/colab-runtime-fixture
+      - name: Prepare Ruby before the lockfile tests
+        # The first start on a runner reads 6 MB from a cold disk, which once took more than the parser's 5 s (#9501).
+        run: ruby -rpsych -rjson -e 'JSON.generate(Psych.parse_stream("a").children.length)'
       - name: Prepare pinned Cargo before historical release fixtures run in parallel
         working-directory: typescript/test/fixtures/cargo
         run: env -u RUSTUP_TOOLCHAIN cargo --version

@@ -62,6 +62,7 @@ func Open(ctx context.Context, root string, write bool) (*Store, error) {
 }
 
 func openHistory(ctx context.Context, root string, write bool, wait time.Duration) (*Store, error) {
+	defer sys.HoldSuspend()()
 	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		if !write && errors.Is(err, os.ErrNotExist) {
@@ -263,6 +264,7 @@ func (s *Store) admitCatalog(ctx context.Context) error {
 // write spends one SQLite busy budget across admission and commit. Once
 // admitted it runs the operation exactly once; a failed commit is not replayed.
 func (s *Store) write(ctx context.Context, apply func(*sql.Conn) error) error {
+	defer sys.HoldSuspend()()
 	if !s.writable {
 		return invalid("History was opened read-only")
 	}

@@ -78,8 +78,8 @@ func TestPageCheckAndPatchReportUnresolvedReferences(t *testing.T) {
 	}
 }
 
-// page creator sets the creator new question drafts name.
-func TestPageCreatorSetsTheCreator(t *testing.T) {
+// page creator and page set --owner lead to the same agent.
+func TestPageCreatorSetsTheOwner(t *testing.T) {
 	c, run := testLocalCommand(t)
 	c.stdin = strings.NewReader("<p>Creator</p>")
 	id := run("page", "create", "--html", "--reason", "Creator", "--layout", "column", "--title", "Creator", "--file", "-", "--no-open")["pageId"].(string)
@@ -87,9 +87,12 @@ func TestPageCreatorSetsTheCreator(t *testing.T) {
 	if out := run("page", "creator", id, agent); out["changed"] != true {
 		t.Fatal(out)
 	}
-	creator, _ := run("page", "read", id)["creator"].(object)
-	if a, _ := creator["agent"].(object); a["id"] != agent {
-		t.Fatal(creator)
+	owner := object{"id": agent, "name": agent}
+	if read := run("page", "read", id); fmt.Sprint(read["owner"]) != fmt.Sprint(owner) || read["meta"].(object)["creator"] != nil {
+		t.Fatal(read["meta"])
+	}
+	if out := run("page", "set", id, "--owner", agent); out["changed"] != false {
+		t.Fatal(out)
 	}
 }
 

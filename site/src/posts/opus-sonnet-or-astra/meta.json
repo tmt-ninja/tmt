@@ -3,7 +3,7 @@
   "title": "Opus, Sonnet or Astra?",
   "date": "2026-12-25",
   "language": "en",
-  "summary": "Opus 5.6, Sonnet 5.6 and GPT-6.3 Astra solved the same 48 issues from our repository, graded by two judges. Opus and Astra are too close to call, Sonnet is about two points behind Opus, and low effort did as well as medium for 15% less.",
+  "summary": "Opus 5.6, Sonnet 5.6 and GPT-6.3 Astra fixed the same 48 bugs from our repository. Their averages lie about two points apart, and when we ran half of the bugs three times, a different setting came first each time. Opus did as well at low effort as at medium, for 15% less.",
   "tags": ["eval", "engineering"],
   "keyNumber": {
     "value": "2 points",

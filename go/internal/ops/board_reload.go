@@ -33,7 +33,7 @@ const (
 	reloadRestart = 10 * time.Second
 	// carriedField names the newest field of the resume. A program without
 	// this word is older and would lose what the newer fields carry.
-	carriedField = "terminalSettings"
+	carriedField = "chatPlaces"
 )
 
 // reloadedNotice is shown by the board a reload started.

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -36,13 +37,19 @@ func benchPageStore(b *testing.B, s *benchServe) {
 	must(b, err)
 	store, err := pagestore.Open(b.Context(), root, "space", key)
 	must(b, err)
-	defer store.Close()
 	fresh := func() *pageowner.Set { return pageowner.NewSet(store, s.owner, nil, func(err error) { b.Fatal(err) }) }
 	at := time.Now()
-	set := fresh()
-	set.Follow(b.Context(), id(1), pageowner.Content{Page: content, Newest: func() (bool, error) { return true, nil }}, at)
-	p, err := set.Open(b.Context(), id(1), at)
-	must(b, err)
+	// As a serve that starts: its owner reads the page, which the set then follows.
+	// The serve closes the store when it stops, after it has written the page back.
+	follow := func() *pageowner.Page {
+		s.owner.Pages = &page.Pages{Set: fresh(), Writer: s.local}
+		_, err := s.owner.Read(b.Context(), id(1))
+		must(b, err)
+		p, err := s.owner.Pages.Open(b.Context(), id(1), at)
+		must(b, err)
+		return p
+	}
+	p := follow()
 	view, _ := p.View()
 	info, err := os.Stat(filepath.Join(root, "colab", "pages.db"))
 	must(b, err)
@@ -59,13 +66,15 @@ func benchPageStore(b *testing.B, s *benchServe) {
 			b.ReportMetric(took[len(took)/2], "median-ms")
 			b.ReportMetric(took[len(took)*95/100], "p95-ms")
 		})
+		if b.Failed() {
+			b.FailNow() // the next part would only fail for this one's change
+		}
 	}
 	timed("load", func(int) {
 		_, err := fresh().Open(b.Context(), id(1), at)
 		must(b, err)
 	})
-	p, err = fresh().Open(b.Context(), id(1), at) // the last to load it is its owner
-	must(b, err)
+	p = follow() // the last to load it is its owner
 	must(b, p.Admit(b.Context(), "laptop"))
 	sub, _, err := p.Join(b.Context(), "laptop", "", "tab", true, 0, uint64(at.UnixMilli()))
 	must(b, err)

@@ -1,3 +1,4 @@
+import { blockNode, laterTop } from './later-blocks.js';
 import { useNeedsYouVersions } from './use-needs-you-versions.js';
 import { createPortal } from 'react-dom';
 import { previewTransport } from './local-pages.js';
@@ -49,6 +50,7 @@ import type { BlockRecord } from './block-model.js';
 import {
   blockLabel,
   ReplyBlockReferenceContext,
+  useReplyBlockSource,
   ReplyPageReferenceContext,
   useCrossPageTopics,
 } from './reply-block-references.js';
@@ -119,14 +121,13 @@ import {
   useDocumentTabs,
   useOpenPageTitle,
 } from './document-tabs.js';
-import { creatorName, PageAttribution } from './page-attribution.js';
+import { PageAttribution } from './page-attribution.js';
 import { PageLayoutSection } from './page-layout-section.js';
 import { ErrorDetails, NoticeCard, RecoveryBody } from './notice-card.js';
 import { openFailure } from './open-failure.js';
 import { mountUrl } from './bootstrap.js';
-import { FIRST_MOUNT_PROBE_DELAY_MS, nextMountProbeDelay } from './readmit.js';
-import { classify } from './connection-state.js';
-import { AdmissionRefusedError } from './registration.js';
+import { AnsweredFailures, FIRST_MOUNT_PROBE_DELAY_MS, nextMountProbeDelay } from './readmit.js';
+import { classify, passes } from './connection-state.js';
 import { addVisibilityListener, pageHidden, removeVisibilityListener } from './page-visibility.js';
 import {
   createContext,
@@ -158,6 +159,7 @@ import {
   useParams,
   useRouterState,
   useRouter,
+  useElementScrollRestoration,
 } from '@tanstack/react-router';
 import type { PageView, PageSnapshot, PageTransport, SpaceHome } from './transport.js';
 import type { PageRouting } from './page-routing.js';
@@ -265,23 +267,24 @@ import { useAccessEnd } from './use-access-end.js';
 import { useTerminalSends } from './terminal-send-card.js';
 import { AttachmentDropPanel, AttachmentDropRegion } from './attachment-drop.js';
 import { FilesSurface } from './files-panel.js';
+import type { PageFiles } from './use-block-editing.js';
 import './question-registry-view.css';
 import './metadata-dialogs.css';
 import {
   ManagePage,
-  MetadataDialogs,
+  QuestionsDialog,
   NewPageDialog,
   TeamWorkDialog,
   loadDialogs,
   useIdleDialogs,
 } from './late-dialogs.js';
 import { verifiedQuestionStates } from './question-registry.js';
-import { CreatorDefaultProvider, creatorTarget } from './creator-default.js';
+import { CreatorDefaultProvider } from './creator-default.js';
 import type { QuickChatSend } from './annotation-input.js';
 import {
   CHAT_DRAFT,
   SavedDrafts,
-  arrivedAnswerCopies,
+  arrivedCopies,
   listedDrafts,
   unconfirmedDrafts,
 } from './saved-drafts.js';
@@ -311,6 +314,9 @@ import {
   selectedWords,
   SelectionAnnotation,
 } from './selection-annotation.js';
+import { codeReloaded, loadBlocks, reloadForCode } from './blocks-code.js';
+import { CodeUnavailableError } from './code-unavailable.js';
+import { mountAnswers } from './mount-probe.js';
 import { StillBlocks } from './still-blocks.js';
 import { useTicketLinks, type TicketTarget } from './use-ticket-links.js';
 import { TicketDrawer } from './ticket-drawer.js';
@@ -737,10 +743,38 @@ type AppContext = {
 };
 const pageOpenFailureTitle = (failure: { kind: 'retry' | 'large' }) =>
   failure.kind === 'retry' ? text.openFailed : text.openTooLarge;
+/** The view that was tried again by itself last. One that fails again waits longer each time. */
+let recovered:
+  | { pathname: string; delay: number; at: number; failures: AnsweredFailures }
+  | undefined;
+const RECOVERY_SETTLED_MS = 60_000;
+/** A view that `useMountRecovery` opens again. Once it stands, its failures before are over: the next
+ * one may be a stop (#9434). A view that fails as it is drawn never stands. */
+function Recovering({ view: View }: { view: () => ReactNode }) {
+  useEffect(() => {
+    // A child that fails in an effect takes this view away first.
+    const stands = setTimeout(() => {
+      if (recovered) recovered.failures = new AnsweredFailures();
+    });
+    return () => clearTimeout(stands);
+  }, []);
+  return <View />;
+}
 // Keep the failure card in place during the outage. Once the same mount responds, the
-// normal router loader still owns page/list verification and the resulting route.
+// normal router loader still owns page/list verification and the resulting route. Every failure
+// that passes is waited out, whichever step of the open it stopped (#8174).
 function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
-  const eligible = error instanceof AdmissionRefusedError && classify(error).recovery === 'retry';
+  const code = error instanceof CodeUnavailableError;
+  const before = useCallback(
+    () =>
+      recovered?.pathname === pathname && Date.now() - recovered.at < RECOVERY_SETTLED_MS
+        ? recovered
+        : undefined,
+    [pathname],
+  );
+  // Decided once for each failure: a card that says so does not go back to waiting.
+  const stays = useMemo(() => !code && !!before()?.failures.stays(error), [before, code, error]);
+  const eligible = !stays && (code ? !codeReloaded() : passes(error));
   const cancel = useRef<(() => void) | undefined>(undefined);
   const [trying, setTrying] = useState(false);
 
@@ -749,16 +783,20 @@ function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
       setTrying(false);
       return;
     }
-    let endpoint: URL;
+    const again = code ? reloadForCode : retry;
+    let mount: URL;
     try {
-      endpoint = new URL('api/session', mountUrl());
+      mount = mountUrl();
     } catch {
       setTrying(false);
       return;
     }
 
     let stopped = false;
-    let delay = FIRST_MOUNT_PROBE_DELAY_MS;
+    const last = before();
+    const failures = last?.failures ?? new AnsweredFailures();
+    let away = false;
+    let delay = last ? nextMountProbeDelay(last.delay) : FIRST_MOUNT_PROBE_DELAY_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let probe: AbortController | undefined;
     const schedule = () => {
@@ -771,27 +809,20 @@ function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
     const check = async () => {
       const attempt = new AbortController();
       probe = attempt;
-      let reachable = false;
-      try {
-        const response = await fetch(endpoint, {
-          cache: 'no-store',
-          redirect: 'error',
-          signal: AbortSignal.any([attempt.signal, AbortSignal.timeout(2_000)]),
-        });
-        reachable = response.ok || response.status === 401 || response.status === 403;
-        await response.body?.cancel();
-      } catch {
-        // A connection failure or bounded timeout is another unavailable probe.
-      } finally {
-        probe = undefined;
-      }
+      const reachable = await mountAnswers(mount, attempt.signal);
+      probe = undefined;
       if (stopped || pageHidden()) return;
       if (!attempt.signal.aborted && reachable) {
         stop();
-        retry();
+        failures.again(error, away);
+        recovered = { pathname, delay, at: Date.now(), failures };
+        again();
         return;
       }
-      if (!attempt.signal.aborted) delay = nextMountProbeDelay(delay);
+      if (!attempt.signal.aborted) {
+        away = true;
+        delay = nextMountProbeDelay(delay);
+      }
       schedule();
     };
     function stop() {
@@ -814,14 +845,17 @@ function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
     addVisibilityListener(visibility);
     visibility();
     return stop;
-  }, [eligible, error, pathname, retry]);
+  }, [eligible, before, code, error, pathname, retry]);
 
   return {
     trying: eligible && trying,
+    stays,
     retry() {
       cancel.current?.();
       setTrying(false);
-      retry();
+      if (code) reloadForCode();
+      else if (stays) location.reload();
+      else retry();
     },
   };
 }
@@ -840,10 +874,13 @@ function PageOpenFailure({
   failure,
   onRetry,
   trying,
+  stays,
 }: {
   failure: Exclude<ReturnType<typeof openFailure>, { kind: 'refused' }>;
   onRetry: () => void;
   trying: boolean;
+  /** Colab answers and it failed alike each time: only a new document may help. */
+  stays: boolean;
 }) {
   const retry = failure.kind === 'retry';
   return (
@@ -860,7 +897,7 @@ function PageOpenFailure({
             <BrowserAction
               type="button"
               variant="primary"
-              label={text.openRetry}
+              label={stays ? text.reload : text.openRetry}
               onActivate={onRetry}
             />
           )}
@@ -874,7 +911,9 @@ function PageOpenFailure({
       <RecoveryBody
         trying={trying}
         fallback={
-          retry ? (
+          stays ? (
+            text.mountRecoveryStays
+          ) : retry ? (
             text.openFailedBody
           ) : (
             <>
@@ -947,11 +986,17 @@ const root = createRootRouteWithContext<AppContext>()({
     const opening = pathname.startsWith('/pages/');
     const onList = isListPath(pathname);
     const retryRoute = useCallback(() => void router.invalidate(), [router]);
-    const recovery = useMountRecovery(onList || opening ? error : undefined, pathname, retryRoute);
+    // A short address is a page that opens too, and waits as its own address does (#8174).
+    const shortened = pathname.startsWith('/short/') && passes(error);
+    const recovery = useMountRecovery(
+      onList || opening || shortened ? error : undefined,
+      pathname,
+      retryRoute,
+    );
     const listFailure = onList && error instanceof HomeReadFailure;
     const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
     const failure =
-      error instanceof Error && (opening || error.message === text.reconnectFailed)
+      error instanceof Error && (opening || shortened || error.message === text.reconnectFailed)
         ? openFailure(error)
         : undefined;
     const accessEnded =
@@ -1027,7 +1072,12 @@ const root = createRootRouteWithContext<AppContext>()({
               </ColdPageList>
             </section>
           ) : failure && failure.kind !== 'refused' ? (
-            <PageOpenFailure failure={failure} onRetry={recovery.retry} trying={recovery.trying} />
+            <PageOpenFailure
+              failure={failure}
+              onRetry={recovery.retry}
+              trying={recovery.trying}
+              stays={recovery.stays}
+            />
           ) : (
             <NoticeCard
               view
@@ -1040,7 +1090,7 @@ const root = createRootRouteWithContext<AppContext>()({
                     <BrowserAction
                       type="button"
                       variant="text"
-                      label={text.crashRetry}
+                      label={recovery.stays ? text.reload : text.crashRetry}
                       onActivate={recovery.retry}
                     />
                   )}
@@ -1055,7 +1105,10 @@ const root = createRootRouteWithContext<AppContext>()({
                 <TerminalFailure error={error as Error} accessEnded={accessEnded} />
               ) : (
                 <>
-                  <RecoveryBody trying={recovery.trying} fallback={text.errorBody} />
+                  <RecoveryBody
+                    trying={recovery.trying}
+                    fallback={recovery.stays ? text.mountRecoveryStays : text.errorBody}
+                  />
                   <ErrorDetails error={error} />
                 </>
               )}
@@ -1130,7 +1183,7 @@ const workOverview = createRoute({
   getParentRoute: () => work,
   path: WORK_HOME_PATH,
   validateSearch: validateWorkSearch,
-  component: WorkHome,
+  component: () => <Recovering view={WorkHome} />,
 });
 const oldWork = createRoute({
   getParentRoute: () => root,
@@ -1143,7 +1196,7 @@ const workList = createRoute({
   getParentRoute: () => work,
   path: WORK_LIST_PATH,
   validateSearch: validateHomeSearch,
-  component: Home,
+  component: () => <Recovering view={Home} />,
 });
 const allPages = createRoute({
   getParentRoute: () => root,
@@ -1373,7 +1426,18 @@ const page = createRoute({
     route.update({
       pendingMs: context.transport.keeps?.(params.pageId) ? KEPT_OPEN_MS : SLOW_OPEN_MS,
     });
+    // Beside the page, as most pages are of blocks. A page says it is Live only with its code here:
+    // a Colab that stops in between would take the page away (#8174).
+    const code = loadBlocks();
+    code.catch(() => {});
     const snapshot = await context.transport.page(params.pageId, signal);
+    if (snapshot.blocks)
+      try {
+        await code;
+      } catch (error) {
+        snapshot.binding?.close();
+        throw error;
+      }
     context.rememberPage?.(snapshot);
     return openedPage(snapshot, signal);
   },
@@ -1391,7 +1455,7 @@ const page = createRoute({
   // Staying on the page (a thread selection rewrites only the fragment) never reloads it: a reload
   // would replace the binding, closing the writer under any send in flight.
   staleTime: Infinity,
-  component: Page,
+  component: () => <Recovering view={Page} />,
 });
 
 const THREAD_FRAGMENT = /^#?t=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -1513,7 +1577,7 @@ function ShortPageChoice() {
 const LazyDesign = lazyRouteComponent(() => import('./design-route.js'), 'DesignRoute');
 // In the same file as the blocks it lies on (still-blocks.tsx).
 const LazyBlockLocks = lazy(() =>
-  import('./structured-page-live.js').then(({ BlockLockLayer }) => ({ default: BlockLockLayer })),
+  loadBlocks().then(({ BlockLockLayer }) => ({ default: BlockLockLayer })),
 );
 function Design() {
   return (
@@ -1876,9 +1940,7 @@ const snapshotView = (snapshot: PageSnapshot): PageView => ({
   title: snapshot.title,
   icon: snapshot.icon,
   originalAuthor: snapshot.originalAuthor,
-  creator: snapshot.creator,
   questions: snapshot.questions,
-  creationRecipient: snapshot.creationRecipient,
   layout: snapshot.layout,
   layoutReason: snapshot.layoutReason,
   publisherAgent: snapshot.publisherAgent,
@@ -2028,7 +2090,7 @@ function OpenPage({
   const openProjects = (from?: DOMRect) =>
     setProjects((previous) => ({ request: previous.request + 1, from }));
   const [teamDialog, setTeamDialog] = useState<string>();
-  const [metadataDialog, setMetadataDialog] = useState<'creator' | 'questions' | null>(null);
+  const [questionsDialog, setQuestionsDialog] = useState(false);
   // Save as template, Template settings and Remove template, and Use template (#5077).
   const [templateDialog, setTemplateDialog] = useState<TemplateDialogKind | null>(null);
   const [usingTemplate, setUsingTemplate] = useState(false);
@@ -2043,6 +2105,7 @@ function OpenPage({
   const conversionLock = useRef(false);
   const conversionPage = useRef(snapshot.id);
   const settleBlocks = useRef<(() => Promise<void>) | undefined>(undefined);
+  const [blockFiles, setBlockFiles] = useState<PageFiles>();
   const setBlockSettler = useCallback((settle: (() => Promise<void>) | undefined) => {
     settleBlocks.current = settle;
   }, []);
@@ -2387,7 +2450,7 @@ function OpenPage({
     popover,
     drafts,
     draftsReady,
-    adopted,
+    draftArrivals,
     draftsReturn,
     draftsUnsaved,
     keepDraft,
@@ -2614,7 +2677,14 @@ function OpenPage({
   const unseenThreads = (view.threadPresentations ?? []).some((value) => value.status.unseen);
   const statusCoordinator =
     archived || liveError?.message === managementChanged ? undefined : snapshot.binding?.status;
-  const [state, setState] = useState<RenderState | 'loading'>('loading');
+  const restored = useElementScrollRestoration({ getElement: () => window })?.scrollY;
+  // Where Back, Forward or a reload puts the window when this page comes; later it only follows it.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const restoredDepth = useMemo(() => (embedded ? 0 : (restored ?? 0)), [snapshot.id]);
+  const [frameState, setState] = useState<RenderState | 'loading'>('loading');
+  // A page of blocks waits for no frame: ready from its first drawing, it is not drawn again to say
+  // so (#9038).
+  const state = view.pageType === 'blocks' ? (endedError ? 'failed' : 'ready') : frameState;
   // The Colab tells after the page opened that it can share.
   useSharing();
   // Read again when the Share dialog closes.
@@ -2700,27 +2770,20 @@ function OpenPage({
     openReferenced.current(thread.ref, { markStatusSeen: false });
   }, [state, snapshot.id, view.threads]);
 
-  const pageCreator = creatorTarget(view);
-  // Legacy page creation records the recipient ID and its display byline separately.
-  const diagramCreator = pageCreator && {
-    ...pageCreator,
-    label: pageCreator.label ?? view.originalAuthor,
-  };
+  const pageOwner = view.owner;
   const pageAgentSendAvailable =
     !discussionBlocked && !recoveryRequired && !!pageBinding?.discussion && !!pageBinding.ask;
   const pageAgentSendCurrent =
     pageAgentSend?.pageId === snapshot.id &&
     pageAgentSend.binding === pageBinding &&
-    pageAgentSend.request.creator.agentId === pageCreator?.agentId &&
-    pageAgentSend.request.creator.machineId === pageCreator?.machineId &&
     panel === 'chat' &&
     pageAgentSendAvailable;
   useEffect(() => {
     if (pageAgentSend && !pageAgentSendCurrent) setPageAgentSend(undefined);
   }, [pageAgentSend, pageAgentSendCurrent]);
   // The rail's Tidy opens the To-dos tab; only the tab's Send asks the page's agent (#7157).
-  const tidyOffered = view.pageType === 'blocks' && !!pageCreator && !archived;
-  // A To-dos tab withdrawn while it shows (the page is archived, or its creator is gone) closes its
+  const tidyOffered = view.pageType === 'blocks' && !!pageOwner && !archived;
+  // A To-dos tab withdrawn while it shows (the page is archived, or its owner is gone) closes its
   // panel rather than leaving a selected tab that no longer exists.
   useEffect(() => {
     if (!tidyOffered) closeIf('tidy');
@@ -2728,14 +2791,14 @@ function OpenPage({
   // One owner busy state for every action that asks the page's agent (#7157): restrictive only.
   const { activity: ownerActivity, reading: ownerReading } = useOwnerActivity(
     liveError || archived ? undefined : pageBinding?.ask,
-    pageCreator,
+    pageOwner,
     view.agentActivity,
     pageBinding?.last,
   );
-  // The recorded creator's name, else the name its agent row gives it.
-  const ownerName = diagramCreator?.label ?? ownerActivity?.name;
+  // The recorded owner's name, else the name its agent row gives it.
+  const ownerName = pageOwner?.name ?? ownerActivity?.name;
   const ownerBusy = ownerActivity?.state === 'working' ? text.ownerBusy(ownerName) : undefined;
-  const diagramTellLabel = text.diagram.tell(diagramCreator?.label);
+  const diagramTellLabel = text.diagram.tell(pageOwner?.name);
   const diagramTell = useMemo(
     () =>
       pageAgentSendAvailable
@@ -2755,7 +2818,7 @@ function OpenPage({
             ? text.tidy.unavailable
             : undefined;
   const sendPageAgent = (body: string, opener: HTMLButtonElement) => {
-    if (chatBusy.current || pageAgentSendBlocked !== undefined || !pageCreator) return;
+    if (chatBusy.current || pageAgentSendBlocked !== undefined || !pageOwner) return;
     chatOpener.current = opener;
     const id = crypto.randomUUID();
     setPageAgentSend({
@@ -2764,7 +2827,7 @@ function OpenPage({
       request: {
         id,
         body,
-        creator: pageCreator,
+        owner: pageOwner,
         consumed: () =>
           setPageAgentSend((current) => (current?.request.id === id ? undefined : current)),
       },
@@ -3211,15 +3274,19 @@ function OpenPage({
     [frameOutline, host, renderer],
   );
   const locateStructuredHeading = useCallback((id: string) => {
-    const node = structuredStage.current?.querySelector<HTMLElement>(
-      `[data-block-id="${CSS.escape(id)}"]`,
-    );
-    if (!node) return undefined;
+    // Asked anew each time: a heading that waits for its turn is drawn in the meantime (#9038).
+    const top = () =>
+      structuredStage.current
+        ?.querySelector(`[data-block-id="${CSS.escape(id)}"]`)
+        ?.getBoundingClientRect().top ?? laterTop(id);
+    const found = top();
+    if (found === undefined) return undefined;
     return {
-      top: () => node.getBoundingClientRect().top,
+      top: () => top() ?? found,
       scrollTo: (keyboard: boolean) => {
-        node.scrollIntoView({ block: 'start', behavior: 'instant' });
-        if (keyboard) node.focus({ preventScroll: true });
+        const node = blockNode(structuredStage.current, id);
+        node?.scrollIntoView({ block: 'start', behavior: 'instant' });
+        if (keyboard) node?.focus({ preventScroll: true });
       },
       // A block that changes its height changes the stage's; anything else above the stage changes
       // the page's.
@@ -3469,19 +3536,20 @@ function OpenPage({
     useCrossPageTopics(atPages, snapshot.id);
   // A copy this tab is still recording is no unconfirmed message; read again as sends settle.
   useSyncExternalStore(sendCopies.subscribe, sendCopies.revision);
-  // Before the notice is read or drawn: an answer that did arrive needs no copy any more (#8921).
+  // Before the notice is read or drawn: a message that did arrive needs no copy any more (#9419).
   useLayoutEffect(() => {
     if (!draftsReady || discussionPending || !view.threads) return;
-    for (const key of arrivedAnswerCopies(drafts.current, view.threads)) discardDraft(key);
+    const threads = onWorkChat ? [...view.threads, ...onWorkChat.threads] : view.threads;
+    for (const key of arrivedCopies(drafts.current, threads)) discardDraft(key);
   });
+  // While the discussion loads nobody can tell yet, so nothing is said that is taken back.
+  const copiesRead = draftsReady && (!discussionPending || !!liveError);
   const unconfirmedComments =
-    draftsReady && (!discussionPending || !!liveError) && panel !== 'comments'
-      ? unconfirmedDrafts(drafts.current, 'comment')
-      : [];
+    copiesRead && panel !== 'comments' ? unconfirmedDrafts(drafts.current, 'comment') : [];
   // Chat's unconfirmed and failed sends, counted on its button (#7544). A failed send in this tab
   // keeps its copy in the store, not in the page's drafts, so it counts once.
   const chatProblems = Math.max(
-    draftsReady ? unconfirmedDrafts(drafts.current, 'chat').length : 0,
+    copiesRead ? unconfirmedDrafts(drafts.current, 'chat').length : 0,
     chatUnsent ? 1 : 0,
   );
   const replyBlockScope = useMemo(() => {
@@ -3515,6 +3583,7 @@ function OpenPage({
     readOtherTopics,
     routing,
   ]);
+  const replyBlocks = useReplyBlockSource(replyBlockScope);
   // #7354: the pages a Chat or comment citation may name, on every page kind: the list the space
   // home last loaded, and this page by its current title and icon. Any other ID stays text.
   const listedPages = useSyncExternalStore(onRememberedPages, () =>
@@ -3852,7 +3921,7 @@ function OpenPage({
         agents: [readings.find((reading) => reading.id === item.id)?.agent ?? ''].filter(Boolean),
       })),
     ...(workBlocks
-      ? workQuestionAttention(structuredBlocks, verifiedQuestions, view.creator?.agent.name)
+      ? workQuestionAttention(structuredBlocks, verifiedQuestions, view.owner?.name)
       : view.questions === undefined
         ? questionLayer.navigation
         : (verifiedQuestions ?? [])
@@ -3863,7 +3932,7 @@ function OpenPage({
               state: 'unanswered' as const,
               id: question.id,
               title: question.title ?? question.id,
-              agents: [question.agent?.name ?? view.creator?.agent.name ?? ''].filter(Boolean),
+              agents: [question.agent?.name ?? view.owner?.name ?? ''].filter(Boolean),
             }))),
     ...reviewLayer.navigation,
   ]);
@@ -4340,13 +4409,14 @@ function OpenPage({
       />
       <Toast message={templateToast} />
       {taskCheckbox.dialog}
-      <MetadataDialogs
-        key={snapshot.id}
-        kind={metadataDialog}
-        view={view}
-        binding={snapshot.binding}
-        onDismiss={() => setMetadataDialog(null)}
-      />
+      {questionsDialog && (
+        <QuestionsDialog
+          key={snapshot.id}
+          view={view}
+          binding={snapshot.binding}
+          onDismiss={() => setQuestionsDialog(false)}
+        />
+      )}
       {teamDialog === snapshot.id && (
         <TeamWorkDialog
           view={view}
@@ -4502,8 +4572,7 @@ function OpenPage({
         <section aria-labelledby="about-author-heading">
           <h3 id="about-author-heading">{text.aboutAuthor}</h3>
           <PageAttribution
-            creator={view.creator}
-            creationRecipient={view.creationRecipient}
+            owner={view.owner}
             originalAuthor={view.originalAuthor}
             publisherAgent={view.publisherAgent}
           />
@@ -4590,7 +4659,7 @@ function OpenPage({
                       notify={showTemplateToast}
                     />
                   ) : undefined,
-                author: view.creator?.agent.name ?? view.originalAuthor,
+                author: view.originalAuthor,
                 updatedAtMs: view.workFacts?.lastActivityAtMs ?? snapshot.lastUpdateAtMs,
                 nowMs: view.workFacts?.asOfMs ?? Date.now(),
                 summary:
@@ -4786,6 +4855,7 @@ function OpenPage({
                     <StillBlocks
                       key={snapshot.id}
                       pageId={snapshot.id}
+                      restoredDepth={restoredDepth}
                       facts={{
                         annotatable: canSelect,
                         annotations: blockAnchors,
@@ -4798,26 +4868,26 @@ function OpenPage({
                           questions: view.questions,
                           threads: view.threads,
                           discussionPending: view.discussionPending,
-                          creator: view.creator,
-                          creationRecipient: view.creationRecipient,
-                          originalAuthor: view.originalAuthor,
+                          owner: view.owner,
                           asks: view.asks,
                           discussion: snapshot.binding?.discussion,
                           ask: snapshot.binding?.ask,
                           blocked: !!(liveError || archived),
+                          archived,
                           metadata: liveError || archived ? undefined : snapshot.binding,
                         },
                         sections: sectionsById,
                         todoNumbers: view.todoNumbers,
                         workSource,
                       }}
-                      creator={view.creator?.agent.name}
+                      creator={view.owner?.name}
                       ask={snapshot.binding?.ask}
                       blockDrafts={snapshot.binding?.blockDrafts ?? transport.blockDrafts}
                       onDrawn={setDrawnBlocks}
                       removedOpen={removedOpen}
                       onCloseRemoved={() => setRemovedOpen(false)}
                       onSettle={setBlockSettler}
+                      onFiles={setBlockFiles}
                       blocks={view.blocks}
                       lockedBlocks={lockedBlocks}
                       onLockedChange={(block, locked) => changedLocked.current.set(block, locked)}
@@ -4972,12 +5042,13 @@ function OpenPage({
                   if (item.kind === 'reading') readingLayer.jump(item.id, true);
                   else if (item.kind === 'answer') {
                     if (item.blockId) {
-                      const target = structuredStage.current?.querySelector<HTMLElement>(
-                        `[data-block-id="${CSS.escape(item.blockId)}"] .tmt-block-question`,
-                      );
+                      const target = blockNode(
+                        structuredStage.current,
+                        item.blockId,
+                      )?.querySelector<HTMLElement>('.tmt-block-question');
                       if (focusNeedsYouTarget(target ?? undefined)) return;
                     } else if (questionLayer.open(item.targetId ?? item.id)) return;
-                    setMetadataDialog('questions');
+                    setQuestionsDialog(true);
                   } else if (item.kind === 'review') reviewLayer.jump(item.id);
                 },
               }}
@@ -5034,7 +5105,6 @@ function OpenPage({
               parentTitle={hierarchy.parentPage?.title}
               subpageCount={viewerSubpages && compactBar ? hierarchy.subpageCount : undefined}
               pin={pin}
-              creatorLabel={creatorName(view)}
               showSource={view.pageType !== 'blocks'}
               onConvert={
                 !transport.elsewhere &&
@@ -5081,9 +5151,9 @@ function OpenPage({
                   setChoosingParent(true);
                 } else if (action === 'archive') {
                   setPageOperation('page.archive');
-                } else if (action === 'creator' || action === 'questions') {
+                } else if (action === 'questions') {
                   close();
-                  setMetadataDialog(action);
+                  setQuestionsDialog(true);
                 } else if (action === 'projects') openProjects(moreButtonRect());
                 else if (action === 'pin') requestPin('toggle');
                 else if (action === 'template-save') setTemplateDialog('save');
@@ -5203,7 +5273,7 @@ function OpenPage({
                     <AnnotationInput
                       connectionPresentation={commentsConnection}
                       archived={archived}
-                      creationRecipient={item.diagramReport ? diagramCreator : pageCreator}
+                      owner={pageOwner}
                       binding={pageBinding.ask}
                       discussion={pageBinding.discussion}
                       anchor={item.selector}
@@ -5214,7 +5284,7 @@ function OpenPage({
                       initialEdit={item.restored}
                       diagramReport={item.diagramReport}
                       activation={
-                        item.diagramReport && !diagramCreator && !item.restored && shown
+                        item.diagramReport && !pageOwner && !item.restored && shown
                           ? { id: item.key, insertMention: true, consumed() {} }
                           : undefined
                       }
@@ -5244,8 +5314,21 @@ function OpenPage({
           onDismiss={() => close()}
           descriptors={view.attachments ?? []}
           files={snapshot.binding.files}
+          page={
+            blockPage
+              ? {
+                  files: blockFiles,
+                  blocks: view.blocks,
+                  onAdded: (block) =>
+                    blockNode(structuredStage.current, block)?.scrollIntoView({
+                      block: 'center',
+                      behavior: 'instant',
+                    }),
+                }
+              : undefined
+          }
           readOnly={archived}
-          disabled={!!liveError}
+          disabled={!!liveError || (blockPage && !blockFiles)}
           afterSave={() => sourceDraft.saveSettled ?? Promise.resolve(true)}
         />
       )}
@@ -5383,13 +5466,13 @@ function OpenPage({
                             terminalSends={terminalSends}
                             connectionPresentation={connectionPresentation}
                             archived={archived}
-                            creationRecipient={creatorTarget(view)}
+                            owner={view.owner}
                             key={`chat:${snapshot.id}`}
                             failures={pageSendFailures(
                               transport,
                               (onWorkChat && teamChat?.pageId) || snapshot.id,
                             )}
-                            composerKey={`${draftsReady ? 'ready' : 'loading'}:${adopted.chat}`}
+                            composerKey={String(draftArrivals(CHAT_DRAFT))}
                             initialEdit={drafts.current.get(CHAT_DRAFT)}
                             activation={
                               panel === 'chat' &&
@@ -5595,12 +5678,14 @@ function OpenPage({
                                 <ThreadPanel
                                   connectionPresentation={commentsConnection}
                                   archived={archived}
-                                  creationRecipient={creatorTarget(view)}
+                                  owner={view.owner}
                                   hideHeader
                                   blockPage={blockPage}
                                   numbers={numbers}
                                   key={`discussion:${snapshot.id}`}
-                                  composerKey={`${draftsReady ? 'ready' : 'loading'}:${commentRecoveryRevision}:${adopted.comments}`}
+                                  composerKey={(ref) =>
+                                    `${commentRecoveryRevision}:${draftArrivals(`${ref.writer}:${ref.id}`)}`
+                                  }
                                   threads={(view.threads ?? []).filter(
                                     (thread) => !isChatThread(thread),
                                   )}
@@ -5649,11 +5734,9 @@ function OpenPage({
                                       thread?.anchor &&
                                       locateBlockAnchor(structuredBlocks, thread.anchor);
                                     if (block)
-                                      structuredStage.current
-                                        ?.querySelector<HTMLElement>(
-                                          `[data-block-id="${CSS.escape(block)}"]`,
-                                        )
-                                        ?.scrollIntoView({ block: 'start' });
+                                      blockNode(structuredStage.current, block)?.scrollIntoView({
+                                        block: 'start',
+                                      });
                                     else renderer.current?.scrollAnchor(`${ref.writer}:${ref.id}`);
                                   }}
                                   presentations={view.threadPresentations}
@@ -5737,7 +5820,7 @@ function OpenPage({
               />
             ) : null,
           footer:
-            panel === 'resources' && pageCreator && !archived ? (
+            panel === 'resources' && pageOwner && !archived ? (
               <PageAgentSend
                 label={text.resources.askAgent}
                 disabled={pageAgentSendBlocked !== undefined}
@@ -5827,7 +5910,7 @@ function OpenPage({
                   }
                 >
                   <ReplyPageReferenceContext value={replyPageScope}>
-                    <ReplyBlockReferenceContext value={replyBlockScope}>
+                    <ReplyBlockReferenceContext value={replyBlocks}>
                       <ThreadSendFailureProvider
                         key={snapshot.id}
                         store={pageSendFailures(transport, snapshot.id)}

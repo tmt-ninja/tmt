@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -57,7 +58,7 @@ func (a *boardApp) memberLinkKey(key tui.KeyEvent) bool {
 		candidates = a.rowNameHits()
 	} else {
 		for _, hit := range a.links.hits {
-			if hit.reader {
+			if hit.reader && hit.target.kind != linkReport {
 				candidates = append(candidates, hit)
 			}
 		}
@@ -83,6 +84,10 @@ func (a *boardApp) memberLinkKey(key tui.KeyEvent) bool {
 			hits = append(hits, hit)
 		}
 	}
+	// The rows of answered messages are under nearly every message: the keys
+	// come to them after the links in the text.
+	last := func(hit linkHit) bool { return hit.target.kind == linkAnswer }
+	hits = append(slices.DeleteFunc(slices.Clone(hits), last), slices.DeleteFunc(hits, func(hit linkHit) bool { return !last(hit) })...)
 	index := -1
 	if focused := a.links.focused; focused != nil {
 		for at, hit := range hits {
@@ -194,6 +199,10 @@ func (a *boardApp) openMemberLink(hit linkHit) {
 		a.openURLLink(hit)
 	case linkWork:
 		a.openWorkLink(target.value, hit.area)
+	case linkAnswer:
+		a.openAnswer(target.value)
+	case linkReport:
+		a.toggleReport(target.value)
 	case linkTerminalSend:
 		a.terminalSendAction(target.value, terminalSendAction(target.actionID))
 	case linkTalkRun:

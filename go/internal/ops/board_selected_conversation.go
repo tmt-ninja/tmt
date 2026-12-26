@@ -23,6 +23,7 @@ type conversationPlan struct {
 	messages     []planMessage
 	pane         *answerRead
 	heldTimeline *recentPage
+	heldClosed   *closedQuestions
 	// keptSupported is what the board knows of Core's kept replies.
 	keptSupported *bool
 	// terminal asks for the agent's terminal sends, with what is known of
@@ -57,6 +58,8 @@ type conversationProjection struct {
 	terminalSends     []terminalSend
 	terminalFailure   string
 	terminalRan       bool
+	// closed is nil when the read did not tell.
+	closed *closedQuestions
 }
 
 // needsRequestBody: a published timeline owns its request-keyed bodies;
@@ -83,8 +86,12 @@ func (a *boardApp) conversationRead() *conversationPlan {
 	}
 	finals := a.finalsRead() != nil
 	sent := finals || a.sentRead() != nil
-	pane := a.paneOutputPlan()
 	held := a.heldConversationTimeline(keyOf(&key.sender, key.agent))
+	if held != nil && held.timeline.messages && a.rowDetails.sentStale && !a.awaitsSendReceipt(sentKey(*key)) {
+		// The stream itself tells what became of the messages.
+		a.conversation.sessions[keyOf(&key.sender, key.agent)].paneFresh = false
+	}
+	pane := a.paneOutputPlan()
 	var timeline *timelinePage
 	if held != nil {
 		timeline = held.timeline
@@ -106,7 +113,7 @@ func (a *boardApp) conversationRead() *conversationPlan {
 		return nil
 	}
 	squad, _ := a.messageSquad(*target)
-	return &conversationPlan{key: *key, squad: squad, finals: finals, sent: sent, messages: messages, pane: pane, heldTimeline: held, keptSupported: a.kept.supported, terminal: terminal}
+	return &conversationPlan{key: *key, squad: squad, finals: finals, sent: sent, messages: messages, pane: pane, heldTimeline: held, heldClosed: a.rowDetails.closed[*key], keptSupported: a.kept.supported, terminal: terminal}
 }
 
 // read acquires the plan on the lane: pane output, finals, sends and the
@@ -129,6 +136,10 @@ func (p conversationPlan) read(core *Core, texts *sentTexts) conversationProject
 		timeline = projection.pane.page.timeline
 	} else if p.heldTimeline != nil {
 		timeline = p.heldTimeline.timeline
+	}
+	// A chat that opens shows its page first; the watch reads these a moment later.
+	if p.pane != nil && p.heldTimeline != nil && timeline != nil && projection.pane.kind == observationObserved {
+		projection.closed = readClosedQuestions(core, p.key, p.heldClosed, timeline.since())
 	}
 	if p.finals {
 		replies, err := p.key.read(core)
@@ -178,8 +189,12 @@ func (p conversationPlan) read(core *Core, texts *sentTexts) conversationProject
 				projection.bodies = append(projection.bodies, projectedBody{key: key, body: entry.body.text})
 			}
 		}
-		if p.sent {
-			// The stream holds only delivered prompts; a queued one is still read.
+		switch {
+		case timeline.messages:
+			projection.sent, projection.sentRan = timeline.sentBy(p.key.sender), p.sent || p.pane != nil
+		case p.sent:
+			// An older Core's stream holds only delivered prompts; a queued one
+			// is still read.
 			projection.sent, projection.sentErr = sends.readWith(core, texts, func(request string) bool {
 				return slices.ContainsFunc(timeline.entries, func(entry timelineEntry) bool {
 					return entry.kind == timelineInputKind && entry.input.request == request
@@ -292,6 +307,7 @@ func (a *boardApp) applyConversation(plan conversationPlan, projection conversat
 	for _, body := range projection.bodies {
 		a.applyMessage(body.key, body.body, body.err)
 	}
+	a.holdClosed(plan.key, projection.closed)
 	if plan.pane != nil && projection.pane != nil {
 		a.applyAnswerRead(*plan.pane, *projection.pane)
 	}

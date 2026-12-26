@@ -15,6 +15,7 @@ import { type ThreadStatusRecord } from '../src/thread-status.js';
 import { relativeTime } from '../src/display-time.js';
 import { attachment, strictJson, text as bytesOf } from '@tmt/colab-client';
 import corpus from '../../../contracts/vectors/attachment-v1.json';
+import { OwnRecordConflict } from '../src/own-publication.js';
 import { ThreadStore, attachmentBlock, commentForAsk } from '../src/thread-store.js';
 import { projectConversations, renderConversationsMarkdown } from '../src/conversations.js';
 import {
@@ -254,6 +255,7 @@ function storeFixture(
     admitted?(): void;
     blockAnchors?(): boolean;
     currentQuestionForm?(id: string): string;
+    refuse?(records: OwnRecord[]): void;
   } = {},
 ) {
   let connections = 0;
@@ -304,6 +306,7 @@ function storeFixture(
     },
     publish: async (records) => {
       if (failed || (failures > 0 && failures--)) throw new Error('Publication failed');
+      options.refuse?.(records);
       batches.push(structuredClone(records));
       for (const r of records) {
         own[device] ??= roots();
@@ -612,7 +615,106 @@ it('refuses a follow-up if its captured anchor revision changed before publicati
   expect(f.own).toEqual(before);
 });
 
-it('Chat creates one atomic null-anchor thread per writer and page, survives projection reads and refuses duplicate creation', async () => {
+it('a first Chat turn waits for the thread that another tab recorded and follows it (#9350)', async () => {
+  const other = storeFixture();
+  await other.store.createChat('From the other tab');
+  let refused = 0;
+  const f = storeFixture({
+    refuse(records) {
+      // The writer refuses the whole batch: the key is taken, and its thread is not here yet.
+      if (refused++ || !records.some((r) => r.root === 'threads')) return;
+      setTimeout(() => Object.assign(f.own, structuredClone(other.own)), 120);
+      throw new OwnRecordConflict();
+    },
+  });
+  await f.store.createChat('From this tab');
+  expect(f.batches.map((batch) => batch.map((r) => r.root))).toEqual([['messages']]);
+  const [thread] = readThreads(
+    f.own,
+    fixture.scope,
+    () => new Uint8Array(32),
+    () => true,
+  );
+  expect(thread!.comments.map((comment) => comment.body)).toEqual([
+    'From the other tab',
+    'From this tab',
+  ]);
+});
+
+it('a Chat turn takes its place after everything its device has, whatever its clock says (#9369)', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(500_000);
+  const f = storeFixture();
+  await f.store.createChat('From a fast clock');
+  f.device(b);
+  now.mockReturnValue(100_000);
+  const slow = await f.store.createChat('From a slow clock');
+  now.mockReturnValue(101_000);
+  await f.store.reply(slow.thread, 'And one more');
+  await f.store.create('A comment keeps its own clock', null);
+  now.mockRestore();
+  const at = Object.fromEntries(
+    f.batches.flat().flatMap(({ value }) => {
+      const record = value as { kind?: string; body?: string; at?: string };
+      return record.kind === 'comment' ? [[record.body, Number(record.at)]] : [];
+    }),
+  );
+  expect(at).toEqual({
+    'From a fast clock': 500_000,
+    'From a slow clock': 500_001,
+    'And one more': 500_002,
+    'A comment keeps its own clock': 101_000,
+  });
+});
+
+it('a message sent again under its own ID is written once when the first try did arrive (#9419)', async () => {
+  const f = storeFixture({
+    // As the writer does: a key that the stream holds takes no second value.
+    refuse(records) {
+      if (records.some(({ root, key }) => f.own[a]?.[root]?.[key])) throw new OwnRecordConflict();
+    },
+  });
+  const under = (n: number) => ({
+    messageId: `90000000-0000-4000-8000-00000000000${n}`,
+    stored: [],
+  });
+  const chat = await f.store.createChat('Hello', under(1));
+  const comment = await f.store.create('Look here', fixture.thread.anchor, under(2));
+  const reply = await f.store.reply(comment.thread, 'And here', undefined, under(3));
+  const batches = f.batches.length;
+  expect(await f.store.createChat('Hello', under(1))).toEqual(chat);
+  expect(await f.store.create('Look here', fixture.thread.anchor, under(2))).toEqual(comment);
+  expect(await f.store.reply(comment.thread, 'And here', undefined, under(3))).toEqual(reply);
+  expect(f.batches).toHaveLength(batches);
+});
+
+it('other words under the same ID stay refused (#9419)', async () => {
+  let clock = 0;
+  const f = storeFixture({
+    refuse(records) {
+      if (records.some(({ root, key }) => f.own[a]?.[root]?.[key])) throw new OwnRecordConflict();
+    },
+  });
+  const under = { messageId: '90000000-0000-4000-8000-000000000001', stored: [] };
+  await f.store.createChat('Hello', under);
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 1_000));
+  await expect(f.store.createChat('Goodbye', under)).rejects.toBeInstanceOf(OwnRecordConflict);
+  now.mockRestore();
+});
+
+it('a first Chat turn stays refused when the thread it met never arrives (#9350)', async () => {
+  let clock = 0;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 1_000));
+  const f = storeFixture({
+    refuse() {
+      throw new OwnRecordConflict();
+    },
+  });
+  await expect(f.store.createChat('Text')).rejects.toBeInstanceOf(OwnRecordConflict);
+  expect(f.batches).toEqual([]);
+  now.mockRestore();
+});
+
+it('Chat creates one atomic null-anchor thread per writer and page, survives projection reads and takes a second first turn as the next one (#9350)', async () => {
   const f = storeFixture();
   const origin = await f.store.createChat('@agent Hello');
   expect(origin.thread).toEqual({ writer: a, id: a });
@@ -624,12 +726,18 @@ it('Chat creates one atomic null-anchor thread per writer and page, survives pro
   );
   expect(threads[0]).toMatchObject({ anchor: null, comments: [{ body: '@agent Hello' }] });
   expect(threads.filter(isChatThread)).toHaveLength(1);
-  const duplicate = await Promise.allSettled([
-    f.store.createChat('Duplicate'),
-    f.store.createChat('Duplicate again'),
+  const [second, third] = await Promise.all([
+    f.store.createChat('From another tab'),
+    f.store.createChat('From a third tab'),
   ]);
-  expect(duplicate.every((outcome) => outcome.status === 'rejected')).toBe(true);
-  expect(f.batches).toHaveLength(1);
+  for (const sent of [second, third])
+    expect(sent).toMatchObject({ thread: origin.thread, threadRevision: '1' });
+  // The opening batch alone holds a thread record.
+  expect(f.batches.map((batch) => batch.map((r) => r.root))).toEqual([
+    ['threads', 'messages'],
+    ['messages'],
+    ['messages'],
+  ]);
   await f.store.reply(origin.thread, 'Follow-up', '1');
   await f.store.create('Page-level comment', null);
   f.device(b);
@@ -651,7 +759,7 @@ it('Chat creates one atomic null-anchor thread per writer and page, survives pro
     threads
       .find((thread) => thread.ref.writer === a && isChatThread(thread))!
       .comments.map((comment) => comment.body),
-  ).toEqual(['@agent Hello', 'Follow-up']);
+  ).toEqual(['@agent Hello', 'From another tab', 'From a third tab', 'Follow-up']);
   expect(
     readThreads(
       f.own,

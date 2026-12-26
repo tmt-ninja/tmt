@@ -240,6 +240,7 @@ func (p *guestPeer) run() {
 		}
 		p.end()
 		conn.CloseNow()
+		p.lastFrame() // whoever ends this tab finds it until then
 		p.leave()
 		s.hub.Lock()
 		delete(s.guests, p)
@@ -569,6 +570,9 @@ func (p *guestPeer) send(kind string, value any) error {
 	}
 	p.sending.Lock()
 	defer p.sending.Unlock()
+	if err := p.ctx.Err(); err != nil {
+		return err
+	}
 	count := (len(raw) + chunkSize - 1) / chunkSize
 	for i := range count {
 		frame, err := json.Marshal(object{"type": kind, "index": i, "count": count, "bytes": encode(raw[i*chunkSize : min(len(raw), (i+1)*chunkSize)])})
@@ -583,6 +587,12 @@ func (p *guestPeer) send(kind string, value any) error {
 		}
 	}
 	return nil
+}
+
+// lastFrame waits until a tab that has ended sends nothing more.
+func (p *guestPeer) lastFrame() {
+	p.sending.Lock()
+	defer p.sending.Unlock()
 }
 
 // removeGuest ends a grant. Once it returns, nothing more of the guest is

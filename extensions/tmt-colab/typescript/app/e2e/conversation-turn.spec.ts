@@ -464,8 +464,14 @@ for (const width of [1440, 390]) {
         await expect(status).toHaveText(state === 'failed' ? `✕${label}` : label);
         if (state === 'failed') await expect(status.locator('.ask-state-mark')).toHaveText('✕');
         if (state === 'uncertain')
-          await expect(chat.locator('.ask-supporting')).toHaveText(text.askUncertain);
-        if (state !== 'waiting' && state !== 'held' && state !== 'uncertain') continue;
+          await expect(chat.locator('.ask-supporting')).toHaveText(text.askUncertainAgain);
+        if (state === 'uncertain') await capture(page, chat, `chat-${width}-${theme}-uncertain`);
+        if (state === 'uncertain') {
+          await expect(check).toHaveCount(0);
+          await oneLine(chat, text.chatRetry, width);
+          continue;
+        }
+        if (state !== 'waiting' && state !== 'held') continue;
         await expect(check).toBeEnabled();
         const c = (await check.boundingBox())!;
         if (active) {
@@ -542,7 +548,11 @@ for (const width of [1440, 390]) {
           expect(placement.status.top).toBeGreaterThanOrEqual(placement.body.bottom);
           // The status starts where the text above it starts.
           expect(placement.status.left).toBeCloseTo(placement.body.left, 0);
-          if (state === 'waiting' || state === 'held' || state === 'uncertain') {
+          if (state === 'uncertain') {
+            await expect(window.getByRole('button', { name: text.askRecheck })).toHaveCount(0);
+            await oneLine(user, text.askAgain, width);
+          }
+          if (state === 'waiting' || state === 'held') {
             const group = user.locator('.conversation-status');
             const check = group.getByRole('button', { name: text.askRecheck });
             await expect(check).toBeEnabled();
@@ -559,7 +569,7 @@ for (const width of [1440, 390]) {
             }
           }
           if (state === 'uncertain')
-            await expect(user.locator('.ask-supporting')).toHaveText(text.askUncertain);
+            await expect(user.locator('.ask-supporting')).toHaveText(text.askUncertainAgain);
         }
         await expect(window.locator('script,img')).toHaveCount(0);
         // A turn leads with the shared round mark, the person's and the agent's alike. The agent's
@@ -749,6 +759,23 @@ test('Check again has hover/focus detail and trusted keyboard activation below t
     });
 });
 
+/** The state, asking again and Abandon stand in one line, and the words below keep clear (#9404). */
+async function oneLine(scope: Locator, again: string, width: number) {
+  const box = async (part: Locator) => (await part.boundingBox())!;
+  const state = await box(scope.getByTestId('ask-state'));
+  const ask = await box(scope.getByRole('button', { name: again, exact: true }));
+  const abandon = await box(scope.getByRole('button', { name: text.askAbandon, exact: true }));
+  const words = await box(scope.locator('.ask-supporting'));
+  const middle = state.y + state.height / 2;
+  for (const part of [ask, abandon])
+    expect(Math.abs(part.y + part.height / 2 - middle)).toBeLessThan(1.5);
+  expect(state.x + state.width).toBeLessThanOrEqual(ask.x);
+  expect(ask.x + ask.width).toBeLessThanOrEqual(abandon.x);
+  expect(abandon.x + abandon.width).toBeLessThanOrEqual(width);
+  expect(words.y - (abandon.y + abandon.height)).toBeGreaterThanOrEqual(4);
+  if (width === 390) expect(Math.min(ask.width, ask.height)).toBeGreaterThanOrEqual(44);
+}
+
 test('Abandon on its way looks unavailable in Chat and in a thread (#8567)', async ({ page }) => {
   await showResolvedOn(page);
   for (const surface of ['chat', 'thread'] as const)
@@ -776,12 +803,13 @@ test('status copy preserves every ledger outcome and explicit trusted tracking a
   page,
 }) => {
   await showResolvedOn(page);
-  await mount(page, 'thread', 'uncertain');
+  await mount(page, 'thread', 'held');
   const window = page.getByTestId('comment-thread');
   const check = window.getByRole('button', { name: text.askRecheck });
   await check.evaluate((node) => node.dispatchEvent(new MouseEvent('click', { bubbles: true })));
   expect((await run(page, 'proof')).actions).toEqual([]);
   await check.click();
+  await run(page, 'conversation', { surface: 'thread', state: 'uncertain' });
   await window.getByRole('button', { name: text.askAbandon }).click();
   expect((await run(page, 'proof')).actions).toEqual([
     'recheck:00000000-0000-4000-8000-000000000043',
@@ -797,7 +825,7 @@ test('status copy preserves every ledger outcome and explicit trusted tracking a
     ['refused', 'Not delivered', text.askRefused],
     ['cancelled', 'Not delivered', text.askCancelled],
     ['expired', 'Not delivered', text.askExpiredState],
-    ['uncertain', 'Delivery unconfirmed', text.askUncertain],
+    ['uncertain', 'Delivery unconfirmed', text.askUncertainAgain],
     ['abandoned', 'Tracking abandoned', text.askAbandoned],
     [
       'unavailable',
@@ -822,7 +850,7 @@ test('status copy preserves every ledger outcome and explicit trusted tracking a
     if (supporting) await expect(window.locator('.ask-supporting')).toHaveText(supporting);
     else await expect(window.locator('.ask-supporting')).toHaveCount(0);
     await expect(window.getByRole('button', { name: text.askRecheck })).toHaveCount(
-      ['dispatching', 'accepted', 'held', 'timeout', 'uncertain'].includes(state) ? 1 : 0,
+      ['dispatching', 'accepted', 'held', 'timeout'].includes(state) ? 1 : 0,
     );
   }
   await run(page, 'conversation', { surface: 'thread', state: 'empty' });
@@ -2458,6 +2486,126 @@ test('an arrival in a long Chat never unmounts a drawn turn, and New messages st
   await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
   await expect(history.locator('[data-arriving]')).toHaveCount(0);
   await expect(history).not.toHaveAttribute('data-arrival');
+});
+
+for (const width of [1440, 390])
+  for (const kind of ['comment', 'reply'] as const)
+    test(`a new ${kind} above the visible part of Chat is told of, and New messages leads to it, at ${width} (#9369)`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await openLongChat(page, 120);
+      const window = page.getByTestId('chat-panel');
+      const history = window.locator('.conversation-messages');
+      const jump = window.getByRole('button', { name: 'New messages', exact: true });
+      const last = window.getByTestId('comment-entry').last();
+      const arrivals = window.locator('.conversation-arrivals');
+      const words =
+        kind === 'reply' ? 'A newly admitted answer.' : 'A new turn from another browser.';
+      const arrival = window.getByText(words, { exact: true });
+      await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
+      // The reader at the end stays there, and the notice stays until they have seen it.
+      await run(page, 'scrollArrival', { kind, after: 90 });
+      await expect(jump).toBeVisible();
+      await expect(arrival).not.toBeInViewport();
+      await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
+      await expect(last).toBeInViewport({ ratio: 0.99 });
+      // It leads up, so it stands at the top edge, in the middle, and covers nothing at the end.
+      const [view, chip] = await Promise.all([history.boundingBox(), arrivals.boundingBox()]);
+      expect(chip!.y - view!.y).toBeGreaterThanOrEqual(0);
+      expect(chip!.y - view!.y).toBeLessThanOrEqual(12);
+      expect(Math.abs(chip!.x + chip!.width / 2 - (view!.x + view!.width / 2))).toBeLessThanOrEqual(
+        8,
+      );
+      await expect(jump.locator('svg')).toBeVisible();
+      const space = await arrivals.evaluate((node) => {
+        const chip = node.getBoundingClientRect();
+        const arrow = node.querySelector('svg')!.getBoundingClientRect();
+        const label = node.querySelector('.tmt-ui-action-label')!.getBoundingClientRect();
+        return Math.abs(arrow.left - chip.left - (chip.right - label.right));
+      });
+      expect(space).toBeLessThanOrEqual(2);
+      // What comes in at the end meanwhile is followed, and does not take the notice away.
+      await run(page, 'scrollArrival');
+      await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
+      await expect(jump).toBeVisible();
+      await jump.click();
+      await expect(arrival.first()).toBeInViewport();
+      await expect(jump).toHaveCount(0);
+      await expect(history).toBeFocused();
+      // Scrolling to it by hand answers the notice too.
+      await history.evaluate((node) => (node.scrollTop = node.scrollHeight));
+      await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
+      await run(page, 'scrollArrival', { kind, after: 88 });
+      await expect(jump).toBeVisible();
+      await arrival.first().scrollIntoViewIfNeeded();
+      await expect(jump).toHaveCount(0);
+    });
+
+for (const width of [1440, 390])
+  test(`in Comments a late answer above the visible part is told of, and New messages leads to it, at ${width} (#9369)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mount(page, 'thread');
+    const thread = page.getByTestId('comment-thread');
+    const jump = thread.getByRole('button', { name: 'New messages', exact: true });
+    const last = thread.getByTestId('comment-entry').last();
+    const answer = thread.getByText('A newly admitted answer.', { exact: true });
+    // A whole history that comes in at once stands at the end: nothing in it landed above.
+    await run(page, 'scrollHistory', 40);
+    await expect(last).toContainText('History turn 40.');
+    await expect(last).toBeInViewport({ ratio: 0.99 });
+    await expect(jump).toHaveCount(0);
+    await run(page, 'scrollArrival', { kind: 'reply', after: 10 });
+    await expect(jump).toBeInViewport({ ratio: 0.99 });
+    await expect(answer).not.toBeInViewport();
+    await expect(last).toBeInViewport({ ratio: 0.99 });
+    await jump.click();
+    await expect(answer).toBeInViewport({ ratio: 0.99 });
+    await expect(jump).toHaveCount(0);
+  });
+
+test('a message above a reader who has scrolled up moves nothing that they read (#9369)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await openLongChat(page, 120);
+  const window = page.getByTestId('chat-panel');
+  const history = window.locator('.conversation-messages');
+  const jump = window.getByRole('button', { name: 'New messages', exact: true });
+  await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
+  const read = window.getByTestId('comment-entry').filter({ hasText: 'History turn 105.' });
+  await read.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+  const place = () => read.evaluate((node) => node.getBoundingClientRect().top);
+  const before = await place();
+  await run(page, 'scrollArrival', { kind: 'comment', after: 80 });
+  await expect(jump).toBeVisible();
+  expect(Math.abs((await place()) - before)).toBeLessThanOrEqual(1);
+  await jump.click();
+  await expect(
+    window.getByText('A new turn from another browser.', { exact: true }),
+  ).toBeInViewport();
+  await expect(jump).toHaveCount(0);
+});
+
+test('New messages mounts older turns until it finds the one it leads to (#9369)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await openLongChat(page, 220);
+  const window = page.getByTestId('chat-panel');
+  const history = window.locator('.conversation-messages');
+  const jump = window.getByRole('button', { name: 'New messages', exact: true });
+  await expect(window.getByTestId('comment-entry')).toHaveCount(batch);
+  await expect.poll(() => historyEnd(history)).toBeLessThanOrEqual(1);
+  await run(page, 'scrollArrival', { kind: 'comment', after: 60 });
+  await expect(jump).toBeVisible();
+  await jump.click();
+  await expect(
+    window.getByText('A new turn from another browser.', { exact: true }),
+  ).toBeInViewport();
+  await expect(jump).toHaveCount(0);
 });
 
 for (const width of [1440, 390])

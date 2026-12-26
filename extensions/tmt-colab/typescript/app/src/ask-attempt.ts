@@ -1,5 +1,5 @@
 import { ActivityTracker, type ActivityObservation } from './agent-activity.js';
-import { ASK_OBSERVATION_MS } from './ask-records.js';
+import { ASK_OBSERVATION_MS, ASK_RESEND_MS } from './ask-records.js';
 import {
   sameMessageState,
   type MessageState,
@@ -9,6 +9,7 @@ import {
 import { decodeText, requireValue, text } from '@tmt/colab-client';
 import { FrozenAsk, type AdmittedSelection, type AskDestination } from './ask-intent.js';
 import {
+  REMOTE_REFUSAL_CODES,
   refusalReason,
   SessionEndedError,
   SessionEvictedError,
@@ -397,6 +398,73 @@ export class AskController {
     });
     this.#sending.set(id, { preview, task });
     return task;
+  }
+  /** The person asked again for an Ask nobody could confirm (#9404): the same signed bytes go out
+   * under the same operation ID. The machine's journal takes one ID once, so the agent gets the
+   * message once, whatever became of the first try. */
+  resend(id: string): Promise<AskLedgerView> {
+    return this.options.store.exclusive(id, async () => {
+      requireValue(!this.#ended);
+      const { store, remote } = this.options;
+      const view = await store.view(id);
+      if (!['uncertain', 'dispatching'].includes(view.state)) return view;
+      const { intent } = view;
+      const current = await remote.context();
+      requireValue(
+        current.deviceId === store.scope.deviceId &&
+          intent.senderDevice === current.deviceId &&
+          intent.machine === current.machineId &&
+          Date.now() - intent.issuedAt <= ASK_RESEND_MS,
+      );
+      let result: SendState;
+      try {
+        result = await remote.send({
+          operationId: id,
+          agentId: intent.agent,
+          message: intent.message,
+        });
+        requireValue(result.operationId === id);
+      } catch (error) {
+        if (error instanceof SessionEvictedError) this.#endSession(error);
+        else if (error instanceof SessionEndedError) this.#endSession();
+        throw error;
+      }
+      const eviction = sessionEviction(result);
+      if (eviction) {
+        this.#endSession(eviction);
+        throw eviction;
+      }
+      // Remote can refuse a call before it looks for the first try, so its refusal does not prove
+      // that nothing arrived: the Ask stays unconfirmed, and the person sees why.
+      if (
+        result.state === 'refused' &&
+        REMOTE_REFUSAL_CODES.some((code) => code === result.reason)
+      ) {
+        if (result.reason === 'REMOTE_SESSION_ENDED') {
+          this.#endSession();
+          throw new SessionEndedError('REMOTE_SESSION_ENDED');
+        }
+        throw new ReadRefusedError(refusalReason(result.reason));
+      }
+      const updated = await store.state(
+        id,
+        result.state,
+        result.state === 'accepted' ? result.requestId : null,
+        result.state === 'refused'
+          ? refusalReason(result.reason, result.scope)
+          : result.state === 'cancelled'
+            ? 'REMOTE_CANCELLED'
+            : result.state === 'uncertain'
+              ? (result.reason ?? view.reason)
+              : null,
+      );
+      if (result.state === 'uncertain' && sessionEndedReason(result.reason)) this.#endSession();
+      if (updated.state === 'accepted') {
+        this.#activeObservationUntil = performance.now() + ACTIVE_OBSERVATION_MS;
+        this.#observationWake?.abort();
+      }
+      return updated;
+    });
   }
   /** Read the operation again and record what it shows. If another tab of this device already
    * wrote that record with a different value (its view of the operation was ahead of ours), the

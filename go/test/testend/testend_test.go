@@ -4,6 +4,7 @@ package testend_test
 
 import (
 	"bufio"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,6 +54,10 @@ func TestAStoppedTestLeavesNothing(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			seen, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -70,6 +75,10 @@ func TestAStoppedTestLeavesNothing(t *testing.T) {
 						if syscall.Kill(pid, 0) != nil {
 							t.Errorf("%s did not run", name)
 						}
+					}
+					// Only now may the child end, and its keeper end the programs.
+					if _, err := io.WriteString(seen, "\n"); err != nil {
+						t.Error(err)
 					}
 					if stop != nil {
 						if err := stop(cmd.Process); err != nil {
@@ -148,8 +157,11 @@ func leaveBehind(t *testing.T, how string) {
 	if number, err := strconv.Atoi(id); err != nil || stops && syscall.Kill(number, syscall.SIGSTOP) != nil {
 		t.Fatalf("suspend server %q: %v", id, err)
 	}
-	// The programs run now, and the parent can end this process.
+	// The programs run now. This process ends only after the parent has seen them.
 	os.Stdout.WriteString("FOLDER=" + os.Getenv("TMPDIR") + "\n")
+	if _, err := os.Stdin.Read(make([]byte, 1)); err != nil {
+		t.Fatalf("wait for the parent's look: %v", err)
+	}
 	switch {
 	case stops:
 		time.Sleep(time.Minute)

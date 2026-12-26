@@ -44,6 +44,7 @@ export function mountComposer(options: { agents: string[]; pending?: 'refuse' | 
       throw new Error('Not used');
     },
     async recheck() {},
+    async resend() {},
     async sendNow() {},
     async abandon() {},
   };
@@ -72,6 +73,7 @@ export function mountComposer(options: { agents: string[]; pending?: 'refuse' | 
           return 'unconfirmed:chat:fixture';
         },
         uploaded: async (key) => key,
+        async replaces() {},
         async clear() {},
         settle() {},
         resume() {},

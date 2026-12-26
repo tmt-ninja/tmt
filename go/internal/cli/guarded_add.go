@@ -102,7 +102,7 @@ func (app application) runGuardedAdd(ctx context.Context, root home.Root, inv in
 	if b.store == nil {
 		opened, err := storage.Open(ctx, root)
 		if err != nil {
-			return refuse(updateFailure(err, bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1)), false)
+			return refuse(storeOpenFailure(err, bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1)), false)
 		}
 		b.store = opened
 		defer func() {

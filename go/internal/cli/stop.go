@@ -91,7 +91,7 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 	if app.store == nil {
 		store, err := storage.Open(ctx, root)
 		if err != nil {
-			return updateFailure(err, bindingFailure("IDENTITY_ERROR", "Could not access member state.", 1))
+			return storeOpenFailure(err, bindingFailure("IDENTITY_ERROR", "Could not access member state.", 1))
 		}
 		app.store = store
 		defer func() {

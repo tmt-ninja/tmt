@@ -1,4 +1,4 @@
-import type { attachment } from '@tmt/colab-client';
+import { attachment } from '@tmt/colab-client';
 import type {
   AttachmentBinding,
   AttachmentService,
@@ -7,6 +7,8 @@ import type {
 } from './attachment-service.js';
 import type { OwnRecord } from './fold-protocol.js';
 import type { BlockOp } from './block-model.js';
+import type { BlockEntry } from './blocks.js';
+import { showsFile } from './blocks-attachments.js';
 import type { BlocksOutcome } from './transport.js';
 
 /** The page's own files: uploads bound to the current source, published as an `intents` proof
@@ -31,6 +33,12 @@ export interface DocumentFiles {
     stored: readonly StoredAttachment[],
     ops: readonly BlockOp[],
   ): Promise<BlocksOutcome>;
+  /** The same for files whose proof is published (#9447): `change` joins the batch as far as the page
+   * still needs it. A file that another block shows stays listed. */
+  changeWithBlocks?(
+    ops: readonly BlockOp[],
+    change: attachment.DocumentChange,
+  ): Promise<BlocksOutcome>;
 }
 
 export interface DocumentFilesOptions {
@@ -42,7 +50,12 @@ export interface DocumentFilesOptions {
   publish(records: OwnRecord[]): Promise<void>;
   edit(source: string, base: string, change: attachment.DocumentChange): Promise<unknown>;
   /** A block batch with an attachment change, on a page of blocks. */
-  blocks?(ops: readonly BlockOp[], change: attachment.DocumentChange): Promise<BlocksOutcome>;
+  blocks?(ops: readonly BlockOp[], change?: attachment.DocumentChange): Promise<BlocksOutcome>;
+  /** The admitted page: its files and its blocks. */
+  page?(): {
+    attachments?: readonly attachment.AttachmentDescriptor[];
+    blocks?: Readonly<Record<string, BlockEntry>>;
+  };
 }
 
 export class LiveDocumentFiles implements DocumentFiles {
@@ -72,6 +85,24 @@ export class LiveDocumentFiles implements DocumentFiles {
     const source = this.options.source();
     await this.options.publish(await this.options.service.publication(stored, source));
     return blocks(ops, { set: stored.map(({ original }) => original.descriptor) });
+  }
+  async changeWithBlocks(ops: readonly BlockOp[], change: attachment.DocumentChange) {
+    const { blocks, page } = this.options;
+    if (!blocks || !page) throw new Error('This page holds no blocks.');
+    const now = page();
+    const listed = new Set(now.attachments?.map(({ attachmentId }) => attachmentId));
+    const gone = new Set(ops.flatMap((op) => (op.op === 'delete' ? [op.id] : [])));
+    const shown = (file: string) =>
+      Object.entries(now.blocks ?? {}).some(
+        ([id, block]) =>
+          !gone.has(id) && !Object.hasOwn(block, 'deleted') && showsFile(block, file),
+      );
+    const set = change.set?.filter(({ attachmentId }) => !listed.has(attachmentId)) ?? [];
+    const remove = change.remove?.filter((id) => listed.has(id) && !shown(id)) ?? [];
+    const left = { ...(set.length && { set }), ...(remove.length && { remove }) };
+    // Someone else has taken the file off already.
+    if (!ops.length && attachment.emptyDocumentChange(left)) return { droppedHunks: [], seq: 0 };
+    return blocks(ops, attachment.emptyDocumentChange(left) ? undefined : left);
   }
   async remove(attachmentIds: readonly string[]) {
     if (!attachmentIds.length) return;

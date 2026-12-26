@@ -19,6 +19,8 @@ type boardHome struct {
 	live      rateView
 	// reducedMotion is [board.token_rate] reduced_motion.
 	reducedMotion bool
+	// inboxWhole: the rows hold every open question of the inbox.
+	inboxWhole bool
 }
 
 // boardView is the shown view (board/app View).
@@ -27,6 +29,7 @@ type boardView struct {
 	// it could not be read.
 	refresh  *time.Duration
 	cursor   *uint64
+	began    time.Time // when this load began
 	home     *boardHome
 	me, meID *string
 	// references is the identity listing this read took (refresh.rs).
@@ -90,6 +93,7 @@ type boardApp struct {
 	skills        skillsState
 	// working is the agents' working state from working.read (#8040).
 	working workingReads
+	watch   chatWatch
 	look    Look
 	// typed is the run of typing that the list's shortcuts leave alone.
 	typed typedRun

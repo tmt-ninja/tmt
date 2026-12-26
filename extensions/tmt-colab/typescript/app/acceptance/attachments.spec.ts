@@ -1,6 +1,6 @@
 import { pageAction } from '../test/page-actions.js';
 import { execFileSync, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -33,6 +33,7 @@ import {
   type ObjectRead,
 } from './harness/delivery-diagnostic.js';
 import { captureResponsive } from './harness/captures.js';
+import { captureForReview, reviewScreenshot } from '../e2e/captures.js';
 import { until } from './harness/process.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { text } from '../src/strings.js';
@@ -236,7 +237,7 @@ test('files attached in Chat reach a second paired device, preview and download 
     await expect(panel.getByTestId('attachment-chip')).toHaveCount(3);
     // Choosing stored nothing: the page's other device sees no message yet.
     await openChat(second);
-    await expect(second.getByTestId('chat-panel').getByTestId('chat-thread')).toHaveCount(0);
+    await expect(second.getByTestId('chat-panel').getByTestId('comment-entry')).toHaveCount(0);
 
     await panel
       .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
@@ -518,6 +519,120 @@ async function openFiles(page: Page) {
   return page.getByTestId('files-panel');
 }
 
+for (const width of [1440, 390])
+  test(`the Files panel adds files to a page of blocks and takes them off at ${width} (#9447)`, async () => {
+    test.setTimeout(180_000);
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const author = await pairBrowser(world, 'block-files');
+      world.linkExtensions();
+      const cli = (...args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+      const created = cli('page', 'create', '--title', 'Notes', '--structured', '--no-open');
+      const paragraph = (text: string) =>
+        cli('block', 'insert', created.pageId, '--type', 'paragraph', '--text', text);
+      for (let line = 1; line <= 30; line++) paragraph(`Line ${line}.`);
+      const listed = () =>
+        (
+          (
+            cli('page', 'read', created.pageId) as {
+              meta: { attachments?: { filename: string }[] };
+            }
+          ).meta.attachments ?? []
+        ).map(({ filename }) => filename);
+      const page = await openPage(door, author, created);
+      await page.setViewportSize({ width, height: 900 });
+      await expect(page.getByText('Line 1.', { exact: true })).toBeVisible({ timeout: 30_000 });
+      const capture = async (state: string) => {
+        if (!captureForReview) return;
+        for (const scheme of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme: scheme });
+          // Each opening and change of colour has ended; a pulse never does.
+          await page.evaluate(() =>
+            Promise.allSettled(
+              document
+                .getAnimations()
+                .filter((one) => Number.isFinite(one.effect?.getComputedTiming().endTime))
+                .map((one) => one.finished),
+            ).then(() => {}),
+          );
+          await reviewScreenshot(page, `files-blocks-${state}-${width}-${scheme}.png`);
+        }
+        await page.emulateMedia({ colorScheme: 'light' });
+      };
+      const picture = page.locator('[data-block-id]').getByRole('img', { name: 'sketch.png' });
+      const card = page.locator('[data-block-id] .tmt-block-file');
+      const sketch = await page.evaluate(() => {
+        const canvas = Object.assign(document.createElement('canvas'), { width: 480, height: 200 });
+        const pen = canvas.getContext('2d')!;
+        pen.fillStyle = '#5b7f95';
+        pen.fillRect(0, 0, 480, 200);
+        return canvas.toDataURL('image/png').split(',')[1]!;
+      });
+      const picked = [
+        { name: 'sketch.png', mimeType: 'image/png', buffer: Buffer.from(sketch, 'base64') },
+        { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Ship the stack.') },
+      ];
+      const panel = await openFiles(page);
+      const rows = panel.getByTestId('file-row');
+      await panel.getByLabel(text.filesChoose, { exact: true }).setInputFiles(picked);
+      await panel.getByRole('button', { name: text.filesAdd, exact: true }).click();
+      await expect(rows).toHaveCount(2, { timeout: 30_000 });
+      await expect(panel.getByRole('status')).toHaveText(text.filesAdded(2));
+      await capture('added');
+      await page.keyboard.press('Escape');
+      await expect(panel).toBeHidden();
+      // They stand at the end of the page, which has gone there.
+      await expect(picture).toBeInViewport();
+      await expect(card).toContainText('notes.txt');
+      await capture('page');
+      expect(listed()).toEqual(['sketch.png', 'notes.txt']);
+
+      // One Undo takes the blocks and the files away, and Redo brings both back.
+      await page.getByText('Line 30.').click();
+      await page.keyboard.press('ControlOrMeta+z');
+      await expect(picture).toHaveCount(0);
+      await expect(card).toHaveCount(0);
+      await expect.poll(listed, { timeout: 30_000 }).toEqual([]);
+      await page.keyboard.press('ControlOrMeta+Shift+z');
+      await expect(picture).toBeVisible();
+      await expect.poll(listed, { timeout: 30_000 }).toHaveLength(2);
+
+      await page.reload();
+      await expect(card).toContainText('notes.txt', { timeout: 30_000 });
+      await expect
+        .poll(() => picture.evaluate((node) => (node as HTMLImageElement).naturalWidth))
+        .toBeGreaterThan(0);
+
+      // Its card goes with the file, after the person has read so and confirmed.
+      await openFiles(page);
+      await expect(rows).toHaveCount(2, { timeout: 30_000 });
+      const note = rows.filter({ hasText: 'notes.txt' });
+      await note.getByRole('button', { name: text.attachRemove }).click();
+      const dialog = page.getByRole('dialog', { name: text.filesRemoveTitle('notes.txt') });
+      await expect(dialog).toContainText(text.filesRemoveShown(1));
+      await capture('remove');
+      expect(listed()).toHaveLength(2);
+      await dialog.getByRole('button', { name: text.filesRemoveConfirm, exact: true }).click();
+      await expect(rows).toHaveCount(1, { timeout: 30_000 });
+      await expect(card).toHaveCount(0);
+      await expect.poll(listed, { timeout: 30_000 }).toEqual(['sketch.png']);
+
+      // A picture that a mockup shows too is not taken from under it.
+      const [{ attachmentId }] = cli('page', 'read', created.pageId).meta.attachments;
+      const markup = `<p>Plan</p><img src="colab-attachment:${attachmentId}" alt="">`;
+      const props = JSON.stringify({ markup });
+      cli('block', 'insert', created.pageId, '--type', 'mockup', '--props', props);
+      await rows.getByRole('button', { name: text.attachRemove }).click();
+      const kept = page.getByRole('dialog', { name: text.filesRemoveTitle('sketch.png') });
+      await expect(kept).toContainText(text.filesRemoveAmong, { timeout: 30_000 });
+      await expect(
+        kept.getByRole('button', { name: text.filesRemoveConfirm, exact: true }),
+      ).toBeDisabled();
+      await capture('kept');
+    });
+  });
+
 test('one Add saves every file through a connection that is lost on the way (#8370)', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -651,6 +766,82 @@ for (const [when, cutAt] of [
       await expect(chips).toHaveCount(0);
     });
   });
+
+test('a file past the unfinished uploads of one connection is refused alone, and the page stays connected (#9348)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const author = await pairBrowser(world, 'files-author');
+    const created = createPage(world, 'Page files', '<h1>Page files</h1>');
+    let opened = 0;
+    let closed = 0;
+    let full = false;
+    const refusals: unknown[] = [];
+    await author.context.routeWebSocket(/\/sync/, (tab) => {
+      const server = tab.connectToServer();
+      opened++;
+      const ours = new Set<string>();
+      let ack: string | Buffer | undefined;
+      tab.onMessage((message) => {
+        const frame = JSON.parse(String(message));
+        if (frame.type === 'ack') ack = message;
+        // Eight uploads that were begun and given up stand before the page's own first one.
+        if (!full && frame.type === 'object' && frame.request.method === 'begin') {
+          full = true;
+          for (let n = 0; n < 8; n++) {
+            const requestId = randomUUID();
+            ours.add(requestId);
+            const request = { ...frame.request, transferId: randomUUID() };
+            server.send(JSON.stringify({ ...frame, requestId, request }));
+          }
+          // The serve takes eight requests at once, so the page's own waits for their answers.
+          held = message;
+          return;
+        }
+        server.send(message);
+      });
+      let held: string | Buffer | undefined;
+      server.onMessage((message) => {
+        const frame = JSON.parse(String(message));
+        if (frame.type !== 'object-result' || !ours.delete(frame.requestId)) {
+          if (frame.result?.error?.code === 'capacity') refusals.push(frame.result);
+          tab.send(message);
+          return;
+        }
+        // Each frame waits for its receipt before a ninth leaves.
+        if (ack) server.send(ack);
+        if (!ours.size && held) server.send(held);
+      });
+      server.onClose((code, reason) => {
+        closed++;
+        void tab.close({ code, reason });
+      });
+      tab.onClose((code, reason) => {
+        closed++;
+        void server.close({ code, reason });
+      });
+    });
+    const page = await openPage(door, author, created);
+    await expect(
+      page.frameLocator('iframe').getByRole('heading', { name: 'Page files', exact: true }),
+    ).toBeVisible();
+    const panel = await openFiles(page);
+    const picked = { name: 'ninth.txt', mimeType: 'text/plain', buffer: bytes(40 * 1024, 1) };
+    await panel.getByLabel(text.filesChoose, { exact: true }).setInputFiles([picked]);
+    const [before, ended] = [opened, closed];
+    await panel.getByRole('button', { name: text.filesAdd, exact: true }).click();
+    const chip = panel.getByTestId('attachment-chip');
+    await expect(chip).toHaveAttribute('data-state', 'refused', { timeout: 30_000 });
+    await expect(chip).toContainText(text.attachRefused.unfinished);
+    expect(refusals).toEqual([{ error: { code: 'capacity', limit: 'active-intents' } }]);
+    expect([opened, closed]).toEqual([before, ended]);
+    // A new connection has room again.
+    await page.reload();
+    const again = await openFiles(page);
+    await again.getByLabel(text.filesChoose, { exact: true }).setInputFiles([picked]);
+    await again.getByRole('button', { name: text.filesAdd, exact: true }).click();
+    await expect(again.getByTestId('file-row')).toHaveCount(1, { timeout: 30_000 });
+  });
+});
 
 test('files added to the page reach another device and a read-only link byte-identically, and removal follows', async () => {
   await withWorld(async (world) => {

@@ -8,11 +8,13 @@ import {
   type Page,
   type Response,
 } from '@playwright/test';
-import { annotationInput, freePort, run } from './harness/ask.js';
+import { text } from '../src/strings.js';
+import { pageAction } from '../test/page-actions.js';
+import { annotationInput, createPage, freePort, run } from './harness/ask.js';
 import { startDoor } from './harness/browser.js';
 import { textEnd } from './harness/structured-page.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
-import { resolveNetworkColab, type AcceptanceWorld } from './harness/world.js';
+import { resolveBinaries, resolveNetworkColab, type AcceptanceWorld } from './harness/world.js';
 
 /**
  * The owner opens this machine's Colab from another machine (#8762), through the `tailscale serve`
@@ -33,6 +35,19 @@ const members = (world: AcceptanceWorld, ...args: string[]) =>
     string,
     unknown
   >;
+
+/** The stand-in in front of an entry, and the options of `serve` that open this entry. */
+async function standIn(world: AcceptanceWorld) {
+  const backend = `127.0.0.1:${await freePort()}`;
+  const fixture = world.spawn('serve-proxy', resolveNetworkColab().proxy, [NAME, backend]);
+  const proxy = (await fixture.event((value) => typeof value.spki === 'string')) as {
+    address: string;
+    spki: string;
+  };
+  const network = ['--listen', backend, '--public-origin', ORIGIN];
+  network.push('--tls', 'proxy', '--proxy-peers', '127.0.0.1/32');
+  return { proxy, network };
+}
 
 /** A browser on the other machine, which reaches this one through the stand-in only. */
 async function elsewhere(
@@ -120,17 +135,23 @@ const status = (page: Page, target: string, method = 'GET') =>
     [target, method],
   );
 
+/** A browser that has a key signs in with it: 'signed in', or the reason that it was not. */
+const signIn = (page: Page) =>
+  page.evaluate(async () => {
+    const path = '/sdk/remote-v1.js';
+    const sdk = (await import(path)) as {
+      reopenSession(previous: undefined, options: { signal: AbortSignal }): Promise<unknown>;
+    };
+    return sdk.reopenSession(undefined, { signal: AbortSignal.timeout(10_000) }).then(
+      () => 'signed in',
+      (error: { reason?: string }) => error.reason ?? String(error),
+    );
+  });
+
 test('the owner works on a page from another machine, until the device is removed', async () => {
   await withWorld(
     async (world) => {
-      const backend = `127.0.0.1:${await freePort()}`;
-      const fixture = world.spawn('serve-proxy', resolveNetworkColab().proxy, [NAME, backend]);
-      const proxy = (await fixture.event((value) => typeof value.spki === 'string')) as {
-        address: string;
-        spki: string;
-      };
-      const network = ['--listen', backend, '--public-origin', ORIGIN];
-      network.push('--tls', 'proxy', '--proxy-peers', '127.0.0.1/32');
+      const { proxy, network } = await standIn(world);
       const port = await freePort();
       let door = await startDoor(world, port, network);
       const prefix = new URL(door.address).pathname;
@@ -271,6 +292,125 @@ test('the owner works on a page from another machine, until the device is remove
       expect(renewed.machines.map((machine) => machine.clientId)).not.toContain(
         machines[0]!.clientId,
       );
+    },
+    undefined,
+    { networkColab: true },
+  );
+});
+
+test('a browser that is removed while it sends a file stays out, also after a change to an ordinary build', async () => {
+  await withWorld(
+    async (world) => {
+      const { proxy, network } = await standIn(world);
+      const port = await freePort();
+      let door = await startDoor(world, port, network);
+      const restart = async () => {
+        await door.colab.stop();
+        await door.remote.stop();
+        door = await startDoor(world, port, network);
+      };
+      const prefix = new URL(door.address).pathname;
+      const mount = `${prefix}/x/colab/`;
+      const colab = (...args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+      // The Files panel adds to a page of HTML only (#9447).
+      const created = createPage(world, 'Plan', '<h1>Ship it.</h1>');
+      const content = (page: Page) =>
+        page.frameLocator('iframe').getByRole('heading', { name: 'Ship it.' });
+      const stored = () =>
+        (colab('page', 'read', created.pageId) as { meta: { attachments?: unknown[] } }).meta
+          .attachments ?? [];
+      const signedIn = async (page: Page) => {
+        await page.goto(`${ORIGIN}${created.path}`);
+        await expect(content(page)).toBeVisible({ timeout: 30_000 });
+      };
+
+      const addFile = async (page: Page) => {
+        await (await pageAction(page, 'Files')).click();
+        const panel = page.getByTestId('files-panel');
+        const buffer = Buffer.alloc(150 * 1024, 'a');
+        await panel
+          .getByLabel(text.filesChoose, { exact: true })
+          .setInputFiles([{ name: 'notes.txt', mimeType: 'text/plain', buffer }]);
+        await panel.getByRole('button', { name: text.filesAdd, exact: true }).click();
+      };
+
+      // A confirmed browser, which goes on after a restart. Its file stops after the first part.
+      const context = await elsewhere(world, proxy);
+      let parts = 0;
+      let commits = 0;
+      const waiting: (() => void)[] = [];
+      await context.routeWebSocket(/\/sync/, (tab) => {
+        const server = tab.connectToServer();
+        tab.onMessage((message) => {
+          const frame = JSON.parse(String(message)) as { request?: { method: string } };
+          const method = frame.request?.method;
+          if (method === 'commit') commits++;
+          if (method === 'part' && ++parts > 1) waiting.push(() => server.send(message));
+          else server.send(message);
+        });
+      });
+      const memberId = await enroll(world, context, 'Laptop', true);
+      const page = await context.newPage();
+      await signedIn(page);
+      await restart();
+      await page.reload();
+      await signedIn(page);
+
+      await addFile(page);
+      await expect.poll(() => waiting.length, { timeout: 30_000 }).toBeGreaterThan(0);
+
+      // The removal ends the transfer: what was on its way arrives nowhere.
+      const cookies = await context.cookies();
+      expect(cookies.length).toBeGreaterThan(0);
+      const { machines } = members(world, 'machines', memberId) as {
+        machines: { clientId: string }[];
+      };
+      members(world, 'remove-machine', machines[0]!.clientId);
+      for (const send of waiting) send();
+      await expect.poll(() => status(page, `${mount}api/pages`)).toBe(404);
+      await expect(content(page)).toHaveCount(0);
+      expect(commits).toBe(0);
+      expect(stored()).toEqual([]);
+
+      // The old key and the old cookie, each tried alone. The pairing page is there in every build.
+      const join = `${ORIGIN}${prefix}/join`;
+      const own = [`${mount}api/pages`, `${mount}assets/colab-module.js`];
+      const refused = async () => {
+        const visit = await context.newPage();
+        await visit.goto(join);
+        expect(await signIn(visit)).toBe('revoked');
+        for (const route of own) expect(await status(visit, route), route).toBe(404);
+        await visit.close();
+        const copy = await elsewhere(world, proxy);
+        await copy.addCookies(cookies);
+        const thief = await copy.newPage();
+        await thief.goto(join);
+        for (const route of own) expect(await status(thief, route), route).toBe(404);
+        expect(await status(thief, `${prefix}/x/-/shell`)).not.toBe(200);
+        await copy.close();
+      };
+
+      // A new key works on, also with the same file, and only that one.
+      const fresh = await elsewhere(world, proxy);
+      await enroll(world, fresh, 'New laptop', true);
+      const renewed = await fresh.newPage();
+      await signedIn(renewed);
+      await addFile(renewed);
+      await expect.poll(() => stored().length, { timeout: 30_000 }).toBe(1);
+      await refused();
+
+      // An ordinary build at the same address knows the new key, and shows nobody Colab.
+      await door.colab.stop();
+      await door.remote.stop();
+      world.replaceRemote(resolveBinaries().remote);
+      door = await startDoor(world, port, network);
+      await renewed.goto(join);
+      expect(await signIn(renewed)).toBe('signed in');
+      expect(await status(renewed, `${prefix}/x/-/shell`)).toBe(200);
+      for (const route of [...own, '/colab/', created.path])
+        expect(await status(renewed, route), route).toBe(404);
+      await refused();
     },
     undefined,
     { networkColab: true },

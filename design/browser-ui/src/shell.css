@@ -119,8 +119,8 @@
   animation: tmt-ui-shell-loading 0s 200ms both;
 }
 .tmt-ui-shell-loading > .tmt-ui-busy-mark {
-  width: var(--tmt-ui-space-xl);
-  height: var(--tmt-ui-space-xl);
+  font-size: 44px;
+  color: var(--tmt-ui-color-text);
 }
 .tmt-ui-shell-main:has(> * > *) + .tmt-ui-shell-loading {
   display: none;

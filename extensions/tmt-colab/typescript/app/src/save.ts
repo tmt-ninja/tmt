@@ -147,7 +147,6 @@ export type WorkAction =
 /** Closed metadata actions; the native owner checks the expected revision and body. */
 export type MetadataAction =
   | 'html.checkbox'
-  | 'creator.set'
   | 'question.handle'
   | 'question.reopen'
   | 'question.agent'
@@ -473,11 +472,13 @@ export function blocksResult(frame: Record<string, unknown>, operationId: string
     },
   };
 }
+/** The page still makes it. */
+export const unfinished = ({ state }: SaveResult): boolean =>
+  state === 'pending' || state === 'running';
 /** A settled result as the outcome the caller sees: success returns, everything else throws. */
 export function settled(result: SaveResult): SaveResult {
   // Still preparing on the page: the outcome is not final, and the save is never sent again.
-  if (result.state === 'pending' || result.state === 'running')
-    throw new SaveOutcomeUnknown(result.operationId);
+  if (unfinished(result)) throw new SaveOutcomeUnknown(result.operationId);
   if (result.state === 'absent') throw new SaveNotApplied(result.operationId, result.childPage);
   if (result.state === 'rejected')
     throw new SaveRefused(

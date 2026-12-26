@@ -74,7 +74,7 @@ func (app application) terminalMember(ctx context.Context, root home.Root, membe
 	if store == nil {
 		opened, err := storage.Open(ctx, root)
 		if err != nil {
-			return "", "", updateFailure(err, bindingFailure("STORAGE_UNAVAILABLE", "Could not access identity storage.", 1))
+			return "", "", storeOpenFailure(err, bindingFailure("STORAGE_UNAVAILABLE", "Could not access identity storage.", 1))
 		}
 		defer opened.Close()
 		store = opened
@@ -247,7 +247,7 @@ func (app application) terminalSender(ctx context.Context, root home.Root) (core
 	if store == nil {
 		opened, err := storage.Open(ctx, root)
 		if err != nil {
-			return "", updateFailure(err, bindingFailure("STORAGE_UNAVAILABLE", "Could not access identity storage.", 1))
+			return "", storeOpenFailure(err, bindingFailure("STORAGE_UNAVAILABLE", "Could not access identity storage.", 1))
 		}
 		defer opened.Close()
 		store = opened

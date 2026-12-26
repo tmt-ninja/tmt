@@ -227,3 +227,89 @@ func TestAMemberAddsOnlyALimitedNumberOfAgentsAndInvitations(t *testing.T) {
 	invite(&g, InviteRequest{Self: true})
 	f.check("SELECT count(*) FROM invites WHERE used_at_ms IS NULL AND created_by='"+g.ClientID+"'", 1)
 }
+
+// Without the last machine a person paired on this computer is revoked. A
+// person invited to the network entry stays, with the agents they own, until
+// the person is revoked.
+func TestTheLastMachineEndsOnlyAPersonPairedHere(t *testing.T) {
+	ctx := t.Context()
+	f := household(t)
+	if err := f.BindOrigin(ctx, testOrigin, false); err != nil {
+		t.Fatal(err)
+	}
+	join := func(actor *remoteprotocol.Grant, in InviteRequest) (string, remoteprotocol.Grant) {
+		t.Helper()
+		inv, err := f.Invite(ctx, testOrigin, actor, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, err := remoteprotocol.ParsePairingCode(inv.Secret)
+		if err != nil {
+			t.Fatal(err)
+		}
+		offer, err := f.Offer(ctx, testOrigin, code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := remoteprotocol.Enrollment{MachineID: f.request.RemoteID, OfferID: inv.ID, Origin: testOrigin, Kind: offer.Kind, Name: "device"}
+		copy(e.PublicKey[:], inv.ID)
+		claim, err := f.ClaimInvite(ctx, e, code, [32]byte{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return inv.Member, claim.Grant
+	}
+	remove := func(client string) {
+		t.Helper()
+		target, err := f.ResolveMachine(ctx, client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.TerminalMachine(ctx, target, "remove", "", ""); err != nil {
+			t.Fatal(err)
+		}
+		if g, ok, err := f.Grant(ctx, client); err != nil || !ok || !g.Disabled {
+			t.Fatalf("the removed machine = %+v, %v, %v", g, ok, err)
+		}
+	}
+	revoked := func(member string) bool {
+		t.Helper()
+		m, err := f.ResolveMember(ctx, member)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.RevokedAtMs != nil
+	}
+
+	here := f.a.ClientID // the person of a pairing has the ID of its first machine
+	if revoked(here) {
+		t.Fatal("revoked before the removal")
+	}
+	remove(here)
+	if !revoked(here) {
+		t.Error("a person paired here stays without a machine")
+	}
+
+	person, phone := join(nil, InviteRequest{Name: "Pat", Role: "owner"})
+	agent, robot := join(&phone, InviteRequest{Name: "Robot", Owner: person})
+	remove(phone.ClientID)
+	if revoked(person) || revoked(agent) {
+		t.Error("the last machine of an invited person ended the person or their agent")
+	}
+	if _, err := f.Principal(ctx, robot); err != nil {
+		t.Errorf("the agent has no access any more: %v", err)
+	}
+	m, err := f.ResolveMember(ctx, person)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.TerminalMember(ctx, m.Target(), "revoke", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if !revoked(person) || !revoked(agent) {
+		t.Error("a revoked person, or their agent, stays")
+	}
+	if _, err := f.Principal(ctx, robot); err == nil {
+		t.Error("the agent of a revoked person has access")
+	}
+}

@@ -340,6 +340,12 @@ class World:
             if wrong:
                 raise NotTested(f'{where} reaches programs of the person: {wrong}')
 
+    def end_drawing(self, server):
+        """Ends a private server that only draws; it lies in this world's own folder."""
+        if not server.startswith(self.root + '/'):
+            raise NotTested(f'not a server of this world: {server}')
+        self.tmux('kill-server', server=server, may_fail=True)
+
     def programs(self):
         """Command lines of the programs started from this world's own folder, by process id."""
         rows = subprocess.run(['ps', '-axww', '-o', 'pid=,command='], capture_output=True, text=True).stdout.splitlines()
@@ -470,7 +476,7 @@ class Terminal:
                     break
             except (ProcessLookupError, ChildProcessError):
                 break
-        self.world.tmux('kill-server', server=self.draw, may_fail=True)
+        self.world.end_drawing(self.draw)
 
 
 def width(text):

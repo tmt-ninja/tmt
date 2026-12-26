@@ -93,6 +93,7 @@ import {
   tableColumns,
   TEXT_TYPES,
 } from './block-model.js';
+import { blockNode, LATER, useLaterBlocks, type LaterBlocks } from './later-blocks.js';
 import { PageMenu } from './page-menu.js';
 import { indentOf, listNumbers, type QuestionDraft, type QuestionEdit } from './block-ops.js';
 import { mockupStarts } from './mockup-start-queue.js';
@@ -117,7 +118,7 @@ import { text as strings } from './strings.js';
 import { clearRecentUpdate, markRecentUpdate } from './recent-update.js';
 import { DiagramBlock } from './diagram-block.js';
 import { type Drag, useBlockDrag } from './use-block-drag.js';
-import { OWN_CLICK, useBlockRange } from './use-block-range.js';
+import { ownPress, useBlockRange } from './use-block-range.js';
 import {
   BLOCK_MENU_ACTIONS,
   blockMenuActions,
@@ -240,6 +241,10 @@ function RecoveryNotice({
   );
 }
 export interface StructuredPageProps {
+  /** The page, for how it was left. */
+  pageId?: string;
+  /** How deep Back, Forward or a reload opens the page. */
+  restoredDepth?: number;
   restored?: readonly RecoveryDraft[];
   onRestore?(draft: RecoveryDraft): void;
   onForget?(draft: RecoveryDraft): void;
@@ -272,6 +277,7 @@ export interface StructuredPageProps {
     from?: string;
     follows?: boolean;
     draw?: BlockTextEditorProps['draw'];
+    first?: BlockTextEditorProps['first'];
   };
   /** The person focused a text block. */
   /** A click starts editing a text block, with the caret at `at` (a scalar offset) when the click
@@ -565,6 +571,7 @@ interface FocusRestore {
 }
 
 type ReadingProps = Pick<StructuredPageProps, 'tree' | 'admittedBlocks'> & {
+  later: LaterBlocks['ids'];
   root: RefObject<HTMLDivElement | null>;
 };
 type ReadingAnchor = { block: HTMLElement; top: number };
@@ -573,11 +580,17 @@ type ReadingAnchor = { block: HTMLElement; top: number };
 // would already see the new positions. Local optimistic inserts are in the prior tree.
 class ReadingPosition extends Component<ReadingProps, object, ReadingAnchor | null> {
   getSnapshotBeforeUpdate(previous: ReadingProps): ReadingAnchor | null {
-    const { admittedBlocks: next, root } = this.props;
+    const { admittedBlocks: next, root, later } = this.props;
     const prior = previous.admittedBlocks;
-    if (!next || !prior || next.length <= prior.length || !root.current || !window.scrollY)
-      return null;
-    if (!next.some((record) => !record.deleted && !previous.tree.get(record.id))) return null;
+    if (!root.current || !window.scrollY) return null;
+    // Blocks whose turn came take the place of their room, which may be of another height.
+    const turned = later !== previous.later;
+    const added =
+      !!next &&
+      !!prior &&
+      next.length > prior.length &&
+      next.some((record) => !record.deleted && !previous.tree.get(record.id));
+    if (!turned && !added) return null;
     for (const block of root.current.querySelectorAll<HTMLElement>('[data-block-id]')) {
       const { top, bottom } = block.getBoundingClientRect();
       if (top >= window.innerHeight) break;
@@ -604,6 +617,10 @@ class ReadingPosition extends Component<ReadingProps, object, ReadingAnchor | nu
  */
 export function StructuredPage(props: StructuredPageProps) {
   const root = useRef<HTMLDivElement>(null);
+  const later = useLaterBlocks(root, props.tree, props.pageId, {
+    block: props.anchorBlock,
+    depth: props.restoredDepth,
+  });
   const rootElement = useCallback(() => root.current, []);
   // Compare each incoming projection with what this tab already drew, including its
   // optimistic writes. A local acknowledgement must not look like another edit.
@@ -689,9 +706,7 @@ export function StructuredPage(props: StructuredPageProps) {
     if (!anchor || jumpedToAnchor.current) return;
     const block = props.tree.get(anchor);
     if (!block || block.deleted || block.type === 'row') return;
-    const target = root.current?.querySelector<HTMLElement>(
-      `[data-block-id="${CSS.escape(anchor)}"]`,
-    );
+    const target = blockNode(root.current, anchor);
     // During a same-tab navigation the anchor can arrive before the new page's blocks.
     if (!target) return;
     jumpedToAnchor.current = true;
@@ -953,7 +968,12 @@ export function StructuredPage(props: StructuredPageProps) {
           />
         </aside>
       )}
-      <ReadingPosition root={root} tree={props.tree} admittedBlocks={props.admittedBlocks} />
+      <ReadingPosition
+        root={root}
+        tree={props.tree}
+        admittedBlocks={props.admittedBlocks}
+        later={later.ids}
+      />
       <BlockDocument
         ref={root}
         data-comment-lane=""
@@ -1067,7 +1087,7 @@ export function StructuredPage(props: StructuredPageProps) {
         )}
         {topics.length > 0 && <TopicSurfaces topics={topics} />}
         <BlockImages>
-          <Blocks tree={props.tree} parent={PAGE_PARENT} page={page} state={state} />
+          <Blocks tree={props.tree} parent={PAGE_PARENT} page={page} state={state} later={later} />
         </BlockImages>
         {drag?.target && drag.target.parent === PAGE_PARENT && !drag.target.lineBefore && (
           <BlockDropLine />
@@ -1334,11 +1354,14 @@ function Blocks({
   parent,
   page,
   state,
+  later,
 }: {
   tree: BlockTree;
   parent: string;
   page: BlockPage;
   state: BlockState;
+  /** On the page's own level: the blocks whose turn has not come. */
+  later?: LaterBlocks;
 }): ReactNode {
   const drag = state.drag;
   const scope = useId();
@@ -1390,7 +1413,7 @@ function Blocks({
   const waits = (id: string) => waiting?.id === id && drawn !== siblings;
   // Keep the focusable blocks keyed in one flat DOM run (#6221). ARIA ownership gives each
   // consecutive list a semantic parent without reparenting or remounting its active editor.
-  return drawn.flatMap((block) => [
+  const one = (block: BlockRecord) => [
     lists.has(block.id) && (
       <div
         key={`list-${block.id}`}
@@ -1415,7 +1438,26 @@ function Blocks({
         listLevel: indents.get(block.id),
       })}
     />,
-  ]);
+  ];
+  if (!later?.ids.size) return drawn.flatMap(one);
+  const pieces: ReactNode[] = [];
+  for (let at = 0; at < drawn.length; at++) {
+    const before = drawn[at - 1]?.id;
+    const queue: string[] = [];
+    while (at < drawn.length && later.ids.has(drawn[at]!.id)) queue.push(drawn[at++]!.id);
+    if (queue.length)
+      pieces.push(
+        <div
+          key={`later-${queue.at(-1)}`}
+          className={LATER}
+          data-run={queue.join(' ')}
+          aria-hidden="true"
+          style={{ height: later.room(queue, before) }}
+        />,
+      );
+    if (at < drawn.length) pieces.push(...one(drawn[at]!));
+  }
+  return pieces;
 }
 
 interface PageBlockProps {
@@ -1574,7 +1616,7 @@ const PageBlock = memo(function PageBlock({
         // A click on the handle or a menu inside the block is theirs, not a click on the block.
         const target = event.target as HTMLElement;
         // The handle, a menu and a control in the block (a to-do's checkbox) take their own click.
-        if (target.closest(OWN_CLICK)) return;
+        if (ownPress(target)) return;
         // The innermost block takes the click.
         if (target.closest('[data-block-id]') !== event.currentTarget) return;
         // A pointer drag across the text ends in this click (#6636): the dragged text stays the
@@ -2826,6 +2868,7 @@ function Table({
                   from={editing.from}
                   follows={editing.follows}
                   draw={editing.draw}
+                  first={editing.first}
                   onTyped={(text, caret) => onTyped?.(row.id, text, caret)}
                   onKey={(event, text, at, range) => onCellKey?.(event, text, at, range) ?? false}
                 />
@@ -3049,6 +3092,7 @@ function Content({
       from={editing.from}
       follows={editing.follows}
       draw={editing.draw}
+      first={editing.first}
       placeholder={placeholder}
       onTyped={(value, caret) => onTyped?.(block.id, value, caret)}
       onKey={(event, value, caret, range) => onKey?.(block.id, event, value, caret, range) ?? false}

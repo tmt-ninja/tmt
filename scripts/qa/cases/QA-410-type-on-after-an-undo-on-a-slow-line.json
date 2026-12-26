@@ -1,0 +1,26 @@
+{
+  "id": "QA-410",
+  "title": "Typing on after an undo keeps every letter in its order on a slow line",
+  "area": "colab",
+  "severity": "high",
+  "origin": [9445],
+  "start": [
+    "A page of blocks with two paragraphs, opened over a line whose round trip is 300 ms, and once more with 800 ms."
+  ],
+  "steps": [
+    "Type \" One\" in the first paragraph, wait two seconds, and type \" Two\". Type \" soon\" in the second paragraph.",
+    "Press Cmd-Z (Ctrl-Z) twice, click at once into the first paragraph and type a few words without a pause.",
+    "Press Cmd-Z once."
+  ],
+  "expect": [
+    "The words that were taken back do not come back, not even for a moment.",
+    "Each typed letter is there once and in its order, in the paragraph and in what the command line reads.",
+    "The one undo takes back all that was typed since the click, and nothing else."
+  ],
+  "symptom": [
+    "The taken-back word shows again while the person types, letters end in another order (\"hreeT\"), or one undo leaves half a word."
+  ],
+  "control": "The same steps on a fast line.",
+  "needs": { "platform": ["macos", "linux"], "tools": ["node", "chromium"], "provider": "none" },
+  "automated_by": "extensions/tmt-colab/typescript/app/acceptance/undo-slow-line.spec.ts, and two cases of e2e/block-keys-order.spec.ts"
+}

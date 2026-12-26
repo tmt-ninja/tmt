@@ -43,7 +43,9 @@ export function PageMetaPicker(props: Picker | LabelPicker) {
   const trigger =
     props.kind === 'owner' ? (
       <button type="button" className="page-meta-owner" title={title}>
-        {t.owner} <strong>{props.view.owner?.name ?? t.noOwner}</strong> <ChevronDown size={13} />
+        {t.owner}{' '}
+        <strong title={props.view.owner?.name}>{props.view.owner?.name ?? t.noOwner}</strong>{' '}
+        <ChevronDown size={13} />
       </button>
     ) : (
       <button

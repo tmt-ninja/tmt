@@ -13,11 +13,11 @@ const t = text.metadata;
 const FOLLOWS = '';
 
 /** Who receives a question's answers, with a menu of the agents it can go to. Presentational: the
- * hook owns the directory, the seam and the settle. The page creator is the default; an agent the
+ * hook owns the directory, the seam and the settle. The page owner is the default; an agent the
  * directory no longer lists keeps its own name so the line never goes blank. */
 export function QuestionRecipientPicker({
   question,
-  creatorName,
+  ownerName,
   agents,
   directory,
   hasDirectory,
@@ -28,7 +28,7 @@ export function QuestionRecipientPicker({
   onChoose,
 }: {
   question: RegisteredQuestion;
-  creatorName?: string;
+  ownerName?: string;
   agents: readonly RecipientAgent[];
   directory: AgentDirectory;
   /** An Ask binding to read the directory from exists; without one nothing can be offered. */
@@ -38,12 +38,12 @@ export function QuestionRecipientPicker({
   error?: string;
   /** Without its own "Receives answers" word: the line it sits on says it. */
   bare?: boolean;
-  /** An agent ID, or `null` to follow the page's creator. */
+  /** An agent ID, or `null` to follow the page's owner. */
   onChoose(agent: string | null): void;
 }) {
   const [open, setOpen] = useState(false);
   const own = currentRecipient(question);
-  const follows = t.recipientFollows(creatorName);
+  const follows = t.recipientFollows(ownerName);
   const name = own === null ? follows : (question.agent?.name ?? own);
   const options = [
     { value: FOLLOWS, label: follows },

@@ -1,0 +1,68 @@
+{
+  "id": "QA-306",
+  "title": "The last text of a turn that the person joined is in the chat, whoever began the turn",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    9497,
+    9443
+  ],
+  "start": [
+    "A member on a fake provider with one turn of three steps; the hooks of TMT are set up.",
+    "Own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "With the filter on \"You + agent\", another agent and the person each send one message into the same turn, in the order that the variant names.",
+    "Let the turn end. Look at the chat with \"You + agent\" and with \"Everyone\", in the open board and in one that is opened later."
+  ],
+  "expect": [
+    "The last text is there once, in full, headed to the person."
+  ],
+  "symptom": [
+    "With \"You + agent\" the answer is missing: below the message of the person stand its state, the steps and \"messages between agents\".",
+    "With \"Everyone\" it is headed to the other agent, twice."
+  ],
+  "control": "Both messages must be in one turn: the provider ends exactly one.",
+  "proof": {
+    "fails_on": [
+      "main 2e04735d67 (ops alpha.491)"
+    ],
+    "passes_on": [
+      "the change of #9497 on main 235f2fdfa6"
+    ],
+    "by": "tui-claude-23"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "turn_notes.py",
+  "variants": [
+    {
+      "name": "answer-others-codex",
+      "runs": 3,
+      "what": "the other agent asks first, Codex"
+    },
+    {
+      "name": "answer-own-codex",
+      "runs": 3,
+      "what": "the person asks first, Codex"
+    },
+    {
+      "name": "answer-others-claude",
+      "runs": 3,
+      "what": "the other agent asks first, Claude"
+    }
+  ],
+  "automated_by": "board_reports_test.go in go/internal/ops"
+}

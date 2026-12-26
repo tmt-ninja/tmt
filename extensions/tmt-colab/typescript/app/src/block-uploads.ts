@@ -68,12 +68,29 @@ export async function readBlockFile(file: File): Promise<BlockFile | BlockFileRe
 /** The block that shows `file`: an image block of the stored attachment, or a file card. The
  * placeholder drawn while it uploads has no stored attachment yet. */
 export function fileBlock(
-  file: BlockFile,
+  { input, image }: BlockFile,
+  stored?: Pick<StoredAttachment, 'original'>,
+) {
+  const { filename: name, mediaType, bytes } = input;
+  return shownFile({ name, mediaType, size: bytes.length, image }, stored);
+}
+/** The same for a file that is stored already (#9447). */
+export function storedBlock(stored: Pick<StoredAttachment, 'original'>) {
+  const { filename: name, mediaType, plaintextBytes } = stored.original.descriptor;
+  const image = (RASTER_TYPES as readonly string[]).includes(mediaType);
+  return shownFile({ name, mediaType, size: Number(plaintextBytes), image }, stored);
+}
+function shownFile(
+  {
+    name,
+    mediaType,
+    size,
+    image,
+  }: { name: string; mediaType: string; size: number; image: boolean },
   stored?: Pick<StoredAttachment, 'original'>,
 ): { type: BlockType; props: Record<string, unknown> } {
   const reference = `colab-attachment:${stored?.original.descriptor.attachmentId ?? '00000000'}`;
-  const name = file.input.filename;
-  if (file.image)
+  if (image)
     return { type: 'image', props: { layout: 'single', images: [{ src: reference, alt: name }] } };
   return {
     type: 'image',
@@ -82,8 +99,8 @@ export function fileBlock(
       files: [
         {
           name,
-          size: cardSize(file.input.bytes.length),
-          type: file.input.mediaType,
+          size: cardSize(size),
+          type: mediaType,
           ...(stored && { href: reference }),
         },
       ],

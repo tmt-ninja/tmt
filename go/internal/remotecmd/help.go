@@ -4,6 +4,9 @@ import "github.com/tmt-ninja/tmt/go/internal/clistyle"
 
 var commandOrder = []string{"open", "members", "agents", "login", "rotate", "serve", "on", "off", "diagnostics", "backup", "stop", "restart", "status", "pair", "settings", "approve", "cancel"}
 
+// forwardingStays belongs to every command that closes a network entry.
+const forwardingStays = "Remote does not change Tailscale: a forwarding rule for the network entry stays. Look at it with tailscale serve status."
+
 var helpOption = clistyle.HelpOption{Short: 'h', Long: "help", Description: "Print help"}
 var jsonOption = clistyle.HelpOption{Long: "json", Description: "Print JSON"}
 
@@ -59,14 +62,14 @@ var commandHelp = map[string]clistyle.HelpSpec{
 		Details:  "Needs a person's confirmation in a terminal. Starts nothing. Also replaces a settings.json that cannot be read; its other settings return to their defaults.",
 		Examples: []clistyle.Example{{Command: program + " on", Note: "Confirm, then start the door with tmt remote serve"}}},
 	"off": remoteHelp("off", "[OPTIONS]", "End the running door and refuse every new one",
-		"Ends the TMT GUI in the browser and the connections of paired devices. Pairings and grants are kept. No flag, environment variable, extension or upgrade starts a door until tmt remote on. An agent runs this only when the person asked for it.",
+		"Ends the TMT GUI in the browser and the connections of paired devices. Pairings and grants are kept. No flag, environment variable, extension or upgrade starts a door until tmt remote on. An agent runs this only when the person asked for it.\n"+forwardingStays,
 		"off", "Keep Remote off until you turn it on again"),
 	"diagnostics": remoteHelp("diagnostics", "[OPTIONS]", "Export recent local connection diagnostics",
 		"Reads bounded diagnostic rings from the running local door. --since takes a positive number of seconds, minutes or hours up to 24h. Observations contain only event categories, close codes and timings.",
 		"diagnostics --since 30m --json", "Copy the door and last reported tab events from the past 30 minutes",
 		clistyle.HelpOption{Long: "since", Value: "<since>", Description: "Time window, for example 30m [default: 30m]"}),
 	"stop": remoteHelp("stop", "[OPTIONS]", "Gracefully stop the running door and keep paired devices",
-		"Uses the same shutdown path as Ctrl-C/SIGTERM. Keeps pairings and grants.\nWaits at most 40 seconds for the lifecycle lease after acknowledgment; never signals a PID.",
+		"Uses the same shutdown path as Ctrl-C/SIGTERM. Keeps pairings and grants.\nWaits at most 40 seconds for the lifecycle lease after acknowledgment; never signals a PID.\n"+forwardingStays,
 		"stop --json", "Stop through the owner-only control socket and wait for cleanup"),
 	"restart": remoteHelp("restart", "[OPTIONS]", "Restart an idle background Remote at the same endpoint",
 		"Foreground, legacy and busy services are left running. An open network entry is opened again as it was. Uses the existing stop and startup bounds; never signals a discovered PID or retries an uncertain restart.",
@@ -102,9 +105,9 @@ var memberCommands = []struct{ action, operands, summary, details string }{
 	{"machines", "<member>", "List one member's machines", "Use a stable member ID or exact unique person name. Inactive machines grant no sending authority."},
 	{"rename", "<member> <name>", "Rename one person", "Keep machine names and authority unchanged."},
 	{"sending", "<member> <on|off>", "Enable or disable sending for one person", "Other grant policy and explicit hold stay unchanged."},
-	{"revoke", "<member>", "Revoke one person and their machines", "Re-read members after an interrupted command before running it again."},
+	{"revoke", "<member>", "Revoke one person, their machines and their agents", "Use it when a device is lost or the person must not come back. To take away one device only, use members remove-machine. Works while Remote is stopped. Re-read members after an interrupted command before running it again."},
 	{"rename-machine", "<client-id> <name>", "Rename one machine", "Use an exact client ID. The person keeps their name."},
-	{"remove-machine", "<client-id>", "Revoke one exact machine", "The person is revoked only when no machine remains active."},
+	{"remove-machine", "<client-id>", "Revoke one exact machine", "Use it when the person goes on with another device; members machines <member> lists the client IDs. A person invited to the network entry stays, also without a machine, and so do their agents. A person paired on this computer is revoked with their last machine. To end all access of a person, use members revoke."},
 	{"designate", "<client-id>", "Designate the owner's browser", "Only a live browser for this door can be designated."},
 	{"undesignate", "", "Remove browser management authority", "Local recovery works while Remote is stopped. Browser pairing and agent policy stay unchanged."},
 }

@@ -206,17 +206,13 @@ describe('connection controller: a lost transport', () => {
     expect(controller.state.phase).toBe('ended');
   });
 
-  it('ends when a series gives up without connecting, with the failure it stopped on', async () => {
-    // Live.reconnect() returns false and publishes nothing new: the failure is unchanged.
-    const { controller, binding } = fixture({ reconnect: async () => false });
-    controller.report(lost());
-    expect(controller.state.phase).toBe('reconnecting');
-    await settled();
-    expect(binding.reconnect).toHaveBeenCalledOnce();
-    expect(controller.state).toMatchObject({ phase: 'ended', reason: 'generic', action: 'reload' });
+  it('goes on when an attempt fails and tells no new failure (#8174)', async () => {
+    let attempts = 0;
+    const { controller, binding } = fixture({ reconnect: async () => ++attempts === 3 });
     controller.report(lost());
     await settled();
-    expect(binding.reconnect).toHaveBeenCalledOnce();
+    expect(binding.reconnect).toHaveBeenCalledTimes(3);
+    expect(controller.state).toEqual({ phase: 'connected' });
   });
 
   it('starts a new series when an attempt connects while a fresh failure arrived', async () => {

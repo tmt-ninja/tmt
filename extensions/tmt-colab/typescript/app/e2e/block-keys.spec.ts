@@ -653,6 +653,136 @@ test.describe('with the clipboard', () => {
       await expect.poll(() => drawn(page)).toEqual(before);
     });
 
+  // Somebody deletes the line with the caret: an empty one takes its place for the keys (#9191).
+  const lines = { text: 'short', 'first text': 'title', table: 'table' };
+  const loseLine = async (page: Page, id: string) => {
+    if (id === 'table') await block(page, id).locator('[data-cell-row]').first().click();
+    else await block(page, id).click();
+    await expect.poll(() => at(page)).toMatch(id === 'table' ? /^row/ : id);
+    const order = await committedOrder(page);
+    await page.evaluate((id) => window.agentBatch([{ op: 'delete', id }]), id);
+    await expect(block(page, id)).toHaveCount(0);
+    await expect(page.getByText('The block was deleted.')).toHaveCount(1);
+    return { place: order.indexOf(id), rest: order.filter((one) => one !== id) };
+  };
+  for (const [name, id] of Object.entries(lines)) {
+    test(`letters typed after somebody deleted the ${name} with the caret make a line there`, async ({
+      page,
+    }) => {
+      await mount(page);
+      const { place, rest } = await loseLine(page, id);
+      await page.keyboard.type('Here');
+      await expect.poll(async () => (await committedOrder(page)).length).toBe(rest.length + 1);
+      const made = (await committedOrder(page))[place]!;
+      expect((await committedOrder(page)).toSpliced(place, 1)).toEqual(rest);
+      await expect.poll(() => page.evaluate((id) => window.serveText(id), made)).toBe('Here');
+      await expect(block(page, made)).toHaveText('Here');
+      expect(await at(page)).toBe(made);
+      // The line and its letters are one step.
+      await press(page, 'ControlOrMeta+z');
+      await expect.poll(() => committedOrder(page)).toEqual(rest);
+    });
+    test(`without a letter nothing is left where somebody deleted the ${name} with the caret`, async ({
+      page,
+    }) => {
+      await mount(page);
+      const { rest } = await loseLine(page, id);
+      const line = await at(page);
+      expect(rest).not.toContain(line);
+      await press(page, 'ArrowDown');
+      expect(await at(page), 'the caret goes on').not.toEqual(line);
+      await expect(block(page, line as string)).toHaveCount(0);
+      expect(await committedOrder(page)).toEqual(rest);
+    });
+  }
+
+  test('nothing else moves when somebody deletes the line with the caret', async ({ page }) => {
+    await mount(page);
+    const top = async (id: string) => (await block(page, id).boundingBox())!.y;
+    const was = [await top('han'), await top('item')];
+    await loseLine(page, 'short');
+    expect([await top('han'), await top('item')]).toEqual(was);
+    // It goes with a click elsewhere.
+    await block(page, 'han').click();
+    await expect.poll(() => top('item')).toBeLessThan(was[1]!);
+    expect(await at(page)).toBe('han');
+  });
+
+  for (const key of ['Enter', 'Backspace', 'Escape', 'ControlOrMeta+v', 'compose'])
+    test(`the line in place of a deleted one takes ${key}`, async ({ page }) => {
+      await mount(page);
+      await page.evaluate(() => navigator.clipboard.writeText('word'));
+      const { place, rest } = await loseLine(page, 'short');
+      if (key === 'compose') {
+        const ime = await page.context().newCDPSession(page);
+        for (const text of ['ㄋ', 'ㄋㄧ', '你'])
+          await ime.send('Input.imeSetComposition', {
+            text,
+            selectionStart: text.length,
+            selectionEnd: text.length,
+          });
+        await ime.send('Input.insertText', { text: '你' });
+      } else await press(page, key);
+      if (key === 'Backspace' || key === 'Escape') {
+        // To the text before; Escape selects it.
+        expect(await at(page)).toEqual(key === 'Escape' ? ['han'] : 'han');
+        expect(await committedOrder(page)).toEqual(rest);
+        return;
+      }
+      const made = key === 'Enter' ? 2 : 1;
+      await expect.poll(async () => (await committedOrder(page)).length).toBe(rest.length + made);
+      if (key === 'Enter') await page.keyboard.type('word');
+      const id = (await committedOrder(page))[place + made - 1]!;
+      await expect
+        .poll(() => page.evaluate((id) => window.serveText(id), id))
+        .toBe(key === 'compose' ? '你' : 'word');
+    });
+
+  test('the next block is selected when somebody deletes the selected ones', async ({ page }) => {
+    await mount(page);
+    await block(page, 'short').click();
+    await press(page, 'Escape');
+    expect(await at(page)).toEqual(['short']);
+    await page.evaluate(() => window.agentBatch([{ op: 'delete', id: 'short' }]));
+    await expect(block(page, 'short')).toHaveCount(0);
+    await expect(page.getByText('The block was deleted.')).toHaveCount(1);
+    expect(await at(page)).toEqual(['blank']);
+    await press(page, 'ArrowUp');
+    expect(await at(page)).toEqual(['han']);
+  });
+
+  for (const how of ['the menu', 'three dashes'])
+    test(`the caret goes below a divider from ${how}`, async ({ page }) => {
+      await mount(page);
+      const before = await committedOrder(page);
+      const divide = async (id: string) => {
+        await block(page, id).click();
+        await page.keyboard.type(how === 'the menu' ? '/divider' : '--- ');
+        if (how === 'the menu') await press(page, 'Enter');
+        await expect(block(page, id)).toHaveCount(0);
+      };
+      // An empty line is there already.
+      await divide('blank');
+      await expect.poll(() => at(page)).toBe('blank2');
+      await expect.poll(() => committedOrder(page)).not.toContain('blank');
+      const divided = await committedOrder(page);
+      expect(divided).toHaveLength(before.length);
+      // None is: the line is only stored with a letter.
+      await divide('blank2');
+      await expect.poll(async () => (await committedOrder(page)).includes('blank2')).toBe(false);
+      const twice = await committedOrder(page);
+      expect(twice).toHaveLength(before.length);
+      await page.keyboard.type('Below');
+      await expect.poll(async () => (await committedOrder(page)).length).toBe(before.length + 1);
+      const order = await committedOrder(page);
+      const made = order.findIndex((id) => !twice.includes(id));
+      expect(await page.evaluate((id) => window.serveType(id), order[made - 1]!)).toBe('divider');
+      expect(order[made + 1]).toBe('item');
+      await expect
+        .poll(() => page.evaluate((id) => window.serveText(id), order[made]!))
+        .toBe('Below');
+    });
+
   test('redo goes on after undo took away the paragraph with the caret', async ({ page }) => {
     await mount(page);
     const before = await drawn(page);
@@ -733,6 +863,95 @@ test.describe('with the clipboard', () => {
     await expect(page.getByText('1 block stays:')).toBeVisible();
     expect(await drawn(page)).toEqual(before);
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(held);
+  });
+
+  test('a paste right after a cut lands beside what the cut left (#9423)', async ({ page }) => {
+    await mount(page);
+    const before = await drawn(page);
+    // Some blocks: what stays is in their middle, or at their end.
+    await block(page, 'end').click();
+    await press(page, 'Shift+ArrowUp', 2);
+    await press(page, 'ControlOrMeta+x');
+    expect(await at(page)).toEqual(['line']);
+    await press(page, 'ControlOrMeta+v');
+    await expect(page.getByText('The last words')).toBeVisible();
+    const pasted = await drawn(page);
+    const above = before.slice(0, before.indexOf('code'));
+    expect(pasted.slice(0, above.length + 1)).toEqual([...above, 'line']);
+    expect(pasted.length).toBeGreaterThan(above.length + 1);
+    await press(page, 'ControlOrMeta+z', 2);
+    await expect.poll(() => drawn(page)).toEqual(before);
+
+    // The whole page: nothing is left but what the clipboard cannot hold.
+    await block(page, 'han').click();
+    await press(page, 'ControlOrMeta+a', 2);
+    await press(page, 'ControlOrMeta+x');
+    await expect(block(page, 'han')).toHaveCount(0);
+    const left = await drawn(page);
+    expect(left).toContain('line');
+    const [selected, ...more] = (await at(page)) as string[];
+    expect(more).toEqual([]);
+    await press(page, 'ControlOrMeta+v');
+    await expect(page.getByText('The last words')).toBeVisible();
+    const upTo = left.slice(0, left.indexOf(selected!) + 1);
+    expect(upTo).not.toEqual([]);
+    expect((await drawn(page)).slice(0, upTo.length)).toEqual(upTo);
+    await press(page, 'ControlOrMeta+z', 2);
+    await expect.poll(() => drawn(page)).toEqual(before);
+  });
+
+  test('a paste right after everything was deleted has a place (#9423)', async ({ page }) => {
+    await mount(page);
+    const before = await drawn(page);
+    await page.evaluate(() => navigator.clipboard.writeText('Pasted at once'));
+    await block(page, 'han').click();
+    await press(page, 'ControlOrMeta+a', 2);
+    await press(page, 'Delete');
+    await press(page, 'ControlOrMeta+v');
+    await expect(page.getByText('Pasted at once')).toBeVisible();
+    expect(await drawn(page)).toHaveLength(1);
+    await press(page, 'ControlOrMeta+z', 2);
+    await expect.poll(() => drawn(page)).toEqual(before);
+  });
+
+  test('the line of a delete goes with the next change of this person (#9430)', async ({
+    page,
+  }) => {
+    await mount(page);
+    const before = await drawn(page);
+    const line = page.locator('[data-slot="block-toast"]').filter({ hasText: 'Deleted' });
+    const undo = line.getByRole('button', { name: 'Undo' });
+    const cut = async () => {
+      await block(page, 'end').click();
+      await press(page, 'Shift+ArrowUp', 2);
+      await press(page, 'ControlOrMeta+x');
+      await expect(line).toBeVisible();
+    };
+    const back = async (steps: number) => {
+      await press(page, 'ControlOrMeta+z', steps);
+      await expect.poll(() => drawn(page)).toEqual(before);
+    };
+    // Its Undo takes back the latest step, so it stands only while that is the delete.
+    await cut();
+    await press(page, 'ControlOrMeta+v');
+    await expect(page.getByText('The last words')).toBeVisible();
+    await expect(line).toHaveCount(0);
+    await back(2);
+
+    await cut();
+    await block(page, 'han').click();
+    await expect(line).toBeVisible();
+    await page.keyboard.type('x');
+    await expect(line).toHaveCount(0);
+    await back(2);
+
+    // A change by somebody else leaves it, and its Undo still brings the deleted blocks back.
+    await cut();
+    await page.evaluate(() => window.agentBatch([{ op: 'delete', id: 'short' }]));
+    await expect(block(page, 'short')).toHaveCount(0);
+    await undo.click();
+    await expect(line).toHaveCount(0);
+    await expect.poll(() => drawn(page)).toEqual(before.filter((id) => id !== 'short'));
   });
 
   test('a paste over blocks leaves what the clipboard cannot hold, and says so', async ({

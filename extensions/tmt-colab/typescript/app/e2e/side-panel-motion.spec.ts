@@ -20,8 +20,11 @@ async function open(page: Page, width: number, options: Record<string, unknown> 
   await page.goto('/test/ask-page-browser.html');
   await run(page, 'mount', { structured: true, structuredOutline: true, ...options });
   await expect(chatAction(page)).toBeVisible();
-  if (options.structured !== false)
+  if (options.structured !== false) {
     await expect(page.locator('[data-block-id]').first()).toBeVisible();
+    // The page's height is compared: its last blocks have come too (#9038).
+    await expect(page.locator('.tmt-block-later')).toHaveCount(0);
+  }
 }
 /** The base duration, long enough to look at a movement while it runs. */
 const slow = (page: Page) =>
@@ -40,6 +43,9 @@ const seek = (page: Page, part: number) =>
       else animation.currentTime = Number(duration) * part;
     }
   }, part);
+/** The layout gives a place as a float that can be a hair short of it, 899.99994 for 900 (#9412).
+ * A tenth of a pixel is nothing that a person sees. */
+const HAIR = 0.1;
 const places = (page: Page) =>
   page.evaluate(() => {
     const box = (selector: string) => {
@@ -67,7 +73,7 @@ test('the column takes its width once and moves with the panel both ways', async
   const start = await places(page);
   // The first frame: the column stands where it was, in the width it will keep.
   expect(start.stage.left).toBeCloseTo(closed.stage.left, 0);
-  expect(start.panel.left).toBeGreaterThanOrEqual(1440);
+  expect(start.panel.left).toBeGreaterThanOrEqual(1440 - HAIR);
   await seek(page, 0.5);
   const middle = await places(page);
   await seek(page, 1);
@@ -242,7 +248,7 @@ test('a phone gets the panel as a sheet from below', async ({ page }) => {
   await chatAction(page).click();
   await seek(page, 0);
   const start = await places(page);
-  expect(start.panel.top).toBeGreaterThanOrEqual(900);
+  expect(start.panel.top).toBeGreaterThanOrEqual(900 - HAIR);
   expect(start.panel.left).toBe(10);
   expect(start.stage).toEqual(closed.stage);
   await seek(page, 1);

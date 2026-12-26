@@ -96,7 +96,13 @@ type deliveryFeedback struct {
 	state    feedbackState
 	text     string
 	emphasis *[2]int
+	// explains: the later parts of text only say why, and name no next step.
+	explains bool
 }
+
+// explainingReasons are Core's reasons with such a text.
+var explainingReasons = map[string]bool{"answered_by_turn": true, "answered_by_folded_turn": true, "turn_ended_without_answer": true,
+	"turn_ended_without_reply": true, "reply_not_recorded": true, "no_turn_started": true, "held_to_save_usage": true}
 
 // String is the plain status with its mark.
 func (f deliveryFeedback) String() string {
@@ -125,7 +131,8 @@ func messageState(item any) *deliveryFeedback {
 	if !ok || text == "" {
 		return nil
 	}
-	feedback := &deliveryFeedback{state: readFeedbackState(Path(value, "state")), text: text}
+	code, _ := Str(Path(value, "reason", "code"))
+	feedback := &deliveryFeedback{state: readFeedbackState(Path(value, "state")), text: text, explains: explainingReasons[code]}
 	if feedback.state == feedbackNotSent && canSendNow(item) {
 		feedback.state = feedbackWaiting
 	}

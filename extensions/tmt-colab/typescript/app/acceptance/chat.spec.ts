@@ -3,7 +3,7 @@ import { pageAction, sidePanelAtRest } from '../test/page-actions.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
 import {
   annotationInput,
@@ -162,9 +162,7 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     expect(draft.delivered()).toContain('Quote:\n\n\nComment:');
     const deliveredOpening = '&lt;script>private Chat turn&lt;/script> Explain this page.';
     expect(draft.delivered()).toContain(`Comment:\n@${agent.name} ${deliveredOpening}`);
-    const own = panel.getByTestId('chat-thread').first();
-    const writer = (await own.getAttribute('data-writer'))!;
-    await expect(own).toHaveAttribute('data-thread-id', writer);
+    await expect(panel.getByTestId('comment-entry')).toHaveCount(1);
     await expect(askEntry(first, sent.operationId)).toHaveAttribute(
       'data-ledger-state',
       'accepted',
@@ -203,7 +201,7 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     );
     await openChat(second);
     await expect(
-      second.getByTestId('chat-thread').filter({ hasText: 'private Chat turn' }),
+      second.getByTestId('comment-entry').filter({ hasText: 'private Chat turn' }),
     ).toBeVisible();
     await expect(askEntry(second, sent.operationId).getByTestId('ask-reply')).toHaveText(reply);
     await expect(panel.locator('script')).toHaveCount(0);
@@ -281,15 +279,17 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     await until(() => agent.received().length === 3, 'second device Chat received');
     fs.writeFileSync(`${agent.gate}/${agent.received()[2].requestId}.release`, '');
     await expect(askEntry(second, secondSent.operationId).getByTestId('ask-reply')).toBeVisible();
-    await expect(panel.getByTestId('chat-thread')).toHaveCount(2);
-    const ids = await panel.getByTestId('chat-thread').evaluateAll((nodes) =>
-      nodes.map((node) => ({
-        id: (node as HTMLElement).dataset.threadId,
-        writer: (node as HTMLElement).dataset.writer,
-      })),
-    );
-    expect(new Set(ids.map((value) => value.id)).size).toBe(2);
-    expect(ids.every((value) => value.id === value.writer)).toBe(true);
+    // Both devices' turns are one conversation, in the order they were sent (#9369).
+    const writers = (page: Page) =>
+      page
+        .getByTestId('chat-panel')
+        .getByTestId('comment-entry')
+        .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.writer!));
+    await expect.poll(async () => (await writers(first)).length).toBe(3);
+    const [own, , other] = await writers(first);
+    expect(own).not.toBe(other);
+    expect(await writers(first)).toEqual([own, own, other]);
+    await expect.poll(() => writers(second)).toEqual([own, own, other]);
     const traffic = await first
       .frameLocator('iframe')
       .locator('html')
@@ -314,7 +314,7 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     ).toBeVisible();
     await first.reload();
     await openChat(first);
-    await expect(first.getByTestId('chat-thread')).toHaveCount(2);
+    await expect.poll(() => writers(first)).toEqual([own, own, other, own]);
     await expect(first.getByTestId('chat-panel')).toContainText('Ordinary page comment');
     await expect(askEntry(first, sent.operationId).getByTestId('ask-reply')).toHaveText(reply);
     // A reload reads the list from the start, after the send: the exact options are the agent.
@@ -327,7 +327,7 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     await restartColab(world, door);
     await first.reload();
     await openChat(first);
-    await expect(first.getByTestId('chat-thread')).toHaveCount(2);
+    await expect.poll(() => writers(first)).toEqual([own, own, other, own]);
     await expect(first.getByTestId('chat-panel')).toContainText('Ordinary page comment');
     await expect(askEntry(first, sent.operationId).getByTestId('ask-reply')).toHaveText(reply);
     expect(agent.received()).toHaveLength(3);

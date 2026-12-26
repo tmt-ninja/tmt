@@ -38,7 +38,7 @@ import { ownerBlockDraftStore, type BlockDraftStore } from './block-drafts.js';
 import { LiveAsk, pageAsks } from './live-ask.js';
 import { attachment, digest, encodeBinary, requireValue, text as bytesOf } from '@tmt/colab-client';
 import type { Bootstrap, PageInfo } from './bootstrap.js';
-import { AdmissionRefusedError, ReopenFailedError, type Registration } from './registration.js';
+import { ReopenFailedError, type Registration } from './registration.js';
 import type {
   BlocksOutcome,
   MetadataRevisionScope,
@@ -49,7 +49,7 @@ import type {
   WorkOutcome,
 } from './transport.js';
 import { SessionEndedError, SessionEvictedError, type RemoteClient } from './ask-remote.js';
-import { classify, ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
+import { classify, passes, ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
 import { Admission } from './admission.js';
 import { shareView } from './share-view.js';
 import type { KeptPage, KeptPages, LastKnown, ShownPart } from './kept-pages.js';
@@ -65,6 +65,7 @@ import {
   SaveRefused,
   SaveTooLarge,
   settled,
+  unfinished,
   settledAgainst,
   type BlocksResult,
   type SaveResult,
@@ -134,6 +135,12 @@ interface LiveOpen {
 /** How long a lost connection waits for Remote to say why. Remote can take up to 40 s to answer, and
  * until then the page still reads as live although nothing reaches it (#8174). */
 const DIAGNOSIS_MS = 5_000;
+
+/** A failure that passes waits for the page's silent retry. Any other refusal of a fresh open ends the
+ * page with its typed reason. */
+function waitsWhenPassing(error: unknown): never {
+  throw passes(error) ? new RecoveryRequiredError(error as Error) : error;
+}
 
 /** Mounted update-only page binding. A fresh reconnect reconstructs from seq 1;
  * unsupported history is a blocking failure rather than a partial projection. */
@@ -421,6 +428,7 @@ export class Live implements PageBinding {
       publish: (records) => this.#writer.submitOwnRecords(records),
       edit: (source, base, change) => this.edit(source, base, change),
       blocks: (ops, change) => this.blocks(ops, change),
+      page: () => this.#admitted,
     });
     this.status = new ThreadStatusCoordinator({
       binding: this.discussion,
@@ -826,17 +834,9 @@ export class Live implements PageBinding {
     try {
       if (open.replaceSession) {
         if (!this.sessionOwner) throw new Error('Session replacement unavailable');
-        const session = await this.sessionOwner.reconnect(open.registration).catch((error) => {
-          // A network failure, or a refusal that may pass, waits for the page's silent retry;
-          // any other refusal of the fresh open ends the page with its typed reason.
-          if (
-            error instanceof TypeError ||
-            ((error instanceof ReopenFailedError || error instanceof AdmissionRefusedError) &&
-              classify(error).recovery === 'retry')
-          )
-            throw new RecoveryRequiredError(error);
-          throw error;
-        });
+        const session = await this.sessionOwner
+          .reconnect(open.registration)
+          .catch(waitsWhenPassing);
         requireValue(this.#owns(open));
         this.registration = open.registration = session.registration;
         open.remote = session.remote;
@@ -846,7 +846,7 @@ export class Live implements PageBinding {
       // descriptor against the signed log before publishing it to this binding.
       const sharing =
         refreshSharing && this.sessionOwner?.refreshSharing
-          ? await this.sessionOwner.refreshSharing(open.registration)
+          ? await this.sessionOwner.refreshSharing(open.registration).catch(waitsWhenPassing)
           : this.page.sharing;
       requireValue(this.#owns(open));
       const admission = async () => {
@@ -1396,10 +1396,17 @@ export class Live implements PageBinding {
       .then(async () => {
         if (this.#closed) return false;
         this.#current = this.#startOpen(true);
-        const open = this.#opening!;
+        let open = this.#opening!;
         try {
           await this.#current;
           await this.#views;
+          // The new line can drop before its page is read. It is opened again by itself, so this
+          // attempt goes on with that one instead of leaving it behind (#8174).
+          while (this.#opening && this.#opening !== open && this.#error === stopped) {
+            open = this.#opening;
+            await this.#current;
+            await this.#views;
+          }
           if (!this.#owns(open) || this.#error !== stopped) return false;
           // #block retired the old writer. Its existing lock/staging owner keeps
           // exact pending envelopes; replacement itself submits nothing.
@@ -1653,6 +1660,9 @@ export class Live implements PageBinding {
 
   blocksOver(ops: readonly BlockOp[]) {
     if (this.texts.page) return this.texts.tooLarge(ops);
+    // Right after the page opened (#9478): `blocks` waits for the answer, and refuses with the reason
+    // what is too large then.
+    if (!this.texts.told) return undefined;
     return blocksOverFrame(
       { space: this.bootstrap.space, page: this.page.pageId, epoch: this.page.epoch },
       ops,
@@ -1664,27 +1674,41 @@ export class Live implements PageBinding {
     attachments?: attachment.DocumentChange,
   ): Promise<BlocksOutcome> {
     if (this.#closed || this.#error) throw new Error('Page editing unavailable');
+    let c = await this.#joined();
     if (this.texts.page && (!attachments || attachment.emptyDocumentChange(attachments))) {
       await this.texts.change(ops);
       if (this.canWork()) this.#retryTodoNumbers();
       return { droppedHunks: [], seq: this.texts.order };
     }
-    const c = await this.#current;
     const operationId = crypto.randomUUID();
     let result: BlocksResult;
-    try {
-      result = await c.blocks(operationId, ops, attachments);
-    } catch (error) {
-      if (error instanceof SaveNotApplied || !(error instanceof Error) || c.active) throw error;
-      result = await this.#settleLost(c, operationId);
+    // A cut can take the change on its way, its answer, or the answer to what became of it. The page
+    // asks on its next connection, and sends the change again if it never arrived, under the same ID:
+    // the serve applies an ID once (#9375).
+    for (let asks = false; ;) {
+      try {
+        result = await (asks ? c.saveStatus(operationId) : c.blocks(operationId, ops, attachments));
+        if (!asks || (result.state !== 'absent' && !unfinished(result))) break;
+        if (result.state === 'absent') asks = false;
+        else await new Promise((resolve) => setTimeout(resolve, 100));
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        const sent: boolean = asks || !(error instanceof SaveNotApplied);
+        const next = c.active ? undefined : await this.#opensAgain(c);
+        if (!next) throw asks || (sent && !c.active) ? new SaveOutcomeUnknown(operationId) : error;
+        asks = sent;
+        c = next;
+      }
     }
     settled(result);
     // A serve that names what the batch applied through (#6735) ends the wait when this tab holds
-    // it; one that does not (an older serve, or a status reply) is waited out by revision.
-    if (result.appliedThrough) await this.#holds(result.appliedThrough, operationId);
-    else await this.#showsRevision(result.revision);
-    // The objects show the commit once it is admitted; its content may still be folding.
-    await c.applied();
+    // it; one that does not (an older serve, or a status reply) is waited out by revision. The
+    // objects hold the commit before the page shows it: a line that is cut in between leaves that
+    // to the next connection, and until then the page has the batch only from its sender.
+    do {
+      if (result.appliedThrough) await this.#holds(result.appliedThrough, operationId);
+      else await this.#showsRevision(result.revision);
+    } while (!(await this.#published()));
     if (this.canWork()) this.#retryTodoNumbers();
     // A status reply carries no receipt: the page's text then shows what landed.
     return { droppedHunks: result.receipt?.droppedHunks ?? [], seq: this.texts.order };
@@ -1708,7 +1732,7 @@ export class Live implements PageBinding {
     return this.canWork();
   }
   async metadataRevision(
-    shown: Pick<PageView, 'creator' | 'questions' | 'pageState'> &
+    shown: Pick<PageView, 'questions' | 'pageState'> &
       Partial<
         Pick<
           PageView,
@@ -1734,7 +1758,7 @@ export class Live implements PageBinding {
     const conversionChanged = () =>
       shown.source !== this.#admitted.source || conversion(shown) !== conversion(this.#admitted);
     const metadata = (
-      value: Pick<PageView, 'creator' | 'questions' | 'pageState'> &
+      value: Pick<PageView, 'questions' | 'pageState'> &
         Partial<Pick<PageView, 'title' | 'icon' | 'resources' | 'team' | 'owner'>>,
     ) =>
       canonical(
@@ -1748,7 +1772,7 @@ export class Live implements PageBinding {
                 ? { team: value.team ?? null, owner: value.owner ?? null }
                 : typeof scope === 'object'
                   ? (value.resources?.entries[scope.resourceKey] ?? null)
-                  : { creator: value.creator, questions: value.questions },
+                  : { questions: value.questions },
       );
     const changed = () =>
       scope === 'conversion' ? conversionChanged() : metadata(shown) !== metadata(this.#admitted);
@@ -1928,6 +1952,31 @@ export class Live implements PageBinding {
       throw new SaveOutcomeUnknown(operationId);
     }
   }
+  /** The page's connection once the tab has joined its page there, also when a cut comes first. */
+  async #joined(): Promise<Connection> {
+    for (;;) {
+      const c = await this.#opensAgain();
+      if (!c) throw new Error('Page editing unavailable');
+      await this.texts.joined();
+      if (c === this.#connection && c.active) return c;
+    }
+  }
+  /** Whether the page ended. One that waits to come back has not. */
+  get #over() {
+    return this.#closed || (this.#error && !(this.#error instanceof RecoveryRequiredError));
+  }
+  /** The next connection of the page, however long it takes; none when the page is closed, or stopped
+   * for a reason that it cannot mend itself. After a cut it opens again (`reconnect`), and its error
+   * is gone then. */
+  async #opensAgain(lost?: Connection): Promise<Connection | undefined> {
+    while (!this.#over) {
+      // Not `#current`: one that is given up for another opening never ends.
+      const next = this.#connection;
+      if (next && next !== lost && next.active && !this.#opening?.pending) return next;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return undefined;
+  }
   /** The connection Live reopens after `lost` failed, once it is caught up. */
   async #reopened(lost: Connection, deadline = Date.now() + SAVE_REOPEN_MS): Promise<Connection> {
     while (!this.#closed && !this.#error && Date.now() < deadline) {
@@ -1979,7 +2028,7 @@ export class Live implements PageBinding {
    * line says so and the queue moves on. */
   async #holds(through: AppliedThrough, operationId: string) {
     for (;;) {
-      if (this.#closed || this.#error) return;
+      if (this.#over) return;
       const c = this.#connection;
       if (c && c.objects.head(through.streamId).seq >= through.seq) return;
       if (!c?.objects.noticeCovers(through.streamId, through.seq)) {
@@ -1987,19 +2036,26 @@ export class Live implements PageBinding {
         continue;
       }
       // One catch-up, never a loop: the caught-up connection holds the commit or it is reported.
-      const next = await this.#settled();
-      if (this.#closed || this.#error) return;
+      const next = await this.#settled().catch(() => undefined);
+      if (this.#over) return;
+      // Cut again: what the page took is not in doubt for that.
+      if (!next) continue;
       if (next.objects.head(through.streamId).seq < through.seq)
         throw new SaveOutcomeUnknown(operationId);
       return;
     }
   }
+  /** Whether the page has what its connection holds. If not, it may be worth asking again. */
+  async #published(): Promise<boolean> {
+    if (this.#over || ((await this.#connection?.applied()) && !this.#error)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    return false;
+  }
   async #showsRevision(revision: string | undefined) {
     if (revision === undefined) return;
     const deadline = Date.now() + SAVE_REOPEN_MS;
     while (
-      !this.#closed &&
-      !this.#error &&
+      !this.#over &&
       Date.now() < deadline &&
       (await this.#connection?.objects.revision().catch(() => null)) !== revision
     )

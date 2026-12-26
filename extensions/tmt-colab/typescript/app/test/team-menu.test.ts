@@ -6,7 +6,13 @@ import type { PageSummary } from '../src/transport.js';
 
 const page = (
   id: string,
-  fields: { team?: string; owner?: string; parent?: string; needsYou?: number } = {},
+  fields: {
+    team?: string;
+    agent?: string;
+    owner?: string;
+    parent?: string;
+    needsYou?: number;
+  } = {},
   extra: Partial<PageSummary> = {},
 ) =>
   ({
@@ -17,10 +23,11 @@ const page = (
       comments: 0,
       waiting: false,
       needsYou: fields.needsYou ?? 0,
-      ...(fields.team || fields.owner
+      ...(fields.team || fields.agent || fields.owner
         ? {
             fields: {
               ...(fields.team ? { team: fields.team } : {}),
+              ...(fields.agent ? { agent: { id: `${fields.agent}-id`, name: fields.agent } } : {}),
               ...(fields.owner ? { owner: { id: `${fields.owner}-id`, name: fields.owner } } : {}),
             },
           }
@@ -33,14 +40,14 @@ const page = (
 const pages = [
   page('core', { team: 'tmt-core' }),
   page('pm', { team: 'tmt-core-pm', parent: 'core', needsYou: 1 }),
-  page('pm-agent', { owner: 'pm-1', parent: 'pm' }),
+  page('pm-agent', { agent: 'pm-1', parent: 'pm' }),
   page('gui', { team: 'tmt-gui' }),
   // An agent page under a plain sub-page still joins the nearest team.
   page('folder', { parent: 'gui' }),
-  page('gui-4-page', { owner: 'gui-4', parent: 'folder', needsYou: 2 }),
-  page('gui-6-page', { owner: 'gui-6', parent: 'gui' }),
+  page('gui-4-page', { agent: 'gui-4', parent: 'folder', needsYou: 2 }),
+  page('gui-6-page', { agent: 'gui-6', parent: 'gui' }),
   // Neither a team nor under one: not in the menu.
-  page('loose', { owner: 'gui-9' }),
+  page('loose', { agent: 'gui-9' }),
   page('archived', { team: 'tmt-go' }, { archived: true }),
 ];
 
@@ -133,7 +140,7 @@ it('keeps within the rail: deeper teams follow their deepest drawn team, by path
   const item = teamMenu({
     tree: teamTree([
       ...chain,
-      page('deep-agent', { owner: 'deep', parent: `t${MAX_MENU_DEPTH + 1}` }),
+      page('deep-agent', { agent: 'deep', parent: `t${MAX_MENU_DEPTH + 1}` }),
     ]),
     teamView: false,
     open: new Set(),
@@ -156,7 +163,7 @@ it('leaves agent pages, then sub-teams, to the Team view past the row budget (#7
   const many = (count: number, owner: boolean) =>
     Array.from({ length: count }, (_, index) =>
       owner
-        ? page(`agent-${index}`, { owner: `agent-${index}`, parent: 'gui' })
+        ? page(`agent-${index}`, { agent: `agent-${index}`, parent: 'gui' })
         : page(`sub-${index}`, { team: `sub-${index}`, parent: 'gui' }),
     );
   const menu = (list: PageSummary[]) =>

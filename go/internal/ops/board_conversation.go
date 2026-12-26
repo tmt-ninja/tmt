@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -29,24 +30,28 @@ func keyOf(viewer *string, agent string) sessionKey {
 
 // convState is every held conversation and the frame's painted owners.
 type convState struct {
-	sessions    map[sessionKey]*convSession
-	active      *sessionKey
+	sessions map[sessionKey]*convSession
+	active   *sessionKey
+	// screen is the size of the last frame.
+	screen      tui.Rect
 	sequence    uint64
 	pendingSend *sendTicket
-	// sendNowPending is the request a send-now runs for; sendNowHit the
+	// sendNowPending says that a send-now runs; sendNowHit is the
 	// chip painted this frame.
-	sendNowPending *string
+	sendNowPending bool
 	sendNowHit     *sendNowHit
 	// sendNowBetween is the request whose chip goes between the chat and the
 	// composer.
-	sendNowBetween *string
+	sendNowBetween []string
 	// jumpHit is the Jump to latest button painted this frame; pane the
 	// conversation pane's bounds.
 	jumpHit     *tui.Rect
 	track       *talkTrack
 	progressHit []tui.Rect
 	// usHits are the painted filter and jump controls of the header.
-	usHits       []usHit
+	usHits []usHit
+	// chosen is the message that [ or ] landed on with the last key.
+	chosen       string
 	statusShown  bool
 	pane         *tui.Rect
 	responseArea *tui.Rect
@@ -138,8 +143,11 @@ type renderedTranscript struct {
 	spare int
 	// ours are the viewer's messages with the agent; hidden the agents' own
 	// messages this transcript leaves out.
-	ours     []ourMessage
-	hidden   int
+	ours    []ourMessage
+	reports []reportRow
+	hidden  int
+	// unread: an older page has messages that the board knows already.
+	unread   bool
 	feedback []feedbackSpan
 	keepable []keepableReply
 	copy     copyMap
@@ -170,6 +178,14 @@ type transcriptContext struct {
 	droppedAge        *string
 	// activity is the selected conversation's checklist events.
 	activity *notesPresentation
+	zone     *time.Location
+}
+
+func (c transcriptContext) zoneOr() *time.Location {
+	if c.zone == nil {
+		return time.UTC
+	}
+	return c.zone
 }
 
 func (c transcriptContext) equal(other transcriptContext) bool {
@@ -182,9 +198,8 @@ func (c transcriptContext) equal(other transcriptContext) bool {
 // convSession is one viewer's conversation with one agent.
 type convSession struct {
 	// working is the in-memory preamble and running tool (#8040).
-	working     *workingView
-	beforeInput map[string]workingBoundary
-	allUpdates  bool
+	working    *workingView
+	allUpdates bool
 	// draft is the text the agent is writing now, not yet known as an update
 	// or as its answer. onlyUs leaves out messages between agents; ourAt is
 	// the message the last jump landed on.
@@ -196,32 +211,45 @@ type convSession struct {
 	// whether that one had the notes of the agent.
 	turn      turnState
 	notesSeen bool
-	noteAges  map[string]noteAge
+	// endedNotes were there when their turn was seen to end.
+	endedNotes map[string]bool
 	// awaited are the input batches that a note named before the stream had
 	// them, and how many reads the note still waits for.
-	awaited       map[string]int
-	onlyUs        bool
-	ourAt         string
+	awaited map[string]int
+	onlyUs  bool
+	ourAt   string
+	// opened are the reports that the person opened; settling: one of them
+	// opened or closed since the last frame.
+	opened        map[string]bool
+	settling      string
 	resumeUpdates bool
 	reply         *convReply
 	finals        []convReply
 	rendered      *renderedTranscript
 	// stale: content changed after rendered was built; pointer events keep
 	// the last painted frame until the next prepare (#4344).
-	stale    bool
-	follow   bool
-	seen     map[string]bool
-	viewport transcriptViewport
-	change   convChange
-	// outgoing are this session's sends; beforeSend the question before the
-	// first, tail a question that arrived after them.
+	stale  bool
+	follow bool
+	// unfiltered is the place from before the filter was last pressed, until
+	// the reader moves; carried is the place from before a reload, until the
+	// message is here.
+	unfiltered *chatPlace
+	carried    *carriedPlace
+	seen       map[string]bool
+	viewport   transcriptViewport
+	change     convChange
+	// outgoing are this session's sends.
 	outgoing       []*outgoingEntry
-	beforeSend     *convReply
-	tail           *convReply
 	pendingReplies map[string]bool
 	paneOutput     paneObservation
 	paneFresh      bool
+	silent         silentRead
+	far            farRead
 	olderDemand    bool
+	// filling: the filter left room in the pane, so older messages are read.
+	filling bool
+	// returning: the empty rows at the end go with the next prepare.
+	returning      bool
 	keptKeys       []string
 	keptAnchor     *keptAnchor
 	terminal       terminalShown
@@ -249,6 +277,7 @@ func sameReplySource(old, new convReply) bool {
 // left the bottom (#5920).
 func (s *convSession) setFollow(follow bool) {
 	s.follow = follow
+	s.unfiltered, s.carried = nil, nil // the reader went somewhere else
 	if follow {
 		s.seen, s.keptAnchor = nil, nil
 	} else if s.seen == nil && s.rendered != nil {
@@ -267,13 +296,10 @@ func (s *convSession) update(incoming *convReply) {
 			return
 		}
 		if len(s.outgoing) > 0 {
-			// Settled sends are the viewer's side: the question goes below them.
-			reply, tail := *incoming, *incoming
-			s.reply, s.tail = &reply, &tail
-			s.stale = true
+			reply := *incoming
+			s.reply, s.stale = &reply, true
 			return
 		}
-		s.beforeSend = nil
 	}
 	if len(s.outgoing) > 0 {
 		s.correlate(incoming)
@@ -340,6 +366,15 @@ func (s *convSession) observeFinals(next []convReply) {
 			next = append(next, retained)
 		}
 	}
+	// An open question that the row no longer has is closed. The read that
+	// says how is on its way: it does not go and come back.
+	if !s.paneFresh {
+		for _, held := range s.finals {
+			if held.key != nil && held.key.kind == exchangeQuestion && !slices.ContainsFunc(next, func(reply convReply) bool { return sameReplySource(held, reply) }) {
+				next = append(next, held)
+			}
+		}
+	}
 	byTime := func(a, b convReply) int {
 		switch {
 		case optionalLess(a.atMS, b.atMS):
@@ -360,7 +395,7 @@ func (s *convSession) observeFinals(next []convReply) {
 	for index := 0; !changed && index < len(next); index++ {
 		old, new := s.finals[index], next[index]
 		changed = !sameReplySource(old, new) || old.body != new.body || old.from != new.from || !sameU64(old.atMS, new.atMS) ||
-			old.acquired != new.acquired || old.source != new.source
+			old.acquired != new.acquired || old.source != new.source || (old.closed == nil) != (new.closed == nil)
 	}
 	s.finals = next
 	if changed {
@@ -369,6 +404,22 @@ func (s *convSession) observeFinals(next []convReply) {
 }
 
 func sameU64(a, b *uint64) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }
+
+// asksLast is the open question that is the newest message, below everything
+// that the person sent from this board.
+func (s *convSession) asksLast() *convReply {
+	at := len(s.finals) - 1
+	for at >= 0 && s.finals[at].closed != nil {
+		at--
+	}
+	if at < 0 || s.finals[at].key == nil || s.finals[at].key.kind != exchangeQuestion {
+		return nil
+	}
+	if sent := len(s.outgoing); sent > 0 && optionalLess(s.finals[at].atMS, &s.outgoing[sent-1].startedMS) {
+		return nil
+	}
+	return &s.finals[at]
+}
 
 // observeContext is the acquired-context update every placement shares.
 func (s *convSession) observeContext(a *boardApp, target OpsTarget, row *Object) {
@@ -477,14 +528,16 @@ func (s *convSession) prepare(a *boardApp, width int) bool {
 		s.keptKeys = kept
 		s.stale = true
 	}
-	if s.onlyUs != a.onlyUs {
+	filtered := s.onlyUs != a.onlyUs
+	if filtered {
 		s.onlyUs, s.stale = a.onlyUs, true
 		s.giveBack()
 	}
 	turn, until := a.turnOf(s.context.member)
-	if s.observeTurn(turn); until > 0 && s.working != nil && len(s.working.items) > 0 {
+	if s.observeTurn(turn); until > 0 && (s.working != nil && len(s.working.items) > 0 || s.rendered != nil && s.rendered.spare > 0) {
 		a.clock.changesAt(until)
 	}
+	s.endWithoutAnswer()
 	look, glyphs, inventory, work := a.look, a.glyphs(), &a.references, a.work.references()
 	rendered := s.rendered
 	sameInputs := rendered != nil && rendered.width == width && rendered.look == look && rendered.glyphs == glyphs &&
@@ -501,7 +554,13 @@ func (s *convSession) prepare(a *boardApp, width int) bool {
 	a.clock.changesAt(transcript.deadline)
 	transcript.indexWindow(s.seen)
 	transcript.width, transcript.look, transcript.glyphs, transcript.identities, transcript.work = width, look, glyphs, inventory, work
-	s.viewport.keepPlace(s.rendered, transcript)
+	if filtered && !s.follow {
+		s.viewport.throughFilter(transcript, &s.unfiltered)
+	}
+	if !s.follow || !s.unanswered() {
+		s.viewport.keepPlace(s.rendered, transcript)
+	}
+	s.returning = false
 	transcript.anchorSources, transcript.generation = transcript.mapped.sources, inventory.generation
 	s.rendered = transcript
 	s.stale = false
@@ -625,15 +684,15 @@ func (a *boardApp) exchangeHeight(width uint16, target OpsTarget) uint16 {
 	if refresh == refreshCurrent {
 		session.observeContext(a, target, row)
 	}
-	if refresh == refreshCurrent || session.needsOutgoingPrepare() || session.rendered == nil {
+	if refresh == refreshCurrent || session.needsOutgoingPrepare() || session.changedView(a, int(width)) {
 		session.prepare(a, int(width))
 	}
-	waiting := (len(session.outgoing) == 0 || session.tail != nil) && session.reply != nil && session.reply.key != nil && session.reply.key.kind == exchangeQuestion
+	waiting := session.asksLast() != nil
 	height := len(session.rendered.mapped.lines)
 	if waiting {
 		height++
 	}
-	if session.sendNowRequest() != nil {
+	if len(session.sendNowRequests()) > 0 {
 		height++
 	}
 	return uint16(min(height, int(^uint16(0))))
@@ -672,15 +731,15 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 		session.observeContext(a, target, row)
 	}
 	// A terminal send's card asks for its own answer (#7184).
-	question := session.reply != nil && session.reply.key != nil && session.reply.key.kind == exchangeQuestion &&
-		session.terminal.send(session.reply.key.request) == nil
-	if refresh == refreshCurrent || session.needsOutgoingPrepare() || session.stale && len(session.talkRuns) > 0 || session.rendered == nil {
+	asked := session.asksLast()
+	question := asked != nil && session.terminal.send(asked.key.request) == nil
+	if refresh == refreshCurrent || session.needsOutgoingPrepare() || session.stale && len(session.talkRuns) > 0 || session.changedView(a, int(area.Width)) {
 		session.prepare(a, int(area.Width))
 	}
-	sendNow := session.sendNowRequest()
+	sendNow := session.sendNowRequests()
 	lines := session.rendered.mapped.lines
 	chipRows := uint16(0)
-	if sendNow != nil && area.Height >= 3 {
+	if len(sendNow) > 0 && area.Height >= 3 {
 		if len(lines) < int(area.Height) {
 			chipRows = 1
 		} else {
@@ -688,7 +747,7 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 		}
 	}
 	footerRows := uint16(0)
-	if question && (len(session.outgoing) == 0 || session.tail != nil) && area.Height >= 3 {
+	if question && area.Height >= 3 {
 		footerRows = 1
 	}
 	// The optional waiting caption yields before the response or the input.
@@ -699,10 +758,14 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 	if body.IsEmpty() {
 		return
 	}
+	session.seekCarried(a)
 	if session.follow {
 		a.scrolls[PaneReplies] = len(lines)
 	} else if switched || session.viewport.rendered != session.rendered {
 		a.scrolls[PaneReplies] = session.viewport.restore(session.rendered, a.scrollOffset(PaneReplies))
+	}
+	if session.settling != "" {
+		a.scrolls[PaneReplies] = session.showReport(a.scrollOffset(PaneReplies), scrollViewport(body, len(lines)))
 	}
 	keepable := session.rendered.keepable
 	hovered := a.hoveredKeepable(session.rendered)
@@ -731,6 +794,7 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 		session.viewport.selectRow(session.rendered, offset)
 	}
 	session.viewport.rows = shown
+	session.settle(offset, shown, len(lines))
 	if interactive {
 		var hoveredKey *string
 		if hovered != nil {
@@ -765,7 +829,7 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 		}
 		paintKeepPicker(buffer, picker, pickerArea, look, a.glyphs())
 	}
-	if question && (len(session.outgoing) == 0 || session.tail != nil) && footerRows > 0 {
+	if question && footerRows > 0 {
 		tui.PaintLeft(buffer, tui.NewRect(area.X, body.Bottom(), area.Width, 1), exchangeWaiting(look))
 	}
 	if chipRows > 0 {
@@ -773,7 +837,7 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 		if !ok {
 			name = "unknown agent"
 		}
-		a.paintSendNowChip(buffer, tui.NewRect(area.X, area.Bottom()-1, area.Width, 1), *sendNow, name)
+		a.paintSendNowChip(buffer, tui.NewRect(area.X, area.Bottom()-1, area.Width, 1), sendNow, name)
 	}
 	a.conversation.responseArea = &body
 }
@@ -846,13 +910,13 @@ const sendNowKeyHint = "Ctrl-S"
 
 // sendNowHit is the painted Send now chip a click or its key acts on.
 type sendNowHit struct {
-	area    tui.Rect
-	request string
-	to      string
+	area     tui.Rect
+	requests []string
+	to       string
 }
 
-// pressSendNow consumes the painted request once, even if a second key
-// arrives before the board repaints.
+// pressSendNow sends the painted requests once, even if a second key arrives
+// before the board repaints: the oldest first, up to the first that cannot go.
 func (a *boardApp) pressSendNow() {
 	hit := a.conversation.sendNowHit
 	if hit == nil || a.view == nil || a.view.me == nil {
@@ -860,18 +924,42 @@ func (a *boardApp) pressSendNow() {
 	}
 	me := *a.view.me
 	a.conversation.sendNowHit = nil
-	a.conversation.sendNowPending = &hit.request
+	a.conversation.sendNowPending = true
+	var session *convSession
+	if active := a.conversation.active; active != nil {
+		session = a.conversation.sessions[*active]
+	}
 	a.submit("Sending now…", func(core *Core) func(*boardApp) {
-		message, detail, err := sendNow(core, me, hit.request, hit.to)
-		return func(a *boardApp) {
-			if pending := a.conversation.sendNowPending; pending != nil && *pending == hit.request {
-				a.conversation.sendNowPending = nil
-			}
+		var details []any
+		message, left := "", len(hit.requests)
+		for _, request := range hit.requests {
+			said, detail, err := sendNow(core, me, request, hit.to)
 			if err != nil {
-				a.say(err.Message)
-				return
+				message = err.Message
+				break
 			}
-			a.observeSent(hit.request, detail)
+			message, details = said, append(details, detail)
+			if state := messageState(detail); state.waits() || state != nil && state.state == feedbackNotSent {
+				break
+			}
+			left--
+		}
+		switch sent := len(hit.requests) - left; {
+		case len(hit.requests) == 1:
+		case left == 0:
+			message = "Sent " + itoa(sent) + " messages now to " + hit.to + "."
+		default:
+			message = "Sent " + itoa(sent) + " of " + itoa(len(hit.requests)) + ", the rest still waits. " + message
+		}
+		return func(a *boardApp) {
+			a.conversation.sendNowPending = false
+			for index, detail := range details {
+				a.observeSent(hit.requests[index], detail)
+			}
+			a.rowDetails.sentStale = true
+			if session != nil {
+				session.far.atMS = 0 // what was sent can stand far up
+			}
 			a.say(message)
 		}
 	})
@@ -879,10 +967,13 @@ func (a *boardApp) pressSendNow() {
 
 // paintSendNowChip paints the chip right-aligned, keeping its key hint
 // readable on the left (conversation.rs send_now_chip).
-func (a *boardApp) paintSendNowChip(buffer *tui.Buffer, footer tui.Rect, request, name string) {
-	busy := a.conversation.sendNowPending != nil && *a.conversation.sendNowPending == request
+func (a *boardApp) paintSendNowChip(buffer *tui.Buffer, footer tui.Rect, requests []string, name string) {
+	busy := a.conversation.sendNowPending
 	name = sanitize(name)
 	labels := []string{"Send now · " + name, "Send now"}
+	if n := itoa(len(requests)); len(requests) > 1 {
+		labels = []string{"Send " + n + " waiting · " + name, "Send " + n + " waiting", "Send " + n}
+	}
 	if busy {
 		labels = []string{"Sending now…"}
 	}
@@ -898,7 +989,7 @@ func (a *boardApp) paintSendNowChip(buffer *tui.Buffer, footer tui.Rect, request
 		if painted := row.Paint(buffer, footer, []tui.Button{tui.SecondaryButton(label).WithEnabled(!busy)})[0]; painted != nil {
 			taken = painted.Width + 1
 			if !busy && active {
-				a.conversation.sendNowHit = &sendNowHit{area: *painted, request: request, to: name}
+				a.conversation.sendNowHit = &sendNowHit{area: *painted, requests: requests, to: name}
 			}
 		}
 		break
@@ -1004,9 +1095,10 @@ func (a *boardApp) scrollPane(pane Pane, step scrollStep) {
 	atBottom := responseArea != nil && session.rendered != nil &&
 		a.scrollOffset(pane)+scrollViewport(*responseArea, len(session.rendered.mapped.lines)) >= len(session.rendered.mapped.lines)
 	session.setFollow(step.bottom || forward && atBottom)
+	session.viewport.top = step.top
 	// A resize or an older page may rebuild before the next paint. Apply
 	// the scroll to the same rows the input was issued against.
-	if !session.follow && session.rendered != nil && session.viewport.row != a.scrollOffset(pane) {
+	if !session.follow && session.rendered != nil && (step.top || session.viewport.row != a.scrollOffset(pane)) {
 		session.viewport.selectRow(session.rendered, a.scrollOffset(pane))
 	}
 	if session.follow {

@@ -336,7 +336,9 @@ export function PageOutline({
       const edge = viewportTop + (innerWidth <= 640 ? 64 : 24);
       let active = 0;
       tops.forEach((top, index) => {
-        if (top !== undefined && top <= edge) active = index;
+        // The browser scrolls to whole pixels: a heading that a link, a mention or a return brought
+        // here can stand a part of a pixel below its place (#9381).
+        if (top !== undefined && top < edge + 1) active = index;
       });
       // A short last section never reaches the edge: once the page is scrolled to its end, the last
       // heading in view is current, so jumping to it marks it (#6833).

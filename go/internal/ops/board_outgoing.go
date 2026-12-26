@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 
@@ -131,11 +132,9 @@ type sendOutcome struct {
 
 // outgoingEntry is one send in the session.
 type outgoingEntry struct {
-	ticket    sendTicket
-	startedMS uint64
-	outcome   *sendOutcome
-	// leadIn is the question that opened this send's group.
-	leadIn         *convReply
+	ticket         sendTicket
+	startedMS      uint64
+	outcome        *sendOutcome
 	feedback       deliveryFeedback
 	clock          *feedbackClock
 	sendingShownMS *uint64
@@ -159,8 +158,12 @@ func (e *outgoingEntry) request() *string {
 // anchor names the message in the transcript, before and after Core has it.
 func (e *outgoingEntry) anchor() string { return "local send " + itoa(int(e.ticket.sequence)) }
 
-// underway: Core still has to say what became of this send.
+// underway: nothing says that the agent has this send. One that it has stands
+// by its time, also when Core's stream does not hold it.
 func (e *outgoingEntry) underway() bool {
+	if e.outcome != nil && e.outcome.accepted != nil && e.outcome.accepted.messageState.handedOver() {
+		return false
+	}
 	switch e.status().state {
 	case feedbackAnswered, feedbackUnconfirmed, feedbackNotSent:
 		return false
@@ -175,9 +178,6 @@ func (e *outgoingEntry) requestIs(request string) bool {
 
 func (e *outgoingEntry) bytes() int {
 	size := len(e.ticket.text)
-	if e.leadIn != nil {
-		size += len(e.leadIn.body)
-	}
 	return size
 }
 
@@ -239,33 +239,37 @@ func (s *convSession) restoredSends() []restoredSend {
 	return sends
 }
 
-// sendNowRequest is the newest own message, when Core says it can go now.
-func (s *convSession) sendNowRequest() *string {
+// sendNowRequests are the own messages that wait and that Core says can go
+// now, oldest first.
+func (s *convSession) sendNowRequests() []string {
 	if slices.ContainsFunc(s.outgoing, (*outgoingEntry).pending) {
 		return nil
 	}
-	for index := len(s.outgoing) - 1; index >= 0; index-- {
-		outcome := s.outgoing[index].outcome
-		if outcome == nil || outcome.accepted == nil {
+	type waiting struct {
+		request string
+		atMS    uint64
+	}
+	var found []waiting
+	for _, send := range s.sent {
+		if send.canSendNow {
+			found = append(found, waiting{send.request, send.atMS})
+		}
+	}
+	for _, entry := range s.outgoing {
+		if entry.outcome == nil || entry.outcome.accepted == nil || !entry.outcome.accepted.canSendNow {
 			continue
 		}
-		if !slices.ContainsFunc(s.sent, func(send restoredSend) bool { return send.request == outcome.accepted.request }) {
-			if outcome.accepted.canSendNow {
-				return &outcome.accepted.request
-			}
-			return nil
+		request := entry.outcome.accepted.request
+		if !slices.ContainsFunc(s.sent, func(send restoredSend) bool { return send.request == request }) {
+			found = append(found, waiting{request, entry.startedMS})
 		}
 	}
-	var newest *restoredSend
-	for index := range s.sent {
-		if newest == nil || s.sent[index].atMS >= newest.atMS {
-			newest = &s.sent[index]
-		}
+	slices.SortStableFunc(found, func(a, b waiting) int { return cmp.Compare(a.atMS, b.atMS) })
+	requests := make([]string, len(found))
+	for index, send := range found {
+		requests[index] = send.request
 	}
-	if newest == nil || !newest.canSendNow {
-		return nil
-	}
-	return &newest.request
+	return requests
 }
 
 // localFinals are the finals that answer this session's own sends.
@@ -413,41 +417,8 @@ func (s *convSession) outgoingBytes() int {
 	return total
 }
 
-// correlate places an incoming question or a reply to one of this
-// session's sends.
+// correlate places a reply to one of this session's sends.
 func (s *convSession) correlate(incoming *convReply) {
-	question := incoming != nil && incoming.key != nil && incoming.key.kind == exchangeQuestion
-	if question && incoming.acquired && s.beforeSend != nil && sameReplySource(*s.beforeSend, *incoming) {
-		changed := s.beforeSend.body != incoming.body || !s.beforeSend.acquired
-		reply := *incoming
-		s.beforeSend, s.reply = &reply, &reply
-		if changed {
-			s.stale = true
-		}
-		return
-	}
-	if question {
-		var held *convReply
-		if s.tail != nil && sameReplySource(*s.tail, *incoming) {
-			held = s.tail
-		}
-		for _, entry := range s.outgoing {
-			if held == nil && entry.leadIn != nil && sameReplySource(*entry.leadIn, *incoming) {
-				held = entry.leadIn
-			}
-		}
-		if held != nil {
-			if incoming.acquired && (held.body != incoming.body || !held.acquired) {
-				*held = *incoming
-				if s.reply != nil && sameReplySource(*s.reply, *incoming) {
-					reply := *incoming
-					s.reply = &reply
-				}
-				s.stale = true
-			}
-			return
-		}
-	}
 	if incoming == nil || !incoming.acquired || !incoming.source || incoming.key == nil {
 		return
 	}
@@ -570,9 +541,11 @@ func (a *boardApp) observeSent(request string, detail any) {
 		return
 	}
 	for _, held := range a.rowDetails.agentSent {
-		for _, send := range held.sends {
+		for index, send := range held.sends {
 			if Equal(send.Get("requestId"), request) {
-				send.Set("messageState", state)
+				// A read under way holds the same page: replace, never change.
+				held.sends[index] = send.Clone()
+				held.sends[index].Set("messageState", state)
 			}
 		}
 	}

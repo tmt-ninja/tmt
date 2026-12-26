@@ -174,6 +174,11 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 			return "", err
 		}
 	}
+	if kind != core.PiHookEnded {
+		// No later event repeats a start, so it waits for another writer as
+		// long as the work budget allows.
+		ctx = storage.WithHookWriterReserve(ctx, hookCommitReserve)
+	}
 	var committed, refused bool
 	err = hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error

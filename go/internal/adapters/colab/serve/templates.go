@@ -330,13 +330,7 @@ func templateQuestions(source string, meta object) error {
 		id, _ := q["id"].(string)
 		entries[id] = q
 	}
-	creator, _ := meta["creator"].(object)
-	agent, _ := creator["agent"].(object)
-	if agent == nil {
-		if recipient, ok := meta["creationRecipient"].(object); ok {
-			agent = object{"id": recipient["agentId"], "name": meta["originalAuthor"]}
-		}
-	}
+	var agent object = colabschema.PageOwner(meta)
 	for _, block := range report.QuestionSources {
 		if !pagecheck.ValidQuestionID(block.ID) {
 			continue

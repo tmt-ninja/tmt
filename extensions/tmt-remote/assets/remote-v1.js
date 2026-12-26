@@ -4730,7 +4730,9 @@ function startShellHost(root, routes, options = {}) {
 	loading.className = "tmt-ui-shell-loading";
 	loading.setAttribute("role", "status");
 	loading.setAttribute("aria-label", "Loading");
-	loading.append(createBusyMark(document));
+	const mark = createBusyMark(document);
+	mark.classList.add("tmt-ui-busy-steps");
+	loading.append(mark);
 	main.after(loading);
 	let answer = rememberedShellAnswer();
 	let current;
@@ -5717,7 +5719,9 @@ function pageLoading() {
 	row.className = "tmt-page-loading";
 	row.setAttribute("role", "status");
 	row.setAttribute("aria-label", "Loading");
-	row.append(createBusyMark(document));
+	const mark = createBusyMark(document);
+	mark.className += " tmt-ui-busy-steps";
+	row.append(mark);
 	return row;
 }
 //#endregion

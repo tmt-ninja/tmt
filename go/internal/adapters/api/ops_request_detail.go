@@ -60,8 +60,7 @@ func opsRequestSummaryDocument(detail core.OrchJobRequest, send *core.TerminalSe
 	if attempt.Route.Kind == core.RequestRouteInbox {
 		acknowledged = detail.RecipientAcknowledged
 	}
-	state := opsMessageState{State: view.State, LatestMs: view.LatestMs, RemainingMs: view.RemainingMs, CanSendNow: view.CanSendNow}
-	state.Reason.Code, state.Reason.Text = view.Reason, view.ReasonText
+	state := messageStateDocument(view)
 	value := orderedObject{
 		{"requestId", attempt.RequestID}, {"parentRequestId", detail.ParentRequestID},
 		{"roomId", detail.RoomID}, {"recipientId", attempt.Recipient},
@@ -77,6 +76,12 @@ func opsRequestSummaryDocument(detail core.OrchJobRequest, send *core.TerminalSe
 		value.set("passthrough", opsRequestPassthrough(*passthrough))
 	}
 	return value
+}
+
+func messageStateDocument(view core.DeliveryView) opsMessageState {
+	state := opsMessageState{State: view.State, LatestMs: view.LatestMs, RemainingMs: view.RemainingMs, CanSendNow: view.CanSendNow}
+	state.Reason.Code, state.Reason.Text = view.Reason, view.ReasonText
+	return state
 }
 
 // opsRequestDetailDocument is native encode_history_detail: keepReply, then

@@ -1,0 +1,84 @@
+{
+  "id": "QA-243",
+  "title": "What an agent tells the person after a message of others is one row that opens",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    9364,
+    9365
+  ],
+  "start": [
+    "The board shows own messages with answers. Another agent, or a schedule, writes to the member.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "Let the member's messages be delivered together (Digest) and let another agent write to it; the turn ends with a report of several lines for the person.",
+    "Read the chat without \"You + agent\", press Ctrl+O, reload the board, open it again and click the row twice.",
+    "The same with a message of a schedule.",
+    "Run a job by hand with tmt ops squad cron send."
+  ],
+  "expect": [
+    "Without the filter the message and the whole report are there, and the report says after whom it came.",
+    "With the filter the message is not there and the report is one row with its first line; the header counts what is hidden. The same after a reload and in a board that is opened again.",
+    "A click opens the report below its row, and another one closes it.",
+    "The message of a job that the person ran by hand says that the job sent it; it and its answer stay with the filter."
+  ],
+  "symptom": [
+    "With \"You + agent\" the report is missing, though it was written for the person.",
+    "The report is grey, as if it were for the other agent.",
+    "A schedule is called an unknown sender."
+  ],
+  "control": "The twelve own messages of the person get their answers on the board first.",
+  "proof": {
+    "fails_on": [
+      "main 8adaed90387f86231bf3cb63d7aa5def2623fc85, for digest, several, schedule and by-hand"
+    ],
+    "passes_on": [
+      "the change of #9364 on main dac763aaef, all variants, one round"
+    ],
+    "by": "tui-claude-23"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 240,
+  "run": "chat_reports.py",
+  "variants": [
+    {
+      "name": "digest",
+      "runs": 3,
+      "what": "a turn that Digest started, 180 columns"
+    },
+    {
+      "name": "digest-stacked",
+      "runs": 3,
+      "what": "the same at 80 columns"
+    },
+    {
+      "name": "several",
+      "runs": 3,
+      "what": "a turn that Digest started with messages of two agents"
+    },
+    {
+      "name": "schedule",
+      "runs": 3,
+      "what": "a turn that a schedule started"
+    },
+    {
+      "name": "by-hand",
+      "runs": 3,
+      "what": "the person runs a job by hand"
+    }
+  ],
+  "automated_by": "board_reports_test.go in go/internal/ops"
+}

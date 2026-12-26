@@ -29,7 +29,7 @@ import { PageEnvironmentProvider, usePageEnvironment } from '../src/page-environ
 import { createAppRouter } from '../src/router.js';
 import { rememberPages } from '../src/quick-switcher-source.js';
 import { RemotePresence } from '../src/remote-presence.js';
-import type { DraftStore } from '../src/draft-store.js';
+import { LocalDraftStore, type DraftStore } from '../src/draft-store.js';
 import type { ComposerEdit } from '../src/components/message-composer-edit.js';
 import type { AgentDestination } from '../src/live-ask.js';
 import { ManagementError, type ManagementPort } from '../src/management.js';
@@ -349,7 +349,8 @@ export async function mount(
     restoreResolvedThread?: boolean;
     /** Hold only notification completion, after the ordinary record and status are admitted. */
     holdStatusNotice?: boolean;
-    drafts?: 'session' | 'failing' | 'split';
+    /** `sealed` is the store of the shipped app. */
+    drafts?: 'session' | 'failing' | 'split' | 'sealed';
     /** A Remote that offers terminal sends (#7184): the owner's own browser, or `false` for any
      * other device, whose capabilities do not list them. */
     terminalSends?: boolean;
@@ -645,7 +646,7 @@ export async function mount(
     ...(options.layoutReason ? { layoutReason: options.layoutReason } : {}),
     ...(options.subpage ? { work: SUBPAGE_WORK } : {}),
     ...(options.creator
-      ? { creationRecipient: { machineId: destination().machine, agentId: destination().agent } }
+      ? { owner: { id: destination().agent, name: options.presentation?.[0] ?? 'Agent 1' } }
       : {}),
   };
   if (options.todoTexts)
@@ -891,6 +892,9 @@ export async function mount(
       actions.push(`recheck:${operationId}`);
       if (readRefusal) throw new ReadRefusedError(readRefusal);
     },
+    async resend(operationId) {
+      actions.push(`resend:${operationId}`);
+    },
     async sendNow(operationId) {
       actions.push(`sendNow:${operationId}`);
       await trackingGate;
@@ -1102,7 +1106,7 @@ export async function mount(
       body,
       messageId,
       ...(questionId === undefined ? {} : { questionId }),
-      ...(attach
+      ...(attach?.stored.length
         ? { attachments: attach.stored.map((s: StoredAttachment) => s.original.descriptor) }
         : {}),
       ref: { writer: id(4), id: messageId },
@@ -1220,6 +1224,8 @@ export async function mount(
         replyGate.fail = false;
         throw new Error('Chat message refused');
       }
+      // The record outlives a reload where the drafts do.
+      if (options.drafts === 'sealed') localStorage.setItem('test:chat-recorded', body);
       return createThread(body, null, id(4), attach);
     },
     async reply(ref, body, _expected, attach, questionId) {
@@ -1562,7 +1568,12 @@ export async function mount(
   const transport: PageTransport = {
     ...(options.terminalSends !== undefined ? { orderAgents: terminalSendRemote } : {}),
     management: options.management ?? projectPort,
-    drafts: options.drafts ? sessionDrafts(options.drafts, draftRead) : undefined,
+    drafts:
+      options.drafts === 'sealed'
+        ? new LocalDraftStore('fixture', 'device')
+        : options.drafts
+          ? sessionDrafts(options.drafts, draftRead)
+          : undefined,
     async spaceHome(signal) {
       spaceHomeReads++;
       if (options.projects?.slowRead && spaceHomeReads === 1) {
@@ -2118,6 +2129,14 @@ export function syncRecords(state: PageAsk['state'] = 'uncertain', operationId =
   emit();
 }
 
+/** An unconfirmed Ask that is too old to be asked again (#9404). */
+export function syncOldRecords() {
+  syncRecords();
+  records[0].issuedAt -= 8 * 24 * 60 * 60 * 1000;
+  current = { ...current, asks: [...records] };
+  emit();
+}
+
 export function syncRefusal(reason: string) {
   syncRecords('refused');
   records[0].reason = reason;
@@ -2609,10 +2628,16 @@ export function shortHistory() {
   emit();
 }
 
-/** Foreign comment or a newly admitted answer; never dispatches an Ask. */
-export function scrollArrival(kind: 'comment' | 'reply' = 'comment') {
+/** Foreign comment or a newly admitted answer, at the end or after turn `after`; never dispatches
+ * an Ask. */
+export function scrollArrival(
+  arrival: 'comment' | 'reply' | { kind: 'comment' | 'reply'; after: number } = 'comment',
+) {
+  const { kind, after } =
+    typeof arrival === 'string' ? { kind: arrival, after: undefined } : arrival;
   const thread = current.threads![0];
-  const last = thread.comments.at(-1)!;
+  const place = after ?? thread.comments.length;
+  const last = thread.comments[place - 1]!;
   if (kind === 'comment') {
     const messageId = crypto.randomUUID();
     current = {
@@ -2621,13 +2646,14 @@ export function scrollArrival(kind: 'comment' | 'reply' = 'comment') {
         {
           ...thread,
           comments: [
-            ...thread.comments,
+            ...thread.comments.slice(0, place),
             {
               ...last,
               messageId,
               ref: { writer: id(7), id: messageId },
               body: 'A new turn from another browser.',
             },
+            ...thread.comments.slice(place),
           ],
         },
       ],
@@ -2685,8 +2711,8 @@ export function resizeHistory() {
   emit();
 }
 
-/** The page creator's agent row in the directory reads (#7157): its agent-wide activity, or none. */
-export function setCreatorActivity(state: 'working' | 'idle' | 'unknown' | 'ended' | null) {
+/** The page owner's agent row in the directory reads (#7157): its agent-wide activity, or none. */
+export function setOwnerActivity(state: 'working' | 'idle' | 'unknown' | 'ended' | null) {
   presentationAgents = [
     {
       ...destination(),
@@ -3329,15 +3355,12 @@ export function handleQuestions() {
 }
 
 /** An admitted owner metadata change; no source or existing question assignment is rewritten. */
-export function changePageCreator(index: number) {
+export function changePageOwner(index: number) {
   const agent = registryAgents[index];
-  if (!agent) throw new Error('Unknown fixture creator');
+  if (!agent) throw new Error('Unknown fixture owner');
   current = {
     ...current,
-    creator: {
-      agent: { id: agent.agent, name: agent.agentName },
-      attribution: { writerId: id(4), timeMs: 2 },
-    },
+    owner: { id: agent.agent, name: agent.agentName },
   };
   emit();
 }

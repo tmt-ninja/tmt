@@ -2658,6 +2658,34 @@ it('keeps Go Colab chrome inputs in full verification', () => {
     );
 });
 
+it('runs every rule that reads files without a job of their own in Code quality (#9389)', () => {
+  const read = (file: string) => readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
+  const quality = read('.github/workflows/ci.yml')
+    .split('\n  code-quality:\n')[1]
+    .split(/\n {2}[a-z0-9-]+:\n/)[0];
+  // The job itself runs whatever the change selects.
+  expect(quality.split('    steps:\n')[0]).not.toContain('native_scope');
+  const step = quality.split('      - name: ').find((text) => text.startsWith('Check the rules'))!;
+  expect(step).not.toMatch(/^ +(?:if|continue-on-error):/m);
+  for (const [name, input] of [
+    ['architecture', 'extensions/tmt-colab/typescript/app/src/reader.ts'],
+    ['colab-acceptance-shards', 'extensions/tmt-colab/typescript/app/acceptance/ask.spec.ts'],
+    ['fill-tool-cache', '.github/workflows/site.yml'],
+    ['go-toolchain-pin', '.github/workflows/browser-addon.yml'],
+    ['repository-layout', 'extensions/tmt-colab/qa/cases.md'],
+    ['tmux-server-boundary', 'extensions/tmt-colab/scripts/generate-renderer-style.mjs'],
+    ['xcrun-warmup', '.github/workflows/site.yml'],
+  ]) {
+    expect(selectNativeScope([input]), input).toBe('none');
+    expect(step.split(/\s+/), name).toContain(`test/tooling/${name}.test.ts`);
+  }
+  // The layout test runs the check, and qa.py reads Colab's list by a path joined from parts.
+  expect(read('typescript/test/tooling/repository-layout.test.ts')).toContain(
+    "'scripts/qa/qa.py', 'check'"
+  );
+  expect(read('scripts/qa/qa.py')).toContain("'extensions', 'tmt-colab', 'qa', 'cases.md')");
+});
+
 describe('Colab QA outlines', () => {
   const noGo = () => ({ packages: [], embedded: [] });
 
@@ -3872,6 +3900,33 @@ describe('CI diff and command integration', () => {
     },
     5000
   );
+
+  it('starts Ruby once before every hosted run of the lockfile tests (#9501)', () => {
+    const read = (file: string) =>
+      readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
+    const flags = "'ruby', ['-rpsych', '-rjson',";
+    expect(read('typescript/scripts/ci-scope.mjs')).toContain(flags);
+    const runs =
+      /ci-scope\.test\.ts|--project=tooling|hosted-test\.mjs run-ts|repeat-runs\.mjs run$/m;
+    const found: string[] = [];
+    for (const name of readdirSync(new URL('../../../.github/workflows', import.meta.url))) {
+      for (const job of read(`.github/workflows/${name}`).split(/\n {2}(?=[\w-]+:\n)/)) {
+        const steps = job.split('\n      - ');
+        const test = steps.findIndex((step) => runs.test(step.replace(/^ *#.*$/gm, '')));
+        if (test < 0) continue;
+        found.push(`${name}:${job.split(':')[0]}`);
+        const prepare = steps.findIndex((step) => /^ +run: ruby -rpsych -rjson -e /m.test(step));
+        expect(prepare, found.at(-1)).toBeGreaterThan(0);
+        expect(prepare, found.at(-1)).toBeLessThan(test);
+      }
+    }
+    expect(found.sort()).toEqual([
+      'ci.yml:code-quality',
+      'ci.yml:unit-tooling',
+      'hosted-test.yml:typescript',
+      'repeat-runs.yml:repeat',
+    ]);
+  });
 
   it.each([
     [
@@ -5361,7 +5416,13 @@ describe('required CI gate', () => {
     expect(reporter).not.toContain('actions/checkout');
     expect(reporter).toContain('gh api --method PATCH');
     expect(reporter).toContain('gh api --method POST');
-    expect(report).toContain('needs: race');
+    expect(report).toContain('needs: [race, page-store-benchmark]\n');
+    const benchmark = job(go, 'page-store-benchmark');
+    expect(benchmark).toContain(
+      "if: (github.event_name == 'schedule' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && !inputs.release_prepare)\n"
+    );
+    expect(benchmark).toContain("-bench '^BenchmarkPageStore$' -benchtime 1x ");
+    expect(ci).not.toContain('BenchmarkPageStore');
     expect(report).toContain('uses: ./.github/workflows/report-scheduled-failure.yml');
     expect(report).toContain('issues: write');
   });

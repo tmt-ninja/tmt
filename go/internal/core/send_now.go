@@ -54,6 +54,9 @@ type ReleasedWakeQuery struct {
 	ReceiptDeadlineMs *uint64
 	// NoReply claims a queued announcement. Every other claim refuses one.
 	NoReply bool
+	// SendNow is the claim of a release that a person or the sender asked for.
+	// It carries a message for as long as Core accepts an answer to it.
+	SendNow bool
 }
 
 // Kind is the only request kind this claim may wake.

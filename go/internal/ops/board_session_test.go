@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
@@ -299,7 +300,7 @@ func TestBoardSendNowConsumesPaintedRequestOnce(t *testing.T) {
 	a := sceneBoard(t, boardLooks()[0].look)
 	a.view.me = ptr("Owner")
 	footer := tui.NewRect(0, 0, 80, 1)
-	paint := func() { a.paintSendNowChip(tui.EmptyBuffer(footer), footer, "req-1", "worker") }
+	paint := func() { a.paintSendNowChip(tui.EmptyBuffer(footer), footer, []string{"req-1"}, "worker") }
 	paint()
 	if a.conversation.sendNowHit == nil {
 		t.Fatal("Send now not painted")
@@ -315,7 +316,7 @@ func TestBoardSendNowConsumesPaintedRequestOnce(t *testing.T) {
 printf '%s\n' '{"error":{"code":"REFUSED","message":"Rejected by Core"}}'
 exit 1`)
 	runJobs(t, a, core)
-	if a.conversation.sendNowPending != nil || a.notice == nil || a.notice.text != "Rejected by Core" {
+	if a.conversation.sendNowPending || a.notice == nil || a.notice.text != "Rejected by Core" {
 		t.Fatal("missing Core refusal", a.notice)
 	}
 	paint()
@@ -373,5 +374,18 @@ func TestActivityWindowAndEstimateUseTheSelectedData(t *testing.T) {
 	a.key(plainKey(tui.KeyCode{Kind: tui.KeyEnter}))
 	if a.digestWindow != DigestWeek || a.activityData.selected != -1 || a.menu != nil {
 		t.Fatal("window choice did not reset selection")
+	}
+}
+
+// Every clock time on the board is that of the person's computer.
+func TestBoardShowsTheTimeOfItsComputer(t *testing.T) {
+	core := homeTMT(t)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	board, err := OpenBoard(core, BoardOptions{Squads: []string{"product"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if zone := board.app.zone(); zone != time.Local {
+		t.Fatalf("the board reads its times in %v", zone)
 	}
 }

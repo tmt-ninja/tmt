@@ -15,20 +15,26 @@ var suspension = func() *struct {
 	sync.Mutex
 	free *sync.Cond
 	held int
+	due  bool // a Ctrl-Z waits for the steps that run
 } {
 	s := &struct {
 		sync.Mutex
 		free *sync.Cond
 		held int
+		due  bool
 	}{}
 	s.free = sync.NewCond(&s.Mutex)
 	return s
 }()
 
 // HoldSuspend makes SuspendWhenFree wait until release. It is for a short step
-// in which a stopped process would keep a lock that others wait for.
+// in which a stopped process would keep a lock that others wait for. Holds nest;
+// a first one waits for a Ctrl-Z that is due, so steps in a row cannot put it off.
 func HoldSuspend() (release func()) {
 	suspension.Lock()
+	for suspension.due && suspension.held == 0 {
+		suspension.free.Wait()
+	}
 	suspension.held++
 	suspension.Unlock()
 	return func() {
@@ -57,6 +63,11 @@ func CatchSuspend() (next func() bool) {
 func SuspendWhenFree() {
 	suspension.Lock()
 	defer suspension.Unlock()
+	suspension.due = true
+	defer func() {
+		suspension.due = false
+		suspension.free.Broadcast()
+	}()
 	for suspension.held > 0 {
 		suspension.free.Wait()
 	}

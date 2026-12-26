@@ -60,8 +60,19 @@ func newChatFilm(t *testing.T, size [2]uint16, only bool, back int) *chatFilm {
 
 func (f *chatFilm) input(request, batch, sender, name, text string) *Object {
 	entry := incidentInput(request, sender, name, text)
-	entry.Set("inputBatchId", batch)
-	return entry
+	frozenNowMS++ // no two things happen at one moment
+	at := frozenNowMS
+	if f.app == nil {
+		return entry.Set("inputBatchId", batch).Set("sentAtMs", Num(at))
+	}
+	for _, session := range f.app.conversation.sessions {
+		for _, sent := range session.outgoing {
+			if sent.requestIs(request) {
+				at = sent.startedMS
+			}
+		}
+	}
+	return entry.Set("inputBatchId", batch).Set("sentAtMs", Num(at))
 }
 
 func (f *chatFilm) document() *Object {
@@ -71,9 +82,16 @@ func (f *chatFilm) document() *Object {
 
 // answer commits the answer of a batch.
 func (f *chatFilm) answer(batch, text string) {
+	frozenNowMS++
 	f.entries = append(f.entries, Obj("entryId", "final-"+batch, "inputBatchId", batch, "kind", "final", "responseId", "rsp-"+batch,
 		"availability", "retained", "acknowledgements", []any{}, "acknowledgementsTruncated", false))
 	f.responses = append(f.responses, timelineResponse("rsp-"+batch, text, frozenNowMS))
+}
+
+// answerOther is an answer that is only for the other agent.
+func (f *chatFilm) answerOther(batch, text string) {
+	f.answer(batch, text)
+	f.entries[len(f.entries)-1].(*Object).Set("acknowledgements", []any{Obj("identityId", timelineOther, "requestId", batch, "revision", Num(1))})
 }
 
 func (f *chatFilm) read() { applyTimeline(f.t, f.app, f.document()) }
@@ -85,12 +103,22 @@ func (f *chatFilm) phase(phase Phase) {
 
 // works is one answer of working.read.
 func (f *chatFilm) works(batch, draft string, tool *workingTool, notes ...string) {
+	f.joins(batch, nil, draft, tool, notes...)
+}
+
+// joins is works in a turn that had other batches before this one.
+func (f *chatFilm) joins(batch string, before []string, draft string, tool *workingTool, notes ...string) {
 	var of *string // "" is a note that Core could not tie to a message
+	var turn []string
 	if batch != "" {
-		of = &batch
+		of, turn = &batch, append(slices.Clone(before), batch)
 	}
 	for _, note := range notes {
-		f.view.items = append(f.view.items, workingItem{id: note, batch: of, text: note + " says what comes next."})
+		if slices.ContainsFunc(f.view.items, func(held workingItem) bool { return held.id == note }) {
+			continue
+		}
+		frozenNowMS++
+		f.view.items = append(f.view.items, workingItem{id: note, batch: of, turn: turn, text: note + " says what comes next.", atMS: frozenNowMS})
 	}
 	f.view.draft, f.view.tool = draft, tool
 	view := f.view
@@ -98,9 +126,13 @@ func (f *chatFilm) works(batch, draft string, tool *workingTool, notes ...string
 	f.app.showWorking(sceneMember, &view, len(notes) > 0)
 }
 
+func (f *chatFilm) canvas() *tui.Buffer {
+	return tui.EmptyBuffer(tui.NewRect(0, 0, f.size[0], f.size[1]))
+}
+
 // draw paints a frame and says by how many rows each known text moved.
 func (f *chatFilm) draw() []int {
-	buffer := tui.EmptyBuffer(tui.NewRect(0, 0, f.size[0], f.size[1]))
+	buffer := f.canvas()
 	f.app.renderFrame(buffer)
 	f.screen = frameText(buffer)
 	rows, moved := map[string]int{}, []int{}
@@ -193,7 +225,12 @@ func TestChatStaysWhileOtherAgentsTalk(t *testing.T) {
 		for _, back := range []int{0, 12} {
 			t.Run(fmt.Sprintf("%dx%d back %d", size[0], size[1], back), func(t *testing.T) {
 				f := newChatFilm(t, size, true, back)
-				for _, batch := range []string{"one", "two"} {
+				// The first report comes with an empty row above it.
+				for at, batch := range []string{"one", "two"} {
+					rows := 2 - at
+					if back > 0 {
+						rows = 0
+					}
 					f.step("the turn starts", 0, func() { f.phase(PhaseWorking); f.works(batch, "", nil) })
 					f.step("a draft", 0, func() { f.works(batch, "note-"+batch+" says", nil) })
 					f.step("a note", 0, func() { f.works(batch, "", nil, "note-"+batch) })
@@ -203,10 +240,10 @@ func TestChatStaysWhileOtherAgentsTalk(t *testing.T) {
 					})
 					f.step("the last text", 0, func() { f.works(batch, "the answer-"+batch, nil) })
 					f.step("the turn ends", 0, func() { f.phase(PhaseIdle); f.works(batch, "the answer-"+batch, nil) })
-					f.step("their answer", 0, func() { f.answer(batch, "the answer-"+batch); f.read() })
-					f.shows("the answer-"+batch, false)
+					f.step("the report", rows, func() { f.answer(batch, "the answer-"+batch); f.read() })
+					f.shows("▸ the answer-"+batch, back == 0)
 				}
-				f.shows("4 hidden", true)
+				f.shows("2 hidden", true)
 			})
 		}
 	}
@@ -457,6 +494,23 @@ func TestChatUpdatesLeaveWithTheirTurn(t *testing.T) {
 			f.shows(note, false)
 		}
 	}
+	// unknown is a turn of which the page does not say who asked for it: its
+	// notes are there while it runs, and not at the end of an idle chat.
+	unknown := func(f *chatFilm, batch string, notes ...string) {
+		f.t.Helper()
+		f.phase(PhaseWorking)
+		f.refresh(1, func() { f.works(batch, "", bash) })
+		f.refresh(3, func() { f.works(batch, "", nil, notes...) })
+		for _, note := range notes {
+			f.shows(note, true)
+		}
+		f.phase(PhaseIdle)
+		frozenNowMS += draftHoldMS
+		f.refresh(1, func() { f.works(batch, "", nil) })
+		for _, note := range notes {
+			f.shows(note, false)
+		}
+	}
 	for _, p := range []play{
 		{"the turn of another agent", true, func(f *chatFilm) {
 			other(f, "one")
@@ -465,13 +519,13 @@ func TestChatUpdatesLeaveWithTheirTurn(t *testing.T) {
 			f.refresh(2, func() { f.works("one", "", nil) })
 			f.shows("note-", false)
 		}},
-		{"a message outside the page", true, func(f *chatFilm) { quiet(f, "gone", "note-a", "note-b") }},
+		{"a message outside the page", true, func(f *chatFilm) { unknown(f, "gone", "note-a", "note-b") }},
 		{"no batch, after the answer", true, func(f *chatFilm) {
 			mine(f, "one")
 			f.answer("one", "the answer-one")
-			quiet(f, "", "note-a", "note-b")
+			unknown(f, "", "note-a", "note-b")
 		}},
-		{"work that nobody asked for", true, func(f *chatFilm) { quiet(f, "", "note-a", "note-b") }},
+		{"work that nobody asked for", true, func(f *chatFilm) { unknown(f, "", "note-a", "note-b") }},
 		{"a board opened later", true, func(f *chatFilm) {
 			other(f, "one")
 			f.answer("one", "the answer-one")
@@ -536,6 +590,74 @@ func TestChatUpdatesLeaveWithTheirTurn(t *testing.T) {
 			f.refresh(2, func() { f.works("one", "", nil) })
 			same()
 			f.above("question-one", "note-b", "the answer-one")
+		}},
+		{"the viewer's message begins its own batch in the turn of another agent", true, func(f *chatFilm) {
+			other(f, "one")
+			quiet(f, "one", "note-a")
+			f.phase(PhaseWorking)
+			mine(f, "two")
+			f.refresh(2, func() { f.joins("two", []string{"one"}, "", bash, "note-b") })
+			f.shows("note-a", false)
+			f.shows("● note-b", true)
+			f.answer("two", "the answer-two")
+			f.phase(PhaseIdle)
+			f.refresh(2, func() { f.works("two", "", nil) })
+			f.shows("note-a", false)
+			f.above("question-two", "note-b", "the answer-two")
+		}},
+		{"another agent joins the viewer's own turn", true, func(f *chatFilm) {
+			mine(f, "one")
+			f.phase(PhaseWorking)
+			f.refresh(2, func() { f.works("one", "", bash, "note-a") })
+			other(f, "two")
+			f.refresh(2, func() { f.joins("two", []string{"one"}, "", bash, "note-b") })
+			f.shows("note-a", true)
+			f.shows("● note-b", true)
+			f.answer("two", "the answer-two")
+			f.phase(PhaseIdle)
+			f.refresh(2, func() { f.works("two", "", nil) })
+			f.above("question-one", "note-a", "note-b", "the answer-two")
+		}},
+		{"opened after the viewer's message joined, with a batch that has no message", true, func(f *chatFilm) {
+			other(f, "one")
+			f.entries = append(f.entries, f.input("joined", "one", timelineViewer, "Ben", "question-one"))
+			f.phase(PhaseWorking)
+			f.refresh(1, func() { f.joins("two", []string{"one"}, "", bash) })
+			f.refresh(3, func() { f.joins("two", []string{"one"}, "", bash, "note-a") })
+			f.shows("● note-a", true)
+			f.answer("two", "the answer-two")
+			f.phase(PhaseIdle)
+			f.refresh(2, func() { f.works("two", "", nil) })
+			f.above("question-one", "note-a", "the answer-two")
+		}},
+		{"opened in the middle of such a turn", true, func(f *chatFilm) {
+			mine(f, "one")
+			other(f, "two")
+			f.phase(PhaseWorking)
+			f.view.items = []workingItem{{id: "note-b", batch: ptr("two"), text: "note-b says what comes next."}} // Core read no beginning
+			f.works("two", "", bash)
+			f.app.workingChanged(sceneMember, f.app.working.views[sceneMember], true)
+			f.refresh(2, func() { f.works("two", "", bash) })
+			f.shows("● note-b", true)
+			// The next turn is only the other agent's.
+			f.answer("two", "the answer-two")
+			f.phase(PhaseIdle)
+			f.refresh(2, func() { f.works("two", "", nil) })
+			f.above("question-one", "note-b", "the answer-two")
+			other(f, "three")
+			quiet(f, "three", "note-c")
+		}},
+		{"notes without a batch, others asked, then the viewer's message joins", true, func(f *chatFilm) {
+			other(f, "one")
+			f.phase(PhaseWorking)
+			f.refresh(2, func() { f.works("", "", bash, "note-a") })
+			f.shows("note-a", false)
+			mine(f, "two")
+			f.refresh(2, func() { f.works("", "", bash, "note-b") })
+			f.shows("● note-b", true)
+			other(f, "three")
+			f.refresh(2, func() { f.works("", "", bash, "note-c") })
+			f.shows("● note-c", true)
 		}},
 		{"the viewer's own turn, interrupted", true, func(f *chatFilm) {
 			mine(f, "one")
@@ -610,6 +732,7 @@ func TestChatHasNothingLiveWhenTheAgentIsIdle(t *testing.T) {
 			ask(f, "one", "one")
 			f.refresh(3, func() { f.works("one", "", bash) })
 			f.works("two", "", nil, "note-b") // not in the chat before its message is known
+			frozenNowMS++
 			ticket := beginSend(f.t, f.app, "question-three", frozenNowMS)
 			f.app.finishedSend(sendCompleted{ticket: &ticket, outcome: sendOutcome{accepted: delivered("three")}, what: "Message", to: "tmt-infra-lead"})
 			ask(f, "three", "two")
@@ -621,9 +744,9 @@ func TestChatHasNothingLiveWhenTheAgentIsIdle(t *testing.T) {
 			ask(f, "one", "one")
 			ask(f, "two", "one")
 			ask(f, "three", "two")
-			f.answer("three", "the answer-three")
 			f.works("", "", nil, "note-a", "note-b")
 			f.works("three", "", nil, "note-c")
+			f.answer("three", "the answer-three")
 			idle(f)
 			f.shows("note-a", false)
 			f.shows("note-b", false)
@@ -668,11 +791,11 @@ func TestChatHasNothingLiveWhenTheAgentIsIdle(t *testing.T) {
 				f.shows(first, false)
 				f.phase(PhaseWorking)
 				f.refresh(1, func() { f.works("", "", bash) })
-				f.shows("● "+first, !f.app.onlyUs)
+				f.shows("● "+first, true)
 				f.refresh(1, func() { f.works(batch, "", bash, next) })
 				f.refresh(3, func() { f.works("", "", bash) })
-				f.shows("○ "+first, !f.app.onlyUs)
-				f.shows("● "+next, !f.app.onlyUs)
+				f.shows("○ "+first, true)
+				f.shows("● "+next, true)
 				idle(f)
 				f.shows("note-", false)
 			}
@@ -683,8 +806,9 @@ func TestChatHasNothingLiveWhenTheAgentIsIdle(t *testing.T) {
 			f.phase(PhaseWorking)
 			f.works("", "", bash, "note-a")
 			f.refresh(3, func() { f.works("", "", bash) })
-			f.shows("note-a", false)
+			f.shows("● note-a", true) // nobody knows its turn: not hidden on a guess
 			f.refresh(1, func() { f.works("two", "", bash, "note-b") })
+			f.shows("note-a", false)
 			f.shows("● note-b", true)
 			f.answer("two", "the answer-two")
 			f.refresh(1, func() { f.works("", "", nil) })
@@ -696,7 +820,7 @@ func TestChatHasNothingLiveWhenTheAgentIsIdle(t *testing.T) {
 			f.phase(PhaseWorking)
 			f.refresh(3, func() { f.works("", "", bash) })
 			f.refresh(1, func() { f.works("", "", nil, "note-a") })
-			f.shows("● note-a", !f.app.onlyUs)
+			f.shows("● note-a", true)
 			idle(f)
 			f.shows("note-", false)
 		}},
@@ -730,7 +854,7 @@ func (f *chatFilm) above(texts ...string) {
 }
 
 // Without the header above it, the view holds on to the next one in view. At
-// the very top it stays at the top, where an older page then begins.
+// the top too, unless Home went there: an older page then begins there.
 func TestViewportFindsItsPlace(t *testing.T) {
 	transcript := func(anchors ...string) *renderedTranscript {
 		r := &renderedTranscript{anchors: anchors, starts: map[string]int{}}
@@ -745,16 +869,105 @@ func TestViewportFindsItsPlace(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		row, want int
+		home      bool
 		next      *renderedTranscript
 	}{
-		{"older page at the top", 0, 0, transcript("", "a", "", "b", "", "c", "", "d")},
-		{"older page further down", 1, 3, transcript("", "a", "", "b", "", "c", "", "d")},
-		{"the header above is gone", 2, 1, transcript("", "", "c", "", "d")},
+		{"Home goes on into the older page", 0, 0, true, transcript("", "a", "", "b", "", "c", "", "d")},
+		{"older page at the top", 0, 2, false, transcript("", "a", "", "b", "", "c", "", "d")},
+		{"older page further down", 1, 3, false, transcript("", "a", "", "b", "", "c", "", "d")},
+		{"the header above is gone", 2, 1, false, transcript("", "", "c", "", "d")},
 	} {
-		view := transcriptViewport{rows: 4}
+		view := transcriptViewport{rows: 4, top: tc.home}
 		view.selectRow(old, tc.row)
 		if got := view.restore(tc.next, -1); got != tc.want {
 			t.Errorf("%s: row %d, want %d", tc.name, got, tc.want)
 		}
+	}
+}
+
+// The steps of an agent stand where they were written, among the messages that
+// came into its turn and in turns that nobody looked at: the same while it
+// works, afterwards and in a board that is opened later (#9489).
+func TestStepsStandWhereTheyWereWritten(t *testing.T) {
+	bash := &workingTool{name: "Bash", startedAtMS: oracleNow}
+	order := []string{"question-one", "note-a", "question-two", "note-b", "question-three", "note-c"}
+	for name, batches := range map[string][3]string{"own batches": {"one", "two", "three"}, "one batch": {"one", "one", "one"}} {
+		for _, later := range []bool{false, true} {
+			t.Run(fmt.Sprintf("joined, %s, opened later %t", name, later), func(t *testing.T) {
+				f := newChatFilm(t, [2]uint16{160, 60}, false, 0)
+				see := func(rows int, do func()) {
+					if do(); !later {
+						f.refresh(rows, func() {})
+					}
+				}
+				f.phase(PhaseWorking)
+				for index, request := range []string{"one", "two", "three"} {
+					see(1, func() {
+						f.entries = append(f.entries, f.input(request, batches[index], timelineViewer, "Ben", "question-"+request))
+					})
+					see(1, func() { f.joins(batches[index], batches[:index], "", bash, "note-"+string(rune('a'+index))) })
+				}
+				f.refresh(2, func() {})
+				f.above(order...)
+				f.answer(batches[2], "the answer-three")
+				f.phase(PhaseIdle)
+				f.refresh(2, func() { f.works(batches[2], "", nil) })
+				f.above(append(order, "the answer-three")...)
+			})
+		}
+	}
+	t.Run("turns that nobody looked at", func(t *testing.T) {
+		f := newChatFilm(t, [2]uint16{160, 60}, false, 0)
+		var want []string
+		for index, request := range []string{"one", "two", "three"} {
+			note := "note-" + string(rune('a'+index))
+			f.entries = append(f.entries, f.input(request, request, timelineViewer, "Ben", "question-"+request))
+			f.joins(request, nil, "", nil, note)
+			f.answer(request, "the answer-"+request)
+			want = append(want, "question-"+request, note, "the answer-"+request)
+		}
+		f.phase(PhaseIdle)
+		f.refresh(2, func() {})
+		f.above(want...)
+	})
+}
+
+// The oldest notes of a long turn are folded, also where a message parts it.
+func TestTheOldestNotesOfATurnAreFolded(t *testing.T) {
+	for _, untimed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("without times %t", untimed), func(t *testing.T) {
+			f := newChatFilm(t, [2]uint16{160, 60}, false, 0)
+			f.phase(PhaseWorking)
+			f.entries = append(f.entries, f.input("one", "one", timelineViewer, "Ben", "question-one"))
+			f.joins("one", nil, "", nil, "note-a", "note-b", "note-c")
+			f.refresh(2, func() {})
+			f.entries = append(f.entries, f.input("two", "one", timelineViewer, "Ben", "question-two"))
+			f.joins("one", nil, "", nil, "note-d", "note-e", "note-f", "note-g")
+			session := f.app.conversation.sessions[*f.app.conversation.active]
+			if untimed {
+				for index := range session.working.items {
+					session.working.items[index].atMS = 0
+				}
+			}
+			f.refresh(2, func() {})
+			f.answer("one", "the answer-one")
+			f.phase(PhaseIdle)
+			f.refresh(2, func() { f.works("one", "", nil) })
+			f.above("question-two", "note-d", "note-e", "note-f", "note-g", "the answer-one")
+			chat := strings.Join(f.chat(), "\n")
+			for _, note := range []string{"note-a", "note-b", "note-c"} {
+				if strings.Contains(chat, note) {
+					t.Errorf("%s is not folded:\n%s", note, chat)
+				}
+			}
+			f.app.focus = 1
+			if !f.app.toggleUpdates(nil) {
+				t.Fatal("the folded notes cannot be shown")
+			}
+			f.refresh(2, func() {})
+			if chat := strings.Join(f.chat(), "\n"); !strings.Contains(chat, "note-a") || !strings.Contains(chat, "note-c") {
+				t.Errorf("Show all does not show them:\n%s", chat)
+			}
+		})
 	}
 }

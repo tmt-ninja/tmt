@@ -1,3 +1,4 @@
+import { destination } from '../test/ask-fixtures.js';
 import { fixturePage } from './ask-fixture.js';
 import { expect, test, type Page } from '@playwright/test';
 import { servePageRuntime } from './page-runtime.js';
@@ -163,8 +164,11 @@ for (const [marker, kind] of [
       await expect(converted).toHaveCount(1);
       await expect(converted.locator('hr')).toBeVisible();
       await expect(block).toHaveCount(0);
-      await expect(converted).toBeFocused();
-      await converted.press('ControlOrMeta+z');
+      // The caret goes on below it (#9191).
+      await expect(
+        host.locator('[data-kind="divider"] + [data-block-id] [contenteditable="true"]'),
+      ).toBeFocused();
+      await page.keyboard.press('ControlOrMeta+z');
     } else {
       await expect(block).toHaveAttribute('data-kind', kind);
       await expect(editor).toBeEmpty();
@@ -191,9 +195,10 @@ test('#7834 divider undo keeps the editor through the preceding view and the res
   await page.evaluate(() => window.holdServe(true));
   await block.click();
   await editor.pressSequentially('--- ');
-  await expect(divider).toBeFocused();
+  await expect(divider).toHaveCount(1);
+  await expect(block).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.heldCommits())).toBe(1);
-  await divider.press('ControlOrMeta+z');
+  await page.keyboard.press('ControlOrMeta+z');
   await expect(editor).toBeFocused();
 
   // A separate view arrives while the conversion still awaits its commit. It has the old,
@@ -416,6 +421,9 @@ test('#7104 Enter on a selected divider keeps selection and arrow navigation', a
   await empty.click();
   await empty.locator('[contenteditable="true"]').pressSequentially('--- ');
   const divider = host.locator('[data-block-id][data-kind="divider"]');
+  await expect(divider).toHaveCount(1);
+  // The caret is below it (#9191); Escape selects.
+  await page.keyboard.press('Escape');
   await expect(divider).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(divider).toBeFocused();
@@ -5773,6 +5781,61 @@ test('paged mockups fill the well and retain each visited frame through full scr
   await expect(mock.locator('iframe[data-kept="yes"]')).toHaveCount(2);
 });
 
+for (const width of [1440, 390])
+  test(`a mockup screen keeps its size however one comes back to it at ${width} (#9336)`, async ({
+    page,
+  }) => {
+    await servePageRuntime(page);
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(fixturePage);
+    await mountMockup(page, {
+      screens: ['One', 'Two', 'Three'].map((label) => ({
+        markup: `<main><h1>${label}</h1><button>Go on</button></main>`,
+        label,
+      })),
+    });
+    await page.evaluate(() => window.releaseMockup());
+    const mock = page.locator('[data-block-id="mock"]').first();
+    await mock.scrollIntoViewIfNeeded();
+    const main = (index: number) =>
+      page.locator(`[data-screen="${index}"]`).frameLocator('iframe').locator('main');
+    const wide = async (index: number) => {
+      await expect(main(index)).toBeVisible();
+      return Math.round((await main(index).boundingBox())!.width);
+    };
+    const go = (name: string) => page.getByRole('button', { name, exact: true }).click();
+    const first = await wide(0);
+    // Its natural width, not the column's.
+    expect(first).toBeLessThan(200);
+    const back = async () => {
+      await expect(main(0)).toBeVisible();
+      // The frame measures again when it shows.
+      await page.waitForTimeout(300);
+      expect(await wide(0)).toBe(first);
+    };
+    await go('Next screen');
+    const second = await wide(1);
+    await go('Previous screen');
+    await back();
+    // Full screen on another screen, while the first is hidden.
+    await go('Next screen');
+    await go('Full screen');
+    expect(await wide(1)).toBe(second);
+    await go('Close full screen');
+    await go('Next screen');
+    await wide(2);
+    await go('Previous screen');
+    expect(await wide(1)).toBe(second);
+    await go('Previous screen');
+    await back();
+    // And paged inside the full screen.
+    await go('Full screen');
+    await go('Next screen');
+    await go('Previous screen');
+    await go('Close full screen');
+    await back();
+  });
+
 test('legacy mockup pages keep long and absent labels usable without a strip', async ({ page }) => {
   await servePageRuntime(page);
   await page.setViewportSize({ width: 390, height: 820 });
@@ -6463,6 +6526,385 @@ for (const [width, theme] of [
     ]);
     expect(await recorded()).toEqual([answer('圖片'), answer('問題')]);
   });
+
+const answeredQuestion = '7a1c2e3f-4b5d-4e6f-8a9b-0c1d2e3f4a5b';
+for (const [width, theme] of [
+  [1440, 'light'],
+  [1440, 'dark'],
+  [390, 'light'],
+  [390, 'dark'],
+] as const)
+  test(`a stored answer that its agent was never told of says so, and is sent once on request (#9353) ${width} ${theme}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto(fixturePage);
+    // Another tab of this browser still sends the answer.
+    await page.evaluate((id) => {
+      const held = new Promise<void>((resolve) => Object.assign(window, { otherTabEnds: resolve }));
+      void navigator.locks.request(
+        `colab-answer-send:device-1:${id}`,
+        { mode: 'shared' },
+        () => held,
+      );
+    }, answeredQuestion);
+    // What the page that closed noted on this device before its Send, unsealed as alpha.790 did.
+    await page.evaluate(
+      async ([id, body, machine]) => {
+        const path = '/src/storage.ts';
+        await (
+          await import(path)
+        ).record(`answer-ask:device-1:${'1'.repeat(32)}:${id}`, {
+          body,
+          agents: [
+            {
+              machine,
+              agent: '50000000-0000-4000-8000-000000000003',
+              agentName: 'tmt-gui-lead',
+            },
+          ],
+        });
+      },
+      [
+        answeredQuestion,
+        'Answer to “先做哪個區塊？”: 圖片\nPage: 區塊編輯器\n@tmt-gui-lead',
+        destination().machine,
+      ],
+    );
+    await page.clock.install();
+    await page.evaluate(async () => {
+      const path = '/test/structured-page-browser.tsx';
+      (await import(path)).mount('spec', {
+        failAsks: 0,
+        questionAnswered: '圖片',
+        answeredTo: 'tmt-gui-lead',
+      });
+    });
+    const question = page.locator(`#structured-page-fixture [data-block-id="${answeredQuestion}"]`);
+    const failure = question.getByTestId('recipient-failure');
+    await expect(question.locator('.tmt-block-question-answered')).toContainText('Not sent yet');
+    await page.clock.runFor(10_000);
+    await expect(failure).toHaveCount(0);
+    await page.evaluate(() => (window as unknown as { otherTabEnds(): void }).otherTabEnds());
+    await expect
+      .poll(async () => {
+        await page.clock.runFor(500);
+        return failure.count();
+      })
+      .toBe(1);
+    await expect(failure).toContainText('tmt-gui-lead · Not delivered');
+    const line = question.locator('.tmt-block-question-answered');
+    await expect(line).toContainText('Not delivered: 圖片');
+    await expect(line).not.toContainText('✓');
+    // Nothing goes by itself.
+    expect(await page.evaluate(() => window.asked)).toEqual([]);
+    await question.scrollIntoViewIfNeeded();
+    await page.mouse.move(0, 0);
+    await question.screenshot({
+      path: capturePath(`9353-block-not-delivered-${width}-${theme}.png`),
+    });
+    const noted = () =>
+      page.evaluate(async (id) => {
+        const path = '/src/storage.ts';
+        const storage = await import(path);
+        return JSON.stringify(
+          (await storage.record(`answer-ask:device-1:${'1'.repeat(32)}:${id}`)) ?? null,
+        );
+      }, answeredQuestion);
+    expect(await noted()).toMatch(/^\{"nonce":/u);
+    await failure.getByRole('button', { name: 'Ask again', exact: true }).click();
+    await expect(failure).toHaveCount(0);
+    await expect.poll(noted).toBe('null');
+    await expect(line).toContainText('✓');
+    expect(await page.evaluate(() => window.asked)).toEqual([
+      {
+        agent: 'tmt-gui-lead',
+        comment: 'Answer to “先做哪個區塊？”: 圖片\nPage: 區塊編輯器\n@tmt-gui-lead',
+      },
+    ]);
+    expect(await page.evaluate(() => window.answers())).toHaveLength(1);
+  });
+
+for (const [width, theme] of [
+  [1440, 'light'],
+  [1440, 'dark'],
+  [390, 'light'],
+  [390, 'dark'],
+] as const)
+  test(`an answer whose delivery nobody could confirm asks again as the same Ask (#9404) ${width} ${theme}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto(fixturePage);
+    const body = 'Answer to “先做哪個區塊？”: 圖片\nPage: 區塊編輯器\n@tmt-gui-lead';
+    await page.evaluate(
+      async ([id, body, machine]) => {
+        const path = '/src/storage.ts';
+        await (
+          await import(path)
+        ).record(`answer-ask:device-1:${'1'.repeat(32)}:${id}`, {
+          body,
+          agents: [
+            { machine, agent: '50000000-0000-4000-8000-000000000003', agentName: 'tmt-gui-lead' },
+          ],
+        });
+        const fixture = '/test/structured-page-browser.tsx';
+        (await import(fixture)).mount('spec', {
+          failAsks: 0,
+          questionAnswered: '圖片',
+          answeredTo: 'tmt-gui-lead',
+          askUnconfirmed: true,
+        });
+      },
+      [answeredQuestion, body, destination().machine],
+    );
+    const question = page.locator(`#structured-page-fixture [data-block-id="${answeredQuestion}"]`);
+    const failure = question.getByTestId('recipient-failure');
+    await expect(failure).toContainText('tmt-gui-lead · Delivery unconfirmed', { timeout: 15_000 });
+    await expect(question.locator('.tmt-block-question-answered')).toContainText(
+      'Delivery unconfirmed: 圖片',
+    );
+    expect(await page.evaluate(() => window.asked)).toEqual([]);
+    await question.scrollIntoViewIfNeeded();
+    await page.mouse.move(0, 0);
+    await question.screenshot({ path: capturePath(`9404-block-${width}-${theme}.png`) });
+    const again = failure.getByRole('button', { name: 'Ask again', exact: true });
+    const beside = async () => {
+      const [words, action, card] = await Promise.all(
+        [failure.locator('.notice-line'), again, question].map(
+          async (part) => (await part.boundingBox())!,
+        ),
+      );
+      expect(Math.abs(words!.y + words!.height / 2 - action!.y - action!.height / 2)).toBeLessThan(
+        1.5,
+      );
+      expect(words!.x + words!.width).toBeLessThanOrEqual(action!.x);
+      expect(action!.x + action!.width).toBeLessThanOrEqual(card!.x + card!.width);
+    };
+    await beside();
+    // A long agent name gives way; the state and the action stay.
+    const name = failure.locator('.agent-chip-name');
+    await name.evaluate((node) => (node.textContent = 'a-very-long-agent-name-'.repeat(8)));
+    await beside();
+    const chip = failure.locator('.agent-chip');
+    await expect(chip).toHaveCSS('text-overflow', 'ellipsis');
+    expect(await chip.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+    await question.screenshot({ path: capturePath(`9404-block-long-${width}-${theme}.png`) });
+    // A short one has room, whatever font the system has.
+    await name.evaluate((node) => (node.textContent = 'Atlas'));
+    expect(await chip.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await name.evaluate((node) => (node.textContent = 'tmt-gui-lead'));
+    await failure.getByRole('button', { name: 'Ask again', exact: true }).click();
+    await expect(failure).toHaveCount(0);
+    await expect(question.locator('.tmt-block-question-answered')).toContainText('✓');
+    expect(await page.evaluate(() => window.asked)).toEqual([
+      { agent: 'tmt-gui-lead', comment: 'unconfirmed-ask-1' },
+    ]);
+  });
+
+test('an answer from before stays answered, though no record of its Ask is there (#9353)', async ({
+  page,
+}) => {
+  await page.goto(fixturePage);
+  await page.clock.install();
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', {
+      failAsks: 0,
+      questionAnswered: '圖片',
+      answeredTo: 'tmt-gui-lead',
+    });
+  });
+  const question = page.locator(`#structured-page-fixture [data-block-id="${answeredQuestion}"]`);
+  const line = question.locator('.tmt-block-question-answered');
+  await expect(line).toContainText('✓');
+  for (let step = 0; step < 20; step++) {
+    await page.clock.runFor(500);
+    await expect(line).toHaveText(/^✓[^:]*圖片$/);
+  }
+  await expect(question.getByTestId('recipient-failure')).toHaveCount(0);
+});
+
+// QA-412: what is pressed is the control, and the block around it stays as it was.
+test('a press on a control of a question never selects the block (#9465)', async ({ page }) => {
+  await page.goto(fixturePage);
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', { failAsks: 0 });
+  });
+  const question = page.locator(`#structured-page-fixture [data-block-id="${answeredQuestion}"]`);
+  const chosen = page.locator('#structured-page-fixture [data-chosen]');
+  const controls = question.locator('.tmt-block-question-content').locator('label, button:enabled');
+  await question.getByLabel('圖片', { exact: true }).check();
+  // The last one is Send, which ends the question.
+  const count = await controls.count();
+  expect(count).toBeGreaterThan(4);
+  for (let n = 0; n < count; n++) {
+    const control = controls.nth(n);
+    if (!(await control.isVisible())) continue;
+    const name = (await control.innerText()) || (await control.getAttribute('aria-label')) || '';
+    if (/^Send$/.test(name)) continue;
+    await test.step(name, async () => {
+      // The words, not the mark before them.
+      const box = (await control.boundingBox())!;
+      await control.click({ position: { x: box.width / 2, y: box.height / 2 } });
+      await expect(chosen, name).toHaveCount(0);
+      if (/fold|collapse/i.test((await control.getAttribute('class')) ?? '')) await control.click();
+      await page.keyboard.press('Escape');
+    });
+  }
+  await question.getByText('圖片', { exact: true }).click();
+  await question.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.answers().length)).toBe(1);
+  await expect(chosen).toHaveCount(0);
+  // The block itself is still selected where it has no control.
+  await question.locator('.tmt-block-question-mark').click();
+  await expect(chosen).toHaveCount(1);
+});
+
+// No list of names: whatever a block draws that takes the focus, also one that comes later.
+for (const content of ['spec', 'layout', 'charts', 'diagrams'])
+  test(`a press on any control of the ${content} page never selects its block (#9465)`, async ({
+    page,
+  }) => {
+    const host = await mountFixture(page, content);
+    await expect(host.locator('[data-block-id]').first()).toBeVisible();
+    const selecting = await host.evaluate(async (root) => {
+      const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+      const controls = [
+        ...root.querySelectorAll<HTMLElement>(
+          '[data-block-id] :is(label, button, input, select, textarea, summary, a[href], [contenteditable="true"], [role="button"], [role="tab"], [role="row"][tabindex])',
+        ),
+      ];
+      const faults: string[] = [];
+      let pressed = 0;
+      for (const control of controls) {
+        if (!control.isConnected || control.matches(':disabled')) continue;
+        pressed++;
+        // Its own work is not wanted here, only what the block makes of the press.
+        const stay = (event: Event) => event.preventDefault();
+        addEventListener('click', stay, { capture: true, once: true });
+        control.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        await frame();
+        if (root.querySelector('[data-chosen]')) {
+          faults.push(control.outerHTML.slice(0, 120));
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          break;
+        }
+      }
+      return { faults, pressed };
+    });
+    expect(selecting.faults).toEqual([]);
+    if (content !== 'charts') expect(selecting.pressed).toBeGreaterThan(2);
+  });
+
+// QA-412: a field in a block has the caret for as long as the person types in it.
+for (const field of ['Message', 'Other…'] as const)
+  test(`${field} in a question takes every key, also in a selected block (#9465)`, async ({
+    page,
+  }) => {
+    const host = await mountFixture(page, 'spec');
+    const question = host.locator(`[data-block-id="${QUESTION}"]`);
+    if (field === 'Message') await question.getByRole('button', { name: 'Discuss Mockup' }).click();
+    else await question.getByText('Other…', { exact: true }).click();
+    const input =
+      field === 'Message'
+        ? question.locator('.question-discuss-panel').getByRole('combobox', { name: 'Message' })
+        : question.locator('textarea');
+    const client = await page.context().newCDPSession(page);
+    const letters = 'the quick brown fox jumps over it '.repeat(3);
+    const type = async () => {
+      await page.keyboard.type(letters);
+      for (const text of ['ㄋ', 'ㄋㄧ', 'ㄋㄧˇ'])
+        await client.send('Input.imeSetComposition', {
+          text,
+          selectionStart: text.length,
+          selectionEnd: text.length,
+        });
+      await client.send('Input.insertText', { text: '你' });
+      await expect(input).toBeFocused();
+    };
+    const words = () =>
+      input.evaluate((node) =>
+        node instanceof HTMLTextAreaElement ? node.value : (node.textContent ?? ''),
+      );
+    await input.click();
+    await type();
+    await expect(host.locator('[data-chosen]')).toHaveCount(0);
+    expect(await words()).toContain(`${letters}你`);
+    // Selected on purpose first, then a press into the field.
+    await question.locator('.tmt-block-question-mark').click();
+    await expect(question).toHaveAttribute('data-chosen');
+    await input.click();
+    await page.keyboard.press(textEnd);
+    await type();
+    expect((await words()).split(`${letters}你`)).toHaveLength(3);
+  });
+
+test('the message box keeps the caret while the answer above it is on its way (#9465)', async ({
+  page,
+}) => {
+  await page.goto(fixturePage);
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', { failAsks: 0, holdAnswers: true, holdAsks: true });
+  });
+  const question = page.locator(`#structured-page-fixture [data-block-id="${answeredQuestion}"]`);
+  await question.getByRole('button', { name: 'Discuss', exact: true }).click();
+  const input = question.getByRole('combobox', { name: 'Message' });
+  await input.click();
+  const box = await input.elementHandle();
+  await question.getByText('圖片', { exact: true }).click();
+  await question
+    .locator('.tmt-block-question-actions')
+    .getByRole('button', { name: 'Send' })
+    .click();
+  const typed = async (words: string) => {
+    await page.keyboard.type(words, { delay: 10 });
+    await expect(input).toContainText(words);
+    await expect(input).toBeFocused();
+    expect(await input.evaluate((node, first) => node === first, box)).toBe(true);
+  };
+  // Not stored yet, then stored and its agent not asked yet, then told.
+  await input.click();
+  await typed('first words ');
+  const send = question.locator('.question-discuss-panel').getByRole('button', { name: 'Send' });
+  await expect(send).toBeDisabled();
+  await page.evaluate(() => window.releaseAnswers());
+  await expect.poll(() => page.evaluate(() => window.answers().length)).toBe(1);
+  await typed('and then more ');
+  await page.evaluate(() => window.releaseAsks());
+  await expect(send).toBeEnabled();
+  await typed('and the end');
+  await expect(input).toContainText('first words and then more and the end');
+});
+
+test('an answer is not called answered, and leaving asks first, until its agent was asked (#9353)', async ({
+  page,
+}) => {
+  await page.goto(fixturePage);
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', { failAsks: 0, holdAsks: true });
+  });
+  const leaveWarns = () =>
+    page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  const question = page.locator(`#structured-page-fixture [data-block-id="${answeredQuestion}"]`);
+  const status = question.locator('.tmt-block-question-eyebrow');
+  await question.getByLabel('圖片', { exact: true }).check();
+  expect(await leaveWarns()).toBe(false);
+  await question.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.answers().length)).toBe(1);
+  await expect(status).toContainText('Not sent yet');
+  expect(await leaveWarns()).toBe(true);
+  await page.evaluate(() => window.releaseAsks());
+  await expect(status).toContainText('✓ Answered');
+  expect(await leaveWarns()).toBe(false);
+  expect(await page.evaluate(() => window.asked)).toHaveLength(1);
+  await expect(question.getByTestId('recipient-failure')).toHaveCount(0);
+});
 
 for (const [width, theme] of [
   [1440, 'light'],

@@ -387,7 +387,7 @@ test('the owner Source toolbar separates action text from metadata and code at 1
     });
 });
 
-test('reader Info without a metadata writer shows creator and question state read-only for each role and width', async ({
+test('reader Info without a metadata writer shows the owner and question state read-only for each role and width', async ({
   page,
 }) => {
   test.setTimeout(4 * 30_000);
@@ -399,7 +399,7 @@ test('reader Info without a metadata writer shows creator and question state rea
         await mount(page, role, true);
         const panel = await info(page);
         await expect(
-          panel.locator('.page-attribution').getByText('Selected creator', { exact: true }),
+          panel.locator('.page-attribution').getByText('Selected owner', { exact: true }),
         ).toBeVisible();
         await expect(
           panel.locator('.page-attribution').getByText('Original writer', { exact: true }),
@@ -414,7 +414,7 @@ test('reader Info without a metadata writer shows creator and question state rea
         expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(panelBox.x + panelBox.width);
         expect(stateBox.x + stateBox.width).toBeLessThanOrEqual(panelBox.x + panelBox.width);
         await expect(
-          panel.getByRole('button', { name: /Mark handled|Reopen|Set creator|Change creator/ }),
+          panel.getByRole('button', { name: /Mark handled|Reopen|creator|owner/i }),
         ).toHaveCount(0);
         await expect(panel.locator('code')).toHaveCount(0);
         await expect(

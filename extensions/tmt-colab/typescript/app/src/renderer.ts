@@ -63,10 +63,11 @@ const anchorGap = () =>
   ) || 0;
 const GROWTH_REPORT_LIMIT = 5;
 /** Then the frame stands still for at most this long (#9255). A page that goes on growing moves by
- * itself. One that grows only within `FOLLOW_MS` after the frame took its height follows the frame. */
+ * itself. One that rests, and grows in the step in which the frame takes its height, follows the
+ * frame (#9432); the frame's report says so. */
 const STAND_MS = 250;
-const FOLLOW_MS = 300;
-/** A page that grows for longer than this without a pause gets its own scrolling all the same. */
+/** A page that grows for longer than this without a pause or a person's press gets its own scrolling
+ * all the same. */
 const MOVEMENT_MS = 10_000;
 /** A design-system page's parts paint over several frames (#5981): until the frame reports them
  * settled, and for at most this long after bind, its growth does not count toward the limit. */
@@ -704,13 +705,17 @@ export async function mountRenderer(
   // A resize can arrive before the first height report. Keep the saved scroll range until then.
   let reportedHeight = Math.min(MAX_RENDER_HEIGHT, options.startHeight ?? 0),
     pendingHeight: number | undefined,
+    /** What the frame says its page grew by: the frame's own new height, or a person's press. */
+    pendingCause: unknown,
     heightTimer: ReturnType<typeof setTimeout> | undefined,
     updatedAt = -Infinity,
     growingAt = 0,
     growthReports = 0,
     /** The height the page named when the frame began to stand still. */
     standing: number | undefined,
-    stoodAt = -Infinity,
+    /** The page rested while the frame stood still. */
+    rested = false,
+    /** How often in a row it then grew with the frame. */
     followed = 0,
     movingSince: number | undefined,
     // Whether growth counts toward the fallback: false while design-system parts still paint.
@@ -781,7 +786,8 @@ export async function mountRenderer(
   const forgetGrowth = () => {
     growthReports = 0;
     standing = undefined;
-    stoodAt = -Infinity;
+    rested = false;
+    followed = 0;
     movingSince = undefined;
   };
   const resize = () => {
@@ -814,26 +820,30 @@ export async function mountRenderer(
     const now = performance.now(),
       claimed = pendingHeight,
       next = Math.max(floorHeight(), claimed);
+    const cause = pendingCause;
     pendingHeight = undefined;
+    pendingCause = undefined;
     const stood = standing;
     standing = undefined;
     if (next <= lastHeight + 1 || !settled) forgetGrowth();
     else {
-      if (now - updatedAt > 1000) movingSince = undefined;
+      if (now - updatedAt > 1000 || cause === 'press') movingSince = undefined;
+      if (movingSince !== undefined && now - movingSince > MOVEMENT_MS) {
+        fallback();
+        return;
+      }
       if (stood !== undefined) {
         if (claimed > stood + 1) {
           // It grew while the frame stood still: it moves by itself, and the frame goes along.
           growthReports = 0;
+          followed = 0;
           movingSince ??= now;
-          if (now - movingSince > MOVEMENT_MS) {
-            fallback();
-            return;
-          }
-        } else stoodAt = now;
+        } else rested = true;
       } else {
         // Growth after sizing the frame may be a viewport-coupled page. A bounded cosmetic
         // fallback is preferable to an indefinitely growing browser document.
-        const follows = now - stoodAt < FOLLOW_MS;
+        const follows = rested && cause === 'frame';
+        rested = false;
         if (follows && ++followed >= 2) {
           fallback();
           return;
@@ -845,6 +855,8 @@ export async function mountRenderer(
           growthReports++;
         }
         if (follows || growthReports >= GROWTH_REPORT_LIMIT) {
+          // One that follows late cannot be told from a movement, and has the time of one.
+          movingSince ??= now;
           standing = claimed;
           pendingHeight = claimed;
           heightTimer = setTimeout(applyHeight, STAND_MS);
@@ -1008,11 +1020,14 @@ export async function mountRenderer(
       return;
     }
     // A mockup's Auto page adds the width it fits in to its height reports (#7244).
+    const tall = value.type === 'colab.render.height';
     const fields =
-      value.type === 'colab.render.reflow' ||
-      (fitting && value.type === 'colab.render.height' && Object.hasOwn(value, 'width'))
-        ? 4
-        : 3;
+      3 +
+      Number(
+        value.type === 'colab.render.reflow' || (tall && fitting && Object.hasOwn(value, 'width')),
+      ) +
+      // Growth may name its cause (#9432).
+      Number(tall && (value.cause === 'frame' || value.cause === 'press'));
     if (ready && value.renderId === snapshot.renderId && Object.keys(value).length === fields) {
       if (
         value.type === 'colab.render.height' &&
@@ -1033,6 +1048,7 @@ export async function mountRenderer(
           return;
         }
         pendingHeight = Math.min(MAX_RENDER_HEIGHT, Math.ceil(value.height));
+        pendingCause = value.cause;
         const remaining = HEIGHT_UPDATE_MS - (performance.now() - updatedAt);
         // Admit the first report after a source update promptly, then resume the normal throttle.
         const updateHeight = updateHeightPending;

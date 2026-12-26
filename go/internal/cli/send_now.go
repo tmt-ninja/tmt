@@ -80,7 +80,7 @@ func (app application) sendNowAs(ctx context.Context, root home.Root, caller cor
 		}
 	}
 	window := piReceiptWindow(ctx, root, current)
-	query := core.ReleasedWakeQuery{RequestID: id, RecipientID: release.RecipientID, ReceiptDeadlineMs: window}
+	query := core.ReleasedWakeQuery{RequestID: id, RecipientID: release.RecipientID, ReceiptDeadlineMs: window, SendNow: true}
 	claim, err := app.requests.ClaimReleasedWake(ctx, query)
 	if err != nil {
 		return sendNowFailure(err)

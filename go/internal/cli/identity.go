@@ -22,7 +22,7 @@ import (
 )
 
 func withIdentityStore(ctx context.Context, root home.Root, store ports.Store, unavailable *output.Failure, run func(ports.Store) output.Report) output.Report {
-	return withIdentityStoreError(ctx, root, store, func(error) *output.Failure { return unavailable }, run)
+	return withIdentityStoreError(ctx, root, store, func(err error) *output.Failure { return storeOpenFailure(err, unavailable) }, run)
 }
 
 func withIdentityStoreError(ctx context.Context, root home.Root, store ports.Store, unavailable func(error) *output.Failure, run func(ports.Store) output.Report) (report output.Report) {
@@ -61,11 +61,33 @@ func storageAccessFailure(root home.Root, err error, effect string, fallback *ou
 	if storage.IsNotWritable(err) {
 		return identityStorageNotWritable(root, effect)
 	}
+	return storeOpenFailure(err, fallback)
+}
+
+// requestStorageFailure is for an error of a request's own state in an open store.
+func requestStorageFailure(root home.Root, err error, effect string, fallback *output.Failure) *output.Failure {
+	if storage.IsNotWritable(err) {
+		return identityStorageNotWritable(root, effect)
+	}
 	return updateFailure(err, fallback)
 }
 
-// updateFailure says it when a store did not open because of its version. The
-// code and the exit status stay those of the command.
+// storeOpenFailure says why a store did not open, so that a person knows what to do.
+// The code and the exit status stay those of the command.
+func storeOpenFailure(err error, fallback *output.Failure) *output.Failure {
+	if _, ok := storage.UpdateProblem(err); ok {
+		return updateFailure(err, fallback)
+	}
+	failure := *fallback
+	cause, locked := storage.Problem(err)
+	failure.Message += " " + cause
+	if locked && failure.Suggestion == "" {
+		failure.Suggestion = "Run the same command again. If the store stays locked, type fg in the terminal where a command or an agent was stopped."
+	}
+	return &failure
+}
+
+// updateFailure says it when a store did not open because of its version.
 func updateFailure(err error, fallback *output.Failure) *output.Failure {
 	message, ok := storage.UpdateProblem(err)
 	if !ok {

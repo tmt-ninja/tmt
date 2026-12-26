@@ -1,4 +1,4 @@
-import type { PendingMessageStore } from './draft-store.js';
+import { copiedMessage, type PendingMessageStore } from './draft-store.js';
 import type { DiscussionRef, ThreadAnchor } from './thread-records.js';
 
 /** One answer about to be sent, and where its comment goes. */
@@ -6,13 +6,16 @@ export interface SentAnswer {
   question: string;
   body: string;
   destination: DiscussionRef | ThreadAnchor;
+  /** The ID that the answer's files go up under. */
+  message?: string;
 }
 
 /**
  * The stored copies of one group's answers that no write has confirmed yet (#8921). While the page
  * is open its card holds the answer, so the copy stays out of the unconfirmed messages; a page that
- * closes or reloads first leaves the copy for them. Without a stored copy the browser asks before
- * it leaves, until the answer is confirmed or back in its card.
+ * closes or reloads first leaves the copy for them. The browser asks before it leaves until the
+ * answer is confirmed or back in its card, when it has no stored copy, and until the agents were
+ * asked, when it goes to any (#9353): a copy keeps the words, it does not ask an agent.
  */
 export class AnswerCopies {
   #kept = new Map<string, { key: string; body: string }>();
@@ -23,24 +26,35 @@ export class AnswerCopies {
     event.returnValue = true;
   };
 
-  /** Before the write: every answer is stored, or leaving the page asks first. */
-  async keep(store: PendingMessageStore | undefined, answers: readonly SentAnswer[]) {
+  /** Before the write: every answer is stored and goes to no agent, or leaving the page asks first. */
+  async keep(
+    store: PendingMessageStore | undefined,
+    answers: readonly SentAnswer[],
+    asksAgents = false,
+  ) {
     window.addEventListener('beforeunload', this.#warn);
     let stored = store !== undefined;
-    for (const { question, body, destination } of store ? answers : []) {
+    for (const { question, body, destination, message } of store ? answers : []) {
       const earlier = this.#kept.get(question);
-      if (earlier?.body === body) continue;
+      if (earlier?.body === body && (!message || copiedMessage(earlier.key) === message)) continue;
       const key = await store!
-        .retain('comment', { value: body, edited: true }, destination)
+        .retain('comment', { value: body, edited: true }, destination, undefined, message)
         .catch(() => undefined);
       if (key === undefined) {
         stored = false;
         continue;
       }
       this.#kept.set(question, { key, body });
-      if (earlier) this.#clear(store!, earlier.key);
+      if (earlier && earlier.key !== key) this.#clear(store!, earlier.key);
+      await store!.replaces(key).catch(() => {});
     }
-    if (stored) window.removeEventListener('beforeunload', this.#warn);
+    if (stored && !asksAgents) window.removeEventListener('beforeunload', this.#warn);
+  }
+
+  /** The ID that the answer's comment is written under: its copy names it (#9419). */
+  message(question: string) {
+    const kept = this.#kept.get(question);
+    return kept && copiedMessage(kept.key);
   }
 
   /** The answer is in the discussion: its copy goes. */

@@ -66,7 +66,7 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 			return "", identityStorageNotWritable(root, "Nothing changed; retrying the identical command is safe.")
 		}
 		if err != nil {
-			return "", updateFailure(err, bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1))
+			return "", storeOpenFailure(err, bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1))
 		}
 		defer func() {
 			if err := opened.Close(); err != nil && failure == nil {

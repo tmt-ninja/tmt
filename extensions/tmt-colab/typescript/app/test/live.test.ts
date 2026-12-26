@@ -66,7 +66,12 @@ const connectionPlans = vi.hoisted(
 );
 /** Connections the serve upgraded without an object channel; later ones start so too when set. */
 const objectChannel = vi.hoisted(() => ({ missing: new Set<object>(), startMissing: false }));
-const unseen = vi.hoisted(() => ({ cuts: new Set<object>(), startUnseen: false }));
+const unseen = vi.hoisted(() => ({
+  cuts: new Set<object>(),
+  /** Connections that ended with an update that they hold and the page has not. */
+  undrawn: new Set<object>(),
+  startUnseen: false,
+}));
 /** Each connection's objects head of the serve's writer stream, and the head a new one catches up
  * to (#6735). */
 const streams = vi.hoisted(() => ({ heads: new Map<object, bigint>(), next: 0n }));
@@ -158,7 +163,7 @@ vi.mock('../src/connection.js', () => ({
       noticeCovers: (_stream: string, seq: bigint) =>
         unseen.cuts.has(this) && (streams.heads.get(this) ?? 0n) < seq,
     };
-    applied = async () => {};
+    applied = async () => !unseen.undrawn.has(this);
     attachmentSnapshot = async () => {
       throw new Error('reached the snapshot');
     };
@@ -415,6 +420,41 @@ it('a save that ends after the page was opened again ends in the order of the pa
   }
 });
 
+it('a change made while the tab joins its page waits, and goes by the page store (#9376)', async () => {
+  connections.length = 0;
+  saves.blocks.mockReset();
+  const texts = new PageChannel();
+  const live = new Live(
+    new URL('https://example.test/colab/'),
+    { space: 'space', owner: new Uint8Array(32), pages: [] } as unknown as Bootstrap,
+    { deviceId: 'device' } as Registration,
+    {
+      pageId: '10000000-0000-4000-8000-000000000001',
+      epoch: '1',
+      sharing: 'private',
+    } as PageInfo,
+    undefined,
+    null,
+    undefined,
+    { texts, last: {} },
+  );
+  try {
+    await live.snapshot();
+    let joined = () => {};
+    vi.spyOn(texts, 'joined').mockReturnValue(new Promise((resolve) => (joined = resolve)));
+    const change = vi.spyOn(texts, 'change').mockResolvedValue();
+    const saving = live.blocks([]);
+    vi.spyOn(texts, 'page', 'get').mockReturnValue({ html: '', meta: {}, blocks: {} } as never);
+    expect(change).not.toHaveBeenCalled();
+    joined();
+    await saving;
+    expect(change).toHaveBeenCalledOnce();
+    expect(saves.blocks).not.toHaveBeenCalled();
+  } finally {
+    live.close();
+  }
+});
+
 it.each(['position pruned', 'revoked during recovery'] as const)(
   'drops the saved fold and fences recovery when %s',
   async (scenario) => {
@@ -488,6 +528,93 @@ it.each(['position pruned', 'revoked during recovery'] as const)(
         expect(connections[2]!.reconnectOptions?.resume).toBeUndefined();
       }
       expect(close).toHaveBeenCalledOnce();
+    } finally {
+      live.close();
+    }
+  },
+);
+
+it('a reconnect whose line drops again before its page is read goes on with the next (#8174)', async () => {
+  connections.length = 0;
+  const registration = {
+    deviceId: 'device',
+    keys: { sign: {}, signPublic: new Uint8Array(32) },
+  } as unknown as Registration;
+  const reconnect = vi.fn(async () => ({ registration: { ...registration }, remote: null }));
+  // Reading the page waits here, once `held` is set.
+  let held: Promise<void> | undefined;
+  const rememberTitle = vi.fn(async () => held);
+  const live = new Live(
+    new URL('https://example.test/colab/'),
+    { space: 'space', owner: new Uint8Array(32), pages: [] } as unknown as Bootstrap,
+    registration,
+    {
+      pageId: '10000000-0000-4000-8000-000000000001',
+      epoch: '1',
+      sharing: 'private',
+    } as PageInfo,
+    undefined,
+    null,
+    { reconnect, rememberTitle },
+  );
+  const failed = vi.fn();
+  live.subscribe(() => {}, failed);
+  try {
+    await live.snapshot();
+    let read = () => {};
+    held = new Promise((resolve) => (read = resolve));
+    const before = rememberTitle.mock.calls.length;
+    const back = live.reconnect();
+    await vi.waitFor(() => expect(rememberTitle.mock.calls.length).toBeGreaterThan(before));
+    held = undefined;
+    connections[1]!.failed(new Error(SYNC_DISCONNECTED));
+    read();
+    expect(await back).toBe(true);
+    expect(connections).toHaveLength(3);
+    expect(connections[2]!.close).not.toHaveBeenCalled();
+    expect(reconnect).toHaveBeenCalledOnce();
+    // Only the first stop was told.
+    expect(failed).toHaveBeenCalledOnce();
+  } finally {
+    live.close();
+  }
+});
+
+it.each(['the fresh session', 'the fresh sharing'])(
+  'waits when %s does not answer in time (#8174)',
+  async (which) => {
+    connections.length = 0;
+    const registration = {
+      deviceId: 'device',
+      keys: { sign: {}, signPublic: new Uint8Array(32) },
+    } as unknown as Registration;
+    const late = () => Promise.reject(new DOMException('signal timed out', 'TimeoutError'));
+    const session = which === 'the fresh session';
+    const live = new Live(
+      new URL('https://example.test/colab/'),
+      { space: 'space', owner: new Uint8Array(32), pages: [] } as unknown as Bootstrap,
+      registration,
+      {
+        pageId: '10000000-0000-4000-8000-000000000001',
+        epoch: '1',
+        sharing: 'private',
+      } as PageInfo,
+      undefined,
+      null,
+      {
+        reconnect: session ? late : async () => ({ registration, remote: null }),
+        refreshSharing: late,
+      },
+    );
+    const failed = vi.fn();
+    live.subscribe(() => {}, failed);
+    try {
+      await live.snapshot();
+      if (session) expect(await live.reconnect()).toBe(false);
+      else connections[0]!.failed(new Error('RESYNC_REQUIRED'));
+      await vi.waitFor(() => expect(failed).toHaveBeenCalled());
+      expect(failed.mock.lastCall![0]).toBeInstanceOf(RecoveryRequiredError);
+      expect((failed.mock.lastCall![0] as Error).cause).toMatchObject({ name: 'TimeoutError' });
     } finally {
       live.close();
     }
@@ -1072,6 +1199,44 @@ it('a block batch waits for what it applied through, never for the page revision
     retryFixture.revision = 'v1:revision';
     streams.next = 0n;
     unseen.cuts.clear();
+    saves.blocks.mockReset();
+    live.close();
+  }
+});
+it('a block batch that a cut kept from the page waits for the connection that shows it', async () => {
+  const { live, first } = await liveWithUnseenCut();
+  unseen.cuts.clear();
+  saves.blocks.mockImplementation(async (_connection, operationId: string) => ({
+    operationId,
+    state: 'committed',
+    revision: 'v1:revision',
+    appliedThrough: { streamId: 'serve-writer', seq: 7n },
+  }));
+  try {
+    // The update is here, and the line was cut before the page took it.
+    streams.heads.set(first, 7n);
+    streams.next = 7n;
+    unseen.undrawn.add(first);
+    const before = connections.length;
+    let shown = false;
+    const batch = live.blocks([]).then(() => (shown = true));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(shown).toBe(false);
+    first.failed(new Error(SYNC_DISCONNECTED));
+    await batch;
+    expect(connections.length).toBeGreaterThan(before);
+    // A page that closes meanwhile ends the wait.
+    unseen.undrawn.add(connections.at(-1)!);
+    let ended = false;
+    const last = live.blocks([]).then(() => (ended = true));
+    await vi.waitFor(() => expect(saves.blocks).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(ended).toBe(false);
+    live.close();
+    await last;
+  } finally {
+    streams.next = 0n;
+    unseen.undrawn.clear();
     saves.blocks.mockReset();
     live.close();
   }
@@ -2453,6 +2618,44 @@ it('a serve that asks for a fresh catch-up while the tab reconnects never ends t
   }
 });
 
+it('a block batch that a cut kept from the page waits for a page that comes back later', async () => {
+  const h = heldResync();
+  saves.blocks.mockImplementation(async (_connection, operationId: string) => ({
+    operationId,
+    state: 'committed',
+    revision: 'v1:revision',
+    appliedThrough: { streamId: 'serve-writer', seq: 7n },
+  }));
+  try {
+    await h.live.snapshot();
+    const first = connections.at(-1)!;
+    streams.heads.set(first, 7n);
+    streams.next = 7n;
+    unseen.undrawn.add(first);
+    let shown = false;
+    const batch = h.live.blocks([]).then(() => (shown = true));
+    await vi.waitFor(() => expect(saves.blocks).toHaveBeenCalledOnce());
+    // The connection that should replace it does not open either.
+    connectionPlans.push({ ready: h.ready, constructed: h.constructed, closed: () => {} });
+    first.failed(new Error(SYNC_DISCONNECTED));
+    await h.created;
+    const cut = new Error(SYNC_DISCONNECTED);
+    h.reject(cut);
+    connections.at(-1)!.failed(cut);
+    await expect(h.live.snapshot()).rejects.toBe(cut);
+    expect(h.failed.mock.calls[0]![0]).toBeInstanceOf(RecoveryRequiredError);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(shown).toBe(false);
+    expect(await h.live.reconnect()).toBe(true);
+    await batch;
+  } finally {
+    streams.next = 0n;
+    unseen.undrawn.clear();
+    saves.blocks.mockReset();
+    h.live.close();
+  }
+});
+
 it('explicit in-place recovery coalesces clicks, keeps failed retries read-only and restores one writer', async () => {
   const h = heldResync();
   const network = new TypeError('Failed to fetch');
@@ -3164,6 +3367,38 @@ it('a lost reply reopens the page and asks for the operation status exactly once
     expect(saves.status).toHaveBeenCalledOnce();
     expect(saves.status.mock.calls[0][0]).toBe(second);
     expect(saves.status.mock.calls[0][1]).toBe(saves.save.mock.calls[0][1]);
+  } finally {
+    live.close();
+  }
+});
+
+it('a change of blocks is asked for on each new connection, and goes again if it never arrived (#9375)', async () => {
+  const live = openLive();
+  saves.blocks.mockReset();
+  try {
+    await live.snapshot();
+    const lost = async (connection: { failed(error: Error): void }) => {
+      connection.failed(new Error('Sync disconnected'));
+      throw new Error('Sync disconnected');
+    };
+    const says =
+      (state: SaveResult['state']) => async (_connection: unknown, operationId: string) => ({
+        operationId,
+        state,
+      });
+    saves.blocks.mockImplementationOnce(lost).mockImplementation(says('committed'));
+    saves.status
+      .mockImplementationOnce(lost)
+      .mockImplementationOnce(says('pending'))
+      .mockImplementationOnce(says('absent'));
+    await live.blocks([{ op: 'delete', id: 'a' }]);
+    expect(saves.status).toHaveBeenCalledTimes(3);
+    expect(saves.blocks).toHaveBeenCalledTimes(2);
+    const [first, again] = saves.blocks.mock.calls;
+    expect(again![0]).not.toBe(first![0]);
+    // One change, under one ID, whatever is asked or sent again.
+    expect(again!.slice(1)).toEqual(first!.slice(1));
+    for (const [, operationId] of saves.status.mock.calls) expect(operationId).toBe(first![1]);
   } finally {
     live.close();
   }

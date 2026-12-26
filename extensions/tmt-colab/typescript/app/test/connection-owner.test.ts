@@ -119,8 +119,12 @@ describe('reconnect attempt outcome', () => {
     expect(await attempt()).toBe('retry');
   });
 
-  it('ends when a failed reconnect left no new failure or a terminal one', async () => {
-    expect(await make(async () => false, { failure: lost }).attempt()).toBe('ended');
+  it('goes on after a failed reconnect that told no new failure (#8174)', async () => {
+    expect(await make(async () => false, { failure: lost }).attempt()).toBe('retry');
+  });
+
+  it('ends when a failed reconnect left a terminal failure or none', async () => {
+    expect(await make(async () => false, { failure: null }).attempt()).toBe('ended');
     const state = { failure: lost as Error | null };
     const { attempt } = make(async () => {
       state.failure = new Error('DENIED');

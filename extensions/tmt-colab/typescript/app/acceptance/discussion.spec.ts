@@ -32,6 +32,7 @@ import {
   run,
   selectInRenderer,
 } from './harness/ask.js';
+import { captureResponsive } from './harness/captures.js';
 import { until } from './harness/process.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
@@ -1725,6 +1726,149 @@ test('an answer the serve never took is not called answered, and a reload keeps 
   });
 });
 
+test('an answer stored before its agent was asked says so after a reload, and one press tells the agent (#9353)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const agent = await world.startAgent('waiting-agent');
+    const reader = await pairBrowser(world, 'reload-asked', { talk: true });
+    // The answer's comment is stored; the record of its Ask, which goes before it, never is.
+    let armed = false;
+    let stored = false;
+    let held = 0;
+    await reader.context.routeWebSocket(/\/sync/, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((message) => {
+        const type = (JSON.parse(String(message)) as { type: string }).type;
+        if (armed && stored && type === 'append') {
+          held++;
+          return;
+        }
+        if (armed && type === 'append') stored = true;
+        server.send(message);
+      });
+      server.onMessage((message) => ws.send(message));
+    });
+    const question = '10000000-0000-4000-8000-000000000101';
+    const created = createPage(
+      world,
+      'Told late',
+      `<h1>Told late</h1><tmt-question data-id="${question}" data-kind="single"><p data-question>Keep the heading?</p><span data-choice>Yes</span><span data-choice>No</span></tmt-question>`,
+      agent.pane,
+      [{ id: question }],
+    );
+    const page = await openPage(door, reader, created);
+    const group = page.locator('[data-question-group]');
+    const line = group.locator('.question-line').first();
+    const answers = () =>
+      JSON.parse(run(world, world.binaries.colab, ['threads', created.pageId, '--json'])).threads;
+    const told = () =>
+      agent
+        .received()
+        .filter(({ message }) => String(message).includes('Answer to “Keep the heading?”'));
+    await group.getByLabel('Yes', { exact: true }).check();
+    armed = true;
+    await group.getByRole('button', { name: /^Send answer/ }).click();
+    await expect.poll(() => held, { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect(line).toHaveAttribute('data-state', 'sending');
+    expect(answers()).toHaveLength(1);
+    // The browser asks before the page goes; the person leaves all the same.
+    const asked: string[] = [];
+    page.once('dialog', (dialog) => {
+      asked.push(dialog.type());
+      void dialog.accept();
+    });
+    armed = false;
+    await page.reload();
+    expect(asked).toEqual(['beforeunload']);
+    const notice = group.getByTestId('recipient-failure');
+    await expect(notice).toContainText(`${agent.name} · ${text.askNotDelivered}`, {
+      timeout: 20_000,
+    });
+    await expect(line).toHaveAttribute('data-state', 'undelivered');
+    expect(told()).toHaveLength(0);
+    await notice.getByRole('button', { name: text.askAgain, exact: true }).click();
+    await expect.poll(() => told().length, { timeout: 20_000 }).toBe(1);
+    await expect(line).toHaveAttribute('data-state', 'answered');
+    await expect(notice).toHaveCount(0);
+    await page.reload();
+    await expect(line).toHaveAttribute('data-state', 'answered', { timeout: 20_000 });
+    await expect(notice).toHaveCount(0);
+    expect(told()).toHaveLength(1);
+    expect(answers()).toHaveLength(1);
+  });
+});
+
+for (const arrived of [false, true])
+  test(`an answer whose delivery nobody could confirm is asked again once, ${arrived ? 'though it had arrived' : 'as it never arrived'} (#9404)`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const agent = await world.startAgent('maybe-agent');
+      const reader = await pairBrowser(world, 'ask-again-once', { talk: true });
+      const question = '10000000-0000-4000-8000-000000000102';
+      const created = createPage(
+        world,
+        'Told once',
+        `<h1>Told once</h1><tmt-question data-id="${question}" data-kind="single"><p data-question>Keep the heading?</p><span data-choice>Yes</span><span data-choice>No</span></tmt-question>`,
+        agent.pane,
+        [{ id: question }],
+      );
+      const page = await openPage(door, reader, created);
+      const told = () =>
+        agent
+          .received()
+          .filter(({ message }) => String(message).includes('Answer to “Keep the heading?”'));
+      // The line breaks as the Ask goes out, and nothing can be read of it until the person acts.
+      let broken = true;
+      let lost = 0;
+      await page.route('**/append', async (route) => {
+        const request = route.request();
+        const operation =
+          request.method() === 'POST'
+            ? (request.postDataJSON() as { operation: string }).operation
+            : '';
+        if (!broken || !['dispatch.create', 'operation.show'].includes(operation))
+          return route.continue();
+        if (operation === 'dispatch.create') {
+          if (arrived) await route.fetch();
+          lost++;
+        }
+        await route.abort('connectionfailed').catch(() => {});
+      });
+      const group = page.locator('[data-question-group]');
+      await group.getByLabel('Yes', { exact: true }).check();
+      await group.getByRole('button', { name: /^Send answer/ }).click();
+      await expect.poll(() => lost, { timeout: 15_000 }).toBe(1);
+      page.on('dialog', (dialog) => void dialog.accept());
+      await page.reload();
+      const notice = group.getByTestId('recipient-failure');
+      await expect(notice).toContainText(`${agent.name} · ${text.askUnconfirmed}`, {
+        timeout: 20_000,
+      });
+      const again = notice.getByRole('button', { name: text.askAgain, exact: true });
+      await expect(again).toBeEnabled();
+      // Nothing goes by itself.
+      expect(told()).toHaveLength(arrived ? 1 : 0);
+      broken = false;
+      await again.click();
+      await expect(notice).toHaveCount(0, { timeout: 20_000 });
+      await expect(group.locator('.question-line').first()).toHaveAttribute(
+        'data-state',
+        'answered',
+      );
+      await expect.poll(() => told().length, { timeout: 20_000 }).toBe(1);
+      await page.reload();
+      await expect(group.locator('.question-line').first()).toHaveAttribute(
+        'data-state',
+        'answered',
+        { timeout: 20_000 },
+      );
+      expect(told()).toHaveLength(1);
+      expect(
+        JSON.parse(run(world, world.binaries.colab, ['threads', created.pageId, '--json'])).threads,
+      ).toHaveLength(1);
+    });
+  });
+
 test('a lost receipt does not publish another Chat copy after reload', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -1771,3 +1915,241 @@ test('a lost receipt does not publish another Chat copy after reload', async () 
     expect(appends).toBe(sentBeforeReload);
   });
 });
+
+test('a message that arrived is not unconfirmed too after a reload, and an equal one that did not is (#9419)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const author = await pairBrowser(world, 'arrived-copy');
+    let lose: 'receipt' | 'append' | undefined;
+    let lost = 0;
+    await author.context.routeWebSocket(/\/sync/, (ws) => {
+      const server = ws.connectToServer();
+      let sent = false;
+      ws.onMessage((message) => {
+        const append = (JSON.parse(String(message)) as { type: string }).type === 'append';
+        if (append && lose === 'append') return void lost++;
+        if (append && lose) sent = true;
+        server.send(message);
+      });
+      server.onMessage((message) => {
+        const { type } = JSON.parse(String(message)) as { type: string };
+        if (sent && lose === 'receipt' && type === 'receipt') return void lost++;
+        ws.send(message);
+      });
+    });
+    // Each notice of an unconfirmed message that a person could see while the page loads.
+    await author.context.addInitScript(() => {
+      const seen: string[] = [];
+      Object.assign(window, { unconfirmedSeen: seen });
+      const look = () => {
+        const chat = document.querySelector('button[aria-label*="unconfirmed"]');
+        const row = document.querySelector('.page-unsent');
+        if (chat || row) seen.push((chat ?? row)!.outerHTML.slice(0, 200));
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
+    const seen = (page: Page) =>
+      page.evaluate(() => (window as unknown as { unconfirmedSeen: string[] }).unconfirmedSeen);
+    const created = createPage(world, 'Arrived copy', '<p id="quote">Quoted passage.</p>');
+    const page = await openPage(door, author, created);
+    const send = { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true };
+    const panel = page.getByTestId('chat-panel');
+    const reload = async () => {
+      await expect.poll(() => lost, { timeout: 15_000 }).toBeGreaterThan(0);
+      lose = undefined;
+      lost = 0;
+      await page.reload();
+    };
+
+    const said = 'One message whose receipt was lost';
+    await openChat(page);
+    await (await inputFor(panel)).fill(said);
+    lose = 'receipt';
+    await panel.getByRole('button', send).click();
+    await reload();
+    await openChat(page);
+    const entries = panel.getByTestId('comment-entry').filter({ hasText: said });
+    await expect(entries).toHaveCount(1, { timeout: 30_000 });
+    await expect(panel).not.toContainText(text.messageInterrupted);
+    await expect(chatAction(page)).toHaveAccessibleName('Chat');
+    expect(await seen(page)).toEqual([]);
+
+    const mode = page.getByRole('button', { name: 'Selection mode', exact: true });
+    await mode.click();
+    await page.frameLocator('iframe').locator('#quote').click();
+    const dialog = page.getByRole('dialog', { name: 'Annotate selection' });
+    await (await inputFor(dialog)).fill('A comment whose receipt was lost');
+    lose = 'receipt';
+    await dialog.getByRole('button', send).click();
+    await reload();
+    await (await pageAction(page, 'Comments')).click();
+    await expect(page.getByText('A comment whose receipt was lost').first()).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByText(text.messageInterrupted)).toHaveCount(0);
+    expect(await seen(page)).toEqual([]);
+
+    // The same words again, and this time they never leave the browser: two messages, one arrived.
+    await openChat(page);
+    await (await inputFor(panel)).fill(said);
+    lose = 'append';
+    await panel.getByRole('button', send).click();
+    await reload();
+    await expect(chatAction(page)).toHaveAccessibleName('Chat · 1 unconfirmed', {
+      timeout: 15_000,
+    });
+    await openChat(page);
+    await expect(entries).toHaveCount(1, { timeout: 30_000 });
+    await expect(panel.getByTestId('saved-draft')).toHaveCount(1);
+
+    // The next message takes it along: it arrives under its own ID, and its notice goes by itself.
+    await (await inputFor(panel)).fill('The next message');
+    await panel.getByRole('button', send).click();
+    await expect(entries).toHaveCount(2, { timeout: 30_000 });
+    await expect(panel.getByTestId('saved-draft')).toHaveCount(0);
+    await expect(chatAction(page)).toHaveAccessibleName('Chat');
+  });
+});
+
+test('the first Chat messages of two tabs, sent at once, both stand in Chat (#9350)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const browser = await pairBrowser(world, 'two-tabs');
+    const created = createPage(world, 'Two tabs', '<p>Two tabs.</p>');
+    // Nothing leaves either tab until both have sent, so neither knows of the other's message.
+    let holding = false;
+    const held: (() => void)[] = [];
+    await browser.context.routeWebSocket(/\/sync/, (tab) => {
+      const server = tab.connectToServer();
+      tab.onMessage((message) => {
+        if (holding) held.push(() => server.send(message));
+        else server.send(message);
+      });
+    });
+    const first = await openPage(door, browser, created);
+    const second = await browser.context.newPage();
+    await second.goto(first.url());
+    const said = ['From the first tab', 'From the second tab'];
+    const tabs = [first, second];
+    for (const [n, tab] of tabs.entries()) {
+      await openChat(tab);
+      await (await inputFor(chatRegion(tab))).fill(said[n]!);
+    }
+    holding = true;
+    for (const tab of tabs) {
+      await chatRegion(tab)
+        .getByRole('button', { name: /^(?:Send|Comment)$/ })
+        .click();
+      await expect(chatRegion(tab).getByTestId('comment-echo')).toHaveCount(1);
+    }
+    // One tab writes, and the other has decided too and waits for its turn.
+    await expect
+      .poll(() =>
+        first.evaluate(async () => {
+          const { held, pending } = await navigator.locks.query();
+          return [held, pending].map(
+            (locks) => locks!.filter(({ name }) => name!.startsWith('discussion:')).length,
+          );
+        }),
+      )
+      .toEqual([1, 1]);
+    holding = false;
+    for (const send of held.splice(0)) send();
+    const stands = async () => {
+      for (const tab of tabs) {
+        const entries = chatRegion(tab).getByTestId('comment-entry');
+        await expect(entries).toHaveCount(2, { timeout: 30_000 });
+        for (const words of said) await expect(entries.filter({ hasText: words })).toHaveCount(1);
+        await expect(chatRegion(tab).getByRole('alert')).toHaveCount(0);
+      }
+    };
+    await stands();
+    for (const tab of tabs) {
+      await tab.reload();
+      await openChat(tab);
+    }
+    await stands();
+  });
+});
+
+// Remote refuses a device whose clock is more than 60 seconds off, so a fast one stays within that.
+for (const [clock, ahead] of [
+  ['the same clock', 0],
+  ['one clock 40 seconds fast', 40_000],
+] as const)
+  test(`messages of two devices stand in Chat in the order they were sent, each new one in view, ${clock} (#9369)`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const created = createPage(world, 'Two devices', '<p>Two devices.</p>');
+      const pages: Page[] = [];
+      for (const name of ['phone', 'laptop']) {
+        const page = await openPage(door, await pairBrowser(world, name), created);
+        await page.setViewportSize({ width: 390, height: 844 });
+        await openChat(page);
+        if (name === 'phone')
+          await page.evaluate((ahead) => {
+            const real = Date.now.bind(Date);
+            Date.now = () => real() + ahead;
+          }, ahead);
+        pages.push(page);
+      }
+      // Enough lines that a message put anywhere but at the end is out of sight.
+      const said: string[] = [];
+      for (let n = 0; n < 6; n++) {
+        const words = `Message ${n + 1} from the ${n % 2 ? 'laptop' : 'phone'}`;
+        said.push(words);
+        const from = chatRegion(pages[n % 2]!);
+        await (await inputFor(from)).fill([words, ...'abcdefgh'].join('\n'));
+        await from.getByRole('button', { name: /^(?:Send|Comment)$/ }).click();
+        for (const page of pages) {
+          const entries = chatRegion(page).getByTestId('comment-entry');
+          await expect(entries).toHaveCount(said.length);
+          await expect(entries.last()).toContainText(words);
+          // The other device did nothing but have its Chat open.
+          await expect(entries.last()).toBeInViewport({ ratio: 0.99 });
+        }
+      }
+      const inOrder = async () => {
+        for (const page of pages)
+          for (const [n, words] of said.entries())
+            await expect(chatRegion(page).getByTestId('comment-entry').nth(n)).toContainText(words);
+      };
+      await inOrder();
+      // Neither device shows a time that is still to come.
+      for (const page of pages)
+        await expect(chatRegion(page).getByText(/\bin \d+[mhd]\b/)).toHaveCount(0);
+      if (!ahead)
+        await captureResponsive(pages[0]!, 'two-devices', () =>
+          pages[0]!
+            .waitForFunction(() =>
+              document.getAnimations().every((animation) => animation.playState !== 'running'),
+            )
+            .then(() => {}),
+        );
+      await pages[0]!.setViewportSize({ width: 390, height: 844 });
+      // A reader who has scrolled up stays where they are, and Chat says that there is more.
+      const [phone, laptop] = pages.map((page) => chatRegion(page)) as [Locator, Locator];
+      const oldest = phone.getByTestId('comment-entry').first();
+      await oldest.scrollIntoViewIfNeeded();
+      const place = () => oldest.evaluate((node) => node.getBoundingClientRect().top);
+      const before = await place();
+      said.push('Message 7 from the laptop');
+      await (await inputFor(laptop)).fill(said.at(-1)!);
+      await laptop.getByRole('button', { name: /^(?:Send|Comment)$/ }).click();
+      await expect(phone.getByTestId('comment-entry')).toHaveCount(said.length);
+      const more = phone.getByRole('button', { name: text.newMessages });
+      await expect(more).toBeVisible();
+      expect(await place()).toBe(before);
+      await more.click();
+      await expect(phone.getByTestId('comment-entry').last()).toBeInViewport({ ratio: 0.99 });
+      await expect(more).toHaveCount(0);
+      for (const page of pages) {
+        await page.reload();
+        await openChat(page);
+        await expect(chatRegion(page).getByTestId('comment-entry')).toHaveCount(said.length);
+        await expect(chatRegion(page).getByTestId('comment-entry').last()).toBeInViewport();
+      }
+      await inOrder();
+    });
+  });

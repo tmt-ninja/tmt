@@ -1,4 +1,4 @@
-import { textMerge } from '@tmt/colab-client';
+import { textMerge, type attachment } from '@tmt/colab-client';
 import { typedMarks } from './block-marks.js';
 import type { BlockOp, BlockRecord } from './block-model.js';
 import { inverseOps } from './block-ops.js';
@@ -45,7 +45,13 @@ export type Entry = {
   run?: Run;
   before?: Texts;
   after?: Texts;
+  /** What the step changed in the page's list of files, and what takes that back (#9447). */
+  listing?: Listing;
 };
+interface Listing {
+  readonly change: attachment.DocumentChange;
+  readonly inverse: attachment.DocumentChange;
+}
 
 /** The texts `ops` change or mark, before them and after them. */
 function texts(tree: BlockTree, ops: readonly BlockOp[]): { before: Texts; after: Texts } {
@@ -173,13 +179,20 @@ function runEntry(run: Run): { ops: BlockOp[]; inverse: BlockOp[] } {
 export class BlockHistory {
   readonly #undo: Entry[] = [];
   readonly #redo: Entry[] = [];
+  /** Called when a new step is the latest, which ⌘Z takes back first. */
+  onStep?: () => void;
 
   /** Record a gesture just sent, with the tree it was made from. No ops records nothing. It ends
    * the typing run before it. `inverse` replaces the derived one for a gesture whose marks stay on
    * text it keeps (a typed Markdown conversion, #7218). */
-  record(before: BlockTree, ops: readonly BlockOp[], inverse = inverseOps(before, ops)) {
+  record(
+    before: BlockTree,
+    ops: readonly BlockOp[],
+    inverse = inverseOps(before, ops),
+    listing?: Listing,
+  ) {
     if (!ops.length) return;
-    this.#push({ ops: [...ops], inverse, ...texts(before, ops) });
+    this.#push({ ops: [...ops], inverse, ...texts(before, ops), ...(listing && { listing }) });
   }
   /**
    * Typing just sent in one block or one table cell (#6742): `before` is the block (the row, for a
@@ -229,12 +242,19 @@ export class BlockHistory {
     this.#undo.push(entry);
     if (this.#undo.length > UNDO_DEPTH) this.#undo.shift();
     this.#redo.length = 0;
+    this.onStep?.();
   }
   canUndo(): boolean {
     return this.#undo.length > 0;
   }
   canRedo(): boolean {
     return this.#redo.length > 0;
+  }
+  /** What the next undo or redo changes in the page's list of files. */
+  listing(direction: 'undo' | 'redo'): attachment.DocumentChange | undefined {
+    return direction === 'undo'
+      ? this.#undo.at(-1)?.listing?.inverse
+      : this.#redo.at(-1)?.listing?.change;
   }
   /** The latest gesture, for `undo` to take back a little later: what is typed until then is a
    * gesture of its own. */

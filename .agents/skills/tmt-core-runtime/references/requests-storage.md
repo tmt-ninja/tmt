@@ -190,7 +190,10 @@ and keeps the `x show` pointer otherwise.
   whose `since_ms` is not after the send's start (`RunningTurn::holds_text_typed_at`), since no prompt will
   announce text a running turn takes in. The hook's
   runtime-observation transaction binds a pending row at an admitted turn start (`TurnBoundary::Started`: the
-  prompt matches the typed text, first in first out) and settles it at the admitted turn end
+  prompt matches the typed text, first in first out; when none does, once more without the marks that
+  Claude Code puts around pasted text in the prompt that it reports, `withoutPasteMarks`; and at last,
+  on a driver with `JoinsTypedTexts`, as a row of texts that TMT typed, `readTypedPrompt`, where every part
+  must be proven by stored evidence of this recipient and never by its look) and settles it at the admitted turn end
   (`Ended`: the captured final, else `no_answer`; an answer raises the sender's attention revision through
   `request::raise_attention`, the helper `store_final` shares, #4915). The final is appended to `recent_responses`
   first in that transaction and the capture records that row's key (`answer_response`, schema 72), so one final

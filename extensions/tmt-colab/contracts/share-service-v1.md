@@ -55,7 +55,10 @@ http://127.0.0.1:7444/mcp/<page ID>/<secret>    MCP
 
 - **Checked** when a request or connection starts, with every message, and again in the transaction that stores a change. A comment
   is stored under the same lock that an end takes.
-- **Ending** one closes its open connections. Once it is answered, nothing more is stored or sent through it.
+- **Ending** one closes its open connections. Every successful end waits for the last write of page content through each
+  address it ends, also when ends meet or come again. After its answer nothing more is stored through them, and no
+  content of the page is sent. A status with a general error code, and the control frames of a connection that is closing,
+  may still go out, and what the network had by then may still arrive.
 - An unknown page, an unknown secret, an ended one, one of the other kind and one of another page get the same answer.
 - One write touches one page: the check of the address and the change are in one transaction. No request needs two pages.
 - **What it may do** follows [a guest](colab-v1.md#a-guest-8764): `GuestMay` checks the result of each change, for everybody. An

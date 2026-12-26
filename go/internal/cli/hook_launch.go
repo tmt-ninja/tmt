@@ -288,8 +288,7 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 // admit sends one writer request for the independently verified foreground
 // incarnation. The writer decides whether matching staged evidence is present.
 func (c hookLaunchCoordinator) admit(ctx context.Context, intent *hookLaunchIntent, main core.ProcessIncarnation, leaseSession string, selectedChannel *bool) (*core.Binding, error) {
-	now := uint64(c.now().UnixMilli())
-	if c.store == nil || intent == nil || !validHookIncarnation(main) || now < intent.CreatedAtMs || now >= intent.ExpiresAtMs {
+	if c.store == nil || intent == nil || !validHookIncarnation(main) {
 		return nil, errHookLaunchChanged
 	}
 	if err := ctx.Err(); err != nil {
@@ -297,6 +296,12 @@ func (c hookLaunchCoordinator) admit(ctx context.Context, intent *hookLaunchInte
 	}
 	var binding *core.Binding
 	err := c.store.Write(ctx, func(tx ports.StoreTx) error {
+		// The child's own start may have been staged while this waited for the
+		// writer. A time from before that would refuse it as a later one.
+		now := uint64(c.now().UnixMilli())
+		if now < intent.CreatedAtMs || now >= intent.ExpiresAtMs {
+			return errHookLaunchChanged
+		}
 		if c.late {
 			// A newer start in the same pane owns the member now.
 			newest, err := tx.Bindings().FindStartingLaunch(intent.Expected.ID, now)

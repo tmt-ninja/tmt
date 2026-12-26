@@ -414,12 +414,12 @@ func TestWorkingInterleavesObservedInputs(t *testing.T) {
 	for _, mode := range []string{"other-client", "local", "delayed-ack"} {
 		t.Run(mode, func(t *testing.T) {
 			doc := jumpDocument(0)
-			entries := []any{incidentInput("person", timelineViewer, "Ben", "first question")}
+			entries := []any{incidentInput("person", timelineViewer, "Ben", "first question").Set("sentAtMs", Num(nowMS()-3000))}
 			doc.Set("entries", entries)
 			a := timelineSetup(t, boardLooks()[0].look, doc, false)
 			a.selected.managed = true
 			b := &BoardSession{app: a}
-			view := &workingView{available: true, items: []workingItem{{id: "p1", text: "reading evidence", batch: ptr("batch-g")}}}
+			view := &workingView{available: true, items: []workingItem{{id: "p1", text: "reading evidence", batch: ptr("batch-g"), atMS: nowMS() - 2000}}}
 			a.workingChanged(sceneMember, view, true)
 			if plan := a.conversationRead(); plan != nil {
 				a.applyConversation(*plan, testProjection(plan, ""))
@@ -448,10 +448,10 @@ func TestWorkingInterleavesObservedInputs(t *testing.T) {
 					ack()
 				}
 			}
-			entries = append(entries, incidentInput("later", timelineViewer, "Ben", "great news"))
+			entries = append(entries, incidentInput("later", timelineViewer, "Ben", "great news").Set("sentAtMs", Num(nowMS())))
 			doc.Set("entries", entries)
 			applyTimeline(t, a, doc)
-			view.items = append(view.items, workingItem{id: "p2", text: "checking results", batch: ptr("batch-g")})
+			view.items = append(view.items, workingItem{id: "p2", text: "checking results", batch: ptr("batch-g"), atMS: nowMS() + 1})
 			a.workingChanged(sceneMember, view, true)
 			assertOrder(160, "first question", "reading evidence", "great news", "checking results")
 			if mode == "delayed-ack" {
@@ -459,38 +459,9 @@ func TestWorkingInterleavesObservedInputs(t *testing.T) {
 			}
 			assertOrder(100, "first question", "reading evidence", "great news", "checking results")
 			doc.Set("entries", append(entries, timelineFinalEntry("done", "rsp_new", timelineViewer, "later", 1)))
-			doc.Set("responses", []any{timelineResponse("rsp_new", "delivered answer", nowMS())})
+			doc.Set("responses", []any{timelineResponse("rsp_new", "delivered answer", nowMS()+2)})
 			applyTimeline(t, a, doc)
 			assertOrder(160, "first question", "reading evidence", "great news", "checking results", "delivered answer")
 		})
-	}
-}
-
-func TestWorkingBoundariesRespectResetsAndUnrelatedPages(t *testing.T) {
-	a, b := workingScene(t, nil)
-	s := a.conversation.sessions[*a.conversation.active]
-	v := s.working
-	v.items = []workingItem{{id: "step", text: "starting"}}
-	s.stale = true
-	b.Draw(160, 48)
-	doc := jumpDocument(0)
-	doc.Set("entries", []any{incidentInput("unrelated", timelineViewer, "Ben", "other")})
-	applyTimeline(t, a, doc)
-	if len(s.beforeInput) > 0 {
-		t.Fatal("a page with no overlap invented an order")
-	}
-	s.splitUpdates(workingBoundary{sequence: 3}, nil)
-	if s.beforeInput["step"].sequence != 3 {
-		t.Fatal("missing boundary")
-	}
-	s.resolveUpdateSplit(&outgoingEntry{ticket: sendTicket{sequence: 3}, outcome: &sendOutcome{}})
-	if len(s.beforeInput) > 0 {
-		t.Fatal("failed send retained a split")
-	}
-	s.splitUpdates(workingBoundary{sequence: 5}, nil)
-	v.items = nil
-	a.workingChanged(sceneMember, v, true)
-	if len(s.beforeInput) > 0 {
-		t.Fatal("evicted update retained a split")
 	}
 }

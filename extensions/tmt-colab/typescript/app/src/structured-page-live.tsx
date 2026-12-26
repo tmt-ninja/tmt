@@ -23,11 +23,12 @@ import { StructuredPage } from './structured-page.js';
 import { sameData, useSteady } from './steady.js';
 import { resendStale, SaveHeld, SaveKept } from './save.js';
 import type { PageBinding } from './transport.js';
-import { heldText, useBlockEditing } from './use-block-editing.js';
+import { type PageFiles, useBlockEditing } from './use-block-editing.js';
 import { LeftBlocks } from './left-blocks.js';
 import { EarlierTextDialog, RemovedBlocksDialog } from './earlier-content.js';
 import { topicCodes } from './topics.js';
 import type { MentionPages } from './mention-pages.js';
+import type { attachment } from '@tmt/colab-client';
 
 export { BlockLockLayer } from './block-lock-layer.js';
 
@@ -81,6 +82,7 @@ function sameDraftOffer(
  */
 export function LiveStructuredPage({
   pageId,
+  restoredDepth,
   blockDrafts,
   blocks,
   creator,
@@ -96,6 +98,7 @@ export function LiveStructuredPage({
   onTellDiagram,
   onDownloadFile,
   onSettle,
+  onFiles,
   mentionPages,
   blockPageHref,
   onCopyBlockLink,
@@ -109,6 +112,8 @@ export function LiveStructuredPage({
   shared = false,
 }: {
   pageId?: string;
+  /** How deep Back, Forward or a reload opens the page. */
+  restoredDepth?: number;
   blockDrafts?: BlockDraftStore;
   blocks: Readonly<Record<string, BlockEntry>>;
   /** The page's creator, and the agents this page can ask, for the @ menu. */
@@ -134,6 +139,8 @@ export function LiveStructuredPage({
   onDownloadFile?(attachmentId: string): void;
   /** Give page actions the editor's flush-and-admit barrier. */
   onSettle?(settle: (() => Promise<void>) | undefined): void;
+  /** Gives the Files panel its way to change the page's files (#9447). */
+  onFiles?(files: PageFiles | undefined): void;
   /** Other pages an @ can name, under the page list's authority (#6208). */
   mentionPages?: MentionPages;
   /** Where a block on another page is, for its chip. */
@@ -278,13 +285,20 @@ export function LiveStructuredPage({
     void recovery.store.markRecoveryIssuesSeen?.(recovery.page, offerScope.issues).catch(() => {});
   }, [offerReady, offerScope, recovery]);
   const send = useCallback(
-    async (ops: BlockOp[], stored?: readonly StoredAttachment[]) => {
+    async (
+      ops: BlockOp[],
+      stored?: readonly StoredAttachment[],
+      listing?: attachment.DocumentChange,
+    ) => {
       if (!write && !held) throw new Error('Page editing unavailable');
+      const files = pageFiles;
+      if (listing && files?.changeWithBlocks)
+        return (await resendStale(() => files.changeWithBlocks!(ops, listing))).seq;
       // A batch the page moved under is sent again as a new one (#6220); a batch that adds files
       // keeps its own recovery.
       if (!stored?.length) {
-        // Only typed text waits for the page; anything else is refused while it reconnects.
-        if (!live.current && !heldText(ops)) throw new SaveHeld();
+        // What is made while the page reconnects is refused before it comes here, but for typed text.
+        // A change made before that waits behind another one, and for the page too (#9375).
         const waited = !live.current;
         const now =
           live.current ??
@@ -397,6 +411,7 @@ export function LiveStructuredPage({
     closeBlockMenu,
     hoverBlockMenu,
     attach,
+    pageFiles: panelFiles,
     refuseFiles,
     uploads,
     choosing,
@@ -477,6 +492,7 @@ export function LiveStructuredPage({
       return;
     busy.current.add(draft.target);
     try {
+      if (!live.current) throw new SaveHeld();
       const current = present(draft);
       if (current === undefined || !heldByPage(draft, current)) {
         if (current === undefined) {
@@ -534,9 +550,15 @@ export function LiveStructuredPage({
     onSettle?.(settle);
     return () => onSettle?.(undefined);
   }, [onSettle, settle]);
+  useEffect(() => {
+    onFiles?.(panelFiles);
+    return () => onFiles?.(undefined);
+  }, [onFiles, panelFiles]);
   const earlierBlock = earlierOf === undefined ? undefined : tree.get(earlierOf);
   const page = (
     <StructuredPage
+      pageId={pageId}
+      restoredDepth={restoredDepth}
       anchorBlock={anchor.startsWith('block-') ? anchor.slice(6) : anchor}
       tree={tree}
       admittedBlocks={records}

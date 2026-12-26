@@ -376,6 +376,11 @@ for (const refusals of [1, 2]) {
     await page.clock.pauseAt(start);
     // Registration issues its one-minute certificate only after the retry.
     await fixture(page, false, false, () => start + 60_000);
+    // The machine's clock goes with the browser's: this is a spent budget, not a wrong clock.
+    let machine = start;
+    await page.route(`**${mount}assets/colab-module.js`, (route) =>
+      route.fulfill({ headers: { Date: new Date(machine).toUTCString() }, body: '' }),
+    );
     await page.addInitScript(
       (count) => sessionStorage.setItem('test:refusals', String(count)),
       refusals,
@@ -385,6 +390,7 @@ for (const refusals of [1, 2]) {
     await expect(page.getByRole('alert')).toContainText(text.registrationRetry);
     await page.clock.fastForward(59_999);
     expect(await attempts()).toBe(1);
+    machine += 60_000;
     await page.clock.fastForward(1);
     if (refusals === 1) await expect(workLanding(page)).toBeVisible();
     else await expect(page.getByRole('alert')).toContainText(text.registrationFailed);

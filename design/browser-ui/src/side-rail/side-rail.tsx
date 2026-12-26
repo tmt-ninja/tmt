@@ -19,6 +19,7 @@ import {
   turnSidePanel,
   type BrowserSidePanelPush,
 } from './side-motion.js';
+import { keepPullInSheet } from './sheet-pull.js';
 import { BrowserTabs, type BrowserTab, type BrowserTabSelectReason } from '../tabs.js';
 import './side-rail.css';
 
@@ -281,6 +282,7 @@ export function BrowserSidePanel(props: BrowserSidePanelProps) {
     };
   }, [node, scope]);
   useLayoutEffect(() => motion.current?.(open), [open, node, scope]);
+  useLayoutEffect(() => (node ? keepPullInSheet(node) : undefined), [node]);
   useLayoutEffect(() => {
     // React runs this again when a page that was put away is drawn again; that opens nothing.
     const opens = open && !wasOpen.current;

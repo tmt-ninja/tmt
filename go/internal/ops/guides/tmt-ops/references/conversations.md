@@ -74,7 +74,8 @@ A two-pane `rows`/`replies` workspace uses terminal cells without blank row padd
 Its automatic layout is side by side when wide, stacked at medium widths, and focused
 single-pane when narrow or low. An explicit side/stack preference degrades safely.
 The wheel scrolls the pane under the pointer without changing the message recipient.
-PgUp/PgDn/Home/End act on the focused pane. Reading older response text pauses follow;
+PgUp/PgDn/Home/End act on the focused pane. While a member's chat is open, PgUp/PgDn also scroll it
+from the message box and from the list; they never change the member. Reading older response text pauses follow;
 new output is labelled until End or intentional downward scrolling to the bottom
 resumes follow. Resize and new output alone keep it paused. A replaced response
 stays visible while paused. A vanished source is labelled separately, not presented as new

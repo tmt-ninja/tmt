@@ -48,7 +48,8 @@ credentials, query, fragment or explicit default port.
   For a `*.ts.net` origin in front of a loopback listener, `serve` prints the `tailscale serve`
   command that a person runs, always to that local port and never to a Unix socket, and the one that takes it back.
   Before them it names the oldest Tailscale version to use (1.104.4) and the command that shows it. Remote reads no
-  version and runs no Tailscale command.
+  version and runs no Tailscale command. When the entry closes, `stop` and `off` say that such a rule stays, with the
+  command that shows it and the one that takes it back.
 
 Host must equal the public authority. POST and upgrades require the exact Origin,
 including on CLI requests. Reject foreign and null origins. No cross-origin API

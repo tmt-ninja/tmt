@@ -1,0 +1,73 @@
+{
+  "id": "QA-303",
+  "title": "What an agent asks the person is in its open chat at once, and later stands at its own time",
+  "area": "board",
+  "severity": "medium",
+  "origin": [
+    9444,
+    9485,
+    9365
+  ],
+  "start": [
+    "The board shows the chat of a member with twelve answered messages.",
+    "Fake providers; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "Let the member write to the person six times with tmt talk, not in step with the refresh of the board.",
+    "Let the member write once more and withdraw it; then once more, and answer it with tmt answer. Write to the member again, and open the board again."
+  ],
+  "expect": [
+    "Each message is in the chat within 2 seconds, once, and stays through two refreshes.",
+    "A message that is withdrawn or answered says so within 2 seconds. It stays at its own time, once, with the answer below it, above what is written later; the same in a board that is opened again."
+  ],
+  "symptom": [
+    "The message comes only with the refresh of the board, after 2 to 6 seconds.",
+    "An answered or withdrawn question stays the last message of the chat.",
+    "A board that is opened again shows nothing of it."
+  ],
+  "control": "The twelve own messages of the person get their answers on the board first.",
+  "proof": {
+    "fails_on": [
+      "main 490048fca1 for arrives",
+      "tui/late-message 6c9d171293 for closed and closed-new"
+    ],
+    "passes_on": [
+      "the change of #9444 for arrives",
+      "the change of #9485 for all"
+    ],
+    "by": "tui-claude-23"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 240,
+  "run": "own_question.py",
+  "variants": [
+    {
+      "name": "arrives",
+      "runs": 3,
+      "what": "six messages of the member to the person"
+    },
+    {
+      "name": "closed",
+      "runs": 3,
+      "what": "one is withdrawn, one is answered, on a board where the person wrote before"
+    },
+    {
+      "name": "closed-new",
+      "runs": 3,
+      "what": "the same on a board that was opened new"
+    }
+  ],
+  "automated_by": "board_chat_watch_test.go and board_closed_questions_test.go in go/internal/ops"
+}

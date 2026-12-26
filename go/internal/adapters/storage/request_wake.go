@@ -281,9 +281,13 @@ func readClaimedWakePayload(r records, q releasedWakeIntent, now uint64) (*core.
 	if err != nil || attempt == nil {
 		return nil, err
 	}
+	live := liveWakeRequest
+	if q.SendNow {
+		live = sendNowLive
+	}
 	if attempt.Kind != q.Kind() || attempt.Status != core.AttemptQueued ||
 		attempt.Route.Kind != core.RequestRouteInbox || !matchesIdentity(attempt.Route.Recipient, q.RecipientID) ||
-		!liveWakeRequest(*attempt, now) {
+		!live(*attempt, now) {
 		return nil, nil
 	}
 	wake, err := readRequestWake(r, q.RequestID)
@@ -455,7 +459,8 @@ func settleWakeState(r records, request core.RequestID, recipient core.IdentityI
 
 func settleWakeCapture(r records, request core.RequestID, outcome core.WakeState, now uint64) error {
 	if outcome == core.WakeUnavailable {
-		_, err := r.exec(`DELETE FROM capture_entries WHERE request_id=? AND kind='input'
+		// The message keeps its place; only its link to a turn goes.
+		_, err := r.exec(`UPDATE capture_entries SET batch_id=NULL WHERE request_id=? AND kind='input'
 			AND source='incoming' AND checklist_id IS NULL AND delivery='pending'`, request)
 		return err
 	}
@@ -475,13 +480,11 @@ func settleWakeCapture(r records, request core.RequestID, outcome core.WakeState
 
 func recordWakeCapture(r records, attempt core.RequestAttempt, delivery string, now uint64) error {
 	if delivery != "pending" {
-		result, err := r.exec(`UPDATE capture_entries SET delivery=?2 WHERE request_id=?1 AND kind='input'
-			AND source='incoming' AND checklist_id IS NULL AND delivery='pending'`, attempt.RequestID, delivery)
-		if err != nil {
-			return err
-		}
-		count, err := result.RowsAffected()
-		if err != nil || count != 0 {
+		var batch *string
+		err := r.one(`UPDATE capture_entries SET delivery=?2,created_ms=?3 WHERE request_id=?1 AND kind='input'
+			AND source='incoming' AND checklist_id IS NULL AND delivery='pending' RETURNING batch_id`,
+			attempt.RequestID, delivery, now).Scan(&batch)
+		if err != nil && !isNoRows(err) || batch != nil {
 			return err
 		}
 	}
@@ -512,6 +515,7 @@ func recordWakeCapture(r records, attempt core.RequestAttempt, delivery string, 
 		return err
 	}
 	_, err = r.exec(`INSERT INTO capture_entries(identity_id,batch_id,kind,request_id,source,delivery,created_ms)
-		VALUES (?,?,'input',?,'incoming',?,?) ON CONFLICT DO NOTHING`, binding.IdentityID, batch, attempt.RequestID, delivery, now)
+		VALUES (?,?,'input',?,'incoming',?,?) ON CONFLICT(identity_id,request_id,source) WHERE kind='input'
+		DO UPDATE SET batch_id=excluded.batch_id WHERE batch_id IS NULL`, binding.IdentityID, batch, attempt.RequestID, delivery, now)
 	return err
 }

@@ -212,6 +212,7 @@ func (l *BoardLaunch) Configure(core *Core, startProgram func([]string) error) (
 		popup:        options.Popup,
 		shell:        invoke.LoginShell(),
 		nowMS:        nowMS(),
+		localZone:    time.Local,
 	}
 	app.look = studioLook(app.look)
 	// A real session lists built-in members' terminals and reads the
@@ -523,6 +524,7 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 				a.rosterGen++
 			}
 			a.err, a.view = nil, view
+			a.keepNewerQuestions()
 			// A failed team lookup cannot fetch Digest rules until the
 			// workspace has published a roster with that team.
 			if p := a.reminders; p != nil && p.team.room == "" && priorRoster != a.rosterGen {
@@ -569,6 +571,7 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 // loadBoardView is refresh.rs load for the home view, with the limits
 // sample from the same listing.
 func loadBoardView(core *Core, limits *limitSampler) (*boardView, *SquadError) {
+	began := time.Now()
 	cursor := changeCursor(core)
 	squads, err := ListSquads(core)
 	if err != nil {
@@ -592,7 +595,7 @@ func loadBoardView(core *Core, limits *limitSampler) (*boardView, *SquadError) {
 	if err != nil {
 		return nil, err
 	}
-	view := &boardView{cursor: cursor, home: home, homeRate: rates, refresh: refresh}
+	view := &boardView{began: began, cursor: cursor, home: home, homeRate: rates, refresh: refresh}
 	if limits != nil {
 		view.limits = limits.sample(core, listed, nowMS(), time.Now())
 	}

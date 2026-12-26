@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vite-plus/test';
+import { afterEach, expect, it, test, vi } from 'vite-plus/test';
 import { attachment, decodeText, digest, Envelope } from '@tmt/colab-client';
 import {
   AttachmentObjectChannel,
@@ -218,6 +218,110 @@ it('a lost part leaves the same original unknown, and status continues it withou
   const resumed = calls.slice(calls.findIndex((c) => c.method === 'status') + 1);
   expect((resumed[0] as { index: number }).index).toBe(2);
   expect(resumed.at(-1)!.method).toBe('commit');
+});
+
+const PATIENT = { timeout: 4_000 };
+afterEach(() => void vi.restoreAllMocks());
+/** Holds every part until the test answers it, in any order. */
+async function heldParts(size: number) {
+  // The page's clock stands still unless a test moves it: a busy computer is not a slow line.
+  const clock = { now: 1_000 };
+  vi.spyOn(performance, 'now').mockImplementation(() => clock.now);
+  const waiting = new Map<number, (outcome?: unknown) => void>();
+  const asked: number[] = [];
+  let most = 0;
+  const made = await fixture({
+    script: (request) => {
+      if (request.method !== 'part') return undefined;
+      const { index } = request;
+      asked.push(index);
+      return new Promise((resolve) => {
+        waiting.set(index, (outcome) => {
+          waiting.delete(index);
+          resolve(
+            outcome ?? { ok: { result: 'progress', nextIndex: index + 1, received: index + 1 } },
+          );
+        });
+        most = Math.max(most, waiting.size);
+      });
+    },
+  });
+  const progress: number[] = [];
+  const upload = made.service
+    .upload(input(size), { kind: 'message', messageId }, (sent) => progress.push(sent))
+    .catch((error) => error);
+  return { ...made, clock, waiting, asked, progress, upload, most: () => most };
+}
+
+it('sends up to five parts at once, in order, and its progress never goes back (#9339)', async () => {
+  const { waiting, asked, progress, upload, calls, most } = await heldParts(20 * 32768);
+  const total = 21;
+  for (let index = 0; index < total; index++) {
+    await vi.waitFor(() => expect(waiting.has(index)).toBe(true), PATIENT);
+    waiting.get(index)!();
+  }
+  expect(await upload).not.toBeInstanceOf(Error);
+  expect(asked).toEqual(Array.from({ length: total }, (_, index) => index));
+  expect(most()).toBe(5);
+  expect(progress).toEqual(Array.from({ length: total + 1 }, (_, index) => index));
+  expect(calls.at(-1)!.method).toBe('commit');
+});
+
+it('sends one part at a time while the answers are slow (#9339)', async () => {
+  const { waiting, upload, most, clock } = await heldParts(6 * 32768);
+  for (let index = 0; index < 7; index++) {
+    await vi.waitFor(() => expect(waiting.has(index)).toBe(true), PATIENT);
+    clock.now += 6_000;
+    waiting.get(index)!();
+  }
+  expect(await upload).not.toBeInstanceOf(Error);
+  expect(most()).toBe(1);
+});
+
+for (const { code, failure } of [
+  { code: 'capacity', failure: { kind: 'refused', reason: 'capacity' } },
+  { code: 'unknown', failure: { kind: 'unknown' } },
+])
+  test(`a part answered ${code} ends the upload though later parts are on their way`, async () => {
+    const { waiting, asked, upload, calls } = await heldParts(20 * 32768);
+    for (let index = 0; index < 4; index++) {
+      await vi.waitFor(() => expect(waiting.has(index)).toBe(true), PATIENT);
+      waiting.get(index)!();
+    }
+    await vi.waitFor(() => expect(waiting.size).toBe(5), PATIENT);
+    waiting.get(4)!({ error: code === 'capacity' ? { code, limit: 'namespace-bytes' } : { code } });
+    expect((await upload).failure).toMatchObject(failure);
+    const before = asked.length;
+    for (const answer of waiting.values()) answer({ error: { code: 'conflict' } });
+    await new Promise((resolve) => setTimeout(resolve));
+    // No part leaves after it, and nothing is committed: the store keeps no half file.
+    expect(asked).toHaveLength(before);
+    expect(calls.some(({ method }) => method === 'commit')).toBe(false);
+  });
+
+it('resumes though parts of the earlier connection came in after the status answer (#9339)', async () => {
+  let late = 0;
+  const { service, calls } = await fixture({
+    script: (request) => {
+      if (request.method === 'part' && !late) return { error: { code: 'unknown' } };
+      if (request.method === 'status') {
+        late = 3;
+        return { ok: { result: 'pending', nextIndex: 0, received: 0, expiresAtMs: 5 } };
+      }
+      // The store answers a part that it holds with how far it is.
+      if (request.method === 'part') {
+        const nextIndex = Math.max(late, request.index + 1);
+        return { ok: { result: 'progress', nextIndex, received: nextIndex } };
+      }
+      return undefined;
+    },
+  });
+  const failure = await service
+    .upload(input(), { kind: 'message', messageId }, () => {})
+    .catch((e) => e);
+  const { original } = failure.failure;
+  await service.resume(original, { filename: 'notes.bin', size: 100 * 1024 }, () => {});
+  expect(calls.at(-1)!.method).toBe('commit');
 });
 
 it('a thrown request after the first one left is unknown, never refused', async () => {

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { freePort, run } from './harness/ask.js';
-import { slowLine } from './harness/slow-line.js';
+import { expectLive, expectReconnecting, freePort, run } from './harness/ask.js';
+import { slowDecoder, slowLine } from './harness/slow-line.js';
 import { textEnd } from './harness/structured-page.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
@@ -361,3 +361,120 @@ for (const pageStore of [true, false])
         { pageStore },
       );
     });
+
+// The second cut comes while the page asks what became of the change that the first one hit.
+for (const pageStore of [true, false])
+  test(`an Enter at a cut leaves each letter once, ${pageStore ? 'in' : 'outside'} the page store (#9375)`, async () => {
+    test.setTimeout(180_000);
+    await withWorld(
+      async (world) => {
+        const door = await startDoor(world, await freePort());
+        const { context } = await pairBrowser(world, 'cut');
+        const json = (args: string[]) =>
+          JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
+        for (const second of [400, 800, 1200, 1600])
+          await test.step(`cut again after ${second} ms`, async () => {
+            const { pageId, path } = json(['page', 'create', '--title', 'Cut', '--no-open']) as {
+              pageId: string;
+              path: string;
+            };
+            for (const text of ['Start', 'Other'])
+              json(['block', 'insert', pageId, '--type', 'paragraph', '--text', text]);
+            const page = await context.newPage();
+            const line = await slowLine(page, /\/sync/, 250);
+            await page.goto(new URL(path, `${door.address}/`).href);
+            await expectLive(page);
+            const blocks = page.locator('main [data-block-id]');
+            await blocks.first().click();
+            await page.keyboard.press(textEnd);
+            await page.keyboard.type(' one');
+            await page.keyboard.press('Enter');
+            await page.keyboard.type('two');
+            await page.keyboard.press('Enter');
+            await page.keyboard.type('three');
+            // The first change is stored, and its answer is on the way back.
+            await page.waitForTimeout(150);
+            await line.cut();
+            await page.waitForTimeout(300);
+            line.back();
+            await page.waitForTimeout(second);
+            await line.cut();
+            await page.waitForTimeout(300);
+            line.back();
+            const leaves = ['Start one', 'two', 'three', 'Other'];
+            await expect
+              .soft(async () => {
+                const { blocks } = json(['block', 'ls', pageId]) as { blocks: Stored[] };
+                expect(
+                  blocks.map(({ text }) => (typeof text === 'object' ? text.s : (text ?? ''))),
+                ).toEqual(leaves);
+              })
+              .toPass({ timeout: 30_000 });
+            await expect.soft(blocks).toHaveText(leaves, { useInnerText: true });
+            await page.reload();
+            await expect(blocks).toHaveText(leaves, { useInnerText: true });
+            await page.close();
+          });
+      },
+      undefined,
+      { pageStore },
+    );
+  });
+
+// The cut comes when the page has the change and does not show it yet, and the next connection is as
+// slow to show it.
+test('the lines and the caret stay when a cut comes between a save and its view (#9436)', async () => {
+  test.setTimeout(120_000);
+  await withWorld(
+    async (world) => {
+      const door = await startDoor(world, await freePort());
+      const { context } = await pairBrowser(world, 'between');
+      const json = (args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
+      const { pageId, path } = json(['page', 'create', '--title', 'Cut', '--no-open']) as {
+        pageId: string;
+        path: string;
+      };
+      for (const text of ['Start', 'Other'])
+        json(['block', 'insert', pageId, '--type', 'paragraph', '--text', text]);
+      const page = await context.newPage();
+      const line = await slowLine(page, /\/sync/, 0);
+      const decoder = await slowDecoder(page);
+      await page.goto(new URL(path, `${door.address}/`).href);
+      await expectLive(page);
+      const blocks = page.locator('main [data-block-id]');
+      const lines = (last: string) =>
+        expect(blocks).toHaveText(['Start one', 'two', last, 'Other'], { useInnerText: true });
+      await blocks.first().click();
+      await page.keyboard.press(textEnd);
+      await decoder.hold();
+      await page.keyboard.type(' one');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('two');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('three');
+      await expect.poll(decoder.waiting).toBeGreaterThan(0);
+      await line.cut();
+      await expectReconnecting(page);
+      await lines('three');
+      await page.keyboard.type(' four');
+      await lines('three four');
+      expect(await decoder.waiting()).toBe(0);
+      line.back();
+      await expect.poll(decoder.waiting, { timeout: 30_000 }).toBeGreaterThan(0);
+      await lines('three four');
+      await page.keyboard.type(' five');
+      await decoder.release();
+      await expectLive(page);
+      await expect(async () => {
+        const { blocks } = json(['block', 'ls', pageId]) as { blocks: Stored[] };
+        expect(
+          blocks.map(({ text }) => (typeof text === 'object' ? text.s : (text ?? ''))),
+        ).toEqual(['Start one', 'two', 'three four five', 'Other']);
+      }).toPass({ timeout: 30_000 });
+      await lines('three four five');
+    },
+    undefined,
+    { pageStore: false },
+  );
+});

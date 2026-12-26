@@ -62,7 +62,7 @@ var (
 	helpChatDelivery = helpSection("chat-delivery", "chat delivery", [][2]string{
 		{"direct message", "A person's eligible message goes straight to the agent's pane. Core settles the oldest open request after delivery; capture hooks do not decide eligibility."},
 		{"request fallback", "If Core cannot offer direct input, the composer explains that it sent a request instead. A refusal keeps the draft; uncertain acceptance never resends."},
-		{"Send now", "While Core says the newest message you sent can go now (held for a Digest checklist, or waiting to be typed), a Send now chip and Ctrl-S type it at once. Core decides who may and what the state allows; its sentence is the result, and nothing is retried."},
+		{"Send now", "While a message you sent waits and Core says it can go now (held for a Digest checklist, or waiting to be typed), a Send now chip and Ctrl-S type it at once. With more than one it says Send N waiting: they go oldest first, and it stops at the first that cannot be sent. Core decides who may and what the state allows; its sentence is the result, and nothing is sent again by itself."},
 		{"turn output", "Captured output appears under its message, marked truncated when needed. working… follows Core's pending or bound capture; Missing capture says no turn output was captured; it is never presented as a reply."},
 	})
 	helpEditor = helpSection("editor", "message editor", [][2]string{

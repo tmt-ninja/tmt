@@ -43,6 +43,7 @@ there (Linux and macOS, x64 and arm64), copied from `hashes.sha256` of the match
 [`hosted-test.yml`](../../../../.github/workflows/hosted-test.yml) is a member's manual route to
 affected Go and tooling tests on a pushed head, through
 [`scripts/hosted-test.sh`](../../../../scripts/hosted-test.sh). It takes at most one Linux job each,
+or five for a Go selection with `internal/cli`: its `race-shards.py` parts and one for the rest. It
 does not dispatch while PR CI or the merge queue waits for runners, and gates nothing.
 Its selection reads the CI component map; unlike PR CI it narrows Go to changed packages and their
 importers, so a green result is not merge evidence.
@@ -151,7 +152,9 @@ This keeps ordinary dispatch checks and never files a scheduled failure report.
 At 02:37 UTC on main, the full race matrix includes the workspace budget pass
 and two shards each for Colab page, serve and colabcmd. Each selected Colab
 test in these packages runs with the page store both off and on. The collector
-verifies the exact shard union and nativecompat complement. A failed nightly
+verifies the exact shard union and nativecompat complement. One round of
+`BenchmarkPageStore` shows that it still runs, with no limit on its times; no
+pull request runs it, but a dispatch does. A failed nightly
 run opens or updates one issue.
 
 Linux Go CI workers restore the module and build caches by OS, architecture

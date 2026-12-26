@@ -126,30 +126,38 @@ thread. Those windows are
 bounded and shared, so the painted conversation (`pane_output_enabled`, Replies pane visible)
 also reads its agent's own newest eight once per activation (`SelectedRead::Finals`,
 `requests.list` with `originatorId`, `recipientId`, `view:"results"`); a core that refuses
-that form leaves the windows as the only source. Once the finals are in, the same
-conversation reads the user's own sends to that agent on activation and after
-an acquired workspace refresh
-(`SelectedRead::Sent`): one `requests.list` of the agent's recipient history filtered to this
-sender (newest 20 of core's newest-50 page), then `requests.show` for at most five full prompts that
-their preview cuts, the timeline does not hold and the worker has not read yet, newest first; the worker caches texts (and gone prompts) by request ID, so
-a later read of the same agent fetches the next unseen ones and a settled selection costs one list.
-A cut preview whose prompt is not read yet ends in `…`; only a prompt core no longer retains is
-marked truncated with `tmt x show <request>`. They are
-`Detail.sent`; the legacy renderer places them among acquired exchanges by their
-public clocks, while a committed timeline owns its own order; a live session entry
-with the same request ID replaces its restored copy, so sends survive an Ops restart and are not
-capped by the session's own list. The same page gives the messages of other senders that still
-wait for delivery (`waitsForDelivery`): Talk lists the newest 20 from their previews, counts the
-older ones, and offers no Send now; the filter treats them like delivered ones. The same read carries Core's
+that form leaves the windows as the only source. The user's own sends to that agent and what became
+of them come from the committed stream, read with `includeWaiting` (`timelinePage.sentBy`): every
+message is there from the moment it was sent, whoever sent it, page by page like the rest. A state
+that is stale reads the newest page again. Further back, to the oldest held message that waits, it reads
+at most once in `farReadMS`, and after the person's own send-now; a skipped one follows by itself.
+Between two refreshes `board_chat_watch.go` looks at `changes.cursor` once a second while a chat is
+open, without a frame before it. When the cursor moved, it reads the newest page alone, never further
+back; a page that says the same paints nothing. With it goes one `board.inbox` read of this agent alone
+(`originatorId`): its open questions to the person replace `waitingOnYou` in its rows, and a refresh
+that began before that look does not undo it (`keepNewerQuestions`).
+A question that is answered or withdrawn stands at its own time with its state and the person's answer:
+`readClosedQuestions` (`board_closed_questions.go`) lists the person's conversation with the agent
+(`requests.list`, `view:"conversation"`) as far back as the held page. A chat that opens shows its page
+first; then each look reads at most `closedTexts` texts, newest first. The transcript paints
+questions only from `convSession.finals`; the session keeps no copy of its own.
+Only for a Core that refuses `includeWaiting` does the board keep the list beside the stream
+(`sentKey.readWith`): one `requests.list` of the agent's recipient history, the newest 20 own sends
+and the messages of others that still wait (`waitsForDelivery`), with at most five full prompts a read.
+They are `Detail.sent`; a live session entry
+with the same request ID replaces its restored copy, so sends survive an Ops restart. They carry Core's
 [message state](../../../../contracts/request-response-v1.md#message-state) and passthrough
 capture by exact sender/recipient/request ID. Delivery labels keep `reason.text`
 verbatim, beside a mark from Core's state and its supplied countdown; capture and
-local activity never override that line. A `not_sent` request that can still go waits (`○`);
+local activity never override that line, except that an answered message says `answered` and when.
+In the stream each own message has one row for it from the start, cut to the width; only a text that
+tells the person what to do may take more (`statusRow`). A `not_sent` request that can still go waits (`○`);
 only one that cannot failed (`✕`). The ordered send worker also observes the
 accepted request once through `requests.show`. Missing state keeps the legacy
-local label. The same `messageState.canSendNow` of the newest own message drives the Send now
-chip below the last message, or at the right end of the row above the composer when the chat fills its pane, with `Ctrl-S` (an authored binding wins outside the
-editor): one `tmt send-now` per press as the person, the chip disabled until Core answers, and
+local label. While `messageState.canSendNow` holds for an own message, the Send now
+chip is below the last message, or at the right end of the row above the composer when the chat fills its pane, with `Ctrl-S` (an authored binding wins outside the
+editor). With more than one it says `Send N waiting`: one `tmt send-now` each as the person, oldest first, up to the first that
+cannot go. Nothing is sent without that press. The chip is disabled until Core answers, and
 the notice is Core's sentence or the re-read state label, never local wording.
 That one `requests.show` answer also updates the message above it (`observeSent`), and a
 conversation read already under way is dropped as older. A held reply ends its message's
@@ -161,17 +169,51 @@ back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). These rules keep
 - What comes and goes takes no row from the chat. The working status line and a full chat's Send now
   chip share the empty row above the composer.
 - A message of this session keeps its card, header and state line from the send to the answer. One
-  that Core has not committed yet stays at the end.
+  that has not reached the agent stays at the end; any other stands by its time, also when Core's
+  stream does not hold it.
+- For whom a text is, is decided in one place (`board_reports.go`): `timelineSender.other` for a message,
+  `addressees` for a reply, `reportAfter` for a turn's last text. Who asked for a turn is decided in
+  `askedTurns.own`, for notes, last text and report: whoever wrote a part of it, whoever began it. A last text for
+  the viewer hides the same words as a reply to another agent (`repeats`). Header, colour and filter all use it, and
+  nothing is hidden, muted or folded when Core does not know the sender.
+- With "You + agent", the last text of a turn that only others started is one row: its first line, then after
+  whom and when. The names yield to a number, then only the age stays. A click opens and closes it, and Enter
+  does right after `[` or `]` landed on it. It keeps its place on the screen unless its text
+  needs the room, and an open one stays open.
+  While it is written nothing of it shows, so it never folds away.
 - With "You + agent", messages between agents take the place of the empty row between two shown
-  messages, and none after the last one. Notes and the last text show only for a turn that the viewer
-  asked for, and stand with that turn. A note whose message the page does not hold stays out.
+  messages, and none after the last one. The last text shows only for a turn that the viewer
+  asked for. Notes show, live and afterwards, from when the viewer's message is taken, also in a turn that others
+  started or joined (`turnBatchIds`); those of a turn that only others asked for stay out. When nothing
+  says who asked, they show while the turn runs.
+- A note stands by its time (`board_notes.go`; `atMs` of `working.read`), between the messages of its turn too,
+  and never by when the board saw it. Without a time, from an older Core, it stands above the answer of its
+  turn and until then at the end.
 - A note waits for the read that brings its message. A turn's last text stays until its answer is
   there and then goes in the same frame. Both waits end: after two reads, and after 10 s, or 3 s
   once Core let the text go. Each `working.read` asks for at most one more read of the stream while
   something waits; a read that is applied asks for none.
 - Nothing at the end looks live while the agent is idle. Notes of a turn without an answer stand with
   its message. Those that name no turn in the page, such as in a board opened later, stay out.
-- Rows that still leave the end become empty rows, which the next content fills.
+- Rows that still leave the end become empty rows, which the next content fills. They go once when the
+  turn ends without an answer, unless the person reads further up, and at once when the filter or the
+  size changes.
+- The filter works on the rows that the board holds and waits for no read. Drawn text of hidden
+  messages is kept. While it leaves room in the pane, the board reads older pages one at a time and
+  says "Reading older messages…" in the last empty row.
+- A message stands where it was sent, also when a turn takes it after later ones. Its answer comes at
+  the end, when it is written. If something stands between the two, the title of the answer names the
+  message (`answersLate`: the quote yields first, then the time), the state row of the message goes to
+  the answer, and the line at the end says on which message the turn works (`earlierWork`).
+- What the board knows from before the loaded page waits for the older page that has its place.
+  Messages that still wait for delivery and open questions stay in view. An older page never moves the
+  text in view, except after Home, which goes on to the top of that page.
+- The place of a reader is a message and the rows from it (`board_chat_place.go`). It holds through the
+  filter, on and off, and over a reload, which reads older pages up to a limit to find it.
+- Names in a header keep their letters; the time gives way first. A state line that only explains drops
+  its reason when it does not fit; one that can name a next step wraps. No row starts with a closing
+  mark. A lone CR in a message breaks the drawn row,
+  while the stored text keeps its bytes.
 
 When Core publishes `responses.timeline`, the selected worker acquires its committed
 conversation stream and canonical response bodies together. `conversation::committed`
@@ -185,10 +227,9 @@ request's retained first-answer copy only through the same `responseId`.
 `conversation::timeline` is the single renderer for this stream and the legacy
 observations. Inputs and agent replies use the existing reply-block primitives;
 captured answers have an `in turn` header without a second `turn output` or `pane
-output` heading. Sender and source attribution come from the frozen acknowledgment
-keys where complete: the viewer's key keeps normal styling, only other senders mute
-the reply. Empty keys, or a truncated set without the viewer, use the immediately
-preceding same-batch input group; unknown page-start attribution remains normal.
+output` heading. A text is headed and coloured by whom it is for (see the rules above): a
+reply to another sender names it and is muted; a last text after others' messages names them
+and is normal; unknown page-start attribution remains normal.
 Unknown input senders stay unknown, uncertain delivery is labelled, and only explicit
 Core failure entries paint a failure caption. Local outgoing entries own optimistic
 input/send state, never a second reply body. Each body keeps source/copy/quote

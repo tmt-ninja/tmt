@@ -105,6 +105,19 @@ it.each([50, 70, 120, 600, 3900])('sends a paste of %i KB as one change', async 
   await landed;
 });
 
+it('knows what a change can take once the serve told where the page is stored', () => {
+  const channel = new PageChannel();
+  expect(channel.told).toBe(false);
+  connect(channel);
+  expect(channel.told).toBe(true);
+  // Known of the page, also while it waits for the next connection.
+  channel.disconnect();
+  expect(channel.told).toBe(true);
+  const signed = new PageChannel();
+  connect(signed, { stored: false, changeBytes: undefined });
+  expect([signed.told, signed.page]).toEqual([true, undefined]);
+});
+
 // What names each paragraph counts too, so many of them pass 64 KiB with less text than one does.
 it.each([1, 10, 70, 200])('sends %i paragraphs of any size around one frame', async (blocks) => {
   const channel = new PageChannel();

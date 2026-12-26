@@ -27,6 +27,9 @@
   color: var(--tmt-ui-color-working);
   flex: none;
 }
+.answered-strip[data-state='undelivered'] :is(.answered-strip-mark, .answered-strip-sending) {
+  color: var(--tmt-ui-color-blocked);
+}
 .answered-strip-title {
   font-weight: 600;
   overflow: hidden;
@@ -43,7 +46,7 @@
   white-space: nowrap;
 }
 /* The words beside it never squeeze the answer out of a narrow line: the title gives way. */
-.answered-strip[data-state='sending'] .question-line-answer {
+.answered-strip:is([data-state='sending'], [data-state='undelivered']) .question-line-answer {
   min-width: 4em;
 }
 .answered-strip-sending {

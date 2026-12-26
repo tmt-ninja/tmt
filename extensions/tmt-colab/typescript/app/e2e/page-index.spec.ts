@@ -329,3 +329,32 @@ test('Home fills only uncached visible title rows, including under StrictMode', 
   expect(new Set(completed.map((read) => read.id)).size).toBe(completed.length);
   expect(completed.length).toBeLessThanOrEqual(24);
 });
+
+test('Home keeps the titles it read when the list is read again (#9407)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 600 });
+  await page.goto('/');
+  const call = (method: string, argument?: string) =>
+    page.evaluate(
+      async ([method, argument]) => {
+        const path = '/test/page-index-browser.tsx';
+        return (await import(path))[method!](argument);
+      },
+      [method, argument],
+    );
+  await page.evaluate(async () => {
+    const path = '/test/page-index-browser.tsx';
+    await (await import(path)).mountPageIndex('missing');
+  });
+  const reads = async () =>
+    ((await call('titleReadCalls')) as { id: string }[]).map((read) => read.id);
+  const links = page.locator('#index-fixture [data-page-id]').getByRole('link');
+  await expect(links.nth(1)).toHaveText(/^Loaded /);
+  const title = await links.nth(1).textContent();
+  for (let time = 0; time < 3; time++) {
+    await call('readListAgain');
+    await expect(links.nth(1)).toHaveText(title!);
+  }
+  const all = await reads();
+  expect(all.length).toBeGreaterThan(1);
+  expect(new Set(all).size).toBe(all.length);
+});

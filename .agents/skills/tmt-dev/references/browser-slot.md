@@ -13,13 +13,13 @@ scripts/browser-slot.sh --quick [--wait-min <n>] -- <command>
 ```
 
 Two heavy jobs run at once per host, and more only while the host has room, which
-includes more than 100 GiB free on `/`; `--status` says why it does not.
-`--quick` has one place of its own for a job that ends within 60 seconds, such as
-a focused test or an incremental build; a longer one is stopped with exit 76, so
+includes more than 60 GiB free on `/`; `--status` says why it does not.
+`--quick` has one place of its own for a job that ends within 3 minutes, such as
+a focused test or the build of one app or package; a longer one is stopped with exit 76, so
 run it with `--heavy`. Waiters are served in order, for up to 3 hours by
 default. Exit 75 means no place came in time and the command did not run; it is
 not a test result. A call below a command that holds a place passes through. No
-new place is given while a browser run waits for the host to calm down; after 10
+new heavy place is given while a browser run waits for the host to calm down; after 10
 minutes of that the heavy line gets a turn of up to 10 minutes. A benchmark
 (started below a `bb<number>-` directory) gets a place only when no other job waits.
 

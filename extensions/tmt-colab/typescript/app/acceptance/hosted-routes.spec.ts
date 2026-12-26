@@ -568,6 +568,15 @@ test('hosted routes start below the pill and scroll behind it without clipping o
               const view = route.mode === 'Pages only' ? 'pages' : 'todos';
               await expect(page).toHaveURL(new RegExp(`[?&]view=${view}(?:&|$)`));
             }
+            // The heading stands while the catalog is still read: the list is there with its rows.
+            if (route.name === 'all-pages')
+              await expect(
+                page
+                  .locator('.home[data-page-list]')
+                  .getByRole('row')
+                  .filter({ hasText: 'Private catalog page' })
+                  .first(),
+              ).toBeVisible();
             if ('heading' in route && route.heading)
               await expectContentStart(page, route.name, route.heading, width, theme);
             const workRows =
@@ -862,6 +871,9 @@ test('Work tabs scroll from the keyboard and restore their exact position on bro
         const openView = async () => {
           await page.goto(url);
           await expect(frame.getByRole('heading', { name: 'Work', exact: true })).toBeVisible();
+          // While the list loads, a frame of its own stands here and scrolls too. The list's frame
+          // takes its place and starts at the top (#8938).
+          await expect(frame.locator('.work-frame-tabs')).not.toHaveAttribute('inert');
           await expect
             .poll(() => frame.evaluate((node) => node.scrollHeight - node.clientHeight))
             .toBeGreaterThan(48);

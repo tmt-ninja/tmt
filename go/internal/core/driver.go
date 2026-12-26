@@ -30,6 +30,11 @@ var nativeResumeRuntimes = [...]DriverName{DriverClaude, DriverCodex, "agy", "pi
 // several queued prompts. This never folds them into a running turn.
 func (d DriverName) CombinesQueuedPrompts() bool { return d == DriverAgy }
 
+// JoinsTypedTexts reports whether texts that TMT typed at one moment can reach
+// the agent as one prompt, and whether a missing prompt event is a sign that it
+// did not take a text. Measured for Claude Code 2.1.358 only.
+func (d DriverName) JoinsTypedTexts() bool { return d == DriverClaude }
+
 // CapturesReplies selects drivers whose verified turn-end hook answers a
 // delivered request without giving the model a reply command or receipt.
 func (d DriverName) CapturesReplies() bool {

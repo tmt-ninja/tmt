@@ -176,6 +176,32 @@ it('refuses a lagging peer tab write to a key the stream already holds, and the 
   }
 });
 
+it('refuses a write to a key its own document holds, and goes on with its decoder (#8174)', async () => {
+  const t = await tabs();
+  try {
+    await t.leader.submitOwnRecords([{ root: 'messages', key, value: ledger('2', 'accepted') }]);
+    // Another tab wrote it between this tab's last look and now: the record is in the document.
+    const refused = await t.leader
+      .submitOwnRecords([{ root: 'messages', key, value: ledger('2', 'uncertain') }])
+      .then(
+        () => 'accepted',
+        (error: Error) => error.constructor.name,
+      );
+    expect(refused).toBe('OwnRecordConflict');
+    expect(t.leaderConnection.append).toHaveBeenCalledOnce();
+    expect(t.leaderConnection.close).not.toHaveBeenCalled();
+    await t.leader.submitOwnRecords([
+      { root: 'messages', key: `${operation}:3`, value: ledger('3', 'accepted') },
+    ]);
+    expect(await t.accepted()).toMatchObject({
+      messages: { [key]: ledger('2', 'accepted'), [`${operation}:3`]: ledger('3', 'accepted') },
+    });
+  } finally {
+    t.leader.close();
+    t.peer.close();
+  }
+});
+
 it('accepts a byte-identical write to a key the stream already holds as already present', async () => {
   const t = await tabs();
   try {

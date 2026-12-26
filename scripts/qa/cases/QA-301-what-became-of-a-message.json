@@ -1,0 +1,75 @@
+{
+  "id": "QA-301",
+  "title": "What became of a person's message to an agent",
+  "area": "messages",
+  "severity": "high",
+  "origin": [
+    9365
+  ],
+  "start": [
+    "One idle stand-in Claude in a private tmux pane, and a person who writes to it."
+  ],
+  "steps": [
+    "Let an agent's message and the person's message arrive before one Enter.",
+    "Send a message during whose turn a background command of the agent ends.",
+    "Send a message that a dialog of the agent takes, let the agent do another turn, and wait 60 seconds.",
+    "Send /compact, which starts no turn, and wait 60 seconds."
+  ],
+  "expect": [
+    "Both messages reach the agent as one prompt, and the person's message reads answered.",
+    "The message is answered by the turn's final message.",
+    "The lost message is never said to be worked on or answered. After 60 seconds it is unconfirmed and names the next step. Nothing was sent again.",
+    "The command reads as sent, and never as a missing answer."
+  ],
+  "symptom": [
+    "The chat says \"delivered\" or \"the agent has started on it\" for a message that never arrived, or \"no answer captured\" above the answer. Later the message is gone from the chat."
+  ],
+  "control": "A first message of the person is answered.",
+  "proof": {
+    "fails_on": [
+      "a build of a46a98b56b (main after 5.0.0-alpha.966), all four variants on macOS"
+    ],
+    "passes_on": [
+      "the change of #9365, group A, all four variants on macOS"
+    ],
+    "by": "tui-claude-25"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 150,
+  "run": "own_message.py",
+  "variants": [
+    {
+      "name": "one-prompt",
+      "what": "Two messages are submitted by one Enter.",
+      "runs": 3
+    },
+    {
+      "name": "report",
+      "what": "A background command ends during the turn.",
+      "runs": 3
+    },
+    {
+      "name": "lost",
+      "what": "The agent never takes the text.",
+      "runs": 2
+    },
+    {
+      "name": "command",
+      "what": "A command of the agent starts no turn.",
+      "runs": 2
+    }
+  ],
+  "automated_by": "The storage and core tests of prompt matching and message state cover the rules; none uses a terminal."
+}

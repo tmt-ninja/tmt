@@ -8,7 +8,7 @@ import { threadCard, threadNeedsYou } from './comments-listing.js';
 import { compactRelativeTime } from './display-time.js';
 import type { ComposerConnectionPresentation } from './router.js';
 import { AttachmentDropPanel } from './attachment-drop.js';
-import type { CreatorTarget } from './creator-default.js';
+import type { RegisteredAgent } from './question-registry.js';
 import { ArrowLeft, Check, MessagesSquare, RotateCcw } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { BrowserAction, BrowserIconAction, BusyMark } from '@tmt/browser-ui/react';
@@ -500,7 +500,7 @@ export const AnchorGoneContext = createContext<(anchor: ThreadAnchor) => boolean
 
 export type ThreadWindowProps = {
   number?: number;
-  creationRecipient?: CreatorTarget;
+  owner?: RegisteredAgent;
   /** Absent until the first committed turn; the composer stays in this same window. */
   thread?: ThreadView;
   anchor?: ThreadAnchor;
@@ -553,7 +553,7 @@ export function ThreadWindow({
   anchor: initialAnchor,
   wholeBlock,
   subject,
-  creationRecipient,
+  owner,
   attached,
   anchorsChecked,
   selection,
@@ -817,7 +817,7 @@ export function ThreadWindow({
                       connectionPresentation={connectionPresentation}
                       recoveryRequired={connectionPresentation?.phase === 'reconnecting'}
                       archived={archived}
-                      creationRecipient={creationRecipient}
+                      owner={owner}
                       binding={ask}
                       discussion={binding}
                       anchor={thread.anchor}
@@ -928,7 +928,7 @@ export function ThreadWindow({
 
 export function ThreadPanel({
   numbers: suppliedNumbers,
-  creationRecipient,
+  owner,
   hideHeader = false,
   blockPage = false,
   threads,
@@ -959,7 +959,7 @@ export function ThreadPanel({
   onOpen,
   blockText,
 }: {
-  creationRecipient?: CreatorTarget;
+  owner?: RegisteredAgent;
   hideHeader?: boolean;
   blockPage?: boolean;
   threads: readonly ThreadView[];
@@ -979,8 +979,8 @@ export function ThreadPanel({
   /** A selection's window leads Comments: the selected thread stays mounted under it, hidden. */
   concealed?: boolean;
   close(): void;
-  /** Changes when the composer should remount for newly loaded or recovered drafts without remounting history. */
-  composerKey?: string;
+  /** Changes when this thread's composer should remount for newly loaded or recovered drafts without remounting history. */
+  composerKey?(ref: DiscussionRef): string;
   draft?(ref: DiscussionRef): ComposerEdit | undefined;
   onDraft?(ref: DiscussionRef, edit: ComposerEdit): void;
   presentations?: readonly ThreadPresentation[];
@@ -1088,7 +1088,7 @@ export function ThreadPanel({
           key={id}
           connectionPresentation={connectionPresentation}
           archived={archived}
-          creationRecipient={creationRecipient}
+          owner={owner}
           thread={thread}
           number={numbers.get(id)}
           attached={resolved.includes(id)}
@@ -1101,7 +1101,7 @@ export function ThreadPanel({
           title={title}
           close={close}
           blocked={blocked}
-          composerKey={composerKey}
+          composerKey={composerKey?.(thread.ref)}
           initialEdit={draft?.(thread.ref)}
           onDraft={(edit) => onDraft?.(thread.ref, edit)}
           onBusy={onBusy}

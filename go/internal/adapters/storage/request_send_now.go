@@ -41,7 +41,7 @@ func (s *RequestService) ReleaseSendNow(ctx context.Context, ref core.RequestRef
 		if !ordinaryInboxRequest(*attempt, policy) {
 			return sendNowRefusal("SEND_NOW_NOT_APPLICABLE", "it is not an ordinary message to an agent")
 		}
-		if !liveWakeRequest(*attempt, now) {
+		if !sendNowLive(*attempt, now) {
 			return sendNowRefusal("SEND_NOW_CLOSED", "it already has an answer, or was withdrawn or expired")
 		}
 		recipient := *attempt.Route.Recipient
@@ -80,9 +80,16 @@ func (s *RequestService) ReleaseSendNow(ctx context.Context, ref core.RequestRef
 	return release, nil
 }
 
+// sendNowLive is whether a message can still be sent early: its answer is
+// accepted and its text is there. Release, payload and page share it.
+func sendNowLive(a core.RequestAttempt, now uint64) bool {
+	text, ok := core.RetentionDeadline(a.PreparedAtMs, a.RetentionDays)
+	return a.ResponseSubmittedAtMs == nil && a.Withdrawal == nil && now < a.RetentionExpiresAtMs &&
+		ok && now < text && !core.ResponseDeadlinePassed(now, a.PreparedAtMs, a.ExpiresAtMs)
+}
+
 func ordinaryInboxRequest(attempt core.RequestAttempt, policy storedPolicy) bool {
-	return attempt.Kind == core.RequestKindRequest && attempt.Route.Kind == core.RequestRouteInbox &&
-		policy.automatic && policy.mode == string(core.RequestDeliveryRequest)
+	return attempt.Kind == core.RequestKindRequest && attempt.Route.Kind == core.RequestRouteInbox && policy.ordinary()
 }
 
 func sendNowCaller(r records, attempt core.RequestAttempt, id core.IdentityID) (bool, error) {

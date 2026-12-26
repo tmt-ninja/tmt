@@ -10,6 +10,14 @@ const capturePinned = `(recent_responses.kept_owner_identity_id IS NOT NULL OR E
 		SELECT 1 FROM request_attempts a WHERE a.kept_capture_sequence=recent_responses.sequence
 		AND a.keep_reply=1 AND a.keep_removed=0))`
 
+// messageStillWaits is a message that nobody took yet, at ?now. It stays as
+// long as its request: the seven days of an entry count from when it was
+// taken, which is when delivery leaves pending and created_ms is set again.
+func messageStillWaits(now string) string {
+	return "(delivery='pending' AND kind='input' AND source='incoming' AND EXISTS(SELECT 1 FROM request_attempts a " +
+		"WHERE a.request_id=capture_entries.request_id AND a.retention_expires_at_ms>" + now + "))"
+}
+
 // Native capture_batches.rs::prune records the highest missing sequence before
 // removing expired links, then drops old batches only after their last link.
 func pruneCaptureTimeline(r records, id core.IdentityID, now uint64) error {
@@ -18,7 +26,7 @@ func pruneCaptureTimeline(r records, id core.IdentityID, now uint64) error {
 	// Old empty batches can still be due even when there are no old entries.
 	var through int64
 	err := r.one(`SELECT MAX(sequence) FROM capture_entries INDEXED BY capture_entries_expiry
-		WHERE identity_id=?1 AND created_ms<=?2 GROUP BY identity_id`, id, cutoff).Scan(&through)
+		WHERE identity_id=?1 AND created_ms<=?2 AND NOT `+messageStillWaits("?3")+` GROUP BY identity_id`, id, cutoff, now).Scan(&through)
 	if err != nil && !isNoRows(err) {
 		return err
 	}
@@ -27,7 +35,7 @@ func pruneCaptureTimeline(r records, id core.IdentityID, now uint64) error {
 			ON CONFLICT(identity_id) DO UPDATE SET through_sequence=MAX(through_sequence,excluded.through_sequence)`, id, through); err != nil {
 			return err
 		}
-		if _, err := r.exec("DELETE FROM capture_entries WHERE identity_id=? AND created_ms<=?", id, cutoff); err != nil {
+		if _, err := r.exec("DELETE FROM capture_entries WHERE identity_id=?1 AND created_ms<=?2 AND NOT "+messageStillWaits("?3"), id, cutoff, now); err != nil {
 			return err
 		}
 	}

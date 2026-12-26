@@ -39,7 +39,16 @@ func (a *boardApp) toggleOnlyUs() {
 // usKey takes ctrl-o and alt-up/down wherever the chat is on screen, also
 // while a message is being written; [ and ] step when nothing is typed.
 func (a *boardApp) usKey(key tui.KeyEvent) bool {
-	if key.Kind == tui.KeyRelease || a.glance.editing || a.usScope() == nil {
+	if key.Kind == tui.KeyRelease {
+		return false
+	}
+	report := a.chosenReport()
+	if key.Modifiers == 0 && key.Code.Kind == tui.KeyEnter && report != "" {
+		a.toggleReport(report)
+		return true
+	}
+	a.conversation.chosen = ""
+	if a.glance.editing || a.usScope() == nil {
 		return false
 	}
 	switch {
@@ -65,6 +74,7 @@ func (a *boardApp) usMouse(event tui.MouseEvent) bool {
 	if !left(event, tui.MouseDown) || a.modalOpen() {
 		return false
 	}
+	a.conversation.chosen = ""
 	for _, hit := range a.conversation.usHits {
 		if hit.area.Contains(tui.Position{X: event.Column, Y: event.Row}) {
 			hit.act(a)
@@ -127,7 +137,12 @@ func (a *boardApp) stepOurs(step int) {
 	session.setFollow(false)
 	session.ourAt = ours[at].key
 	session.keptAnchor = &keptAnchor{key: ours[at].key, untilMS: nowMS() + keptHighlightMS}
-	a.say("You and " + a.conversationAgentName() + " · " + itoa(at+1) + " of " + itoa(len(ours)))
+	a.conversation.chosen = ours[at].key
+	said := "You and " + a.conversationAgentName() + " · " + itoa(at+1) + " of " + itoa(len(ours))
+	if report := a.chosenReport(); report != "" {
+		said += map[bool]string{true: " · Enter opens it", false: " · Enter closes it"}[session.folded(report)]
+	}
+	a.say(said)
 }
 
 // memberControls are the chat header's buttons, widest wording first.
@@ -192,11 +207,12 @@ func (a *boardApp) memberControls(target OpsTarget) *memberControls {
 		words := []string{" ^O  Everyone ", " ^O All "}
 		style := idle
 		if a.onlyUs {
-			hidden := ""
+			words = []string{" ^O  You + agent ", " ^O You "}
 			if session := a.conversation.sessions[keyOf(a.viewerID(), target.Identity)]; session != nil && session.rendered != nil && session.rendered.hidden > 0 {
-				hidden = " · " + itoa(session.rendered.hidden) + " hidden"
+				hidden := itoa(session.rendered.hidden) + " hidden "
+				words = []string{" ^O  You + agent · " + hidden, " ^O You · " + hidden, " ^O " + hidden}
 			}
-			words, style = []string{" ^O  You + agent" + hidden + " ", " ^O You "}, a.look.focusStyle()
+			style = a.look.focusStyle()
 		}
 		c.parts = append(c.parts, usControl{words: words, style: style, hover: hot, act: (*boardApp).toggleOnlyUs},
 			usControl{words: []string{" [ "}, style: idle, hover: hot, act: func(a *boardApp) { a.stepOurs(-1) }},

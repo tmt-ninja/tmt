@@ -124,6 +124,13 @@ type conversationKey struct {
 	keepReply string
 }
 
+// keepReplyStateSQL is what became of a wish to keep the reply, "" without one.
+func keepReplyStateSQL(now, floor string) string {
+	return "CASE WHEN a.keep_reply=0 THEN '' WHEN a.keep_removed=1 THEN 'removed' " +
+		"WHEN response.request_id IS NOT NULL OR a.kept_capture_sequence IS NOT NULL THEN 'kept' " +
+		"WHEN " + keptRequestPendingSQL(now, floor) + " THEN 'pending' ELSE 'notKept' END"
+}
+
 func readConversationKeys(r records, q ConversationHistoryQuery, now uint64) ([]conversationKey, error) {
 	before := "?3 IS NULL AND ?4 IS NULL"
 	var timestamp *uint64
@@ -136,10 +143,7 @@ func readConversationKeys(r records, q ConversationHistoryQuery, now uint64) ([]
 	// ranges carry only bounded previews and per-item change and keep metadata.
 	selectRow := "SELECT a.prepared_at_ms AS prepared_at_ms,a.request_id AS request_id," +
 		historyPromptPrefixSQL + "," + historyReplyCountSQL + "," + historyResponsePrefixSQL + ",response.body_bytes," + conversationSides + "," +
-		"CASE WHEN a.keep_reply=0 OR a.originator_identity_id IS NOT ?1 THEN '' " +
-		"WHEN a.keep_removed=1 THEN 'removed' " +
-		"WHEN response.request_id IS NOT NULL OR a.kept_capture_sequence IS NOT NULL THEN 'kept' " +
-		"WHEN " + keptRequestPendingSQL("?5", "(?5-?8)") + " THEN 'pending' ELSE 'notKept' END " +
+		"CASE WHEN a.originator_identity_id IS NOT ?1 THEN '' ELSE " + keepReplyStateSQL("?5", "(?5-?8)") + " END " +
 		"FROM request_attempts AS a INDEXED BY request_history_pair" + historyResponseJoinSQL + " WHERE "
 	query := selectRow + conversationToMember + " AND a.retention_expires_at_ms>?5 AND (" + before + ") " +
 		"UNION ALL " + selectRow + conversationFromMember + " AND a.retention_expires_at_ms>?5 AND (" + before + ") " +

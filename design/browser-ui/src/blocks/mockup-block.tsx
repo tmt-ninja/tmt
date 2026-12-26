@@ -822,6 +822,9 @@ function MockupStage({
     const node = content.current;
     if (!node) return;
     const update = () => {
+      // A hidden screen has no box: it keeps the size it drew, and a root filled then would stay
+      // filled (#9336). The observer calls again when it shows.
+      if (!node.getClientRects().length) return;
       if (fit) {
         if (measure) fillCollapsingRoots(node);
         needRef.current?.(measure ? Math.max(reported, minContentWidth(node)) : reported);
@@ -834,8 +837,7 @@ function MockupStage({
       // Content that says it is loading (a frame drawing new markup) keeps the height the stage
       // has, so the page does not shrink and jump back. So does a frame that has drawn but not yet
       // reported its height: it measures at most its 1px edge until it does, and the stage
-      // dropped its reserved height for that moment (a shift on the first draw). A hidden screen
-      // measures nothing and keeps its height too.
+      // dropped its reserved height for that moment (a shift on the first draw).
       const busy = node.querySelector('[aria-busy="true"]') !== null;
       const sized = drawn > 1;
       setHeight((now) => ((busy || !sized) && drawn < now ? now : drawn));

@@ -83,7 +83,7 @@ func (app application) talkReplyCapture(ctx context.Context, plan talkPlan, reci
 		// state_error's Repository branch is only correlated: the request,
 		// no target (talk_command.rs:182-188, 204-224).
 		fallback := &output.Failure{Code: "REQUEST_STATE_ERROR", Message: "Request state failed before transport; no message was sent.", Status: 1}
-		failure := storageAccessFailure(plan.root, err, "No message was sent; inspect the retained request before retrying.", fallback)
+		failure := requestStorageFailure(plan.root, err, "No message was sent; inspect the retained request before retrying.", fallback)
 		failure.Request = request
 		failure.Suggestion = fmt.Sprintf("Inspect with '"+flavor.Binary+" result %s' and '"+flavor.Binary+" check %s' before deciding whether to retry.", id, plan.target)
 		return false, failure

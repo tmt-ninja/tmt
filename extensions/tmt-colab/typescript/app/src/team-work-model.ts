@@ -161,7 +161,7 @@ export function teamTree(pages: readonly PageSummary[]): TeamTree {
     });
   }
   for (const page of live) {
-    if (byPage.has(page.id) || !page.summary?.fields?.owner) continue;
+    if (byPage.has(page.id) || !page.summary?.fields?.agent) continue;
     const work = workAncestor(page, byId);
     if (work) byPage.get(work)!.agents.push(page);
   }

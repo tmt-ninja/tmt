@@ -82,6 +82,7 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 		return
 	}
 	look := a.look
+	a.conversation.resized(buffer.Area)
 	w := &paneWriter{app: a, buffer: buffer, area: area, y: area.Y}
 	retained := a.retainedSearchTarget()
 	if retained == nil && !a.selectionVisible() {
@@ -249,6 +250,9 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	}
 	height := min(a.exchangeHeight(area.Width, *recipient), content.Height)
 	a.renderExchange(buffer, tui.NewRect(content.X, content.Y, content.Width, height), *recipient, retained == nil)
+	if retained == nil {
+		a.fillChat(buffer, content, height)
+	}
 	between := tui.NewRect(content.X, content.Bottom(), content.Width, 1)
 	if send := a.conversation.sendNowBetween; send != nil && gap > 0 {
 		// A chat that fills its pane has no row of its own for Send now.
@@ -257,7 +261,7 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 		chip.X = between.Right() - chip.Width
 		between.Width -= chip.Width
 		name, _ := Str(a.targetRow(*recipient).Get("name"))
-		a.paintSendNowChip(buffer, chip, *send, name)
+		a.paintSendNowChip(buffer, chip, send, name)
 	}
 	if a.conversation.statusShown {
 		a.paintWorkingStatus(buffer, between, status, *recipient)

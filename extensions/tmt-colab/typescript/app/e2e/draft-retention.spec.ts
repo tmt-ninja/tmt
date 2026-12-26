@@ -8,13 +8,14 @@ const fixture = '/test/ask-page-browser.tsx';
 const source = '<p id="selected">Exact selected text</p>';
 const storageKey = 'colab-fixture-drafts:00000000-0000-4000-8000-000000000001';
 
-type Mode = 'session' | 'failing' | 'split';
-async function mount(page: Page, drafts: Mode, holdQuestionView = false) {
-  await page.evaluate(
-    async ({ fixture, drafts, holdQuestionView }) =>
-      (await import(fixture)).mount({ drafts, holdQuestionView }),
-    { fixture, drafts, holdQuestionView },
-  );
+type Mode = 'session' | 'failing' | 'split' | 'sealed';
+async function mount(page: Page, drafts: Mode, holdQuestionView = false, holdDraftRead = false) {
+  await page.evaluate(async ({ fixture, ...options }) => (await import(fixture)).mount(options), {
+    fixture,
+    drafts,
+    holdQuestionView,
+    holdDraftRead,
+  });
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
 }
 async function call(page: Page, method: string, argument?: unknown) {
@@ -407,6 +408,57 @@ test('Chat and thread reply drafts survive reload; an emptied draft stays gone',
   expect((await call(page, 'proof')).sends).toEqual([]);
 });
 
+for (const [title, earlier] of [
+  ['with nothing stored', undefined],
+  ['with an older draft stored', 'An older draft.'],
+] as const)
+  test(`words typed in Chat as the stored drafts arrive stay, in the same box, ${title} (#9459)`, async ({
+    page,
+  }) => {
+    await page.goto('/test/ask-page-browser.html');
+    if (earlier) {
+      await mount(page, 'session');
+      await panel(page, 'chat');
+      await (await annotationInput(page.getByTestId('chat-panel'), 'Agent 1')).fill(earlier);
+      await stored(page, earlier);
+      await page.reload();
+    }
+    await mount(page, 'session', false, true);
+    if (!earlier) await panel(page, 'chat');
+    const input = await annotationInput(page.getByTestId('chat-panel'), 'Agent 1');
+    await input.click();
+    const box = (await input.elementHandle())!;
+    // The last words and the stored drafts come in one task, so one render has both.
+    await page.evaluate(async (fixture) => {
+      const { finishDraftRead } = await import(fixture);
+      document.execCommand('insertText', false, 'Typed as they arrive');
+      finishDraftRead();
+    }, fixture);
+    await stored(page, 'Typed as they arrive');
+    await page.keyboard.type(', and on.');
+    await expect(input).toHaveText('Typed as they arrive, and on.', { useInnerText: true });
+    expect(await input.evaluate((now, before) => now === before, box)).toBe(true);
+    await stored(page, 'Typed as they arrive, and on.');
+  });
+
+test('an older draft comes into the empty Chat box that has the cursor (#9459)', async ({
+  page,
+}) => {
+  await page.goto('/test/ask-page-browser.html');
+  await mount(page, 'session');
+  await panel(page, 'chat');
+  await (await annotationInput(page.getByTestId('chat-panel'), 'Agent 1')).fill('An older draft.');
+  await stored(page, 'An older draft.');
+  await page.reload();
+  await mount(page, 'session', false, true);
+  const input = await annotationInput(page.getByTestId('chat-panel'), 'Agent 1');
+  await input.click();
+  await expect(input).toHaveText('', { useInnerText: true });
+  await call(page, 'finishDraftRead');
+  await expect(input).toHaveText('An older draft.', { useInnerText: true });
+  await expect(input).toBeFocused();
+});
+
 test('dragging another tab opens its page and keeps the unsent text of this one (#8819)', async ({
   page,
 }) => {
@@ -516,6 +568,61 @@ test("a late draft write of the page left behind never clears the next page's no
   await expect(notice).toBeVisible();
   await expect(second).toHaveText('Draft on the second page.', { useInnerText: true });
   expect((await call(page, 'proof')).sends).toEqual([]);
+});
+
+test('a page that goes at any moment after Enter keeps the words once, or has sent them', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  page.on('dialog', (dialog) => void dialog.accept());
+  const openChat = async () => {
+    await mount(page, 'sealed');
+    const chat = page.getByTestId('chat-panel');
+    if (!(await chat.isVisible())) await panel(page, 'chat');
+    return { chat, input: await annotationInput(chat, 'Agent 1') };
+  };
+  await page.goto('/test/ask-page-browser.html');
+  for (const wait of [0, 5, 15, 30, 45, 60, 75, 90, 120]) {
+    const words = `Words that go after ${wait} ms`;
+    const { input } = await openChat();
+    await input.click();
+    await input.pressSequentially(words);
+    // A draft of what is typed is stored soon after its last key.
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const path = '/src/draft-store.ts';
+          const { LocalDraftStore } = await import(path);
+          const drafts = await new LocalDraftStore('fixture', 'device').load(
+            '00000000-0000-4000-8000-000000000001',
+          );
+          return drafts.get('chat')?.value;
+        }),
+      )
+      .toBe(words);
+    const loaded = page.waitForEvent('load');
+    await page.evaluate((wait) => {
+      const go = () => setTimeout(() => location.reload(), wait);
+      document.addEventListener('keydown', go, { capture: true, once: true });
+    }, wait);
+    // The page can go while the key is still being reported.
+    await input.press('Enter').catch(() => {});
+    await loaded;
+    const recorded = await page.evaluate(() => localStorage.getItem('test:chat-recorded'));
+    const { chat, input: box } = await openChat();
+    const times = async () => (await chat.innerText()).split(words).length - 1;
+    if (recorded === words) {
+      // Its copy may still wait for the confirmation. Back in the box, it would go twice.
+      await expect(box, `${wait} ms: recorded`).toHaveText('', { useInnerText: true });
+      expect(await times(), `${wait} ms: recorded`).toBeLessThanOrEqual(1);
+    } else await expect.poll(times, `${wait} ms`).toBe(1);
+    // The next round starts from an empty device.
+    await page.evaluate(() => {
+      localStorage.clear();
+      indexedDB.deleteDatabase('tmt-colab');
+    });
+    await page.reload();
+  }
 });
 
 test('the real encrypted store keeps drafts in IndexedDB across reload and refuses a copied scope', async ({

@@ -24,10 +24,15 @@ const (
 )
 
 type workingItem struct {
-	id        string
-	batch     *string
+	id    string
+	batch *string
+	// turn is every batch that the turn had when the note was written, nil
+	// when Core does not know them all.
+	turn      []string
 	text      string
 	truncated bool
+	// atMS is when the agent wrote it, 0 when Core does not say.
+	atMS uint64
 }
 
 type workingTool struct {
@@ -96,10 +101,12 @@ func parseWorkingRead(document any) map[string]workingUpdate {
 			text, okText := Str(item.Get("text"))
 			truncated, okTruncated := Bool(item.Get("truncated"))
 			batch, okBatch := optionalNonEmpty(item, "inputBatchId")
-			if !okItemID || !okText || len(text) > workingMaxText || !okTruncated || !okBatch {
+			turn, okTurn := noteTurn(item)
+			at, _ := U64(item.Get("atMs"))
+			if !okTurn || !okItemID || !okText || len(text) > workingMaxText || !okTruncated || !okBatch {
 				return nil
 			}
-			update.view.items = append(update.view.items, workingItem{id: id, batch: batch, text: text, truncated: truncated})
+			update.view.items = append(update.view.items, workingItem{id: id, batch: batch, turn: turn, text: text, truncated: truncated, atMS: at})
 		}
 		if draft, ok := Str(row.Get("draft")); ok && len(draft) <= workingMaxText {
 			update.view.draft = draft
@@ -124,6 +131,20 @@ func parseWorkingRead(document any) map[string]workingUpdate {
 		updates[identity] = update
 	}
 	return updates
+}
+
+func noteTurn(item *Object) ([]string, bool) {
+	raw := item.Get("turnBatchIds")
+	if raw == nil {
+		return nil, true
+	}
+	values, ok := Arr(raw)
+	var turn []string
+	for _, value := range values {
+		batch, filled := filledString(value)
+		ok, turn = ok && filled, append(turn, batch)
+	}
+	return turn, ok
 }
 
 // merge applies one answer: a reset replaces the held items, otherwise new
@@ -163,124 +184,10 @@ func (v *workingView) merge(update workingUpdate) bool {
 	return changed
 }
 
-// working.read gives ordered items, not timestamps. Preserve a boundary
-// only for progress already shown when a new input arrives. Never infer
-// interleaving from the relative ages of two independent history reads.
-type workingBoundary struct {
-	sequence uint64 // optimistic send, replaced on acknowledgement
-	request  string
-}
-
-// of is the batch that begins there, whose own notes stay below it.
-func (s *convSession) splitUpdates(at workingBoundary, of *string) {
-	if s.rendered == nil || s.working == nil {
-		return
-	}
-	if s.beforeInput == nil {
-		s.beforeInput = make(map[string]workingBoundary)
-	}
-	for _, item := range s.working.items {
-		// An own message also comes after a note that is not in the chat yet.
-		waits := at.sequence != 0 && item.batch != nil && s.awaited[*item.batch] > 0
-		if (waits || slices.Contains(s.rendered.liveNotes, item.id)) && !(of != nil && sameOptional(item.batch, of)) {
-			s.beforeInput[item.id] = at
-		}
-	}
-}
-
-func (s *convSession) resolveUpdateSplit(e *outgoingEntry) {
-	for id, at := range s.beforeInput {
-		if at.sequence != e.ticket.sequence || at.sequence == 0 {
-			continue
-		}
-		if req := e.request(); req != nil {
-			s.beforeInput[id] = workingBoundary{request: *req}
-		} else {
-			delete(s.beforeInput, id)
-		}
-	}
-}
-
-// An input from another client has no local ticket. Only split on a
-// provable append after an existing entry, never on a page replacement.
-func (s *convSession) splitAppendedUpdates(old, next *timelinePage) {
-	if old == nil || next == nil || len(old.entries) == 0 || s.rendered == nil || len(s.rendered.liveNotes) == 0 {
-		return
-	}
-	last := old.entries[len(old.entries)-1].id
-	idx := slices.IndexFunc(next.entries, func(e timelineEntry) bool { return e.id == last })
-	if idx < 0 {
-		return
-	}
-	appended := next.entries[idx+1:]
-	for len(appended) > 0 && s.leavesOutInput(appended[0]) {
-		appended = appended[1:]
-	}
-	if len(appended) == 0 {
-		return
-	}
-	e := appended[0]
-	if e.kind != timelineInputKind || slices.ContainsFunc(s.outgoing, func(send *outgoingEntry) bool { return send.pending() || send.requestIs(e.input.request) }) {
-		return
-	}
-	of := e.batch
-	if slices.ContainsFunc(old.entries, inBatch(of)) {
-		of = nil // it joined a turn that runs
-	}
-	s.splitUpdates(workingBoundary{request: e.input.request}, of)
-}
-
-func (s *convSession) paintBeforeInput(p *convPaint, at workingBoundary) bool {
-	if len(s.beforeInput) == 0 || at == (workingBoundary{}) {
-		return false
-	}
-	// Build the inverse once per paint so deep history doesn't rescan
-	// the working window for each input.
-	if p.noteBreaks == nil {
-		p.noteBreaks = make(map[workingBoundary]bool, len(s.beforeInput))
-		for _, b := range s.beforeInput {
-			p.noteBreaks[b] = true
-		}
-	}
-	if !p.noteBreaks[at] {
-		return false
-	}
-	before := len(p.lines)
-	s.paintWorking(p, nil, at)
-	if before == len(p.lines) {
-		return false
-	}
-	p.separate()
-	return true
-}
-
 // Use a short tail for every group. A new note must not push an entire
 // turn's worth of commentary between a just-sent message and its answer.
 // Keep the complete ordered text available, with separate copy owners.
-func (s *convSession) paintWorking(p *convPaint, batch *string, before workingBoundary) {
-	if s.working == nil || !s.working.available {
-		return
-	}
-	live := batch == nil && before == (workingBoundary{})
-	var notes []workingItem
-	for index, item := range s.working.items {
-		// Notes with their answer are in the chat because the answer is.
-		out := batch != nil && s.onlyUs && s.leftOut[item.id] || batch == nil && s.leavesOutNote(p.turns, item)
-		if out || p.paintedNotes[item.id] || batch != nil && !sameOptional(item.batch, batch) || before != (workingBoundary{}) && s.beforeInput[item.id] != before {
-			continue
-		}
-		if live && s.passed(p, index) {
-			continue
-		}
-		if p.paintedNotes == nil {
-			p.paintedNotes = map[string]bool{}
-		}
-		p.paintedNotes[item.id] = true
-		if live {
-			p.liveNotes = append(p.liveNotes, item.id)
-		}
-		notes = append(notes, item)
-	}
+func (s *convSession) paintNotes(p *convPaint, notes []workingItem, live bool) {
 	// The text being written comes on top of the tail: it takes no note away
 	// that would return with the answer.
 	written := len(notes)
@@ -295,46 +202,48 @@ func (s *convSession) paintWorking(p *convPaint, batch *string, before workingBo
 	// Nothing at the end looks live while the agent is idle.
 	settled := live && s.turn != turnRuns && s.draft == ""
 	p.gap()
-	start := 0
-	if !s.allUpdates {
-		start = max(0, written-workingNotesShown)
+	all := notes
+	foldable := slices.ContainsFunc(all, func(note workingItem) bool { return p.folded[note.id] })
+	if foldable && !s.allUpdates {
+		notes = slices.DeleteFunc(slices.Clone(all), func(note workingItem) bool { return p.folded[note.id] })
 	}
+	folded := len(all) - len(notes)
 	anchor := "updates live"
 	title := "Updates"
-	if before != (workingBoundary{}) {
-		anchor = "updates before " + notes[0].id
+	if !live {
+		anchor = "updates before " + all[0].id
 	}
-	if batch != nil || settled {
+	if !live || settled {
 		title = "Turn notes"
-	}
-	if batch != nil {
-		anchor = "updates batch " + *batch
 	}
 	role := clistyle.RoleAccent
 	if !live || settled {
 		role = clistyle.RoleMuted
 	}
 	label := title
-	if len(notes) == 1 && batch == nil && !settled {
+	if len(all) == 1 && live && !settled {
 		label = "Update"
 	}
-	if len(notes) > 1 {
-		label += "  " + itoa(len(notes))
+	if len(all) > 1 || folded > 0 {
+		label += "  " + itoa(len(all))
 	}
-	if written > workingNotesShown {
-		label = "▾ " + label + "   Fold"
-		if start > 0 {
-			label = "▸ " + title + "  ·  latest " + itoa(workingNotesShown) + " of " + itoa(written) + "   Show all"
+	if foldable {
+		switch {
+		case folded == 0:
+			label = "▾ " + label + "   Fold"
+		case folded == written:
+			label = "▸ " + label + "   Show all"
+		default:
+			label = "▸ " + title + "  ·  latest " + itoa(written-folded) + " of " + itoa(written) + "   Show all"
 		}
 		p.updateRows = append(p.updateRows, len(p.lines))
 	}
-	if s.working.dropped && batch == nil && before == (workingBoundary{}) {
+	if s.working.dropped && live {
 		label += "  ·  earlier notes unavailable"
 	}
 	p.line(exchangeBody(tui.StyledLine(fitCaption(label, max(1, p.width-bodyIndent)), p.look.role(role).WithModifier(tui.ModifierBold)), p.look), nil, anchor)
 	p.chrome()
-	for idx := start; idx < len(notes); idx++ {
-		item := notes[idx]
+	for idx, item := range notes {
 		latest := idx == len(notes)-1 && live && !settled
 		begin, end := p.body(item.text, !latest, s.context.name, noteSource{kind: "working", author: s.context.name})
 		for i := begin; i < end; i++ {
@@ -363,6 +272,7 @@ func (s *convSession) paintWorking(p *convPaint, batch *string, before workingBo
 					glyph = "+"
 				}
 			}
+			line.Spans = slices.Clone(line.Spans) // body keeps its rows for the next transcript
 			line.Spans[0] = tui.StyledSpan(glyph+head[1:], style)
 			if i == begin {
 				p.anchors[i] = "progress " + item.id
@@ -522,14 +432,9 @@ func (a *boardApp) workingChanged(id string, view *workingView, items bool) {
 		session.working = view
 		if items {
 			session.awaitInputs()
-			for id := range session.noteAges {
+			for id := range session.endedNotes {
 				if !slices.ContainsFunc(view.items, func(item workingItem) bool { return item.id == id }) {
-					delete(session.noteAges, id)
-				}
-			}
-			for id := range session.beforeInput {
-				if !slices.ContainsFunc(view.items, func(item workingItem) bool { return item.id == id }) {
-					delete(session.beforeInput, id)
+					delete(session.endedNotes, id)
 				}
 			}
 		}
@@ -588,6 +493,8 @@ func (a *boardApp) workingStatus(target OpsTarget, row *Object, session *convSes
 		}
 	}
 	now, working := nowMS(), &workingView{}
+	a.readSilentSends(now, session, id)
+	a.readFarSends(now, session)
 	if session != nil && session.working != nil && session.working.available {
 		working = session.working
 	}
@@ -615,7 +522,11 @@ func (a *boardApp) workingStatus(target OpsTarget, row *Object, session *convSes
 	case isQuiet:
 		glyph = cardGlyph{ascii: a.asciiGlyphs}.pick("◷", "~")
 		text = "quiet for " + strconv.FormatUint(quiet/60_000, 10) + "m · " + strings.TrimPrefix(text, "working · ")
-	case seen && glance.phase == "compacting" || !own || sent.state == feedbackAnswered:
+	case seen && glance.phase == "compacting":
+	case session.earlierWork() != nil:
+		// The turn has a message that others follow: say which.
+		text = "on your message of " + a.clock.timeIn(*session.earlierWork(), now, a.zone()) + " · " + strings.TrimPrefix(text, "working · ")
+	case !own || sent.state == feedbackAnswered:
 	case sent.state == feedbackWorking || turn != nil && *turn+1500 >= sent.atMS:
 		text = "on your message · " + strings.TrimPrefix(text, "working · ")
 	case sent.state == feedbackDelivered:
@@ -629,9 +540,94 @@ func (a *boardApp) workingStatus(target OpsTarget, row *Object, session *convSes
 	return glyph + " " + text
 }
 
+// earlierWork is when the viewer sent the message that the turn works on, if
+// the chat has something newer than that turn's messages.
+func (s *convSession) earlierWork() *uint64 {
+	if s == nil || s.context.viewer == nil || s.paneOutput.kind != observationObserved || s.paneOutput.page.timeline == nil {
+		return nil
+	}
+	entries := s.paneOutput.page.timeline.entries
+	open := s.paneOutput.page.timeline.openTurn()
+	if open < 0 || entries[open].input.sender.identity == nil || *entries[open].input.sender.identity != *s.context.viewer {
+		return nil
+	}
+	for _, entry := range entries[open+1:] {
+		if entry.batch == nil || !sameOptional(entry.batch, entries[open].batch) {
+			return s.inputTime(entries[open].input)
+		}
+	}
+	return nil
+}
+
 type newestSend struct {
 	atMS  uint64
 	state feedbackState
+	// plain: Core says no more than that the agent has it.
+	plain bool
+}
+
+// The first moment at which Core can say more about a text that an idle agent
+// has not answered: its minute, and a little for the time of the delivery.
+const (
+	silentStepMS  = 60 * 1000
+	silentSlackMS = 2 * 1000
+)
+
+// silentRead is the last read that readSilentSends asked for.
+type silentRead struct{ since, step uint64 }
+
+// A message can wait for days, above pages of later ones. A change in Core
+// reads the newest page only; what became of a message further up is read at
+// most once in this time.
+const farReadMS = 10 * 1000
+
+// farRead is when a read last went back that far, and whether one since did
+// not.
+type farRead struct {
+	atMS uint64
+	owed bool
+}
+
+// readFarSends asks for the read that is owed, when its time has come.
+func (a *boardApp) readFarSends(now uint64, s *convSession) {
+	if s == nil || !s.far.owed || s.paneOutput.kind != observationObserved || s.paneOutput.page.timeline == nil {
+		return
+	}
+	entries := s.paneOutput.page.timeline.entries
+	if !slices.ContainsFunc(entries[:max(0, len(entries)-recentMaxItems)], timelineEntry.canGoOn) {
+		return
+	}
+	due := s.far.atMS + farReadMS
+	if a.clock.changesAt(due); now >= due {
+		s.far.owed, a.rowDetails.sentStale = false, true
+	}
+}
+
+// readSilentSends asks for the delivery states again while an idle agent stays
+// silent: they change with the time alone, and no change in Core tells of it.
+func (a *boardApp) readSilentSends(now uint64, s *convSession, id string) {
+	snapshot := a.snapshot()
+	if s == nil || snapshot == nil {
+		return
+	}
+	member := snapshot.Roster.Members[id]
+	if member == nil || member.Activity.Phase != PhaseIdle || member.Activity.SinceMS == nil {
+		return
+	}
+	var since uint64
+	for _, send := range s.sent {
+		if send.messageState != nil && send.messageState.state == feedbackDelivered {
+			since = max(since, send.atMS, *member.Activity.SinceMS)
+		}
+	}
+	if since == 0 || now < since || now-since > unseenLimitMS {
+		return
+	}
+	step := (now - since + silentStepMS - silentSlackMS) / silentStepMS
+	a.clock.changesAt(since + silentSlackMS + step*silentStepMS)
+	if asked := (silentRead{since, step}); step > 1 && s.silent != asked {
+		s.silent, a.rowDetails.sentStale = asked, true
+	}
 }
 
 // newestSend is the person's last message in this conversation and where it is.
@@ -643,12 +639,13 @@ func (s *convSession) newestSend() (newestSend, bool) {
 	}
 	for _, send := range s.sent {
 		if send.messageState != nil && (!found || send.atMS >= newest.atMS) {
-			newest, found = newestSend{send.atMS, send.messageState.state}, true
+			newest, found = newestSend{send.atMS, send.messageState.state, send.messageState.text == "delivered"}, true
 		}
 	}
 	for _, entry := range s.outgoing {
 		if !found || entry.startedMS >= newest.atMS || slices.ContainsFunc(s.sent, func(send restoredSend) bool { return entry.requestIs(send.request) && send.atMS == newest.atMS }) {
-			newest, found = newestSend{entry.startedMS, entry.status().state}, true
+			status := entry.status()
+			newest, found = newestSend{entry.startedMS, status.state, status.text == "delivered"}, true
 		}
 	}
 	return newest, found
@@ -661,7 +658,7 @@ const unseenLimitMS = 10 * 60 * 1000
 // unseenSend is how long the delivered last message has waited for a turn.
 func (s *convSession) unseenSend(now uint64, snapshot *OpsWorkspaceSnapshot, id string) (uint64, bool) {
 	sent, ok := s.newestSend()
-	if !ok || sent.state != feedbackDelivered || sent.atMS > now || now-sent.atMS > unseenLimitMS || snapshot == nil {
+	if !ok || sent.state != feedbackDelivered || !sent.plain || sent.atMS > now || now-sent.atMS > unseenLimitMS || snapshot == nil {
 		return 0, false
 	}
 	member := snapshot.Roster.Members[id]

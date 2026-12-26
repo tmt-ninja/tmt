@@ -38,7 +38,7 @@ var (
 	settingsScript = asset("settings-v1.js")
 	settingsStyle  = asset("settings.css")
 	// style is the checked shared presentation plus Remote-owned layout.
-	style = asset("static.css") + "\n" + asset("shell-current-menu.css") + "\n" + asset("pages.css") + "\n" + asset("tmt-settings.css")
+	style = asset("static.css") + "\n" + asset("shell-current-menu.css") + "\n" + asset("busy-steps.css") + "\n" + asset("pages.css") + "\n" + asset("tmt-settings.css")
 	// pairDocument inlines the bootstrap, whose exact bytes erase the
 	// fragment before any subresource is parsed; its hash joins the policy.
 	pairDocument, pairPolicy = func() (string, string) {

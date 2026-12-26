@@ -9,6 +9,9 @@ import (
 const (
 	DeliveryTurnWindowMs = 21_600_000
 	DeliveryBindWindowMs = 600_000
+	// DeliverySignWindowMs is how long an idle agent has to show that it took a
+	// typed text. Too short a time makes a person send the same text twice.
+	DeliverySignWindowMs = 60_000
 )
 
 type DeliveryHold uint8
@@ -55,6 +58,25 @@ type DeliveryFacts struct {
 	TurnEnded             bool
 	TalkHeld              bool
 	Answer                DeliveryAnswer
+	Typed                 *DeliveryTyped
+}
+
+// DeliveryTyped is a person's text in the terminal of an agent that reports each
+// prompt it takes, and that has not reported this one.
+type DeliveryTyped struct {
+	AtMs    uint64
+	Command bool
+}
+
+// ProviderCommand reports whether a text calls a command of the agent's own,
+// such as /compact. A path is not a command.
+func ProviderCommand(text string) bool {
+	word, _, _ := strings.Cut(strings.TrimSpace(text), " ")
+	word, _, _ = strings.Cut(word, "\n")
+	name, slash := strings.CutPrefix(word, "/")
+	return slash && name != "" && name[0] >= 'a' && name[0] <= 'z' && !strings.ContainsFunc(name, func(c rune) bool {
+		return (c < 'a' || c > 'z') && (c < '0' || c > '9') && !strings.ContainsRune("-_:", c)
+	})
 }
 
 func deliveryState(state, reason, text string) DeliveryView {
@@ -121,6 +143,11 @@ func ProjectDelivery(f DeliveryFacts, nowMs uint64) DeliveryView {
 		return deliveryState("delivered", "waiting_for_person", "waiting for the person")
 	}
 	handover := f.handover()
+	unsent := (handover == handoverWaiting || handover == handoverUnreachable) &&
+		(f.Hold == DeliveryHoldNone || f.Hold == DeliveryHoldOpen)
+	if attempt.Withdrawal != nil && unsent {
+		return deliveryState("not_sent", "withdrawn", "withdrawn before it was sent")
+	}
 	if f.TalkHeld {
 		switch {
 		case attempt.Status == AttemptDefinitelyFailed:
@@ -128,6 +155,11 @@ func ProjectDelivery(f DeliveryFacts, nowMs uint64) DeliveryView {
 		case handover == handoverWaiting:
 			return deliveryState("batched", "held_at_talk_limit", "held at the talk limit, sends when a person or a lead resumes the pair")
 		}
+	}
+	// Send now, the Digest and the inbox all end with the time for an answer.
+	if unsent && attempt.Kind == RequestKindRequest && attempt.Route.Kind == RequestRouteInbox && !f.TalkHeld &&
+		ResponseDeadlinePassed(nowMs, attempt.PreparedAtMs, attempt.ExpiresAtMs) {
+		return deliveryState("not_sent", "expired", "not sent in time, and it will not be sent any more")
 	}
 	idle := f.Activity != nil && f.Activity.Phase == DigestPhaseIdle
 	waiting := f.Activity != nil && f.Activity.Phase == DigestPhaseWaiting
@@ -141,6 +173,8 @@ func ProjectDelivery(f DeliveryFacts, nowMs uint64) DeliveryView {
 		view := deliveryState("not_sent", "unreachable", "queued, the agent could not be reached")
 		view.CanSendNow = true
 		return view
+	case handover == handoverReached && f.Typed != nil && f.RecipientStartRefusal == "":
+		return f.typedState(nowMs)
 	case handover == handoverReached && over:
 		return deliveryState("unconfirmed", "turn_ended_without_reply", "no reply yet: the agent's turn ended without one")
 	case handover == handoverReached && !over && !idle && f.deliveryStarted(nowMs):
@@ -171,6 +205,23 @@ func ProjectDelivery(f DeliveryFacts, nowMs uint64) DeliveryView {
 		view := deliveryState("sent", "waiting_for_delivery", "waiting for delivery")
 		view.CanSendNow = true
 		return view
+	}
+}
+
+// typedState says only what is known of a text without a turn of its own. The
+// time counts while the agent is idle: one that works can still take it.
+func (f DeliveryFacts) typedState(now uint64) DeliveryView {
+	idle := f.Activity != nil && f.Activity.Phase == DigestPhaseIdle
+	switch {
+	case !idle || elapsedDeliveryMs(now, max(f.Typed.AtMs, f.Activity.SinceMs)) <= DeliverySignWindowMs:
+		return deliveryState("delivered", "reached_the_agent", "delivered")
+	case f.Typed.Command:
+		return deliveryState("delivered", "command_sent", "sent, a command of the agent's own")
+	case elapsedDeliveryMs(now, f.Typed.AtMs) > RetentionDayMs:
+		// Its answer can be there, unmatched: nobody should send it again now.
+		return deliveryState("unconfirmed", "no_answer_recorded", "no answer was recorded for it")
+	default:
+		return deliveryState("unconfirmed", "no_sign_of_it", "typed, but the agent shows no sign of it: look at its terminal, and send it again if it is not there")
 	}
 }
 

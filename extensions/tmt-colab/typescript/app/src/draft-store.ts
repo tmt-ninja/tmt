@@ -12,6 +12,7 @@ import {
 } from './storage.js';
 import {
   COMMENT_BYTES,
+  sameAnchor,
   validateAnchor,
   validateRef,
   type DiscussionRef,
@@ -34,6 +35,15 @@ export function pendingFiles(key: string): PendingFiles | undefined {
   return more === undefined ? undefined : PENDING_FILES.find((name) => name === files);
 }
 
+/** The ID of the message that a copy is of: the message is written under it, so the page can tell that
+ * this very message arrived, whatever its words are (#9419). */
+export const copiedMessage = (key: string) => key.slice(key.lastIndexOf(':') + 1);
+
+const sameDestination = (a: StoredDraft['destination'], b: StoredDraft['destination']) =>
+  a && b && 'writer' in a && 'writer' in b
+    ? a.writer === b.writer && a.id === b.id
+    : !!a && !!b && !('writer' in a) && !('writer' in b) && sameAnchor(a, b);
+
 /** Says that a copy's files are stored where the draft store refused to rename the copy. Without it a
  * message that went out would be called not sent (#9342). */
 const filesStoredMark = (key: string) => `tmt:colab:files-stored:${key}`;
@@ -55,7 +65,11 @@ export interface PendingMessageStore {
     destination?: DiscussionRef | ThreadAnchor,
     /** What still uploads: the message is not sent before that is stored. */
     files?: PendingFiles,
+    /** The message's ID where its files already have one; `copiedMessage` reads it from the key. */
+    message?: string,
   ): Promise<string | undefined>;
+  /** The same answer is sent again to the same place: `key` stands for its earlier copies too. */
+  replaces(key: string): Promise<void>;
   /** Its files are stored and its record is next: from here on it may have been sent. */
   uploaded(key: string): Promise<string>;
   clear(key: string): Promise<void>;
@@ -90,16 +104,35 @@ export const PendingMessageContext = createContext<PendingMessageStore | undefin
 
 export function pendingMessageStore(store: DraftStore, page: string): PendingMessageStore {
   return {
-    async retain(kind, edit, destination, files) {
-      const key = `unconfirmed:${kind}:${files ? `${files}:` : ''}${crypto.randomUUID()}`;
+    async retain(kind, edit, destination, files, message = crypto.randomUUID()) {
+      const key = `unconfirmed:${kind}:${files ? `${files}:` : ''}${message}`;
       const draft = kind === 'comment' && destination ? { ...edit, destination } : edit;
       recording.add(key);
+      recorded.delete(key);
       touched();
       const kept = await store.apply(page, new Map([[key, draft]])).catch(() => false);
       if (kept) return key;
       recording.delete(key);
       touched();
       return undefined;
+    },
+    async replaces(key) {
+      const drafts = await store.load(page).catch(() => undefined);
+      const copy = drafts?.get(key);
+      if (!copy) return;
+      const earlier = [...drafts!].flatMap(([other, { value, destination }]) =>
+        other !== key &&
+        other.startsWith('unconfirmed:comment:') &&
+        sendCopies.unconfirmed(other) &&
+        value === copy.value &&
+        sameDestination(destination, copy.destination)
+          ? [other]
+          : [],
+      );
+      if (!earlier.length) return;
+      if (!(await store.apply(page, new Map(earlier.map((other) => [other, null]))))) return;
+      for (const other of earlier) recorded.add(other);
+      touched();
     },
     async uploaded(key) {
       const files = pendingFiles(key);
@@ -116,6 +149,7 @@ export function pendingMessageStore(store: DraftStore, page: string): PendingMes
       if (!draft) return keep();
       const next = key.replace(`:${files}:`, ':');
       recording.add(next);
+      recorded.delete(next);
       const moved = new Map([
         [key, null],
         [next, draft],
@@ -133,7 +167,7 @@ export function pendingMessageStore(store: DraftStore, page: string): PendingMes
       recording.delete(key);
       recorded.add(key);
       touched();
-      if (await store.apply(page, new Map([[key, null]])))
+      if (await store.apply(page, new Map([[key, null]]), true))
         try {
           localStorage.removeItem(filesStoredMark(key));
         } catch {
@@ -156,7 +190,9 @@ export const DRAFTS_PER_PAGE = 32;
 const TARGET_BYTES = 64 * 1024;
 /** Bounds one page's decrypted record, which is always read and written whole. */
 const RECORD_BYTES = 3 * 1024 * 1024;
-const WRITE_DELAY_MS = 400;
+/** A write reads, opens and seals the page's whole record. The next one waits ten times as long as the
+ * last one took, so that typing beside a large record stays quick, and never longer than this. */
+const WRITE_PAUSE_MAX_MS = 400;
 /** Record names read at once when an earlier pairing's drafts are looked for. */
 const SCAN = 256;
 
@@ -168,8 +204,13 @@ const SCAN = 256;
 export interface DraftStore {
   /** The saved drafts, or `undefined` when device storage cannot be read. */
   load(page: string): Promise<ReadonlyMap<string, StoredDraft> | undefined>;
-  /** Applies the changes (`null` removes) on top of what is stored. True only once durable. */
-  apply(page: string, changes: ReadonlyMap<string, StoredDraft | null>): Promise<boolean>;
+  /** Applies the changes (`null` removes) on top of what is stored. True only once durable.
+   * `sent`: a removed recovery copy is one of a recorded message, so the same words leave its box. */
+  apply(
+    page: string,
+    changes: ReadonlyMap<string, StoredDraft | null>,
+    sent?: boolean,
+  ): Promise<boolean>;
   /**
    * Moves here what an earlier pairing of the same owner in this browser kept for the page, and
    * returns it (#8014). Marks this pairing as the owner's for the next one.
@@ -276,6 +317,15 @@ function encodeRecord(drafts: ReadonlyMap<string, StoredDraft>): Uint8Array<Arra
 const fits = (drafts: ReadonlyMap<string, StoredDraft>) =>
   drafts.size <= DRAFTS_PER_PAGE && encodeRecord(drafts).length <= RECORD_BYTES;
 
+/** The draft's key of the place that a recovery copy was sent to. */
+function placeOf(key: string, { destination }: StoredDraft): string | undefined {
+  if (key.startsWith('unconfirmed:chat:')) return 'chat';
+  if (!key.startsWith('unconfirmed:comment:') || !destination) return undefined;
+  return 'writer' in destination
+    ? `${destination.writer}:${destination.id}`
+    : JSON.stringify(destination);
+}
+
 /** The newest drafts that fit the per-page count and byte bounds. */
 function bounded(drafts: Map<string, StoredDraft>): Map<string, StoredDraft> {
   while (
@@ -323,11 +373,16 @@ export class LocalDraftStore implements DraftStore {
       return undefined;
     }
   }
-  async apply(page: string, changes: ReadonlyMap<string, StoredDraft | null>) {
+  async apply(page: string, changes: ReadonlyMap<string, StoredDraft | null>, sent = false) {
     try {
       return await navigator.locks.request(`colab-drafts:${this.#record(page)}`, async () => {
         const drafts = await this.#read(page);
         for (const [target, edit] of changes) {
+          // A recorded message's words leave their box with its copy, in one write: a page that goes
+          // between the two would put a sent message back into the box.
+          const copy = sent && edit === null ? drafts.get(target) : undefined;
+          const place = copy && placeOf(target, copy);
+          if (place !== undefined && drafts.get(place)?.value === copy!.value) drafts.delete(place);
           // An update moves to the newest position so the oldest is the one dropped.
           drafts.delete(target);
           if (edit !== null)
@@ -454,9 +509,19 @@ export class LocalDraftStore implements DraftStore {
   }
 }
 
+/** Drafts that a Send had copied when the page went, and not yet taken out of their box. The copy
+ * stands for the message, so the same words are not offered twice. */
+export function copiedDrafts(drafts: ReadonlyMap<string, StoredDraft>): string[] {
+  return [...drafts].flatMap(([key, copy]) => {
+    const place = placeOf(key, copy);
+    return place !== undefined && drafts.get(place)?.value === copy.value ? [place] : [];
+  });
+}
+
 /**
- * One page's coalesced writes. `set` records the latest value per target; `flush` stores
- * them. A failed flush keeps the changes queued so a later one retries, never claiming
+ * One page's coalesced writes. `set` stores the latest value per target at once, or as soon as the
+ * write before it allows: a page can go right after the last key. `flush` stores without a pause.
+ * A failed flush keeps the changes queued so a later one retries, never claiming
  * durability it did not confirm.
  */
 export class DraftSession {
@@ -464,6 +529,7 @@ export class DraftSession {
   /** Targets stored or queued for storage, so clearing an unsaved draft costs no write. */
   #present = new Set<string>();
   #timer: ReturnType<typeof setTimeout> | undefined;
+  #next = 0;
   #chain: Promise<unknown> = Promise.resolve();
   #closed = false;
   constructor(
@@ -474,7 +540,14 @@ export class DraftSession {
   async load() {
     const saved = await this.store.load(this.page);
     for (const target of saved?.keys() ?? []) this.#present.add(target);
-    return saved;
+    const copied = saved ? copiedDrafts(saved) : [];
+    if (!saved || !copied.length) return saved;
+    const left = new Map(saved);
+    for (const target of copied) {
+      left.delete(target);
+      if (!this.#pending.has(target)) this.set(target, null);
+    }
+    return left;
   }
   /** What an earlier pairing kept for this page, now this pairing's own. `owner` is the session in
    * which this device is proven to be the space owner's; without one nothing is even looked for. */
@@ -505,16 +578,22 @@ export class DraftSession {
       void this.flush();
       return;
     }
-    clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => void this.flush(), WRITE_DELAY_MS);
+    this.#timer ??= setTimeout(
+      () => void this.flush(),
+      Math.max(0, this.#next - performance.now()),
+    );
   }
   flush(): Promise<void> {
     clearTimeout(this.#timer);
+    this.#timer = undefined;
     this.#chain = this.#chain.then(async () => {
       if (!this.#pending.size) return;
       const batch = this.#pending;
       this.#pending = new Map();
+      const started = performance.now();
       const durable = await this.store.apply(this.page, batch);
+      const ended = performance.now();
+      this.#next = ended + Math.min((ended - started) * 10, WRITE_PAUSE_MAX_MS);
       if (!durable) {
         // Anything typed since the failed attempt is newer than the batch.
         for (const [target, edit] of batch)

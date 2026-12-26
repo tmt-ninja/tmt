@@ -150,7 +150,7 @@ modules in `extensions/tmt-colab/typescript/app/src` and `go/internal/colabschem
   exact visible mentions choose UUID pairs, one comment is recorded, and each distinct
   recipient gets one frozen Ask under current admission. Plain text records a comment.
   The [discussion contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#inline-annotation-conversations-1587)
-  defines creator defaults, binding, fan-out limits and per-recipient failures.
+  defines the default recipient, binding, fan-out limits and per-recipient failures.
   No confirmation or sent-bytes disclosure is offered. `thread-panel.tsx`
   renders verified replies inline and puts Edit (own annotation comments) and Delete
   (own) in the square `⋯` menu (`page-menu.tsx`); held/recheck/uncertainty keep the existing ledger.

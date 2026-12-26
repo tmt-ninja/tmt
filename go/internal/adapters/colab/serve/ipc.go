@@ -159,7 +159,7 @@ type Create struct {
 	Publisher    string `json:"publisherAgent,omitempty"`
 	Layout       object `json:"layout,omitempty"`
 	Recipient    object `json:"creationRecipient,omitempty"`
-	Creator      object `json:"creator,omitempty"`
+	Owner        object `json:"owner,omitempty"`
 	Project      string `json:"project,omitempty"`
 }
 
@@ -278,12 +278,8 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 		if create.Recipient != nil {
 			meta["creationRecipient"] = create.Recipient
 		}
-		if create.Creator != nil {
-			if _, supplied := create.Creator["attribution"]; supplied || create.PageType != "" {
-				return nil, colabstore.ErrInvalid
-			}
-			attribute(create.Creator, s.local.ID)
-			meta["creator"] = create.Creator
+		if create.Owner != nil {
+			meta["owner"] = create.Owner
 		}
 		if create.Layout != nil {
 			meta["layout"] = create.Layout["kind"]
@@ -467,10 +463,11 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 	}
 	s.writer.Lock()
 	defer s.writer.Unlock()
-	combine := false
+	var committed object
 	defer func() {
-		if combine { // with the hub released
-			s.combineTails(ctx, m.PageID)
+		if committed != nil { // with the hub released
+			revision, _ := committed["revision"].(string)
+			committed["revision"] = s.combineTailsFrom(ctx, m.PageID, revision)
 		}
 	}()
 	s.hub.Lock()
@@ -511,14 +508,15 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 	if err = json.Unmarshal(data, &out); err != nil {
 		return nil, err
 	}
+	reply := object{"outcome": json.RawMessage(data), "revision": out.Revision}
 	if accepted == colabstore.New && out.Status == "committed" {
 		if named {
 			s.nameEdit(ctx, base, req.Agent)
 		}
 		s.announceUpdates(ctx, m, updates, base.Devices[s.local.ID], false)
-		combine = true
+		committed = reply
 	}
-	return object{"outcome": json.RawMessage(data), "revision": out.Revision}, nil
+	return reply, nil
 }
 
 // nameEdit tells the page store whose edit it follows next. Without a name it
@@ -657,15 +655,31 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 // write tries again. The caller holds the write lock and not the hub: open
 // tabs wait for the commits only (#8993).
 func (s *Server) combineTails(ctx context.Context, id string) {
+	s.combineTailsFrom(ctx, id, "")
+}
+
+// combineTailsFrom also follows a revision: combining moves the page on, and a
+// command that has just written may name what it was told in its next change
+// (#9241). It returns the same revision when another change came in between, so
+// that nobody is given a revision with a change that they have not seen.
+func (s *Server) combineTailsFrom(ctx context.Context, id, revision string) string {
 	s.combineDue(ctx, id, func(store func() error, tell func()) error {
 		s.hub.Lock()
 		defer s.hub.Unlock()
+		before, err := s.owner.Store.PageRevision(ctx, s.owner.Key, id)
+		follows := err == nil && revision != "" && before == revision
 		if err := store(); err != nil {
 			return err
+		}
+		if follows {
+			if after, err := s.owner.Store.PageRevision(ctx, s.owner.Key, id); err == nil {
+				revision = after
+			}
 		}
 		tell()
 		return nil
 	})
+	return revision
 }
 
 // combineHeld is combineTails for a caller that holds the hub and tells open

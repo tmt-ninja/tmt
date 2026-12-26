@@ -172,6 +172,38 @@ func TestManagedPiForegroundWithoutStageKeepsExactLateStartupIntent(t *testing.T
 	}
 }
 
+// #9487: a start read the binding before its launch was admitted and waited for
+// the writer until after it.
+func TestManagedPiStartThatWaitedThroughItsAdmissionIsLearned(t *testing.T) {
+	parallelStorageFixture(t)
+	for name, tc := range map[string]struct {
+		change func(*ports.PiHookObservation)
+		want   bool
+	}{
+		"the launch's own start": {func(*ports.PiHookObservation) {}, true},
+		"another process":        {func(e *ports.PiHookObservation) { e.Runtime.StartIdentity = "different-incarnation" }, false},
+		"another launch": {func(e *ports.PiHookObservation) {
+			e.Owner = &core.ProcessIncarnation{PID: 43, StartIdentity: "owner-start"}
+		}, false},
+		"an end":    {func(e *ports.PiHookObservation) { e.Kind = core.PiHookEnded }, false},
+		"no launch": {func(e *ports.PiHookObservation) { e.Owner = nil }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, key, admission, start := piManagedFixture(t)
+			tc.change(&start)
+			if binding := piAdmitFixture(t, store, admission); binding == nil || binding.Session.ProviderSessionID != nil {
+				t.Fatalf("sessionless Pi foreground = %+v", binding)
+			}
+			observePiFixture(t, store, start, tc.want)
+			session := piHookTarget(t, store, key).Binding.Session
+			if learned := session.ProviderSessionID != nil; learned != tc.want || learned && *session.ProviderSessionID != start.Session ||
+				session.RuntimeState != "running" || *session.Runtime != admission.Runtime {
+				t.Fatalf("binding after the start = %+v", session)
+			}
+		})
+	}
+}
+
 func TestManagedPiRefusesDriftAndUnsupportedAdmission(t *testing.T) {
 	parallelStorageFixture(t)
 	store, key, admission, start := piManagedFixture(t)

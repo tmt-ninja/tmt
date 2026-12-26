@@ -115,7 +115,7 @@ func (s Starter) Request(root home.Root, now uint64) error {
 	began := time.Now()
 	for {
 		at := now + uint64(time.Since(began).Milliseconds())
-		begun, err := BeginRequestedStart(root, mode, at)
+		begun, wait, err := BeginRequestedStart(root, mode, at)
 		if err != nil {
 			return err
 		}
@@ -125,8 +125,8 @@ func (s Starter) Request(root home.Root, now uint64) error {
 			}
 			break
 		}
-		if wait, err := ending(root, at); err != nil || !wait {
-			return err
+		if !wait {
+			return nil
 		}
 		if time.Since(began) >= startTurn {
 			return errClockEnding

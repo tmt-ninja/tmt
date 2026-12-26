@@ -14,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/working"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -46,7 +47,18 @@ type workingEntry struct {
 	key          string
 	dir, locator string
 	state        working.State
-	batches      map[uint64]string
+	// batches is the recorded turn of each held item, by its Seq; named is the
+	// last Seq that was looked up.
+	batches map[uint64]itemTurn
+	named   uint64
+}
+
+// itemTurn is the batch that was current when an item was written, and all
+// batches that its turn had by then; those are nil when the turn began before
+// what was read.
+type itemTurn struct {
+	batch string
+	turn  []string
 }
 
 type workingRow struct {
@@ -64,10 +76,12 @@ type workingRow struct {
 }
 
 type workingItem struct {
-	ItemID       string  `json:"itemId"`
-	InputBatchID *string `json:"inputBatchId,omitempty"`
-	Text         string  `json:"text"`
-	Truncated    bool    `json:"truncated"`
+	ItemID       string   `json:"itemId"`
+	InputBatchID *string  `json:"inputBatchId,omitempty"`
+	TurnBatchIDs []string `json:"turnBatchIds,omitempty"`
+	AtMs         uint64   `json:"atMs,omitempty"`
+	Text         string   `json:"text"`
+	Truncated    bool     `json:"truncated"`
 }
 
 type workingTool struct {
@@ -137,7 +151,7 @@ func (s *requestSession) workingIdentity(ctx context.Context, id core.IdentityID
 	key := string(target.Binding.ID) + "\x00" + string(target.Driver) + "\x00" + target.Session
 	entry := s.working[id]
 	if entry == nil || entry.key != key {
-		entry = &workingEntry{key: key, batches: map[uint64]string{}}
+		entry = &workingEntry{key: key, batches: map[uint64]itemTurn{}}
 		s.working[id] = entry
 	}
 	if entry.dir == "" {
@@ -156,8 +170,10 @@ func (s *requestSession) workingIdentity(ctx context.Context, id core.IdentityID
 		row.Reason = "unavailable"
 		return row, used
 	}
-	if batch, err := s.store.OpenCaptureBatch(ctx, id); err == nil {
-		entry.noteBatch(batch)
+	if since, wanted := entry.unnamed(); wanted {
+		if spans, err := s.store.CaptureBatchSpans(ctx, id, since); err == nil {
+			entry.nameBatches(spans)
+		}
 	}
 	return entry.row(row, since), used
 }
@@ -200,14 +216,45 @@ func (e *workingEntry) refresh(ctx context.Context, parse func([]byte) []working
 	return used, false
 }
 
-// noteBatch ties the current turn to the identity's open input batch the
-// first time both are seen together.
-func (e *workingEntry) noteBatch(batch *string) {
-	if batch == nil {
-		return
+// unnamed is when the first item was written whose turn was not looked up.
+func (e *workingEntry) unnamed() (since uint64, wanted bool) {
+	for _, item := range e.state.Since(e.named) {
+		if item.AtMs > 0 {
+			if item.TurnMs > 0 {
+				return min(item.AtMs, item.TurnMs), true
+			}
+			return item.AtMs, true
+		}
 	}
-	if _, held := e.batches[e.state.Turn]; !held {
-		e.batches[e.state.Turn] = *batch
+	return 0, false
+}
+
+// nameBatches ties each new item to the turn that was current when it was
+// written, not to the one at the moment of this read: nobody has to look
+// while a turn runs, and a message that joins one begins its own batch.
+func (e *workingEntry) nameBatches(spans []storage.CaptureBatchSpan) {
+	for _, item := range e.state.Since(e.named) {
+		var found itemTurn
+		for _, span := range spans {
+			if item.AtMs < span.CreatedMs || item.AtMs == 0 {
+				break
+			}
+			if item.TurnMs > 0 && (span.ClosedMs == nil || *span.ClosedMs >= item.TurnMs) {
+				found.turn = append(found.turn, span.ID)
+			}
+			if span.ClosedMs == nil || item.AtMs <= *span.ClosedMs {
+				found.batch = span.ID
+			}
+		}
+		if found.batch != "" {
+			e.batches[item.Seq] = found
+		}
+		e.named = item.Seq
+	}
+	for seq := range e.batches {
+		if len(e.state.Items) == 0 || seq < e.state.Items[0].Seq {
+			delete(e.batches, seq)
+		}
 	}
 }
 
@@ -228,9 +275,9 @@ func (e *workingEntry) row(row workingRow, since string) workingRow {
 	}
 	row.Token = strconv.FormatUint(state.Generation, 10) + "." + strconv.FormatUint(state.Seq, 10)
 	for _, item := range state.Since(seq) {
-		out := workingItem{ItemID: item.ID, Text: item.Text, Truncated: item.Truncated}
-		if batch, ok := e.batches[item.Turn]; ok {
-			out.InputBatchID = &batch
+		out := workingItem{ItemID: item.ID, AtMs: item.AtMs, Text: item.Text, Truncated: item.Truncated}
+		if batch, ok := e.batches[item.Seq]; ok {
+			out.InputBatchID, out.TurnBatchIDs = &batch.batch, batch.turn
 		}
 		row.Items = append(row.Items, out)
 	}

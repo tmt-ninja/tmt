@@ -556,6 +556,9 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 	case "page-earlier":
 		return p.earlierContent(ctx, f)
 	case "metadata", "blocks", "work":
+		if f.Type == "metadata" && f.Action == creatorSet {
+			return p.send(f.scope, "metadataresult", object{"operationId": f.Operation, "state": "rejected", "code": "COLAB_INVALID", "message": creatorGone})
+		}
 		edit, err := structuredEdit(f)
 		if err != nil {
 			return err

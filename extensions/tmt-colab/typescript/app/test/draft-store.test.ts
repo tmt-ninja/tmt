@@ -452,6 +452,26 @@ it('never calls a message not sent when the store refused to note that its files
   vi.unstubAllGlobals();
 });
 
+it('the same answer sent again stands for its earlier copies, and for no other (#9419)', async () => {
+  const pending = pendingMessageStore(store(), 'page');
+  const place = { exact: 'Which title?', prefix: '', suffix: '' };
+  const kept = async (value: string, exact = place.exact) => {
+    const key = (await pending.retain('comment', edit(value, { edited: true }), {
+      ...place,
+      exact,
+    }))!;
+    pending.settle(key);
+    return key;
+  };
+  const earlier = await kept('Yes');
+  const others = [await kept('No'), await kept('Yes', 'Which subtitle?')];
+  const again = await kept('Yes');
+  await pending.replaces(again);
+  const keys = [...(await store().load('page'))!.keys()];
+  expect(keys).not.toContain(earlier);
+  expect(keys.sort()).toEqual([...others, again].sort());
+});
+
 it('refuses a new interrupted message instead of evicting earlier unconfirmed sends', async () => {
   const pending = pendingMessageStore(store(), 'page');
   const keys: string[] = [];
@@ -984,6 +1004,67 @@ it('does not recover a resolved block draft when its local write was in flight',
   expect(await store.load('page')).toEqual([]);
 });
 
+it('calls landed text safe while a slow store still works on it (#9344)', async () => {
+  const { blockDraftStore, BlockDraftSession } = await import('../src/block-drafts.js');
+  const store = blockDraftStore('space', 'device');
+  const saves: (() => void)[] = [];
+  let removed!: () => void;
+  const removing = new Promise<void>((resolve) => (removed = resolve));
+  const session = new BlockDraftSession(
+    {
+      ...store,
+      save: async (page, draft) => {
+        await new Promise<void>((resolve) => saves.push(resolve));
+        return store.save(page, draft);
+      },
+      settle: async (...given) => {
+        await removing;
+        return store.settle(...given);
+      },
+    },
+    'page',
+  );
+  session.remember('block-1', undefined, 'Plan', 'Plan F');
+  session.remember('block-1', undefined, 'Plan', 'Plan Friday');
+  expect(session.unsafe()).toBe(true);
+  // The page takes the text before the store has saved its first letter.
+  const admitted = session.admitted(session.matching('block-1', undefined, 'Plan Friday')!);
+  expect(session.unsafe()).toBe(false);
+  saves[0]!();
+  expect(await session.waitForStorage()).toBe(true);
+  // Newer text is not landed.
+  session.remember('block-1', undefined, 'Plan Friday', 'Plan Friday noon');
+  expect(session.unsafe()).toBe(true);
+  await expect.poll(() => saves.length).toBe(2);
+  saves[1]!();
+  expect(await session.waitForStorage()).toBe(true);
+  removed();
+  await admitted;
+});
+
+it('waits for a block draft whose save begins during the wait (#9344)', async () => {
+  const { blockDraftStore, BlockDraftSession } = await import('../src/block-drafts.js');
+  const store = blockDraftStore('space', 'device');
+  const saves: (() => void)[] = [];
+  const session = new BlockDraftSession(
+    {
+      ...store,
+      save: async (page, draft) => {
+        await new Promise<void>((resolve) => saves.push(resolve));
+        return store.save(page, draft);
+      },
+    },
+    'page',
+  );
+  session.remember('block-1', undefined, 'Plan', 'Plan Friday');
+  const waited = session.waitForStorage();
+  session.remember('block-2', undefined, '', 'Call');
+  saves[0]!();
+  await expect.poll(() => session.durable.size).toBe(1);
+  saves[1]!();
+  expect(await waited).toBe(true);
+});
+
 it('drops a landed block draft at once while a newer one for the block is still being saved (#6749)', async () => {
   // A split's text lands just after the join that follows it was typed: until the join's draft is
   // saved, a reload must not find the split's half and offer it back.
@@ -1210,4 +1291,75 @@ it('keeps what a visitor typed for the next tab until it reaches the page', asyn
   const none = sharedBlockDraftStore();
   await none.store.load('page');
   expect(none.unsent()).toEqual([]);
+});
+
+it('stores words at once, and waits longer between writes that take long', async () => {
+  vi.useFakeTimers();
+  let takes = 0;
+  const apply = vi.fn(async () => {
+    if (takes) await new Promise((resolve) => setTimeout(resolve, takes));
+    return true;
+  });
+  const session = new DraftSession({ load: async () => new Map(), apply }, 'page', () => {});
+  session.set('chat', edit('a'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(apply).toHaveBeenCalledTimes(1);
+  takes = 20;
+  session.set('chat', edit('ab'));
+  await vi.advanceTimersByTimeAsync(20);
+  expect(apply).toHaveBeenCalledTimes(2);
+  // Later keys do not put the write off.
+  for (let at = 0; at < 199; at++) {
+    session.set('chat', edit(`abc${at}`));
+    await vi.advanceTimersByTimeAsync(1);
+  }
+  expect(apply).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(apply).toHaveBeenCalledTimes(3);
+  takes = 5000;
+  session.set('chat', edit('long'));
+  await vi.advanceTimersByTimeAsync(5220);
+  const slow = apply.mock.calls.length;
+  session.set('chat', edit('longer'));
+  await vi.advanceTimersByTimeAsync(400);
+  expect(apply).toHaveBeenCalledTimes(slow + 1);
+});
+
+it('offers the words of an interrupted send once, and takes them out of the box with their copy', async () => {
+  const quote = { exact: 'Quote', prefix: '', suffix: '' };
+  const words = async () => [...(await store().load('page'))!.keys()].sort();
+  const pending = pendingMessageStore(store(), 'page');
+  const chat = await pending.retain('chat', edit('Hello'));
+  const comment = await pending.retain('comment', edit('Note'), quote);
+  await store().apply(
+    'page',
+    new Map([
+      ['chat', edit('Hello')],
+      [JSON.stringify(quote), edit('Note')],
+      ['writer:thread', edit('Note')],
+    ]),
+  );
+  // The page went before the box was emptied.
+  const session = new DraftSession(store(), 'page', () => {});
+  expect([...(await session.load())!.keys()].sort()).toEqual([chat, comment, 'writer:thread']);
+  await session.flush();
+  expect(await words()).toEqual([chat, comment, 'writer:thread']);
+  // Recorded: the copy goes, and the same words in the box with it. Newer words stay.
+  await store().apply('page', new Map([['chat', edit('Hello')]]));
+  await pending.clear(chat!);
+  expect(await words()).toEqual([comment, 'writer:thread']);
+  const next = await pending.retain('chat', edit('Hello'));
+  await store().apply('page', new Map([['chat', edit('Something new')]]));
+  await pending.clear(next!);
+  expect((await store().load('page'))!.get('chat')).toEqual(edit('Something new'));
+});
+
+it('keeps the words that are put back from a copy into the box', async () => {
+  const copy = await pendingMessageStore(store(), 'page').retain('chat', edit('Hello'));
+  const session = new DraftSession(store(), 'page', () => {});
+  await session.load();
+  session.set('chat', edit('Hello'));
+  session.set(copy!, null);
+  await session.flush();
+  expect([...(await store().load('page'))!]).toEqual([['chat', edit('Hello')]]);
 });

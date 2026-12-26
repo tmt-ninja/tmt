@@ -73,7 +73,7 @@ owns record fields, limits, revision semantics and trust boundaries.
   Dismiss removes the source through the page edit path, then handles an open question;
   Undo restores the source and reopens a question that was open before dismissal. Success notices
   expire after six seconds; failed metadata writes keep Retry available without reversing the edit.
-  Creator and Handle/Reopen use the owner-only conditional metadata port; no commenter writes an
+  Handle/Reopen use the owner-only conditional metadata port; no commenter writes an
   answered content value. Latest device provenance is projected by `readThreads`, never stored in a record;
   edits read admitted records rather than copying projection metadata. Agent replies
   cannot supply Answered. The canonical thread prefers a verified device answer,
@@ -174,7 +174,9 @@ owns record fields, limits, revision semantics and trust boundaries.
   It opens at the history bottom and follows new record identities while the reader
   is within 24px of the bottom. Above that threshold, arrivals preserve the reading
   position and show a politely announced "New messages" text action at the history's
-  bottom edge. Activating it or manually returning to the bottom clears it.
+  bottom edge. Activating it or manually returning to the bottom clears it. An arrival above
+  the visible part shows it to a reader at the bottom too, leads there from the top edge
+  with an up arrow, and clears once seen; one below shows after it.
   New comments from this device's writer always follow latest, before Remote delivery;
   agent replies have separate identities and do not count as an own Send.
   Cloned publications, edits and size changes are not arrivals. Size changes and
@@ -273,7 +275,7 @@ device.` once per failure and keeps the in-tab draft. For paired-owner Chat and 
 - `chat-panel.tsx` memoizes history by admitted threads, asks, echo state, attachment disclosure scope, local calendar day and presentation inputs,
   so dock placement renders do not rebuild unchanged turns; composer state remains independent.
   It reads designated device threads from the same admitted projection,
-  shows their page-visible history and inline outcomes, and continues only its device's thread with the shared input. Chat threads are excluded from Comments. No new store
+  shows their page-visible history as one list by time (`chatRows`) and inline outcomes, and continues only its device's thread with the shared input. Chat threads are excluded from Comments. No new store
   or record fields are introduced; two-hour reply timeout is display-only.
 - `public/renderer.html` installs bounded selection capture and cosmetic quote
   resolution, highlights and creation-order numbered markers before author HTML; `renderer.ts` binds narrow requests/results to

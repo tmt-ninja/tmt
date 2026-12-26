@@ -55,6 +55,20 @@ describe('connection classifier', () => {
     expect(classify(refusal as Error)).toEqual({ recovery: 'none', cause });
   });
 
+  it.each([
+    [429, undefined],
+    [429, 'REMOTE_RATE_LIMITED'],
+    [503, 'REMOTE_CORE_UNAVAILABLE'],
+    [503, 'REMOTE_STATE_UNAVAILABLE'],
+    [404, undefined],
+  ])('waits out an HTTP refusal %s %s that passes (#8174)', async (status, code) => {
+    const refusal = await jsonResponse(
+      new Response(JSON.stringify({ code }), { status }),
+      8192,
+    ).catch((error: unknown) => error);
+    expect(classify(refusal as Error)).toEqual({ recovery: 'retry', cause: 'generic' });
+  });
+
   // Behavior-equality table: each row is what live.ts, readmit.ts and
   // terminal-failure.ts decided separately before one table owned them.
   it.each([
@@ -84,11 +98,11 @@ describe('connection classifier', () => {
     ['GAP', 'none', 'generic'],
     ['CONFLICT', 'none', 'generic'],
     ['REMOTE_INPUT_INVALID', 'none', 'generic'],
-    ['REMOTE_RATE_LIMITED', 'none', 'generic'],
+    ['REMOTE_RATE_LIMITED', 'retry', 'generic'],
     ['REMOTE_REPLAY', 'none', 'generic'],
     ['REMOTE_INTENT_CONFLICT', 'none', 'generic'],
-    ['REMOTE_STATE_UNAVAILABLE', 'none', 'generic'],
-    ['REMOTE_CORE_UNAVAILABLE', 'none', 'generic'],
+    ['REMOTE_STATE_UNAVAILABLE', 'retry', 'generic'],
+    ['REMOTE_CORE_UNAVAILABLE', 'retry', 'generic'],
     ['SURPRISE_CODE', 'none', 'generic'],
   ])('%s recovers by %s and ends as %s', (code, recovery, cause) => {
     expect(of(code)).toEqual({ recovery, cause });

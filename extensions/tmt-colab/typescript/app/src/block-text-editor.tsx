@@ -359,6 +359,9 @@ export interface BlockTextEditorProps {
   draw?(
     seen?: Readonly<{ text: string; caret: number }>,
   ): Readonly<{ text: string; caret: number }> | undefined;
+  /** What an editor that is only made now shows: keys may have come since `text`, which an earlier
+   * editor of this text took (#9376). */
+  first?(): Readonly<{ text: string; caret: number }>;
   /** The person typed: the editor's text and caret now. */
   textFits?(value: string): boolean;
   maxBytes?: number;
@@ -404,6 +407,7 @@ function Editor({
   from,
   follows,
   draw,
+  first,
   onTyped,
   textFits,
   maxBytes = BLOCK_TEXT_BYTES,
@@ -534,7 +538,8 @@ function Editor({
     // Initial text and the explicit focus on mount share the same Lexical update.
     const initial = shownTexts.current.editor !== editor;
     const seen = initial ? new Set<string>() : shownTexts.current.texts;
-    const latest = draw?.(initial ? undefined : { text: now, caret: at });
+    const latest =
+      draw?.(initial ? undefined : { text: now, caret: at }) ?? (initial ? first?.() : undefined);
     const { late, shown, texts } = latest
       ? { late: false, shown: latest.text, texts: new Set([latest.text]) }
       : textRedraw(seen, now, from, text);
