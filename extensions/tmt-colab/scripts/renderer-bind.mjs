@@ -258,6 +258,7 @@ ${regions.messages}
               )
             )
               configureImages(imageRequestId);
+            edited = true;
             scheduleHeight();
           });
           addEventListener(
@@ -297,7 +298,7 @@ ${regions.messages}
             },
             { once: true },
           );
-          addEventListener('resize', scheduleHeight);
+          addEventListener('resize', frameResized);
           addEventListener(
             'pagehide',
             () => {
@@ -312,7 +313,7 @@ ${regions.messages}
               document.removeEventListener('auxclick', anchor, true);
               document.removeEventListener('keydown', anchor, true);
               document.removeEventListener('keydown', onKey);
-              removeEventListener('resize', scheduleHeight);
+              removeEventListener('resize', frameResized);
             },
             { once: true },
           );

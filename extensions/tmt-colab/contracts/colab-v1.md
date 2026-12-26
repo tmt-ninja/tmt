@@ -3353,8 +3353,15 @@ navigation or the page being left ends the frame (#3982).
 **Growth fallback and part settling (#5981).** A window-scrolled frame takes the height its page
 reports. A viewport-coupled page grows because the frame does, so after five growth reports within 2 s
 the frame stands still for at most 250 ms (#9255). A page that grows meanwhile moves by itself, and the
-frame goes along at once. One that is quiet gets its height; when it grows again within 300 ms of that,
-twice, or moves for 10 s without a pause, the frame falls back to a bounded inner scroll. A page bound with the runtime and a design system paints its parts over
+frame goes along at once. One that is quiet gets its height. Its next `colab.render.height` may name a
+`cause`, only with growth and only one of two (#9432): `"frame"`, when the page grew in the very step in which
+the frame took another height at the same width and nothing had edited the page before it, or `"press"`, when a
+trusted pointer or key press came since the last report. A page that is quiet and then grows by `"frame"`, twice
+in a row, falls back to a bounded inner scroll. So does one that grows for 10 s without a pause of 1 s or a
+press, which also bounds a page that follows its frame late. Growth at any other pace keeps the window's scroll
+and the cards. Both causes are cosmetic claims: any other value drops the report, and a page that withholds or
+forges one changes only its own scrolling, under the same height cap.
+A page bound with the runtime and a design system paints its parts over
 several frames, so their arrival is not counted: once every design-system element has committed its
 first render (two quiet animation frames), the frame posts exactly
 `{type:"colab.render.settled",renderId}` once, and growth reports count only after the parent
