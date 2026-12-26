@@ -80,8 +80,13 @@ func TestDeliveredDoesNotGoBackToWaiting(t *testing.T) {
 		{state(feedbackBatched, "batched"), "the agent has started on it"},
 		{state(feedbackUnconfirmed, "no reply yet"), "no reply yet"},
 	} {
-		s.sent = []restoredSend{{request: "r", messageState: step.read}}
+		sent := []restoredSend{{request: "r", messageState: step.read, canSendNow: step.read.waits()}}
+		s.keepHandedOver(sent)
+		s.sent = sent
 		s.observeCaptures()
+		if len(s.sendNowRequests()) != 0 {
+			t.Errorf("after %q: Send now is offered", step.read.text)
+		}
 		if got := entry.status().text; got != step.want {
 			t.Errorf("after %q: %q, want %q", step.read.text, got, step.want)
 		}

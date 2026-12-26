@@ -1,0 +1,62 @@
+{
+  "id": "QA-309",
+  "title": "An answer that comes into the open chat never counts as unread",
+  "area": "board",
+  "severity": "low",
+  "origin": [
+    9562
+  ],
+  "start": [
+    "The board shows the chat of a member with twelve answered messages, and the keyboard is in that chat.",
+    "Fake providers; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "Send six messages, not in step with the refresh of the board. Each one is answered at once.",
+    "Send one more and go to another program before the answer comes. Come back."
+  ],
+  "expect": [
+    "In no single frame the list or the header has an unread count.",
+    "An answer that comes while the person is away counts as unread, and stops when they come back."
+  ],
+  "symptom": [
+    "\"1 unread\" flashes in the list for less than a second when an answer comes."
+  ],
+  "control": "A frame shows the new messages.",
+  "proof": {
+    "fails_on": [
+      "main 2d8a0ad679 for open"
+    ],
+    "passes_on": [
+      "the change of #9562 for all"
+    ],
+    "by": "tui-claude-23"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 240,
+  "run": "unread_flash.py",
+  "variants": [
+    {
+      "name": "open",
+      "runs": 3,
+      "what": "six answers into the open chat, every frame"
+    },
+    {
+      "name": "away",
+      "runs": 3,
+      "what": "an answer while the board is in the background"
+    }
+  ],
+  "automated_by": "board_chat_flash_test.go in go/internal/ops"
+}

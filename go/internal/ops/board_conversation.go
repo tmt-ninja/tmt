@@ -439,6 +439,7 @@ func (s *convSession) observeContext(a *boardApp, target OpsTarget, row *Object)
 			sent = append(sent, held)
 		}
 	}
+	s.keepHandedOver(sent)
 	s.settleAnswered(detail.finals, sent)
 	if !slices.EqualFunc(s.sent, sent, restoredSendEqual) {
 		s.sent = sent
