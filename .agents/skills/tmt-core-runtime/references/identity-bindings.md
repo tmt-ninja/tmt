@@ -890,8 +890,9 @@ or X acknowledgment. There is no Digest timer, polling worker or settings instal
   observations, outside transactions.
 - A Ctrl-Z never stops `tmt` while it holds the store lock. The process catches SIGTSTP from
   its start (`process.SuspendBetweenWrites`), and stops with the default action once no store
-  step holds it (`sys.HoldSuspend`: a write, the close checkpoint, opening and compaction).
-  A step that locks the store without `transactOn` needs its own hold. Never catch SIGTSTP
+  step holds it (`sys.HoldSuspend`: a write, opening, closing and compaction). Opening
+  counts for a reader too: the first one writes the WAL index under the write lock.
+  A step that locks a store without `transactOn` needs its own hold. Never catch SIGTSTP
   for one step only: Go drops the signal after `signal.Stop`. SIGSTOP and other signals stay
   unchanged, and a spawned provider has normal signal state.
 - On macOS, SIGCONT also continues the direct children that have left the process group

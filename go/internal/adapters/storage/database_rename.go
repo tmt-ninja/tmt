@@ -111,6 +111,7 @@ func statRenameEntry(directory *os.Root, name string) (fs.FileInfo, error) {
 
 func renameFencedDatabase(ctx context.Context, directory *os.Root, database, current string, linked bool,
 	replaceFormer func(*os.Root, string) error) (result DatabaseRename, err error) {
+	defer sys.HoldSuspend()()
 	dsn := url.URL{Scheme: "file", Path: filepath.Join(directory.Name(), database), RawQuery: "mode=rw&_pragma=busy_timeout(0)"}
 	db, err := openSQLitePool(dsn.String())
 	if err != nil {

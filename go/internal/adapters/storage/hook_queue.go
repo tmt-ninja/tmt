@@ -41,6 +41,7 @@ var _ ports.HookQueue = (*HookQueue)(nil)
 
 // OpenHookQueue admits an existing initialized queue. Core owns provisioning.
 func OpenHookQueue(ctx context.Context, root home.Root, wait time.Duration) (*HookQueue, error) {
+	defer sys.HoldSuspend()()
 	path, err := existingHookQueuePath(root)
 	if err != nil {
 		return nil, err
@@ -104,6 +105,7 @@ func existingHookQueuePath(root home.Root) (string, error) {
 // HookQueueHasPending checks uncommitted rows before a provider snapshot.
 // A failed read leaves open the possibility that a bounded drain has work.
 func HookQueueHasPending(ctx context.Context, root home.Root) (bool, error) {
+	defer sys.HoldSuspend()()
 	path, err := existingHookQueuePath(root)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -141,6 +143,7 @@ func HookQueueHasPending(ctx context.Context, root home.Root) (bool, error) {
 
 func (q *HookQueue) Close() error {
 	q.closeOnce.Do(func() {
+		defer sys.HoldSuspend()()
 		if q.trial != nil && q.trial.checkpointAllowed() {
 			q.closeErr = q.trial.checkSource()
 			if q.closeErr == nil {
@@ -248,6 +251,7 @@ func (q *HookQueue) observePublication(ctx context.Context, id core.HookEventID,
 }
 
 func (q *HookQueue) readPublicationReceipt(ctx context.Context, id core.HookEventID) (*core.HookCaptureReceipt, error) {
+	defer sys.HoldSuspend()()
 	present, err := admitPrivateHookFile(q.mainPath)
 	if err != nil {
 		return nil, err
@@ -340,6 +344,7 @@ func (q *HookQueue) Acknowledge(ctx context.Context, id core.HookEventID) error 
 
 func (q *HookQueue) mutate(ctx context.Context, query string, id core.HookEventID) error {
 	if q.trial == nil {
+		defer sys.HoldSuspend()()
 		_, err := q.db.ExecContext(ctx, query, id)
 		return err
 	}

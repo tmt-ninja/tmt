@@ -553,7 +553,7 @@ func (r talkReport) stateFailure(root home.Root, err error, possibleDelivery boo
 	if err != nil && (typed == nil || storage.IsNotWritable(err)) {
 		// A repository error is correlated(Failure::storage_access(...)):
 		// the request without the target envelope.
-		failure = r.correlated(storageAccessFailure(root, err, effect,
+		failure = r.correlated(requestStorageFailure(root, err, effect,
 			&output.Failure{Code: "REQUEST_STATE_ERROR", Message: message, Status: 1}))
 	}
 	failure.Suggestion = r.inspection()

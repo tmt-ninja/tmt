@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sqliteopen"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // OpenExistingCapture opens the bounded provider hook store. Like native
@@ -75,6 +76,8 @@ func openHookFlusher(ctx context.Context, root home.Root, wait time.Duration) (*
 }
 
 func openCaptureStore(ctx context.Context, root home.Root, name string, skipCheckpoint bool) (*Storage, error) {
+	// The first reader of a store writes its WAL index anew, under the write lock.
+	defer sys.HoldSuspend()()
 	var trial *trialBackupGate
 	if root.TrialNative {
 		var err error

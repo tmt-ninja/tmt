@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -118,6 +119,7 @@ func Open(ctx context.Context, root home.Root) (store *Storage, err error) {
 
 func openStorage(ctx context.Context, root home.Root, available func(string) (uint64, error)) (*Storage, error) {
 	storagePhase("open")
+	defer sys.HoldSuspend()()
 	if !filepath.IsAbs(root.Dir) || !home.IsDatabaseOf(root.Dir, root.Database) {
 		return nil, errors.New("invalid tmt-go database path")
 	}
@@ -211,7 +213,6 @@ func singleConnectionPool(db *sql.DB) *sql.DB {
 }
 
 func prepareStorage(ctx context.Context, db *sql.DB, path string, available func(string) (uint64, error)) error {
-	defer sys.HoldSuspend()()
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("open storage connection: %w", err)
@@ -327,6 +328,25 @@ func isBusy(err error) bool {
 	return code == sqlite3.SQLITE_BUSY || code == sqlite3.SQLITE_LOCKED
 }
 
+// Problem says in one sentence what a store's error is, and whether another
+// process has the store locked.
+func Problem(err error) (cause string, locked bool) {
+	code := 0
+	if failure := (*sqlite.Error)(nil); errors.As(err, &failure) {
+		code = failure.Code() & 0xff
+	}
+	switch {
+	// SQLite gives up with PROTOCOL while another process holds the WAL index.
+	case IsBusy(err), code == sqlite3.SQLITE_PROTOCOL:
+		return "Another process holds the store locked.", true
+	case IsNotWritable(err):
+		return "Access to the store was refused.", false
+	case code == sqlite3.SQLITE_CORRUPT, code == sqlite3.SQLITE_NOTADB:
+		return "The store's file is damaged.", false
+	}
+	return "Cause: " + strings.ReplaceAll(err.Error(), "\n", "; ") + ".", false
+}
+
 // IsNotWritable reports an OS or SQLite denial of storage writes.
 func IsNotWritable(err error) bool {
 	if errors.Is(err, fs.ErrPermission) || sys.IsReadOnlyFilesystem(err) {
@@ -346,6 +366,7 @@ func IsNotWritable(err error) bool {
 
 func (s *Storage) Close() error {
 	s.closeOnce.Do(func() {
+		defer sys.HoldSuspend()()
 		if !s.skipCheckpoint && s.trial.checkpointAllowed() {
 			storagePhase("checkpoint")
 			s.closeErr = s.checkpoint()
@@ -373,7 +394,6 @@ func (s *Storage) checkpoint() error {
 }
 
 func checkpointSQLite(db *sql.DB) error {
-	defer sys.HoldSuspend()()
 	ctx := context.Background()
 	conn, err := db.Conn(ctx)
 	if err != nil {
