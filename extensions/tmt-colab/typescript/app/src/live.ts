@@ -1660,6 +1660,9 @@ export class Live implements PageBinding {
 
   blocksOver(ops: readonly BlockOp[]) {
     if (this.texts.page) return this.texts.tooLarge(ops);
+    // Right after the page opened (#9478): `blocks` waits for the answer, and refuses with the reason
+    // what is too large then.
+    if (!this.texts.told) return undefined;
     return blocksOverFrame(
       { space: this.bootstrap.space, page: this.page.pageId, epoch: this.page.epoch },
       ops,

@@ -243,6 +243,10 @@ export class PageChannel implements OrderedTexts {
   /** A link reader gets the page and sends nothing. */
   constructor(readonly reader = false) {}
 
+  /** A serve told whether the page is in the page store. Until then nobody knows what one change of
+   * it can take, and a change waits for that answer (`joined`). */
+  told = false;
+
   /** The page, or nothing while its content comes from the signed updates. */
   get page(): PageContent | undefined {
     return this.#page;
@@ -407,6 +411,7 @@ export class PageChannel implements OrderedTexts {
 
   /** The page is not in the page store, or no longer: its signed updates show it. */
   #leave(line: PageLine) {
+    this.told = true;
     const had = this.#page;
     this.#page = this.#watched = undefined;
     this.#fail(new SaveNotApplied(''));
@@ -433,6 +438,7 @@ export class PageChannel implements OrderedTexts {
       this.connect(line);
       return;
     }
+    this.told = true;
     this.#line = line;
     this.#parted = Number.isSafeInteger(joined.changeBytes) ? (joined.changeBytes as number) : 0;
     if (joined.earlier === true) this.#earlier = this.#offerEarlier();
