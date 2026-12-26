@@ -920,6 +920,49 @@ func TestCodexSelectionAcrossUsageWrites(t *testing.T) {
 	}
 }
 
+// Codex reports a text that joined its running turn with the ID of that turn.
+// The turn's final answers it too; a message sent later stays open.
+func TestCodexMessageThatJoinedTheTurnIsAnsweredByItsEnd(t *testing.T) {
+	store, intent, event := codexHookFixture(t)
+	createCodexHookIntent(t, store, intent)
+	observeCodexFixture(t, store, event, true)
+	admitted := admitCodexFixture(t, store, intent, event.Runtime)
+	if admitted == nil {
+		t.Fatal("launch not admitted")
+	}
+	event.Expected, event.Kind, event.Turn = *admitted, core.CodexHookTurnStarted, "one"
+	send := func(id string, at uint64) {
+		seedPiPromptRequest(t, store, id, id, at)
+		editResumeFixture(t, store, "INSERT INTO request_passthrough(request_id,delivered_at_ms,state) VALUES (?,?,'pending')", id, at)
+	}
+	states := func(want string) {
+		t.Helper()
+		var got string
+		if err := store.db.QueryRowContext(t.Context(), `SELECT group_concat(request_id||' '||state||' '||COALESCE(bound_turn,'-')||' '||folded,', ')
+			FROM (SELECT * FROM request_passthrough ORDER BY delivered_at_ms)`).Scan(&got); err != nil || got != want {
+			t.Fatalf("messages: %s (%v), want %s", got, err, want)
+		}
+	}
+	for index, id := range []string{"first", "joins"} {
+		event.Prompt, event.ObservedAtMs = &id, 2850+uint64(index)*10
+		send(id, event.ObservedAtMs-1)
+		observeCodexFixture(t, store, event, true)
+	}
+	send("waits", 2870)
+	observeCodexFixture(t, store, event, true) // The same report again.
+	states("first bound one 0, joins bound one 1, waits pending - 0")
+	capture, err := store.PrepareHookCapture(t.Context(), ports.HookCapturePreparation{
+		Expected: event.Expected, Owner: event.Owner, Runtime: event.Runtime, Driver: core.DriverCodex,
+		ProviderSession: event.Session, Turn: &event.Turn, ObservedAtMs: 2880, Final: &core.HookFinalText{Text: "done", OriginalBytes: 4}})
+	if err != nil || capture == nil {
+		t.Fatalf("capture: %+v %v", capture, err)
+	}
+	if receipt, err := store.CommitCapture(t.Context(), *capture); err != nil || receipt.Outcome != core.HookCaptureCommitted {
+		t.Fatalf("receipt: %+v %v", receipt, err)
+	}
+	states("first answered one 0, joins answered one 1, waits pending - 0")
+}
+
 func TestCodexReceiptUnlessVerifiedManagedStart(t *testing.T) {
 	for name, mutation := range map[string]string{
 		"unmanaged":           "UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL",

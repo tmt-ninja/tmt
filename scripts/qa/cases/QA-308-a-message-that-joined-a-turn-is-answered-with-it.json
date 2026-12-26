@@ -1,0 +1,61 @@
+{
+  "id": "QA-308",
+  "title": "A message that joined a running turn is answered when that turn ends",
+  "area": "board",
+  "severity": "medium",
+  "origin": [
+    9515
+  ],
+  "start": [
+    "A member on a fake provider with one turn of four steps; the hooks of TMT are set up.",
+    "Own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "Send a message in the chat. While the member works on it, send a second one, which joins the turn.",
+    "Let the turn end. Look at the state below both messages, in the open board and in one that is opened later."
+  ],
+  "expect": [
+    "Both say \"answered\" with the time."
+  ],
+  "symptom": [
+    "The second message stays \"delivered\" for good, although the answer is there."
+  ],
+  "control": "Both messages must be in one turn.",
+  "proof": {
+    "fails_on": [
+      "main 7ad356f1e1 with #9488, for Codex"
+    ],
+    "passes_on": [
+      "the change of #9515 on main 7ad356f1e1"
+    ],
+    "by": "tui-claude-23"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "turn_notes.py",
+  "variants": [
+    {
+      "name": "states-codex",
+      "runs": 3,
+      "what": "Codex"
+    },
+    {
+      "name": "states-claude",
+      "runs": 1,
+      "what": "Claude"
+    }
+  ],
+  "automated_by": "codex_hook_test.go in go/internal/adapters/storage"
+}

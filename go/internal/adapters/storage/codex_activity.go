@@ -64,8 +64,15 @@ func (r bindingRows) observeCodexTurnStart(event ports.CodexHookObservation, fen
 		previous.Start == event.Runtime.StartIdentity &&
 		(event.ObservedAtMs < previous.LastActivityMs || equalOptionalText(previous.Turn, &event.Turn)) {
 		// Native has context for a verified current prompt even when
-		// Activity::observe leaves the turn unchanged.
-		return true, nil
+		// Activity::observe leaves the turn unchanged. A message that joined
+		// the turn is still answered by its end.
+		if event.Prompt == nil || event.ObservedAtMs < previous.LastActivityMs {
+			return true, nil
+		}
+		_, err := joinRunningTurn(r.records, promptBoundary{
+			binding: binding, session: event.Session, turn: &event.Turn, now: event.ObservedAtMs, running: previous,
+		}, *event.Prompt)
+		return err == nil, err
 	}
 	if err := recordHookModel(document, event.Model, event.ObservedAtMs); err != nil {
 		return false, err
