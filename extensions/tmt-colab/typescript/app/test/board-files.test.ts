@@ -116,9 +116,10 @@ describe('a board’s pictures', () => {
     files.connect(serve.line);
     serve.refuse = 'COLAB_CAPACITY';
     const first = files.add(picture(5));
-    const second = files.add(picture(6));
     const refused = expect(first).rejects.toMatchObject({ code: 'COLAB_CAPACITY' });
+    // Each is named by its bytes first, and that can end in another order.
     await vi.waitFor(() => expect(serve.asked).toHaveLength(1));
+    const second = files.add(picture(6));
     while (serve.answer(files));
     await refused;
     await pump(serve, files).catch(() => {});
