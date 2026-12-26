@@ -91,7 +91,12 @@ import {
   type PageHint,
 } from './reading-link.js';
 import { Archive, ArrowUpRight, CircleHelp, CopyPlus, Ellipsis, X } from 'lucide-react';
-import { moreButtonRect, PageHeaderActions } from './page-header-actions.js';
+import {
+  ChatHeading,
+  moreButton,
+  moreButtonRect,
+  PageHeaderActions,
+} from './page-header-actions.js';
 import { AppHeader } from './app-header.js';
 import { SharedTopBar } from './shared-top-bar.js';
 import { ColabHeader } from './colab-header.js';
@@ -174,7 +179,8 @@ import './copy-command.css';
 import { TemplatesPage } from './templates-page.js';
 import './template-settings.css';
 import './colab-settings.css';
-import { TemplateDialogs, type TemplateDialogKind } from './template-dialogs.js';
+import type { TemplateDialogKind } from './template-dialogs.js';
+import './new-page-dialog.css';
 import { Toast, useToast } from './template-toast.js';
 import { useQuickSwitcher } from './quick-switcher-context.js';
 import { SaveRefused } from './save.js';
@@ -226,7 +232,7 @@ import { useConnection } from './use-connection.js';
 import { RetentionHint } from './retention-hint.js';
 import { terminalFailure } from './terminal-failure.js';
 import { buildWatch, usePageStoreStopped, useSharing } from './app-build.js';
-import { ExportPanel } from './export-panel.js';
+import './attachment-tray.css';
 import { BrowserDrawer } from '@tmt/browser-ui/react';
 import { BrowserSidePanel, BrowserSideRail } from '@tmt/browser-ui/side-rail';
 import { AgentStatusPanel } from './agent-status-panel.js';
@@ -248,7 +254,7 @@ import {
   managementChanged,
   TerminalFailure,
 } from './page-notices.js';
-import { LastPageTools, PageFloatingActions, pageTools, type PageTool } from './page-rail.js';
+import { LastPageTools, PageFloatingActions, pageTools, type PageToolLayout } from './page-rail.js';
 import { accessEnd, pairingEnded } from './access-end.js';
 import { useAccessEnd } from './use-access-end.js';
 import { useTerminalSends } from './terminal-send-card.js';
@@ -258,10 +264,12 @@ import type { PageFiles } from './use-block-editing.js';
 import './question-registry-view.css';
 import './metadata-dialogs.css';
 import {
+  ExportPanel,
   ManagePage,
   QuestionsDialog,
   NewPageDialog,
   TeamWorkDialog,
+  TemplateDialogs,
   loadDialogs,
   useIdleDialogs,
 } from './late-dialogs.js';
@@ -289,12 +297,13 @@ import { PageSource } from './page-source.js';
 import { useOwnerActivity } from './owner-activity.js';
 import { PageAgentSend, TidyTodos } from './tidy-panel.js';
 import {
+  outlineExpanded,
   rememberWindowPanel,
   usePagePanels,
   windowPanel,
   type WindowPanel,
 } from './use-page-panels.js';
-import { usePanelPush } from './panel-push.js';
+import { moveOutline, usePanelPush } from './panel-push.js';
 import {
   blockQuoteOf,
   markQuote,
@@ -838,13 +847,7 @@ function PageFrame() {
   const blocks = row?.pageType === 'blocks';
   useEffect(() => markOpen(openMarks.frame, openMarks.start), []);
   // The outline's place decides the column, so it is held here as on the page itself.
-  const workspace = useRef<HTMLDivElement>(null);
   const wide = useMedia('(min-width: 901px)');
-  const [pinFits, setPinFits] = useState(false);
-  useLayoutEffect(
-    () => setPinFits(pinnedOutlineFits(workspace.current!.clientWidth, 'structured-shell')),
-    [wide],
-  );
   return (
     <div data-page-frame="" aria-busy="true">
       <ColabHeader
@@ -858,7 +861,7 @@ function PageFrame() {
       {/* The page's own head, where it stays (#9038): its text comes under it and moves nothing. Only
           a page of blocks has a place known before its content; of any other page the ring stands
           alone, and the head comes with the page. */}
-      <div className="workspace" ref={workspace}>
+      <div className="workspace">
         {blocks && (
           <MobileWorkTitle
             title={title}
@@ -870,14 +873,7 @@ function PageFrame() {
         )}
         <div className="canvas canvas-structured">
           <div className={blocks ? 'structured-layout' : undefined}>
-            {blocks && (
-              <PageOutline
-                headings={[]}
-                locate={() => undefined}
-                collapsedRail={wide}
-                inlinePinFits={pinFits}
-              />
-            )}
+            {blocks && <PageOutline headings={[]} locate={() => undefined} collapsedRail={wide} />}
             <div
               className={blocks ? 'structured-page-stage page-opening' : 'page-opening'}
               data-shell-content-column={blocks || undefined}
@@ -898,7 +894,8 @@ function PageFrame() {
  * it works while the page loads, and the page then opens as the reader left it. */
 function OpeningTools() {
   const id = useId();
-  const tools = useContext(LastPageTools).current;
+  const [outlineOpen] = useState(outlineExpanded);
+  const { items: tools, outline } = useContext(LastPageTools).current;
   const [panel, setPanel] = useState<WindowPanel | null>(windowPanel);
   const choose = (next: WindowPanel | null) => {
     rememberWindowPanel(next);
@@ -943,20 +940,27 @@ function OpeningTools() {
               }),
         }))}
         end={
-          <span className="page-opening-more" inert>
-            <BrowserIconAction
-              type="button"
-              variant="text"
-              label={text.more}
-              icon={
-                <>
-                  <Ellipsis />
-                  <span className="tmt-side-rail-label">{text.more}</span>
-                </>
-              }
-              onActivate={nothing}
+          tools.length === 1 ? (
+            <div
+              className="page-outline-slot"
+              data-opening={outline ? (outlineOpen ? 'expanded' : 'strip') : undefined}
             />
-          </span>
+          ) : (
+            <span className="page-opening-more" inert>
+              <BrowserIconAction
+                type="button"
+                variant="text"
+                label={text.more}
+                icon={
+                  <>
+                    <Ellipsis />
+                    <span className="tmt-side-rail-label">{text.more}</span>
+                  </>
+                }
+                onActivate={nothing}
+              />
+            </span>
+          )
         }
       />
       <BrowserSidePanel
@@ -977,7 +981,19 @@ function OpeningTools() {
         current={conversation ?? 'chat'}
         onTab={(next) => choose(next as WindowPanel)}
       >
-        {() => waiting}
+        {(tab) =>
+          tab.id === 'chat' && tools.length === 1
+            ? {
+                ...waiting,
+                caption: (
+                  <>
+                    <ChatHeading state="loading" close={() => choose(null)} />
+                    <div className="chat-outline-dock" />
+                  </>
+                ),
+              }
+            : waiting
+        }
       </BrowserSidePanel>
       <BrowserSidePanel
         {...chrome}
@@ -1222,7 +1238,7 @@ function Shell() {
   // loading: they switch with the new content, never over the old one (#5911). While a slow page
   // draws its opening frame, that frame is the screen.
   const [opening, setOpening] = useState(false);
-  const lastPageTools = useRef<readonly PageTool[]>(['chat', 'comments', 'resources']);
+  const lastPageTools = useRef<PageToolLayout>({ items: ['chat'], outline: true });
   const pathname = useRouterState({
     select: (state) =>
       opening ? state.location.pathname : (state.resolvedLocation ?? state.location).pathname,
@@ -1621,6 +1637,7 @@ function OpenPage({
   });
   const panels = usePagePanels(snapshot.id, snapshot.binding, embedded);
   const sidePanelId = useId();
+  const [outlineDock, setOutlineDock] = useState<HTMLDivElement | null>(null);
   const resourcesPanelId = useId();
   // While Comments is open, a selection's new thread and its window sit at the top of the tab
   // instead of floating over the page (#7026, m3).
@@ -1655,27 +1672,35 @@ function OpenPage({
   const floatingTidy = useRef<HTMLButtonElement>(null);
   const floatingResources = useRef<HTMLButtonElement>(null);
   const discussionMarkerOpener = useRef<string | null>(null);
+  const [inlineMarker, setInlineMarker] = useState<{ key: string; block: HTMLElement }>();
+  // Keep a single portal destination when the same thread moves between a card and its block.
+  // A new destination would recreate the rich text editor and its pending attachments.
+  const discussionRest = commentsSlots.rest;
   useEffect(() => {
     if (panel !== 'comments') discussionMarkerOpener.current = null;
   }, [panel]);
   const closeChat = () => {
     const opener = chatOpener.current;
-    (opener?.isConnected ? opener : floatingChat.current)?.focus({ preventScroll: true });
     chatOpener.current = null;
     close();
+    // The conversation hides its own opener until the panel has closed.
+    requestAnimationFrame(() => {
+      if (panelsRef.current.panel !== null) return;
+      (opener?.isConnected ? opener : floatingChat.current)?.focus({ preventScroll: true });
+    });
   };
   const closeComments = () => {
     const marker = discussionMarkerOpener.current;
     const currentRenderer = renderer.current;
     discussionMarkerOpener.current = null;
-    floatingComments.current?.focus({ preventScroll: true });
+    if (!marker) (floatingComments.current ?? moreButton())?.focus({ preventScroll: true });
     close();
     if (marker)
       requestAnimationFrame(() => {
         if (panelsRef.current.panel !== null) return;
         // A sheet's markers are beside its frame (#9003).
         const beside = document.querySelector<HTMLElement>(
-          `[data-sheet-marker="${CSS.escape(marker)}"]`,
+          `[data-sheet-marker="${CSS.escape(marker)}"], [data-structured-marker="${CSS.escape(marker)}"]`,
         );
         if (beside) beside.focus({ preventScroll: true });
         else currentRenderer?.focusThread(marker);
@@ -2903,6 +2928,7 @@ function OpenPage({
   // What the page decides from its width, read again before it is drawn beside a panel (#8816).
   const widthReaders = useRef(new Set<() => void>());
   const pushPage = usePanelPush(workspace, toolbar, widthReaders, renderer);
+  const slideOutline = useMemo(() => moveOutline(pushPage), [pushPage]);
   const [structuredPinFits, setStructuredPinFits] = useState(false);
   // The title eases between outline lanes only once the first lane is set (#7519).
   // Another page starts over, as the document tabs keep this view from page to page (#8723).
@@ -3355,6 +3381,44 @@ function OpenPage({
   ]);
   // The selected Discussion marks its passage as soon as the renderer has the anchor.
   const openThreadId = discussedThread ? activeThread : null;
+  const inlineTarget =
+    inlineMarker &&
+    openThreadId === inlineMarker.key &&
+    !fromCard &&
+    !endedError &&
+    !liveError &&
+    !discussionPending
+      ? inlineMarker.block
+      : undefined;
+  useLayoutEffect(() => {
+    if (!inlineTarget) {
+      if (inlineMarker) setInlineMarker(undefined);
+      return;
+    }
+    if (structuredStage.current?.contains(inlineTarget)) {
+      discussionRest.className = 'inline-discussion';
+      inlineTarget.after(discussionRest);
+      const reply = discussionRest.querySelector<HTMLElement>(
+        '.conversation-composer .rich-input-field, [role="combobox"]',
+      );
+      const focus = reply ?? discussionRest.querySelector<HTMLElement>('.comments-panel');
+      focus?.focus({ preventScroll: true });
+      focus?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    } else {
+      setInlineMarker(undefined);
+    }
+    return () => {
+      discussionRest.className = 'discussion-rest';
+      if (annotationSlot?.isConnected) annotationSlot.after(discussionRest);
+      else discussionRest.remove();
+    };
+  }, [discussionRest, annotationSlot, inlineMarker, inlineTarget]);
+  useLayoutEffect(() => {
+    if (!inlineTarget) return;
+    if (!structuredStage.current?.contains(inlineTarget)) setInlineMarker(undefined);
+    else if (inlineTarget.nextElementSibling !== discussionRest) inlineTarget.after(discussionRest);
+  }, [inlineTarget, discussionRest, drawnBlocks]);
+
   useEffect(() => {
     if (state !== 'ready') return;
     renderer.current?.select(openThreadId);
@@ -3703,7 +3767,8 @@ function OpenPage({
       void ensureDiscussion();
       return;
     }
-    if (panel !== 'chat') chatOpener.current = floatingChat.current;
+    if (panel === 'chat') return closeChat();
+    chatOpener.current = floatingChat.current;
     toggle('chat');
   };
   /** Comments again as it was (#7064). A thread's view that shows again is seen: like opening it,
@@ -3717,6 +3782,9 @@ function OpenPage({
     const thread = listed.find((value) => threadKey(value) === panelsRef.current.activeThread);
     if (thread) snapshot.binding?.markThreadStatusSeen?.(thread.ref);
   }
+  const chatDock = pageHead
+    ? { element: outlineDock, open: panel === 'chat', move: slideOutline }
+    : undefined;
   const toggleComments = () => {
     if (selectionRequested) setSelectionMode(false);
     if (panel !== 'comments') panels.remember('comments');
@@ -3765,6 +3833,187 @@ function OpenPage({
         }
       />
     </div>
+  );
+  const toggleSelection = () => {
+    if (selectPending) setSelectionMode(true);
+    else toggleSelectionMode.current();
+  };
+  const pageActions = design ? undefined : (
+    <PageHeaderActions
+      tools={
+        pageHead
+          ? {
+              comments: openThreads,
+              unseen: unseenThreads,
+              resources: pageResources?.active?.length,
+              todos: todoGroups.reduce(
+                (total, group) => total + group.todos.filter((todo) => !todo.checked).length,
+                0,
+              ),
+              selecting: selectionMode,
+              commentsOpen: toggleComments,
+              resourcesOpen: toggleResources,
+              tidyOpen: tidyOffered ? toggleTidy : undefined,
+              select: canPickElement || selectPending ? toggleSelection : undefined,
+            }
+          : undefined
+      }
+      attention={{
+        ready:
+          !discussionPending &&
+          (workBlocks
+            ? verifiedQuestions !== undefined
+            : questionLayer.ready && reviewLayer.ready && readingLayer.ready) &&
+          attentionVersions.ready,
+        href: (item) =>
+          routing.pageHref(
+            snapshot.id,
+            item.blockId
+              ? { anchor: `block-${item.blockId}` }
+              : item.kind === 'reading'
+                ? { read: item.id }
+                : undefined,
+          ),
+        items: needsYouItems,
+        onClear:
+          !discussionBlocked && attentionBinding?.acknowledgeNeedsYou
+            ? async (items) => {
+                const heldBinding = attentionBinding;
+                for (const item of items.filter((item) => item.kind === 'reading')) {
+                  const reading = readings.find((reading) => reading.id === item.id);
+                  if (!reading || !(await readingLayer.actions.mark(reading, false)))
+                    throw new Error(text.needsYouClearFailed);
+                }
+                if (binding.current?.discussion !== heldBinding)
+                  throw new Error(text.needsYouClearFailed);
+                await heldBinding.acknowledgeNeedsYou!(
+                  items.filter((item) => item.kind !== 'reading').map(needsYouTarget),
+                );
+              }
+            : undefined,
+        onPick: (item) => {
+          if (item.kind === 'reading') readingLayer.jump(item.id, true);
+          else if (item.kind === 'answer') {
+            if (item.blockId) {
+              const target = structuredStage.current?.querySelector<HTMLElement>(
+                `[data-block-id="${CSS.escape(item.blockId)}"] .tmt-block-question`,
+              );
+              if (focusNeedsYouTarget(target ?? undefined)) return;
+            } else if (questionLayer.open(item.targetId ?? item.id)) return;
+            setQuestionsDialog(true);
+          } else if (item.kind === 'review') reviewLayer.jump(item.id);
+        },
+      }}
+      template={
+        transport.management &&
+        snapshot.binding?.canMetadata?.() &&
+        state === 'ready' &&
+        !archived &&
+        !liveError &&
+        !view.pageType
+          ? view.template
+            ? 'template'
+            : 'save'
+          : undefined
+      }
+      files={fileCount}
+      readOnly={archived}
+      access={`${archived ? '○ ' : `${text[snapshot.sharing]} · `}${accessLabel}`}
+      canExport={!!snapshot.binding && !liveError && !archived}
+      canManage={!!transport.management}
+      elsewhere={transport.elsewhere}
+      canFiles={!!snapshot.binding?.files}
+      canProjects={!!transport.management}
+      canArchive={!!transport.management && !archived && !liveError}
+      canMove={
+        !transport.elsewhere &&
+        !!snapshot.binding?.work &&
+        !!snapshot.binding.canWork?.() &&
+        !archived &&
+        !liveError
+      }
+      canAddSubpage={
+        !design &&
+        !hierarchy.hasSubpages &&
+        !transport.elsewhere &&
+        !!snapshot.binding?.work &&
+        !!snapshot.binding.canWork?.() &&
+        !archived &&
+        !liveError
+      }
+      canSetTeam={!transport.elsewhere && canRename && view.pageType !== 'shell'}
+      canSetPageState={
+        !design &&
+        !!snapshot.binding?.canWork?.() &&
+        !!snapshot.binding?.canMetadata?.() &&
+        !!snapshot.binding?.metadata &&
+        !!snapshot.binding?.metadataRevision &&
+        (view.state === undefined ? view.pageState : view.state) != null &&
+        state === 'ready' &&
+        !archived &&
+        !liveError
+      }
+      canRename={canRename}
+      parentTitle={hierarchy.parentPage?.title}
+      subpageCount={viewerSubpages && compactBar ? hierarchy.subpageCount : undefined}
+      pin={pin}
+      showSource={view.pageType !== 'blocks'}
+      onConvert={
+        !transport.elsewhere &&
+        snapshot.binding?.canMetadata?.() &&
+        state === 'ready' &&
+        !archived &&
+        !liveError &&
+        !view.pageType &&
+        !view.template
+          ? () => void openConversion('convert')
+          : undefined
+      }
+      onRevert={
+        !transport.elsewhere &&
+        snapshot.binding?.canMetadata?.() &&
+        state === 'ready' &&
+        !archived &&
+        !liveError &&
+        view.pageType === 'blocks' &&
+        view.convertedAt !== undefined
+          ? () => void openConversion('revert')
+          : undefined
+      }
+      onRemovedBlocks={
+        snapshot.binding?.earlier && view.pageType === 'blocks' && !archived && !liveError
+          ? () => setRemovedOpen(true)
+          : undefined
+      }
+      onSelect={(action) => {
+        if (action === 'subpages') {
+          setViewerSheet(true);
+        } else if (action === 'open-parent' && hierarchy.parentPage) {
+          routing.open(`/pages/${hierarchy.parentPage.id}`);
+        } else if (action === 'add-subpage') {
+          setAddingSubpage(true);
+        } else if (action === 'team-work-page') {
+          close();
+          setTeamDialog(snapshot.id);
+        } else if (action === 'page-state') {
+          setManualStateOpen(true);
+        } else if (action === 'rename') {
+          setRenaming(true);
+        } else if (action === 'put-under') {
+          setChoosingParent(true);
+        } else if (action === 'archive') {
+          setPageOperation('page.archive');
+        } else if (action === 'questions') {
+          close();
+          setQuestionsDialog(true);
+        } else if (action === 'projects') openProjects(moreButtonRect());
+        else if (action === 'pin') requestPin('toggle');
+        else if (action === 'template-save') setTemplateDialog('save');
+        else if (action === 'template-settings') setTemplateDialog('settings');
+        else if (action === 'template-remove') setTemplateDialog('remove');
+        else toggle(action);
+      }}
+    />
   );
   const content = (
     <section
@@ -4168,6 +4417,7 @@ function OpenPage({
               }
               onSize={setWorkBandSize}
               headRow={pageHead}
+              actions={pageHead ? pageActions : undefined}
               rename={
                 canRename
                   ? { editing: renaming, onEditing: setRenaming, onSave: renamePage }
@@ -4312,6 +4562,7 @@ function OpenPage({
             >
               <PageOutline
                 headings={htmlHeadings}
+                chatDock={chatDock}
                 locate={locateHtmlHeading}
                 compact
                 sections={htmlSections}
@@ -4357,6 +4608,8 @@ function OpenPage({
                 /* Until the blocks are drawn the outline holds its place empty, so it never lists
                    sections beside a column that is still blank. */
                 headings={drawnBlocks ? outlineTitles : []}
+                pending={!drawnBlocks && outlineTitles.length > 0}
+                chatDock={chatDock}
                 locate={locateStructuredHeading}
                 sections={pageSections}
                 sectionCounts={outlineExtraCounts}
@@ -4433,7 +4686,17 @@ function OpenPage({
                           (value) =>
                             `${value.ref.writer}:${value.threadId}` === id && !value.deleted,
                         );
-                        if (thread) openReferenced.current(thread.ref, { revealInPage: false });
+                        if (!thread || statusBusy.current) return;
+                        if (inlineTarget && inlineMarker?.key === id) return closeComments();
+                        const block = structuredStage.current
+                          ?.querySelector(`[data-structured-marker="${CSS.escape(id)}"]`)
+                          ?.closest<HTMLElement>('[data-block-id]');
+                        if (pageHead && block) {
+                          cardThread.current = null;
+                          discussionMarkerOpener.current = id;
+                          setInlineMarker({ key: id, block });
+                        }
+                        openReferenced.current(thread.ref, { revealInPage: false });
                       }}
                       onTellDiagram={(id, report, trigger) => {
                         if (!pageAgentSendAvailable) return;
@@ -4520,180 +4783,19 @@ function OpenPage({
         </div>
       </div>
       <PageFloatingActions
-        // The page's More menu is the rail's last control (Ben, 12-02): after the separator on a
-        // wide window, the phone bar's last item. Routes without the rail keep their own menu; a
-        // Design page is only the renderer, annotations and Chat, so it has none.
-        end={
-          design ? undefined : (
-            <PageHeaderActions
-              attention={{
-                ready:
-                  !discussionPending &&
-                  (workBlocks
-                    ? verifiedQuestions !== undefined
-                    : questionLayer.ready && reviewLayer.ready && readingLayer.ready) &&
-                  attentionVersions.ready,
-                href: (item) =>
-                  routing.pageHref(
-                    snapshot.id,
-                    item.blockId
-                      ? { anchor: `block-${item.blockId}` }
-                      : item.kind === 'reading'
-                        ? { read: item.id }
-                        : undefined,
-                  ),
-                items: needsYouItems,
-                onClear:
-                  !discussionBlocked && attentionBinding?.acknowledgeNeedsYou
-                    ? async (items) => {
-                        const heldBinding = attentionBinding;
-                        for (const item of items.filter((item) => item.kind === 'reading')) {
-                          const reading = readings.find((reading) => reading.id === item.id);
-                          if (!reading || !(await readingLayer.actions.mark(reading, false)))
-                            throw new Error(text.needsYouClearFailed);
-                        }
-                        if (binding.current?.discussion !== heldBinding)
-                          throw new Error(text.needsYouClearFailed);
-                        await heldBinding.acknowledgeNeedsYou!(
-                          items.filter((item) => item.kind !== 'reading').map(needsYouTarget),
-                        );
-                      }
-                    : undefined,
-                onPick: (item) => {
-                  if (item.kind === 'reading') readingLayer.jump(item.id, true);
-                  else if (item.kind === 'answer') {
-                    if (item.blockId) {
-                      const target = blockNode(
-                        structuredStage.current,
-                        item.blockId,
-                      )?.querySelector<HTMLElement>('.tmt-block-question');
-                      if (focusNeedsYouTarget(target ?? undefined)) return;
-                    } else if (questionLayer.open(item.targetId ?? item.id)) return;
-                    setQuestionsDialog(true);
-                  } else if (item.kind === 'review') reviewLayer.jump(item.id);
-                },
-              }}
-              template={
-                transport.management &&
-                snapshot.binding?.canMetadata?.() &&
-                state === 'ready' &&
-                !archived &&
-                !liveError &&
-                !view.pageType
-                  ? view.template
-                    ? 'template'
-                    : 'save'
-                  : undefined
-              }
-              files={fileCount}
-              readOnly={archived}
-              access={`${archived ? '○ ' : `${text[snapshot.sharing]} · `}${accessLabel}`}
-              canExport={!!snapshot.binding && !liveError && !archived}
-              canManage={!!transport.management}
-              elsewhere={transport.elsewhere}
-              canFiles={!!snapshot.binding?.files}
-              canProjects={!!transport.management}
-              canArchive={!!transport.management && !archived && !liveError}
-              canMove={
-                !transport.elsewhere &&
-                !!snapshot.binding?.work &&
-                !!snapshot.binding.canWork?.() &&
-                !archived &&
-                !liveError
-              }
-              canAddSubpage={
-                !design &&
-                !hierarchy.hasSubpages &&
-                !transport.elsewhere &&
-                !!snapshot.binding?.work &&
-                !!snapshot.binding.canWork?.() &&
-                !archived &&
-                !liveError
-              }
-              canSetTeam={!transport.elsewhere && canRename && view.pageType !== 'shell'}
-              canSetPageState={
-                !design &&
-                !!snapshot.binding?.canWork?.() &&
-                !!snapshot.binding?.canMetadata?.() &&
-                !!snapshot.binding?.metadata &&
-                !!snapshot.binding?.metadataRevision &&
-                (view.state === undefined ? view.pageState : view.state) != null &&
-                state === 'ready' &&
-                !archived &&
-                !liveError
-              }
-              canRename={canRename}
-              parentTitle={hierarchy.parentPage?.title}
-              subpageCount={viewerSubpages && compactBar ? hierarchy.subpageCount : undefined}
-              pin={pin}
-              showSource={view.pageType !== 'blocks'}
-              onConvert={
-                !transport.elsewhere &&
-                snapshot.binding?.canMetadata?.() &&
-                state === 'ready' &&
-                !archived &&
-                !liveError &&
-                !view.pageType &&
-                !view.template
-                  ? () => void openConversion('convert')
-                  : undefined
-              }
-              onRevert={
-                !transport.elsewhere &&
-                snapshot.binding?.canMetadata?.() &&
-                state === 'ready' &&
-                !archived &&
-                !liveError &&
-                view.pageType === 'blocks' &&
-                view.convertedAt !== undefined
-                  ? () => void openConversion('revert')
-                  : undefined
-              }
-              onRemovedBlocks={
-                snapshot.binding?.earlier && view.pageType === 'blocks' && !archived && !liveError
-                  ? () => setRemovedOpen(true)
-                  : undefined
-              }
-              onSelect={(action) => {
-                if (action === 'subpages') {
-                  setViewerSheet(true);
-                } else if (action === 'open-parent' && hierarchy.parentPage) {
-                  routing.open(`/pages/${hierarchy.parentPage.id}`);
-                } else if (action === 'add-subpage') {
-                  setAddingSubpage(true);
-                } else if (action === 'team-work-page') {
-                  close();
-                  setTeamDialog(snapshot.id);
-                } else if (action === 'page-state') {
-                  setManualStateOpen(true);
-                } else if (action === 'rename') {
-                  setRenaming(true);
-                } else if (action === 'put-under') {
-                  setChoosingParent(true);
-                } else if (action === 'archive') {
-                  setPageOperation('page.archive');
-                } else if (action === 'questions') {
-                  close();
-                  setQuestionsDialog(true);
-                } else if (action === 'projects') openProjects(moreButtonRect());
-                else if (action === 'pin') requestPin('toggle');
-                else if (action === 'template-save') setTemplateDialog('save');
-                else if (action === 'template-settings') setTemplateDialog('settings');
-                else if (action === 'template-remove') setTemplateDialog('remove');
-                else toggle(action);
-              }}
-            />
-          )
+        column={pageHead}
+        outline={
+          view.pageType === 'blocks'
+            ? outlineTitles.length > 0
+            : htmlOutlineAtEdge && hasHtmlOutline
         }
+        end={pageHead ? undefined : pageActions}
         panelId={sidePanelId}
         scope={environment.toolsScope}
         usable={canSelect || (!liveError && (state === 'ready' || state === 'loading'))}
         enabled={selectionMode}
         panel={panel === 'reference' ? null : panel}
-        toggle={() => {
-          if (selectPending) setSelectionMode(true);
-          else toggleSelectionMode.current();
-        }}
+        toggle={toggleSelection}
         chatUnread={notifications.chatUnread}
         chatProblems={chatProblems}
         chatButton={floatingChat}
@@ -4869,7 +4971,7 @@ function OpenPage({
       <BrowserSidePanel
         id={sidePanelId}
         aboveRail
-        open={sidePanelOpen && panel !== 'resources'}
+        open={sidePanelOpen && panel !== 'resources' && !inlineTarget}
         label={text.tidy.panel}
         tabs={[
           {
@@ -4908,9 +5010,9 @@ function OpenPage({
         onPush={pushPage}
         focusFallback={() =>
           (panel === 'comments'
-            ? floatingComments.current
+            ? (floatingComments.current ?? moreButton())
             : panel === 'tidy'
-              ? floatingTidy.current
+              ? (floatingTidy.current ?? moreButton())
               : floatingChat.current) ?? environment.focusFallback()
         }
         onDismiss={(reason) => {
@@ -4938,6 +5040,19 @@ function OpenPage({
               }
             : tab.id === 'chat'
               ? {
+                  caption: pageHead ? (
+                    <>
+                      <ChatHeading
+                        name={ownerName}
+                        state={
+                          ownerActivity?.state ??
+                          (ownerReading || discussionPending ? 'loading' : undefined)
+                        }
+                        close={closeChat}
+                      />
+                      <div className="chat-outline-dock" ref={setOutlineDock} />
+                    </>
+                  ) : undefined,
                   body: (
                     <AttachmentDropPanel
                       key={`chat-drop:${snapshot.id}`}
@@ -5081,6 +5196,13 @@ function OpenPage({
                   body: (
                     <CommentsBody
                       slots={commentsSlots}
+                      onCloseInline={
+                        inlineTarget
+                          ? () => {
+                              if (!statusBusy.current) closeComments();
+                            }
+                          : undefined
+                      }
                       pageId={snapshot.id}
                       notice={endedNotice}
                       discussed={discussedThread}
@@ -5201,7 +5323,9 @@ function OpenPage({
         closeLabel={text.resources.close}
         scope={environment.toolsScope}
         onPush={pushPage}
-        focusFallback={() => floatingResources.current ?? environment.focusFallback()}
+        focusFallback={() =>
+          floatingResources.current ?? moreButton() ?? environment.focusFallback()
+        }
         onDismiss={close}
         region={{
           body:

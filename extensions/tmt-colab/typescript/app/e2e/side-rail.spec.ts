@@ -1,12 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
 import { expectOutsideLinkPlacement } from './outside-link.js';
-import { chatAction, commentsAction } from '../test/page-actions.js';
+import { chatAction, commentsAction, commentsStatus, moreAction } from '../test/page-actions.js';
 import { chatRegion, commentsClose, commentsRegion } from '../test/comments-region.js';
 
-// #7026: the page's tools sit on a rail at the window's end (Chat, Comments, Select, Tidy to-dos),
-// and Chat and Comments open as tabs of one side panel. From 1280px the panel pushes the page and
-// its bar; narrower it lies over the page; on a phone the rail is a bottom bar and the panel a sheet.
+// The right column contains Chat and the outline. Other tools open through the heading.
 const fixture = '/test/reply-notifications-browser.ts';
 const run = (page: Page, method: string, argument?: unknown) =>
   page.evaluate(
@@ -37,75 +35,71 @@ for (const theme of ['light', 'dark'] as const) {
     page,
   }) => {
     await mount(page, 1440, theme);
-    const railWidth = await token(page, '--tmt-ui-side-rail-width');
     const panelWidth = await token(page, '--tmt-ui-side-panel-width');
-    expect([railWidth, panelWidth]).toEqual([56, 384]);
-    const names = await rail(page)
-      .getByRole('button')
-      .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label') ?? ''));
-    // The page's More menu closes the rail, after the separator (Ben, 12-02).
-    expect(names.map((name) => name.split(/ \(| ·/)[0])).toEqual([
-      'Chat',
-      'Comments',
-      'Selection mode',
-      'Resources',
-      'More',
-    ]);
+    expect(panelWidth).toBe(384);
     const column = (await rail(page).boundingBox())!;
-    const more = (await rail(page)
-      .getByRole('button', { name: 'More', exact: true })
-      .boundingBox())!;
-    const select = (await rail(page)
-      .getByRole('button', { name: /^Selection mode/ })
-      .boundingBox())!;
-    expect(more.y - select.y - select.height).toBe(61);
-    expect(column.y + column.height - more.y - more.height).toBe(6);
-    expect(column).toMatchObject({ x: 1440 - railWidth, y: 12, width: 50, height: 245 });
-    await expect(rail(page)).toHaveCSS('border-radius', '999px');
-    await expect(chatAction(page)).toHaveCSS('border-radius', '999px');
-    // The shell keeps its bar and page clear of the rail.
-    await expect(shell(page)).toHaveCSS('padding-inline-end', `${railWidth}px`);
-
+    expect(column).toMatchObject({ x: 1440 - 14 - 48, y: 15, width: 48 });
+    await expect(rail(page).locator('.tmt-side-rail-item:visible')).toHaveCount(1);
+    await expect(rail(page).locator('.page-outline-slot')).toBeHidden();
+    await expect(rail(page).getByRole('button', { name: 'Chat', exact: true })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    await expect(moreAction(page)).toBeVisible();
+    await expect(shell(page)).toHaveCSS('padding-inline-end', '70px');
+    await moreAction(page).click();
+    const names = await page
+      .getByRole('menuitem')
+      .or(page.getByRole('menuitemcheckbox'))
+      .allTextContents();
+    const comments = names.findIndex((item) => item.startsWith('Comments'));
+    const select = names.findIndex((item) => item.startsWith('Selection mode'));
+    const resources = names.findIndex((item) => item.startsWith('Resources'));
+    expect(comments).toBeGreaterThanOrEqual(0);
+    expect(select).toBeGreaterThan(comments);
+    expect(resources).toBeGreaterThan(select);
+    await page.keyboard.press('Escape');
+    await expect(moreAction(page)).toBeFocused();
     await chatAction(page).click();
     await expect(chatRegion(page)).toBeVisible();
-    // Both open the one panel; each says whether it shows its own tab (#7064).
-    await expect(chatAction(page)).toHaveAttribute('aria-expanded', 'true');
-    await expect(commentsAction(page)).toHaveAttribute('aria-expanded', 'false');
+    await expect(rail(page)).toBeHidden();
+    await expect(chatAction(page)).toHaveAccessibleName('Close (Esc)');
+    await expect(commentsRegion(page)).toBeHidden();
     const panel = (await sidePanel(page).boundingBox())!;
-    expect(panel).toMatchObject({ x: 1440 - railWidth - 10 - panelWidth, y: 12, height: 876 });
+    expect(panel).toMatchObject({
+      x: 1440 - 12 - panelWidth,
+      y: 15,
+      height: 870,
+      width: panelWidth,
+    });
     await expect(sidePanel(page)).toHaveCSS('border-radius', '18px');
-    expect(column.x - panel.x - panel.width).toBe(10);
-    // From 1280px nothing on the page lies under the panel: the shell ends where it starts.
-    await expect(shell(page)).toHaveCSS('padding-inline-end', `${railWidth + 10 + panelWidth}px`);
+    await expect(shell(page)).toHaveCSS('padding-inline-end', `${24 + panelWidth}px`);
     const bar = (await page.locator('#ask-page-fixture .tmt-ui-topbar').boundingBox())!;
     expect(bar.x + bar.width).toBeLessThanOrEqual(panel.x + 0.5);
     await page.screenshot({ path: capturePath(`side-rail-chat-1440-${theme}.png`) });
 
-    // The tabs switch in place; Escape closes the panel and focus returns to the opener.
-    await sidePanel(page)
-      .getByRole('tab', { name: /^Comments/ })
-      .click();
+    // More switches the conversation in place and receives focus on Escape.
+    await (await commentsAction(page)).click();
     await expect(commentsRegion(page)).toBeVisible();
-    await expect(commentsAction(page)).toHaveAttribute('aria-expanded', 'true');
+    await expect(chatRegion(page)).toBeHidden();
     await expect(chatAction(page)).toHaveAttribute('aria-expanded', 'false');
     await page.keyboard.press('Escape');
     await expect(sidePanel(page)).toBeHidden();
-    // Escape on the Comments tab closes Comments, which hands focus to the rail's Comments button.
-    await expect(commentsAction(page)).toBeFocused();
-    await expect(shell(page)).toHaveCSS('padding-inline-end', `${railWidth}px`);
+    await expect(moreAction(page)).toBeFocused();
+    await expect(shell(page)).toHaveCSS('padding-inline-end', '70px');
   });
 }
 
-test('narrower than 1280px the panel lies over the page and reserves nothing', async ({ page }) => {
+test('the tablet reserves space for the right column and Comments', async ({ page }) => {
   await mount(page, 1024);
-  await commentsAction(page).click();
+  await (await commentsAction(page)).click();
   await expect(commentsRegion(page)).toBeVisible();
-  await expect(shell(page)).toHaveCSS('padding-inline-end', '56px');
+  await expect(shell(page)).toHaveCSS('padding-inline-end', '464px');
   const panel = (await sidePanel(page).boundingBox())!;
-  expect(panel).toMatchObject({ x: 1024 - 66 - 384, y: 12, height: 876 });
+  expect(panel).toMatchObject({ x: 1024 - 12 - 384, y: 15, height: 870 });
   await commentsClose(page, 'empty').click();
   await expect(sidePanel(page)).toBeHidden();
-  await expect(commentsAction(page)).toBeFocused();
+  await expect(moreAction(page)).toBeFocused();
 });
 
 // From 761px a notification stands toward the page, the token gap clear of the rail, so it never
@@ -120,7 +114,7 @@ for (const width of [1024, 1440])
     await expect(card).toHaveCount(1);
     const column = (await rail(page).boundingBox())!;
     const box = (await card.boundingBox())!;
-    expect(box.x + box.width).toBeCloseTo(column.x - gap, 0);
+    expect(box.x + box.width).toBeLessThanOrEqual(column.x - gap);
     await page.screenshot({ path: capturePath(`side-rail-notification-${width}.png`) });
     await chatAction(page).click();
     await expect(chatRegion(page)).toBeVisible();
@@ -128,43 +122,24 @@ for (const width of [1024, 1440])
   });
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`a phone has the tools as a labelled bottom bar and the panel as a sheet ${theme}`, async ({
+  test(`a phone puts Chat at the bottom right and opens it full screen ${theme}`, async ({
     page,
   }) => {
     await mount(page, 390, theme);
     const bar = (await rail(page).boundingBox())!;
-    const inset = await token(page, '--tmt-ui-space-m');
-    expect(bar.x).toBeCloseTo(inset, 0);
-    expect(bar.x + bar.width).toBeCloseTo(390 - inset, 0);
-    expect(900 - bar.y - bar.height).toBeCloseTo(inset, 0);
-    // Each name shows under its icon; the button's name already says it.
-    await expect(rail(page).locator('.tmt-side-rail-label').first()).toBeVisible();
-    await expect(rail(page).locator('.tmt-side-rail-label').first()).toHaveAttribute(
-      'aria-hidden',
-      'true',
-    );
-    // Each name is one short line under its icon, as in m6; Selection mode's says Select.
-    await expect(rail(page).locator('.tmt-side-rail-label')).toHaveText([
-      'Chat',
-      'Comments',
-      'Select',
-      'Resources',
-      'More',
-    ]);
-    for (const label of await rail(page).locator('.tmt-side-rail-label').all()) {
-      const box = (await label.boundingBox())!;
-      const line = await label.evaluate((node) => parseFloat(getComputedStyle(node).lineHeight));
-      expect(box.height).toBeCloseTo(line, 0);
-    }
+    expect(bar).toMatchObject({ x: 390 - 16 - 48, y: 900 - 16 - 48, width: 48, height: 48 });
+    await expect(rail(page).getByRole('button')).toHaveCount(1);
+    await expect(chatAction(page)).toHaveAccessibleName('Chat');
+    await expect(rail(page).locator('.tmt-side-rail-label')).toBeHidden();
+    await expect(moreAction(page)).toBeVisible();
     await page.screenshot({ path: capturePath(`side-rail-bar-390-${theme}.png`) });
     await chatAction(page).click();
     await expect(chatRegion(page)).toBeVisible();
     const sheet = (await sidePanel(page).boundingBox())!;
-    expect(sheet).toMatchObject({ x: 10, width: 370 });
-    expect(sheet.y + sheet.height).toBe(900 - 72);
-    expect(sheet.y + sheet.height).toBeLessThanOrEqual(bar.y);
-    expect(sheet.height).toBeCloseTo(900 * 0.85, 0);
-    await expect(sidePanel(page).locator('.tmt-side-panel-grip')).toBeVisible();
+    expect(sheet).toMatchObject({ x: 0, y: 0, width: 390, height: 900 });
+    await expect(sidePanel(page).locator('.tmt-side-panel-grip')).toBeHidden();
+    await expect(rail(page)).toBeHidden();
+    await expect(page.locator('.tmt-ui-shell-bar')).toBeHidden();
     await page.screenshot({ path: capturePath(`side-rail-sheet-390-${theme}.png`) });
     // Escape puts the sheet away and focus returns to the bar's Chat button.
     await page.keyboard.press('Escape');
@@ -175,10 +150,22 @@ for (const theme of ['light', 'dark'] as const) {
 
 for (const width of [1440, 390])
   for (const name of ['Selection mode', 'Chat', 'Comments', 'Resources'] as const)
-    test(`the ${name} tooltip opens toward the page with the token gap at ${width}`, async ({
+    test(`the ${name} tool has an accessible pointer and keyboard target at ${width}`, async ({
       page,
     }) => {
       await mount(page, width);
+      if (name !== 'Chat') {
+        await moreAction(page).click();
+        const item = page.getByRole(name === 'Selection mode' ? 'menuitemcheckbox' : 'menuitem', {
+          name: new RegExp('^' + name),
+        });
+        await expect(item).toBeVisible();
+        await item.focus();
+        await expect(item).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(moreAction(page)).toBeFocused();
+        return;
+      }
       const action = rail(page).getByRole('button', {
         name: new RegExp(`^${name}(?: \\(| ·|$)`),
       });
@@ -214,26 +201,22 @@ for (const width of [1440, 390])
 for (const width of [390, 1440])
   test(`the Comments count marks unseen thread news with a dot at ${width}`, async ({ page }) => {
     await mount(page, width);
-    const action = commentsAction(page);
-    const item = rail(page).locator('.tmt-side-rail-item[data-id="comments"]');
+    const action = commentsStatus(page);
+    const dot = page.locator('.page-comments-status .page-needs-dot');
     await run(page, 'secondThread');
     await expect(action).toHaveAccessibleName('Comments (2)');
-    await expect(item.locator('.tmt-side-rail-count')).toHaveText('2');
-    await expect(item.locator('.tmt-side-rail-dot')).toHaveCount(0);
-    if (width === 390) {
-      // On the bar the count rides the icon's top end corner, as in m6, clear of the name (#7026).
-      const icon = (await item.locator('.tmt-ui-icon-action-icon > svg').boundingBox())!;
-      const count = (await item.locator('.tmt-side-rail-count').boundingBox())!;
-      const name = (await item.locator('.tmt-side-rail-label').boundingBox())!;
-      const xs = await token(page, '--tmt-ui-space-xs');
-      expect(count.x).toBeCloseTo(icon.x + icon.width - xs, 0);
-      expect(count.y).toBeCloseTo(icon.y - xs, 0);
-      expect(count.y + count.height).toBeLessThanOrEqual(name.y);
-    }
+    await expect(dot).toHaveCount(0);
+    await expect(await commentsAction(page)).toContainText('2');
+    await page.keyboard.press('Escape');
     await run(page, 'agentResolves');
     await expect(action).toHaveAccessibleName('Comments (1) · New');
-    await expect(item.locator('.tmt-side-rail-count')).toHaveText('1');
-    await expect(item.locator('.tmt-side-rail-dot')).toBeVisible();
+    await expect(dot).toBeVisible();
+    const marker = (await dot.boundingBox())!;
+    const trigger = (await moreAction(page).boundingBox())!;
+    expect(marker.x).toBeGreaterThan(trigger.x);
+    expect(marker.x + marker.width).toBeLessThanOrEqual(trigger.x + trigger.width);
+    expect(marker.y).toBeLessThan(trigger.y + trigger.height / 2);
+    await expect(await commentsAction(page)).toContainText('1');
   });
 
 test('a Chat reply cites pages of the space as chips that open them in the app (#7354)', async ({

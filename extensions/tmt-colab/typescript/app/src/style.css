@@ -1,6 +1,11 @@
 @import '@tmt/browser-ui/busy-steps.css';
 @import './annotation-number.css';
 
+.colab-document-tabs [data-preview] .tmt-ui-document-tab-title {
+  font-style: italic;
+  padding-inline-end: 2px;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -33,6 +38,392 @@ button:where(:not(.tmt-ui-document-tabs *)) {
   border-radius: var(--tmt-ui-radius-card);
   cursor: pointer;
 }
+/* The page tools travel with the inside edge of the panel. The shell reserves the
+   entire group, while the panel itself sits against the outside edge. */
+@media (min-width: 901px) {
+  .tmt-ui-shell[data-side-rail]:has(.workspace ~ .tmt-side-rail) {
+    --tmt-ui-side-rail-width: 70px;
+    --tmt-side-panel-end: calc(var(--tmt-ui-side-rail-width) + 10px);
+  }
+  .tmt-ui-shell[data-side-rail] .workspace ~ .tmt-side-panel {
+    --tmt-side-panel-end: 12px;
+    inset-block: 15px;
+  }
+  .tmt-ui-shell[data-side-rail] .workspace ~ .tmt-side-rail {
+    inset-block-start: 15px;
+    inset-inline-end: 14px;
+    width: 48px;
+    --tmt-ui-floating-action-size: 38px;
+  }
+  .tmt-ui-shell[data-side-rail][data-side-panel] .workspace ~ .tmt-side-rail {
+    inset-inline-end: calc(var(--tmt-ui-side-panel-width) + 24px);
+  }
+  .tmt-ui-shell[data-side-rail][data-side-panel]:has(.workspace ~ .tmt-side-rail) {
+    padding-inline-end: calc(var(--tmt-side-panel-end) + var(--tmt-ui-side-panel-width));
+  }
+  .tmt-ui-shell[data-side-rail][data-side-panel]:has(.workspace ~ .tmt-side-rail)
+    > .tmt-ui-shell-content
+    > .tmt-ui-shell-bar {
+    padding-inline-end: 0;
+  }
+  .tmt-side-rail:has(.page-outline-slot > nav) {
+    max-height: calc(100dvh - 30px);
+  }
+  .tmt-side-rail-end:has(.page-outline-slot > nav) {
+    display: contents;
+  }
+  .tmt-side-rail-end:has(.page-outline-slot > nav)::before {
+    content: none;
+  }
+  .tmt-side-rail-item[data-id='chat'] {
+    order: -2;
+  }
+  .page-outline-slot:not(:empty) {
+    order: -1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+  .page-outline-slot:not(:empty)::before {
+    content: '';
+    width: 22px;
+    border-top: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  }
+  :is(.tmt-side-rail, .chat-outline-dock) .page-outline-slot .page-outline[data-strip] {
+    --page-outline-tick-start: 0px;
+    --page-outline-tick-overhang: 0px;
+    --colab-outline-strip-width: 46px;
+    width: 46px;
+    position: relative;
+    top: auto;
+    padding: 0;
+    min-height: 0;
+  }
+  .page-outline-slot .page-outline[data-strip]::after {
+    display: none;
+  }
+  .page-outline-slot .page-outline-strip {
+    min-height: 0;
+  }
+  .page-outline-slot .page-outline-strip > .page-outline-strip-ticks {
+    width: 100%;
+    align-items: center;
+    padding: 7px 0 12px;
+    gap: 0;
+    max-height: min(44dvh, 400px);
+    overscroll-behavior: contain;
+  }
+  .page-outline-slot .page-outline-strip-ticks .page-outline-topic {
+    display: contents;
+  }
+  :is(.tmt-side-rail, .chat-outline-dock)
+    .page-outline-slot
+    .page-outline[data-strip]
+    > .page-outline-strip
+    .page-outline-strip-ticks
+    .page-outline-bar {
+    --page-outline-tick-width: 20px;
+    margin-block: 6px;
+    margin-inline: 0;
+    height: 3px;
+    transform-origin: center;
+  }
+  .page-outline-slot
+    .page-outline[data-strip]
+    > .page-outline-strip
+    .page-outline-strip-ticks
+    .page-outline-bar[data-level='3'] {
+    --page-outline-tick-width: 12px;
+    height: 2px;
+    margin-block: 5px;
+  }
+  .page-outline-slot .page-outline-strip-ticks .page-outline-bar[data-plain]:not([data-agent]) {
+    background-color: color-mix(in srgb, var(--tmt-ui-color-text) 24%, transparent);
+  }
+  .page-outline-slot
+    .page-outline-strip-ticks
+    .page-outline-bar[data-visible][data-plain]:not([data-agent]) {
+    background-color: color-mix(in srgb, var(--tmt-ui-color-text) 52%, transparent);
+  }
+  .page-outline-slot
+    .page-outline-strip-ticks
+    .page-outline-bar[data-current]:not([data-agent]):not([data-tone='blocked']) {
+    background: var(--tmt-ui-color-text);
+    transform: scale(1.23, 1.25);
+  }
+  .page-outline-slot .page-outline-strip-ticks .page-outline-bar::before {
+    content: '';
+    position: absolute;
+    inset: -5px -6px;
+    width: auto;
+    height: auto;
+    background: transparent;
+  }
+  .page-outline-slot .page-outline-strip-ticks .page-outline-bar:hover {
+    transform: scaleX(1.28);
+  }
+  .page-outline-slot .page-outline-bar > .page-outline-ask {
+    font-size: 0;
+    min-width: 5px;
+    padding: 0;
+    width: 5px;
+    height: 5px;
+    inset-inline-end: calc(100% + 3px);
+    background: var(--tmt-ui-color-waiting);
+  }
+  .page-outline-slot .page-outline[data-strip]:has(> .page-outline-float:not([inert]))::before {
+    inset-block: 0;
+    inset-inline: auto 100%;
+    inline-size: calc(var(--page-outline-float-gap) + 2px);
+  }
+  .page-outline-slot .page-outline[data-strip]:has(> .page-outline-float[inert])::before {
+    display: none;
+  }
+  .page-outline-slot .page-outline-float {
+    inset: -4px calc(100% + var(--page-outline-float-gap) + 1px) auto auto;
+    width: 276px;
+    max-height: min(65dvh, calc(100dvh - 88px));
+    padding: 8px;
+    border-radius: 16px;
+    transform-origin: top right;
+    box-shadow: var(--tmt-ui-shadow-elevation-2);
+  }
+  .page-outline-slot .page-outline-float[inert] {
+    opacity: 0;
+    pointer-events: none;
+    visibility: hidden;
+    transform: translateX(6px) scale(0.98);
+  }
+  .page-outline-slot .page-outline-float-head,
+  .chat-outline-dock .page-outline-inline-head {
+    margin: 0 0 4px;
+    padding: 0 0 0 10px;
+    min-height: 32px;
+  }
+  :is(.page-outline-slot, .chat-outline-dock) .page-outline-float-title {
+    font-size: 13px;
+    font-weight: 650;
+    color: var(--tmt-ui-color-text);
+  }
+  .outline-position {
+    color: var(--tmt-ui-color-secondary);
+    font: 500 11px/1.4 var(--tmt-ui-font-body);
+    font-variant-numeric: tabular-nums;
+  }
+  :is(.page-outline-slot, .chat-outline-dock) .page-outline-list {
+    scrollbar-width: thin;
+    overscroll-behavior: contain;
+  }
+  :is(.page-outline-slot, .chat-outline-dock) .page-outline-list li button {
+    min-height: 32px;
+    font-size: 13px;
+    border-radius: 8px;
+    background-color: transparent;
+  }
+  :is(.page-outline-slot, .chat-outline-dock) .page-outline-list li[data-level='2'] button {
+    color: var(--tmt-ui-color-text);
+    font-weight: 550;
+  }
+  :is(.page-outline-slot, .chat-outline-dock) .page-outline-list li button:hover {
+    background-color: var(--tmt-ui-surface-hover);
+    color: var(--tmt-ui-color-text);
+  }
+  :is(.page-outline-slot, .chat-outline-dock) .page-outline-list li button[aria-current] {
+    background-color: var(--tmt-ui-surface-selection);
+    color: var(--tmt-ui-color-text);
+    font-weight: 650;
+  }
+  :is(.page-outline-slot, .chat-outline-dock) .page-outline-list li button[aria-current]::before {
+    inset-block: 9px;
+    border-radius: 3px;
+    width: 2px;
+  }
+  .tmt-ui-shell[data-side-rail]:has(.workspace ~ .tmt-side-rail) {
+    --outline-column: clamp(216px, 18vw, 284px);
+    --outline-space: 0px;
+  }
+  .tmt-ui-shell[data-side-rail]:not([data-side-panel]):has(
+      .workspace ~ .tmt-side-rail .page-outline-slot[data-opening='expanded'],
+      .workspace .page-outline[data-opening='expanded'],
+      .workspace ~ .tmt-side-rail .page-outline[data-inline-pinned]
+    ) {
+    padding-inline-end: calc(var(--outline-column) + 24px);
+  }
+  .tmt-ui-shell[data-side-rail] .workspace ~ .tmt-side-rail:has(.page-outline[data-inline-pinned]) {
+    width: var(--outline-column);
+    inset-block-end: 15px;
+    padding: 0;
+    border-radius: var(--tmt-ui-radius-menu);
+    overflow: clip;
+  }
+  .tmt-side-rail:has(.page-outline[data-inline-pinned]) .tmt-side-rail-item[data-id='chat'] {
+    position: absolute;
+    inset: 7px 6px auto auto;
+    z-index: 4;
+  }
+  .tmt-side-rail .page-outline-slot:has(> .page-outline[data-inline-pinned]) {
+    width: 100%;
+    height: 100%;
+  }
+  .tmt-side-rail .page-outline-slot:has(> .page-outline[data-inline-pinned])::before {
+    display: none;
+  }
+  .tmt-side-rail .page-outline-slot > .page-outline[data-inline-pinned] {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: calc(var(--outline-column) - 2px);
+    max-height: none;
+    padding: 0 8px 10px;
+  }
+  .tmt-side-rail .page-outline-slot .page-outline-inline-head {
+    min-height: 52px;
+    margin: 0 -8px 8px;
+    padding: 0 48px 0 16px;
+    border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  }
+  /* The outline changes parents before the panel measures its exit. Count either
+     home so the page keeps its starting width through that handoff. */
+  .tmt-ui-shell[data-side-rail]:has(
+      .workspace .page-outline[data-opening],
+      .workspace ~ .tmt-side-rail .page-outline-slot > [data-strip],
+      .workspace ~ .tmt-side-panel .chat-outline-dock > .page-outline-slot,
+      .workspace ~ .tmt-side-rail .page-outline-slot[data-opening]
+    ) {
+    --outline-space: 48px;
+  }
+  .tmt-ui-shell[data-side-rail]:has(
+      .workspace .page-outline[data-opening='expanded'],
+      .workspace ~ .tmt-side-rail .page-outline-slot > [data-inline-pinned],
+      .workspace ~ .tmt-side-panel .chat-outline-dock > nav,
+      .workspace ~ .tmt-side-rail .page-outline-slot[data-opening='expanded']
+    ) {
+    --outline-space: var(--outline-column);
+  }
+  .tmt-ui-shell[data-side-rail][data-side-panel]:has(
+      .workspace ~ .tmt-side-rail .page-outline-slot > nav,
+      .workspace
+        ~ .tmt-side-panel:is(:not([hidden]), [data-leaving])
+        .tmt-ui-tab-panel:not([hidden])
+        .chat-outline-dock
+    ) {
+    padding-inline-end: calc(var(--tmt-ui-side-panel-width) + var(--outline-space) + 24px);
+  }
+  .workspace:has(~ .tmt-side-panel:not([hidden]) .tmt-ui-tab-panel:not([hidden]) .chat-outline-dock)
+    ~ .tmt-side-rail {
+    display: none;
+  }
+  .page-outline-slot .outline-column-toggle {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    flex: none;
+  }
+  :is(.page-outline-slot .outline-column-toggle, .chat-outline-dock .page-outline-inline-head)
+    .tmt-ui-icon-action-control {
+    width: 38px;
+    height: 38px;
+    min-height: 38px;
+    border-radius: 12px;
+    color: var(--tmt-ui-color-secondary);
+  }
+  :is(.page-outline-slot .outline-column-toggle, .chat-outline-dock .page-outline-inline-head)
+    .tmt-ui-icon-action-control:is(:hover, :focus-visible) {
+    background: var(--tmt-ui-surface-hover);
+    color: var(--tmt-ui-color-text);
+  }
+  .chat-outline-dock .page-outline-slot {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: 48px;
+    height: 100%;
+    border-inline-end: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  }
+  .chat-outline-dock .page-outline-slot::before {
+    display: none;
+  }
+  .page-outline-slot .page-outline-float[popover] {
+    position: fixed;
+    width: clamp(288px, 21vw, 352px);
+    height: calc(100dvh - 32px);
+    max-height: none;
+    padding: 0 8px 10px;
+    margin: 0;
+    color: var(--tmt-ui-color-text);
+    font: 13px/1.45 var(--tmt-ui-font-body);
+  }
+  .page-outline-slot .page-outline-float[popover] .page-outline-float-head {
+    min-height: 52px;
+    padding: 0 16px;
+    margin: 0 -8px 8px;
+    border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  }
+  .page-outline-slot .page-outline-float[popover] .page-outline-float-title {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .page-outline-slot .page-outline-float[popover] .page-outline-list li button {
+    padding-block: 7px;
+    min-height: 36px;
+  }
+  .page-outline-slot .page-outline-float[popover] .page-outline-list li button[data-pointed] {
+    color: var(--tmt-ui-color-text);
+    background: var(--tmt-ui-surface-hover);
+  }
+  .page-outline-slot .page-outline-float[popover] .page-outline-section-count {
+    font-size: 11px;
+  }
+  .page-outline-slot .page-outline-float[popover]:not(:popover-open) {
+    display: none;
+  }
+  .chat-outline-dock .outline-column-toggle {
+    height: 52px;
+    border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  }
+  .chat-outline-dock .page-outline-slot .page-outline-strip-ticks {
+    max-height: calc(100dvh - 96px);
+  }
+  .chat-outline-dock .page-outline-slot .page-outline-strip:hover {
+    background: var(--tmt-ui-surface-hover);
+  }
+  .workspace ~ .tmt-side-panel:has(.tmt-ui-tab-panel:not([hidden]) .chat-outline-dock) {
+    width: calc(var(--tmt-ui-side-panel-width) + var(--outline-space));
+  }
+  .tmt-side-panel-region:has(.chat-outline-dock) {
+    position: relative;
+    padding-inline-start: var(--outline-space);
+  }
+  .chat-outline-dock {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: var(--outline-space);
+    overflow: clip;
+  }
+  .chat-outline-dock .page-outline[data-inline-pinned] {
+    width: var(--outline-column);
+    height: 100%;
+    max-height: none;
+    padding: 0 8px 10px;
+    position: absolute;
+    inset: 0 0 0 auto;
+    border-inline-end: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  }
+  .chat-outline-dock .page-outline-inline-head {
+    min-height: 52px;
+    padding: 0 5px 0 16px;
+    margin: 0 -8px 8px;
+    border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  }
+  .page-outline-slot .page-outline-float-head .tmt-ui-icon-action-control,
+  .chat-outline-dock .page-outline-inline-head .tmt-ui-icon-action-control {
+    --tmt-ui-floating-action-size: 32px;
+  }
+}
+.page-outline-slot:empty {
+  display: none;
+}
+
 /* The shell's rail and module menu, document tabs and list-row titles keep the design system's
    neutral hover. A chosen toggle and the shared Button keep their own colours: this one would paint
    a label in its fill (#7297, #9465). */
@@ -46,7 +437,12 @@ button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(.tm
     .tmt-emoji-picker *,
     .board-dock *,
     .board-switch *,
-    .board-draw-on
+    .board-draw-on,
+    .page-tab-pin,
+    .page-share,
+    .page-outline *,
+    .page-chat-heading *,
+    .page-header-actions *
   ):not(:disabled):not([aria-pressed='true']):not([aria-selected='true']):hover,
 a:not(
     .tmt-ui-action,
@@ -62,7 +458,7 @@ a:not(
    filters and parts do (#6474). */
 button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(
     .needs-filter-button
-  ):not(.tmt-block-segments > button):not(.work-home *):not(
+  ):not(.page-tab-pin):not(.tmt-block-segments > button):not(.work-home *):not(
     .board-dock *,
     .board-switch *
   )[aria-pressed='true'] {
@@ -402,6 +798,271 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 }
 /* The page's More menu is the side rail's last control (Ben, 12-02) and takes the rail's look; on
    the phone bar it fills its item, as the other tools do. */
+.tmt-side-rail-end:has(> .page-outline-slot:empty) {
+  display: none;
+}
+.page-comments-status {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.page-title-row .page-needs-dot {
+  inset: 3px 3px auto auto;
+  box-shadow: 0 0 0 2px var(--tmt-ui-surface-sheet);
+}
+.page-title-row .page-header-actions .tmt-ui-menu-surface[data-popup-layout='grouped'] {
+  min-width: 0;
+  width: min(264px, calc(100vw - 24px));
+  max-block-size: min(65dvh, 560px);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 6px;
+  font-size: 13px;
+}
+.page-title-row .page-header-actions .tmt-ui-menu-surface .tmt-ui-menu-item {
+  font-size: 13px;
+  min-height: 34px;
+  padding-inline: 10px;
+}
+.page-title-row .page-header-actions .tmt-ui-menu-meta {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.page-title-row > .page-header-actions {
+  align-self: center;
+  align-items: center;
+  flex: none;
+}
+@media (min-width: 761px) {
+  .page-title-row .page-header-actions > :is(.page-tab-pin, .page-share) {
+    margin-inline-end: 8px;
+  }
+}
+.page-title-row
+  .page-header-actions
+  :where(.page-tab-pin, .page-share, .tmt-ui-menu > .tmt-ui-icon-action > button),
+.page-chat-heading > button {
+  height: 34px;
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 14px;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  background: var(--tmt-ui-surface-sheet);
+  border-radius: var(--tmt-ui-radius-pill);
+  font: 600 13px/1 var(--tmt-ui-font-body);
+  white-space: nowrap;
+}
+.page-title-row .page-header-actions .tmt-ui-menu > .tmt-ui-icon-action > button {
+  padding: 0;
+  width: 34px;
+}
+.page-title-row .page-tab-pin {
+  min-width: 92px;
+}
+.page-title-row .page-header-actions :is(.page-tab-pin, .page-share) svg,
+.page-chat-heading button svg {
+  width: 16px;
+  height: 16px;
+}
+.page-title-row .page-header-actions :is(.page-tab-pin, .page-share):hover,
+.page-chat-heading > button:hover {
+  background: var(--tmt-ui-surface-hover);
+}
+.page-title-row .page-header-actions .page-tab-pin[aria-pressed='true'] {
+  background: var(--tmt-ui-color-text);
+  color: var(--tmt-ui-surface-sheet);
+  border-color: transparent;
+}
+.page-title-row .page-header-actions .tmt-side-rail-label {
+  display: none;
+}
+.tmt-side-panel
+  > .tmt-ui-tabs:has(> .tmt-ui-tab-panel:not([hidden]) .page-chat-heading)
+  > .tmt-ui-tabs-header {
+  display: none;
+}
+.tmt-side-panel .tmt-side-panel-caption:has(> .page-chat-heading) {
+  padding: 0;
+}
+.page-chat-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 6px 10px 6px 16px;
+  border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  color: var(--tmt-ui-color-text);
+}
+.page-chat-heading > svg {
+  width: 21px;
+  height: 21px;
+}
+.page-chat-heading > div {
+  flex: 1;
+  min-width: 0;
+}
+.page-chat-heading strong,
+.page-chat-heading span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.page-chat-heading strong {
+  font: 650 14px/1.3 var(--tmt-ui-font-body);
+}
+.page-chat-heading span[data-state]::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 5px 2px 0;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.55;
+}
+.page-chat-heading span[data-state='working']::before {
+  background: var(--tmt-ui-color-success, currentColor);
+  opacity: 1;
+}
+.page-chat-heading span {
+  color: var(--tmt-ui-color-secondary);
+  font-size: 12px;
+}
+.page-chat-heading > button {
+  width: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--tmt-ui-radius-card);
+  background: transparent;
+}
+.page-chat-heading .page-chat-back {
+  display: inline-flex;
+  color: var(--tmt-ui-color-secondary);
+  border-radius: 50%;
+}
+.page-chat-heading .page-chat-back:hover {
+  color: var(--tmt-ui-color-text);
+}
+@media (max-width: 760px) {
+  .tmt-ui-shell[data-side-rail]:has(.page-title-row > .page-header-actions) {
+    --tmt-ui-side-rail-bottom: 0px;
+    padding-bottom: calc(72px + env(safe-area-inset-bottom));
+  }
+  .tmt-ui-shell
+    :is([data-page-frame], .page:has(.page-title-row > .page-header-actions))
+    > .tmt-side-rail {
+    inset: auto 16px calc(16px + env(safe-area-inset-bottom)) auto;
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    z-index: 49;
+    flex-direction: row;
+  }
+  .tmt-ui-shell
+    .page:has(.page-title-row > .page-header-actions)
+    > .tmt-side-rail
+    .tmt-side-rail-item {
+    align-items: center;
+    width: 100%;
+  }
+  :is([data-page-frame], .page:has(.page-title-row > .page-header-actions))
+    > .tmt-side-rail
+    .tmt-side-rail-label {
+    display: none;
+  }
+  .page-title-row > .page-header-actions {
+    gap: 0;
+    align-self: flex-start;
+  }
+  .page-title-row:has(> .page-header-actions) {
+    gap: 10px;
+  }
+  .page-title-row[data-number]:has(> .page-header-actions) {
+    position: relative;
+  }
+  .page-title-row[data-number]:has(> .page-header-actions) .page-title-number {
+    min-height: 42px;
+    display: inline-flex;
+    align-items: center;
+    max-width: calc(100% - 132px);
+  }
+  .page-title-row[data-number]:has(> h1) > .page-header-actions {
+    position: absolute;
+    inset: 0 0 auto auto;
+  }
+  .page-title-row
+    .page-header-actions
+    :is(.page-tab-pin, .page-share, .tmt-ui-menu > .tmt-ui-icon-action > button):not(
+      [aria-pressed='true']
+    ) {
+    background: transparent;
+  }
+  .page-title-row
+    .page-header-actions
+    :is(.page-tab-pin, .page-share, .tmt-ui-menu > .tmt-ui-icon-action > button),
+  .page-chat-heading > button,
+  .tmt-ui-shell .tmt-side-rail:has(.page-outline-slot) .tmt-ui-icon-action-control {
+    width: 42px;
+    height: 42px;
+    min-height: 42px;
+    padding: 0;
+    border: none;
+  }
+  .page-title-row .page-tab-pin {
+    min-width: 0;
+  }
+  .page-title-row .page-header-actions :is(.page-tab-pin, .page-share) span {
+    display: none;
+  }
+  .page-title-row .page-header-actions .page-tab-pin[aria-pressed='true'] {
+    color: var(--tmt-ui-color-text);
+    background: var(--tmt-ui-surface-hover);
+  }
+  .tmt-ui-shell .tmt-side-panel:has(.tmt-ui-tab-panel:not([hidden]) .page-chat-heading) {
+    inset: 0;
+    z-index: 54;
+    height: 100dvh;
+    max-height: 100dvh;
+    width: 100%;
+    border: none;
+    border-radius: 0;
+    padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+  }
+  .tmt-ui-shell:has(
+      .tmt-side-panel:not([hidden]) .tmt-ui-tab-panel:not([hidden]) .page-chat-heading
+    )
+    :is(.tmt-ui-shell-bar, .tmt-side-rail) {
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .tmt-side-panel:has(.tmt-ui-tab-panel:not([hidden]) .page-chat-heading) .tmt-side-panel-grip {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .page-mobile-title .page-meta-tags {
+    width: auto;
+    padding-inline-start: 0;
+  }
+  .page-mobile-title .page-meta-state {
+    min-inline-size: 0;
+  }
+  .tmt-ui-topbar:has(.colab-document-tabs) .tmt-ui-shell-open-module {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .tmt-ui-topbar:has(.colab-document-tabs) .page-bar-status-progress {
+    display: none;
+  }
+}
 .page-header-actions {
   position: relative;
   display: flex;
@@ -3356,6 +4017,31 @@ button.structured-topic-code:hover {
     > .page-mobile-title {
     padding-inline-end: var(--colab-reading-tail);
   }
+  /* The strip now sits beside Chat. Keep only the block handles and comment markers
+     beside the reading column, even before the first heading arrives. */
+  .tmt-ui-shell[data-side-rail]
+    .workspace:has(.structured-layout > .page-outline[data-strip]):has(~ .tmt-side-rail) {
+    --colab-outline-position: 0px;
+    --colab-outline-track: 0px;
+    --colab-text-width: 800px;
+    --colab-reading-start: max(
+      var(--tmt-ui-space-s),
+      (100% - var(--colab-text-width) - var(--colab-block-inset) - var(--colab-reading-end)) / 2
+    );
+    --colab-reading-tail: max(
+      var(--colab-reading-end),
+      100% - var(--colab-reading-start) - var(--colab-block-inset) - var(--colab-text-width)
+    );
+  }
+  .tmt-ui-shell[data-side-rail][data-side-panel]
+    .workspace:has(.structured-layout > .page-outline[data-strip]):has(~ .tmt-side-rail) {
+    --colab-text-width: 790px;
+  }
+  .workspace:has(~ .tmt-side-rail) .structured-layout:has(> .page-outline[data-strip]) {
+    grid-template-columns: 0 0 var(--colab-reading-start) minmax(0, 1fr) var(--colab-reading-tail);
+    /* The panel translates this column. Never ease a second grid track into place. */
+    transition: none;
+  }
   .tmt-ui-shell .structured-page-stage[data-shell-content-column] .tmt-block-doc-body > .tmt-block {
     max-width: none;
   }
@@ -3519,6 +4205,23 @@ button.structured-topic-code:hover {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .workspace[data-pin-settled] ~ .tmt-side-rail:has(.page-outline-slot) {
+    transition:
+      width 210ms var(--tmt-ui-motion-ease-out),
+      border-radius 180ms ease;
+  }
+  :is(.page-outline-slot, .chat-outline-dock)
+    > .page-outline[data-inline-pinned]
+    .page-outline-list,
+  .page-outline-slot .page-outline-strip-ticks {
+    animation: outline-reveal 180ms var(--tmt-ui-motion-ease-out);
+  }
+  @keyframes outline-reveal {
+    from {
+      opacity: 0;
+      transform: translateX(5px);
+    }
+  }
   .chat-messages .conversation-turn[data-arriving] {
     interpolate-size: allow-keywords;
     overflow: clip;
@@ -3676,4 +4379,137 @@ html[data-machine-asked]
   ) {
   opacity: 0 !important;
   pointer-events: none !important;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .page-outline-slot .page-outline-float {
+    transition:
+      opacity var(--tmt-ui-motion-fast) ease,
+      transform var(--tmt-ui-motion-base) var(--tmt-ui-motion-ease-out),
+      visibility var(--tmt-ui-motion-base),
+      display var(--tmt-ui-motion-base) allow-discrete,
+      overlay var(--tmt-ui-motion-base) allow-discrete;
+  }
+  @starting-style {
+    .page-outline-slot .page-outline-float:popover-open {
+      opacity: 0;
+      transform: translateX(8px);
+    }
+  }
+  .tmt-ui-shell[data-side-panel]:not([data-side-panel-moving])
+    .workspace[data-pin-settled]
+    ~ .tmt-side-panel:has(.tmt-ui-tab-panel:not([hidden]) .chat-outline-dock),
+  .tmt-ui-shell[data-side-panel]:not([data-side-panel-moving])
+    .workspace[data-pin-settled]
+    ~ .tmt-side-panel
+    .tmt-side-panel-region:has(.chat-outline-dock),
+  .tmt-ui-shell[data-side-panel]:not([data-side-panel-moving])
+    .workspace[data-pin-settled]
+    ~ .tmt-side-panel
+    .chat-outline-dock {
+    transition:
+      width var(--tmt-ui-motion-base) var(--tmt-ui-motion-ease-out),
+      padding-inline-start var(--tmt-ui-motion-base) var(--tmt-ui-motion-ease-out);
+  }
+  .discussion-region[data-panel='chat'] > .chat-panel {
+    animation: chat-content-in var(--tmt-ui-motion-fast) ease-out;
+  }
+  @keyframes chat-content-in {
+    from {
+      opacity: 0;
+    }
+  }
+  .page-outline-slot .page-outline-bar,
+  .page-title-row .page-header-actions button,
+  .page-chat-heading button,
+  .page-outline-list button,
+  .page-tab-pin svg,
+  .tmt-side-rail:has(.page-outline-slot) .tmt-ui-icon-action-control {
+    transition:
+      color var(--tmt-ui-motion-fast),
+      background-color var(--tmt-ui-motion-fast),
+      transform var(--tmt-ui-motion-base) var(--tmt-ui-motion-ease-out),
+      border-color var(--tmt-ui-motion-fast);
+  }
+  .page-tab-pin[aria-pressed='false'] svg {
+    transform: rotate(24deg);
+  }
+  :is(.outline-column-toggle, .chat-outline-dock .page-outline-inline-head) button,
+  :is(.outline-column-toggle, .chat-outline-dock .page-outline-inline-head) button svg {
+    transition:
+      transform var(--tmt-ui-motion-base) var(--tmt-ui-motion-ease-out),
+      background-color var(--tmt-ui-motion-fast),
+      color var(--tmt-ui-motion-fast);
+  }
+  .outline-column-toggle button:hover svg {
+    transform: translateX(-3px);
+  }
+  .chat-outline-dock .page-outline-inline-head button:hover svg {
+    transform: translateX(3px);
+  }
+  :is(.outline-column-toggle, .chat-outline-dock .page-outline-inline-head) button:active svg {
+    transform: scale(0.82);
+  }
+  :is(.page-title-row .page-header-actions, .page-chat-heading, .page-outline-slot)
+    button:not(:disabled):active {
+    transform: scale(0.96);
+  }
+}
+
+.inline-discussion {
+  position: relative;
+  background: var(--tmt-ui-surface-sheet);
+  color: var(--tmt-ui-color-text);
+  border-radius: var(--tmt-ui-radius-menu);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  padding: 8px 16px 12px;
+  margin: 10px 0 18px;
+  box-shadow: var(--tmt-ui-shadow-elevation-2);
+  font: 14px/1.5 var(--tmt-ui-font-body);
+  overflow: auto;
+  scrollbar-width: thin;
+  max-height: min(60dvh, 560px);
+  overscroll-behavior: contain;
+}
+.inline-discussion-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  float: right;
+  position: relative;
+  z-index: 2;
+}
+.inline-discussion .discussion-status {
+  min-height: 32px;
+}
+.inline-discussion .comments-panel .conversation-composer {
+  background: var(--tmt-ui-surface-sheet);
+}
+.inline-discussion .comment-thread[data-anchor='attached'] .discussion-quote {
+  display: none;
+}
+.inline-discussion .comments-panel {
+  min-width: 0;
+}
+.inline-discussion .conversation-messages {
+  overflow: visible;
+}
+.inline-discussion .conversation-composer {
+  scroll-margin-bottom: 16px;
+}
+[data-block-id]:has(+ .inline-discussion) > .structured-annotation-markers .annotation-number {
+  color: var(--tmt-ui-surface-sheet);
+  background: var(--tmt-ui-color-text);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .inline-discussion {
+    animation: discussion-arrive var(--tmt-ui-motion-base) var(--tmt-ui-motion-ease-out);
+  }
+  @keyframes discussion-arrive {
+    from {
+      opacity: 0;
+      transform: translateY(-6px);
+    }
+  }
 }

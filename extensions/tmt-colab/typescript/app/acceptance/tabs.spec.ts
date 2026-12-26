@@ -152,8 +152,9 @@ test('three tabs on two pages sync edits and annotations, then all lose a revoke
       await expect(thread.locator('.thread-state')).toHaveAttribute('title', quote);
       await expect(thread).toContainText(message);
     }
-    await expect(commentsAction(a)).toBeVisible();
-    await (await pageAction(a, 'Comments')).click();
+    const comments = await commentsAction(a);
+    await expect(comments).toBeVisible();
+    await comments.click();
     // Comments opens to its cards (#7089); the thread's card opens it.
     await openCard(a);
     await expect(a.getByTestId('comment-thread')).toContainText('Quote A.');

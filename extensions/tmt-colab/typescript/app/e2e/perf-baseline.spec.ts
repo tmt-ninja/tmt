@@ -251,7 +251,7 @@ for (const width of [1440, 390]) {
     await mountAsk(page, width, { history: 'thread' });
     await call(page, 'scaleThreads', 500);
     const ready = 'Comment 1 on the selected text.';
-    const open = await timeOpen(page, commentsAction(page), commentsTab, ready);
+    const open = await timeOpen(page, await commentsAction(page), commentsTab, ready);
     await record(page, 'Comments, 500 threads', width, commentsTab, ready, open);
   });
 

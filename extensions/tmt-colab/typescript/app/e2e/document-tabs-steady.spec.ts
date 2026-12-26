@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { commentsAction } from '../test/page-actions.js';
+import { chatAction, commentsAction } from '../test/page-actions.js';
 import { backToPageList } from '../test/home-list.js';
 import { reviewScreenshot } from './captures.js';
 
@@ -381,10 +381,7 @@ for (const [width, theme] of [
       width === 390 ? page.getByRole('button', { name: '1 tab', exact: true }) : tab(page, 3);
     await expect(own).toBeInViewport({ ratio: 1 });
     const rest = (await own.boundingBox())!;
-    await view
-      .getByRole('button', { name: /^Comments/ })
-      .first()
-      .click();
+    await (await commentsAction(view)).click();
     const panel = view.getByRole('complementary', { name: 'Page panel' });
     await expect(panel).toBeVisible();
     await reviewScreenshot(page, `8814-one-tab-panel-${width}-${theme}.png`);
@@ -548,7 +545,7 @@ for (const wait of [0, 600])
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.setViewportSize({ width: 1440, height: 900 });
     // The window opens every page with the panel its reader keeps open.
-    await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'comments'));
+    await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'chat'));
     // The room beside a panel is small: both pages stand first.
     const url = `/colab/pages/${id(1)}?tabs=-,${[3, 10, 5, 11].map(id).join(',')}`;
     await mount(page, url, { wait, large: true });
@@ -581,14 +578,29 @@ for (const [width, wait] of [
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'comments'));
+    await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'chat'));
     await mount(page, at(8), { wait });
     await shown(page, 1);
     const view = page.locator('#tabs-fixture');
     const panel = view.locator('.tmt-side-panel:not([hidden])');
-    const opener = view.locator('.tmt-side-rail [data-id="comments"] button');
+    const close = panel.locator('.page-chat-back:visible');
     await expect(panel).toBeVisible();
-    await expect(opener).toBeEnabled();
+    await expect(close).toBeEnabled();
+    if (width === 390) {
+      // Full-screen Chat hides the tabs. Build a real history entry to switch pages with Back.
+      await close.click();
+      await expect(panel).toHaveCount(0);
+      await view.getByRole('button', { name: '8 tabs' }).click();
+      await page
+        .getByRole('dialog', { name: '8 tabs' })
+        .getByRole('button', { name: TITLES[3], exact: true })
+        .click();
+      await shown(page, 3);
+      await chatAction(view).click();
+      await expect(close).toBeVisible();
+      await expect(page.locator('[data-side-panel-moving]')).toHaveCount(0);
+      await expect(view.getByRole('button', { name: '8 tabs' })).toBeHidden();
+    }
     // Every frame: where the panel and the tools are, and how their buttons look.
     await page.evaluate(() => {
       const seen: string[] = [];
@@ -607,16 +619,12 @@ for (const [width, wait] of [
         return nodes.length === 1 ? nodes[0] : null;
       };
       const read = () => {
-        const look = ['chat', 'comments', 'resources'].map((id) => {
-          const button = drawn(`.tmt-side-rail [data-id="${id}"] button`);
-          if (!button) return `${id} absent`;
-          const { color, backgroundColor, opacity } = getComputedStyle(button);
-          return `${id} ${color} ${backgroundColor} ${opacity}`;
-        });
+        const button = drawn('.tmt-side-panel:not([hidden]) .page-chat-back');
+        const look = button && getComputedStyle(button);
         const line = [
           `panel ${place(drawn('.tmt-side-panel:not([hidden])'))}`,
-          `rail ${place(drawn('.tmt-side-rail'))}`,
-          ...look,
+          `close ${place(button)} ${look?.color} ${look?.backgroundColor} ${look?.opacity}`,
+          `old tools ${!!drawn('.tmt-side-rail [data-id="comments"]')}`,
         ].join(' | ');
         if (seen.at(-1) !== line) seen.push(line);
         requestAnimationFrame(read);
@@ -624,12 +632,7 @@ for (const [width, wait] of [
       read();
     });
     if (width === 390) {
-      // The sheet covers the page, never the button that lists the tabs.
-      await view.getByRole('button', { name: '8 tabs' }).click();
-      await page
-        .getByRole('dialog', { name: '8 tabs' })
-        .getByRole('button', { name: TITLES[3], exact: true })
-        .click();
+      await page.goBack();
     } else if (width === 980) {
       // The panel leaves this bar too little for a row of tabs: its count opens the list.
       await view.getByRole('button', { name: '8 tabs' }).click();
@@ -642,11 +645,12 @@ for (const [width, wait] of [
       await expect(view.locator('[data-page-frame]')).toBeVisible();
       await reviewScreenshot(page, `8815-panel-while-loading-${width}.png`);
     }
-    await expect(view.locator('[data-block-id]').first()).toBeAttached();
-    await expect(opener).toBeEnabled();
+    await shown(page, width === 390 ? 1 : 3);
+    await expect(close).toBeEnabled();
     const seen = await page.evaluate(() => (window as unknown as { sideSeen: string[] }).sideSeen);
     expect(seen).toHaveLength(1);
     expect(seen[0]).not.toContain('absent');
+    expect(seen[0]).toContain('old tools false');
   });
 
 for (const [action, after] of [
@@ -658,21 +662,23 @@ for (const [action, after] of [
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'comments'));
+    if (!after)
+      await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'chat'));
     await mount(page, at(8), { wait: 2500 });
     await shown(page, 1);
     const view = page.locator('#tabs-fixture');
     const panel = view.getByRole('complementary', { name: 'Page panel' });
-    await expect(panel).toBeVisible();
+    if (after) await expect(panel).toBeHidden();
+    else await expect(panel).toBeVisible();
     await tab(page, 3).click();
     await expect(view.locator('[data-page-frame]')).toBeVisible();
     // The empty panel takes no focus from the tab that was chosen.
     await expect(tab(page, 3)).toBeFocused();
     if (action === 'Escape') await page.keyboard.press('Escape');
-    else if (action === 'Chat') await panel.getByRole('tab', { name: 'Chat' }).click();
+    else if (action === 'Chat') await chatAction(view.locator('[data-page-frame]')).click();
     else await panel.getByRole('button', { name: 'Close' }).click();
     const settled = async () => {
-      if (after) await expect(panel.getByRole('tab', { selected: true })).toHaveText(after);
+      if (after) await expect(panel.locator('.page-chat-heading')).toBeVisible();
       else await expect(panel).toBeHidden();
     };
     await settled();
@@ -682,7 +688,7 @@ for (const [action, after] of [
     await settled();
   });
 
-for (const panel of ['chat', 'comments'])
+for (const panel of ['chat', 'comments', 'tidy', 'resources'])
   test(`the chosen tab keeps the focus when a slow page arrives beside ${panel} (#8815)`, async ({
     page,
   }) => {
@@ -697,6 +703,10 @@ for (const panel of ['chat', 'comments'])
     await shown(page, 3);
     await expect(page.locator('#tabs-fixture [data-page-frame]')).toHaveCount(0);
     await expect(tab(page, 3)).toBeFocused();
+    // Only Chat follows the window. Values written by the old rail must not reopen a tool.
+    await expect(page.locator('#tabs-fixture .tmt-side-panel:not([hidden])')).toHaveCount(
+      panel === 'chat' ? 1 : 0,
+    );
   });
 
 for (const width of [761, 980, 1279])
@@ -704,7 +714,7 @@ for (const width of [761, 980, 1279])
     test(`an open panel covers no tab at ${width} in ${theme} (#8815)`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme });
-      await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'comments'));
+      await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'chat'));
       await mount(page, at(8));
       await shown(page, 1);
       const view = page.locator('#tabs-fixture');
@@ -743,18 +753,18 @@ for (const width of [1440, 980])
     await mount(page, at(8));
     await shown(page, 1);
     const view = page.locator('#tabs-fixture');
-    const comments = commentsAction(view);
+    const chat = chatAction(view);
     const panel = view.locator('.tmt-side-panel[aria-label="Page panel"]');
     const settle = () => expect(page.locator('[data-side-panel-moving]')).toHaveCount(0);
     await settle();
     const before = (await frames(page)).at(-1)!;
-    await comments.click();
+    await chat.click();
     await expect(panel).toBeVisible();
-    await comments.click();
-    await comments.click();
+    await chat.click();
+    await chat.click();
     await settle();
     await expect(panel).toBeVisible();
-    await comments.click();
+    await chat.click();
     await settle();
     await expect(panel).toBeHidden();
     const seen = await frames(page);

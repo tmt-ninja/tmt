@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { openPanel } from '../test/comments-region.js';
-import { commentsAction, pageAction } from '../test/page-actions.js';
+import { commentsStatus, pageAction } from '../test/page-actions.js';
 import { capturePath } from './captures.js';
 import { sheetMarkers } from './sheet-markers.js';
 
@@ -55,7 +55,7 @@ for (const width of [1440, 390])
   }) => {
     await open(page, width);
     // Nothing unverified reads as verified: no "(0)", no "✓ Nothing waits".
-    await expect(commentsAction(page)).toHaveAccessibleName('Comments');
+    await expect(commentsStatus(page)).toHaveAccessibleName('Comments');
     const needsYou = page.locator(
       '#ask-page-fixture [aria-label*="Needs you"]:not([role="tab"]), #ask-page-fixture [aria-label*="Nothing waits"]',
     );
@@ -72,7 +72,7 @@ for (const width of [1440, 390])
     await expect(select).toHaveAttribute('aria-pressed', 'false');
     const pending = await placed(page);
     await run(page, 'verifyDiscussion');
-    await expect(commentsAction(page)).toHaveAccessibleName('Comments (1)');
+    await expect(commentsStatus(page)).toHaveAccessibleName('Comments (1)');
     await expect(sheetMarkers(page)).toHaveCount(1);
     await expect(needsYou).toHaveCount(1);
     await expect(select).not.toHaveAttribute('aria-busy', 'true');
@@ -163,7 +163,7 @@ test('a page image asked for before a reopened page is verified shows once it is
   await run(page, 'reopenUnverified');
   await expect.poll(() => run(page, 'pageLoadCount')).toBe(loads + 1);
   // The new binding's document is up and its discussion is not: the image is a placeholder.
-  await expect(commentsAction(page)).toHaveAccessibleName('Comments');
+  await expect(commentsStatus(page)).toHaveAccessibleName('Comments');
   await expect(frame(page).locator('[data-colab-image]')).toHaveCount(1);
   await expect(image).toHaveCount(0);
   await run(page, 'verifyDiscussion');

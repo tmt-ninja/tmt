@@ -104,6 +104,16 @@ export const ManagePage = late(
   (props) => props.open,
   (props) => props.close(),
 );
+export const TemplateDialogs = late(
+  (dialogs) => dialogs.TemplateDialogs,
+  (props) => props.kind !== null,
+  (props) => props.onDismiss(),
+);
+export const ExportPanel = late(
+  (dialogs) => dialogs.ExportPanel,
+  (props) => !!props.opened,
+  (props) => props.changeOpen?.(false),
+);
 export const NewPageDialog = late(
   (dialogs) => dialogs.NewPageDialog,
   (props) => props.open,

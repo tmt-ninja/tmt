@@ -1,6 +1,11 @@
 import { fixturePage, runAsk as run } from './ask-fixture.js';
 import { expect, test, type Page } from '@playwright/test';
-import { chatAction, commentsAction, threadFilterItem } from '../test/page-actions.js';
+import {
+  chatAction,
+  commentsAction,
+  commentsStatus,
+  threadFilterItem,
+} from '../test/page-actions.js';
 import { commentsClose, commentsRegion } from '../test/comments-region.js';
 
 async function open(page: Page, count = 2, body = '@ghost-agent Opening note') {
@@ -9,7 +14,7 @@ async function open(page: Page, count = 2, body = '@ghost-agent Opening note') {
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
   await run(page, 'seedThread', body);
   if (count > 1) await run(page, 'seedManyThreads', count - 1);
-  await commentsAction(page).click();
+  await (await commentsAction(page)).click();
   // Comments opens to its cards (#7089); the first seeded thread's card opens its view.
   await openFirstSeeded(page);
   return commentsRegion(page);
@@ -128,13 +133,13 @@ test('an agent resolution leaves Open immediately with a notice and remains unse
   await run(page, 'agentResolves');
   await expect(panel.getByTestId('comments-empty')).toBeVisible();
   await expect(panel.getByRole('status').filter({ hasText: 'Resolved by Atlas' })).toBeVisible();
-  await expect(commentsAction(page)).toHaveAccessibleName(/New/);
+  await expect(commentsStatus(page)).toHaveAccessibleName(/New/);
   expect(await run(page, 'seenProof')).toBe(1);
   await panel.getByRole('button', { name: 'Thread filter', exact: true }).click();
   await threadFilterItem(page, 'All').click();
   // Opening its card is what sees the resolution (#7089).
   await openFirstSeeded(page);
-  await expect(commentsAction(page)).not.toHaveAccessibleName(/New/);
+  await expect(commentsStatus(page)).not.toHaveAccessibleName(/New/);
   expect(await run(page, 'seenProof')).toBe(2);
 });
 
@@ -148,14 +153,14 @@ test('a passive fragment restores an unseen thread without acknowledging it (#71
   const panel = commentsRegion(page);
   await expect(panel.getByTestId('comment-thread')).toBeVisible();
   await expect(panel.getByTestId('discussion-state')).toContainText('Resolved by Atlas');
-  await expect(commentsAction(page)).toHaveAccessibleName(/New/);
+  await expect(commentsStatus(page)).toHaveAccessibleName(/New/);
   expect(await run(page, 'seenProof')).toBe(0);
 
   await commentsClose(page, 'discussion').click();
-  await commentsAction(page).click();
+  await (await commentsAction(page)).click();
   await openFirstSeeded(page);
   expect(await run(page, 'seenProof')).toBe(1);
-  await expect(commentsAction(page)).not.toHaveAccessibleName(/New/);
+  await expect(commentsStatus(page)).not.toHaveAccessibleName(/New/);
 });
 
 test('passive arrivals in an already open empty view never acknowledge a resolution', async ({
@@ -164,7 +169,7 @@ test('passive arrivals in an already open empty view never acknowledge a resolut
   await page.goto(fixturePage);
   await page.evaluate(() => localStorage.setItem('colab.comments.filter', 'all'));
   await run(page, 'mount');
-  await commentsAction(page).click();
+  await (await commentsAction(page)).click();
   const panel = commentsRegion(page);
   await expect(panel.getByTestId('comments-empty')).toBeVisible();
   await page.evaluate(async () => {
@@ -178,14 +183,14 @@ test('passive arrivals in an already open empty view never acknowledge a resolut
     panel.getByTestId('comments-list').locator('.tmt-thread-card[data-resolved]'),
   ).toHaveCount(1);
   expect(await run(page, 'seenProof')).toBe(0);
-  await expect(commentsAction(page)).toHaveAccessibleName(/New/);
+  await expect(commentsStatus(page)).toHaveAccessibleName(/New/);
   await commentsClose(page, 'discussion').click();
-  await commentsAction(page).click();
+  await (await commentsAction(page)).click();
   expect(await run(page, 'seenProof')).toBe(0);
   await openFirstSeeded(page);
   await expect(panel.getByTestId('discussion-state')).toHaveText('Resolved by Atlas · just now');
   expect(await run(page, 'seenProof')).toBe(1);
-  await expect(commentsAction(page)).not.toHaveAccessibleName(/New/);
+  await expect(commentsStatus(page)).not.toHaveAccessibleName(/New/);
 });
 
 test('Resolve all confirms the filter snapshot, preserves Cancel and notifies a mentioned agent only once', async ({
@@ -195,7 +200,7 @@ test('Resolve all confirms the filter snapshot, preserves Cancel and notifies a 
   await run(page, 'mount', { statusAgents: true });
   await run(page, 'seedThread', '@Agent 1 First note');
   await run(page, 'seedThread', '@Agent 1 Second note');
-  await commentsAction(page).click();
+  await (await commentsAction(page)).click();
   const panel = commentsRegion(page);
   const action = panel.getByRole('button', { name: 'Resolve all open (2)', exact: true });
   await action.click();
@@ -242,7 +247,7 @@ test('Resolve all remains busy until original notification attempts settle, incl
   await page.goto(fixturePage);
   await run(page, 'mount', { statusAgents: true, holdStatusNotice: true });
   await run(page, 'seedThread', '@Agent 1 First note');
-  await commentsAction(page).click();
+  await (await commentsAction(page)).click();
   const panel = commentsRegion(page);
   await panel.getByRole('button', { name: 'Resolve all open (1)', exact: true }).click();
   await page
@@ -343,7 +348,7 @@ for (const action of ['navigation', 'filter change', 'close'] as const)
       await threadFilterItem(page, 'Open').click();
     } else {
       await commentsClose(page, 'discussion').click();
-      await commentsAction(page).click();
+      await (await commentsAction(page)).click();
     }
     // The list draws no status line once the report clears (#7089).
     await expect(panel.getByText('1 comment could not be resolved. Try again.')).toHaveCount(0);
@@ -363,7 +368,7 @@ test('an in-flight Resolve all report cannot reappear after closing and reopenin
     panel.getByRole('button', { name: 'Resolve all open (1)', exact: true }),
   ).toBeDisabled();
   await commentsClose(page, 'discussion').click();
-  await commentsAction(page).click();
+  await (await commentsAction(page)).click();
   await run(page, 'releaseStatus', { fail: true });
   // The list draws no status line once the report clears (#7089).
   await expect(panel.getByText('1 comment could not be resolved. Try again.')).toHaveCount(0);

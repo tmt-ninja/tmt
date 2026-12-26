@@ -1,5 +1,6 @@
 import './page-outline.css';
-import { ChevronDown, List, Pin } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { ChevronDown, ChevronLeft, ChevronRight, List, Pin } from 'lucide-react';
 import { BrowserIconAction, BrowserProgressBar } from '@tmt/browser-ui/react';
 import {
   useCallback,
@@ -15,6 +16,7 @@ import type { SectionSummary } from './bootstrap.js';
 import { sectionProgress, type OutlineSectionCount } from './section-view.js';
 import { centeredScrollTop, scrollEdgeFade } from './frame-geometry.js';
 import { topicMembers, type TopicItem } from './topics.js';
+import { outlineExpanded } from './use-page-panels.js';
 
 /** The agents at work in a section, or that changed it just now (#8818). */
 export interface OutlineAgent {
@@ -39,12 +41,14 @@ function agentInk(agent?: OutlineAgent): CSSProperties | undefined {
  * and the shared reader (#6470) render it. */
 export function PageOutline({
   headings,
+  pending = false,
   locate,
   compact = false,
   sections,
   sectionCounts,
   collapsedRail = false,
   inlinePinFits = false,
+  chatDock,
   waiting = 0,
   agents,
 }: {
@@ -57,6 +61,8 @@ export function PageOutline({
     topic?: boolean;
     within?: string;
   }[];
+  /** The loaded page has headings, but their blocks are not drawn yet. */
+  pending?: boolean;
   /** `watch` reports each change of the page's layout until its return is called. With it, a jump
    * holds its heading where it landed until the person scrolls (#7419). */
   locate(id: string):
@@ -79,6 +85,8 @@ export function PageOutline({
   /** Whether the container has room beside the content and marker lane for a pinned inline column
    * (#7108). When false, a pinned outline falls back to the strip without losing the pin preference. */
   inlinePinFits?: boolean;
+  /** A mounted page keeps the outline and conversation in one side panel. */
+  chatDock?: { element: HTMLElement | null; open: boolean; move(change: () => void): void };
   /** The page's question blocks still waiting for an answer (#6997): the panel says how many. */
   waiting?: number;
   /** The agents by heading ID. */
@@ -92,19 +100,27 @@ export function PageOutline({
   const [floating, setFloating] = useState(false);
   // A pinned panel (#6997) stays open until it is unpinned: a pointer leaving, a click outside and a
   // jump to a section leave it. The choice is remembered for the next page.
-  const [pinned, setPinned] = useState(() => {
-    try {
-      return localStorage.getItem('tmt:colab:outline-pin') === 'pinned';
-    } catch {
-      return false;
-    }
-  });
+  const [pinned, setPinned] = useState(outlineExpanded);
   const strip = collapsedRail && wide;
   // The phone bar has one mark for the whole page; an agent still at work comes first.
   const marks = [...(agents?.values() ?? [])];
   const first = marks.find(({ state }) => state === 'working') ?? marks[0];
   const pin = (next: boolean) => {
-    setPinned(next);
+    const change = () => {
+      setPinned(next);
+      setFloating(false);
+    };
+    if (chatDock) chatDock.move(change);
+    else change();
+    requestAnimationFrame(() => {
+      const target = next
+        ? nav.current?.querySelector<HTMLButtonElement>('.page-outline-inline-head button')
+        : (nav.current?.querySelector<HTMLButtonElement>('.outline-column-toggle button') ??
+          stripButton.current);
+      target?.focus({ preventScroll: true });
+      // Restoring keyboard focus after unpinning must not reopen the popover.
+      if (!next) setFloating(false);
+    });
     try {
       if (next) localStorage.setItem('tmt:colab:outline-pin', 'pinned');
       else localStorage.removeItem('tmt:colab:outline-pin');
@@ -117,10 +133,24 @@ export function PageOutline({
   // A framed jump can move the sticky panel away from the stationary pointer as it reaches the
   // bar. A real pointer move still dismisses it when it leaves the outline.
   const pickedAt = useRef<{ x: number; y: number } | null>(null);
-  const inlinePinned = strip && pinned && inlinePinFits;
+  const column = strip && chatDock?.open ? chatDock.element : null;
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const dock = strip && pinned && chatDock ? (column ?? slot) : null;
+  const leaveTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(leaveTimer.current), [column, pinned]);
+  const inlinePinned = !!dock || (strip && pinned && !chatDock && inlinePinFits);
+  const besideChat = strip && !inlinePinned;
+  const anchor = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // The workspace and its controls are siblings. Never pick up another page's drawer.
+    const parent = anchor.current?.closest('.workspace')?.parentElement;
+    setSlot(
+      parent?.querySelector<HTMLElement>(':scope > .tmt-side-rail .page-outline-slot') ?? null,
+    );
+  }, [besideChat, headings.length, column]);
   useEffect(() => {
     if (!strip || inlinePinned) setFloating(false);
-  }, [strip, inlinePinned]);
+  }, [strip, inlinePinned, column]);
   const [preference, setPreference] = useState<boolean | undefined>(() => {
     try {
       const saved = localStorage.getItem('tmt:colab:outline');
@@ -129,14 +159,38 @@ export function PageOutline({
       return undefined;
     }
   });
-  // Without the gutter (a compact HTML outline above the phone width) the list is a transient
-  // menu under its top-bar button: it opens only on a click, closes on a pick, Escape or a click
-  // outside, and is never restored open. The remembered state applies to the gutter and the phone
-  // bar (#6470).
-  const menu = compact && !phone;
+  // A transient list never restores over the document. The phone's structured
+  // page keeps its reading position while the list is open, like compact HTML.
+  const phoneMenu = phone && !compact && !!chatDock;
+  const menu = (compact && !phone) || phoneMenu;
   const [menuOpen, setMenuOpen] = useState(false);
   const expanded = menu ? menuOpen : (preference ?? (!phone && !compact));
   const nav = useRef<HTMLElement>(null);
+  const preview = useRef<HTMLDivElement>(null);
+  const previewEnabled = !!chatDock;
+  const [pointed, setPointed] = useState<number>();
+  // The conversation clips its contents. Put the preview in the top layer so that
+  // moving from the strip into the list never crosses a clipped part of the panel.
+  useLayoutEffect(() => {
+    const popup = preview.current;
+    const edge = column ?? slot?.closest<HTMLElement>('.tmt-side-rail');
+    if (!edge || !previewEnabled || !floating || inlinePinned || !popup) return;
+    const place = () => {
+      const box = edge.getBoundingClientRect();
+      popup.style.top = `${box.top}px`;
+      popup.style.right = `${innerWidth - box.left + 6}px`;
+    };
+    place();
+    popup.showPopover();
+    const observer = new ResizeObserver(place);
+    observer.observe(edge);
+    window.addEventListener('resize', place);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', place);
+      if (popup.matches(':popover-open')) popup.hidePopover();
+    };
+  }, [column, slot, floating, inlinePinned, headings.length, previewEnabled]);
   const toggle = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!strip || !floating) {
@@ -246,16 +300,19 @@ export function PageOutline({
   const [pointer, setPointer] = useState(false);
   // Whether more of a long list or strip is above/below its visible part (#7108).
   const list = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    if (!floating) setPointed(undefined);
+  }, [floating]);
   const [listFade, setListFade] = useState({ moreTop: false, moreBottom: false });
   const [stripFade, setStripFade] = useState({ moreTop: false, moreBottom: false });
   // Known before the first paint, so a long list opens with its fades and its current row in place.
   useLayoutEffect(
     () => (list.current ? watchFade(list.current, setListFade) : undefined),
-    [expanded, floating, inlinePinned, headings],
+    [expanded, floating, inlinePinned, headings, column, slot],
   );
   useLayoutEffect(
     () => (stripTicks.current ? watchFade(stripTicks.current, setStripFade) : undefined),
-    [strip, inlinePinned, headings],
+    [strip, inlinePinned, headings, slot, column],
   );
   // Keep the current tick centered inside a long scrollable strip (#7108).
   useLayoutEffect(() => {
@@ -270,31 +327,36 @@ export function PageOutline({
       scrollHeight: container.scrollHeight,
     });
     setStripFade(fadeOf(container));
-  }, [current, strip, inlinePinned, headings]);
-  // Keep the current section row centered when the popover opens or inside the pinned column (#7108).
+  }, [current, strip, inlinePinned, headings, slot, column]);
+  // One owner for list scrolling. A preview follows the pointed tick even while
+  // headings arrive, and stays still as the pointer crosses to the list.
   useLayoutEffect(() => {
     const container = list.current;
-    if (!container || (!floating && !inlinePinned)) return;
-    const active = container.querySelector<HTMLElement>('button[aria-current]');
-    if (!active) return;
-    const item = active.closest('li') ?? active;
-    container.scrollTop = centeredScrollTop({
-      itemOffsetTop: item.offsetTop,
-      itemHeight: item.offsetHeight,
-      clientHeight: container.clientHeight,
-      scrollHeight: container.scrollHeight,
-    });
+    if (!container || (!floating && !inlinePinned && !phoneMenu)) return;
+    const tracking = floating && pointed !== undefined;
+    if (floating && !tracking && preview.current?.matches(':hover')) return;
+    const item = container.children[tracking ? pointed : current];
+    if (!item) return;
+    const row = item.getBoundingClientRect();
+    const box = container.getBoundingClientRect();
+    if (!tracking || row.top < box.top + 32 || row.bottom > box.bottom - 32) {
+      container.scrollTop += (row.top + row.bottom - box.top - box.bottom) / 2;
+    }
     setListFade(fadeOf(container));
-  }, [current, floating, inlinePinned, headings]);
+  }, [current, pointed, floating, inlinePinned, headings, dock, phoneMenu, expanded]);
   useEffect(() => {
     if (!headings.length) return;
     const update = () => {
       const root = document.documentElement;
-      const end =
-        root.scrollHeight > innerHeight + 1 && scrollY + innerHeight >= root.scrollHeight - 2;
       const bar = document.querySelector<HTMLElement>('.tmt-ui-shell-bar, .tmt-ui-header');
       const viewportTop = bar?.getBoundingClientRect().bottom ?? 0;
       const tops = headings.map((heading) => locate(heading.id)?.top());
+      // A short page can have a couple of pixels of shell overflow. Opening Chat
+      // must not select the last section while the first is still fully visible.
+      const end =
+        scrollY > 2 &&
+        scrollY + innerHeight >= root.scrollHeight - 2 &&
+        (tops[0] === undefined || tops[0] < viewportTop);
       if (strip && !inlinePinned) {
         const next = new Set<string>();
         let sectionEnd = Infinity;
@@ -425,8 +487,9 @@ export function PageOutline({
       <div
         className="page-outline"
         data-placeholder=""
-        data-inline-pinned={inlinePinned ? '' : undefined}
-        data-strip={strip && !inlinePinned ? '' : undefined}
+        data-opening={pending && strip && chatDock ? (pinned ? 'expanded' : 'strip') : undefined}
+        data-inline-pinned={inlinePinned && !dock ? '' : undefined}
+        data-strip={strip && (!inlinePinned || dock) ? '' : undefined}
         data-closed={!strip && !expanded ? '' : undefined}
         aria-hidden="true"
       />
@@ -475,6 +538,7 @@ export function PageOutline({
               type="button"
               title={heading.title}
               aria-current={index === current ? 'location' : undefined}
+              data-pointed={floating && pointed === index ? '' : undefined}
               onClick={(event) => {
                 const keyboard = event.detail === 0;
                 if (strip) {
@@ -483,7 +547,7 @@ export function PageOutline({
                   scrollToHeading(index, keyboard);
                 } else if (menu) {
                   setMenuOpen(false);
-                  toggle.current?.focus();
+                  toggle.current?.focus({ preventScroll: true });
                   scrollToHeading(index, keyboard);
                 } else if (innerWidth <= 640) {
                   setPreference(false);
@@ -499,6 +563,7 @@ export function PageOutline({
             >
               <AgentDot agent={agents?.get(heading.id)} />
               <OutlineRow
+                preview={!!chatDock && strip && !inlinePinned}
                 title={heading.title}
                 topic={heading.topic}
                 section={bySection.get(heading.id)}
@@ -511,7 +576,7 @@ export function PageOutline({
     );
   }
   if (inlinePinned) {
-    return (
+    const outline = (
       <nav
         className="page-outline"
         data-inline-pinned=""
@@ -520,32 +585,49 @@ export function PageOutline({
         ref={nav}
       >
         <div className="page-outline-inline-head">
-          <span className="page-outline-float-title">{text.outline}</span>
+          <span className="page-outline-float-title">
+            {text.outline}
+            {chatDock && (
+              <span className="outline-position">
+                {current + 1} / {headings.length}
+              </span>
+            )}
+          </span>
           <BrowserIconAction
             type="button"
             variant="text"
-            label={text.outlineUnpin}
-            pressed
-            icon={<Pin aria-hidden="true" />}
-            onActivate={() => pin(false)}
+            label={dock ? 'Collapse outline column' : text.outlineUnpin}
+            pressed={dock ? undefined : true}
+            icon={dock ? <ChevronRight aria-hidden="true" /> : <Pin aria-hidden="true" />}
+            onActivate={(event) => {
+              if (event.isTrusted) pin(false);
+            }}
           />
         </div>
         <WaitingLine count={waiting} />
         {rows()}
       </nav>
     );
+    if (!dock) return outline;
+    return (
+      <>
+        <div ref={anchor} className="page-outline" data-placeholder="" data-strip="" aria-hidden />
+        {createPortal(outline, dock)}
+      </>
+    );
   }
   if (strip) {
     const open = floating;
-    return (
+    const pinActive = pinned && (!chatDock || chatDock.open);
+    const outline = (
       <nav
         className="page-outline"
         data-strip=""
-        data-pinned={pinned ? '' : undefined}
+        data-pinned={pinActive ? '' : undefined}
         aria-label={text.pageOutline}
         ref={nav}
-        onPointerEnter={(event) => {
-          if (event.pointerType !== 'touch') setFloating(true);
+        onPointerEnter={() => {
+          window.clearTimeout(leaveTimer.current);
         }}
         onPointerLeave={(event) => {
           // Keyboard focus inside keeps the list open; a pointer's click does not, since the pin is
@@ -557,8 +639,12 @@ export function PageOutline({
             Math.abs(event.clientY - point.y) < 1
           )
             return;
-          if (event.pointerType !== 'touch' && !nav.current?.querySelector(':focus-visible'))
-            setFloating(false);
+          if (event.pointerType !== 'touch') {
+            window.clearTimeout(leaveTimer.current);
+            leaveTimer.current = window.setTimeout(() => {
+              if (!nav.current?.querySelector(':focus-visible')) setFloating(false);
+            }, 220);
+          }
         }}
         onFocus={(event) => {
           if (
@@ -572,13 +658,35 @@ export function PageOutline({
             setFloating(false);
         }}
       >
+        {chatDock && (
+          <div className="outline-column-toggle">
+            <BrowserIconAction
+              type="button"
+              variant="text"
+              label="Open outline column"
+              icon={<ChevronLeft aria-hidden="true" />}
+              onActivate={(event) => {
+                if (event.isTrusted) pin(true);
+              }}
+            />
+          </div>
+        )}
         <button
           ref={stripButton}
           type="button"
           className="page-outline-strip"
+          onPointerMove={(event) => {
+            if (!chatDock || event.pointerType === 'touch') return;
+            const tick = (event.target as Element).closest<HTMLElement>('[data-outline-index]');
+            if (tick) setPointed(Number(tick.dataset.outlineIndex));
+          }}
+          onPointerEnter={(event) => {
+            if (event.pointerType !== 'touch') setFloating(true);
+          }}
           aria-expanded={open}
           aria-label={text.outline}
           onClick={(event) => {
+            if (column) return pin(true);
             if (event.detail === 0) {
               setFloating(!floating);
               return;
@@ -622,18 +730,36 @@ export function PageOutline({
             })}
           </span>
         </button>
-        {open && (
-          <div className="page-outline-float">
+        {(open || slot || column) && (
+          <div
+            ref={preview}
+            popover={chatDock && (column || slot) ? 'manual' : undefined}
+            onPointerEnter={() => setPointed(undefined)}
+            className="page-outline-float"
+            inert={!open}
+            aria-hidden={!open}
+          >
             <div className="page-outline-float-head">
-              <span className="page-outline-float-title">{text.outline}</span>
-              <BrowserIconAction
-                type="button"
-                variant="text"
-                label={pinned ? text.outlineUnpin : text.outlinePin}
-                pressed={pinned}
-                icon={<Pin aria-hidden="true" />}
-                onActivate={() => pin(!pinned)}
-              />
+              <span className="page-outline-float-title">
+                {text.outline}
+                {chatDock && (
+                  <span className="outline-position">
+                    {current + 1} / {headings.length}
+                  </span>
+                )}
+              </span>
+              {!chatDock && (
+                <BrowserIconAction
+                  type="button"
+                  variant="text"
+                  label={pinActive ? text.outlineUnpin : text.outlinePin}
+                  pressed={pinActive}
+                  icon={<Pin aria-hidden="true" />}
+                  onActivate={(event) => {
+                    if (event.isTrusted) pin(!pinActive);
+                  }}
+                />
+              )}
             </div>
             <WaitingLine count={waiting} />
             {rows()}
@@ -641,7 +767,40 @@ export function PageOutline({
         )}
       </nav>
     );
+    if (!besideChat) return outline;
+    if (column)
+      return (
+        <>
+          <div
+            ref={anchor}
+            className="page-outline"
+            data-placeholder=""
+            data-strip=""
+            aria-hidden
+          />
+          {createPortal(<div className="page-outline-slot">{outline}</div>, column)}
+        </>
+      );
+    return (
+      <>
+        <div
+          ref={anchor}
+          className={slot ? 'page-outline' : undefined}
+          hidden={!slot}
+          data-strip=""
+          data-placeholder=""
+          aria-hidden
+        />
+        {slot ? createPortal(outline, slot) : outline}
+      </>
+    );
   }
+  const contents = expanded && (
+    <>
+      <WaitingLine count={waiting} />
+      {rows()}
+    </>
+  );
   return (
     <nav className="page-outline" aria-label={text.pageOutline} ref={nav}>
       <button
@@ -690,8 +849,7 @@ export function PageOutline({
         </span>
         <ChevronDown className="page-outline-chevron" data-expanded={expanded} aria-hidden="true" />
       </button>
-      {expanded && <WaitingLine count={waiting} />}
-      {expanded && rows()}
+      {phoneMenu && expanded ? <div className="page-outline-phone-menu">{contents}</div> : contents}
     </nav>
   );
 }
@@ -782,18 +940,20 @@ function AgentDot({ agent }: { agent?: OutlineAgent }) {
  * (#6953, continuous since #6997). Rows past the 64-section contract cap show their plain bar and
  * `done/total` count with no computed-state colour (#7108). */
 function OutlineRow({
+  preview,
   title,
   topic,
   section,
   count,
 }: {
+  preview?: boolean;
   title: string;
   topic?: boolean;
   section?: SectionSummary;
   count?: OutlineSectionCount;
 }) {
   // A topic's row carries the Topic chip before its title (#7243).
-  const chip = topic && (
+  const chip = topic && !preview && (
     <span className="page-outline-topic-chip tmt-ui-chip">
       <span className="tmt-ui-chip-label">{text.topic.chip}</span>
     </span>
@@ -810,7 +970,7 @@ function OutlineRow({
       <>
         {chip}
         <span className="page-outline-title">{title}</span>
-        <BrowserProgressBar size="s" share={count.done / count.total} />
+        {!preview && <BrowserProgressBar size="s" share={count.done / count.total} />}
         <span className="page-outline-section-count">
           {count.done}/{count.total}
         </span>
@@ -823,7 +983,9 @@ function OutlineRow({
       {chip}
       <span className="page-outline-title">{title}</span>
       <QuestionChip count={view.questions} />
-      {section.total > 0 && <BrowserProgressBar size="s" share={view.share} tone={view.tone} />}
+      {!preview && section.total > 0 && (
+        <BrowserProgressBar size="s" share={view.share} tone={view.tone} />
+      )}
       {view.short && (
         <span className="page-outline-section-count" data-tone={view.tone} title={view.word}>
           {view.short}
