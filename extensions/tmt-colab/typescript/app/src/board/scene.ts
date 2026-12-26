@@ -205,11 +205,16 @@ function drawItem(
   );
 }
 
+/** From below to above. Two tabs can give the same order to what each adds, and all must put one of
+ * them on top alike. */
+const above = (a: string, first: string, b: string, second: string) =>
+  first === second ? (a < b ? -1 : a > b ? 1 : 0) : first < second ? -1 : 1;
+
 /** A drawing from its items alone. */
 export function drawBoard({ items }: Board): ExcalidrawElement[] {
   const all = new Map(items.map((item) => [item.id, item]));
   const order = (item: BoardItem) => item.order ?? '~';
-  const sorted = items.toSorted((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0));
+  const sorted = items.toSorted((a, b) => above(a.id, order(a), b.id, order(b)));
   return tie(sorted.flatMap((item) => drawItem(item, all, new Set())));
 }
 
@@ -306,14 +311,14 @@ export function followScene(
     ...live.filter((one) => !drawn.has(owner(one)) && !gone.has(owner(one))),
     ...anew.flatMap((item) => drawItem(item, after, new Set())),
   ];
-  // From below to above, each thing with its own words over it.
+  // Each thing with its own words over it.
   const order = new Map(all.map((one) => [one.id, one.index as string | null]));
   const place = (one: ExcalidrawElement) => order.get(owner(one)) ?? '~';
   return tie(
-    all.toSorted((a, b) => {
-      const [first, second] = [place(a), place(b)];
-      if (first !== second) return first < second ? -1 : 1;
-      return owner(a) === owner(b) ? Number(owner(a) !== a.id) - Number(owner(b) !== b.id) : 0;
-    }),
+    all.toSorted(
+      (a, b) =>
+        above(owner(a), place(a), owner(b), place(b)) ||
+        Number(owner(a) !== a.id) - Number(owner(b) !== b.id),
+    ),
   );
 }

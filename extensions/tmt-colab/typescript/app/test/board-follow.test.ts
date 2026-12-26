@@ -35,3 +35,13 @@ it('leaves alone what a person is writing just now', () => {
   const after = all(box('a', 'a1', { at: [500, 0, 100, 60] }));
   expect(followScene(drawn, before, after, new Set(['a']))[0]).toBe(drawn[0]);
 });
+
+it('puts two things of the same order one over the other alike in every tab', () => {
+  const [mine, yours] = [box('x', 'a1'), box('y', 'a1')];
+  const drawn = (items: BoardItem[]) => drawBoard({ board: 1, items });
+  const ids = (list: readonly { id: string }[]) => list.map(({ id }) => id);
+  const ann = followScene(drawn([mine]), all(mine), all(mine, yours));
+  const bob = followScene(drawn([yours]), all(yours), all(yours, mine));
+  expect(ids(ann)).toEqual(ids(bob));
+  expect(ids(drawn([mine, yours]))).toEqual(ids(drawn([yours, mine])));
+});
