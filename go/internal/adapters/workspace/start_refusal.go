@@ -17,6 +17,11 @@ import (
 // startRefusalLimit is the longest reason that a restore repeats, in bytes.
 const startRefusalLimit = 600
 
+// fileClockLag is how far the time of a file may be behind the clock: Linux
+// takes it from the last tick of the kernel, of which there are 100 to 1000 a
+// second.
+const fileClockLag = 10 * time.Millisecond
+
 // startRefusals is a folder that exists only while a restore runs. A resume that
 // ends without a running agent leaves its reason there, because its own words go
 // to a pane that the person of the restore does not see.
@@ -66,7 +71,7 @@ func TellStartRefusal(root home.Root, name, reason string) {
 func startRefusal(root home.Root, name string, askedAtMs uint64) string {
 	path := startRefusalFile(root, name)
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || stepTime(info.ModTime().Add(time.Millisecond)) < askedAtMs {
+	if err != nil || !info.Mode().IsRegular() || stepTime(info.ModTime().Add(fileClockLag)) < askedAtMs {
 		return ""
 	}
 	reason, err := os.ReadFile(path)
