@@ -47,11 +47,25 @@ async function stroke(page: Page, points: readonly (readonly [number, number])[]
   for (const point of rest) await page.mouse.move(...point);
   await page.mouse.up();
 }
-const agentDraws = (page: Page, drawing: object) =>
-  page.evaluate((drawing) => {
-    const key = document.querySelector<HTMLElement>('.board-dock')!.dataset.key;
-    dispatchEvent(new CustomEvent('tmt-board-drawn', { detail: { key, ...drawing } }));
-  }, drawing);
+/** As the serve has it: with the places and the colors that `tmt colab board draw` gave. */
+const agentDraws = (page: Page) => {
+  const color = 'blue';
+  return runAsk(page, 'agentDraws', {
+    by: 'planner',
+    items: [
+      { id: 'a', kind: 'box', text: 'Log in', at: [320, 80, 150, 58], color, order: 'aA' },
+      {
+        id: 'b',
+        kind: 'box',
+        text: 'Back to the page',
+        at: [580, 80, 180, 58],
+        color,
+        order: 'aB',
+      },
+      { id: 'c', kind: 'arrow', from: 'a', to: 'b', text: 'done', color, order: 'aC' },
+    ],
+  });
+};
 async function openBoard(page: Page) {
   await button(page, 'Whiteboard').click();
   await expect(button(page, 'Give to agent')).toBeEnabled();
@@ -183,16 +197,7 @@ test('an agent draws beside it in blue, and Undo takes only that back', async ({
     [220, 90],
   ]);
   await expect.poll(() => kinds(page)).toEqual(['mark']);
-  await agentDraws(page, {
-    by: 'planner',
-    edit: {
-      put: [
-        { id: 'a', kind: 'box', text: 'Log in' },
-        { id: 'b', kind: 'box', text: 'Back to the page' },
-        { id: 'c', kind: 'arrow', from: 'a', to: 'b', text: 'done' },
-      ],
-    },
-  });
+  await agentDraws(page);
   const note = page.getByText('planner added 3 things');
   await expect(note).toBeVisible();
   expect((await items(page)).filter(({ color }) => color === 'blue').map(({ id }) => id)).toEqual([
@@ -211,6 +216,71 @@ test('an agent draws beside it in blue, and Undo takes only that back', async ({
   await expect.poll(async () => (await items(page)).length).toBe(5);
   await button(page, 'Undo what planner added').click();
   await expect.poll(() => kinds(page)).toEqual(['mark', 'mark']);
+  await expect(note).toHaveCount(0);
+});
+
+test('on a phone, Undo goes back to what the person drew', async ({ page }) => {
+  await openPage(page, [390, 844]);
+  await openChat(page);
+  await openBoard(page);
+  await stroke(page, [
+    [60, 80],
+    [120, 120],
+    [200, 90],
+  ]);
+  await expect.poll(() => kinds(page)).toEqual(['mark']);
+  /** Whether the stroke lies on the screen. */
+  const seen = () =>
+    page.evaluate(async () => {
+      const { tmtBoard } = window as unknown as {
+        tmtBoard: {
+          give(): Promise<{ structure: Board; view: { x: number; y: number; zoom: number } }>;
+        };
+      };
+      const { structure, view } = await tmtBoard.give();
+      const [x, y, width, height] = structure.items.find(({ kind }) => kind === 'mark')!
+        .at as number[];
+      const box = document.querySelector('.board-surface')!.getBoundingClientRect();
+      return (
+        (x! + view.x) * view.zoom >= 0 &&
+        (y! + view.y) * view.zoom >= 0 &&
+        (x! + width! + view.x) * view.zoom <= box.width &&
+        (y! + height! + view.y) * view.zoom <= box.height
+      );
+    });
+  expect(await seen()).toBe(true);
+  await agentDraws(page);
+  await expect(page.getByText('planner added 3 things')).toBeVisible();
+  // A phone has no room for both, so it shows what is new.
+  await expect.poll(seen).toBe(false);
+  await button(page, 'Undo what planner added').click();
+  await expect.poll(() => kinds(page)).toEqual(['mark']);
+  await expect.poll(seen).toBe(true);
+});
+
+test('a closed board shows that an agent drew on it, until a person says Keep', async ({
+  page,
+}) => {
+  await openPage(page, [1440, 900]);
+  await openChat(page);
+  await expect(button(page, 'Whiteboard')).toBeVisible();
+  await agentDraws(page);
+  const marked = button(page, 'Whiteboard, an agent drew on it');
+  await expect(marked).toBeVisible();
+  await capture(page, 'agent-closed');
+  await marked.click();
+  const note = page.getByText('planner added 3 things');
+  await expect(note).toBeVisible();
+  // Nobody has decided yet.
+  await button(page, 'Close the whiteboard').click();
+  await expect(button(page, 'Whiteboard')).toBeVisible();
+  await openBoard(page);
+  await expect(note).toBeVisible();
+  await button(page, 'Keep').click();
+  await expect(note).toHaveCount(0);
+  await button(page, 'Close the whiteboard').click();
+  await openBoard(page);
+  await expect.poll(() => kinds(page)).toEqual(['box', 'box', 'arrow']);
   await expect(note).toHaveCount(0);
 });
 

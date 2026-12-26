@@ -731,6 +731,28 @@ IDs are never reused. A removed case leaves a gap.
   button variant in every state.
 - **Origin:** #9465
 
+### QA-415 An agent draws on the whiteboard
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. In a comment, open the Whiteboard, draw a line and ask an agent to add a small flow to this board. Close the
+     board before it answers.
+  2. When the button of the Whiteboard has its blue mark, open the board. Read the bar and press Undo.
+  3. Ask for the flow again with the board open. Move one of its boxes, then press Undo.
+  4. Ask the agent to change the text of a box that you drew. Press Keep and load the page again.
+  5. Ask the agent to draw on the board of another comment, in which nobody asked it.
+  6. Do steps 1 and 2 at 390 px.
+- **Expected:** The drawing is blue, beside your line and in sight. The bar says who added how many things, and in
+  step 4 "changed 1 of yours". Undo takes back only what the agent drew: your line stays, and so does the box that you
+  moved. After it the board shows what is left, never an empty screen while there is something on it. After
+  Keep the bar does not come again. Step 5 is refused and draws nothing.
+- **Reproduce:** New with #9466. A version without it has no `tmt colab board`.
+- **Automated by:** `acceptance/whiteboard-agent.spec.ts` for Chat's board, and "an agent draws beside it in blue",
+  "on a phone, Undo goes back to what the person drew" and "a closed board shows that an agent drew on it" in
+  `e2e/whiteboard.spec.ts`.
+- **Origin:** #9466
+
 ## Work, page lists and Design
 
 ### QA-013 Follow a filtered list link

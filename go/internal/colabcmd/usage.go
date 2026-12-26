@@ -47,6 +47,8 @@ page reclaim PAGE --discard-content-history --yes
 threads PAGE [--thread THREAD] [--json]
 threads resolve PAGE THREAD [--json]
 threads reopen PAGE THREAD [--json]
+board show PAGE [--thread THREAD] [--as NAME] [--json]
+board draw PAGE [--thread THREAD] --file FILE [--as NAME] [--json]
 work order show PROJECT [--json]
 work order move PROJECT ITEM (--before ITEM | --last | --unrank) --revision REVISION [--json]
 project ls [--json]

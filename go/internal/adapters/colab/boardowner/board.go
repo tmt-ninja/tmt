@@ -75,6 +75,7 @@ type Live struct {
 // at. Out closes when the connection ends. A Sub without a Writer only reads.
 type Sub struct {
 	Device, Name, Writer string
+	Agent                bool // Name is an agent's, and what it does can be taken back in one step
 	Out                  chan Event
 	fresh, left, shown   bool
 }
@@ -88,6 +89,8 @@ type Joined struct {
 	Whole    bool                             `json:"whole"` // else the tab goes on with what it has
 	Items    colabschema.Board                `json:"items,omitempty"`
 	Missed   []colabschema.AppliedBoardChange `json:"missed,omitempty"`
+	// Drawn are the agents' changes that are still kept, for who was away.
+	Drawn []colabschema.AppliedBoardChange `json:"drawn,omitempty"`
 }
 
 func decode(raw []byte, into any) error {
@@ -133,7 +136,7 @@ func (b *Board) load(ctx context.Context) error {
 func (b *Board) join(s Sub, fresh bool, from uint64) (*Sub, Joined, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	sub := &Sub{Device: s.Device, Name: s.Name, Writer: s.Writer, Out: make(chan Event, 256), fresh: fresh}
+	sub := &Sub{Device: s.Device, Name: s.Name, Writer: s.Writer, Agent: s.Agent, Out: make(chan Event, 256), fresh: fresh}
 	j := Joined{Revision: b.now.revision}
 	if s.Writer != "" {
 		last, known := b.writer(s.Writer)
@@ -148,6 +151,11 @@ func (b *Board) join(s Sub, fresh bool, from uint64) (*Sub, Joined, error) {
 		}
 	}
 	b.subs[sub] = true
+	for _, c := range b.now.changes {
+		if c.Agent != "" {
+			j.Drawn = append(j.Drawn, c.AppliedBoardChange)
+		}
+	}
 	if from == 0 || !b.now.keeps(from) {
 		j.Whole, j.Items = true, b.now.items
 		return sub, j, nil
@@ -176,12 +184,16 @@ func (s state) keeps(revision uint64) bool {
 // Change makes one change: check, order, store, then tell everyone, its writer
 // included. A repeat whose first answer was lost only answers its writer.
 func (b *Board) Change(ctx context.Context, from *Sub, c colabschema.BoardChange, at uint64) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.change(ctx, from, c, at)
+}
+
+func (b *Board) change(ctx context.Context, from *Sub, c colabschema.BoardChange, at uint64) error {
 	raw, err := json.Marshal(c)
 	if err != nil {
 		return err
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	if !b.subs[from] {
 		return ErrClosed
 	}
@@ -359,6 +371,10 @@ func (b *Board) step(ctx context.Context, r colabschema.BoardResult, by *Sub, nu
 	applied := colabschema.AppliedBoardChange{Revision: next.revision, Writer: by.Writer, Number: number, Ops: r.Ops}
 	if applied.Ops == nil {
 		applied.Ops = []colabschema.BoardOp{}
+	}
+	if by.Agent {
+		applied.Agent, applied.Undo = by.Name, undoOf(b.now.items, r.Board, r.Ops)
+		applied.Others = b.others(by, r.Ops)
 	}
 	raw, err := json.Marshal(applied)
 	if err != nil {

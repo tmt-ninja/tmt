@@ -2,7 +2,8 @@
 // drawing component. The serve keeps the boards (`sync.ts`); this browser keeps where it looked.
 import { useSyncExternalStore } from 'react';
 import type { BoardView } from './canvas.js';
-import type { Board, BoardEdit } from './structure.js';
+import { onDrawn } from './line.js';
+import type { Board } from './structure.js';
 
 export interface Conversation {
   /** `chat:<page>` or `thread:<id>`. */
@@ -49,21 +50,9 @@ const write = async (name: string, key: string, value: unknown) => {
   db.transaction(name, 'readwrite').objectStore(name).put(value, key);
 };
 
-/** What an agent drew and no open board has shown yet, by conversation. */
-export type FromAgent = ({ readonly board: Board } | { readonly edit: BoardEdit }) & {
-  readonly by?: string;
-};
-const fromAgent = new Map<string, FromAgent[]>();
-export function agentDraws(key: string, drawing: FromAgent) {
-  fromAgent.set(key, [...(fromAgent.get(key) ?? []), drawing]);
-  set(open && { ...open });
-}
-export const takeFromAgent = (key: string) => {
-  const drawn = fromAgent.get(key) ?? [];
-  fromAgent.delete(key);
-  if (drawn.length) set(open && { ...open });
-  return drawn;
-};
+/** The closed boards that an agent drew on since this page was opened, as `page/board`. */
+const marked = new Set<string>();
+const nameOf = (key: string) => boardOf(key).join('/');
 
 let open: Open | undefined;
 const listeners = new Set<() => void>();
@@ -101,7 +90,7 @@ export const useDrawnByAgent = (key: string | undefined) =>
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    () => !!key && fromAgent.has(key),
+    () => !!key && marked.has(nameOf(key)),
   );
 
 /** What an open board still has to do: go to a place, or take a picture. */
@@ -117,6 +106,7 @@ export function openBoard(
   next: { view?: BoardView; drawing?: Drawing } = {},
 ) {
   waiting = next;
+  marked.delete(nameOf(conversation.key));
   set({ conversation, aside: false });
 }
 export const closeBoard = () => set(undefined);
@@ -124,6 +114,7 @@ export function putAside(aside: boolean) {
   if (!open) return;
   // The board may have come without its Chat, or the comment was left for the list.
   if (aside) showConversation(open.conversation.key);
+  else marked.delete(nameOf(open.conversation.key));
   set({ ...open, aside });
 }
 /** Here the board and its conversation take turns on the screen. */
@@ -140,17 +131,17 @@ let pageChat: Conversation | undefined;
 export function onPage(page: string, opens: Show) {
   show = opens;
   pageChat = chatOf(page);
-  // The trial's way in for an agent's drawing, as `tmt-board-given` is the way out. The record of
-  // step 2 replaces both.
-  const drawn = (event: Event) => {
-    const { key, ...drawing } = (event as CustomEvent<{ key: string } & FromAgent>).detail;
-    agentDraws(key, drawing);
-  };
-  addEventListener('tmt-board-drawn', drawn);
+  const deaf = onDrawn((of, board) => {
+    const name = `${of}/${board}`;
+    if (open && !open.aside && nameOf(open.conversation.key) === name) return;
+    marked.add(name);
+    set(open && { ...open });
+  });
   addEventListener('pagehide', flush);
   return () => {
     removeEventListener('pagehide', flush);
-    removeEventListener('tmt-board-drawn', drawn);
+    deaf();
+    marked.clear();
     show = undefined;
     pageChat = undefined;
     arriving = undefined;
@@ -206,6 +197,23 @@ export function boardOf(key: string): readonly [page: string, board: string] {
 }
 /** Where a person left a board, in this browser. */
 export const loadView = (key: string) => read<BoardView>('views', key).catch(() => undefined);
+/** Up to which revision a person has said Undo or Keep to what agents drew, in this browser. It is
+ * written at once, also when the page is left right after it, and the other tabs hear of it. */
+const settledName = (key: string) => `tmt-colab-board-settled:${nameOf(key)}`;
+export function loadSettled(key: string) {
+  try {
+    return Number(localStorage.getItem(settledName(key)) ?? 0);
+  } catch {
+    return 0; // without storage the bar only comes again
+  }
+}
+export function keepSettled(key: string, revision: number) {
+  try {
+    localStorage.setItem(settledName(key), String(revision));
+  } catch {
+    // as above
+  }
+}
 let left: { key: string; view: BoardView } | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 export function keepView(key: string, view: BoardView) {
@@ -250,8 +258,6 @@ export async function give(
   if (!take) return false;
   const name = `whiteboard-${crypto.randomUUID().slice(0, 8)}`;
   counts.set(`${name}.png`, structure.items.length);
-  // The trial's stand-in for the agent's side reads this once the message is sent.
-  dispatchEvent(new CustomEvent('tmt-board-given', { detail: { name, key, picture, structure } }));
   void write('places', `${name}.png`, { conversation: { key, label }, view });
   take([
     new File([picture], `${name}.png`, { type: 'image/png' }),
