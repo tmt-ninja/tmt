@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
@@ -225,7 +226,7 @@ func TestAnEndLeavesNoRestOfADownload(t *testing.T) {
 	s := startShareOn(t, newShareFolder(t), func(in net.Listener) net.Listener { l.Listener = in; return l })
 	large := bytes.Repeat([]byte("a large file"), colabmodel.AttachmentPlaintextBytes/len("a large file"))
 	code, raw := s.post(sharedPageID, object{"title": "Plan", "blocks": planBlocks(t),
-		"addresses": []givenAddress{givenLink(editLink, true, "browser", "")}}, map[string][]byte{id(pictureID): large})
+		"addresses": []sharepage.GivenAddress{givenLink(editLink, true, "browser", "")}}, map[string][]byte{id(pictureID): large})
 	if code != 204 {
 		t.Fatal(code, string(raw))
 	}

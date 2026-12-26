@@ -7,6 +7,8 @@ import (
 	"maps"
 	"net/http"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
 )
 
 // withTopic adds a topic that holds a card with text, and an archived one.
@@ -67,7 +69,7 @@ func TestAServiceKeepsATopicAlsoInItsBackup(t *testing.T) {
 	s := &sharer{t: t, dir: newShareFolder(t)}
 	s.killedShare()
 	if code, raw := s.post(sharedPageID, object{"title": "Plan", "blocks": withTopic(blocksOf(t, object{"op": "insert", "id": id(typedBlock), "type": "paragraph", "text": "Start."})),
-		"addresses": []givenAddress{givenLink(editLink, true, "browser", "")}}, nil); code != 204 {
+		"addresses": []sharepage.GivenAddress{givenLink(editLink, true, "browser", "")}}, nil); code != 204 {
 		t.Fatal(code, string(raw))
 	}
 	holdsTopic(t, s.read(200).Blocks, "Launch")
