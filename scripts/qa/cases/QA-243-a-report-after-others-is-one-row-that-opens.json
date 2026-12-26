@@ -30,8 +30,12 @@
   ],
   "control": "The twelve own messages of the person get their answers on the board first.",
   "proof": {
-    "fails_on": [],
-    "passes_on": [],
+    "fails_on": [
+      "main 8adaed90387f86231bf3cb63d7aa5def2623fc85, for digest, several, schedule and by-hand"
+    ],
+    "passes_on": [
+      "the change of #9364 on main dac763aaef, all variants, one round"
+    ],
     "by": "tui-claude-23"
   },
   "needs": {

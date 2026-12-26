@@ -221,7 +221,7 @@ type convSession struct {
 	// opened are the reports that the person opened; settling: one of them
 	// opened or closed since the last frame.
 	opened        map[string]bool
-	settling      bool
+	settling      string
 	resumeUpdates bool
 	reply         *convReply
 	finals        []convReply
@@ -744,6 +744,9 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 		a.scrolls[PaneReplies] = len(lines)
 	} else if switched || session.viewport.rendered != session.rendered {
 		a.scrolls[PaneReplies] = session.viewport.restore(session.rendered, a.scrollOffset(PaneReplies))
+	}
+	if session.settling != "" {
+		a.scrolls[PaneReplies] = session.showReport(a.scrollOffset(PaneReplies), scrollViewport(body, len(lines)))
 	}
 	keepable := session.rendered.keepable
 	hovered := a.hoveredKeepable(session.rendered)

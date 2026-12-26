@@ -169,7 +169,8 @@ back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). These rules keep
   nothing is hidden, muted or folded when Core does not know the sender.
 - With "You + agent", the last text of a turn that only others started is one row: its first line, then after
   whom and when. The names yield to a number, then only the age stays. A click opens and closes it, and Enter
-  does right after `[` or `]` landed on it. It keeps its place on the screen, and an open one stays open.
+  does right after `[` or `]` landed on it. It keeps its place on the screen unless its text
+  needs the room, and an open one stays open.
   While it is written nothing of it shows, so it never folds away.
 - With "You + agent", messages between agents take the place of the empty row between two shown
   messages, and none after the last one. Notes and the last text show only for a turn that the viewer

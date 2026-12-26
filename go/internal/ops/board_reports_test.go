@@ -271,41 +271,63 @@ func TestEnterOpensTheReportThatWasChosen(t *testing.T) {
 	}
 }
 
-// An open report stays open, and the reader's rows stay, while more comes.
+// openRow is the row of the open report on the screen.
+func (f *chatFilm) openRow() int {
+	return slices.IndexFunc(f.chat(), func(line string) bool { return strings.Contains(line, "▾ tmt-infra-lead") })
+}
+
+// An open report shows its text, stays open, and keeps its rows while more
+// comes.
 func TestOpenReportStaysWhileNewsArrive(t *testing.T) {
 	for _, size := range [][2]uint16{{160, 44}, {80, 70}} {
-		t.Run(fmt.Sprint(size), func(t *testing.T) {
-			var known []string
-			for row := range 60 {
-				known = append(known, fmt.Sprintf("known row %02d  ", row))
-			}
-			f := reportFilm(t, size, true, func(f *chatFilm) {
-				for _, name := range []string{"one", "two", "six"} {
-					f.entries = append(f.entries, f.input(name, name, timelineOther, "qa-1", "question-"+name))
-					f.answer(name, "note-"+name+" is first\n\n"+strings.Join(known, "\n"))
+		for _, length := range []int{3, 80} {
+			t.Run(fmt.Sprint(size, length), func(t *testing.T) {
+				var known []string
+				for row := range length {
+					known = append(known, fmt.Sprintf("known row %02d  ", row))
 				}
+				f := reportFilm(t, size, true, func(f *chatFilm) {
+					for at := range 22 {
+						name := fmt.Sprintf("r%02d", at)
+						f.entries = append(f.entries, f.input(name, name, timelineOther, "qa-1", "question-"+name))
+						f.answer(name, "note-"+name+" is first\n\n"+strings.Join(known, "\n"))
+					}
+				})
+				// One in the middle has room below it; the last one has none.
+				middle := f.rows["note-r12"]
+				f.click("note-r12")
+				if length < 10 && f.openRow() != middle {
+					t.Errorf("the row moved from %d to %d", middle, f.openRow())
+				}
+				f.click("▾ tmt-infra-lead")
+				f.app.scrollPane(PaneReplies, scrollStep{bottom: true})
+				f.draw()
+				f.click("note-r21")
+				shown := f.openRow()
+				if length < 10 {
+					f.shows("known row 02", true)
+				} else if f.shows("known row 05", true); shown > 0 && strings.Contains(f.chat()[shown-1], "note") {
+					t.Errorf("the open report does not use the pane:\n%s", strings.Join(f.screen, "\n"))
+				}
+				f.app.scrollPane(PaneReplies, scrollStep{lines: -1})
+				f.draw()
+				before := f.openRow()
+				f.step("news", 0, func() {
+					f.entries = append(f.entries, f.input("new", "new", timelineOther, "qa-1", "question-new"))
+					f.answer("new", "the answer-new")
+					f.read()
+				})
+				if got := f.openRow(); got != before || got < 0 {
+					t.Errorf("news moved the open report from %d to %d", before, got)
+				}
+				f.click("▾ tmt-infra-lead")
+				// The end of the chat is in view again, so it follows what comes.
+				if session := f.app.conversation.sessions[*f.app.conversation.active]; !session.follow {
+					t.Error("the chat does not follow")
+				}
+				f.shows("the answer-new", true)
 			})
-			before := f.rows["note-two"]
-			f.click("note-two")
-			if after := slices.IndexFunc(f.chat(), func(line string) bool { return strings.Contains(line, "▾") }); after != before {
-				t.Fatalf("the row moved from %d to %d:\n%s", before, after, strings.Join(f.screen, "\n"))
-			}
-			f.shows("known row 05", true)
-			f.step("news", 0, func() {
-				f.entries = append(f.entries, f.input("new", "new", timelineOther, "qa-1", "question-new"))
-				f.answer("new", "the answer-new")
-				f.read()
-			})
-			f.click("▾")
-			if after := f.rows["note-two"]; after != before {
-				t.Errorf("closed, the row moved from %d to %d:\n%s", before, after, strings.Join(f.screen, "\n"))
-			}
-			// All of the chat is in view again, so it follows what comes.
-			if session := f.app.conversation.sessions[*f.app.conversation.active]; !session.follow {
-				t.Error("the chat does not follow")
-			}
-			f.shows("the answer-new", true)
-		})
+		}
 	}
 }
 

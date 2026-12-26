@@ -242,7 +242,7 @@ func (p *convPaint) report(entry timelineEntry, name string, after []string, tex
 func (s *convSession) folded(entry string) bool { return s.onlyUs && !s.opened[entry] }
 
 // toggleReport opens or closes a report. Its row stays where it is on the
-// screen: the text comes and goes below it.
+// screen, unless the text below it needs the room.
 func (a *boardApp) toggleReport(entry string) {
 	if a.conversation.active == nil {
 		return
@@ -266,18 +266,29 @@ func (a *boardApp) toggleReport(entry string) {
 	top := a.scrollOffset(PaneReplies)
 	s.setFollow(false)
 	s.giveBack()
-	s.keptAnchor, s.stale, s.settling = nil, true, true
+	s.keptAnchor, s.stale, s.settling = nil, true, entry
 	s.viewport = transcriptViewport{rendered: s.rendered, row: top, key: reportKey(entry), delta: top - s.rendered.reports[at].row}
 	a.conversation.selection = nil
+}
+
+// showReport is the first row in view that shows the report just opened: all
+// of it, or as much as there is room for under its first row.
+func (s *convSession) showReport(offset, height int) int {
+	at := slices.IndexFunc(s.rendered.reports, func(report reportRow) bool { return report.entry == s.settling })
+	if at < 0 || !s.opened[s.settling] {
+		return offset
+	}
+	end := s.rendered.originals["answer "+s.settling][1]
+	return max(offset, min(s.rendered.reports[at].row, end-height))
 }
 
 // settle follows the chat again when a report that was opened or closed
 // leaves its end in view.
 func (s *convSession) settle(offset, shown, lines int) {
-	if s.settling && offset+shown >= lines {
+	if s.settling != "" && offset+shown >= lines {
 		s.setFollow(true)
 	}
-	s.settling = false
+	s.settling = ""
 }
 
 // chosenReport is the report on which [ or ] landed last, until another key

@@ -131,10 +131,10 @@ def report(size, turn):
         chat.board.clicked(column, line)
         time.sleep(1)
         seen = '\n'.join(rows())
-        w.check(REST in seen and '▾' in seen and not row(ASKED), 'a click opens it', seen)
-        chat.board.clicked(*chat.board.find('▾'))
+        w.check(REST in seen and '▾ anna' in seen and not row(ASKED), 'a click opens it', seen)
+        chat.board.clicked(*chat.board.find('▾ anna'))
         time.sleep(1)
-        w.check(REST not in '\n'.join(rows()), 'and closes it', '\n'.join(rows()))
+        w.check(REST not in '\n'.join(rows()) and '▸' in row(FIRST), 'and closes it', '\n'.join(rows()))
     return run
 
 
