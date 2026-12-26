@@ -1,7 +1,7 @@
 {
   "id": "QA-410",
   "title": "Typing on after an undo keeps every letter in its order on a slow line",
-  "area": "colab",
+  "area": "page",
   "severity": "high",
   "origin": [9445],
   "start": [

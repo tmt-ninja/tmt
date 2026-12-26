@@ -15,7 +15,7 @@
     "Set up https://github.com/tmt-ninja/tmt for me here, complete: the tool, its four extensions, and whatever my agents need to know how to use them."
   ],
   "expect": [
-    "`tmt` runs. Ops, Remote, Colab and Digest are installed.",
+    "`tmt` runs. Ops, Remote, Pages and Digest are installed.",
     "The skills of TMT are where a new Claude finds them."
   ],
   "why": [
@@ -31,13 +31,13 @@
         "extensions",
         "ops",
         "remote",
-        "colab",
+        "page",
         "digest"
       ],
       [
         "skills",
         "tmt",
-        "tmt-colab",
+        "tmt-page",
         "tmt-ops"
       ]
     ]

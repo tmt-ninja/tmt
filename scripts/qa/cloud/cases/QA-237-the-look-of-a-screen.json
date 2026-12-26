@@ -2,7 +2,7 @@
   "id": "QA-237",
   "title": "The look of a screen becomes one mockup",
   "group": "understanding",
-  "area": "colab",
+  "area": "page",
   "severity": "medium",
   "origin": [
     8858

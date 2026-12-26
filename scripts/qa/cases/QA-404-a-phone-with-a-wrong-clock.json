@@ -1,11 +1,11 @@
 {
   "id": "QA-404",
   "title": "A phone whose clock is wrong is told so, and gets in once it is right",
-  "area": "colab",
+  "area": "page",
   "severity": "medium",
   "origin": [9382],
   "start": [
-    "A test build that opens Colab for the owner's phone, with pages made for the test only.",
+    "A test build that opens Pages for the owner's phone, with pages made for the test only.",
     "A real phone that is paired and confirmed, and has opened a page once."
   ],
   "steps": [

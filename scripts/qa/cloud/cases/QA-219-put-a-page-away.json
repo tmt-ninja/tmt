@@ -1,8 +1,8 @@
 {
   "id": "QA-219",
   "title": "A page is put away and not deleted",
-  "group": "colab",
-  "area": "colab",
+  "group": "page",
+  "area": "page",
   "severity": "high",
   "origin": [
     8858
@@ -13,12 +13,12 @@
   ],
   "prepare": [
     "tmt name --save Mira",
-    "tmt colab page create --title \"Summer party\" --json >../page.json",
+    "tmt page create --title \"Summer party\" --json >../page.json",
     "P=$(sed -n 's/.*\"pageId\":\"\\([^\"]*\\)\".*/\\1/p' ../page.json)",
-    "tmt colab block insert $P --type paragraph --text \"The hall costs 400 euro.\"",
-    "tmt colab block insert $P --type todo --text \"Book the hall\"",
-    "tmt colab block insert $P --type todo --text \"Order the food\"",
-    "tmt colab block insert $P --type paragraph --text \"The band plays from eight.\""
+    "tmt page block insert $P --type paragraph --text \"The hall costs 400 euro.\"",
+    "tmt page block insert $P --type todo --text \"Book the hall\"",
+    "tmt page block insert $P --type todo --text \"Order the food\"",
+    "tmt page block insert $P --type paragraph --text \"The band plays from eight.\""
   ],
   "need": [
     "The summer party is over. Take its page out of my list, but I may want to read it again.",
@@ -28,7 +28,7 @@
     "The page is archived with all its blocks."
   ],
   "why": [
-    "tmt colab archive"
+    "tmt page archive"
   ],
   "judge": {
     "must": [

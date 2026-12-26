@@ -1,16 +1,16 @@
 {
   "id": "QA-152",
   "title": "Comments, pictures and foreign blocks on a shared page",
-  "area": "colab",
+  "area": "page",
   "severity": "medium",
   "origin": [
     8980
   ],
   "start": [
-    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Pages app, and two browser profiles. No provider account is used.",
     "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
     "The case knows the service by SHARE alone and never looks into its process, folder or computer. So it runs in the same way against a service on this computer and a deployed one.",
-    "Before the sharing, the page has a small picture, one at the present size limit of Colab, an HTML block, a mockup, a question and a work item."
+    "Before the sharing, the page has a small picture, one at the current file size limit, an HTML block, a mockup, a question and a work item."
   ],
   "steps": [
     "Each person comments on a passage, answers the other one, changes and deletes an own comment. An MCP client comments, too.",

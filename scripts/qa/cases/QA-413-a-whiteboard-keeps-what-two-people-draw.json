@@ -1,7 +1,7 @@
 {
   "id": "QA-413",
   "title": "A whiteboard keeps what two people draw, also when the connection or the serve goes away",
-  "area": "colab",
+  "area": "page",
   "severity": "high",
   "origin": [9466],
   "start": ["A page of blocks that two people have open, each with the whiteboard of its Chat."],
