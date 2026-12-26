@@ -126,6 +126,20 @@ describe('a board’s pictures', () => {
     await expect(second).resolves.toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it('are not read or sent when they are too large', async () => {
+    const serve = new Serve();
+    const files = new BoardFiles('chat');
+    files.connect(serve.line);
+    const large = picture(1024 * 1024 + 1);
+    const read = vi.spyOn(large, 'arrayBuffer');
+    await expect(files.add(large)).rejects.toMatchObject({
+      code: 'COLAB_CAPACITY',
+      message: expect.stringContaining('1 MiB'),
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(serve.asked).toHaveLength(0);
+  });
+
   it('are stored again for an Undo if the board has dropped them', async () => {
     const serve = new Serve();
     const files = new BoardFiles('chat');
