@@ -448,6 +448,8 @@ func (p *guestPeer) comment(ctx context.Context, f guestFrame) error {
 		answer["code"] = shareDisk
 	case errors.Is(err, colabstore.ErrDenied), errors.Is(err, pageowner.ErrDenied):
 		return err
+	case errors.Is(err, colabpage.ErrFrozen):
+		answer["code"] = shareFrozen
 	case errors.Is(err, page.ErrInvalid), errors.Is(err, colabmodel.ErrInvalid), errors.Is(err, page.ErrThreadNotFound), errors.Is(err, colabstore.ErrConflict), errors.Is(err, colabpage.ErrStale):
 		answer["code"] = "COLAB_INVALID"
 	case errors.Is(err, colabstore.ErrCapacity), errors.Is(err, colabpage.ErrFull):

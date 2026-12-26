@@ -8,6 +8,7 @@ import (
 	"log"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -160,6 +161,7 @@ func (t tool) refusal(err error) (code, text string) {
 		code, text string
 	}{
 		{pageops.ErrEnded, "SHARE_ENDED", "This address no longer opens the page, so nothing was done. Ask whoever gave it to you for a new one."},
+		{colabpage.ErrFrozen, "SHARE_FROZEN", "Whoever shares the page is taking it back, so nothing was written. It can only be read."},
 		{pageops.ErrViewOnly, "SHARE_VIEW_ONLY", "This address only reads, so nothing was written. Ask whoever gave it to you for one that edits."},
 		{pageops.ErrTooOld, "SHARE_CHANGED", "The page has changed too much meanwhile, so nothing was written. Read it again, then make the change on what it says now."},
 		{pageops.ErrDisk, "SHARE_DISK", "The disk of the share service is full or read-only, so nothing was written. Tell whoever shares the page."},

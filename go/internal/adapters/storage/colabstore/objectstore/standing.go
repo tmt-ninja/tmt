@@ -9,16 +9,48 @@ import (
 func (s *Store) Standing(ctx context.Context, page string) (at colabpage.Standing, err error) {
 	at.State = colabpage.None
 	err = s.owner(ctx, nil, func(t *tx) error {
-		if page != s.id || !t.exists() {
-			return nil
+		if page == s.id {
+			at = t.standing()
 		}
-		if rows := t.query("SELECT revision FROM page WHERE id=?", page); len(rows) == 1 {
-			at = colabpage.Standing{State: colabpage.Live, Revision: t.number(rows[0][0])}
-			if t.frozen() {
-				at.State = colabpage.Frozen
-			}
-		} else if len(t.query("SELECT 1 FROM retired WHERE id=?", page)) == 1 {
-			at.State = colabpage.Retired
+		return nil
+	})
+	return at, err
+}
+
+func (t *tx) standing() (at colabpage.Standing) {
+	at.State = colabpage.None
+	if !t.exists() {
+		return at
+	}
+	if len(t.query("SELECT 1 FROM retired")) != 0 {
+		at.State = colabpage.Retired
+		return at
+	}
+	for _, r := range t.query("SELECT receipt FROM standing") {
+		at.State, at.Receipt = colabpage.Staged, r[0]
+	}
+	for _, r := range t.query("SELECT revision FROM page") {
+		at.State, at.Revision = colabpage.Live, t.number(r[0])
+		if t.frozen() {
+			at.State = colabpage.Frozen
+		}
+	}
+	return at
+}
+
+// Stage notes a page that will come. See pageowner.Beside.
+func (s *Store) Stage(ctx context.Context, page, receipt string) (at colabpage.Standing, err error) {
+	err = s.owner(ctx, nil, func(t *tx) error {
+		if page != s.id || receipt == "" {
+			return colabpage.ErrDenied
+		}
+		if at = t.standing(); at.State == colabpage.None {
+			t.query(schema)
+			t.query("INSERT INTO standing VALUES(?,?,NULL)", page, receipt)
+			at = colabpage.Standing{State: colabpage.Staged, Receipt: receipt}
+		}
+		if at.Receipt != receipt {
+			return colabpage.ErrPageTaken
 		}
 		return nil
 	})
@@ -31,8 +63,8 @@ func (s *Store) Freeze(ctx context.Context, page string) (revision uint64, err e
 		if page != s.id || !t.exists() || len(t.query("SELECT 1 FROM page WHERE id=?", page)) != 1 {
 			return colabpage.ErrNoPage
 		}
-		t.query("INSERT OR IGNORE INTO frozen SELECT id,revision FROM page")
-		for _, r := range t.query("SELECT revision FROM frozen") {
+		t.query("UPDATE standing SET frozen=coalesce(frozen,(SELECT revision FROM page))")
+		for _, r := range t.query("SELECT frozen FROM standing") {
 			revision = t.number(r[0])
 		}
 		return nil
@@ -40,7 +72,9 @@ func (s *Store) Freeze(ctx context.Context, page string) (revision uint64, err e
 	return revision, err
 }
 
-func (t *tx) frozen() bool { return len(t.query("SELECT 1 FROM frozen")) != 0 }
+func (t *tx) frozen() bool {
+	return len(t.query("SELECT 1 FROM standing WHERE frozen IS NOT NULL")) != 0
+}
 
 // guestMay refuses a guest who may not change the page now, and says so if it
 // is only because the page is frozen.

@@ -54,8 +54,12 @@ func TestStagedFile(t *testing.T) {
 	disk := files{d.ObjectID: data}
 	service := sharepage.New(s, disk, disk)
 	defer service.Close()
+	receipt := strings.Repeat("a", 64)
+	if _, err = service.Stage(ctx, s.id, receipt); err != nil {
+		t.Fatal(err)
+	}
 	type obj = map[string]any
-	p := sharepage.Publication{Page: s.id, Title: "One", Blocks: obj{}, Hashes: [][32]byte{{1}}, Addresses: []colabpage.Address{{ID: block, Page: s.id, Kind: colabpage.BrowserAddress, Made: 1}}}
+	p := sharepage.Publication{Page: s.id, Receipt: receipt, Title: "One", Blocks: obj{}, Hashes: [][32]byte{{1}}, Addresses: []colabpage.Address{{ID: block, Page: s.id, Kind: colabpage.BrowserAddress, Made: 1}}}
 	publish := func() error {
 		return service.PublishStaged(ctx, fresh, p, []colabmodel.AttachmentDescriptor{d}, time.Now())
 	}

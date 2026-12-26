@@ -6,6 +6,7 @@ package sharepage
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"sync"
@@ -21,7 +22,7 @@ import (
 var (
 	ErrInvalid = errors.New("the request does not fit")
 	ErrUnknown = errors.New("no such page")
-	ErrOpen    = errors.New("an address of the page is still open")
+	ErrOpen    = errors.New("people may still change the page")
 	ErrNoFile  = errors.New("no such file")
 	ErrTaken   = errors.New("another file has this ID")
 	ErrFiles   = errors.New("the page has as many files as it can hold")
@@ -85,6 +86,9 @@ type Publication struct {
 	Files       []File
 	Hashes      [][32]byte
 	Addresses   []colabpage.Address
+	// Receipt is the SHA-256 of the request's JSON in hex. Whoever shares can
+	// tell from it whether a request without an answer was done.
+	Receipt string
 }
 
 func (p Publication) content(ids []string) (colabschema.PageState, error) {
@@ -130,7 +134,7 @@ func (s *Service) Publish(ctx context.Context, p Publication, now time.Time) err
 		if len(list) > 0 {
 			content.Meta["attachments"] = list
 		}
-		err = s.Pages.Publish(ctx, fresh, content, p.Hashes, p.Addresses, now)
+		err = s.Pages.Publish(ctx, fresh, content, p.Hashes, p.Addresses, p.Receipt, now)
 	}
 	if err == nil {
 		return nil
@@ -148,25 +152,40 @@ func (s *Service) Publish(ctx context.Context, p Publication, now time.Time) err
 
 // sameAgain reports whether this request made the page before.
 func (s *Service) sameAgain(ctx context.Context, p Publication) (bool, error) {
-	all, err := s.store.Addresses(ctx)
-	if err != nil {
+	at, err := s.store.Standing(ctx, p.Page)
+	if err != nil || at.State == colabpage.None {
 		return false, err
 	}
-	had := map[string]bool{}
-	for _, a := range all {
-		if a.Page == p.Page {
-			had[a.ID] = true
-		}
+	if at.State == colabpage.Retired || at.Receipt != p.Receipt {
+		return false, colabpage.ErrPageTaken
 	}
-	if len(had) == 0 {
-		return false, nil // the store refuses an ID that a deleted page had
+	return at.State != colabpage.Staged, nil
+}
+
+// Stage notes a page before anything of it comes, and tells how it stands.
+func (s *Service) Stage(ctx context.Context, id, receipt string) (colabpage.Standing, error) {
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	if sum, err := hex.DecodeString(receipt); err != nil || len(sum) != 32 || hex.EncodeToString(sum) != receipt {
+		return colabpage.Standing{}, ErrInvalid
 	}
-	for _, a := range p.Addresses {
-		if !had[a.ID] {
-			return false, colabpage.ErrPageTaken
-		}
+	return s.store.Stage(ctx, id, receipt)
+}
+
+// Standing tells how a page stands, also one that is not here.
+func (s *Service) Standing(ctx context.Context, id string) (colabpage.Standing, error) {
+	return s.store.Standing(ctx, id)
+}
+
+// Freeze stops every change to a page for good, and returns its last revision.
+func (s *Service) Freeze(ctx context.Context, id string) (uint64, error) {
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	revision, err := s.store.Freeze(ctx, id)
+	if errors.Is(err, colabpage.ErrNoPage) {
+		err = ErrUnknown
 	}
-	return true, s.store.MakeAddresses(ctx, p.Hashes, p.Addresses) // checks that they are the same
+	return revision, err
 }
 
 // Listed is a page with its open addresses.
@@ -235,21 +254,22 @@ func (s *Service) End(ctx context.Context, id, page string, now time.Time, ended
 	return err
 }
 
-// Remove takes a page away once nobody can use it.
+// Remove takes a page away that is not live, and nobody gets its ID again.
 func (s *Service) Remove(ctx context.Context, id string) error {
 	s.writer.Lock()
 	defer s.writer.Unlock()
-	all, err := s.store.Addresses(ctx)
-	if err != nil {
+	at, err := s.store.Standing(ctx, id)
+	switch {
+	case err != nil:
 		return err
-	}
-	if slices.ContainsFunc(all, func(a colabpage.Address) bool { return a.Page == id && a.Ended == 0 }) {
+	case at.State == colabpage.Live:
 		return ErrOpen
+	case at.State == colabpage.None, at.State == colabpage.Staged:
+		return s.store.Delete(ctx, id)
+	case at.State == colabpage.Retired:
+		return nil
 	}
 	p, err := s.Page(ctx, id)
-	if errors.Is(err, ErrUnknown) {
-		return nil // it is gone already
-	}
 	if err != nil {
 		return err
 	}

@@ -16,6 +16,8 @@ func RunBeside(t *testing.T, fresh func(*testing.T) Fixture) {
 	t.Run("Comments", func(t *testing.T) { checkComments(t, fresh(t)) })
 	t.Run("Publish", func(t *testing.T) { checkPublish(t, fresh(t)) })
 	t.Run("Freeze", func(t *testing.T) { checkFreeze(t, fresh(t)) })
+	t.Run("Stage", func(t *testing.T) { checkStage(t, fresh(t)) })
+	t.Run("Retire", func(t *testing.T) { checkRetire(t, fresh(t)) })
 	t.Run("CommentLimits", func(t *testing.T) { checkCommentLimits(t, fresh(t)) })
 }
 
@@ -191,11 +193,12 @@ func checkPublish(t *testing.T, f Fixture) {
 		must(t, err)
 		return p
 	}
-	publish := func() error { return s.Publish(ctx, fresh(), now, parts("One"), hashes, list) }
-	want(t, s.Publish(ctx, fresh(), now, parts("One"), nil, nil), colabpage.ErrDenied)
+	must2(s.Stage(ctx, page, "receipt"))(t)
+	publish := func() error { return s.Publish(ctx, fresh(), now, parts("One"), hashes, list, "receipt") }
+	want(t, s.Publish(ctx, fresh(), now, parts("One"), nil, nil, "receipt"), colabpage.ErrDenied)
 	absent(t, f)
 	restore := f.Full()
-	big := s.Publish(ctx, fresh(), now, parts(strings.Repeat("a", 128<<10)), hashes, list)
+	big := s.Publish(ctx, fresh(), now, parts(strings.Repeat("a", 128<<10)), hashes, list, "receipt")
 	restore()
 	if !f.IsFull(big) {
 		t.Fatal("no capacity error", big)
@@ -206,7 +209,7 @@ func checkPublish(t *testing.T, f Fixture) {
 	absent(t, f)
 	list[1].ID = uuid(2)
 	made := fresh()
-	must(t, s.Publish(ctx, made, now, parts("One"), hashes, list))
+	must(t, s.Publish(ctx, made, now, parts("One"), hashes, list, "receipt"))
 	want(t, publish(), colabpage.ErrPageTaken)
 	p := load(t, f, page)
 	if !bytes.Equal(made.Hash([]byte("a")), p.Hash([]byte("a"))) {
@@ -239,7 +242,11 @@ func checkFreeze(t *testing.T, f Fixture) {
 	f.Invite("")
 	stands := func(want colabpage.State, revision uint64) {
 		t.Helper()
-		if at := must2(s.Standing(ctx, page))(t); at != (colabpage.Standing{State: want, Revision: revision}) {
+		receipt := ""
+		if revision > 0 {
+			receipt = "receipt"
+		}
+		if at := must2(s.Standing(ctx, page))(t); at != (colabpage.Standing{State: want, Revision: revision, Receipt: receipt}) {
 			t.Fatalf("it stands %+v, want %s at %d", at, want, revision)
 		}
 	}
@@ -249,7 +256,8 @@ func checkFreeze(t *testing.T, f Fixture) {
 	stands(colabpage.None, 0)
 
 	list := []colabpage.Address{{ID: uuid(1), Page: page, Edit: true, Kind: colabpage.BrowserAddress, Made: now}, {ID: uuid(2), Page: page, Kind: colabpage.BrowserAddress, Made: now}}
-	must(t, s.Publish(ctx, must2(s.Fresh(page))(t), now, parts("One"), [][32]byte{{1}, {2}}, list))
+	must2(s.Stage(ctx, page, "receipt"))(t)
+	must(t, s.Publish(ctx, must2(s.Fresh(page))(t), now, parts("One"), [][32]byte{{1}, {2}}, list, "receipt"))
 	p := load(t, f, page)
 	must(t, f.Know(ctx, p, "early", uuid(1), uuid(1), now))
 	write := func(writer, guest string, number uint64) error {
@@ -288,8 +296,60 @@ func checkFreeze(t *testing.T, f Fixture) {
 	if got := shown(ctx, t, s, p); p.Revision != 2 || len(got) != 1 {
 		t.Fatal(p.Revision, got)
 	}
-	must(t, again.Delete(ctx, page))
-	stands(colabpage.Retired, 0)
-	_, err = s.Freeze(ctx, page)
-	want(t, err, colabpage.ErrNoPage)
+	for range 2 {
+		must(t, again.Delete(ctx, page))
+		stands(colabpage.Retired, 0)
+		_, err = s.Freeze(ctx, page)
+		want(t, err, colabpage.ErrNoPage)
+	}
+}
+
+// A page is known before it comes, and only the request noted for it makes it.
+func checkStage(t *testing.T, f Fixture) {
+	ctx, s := t.Context(), f.Store.(pageowner.Beside)
+	f.Invite("")
+	list := []colabpage.Address{{ID: uuid(1), Page: page, Edit: true, Kind: colabpage.BrowserAddress, Made: now}}
+	publish := func(receipt string) error {
+		return s.Publish(ctx, must2(s.Fresh(page))(t), now, parts("One"), [][32]byte{{1}}, list, receipt)
+	}
+	want(t, publish("receipt"), colabpage.ErrPageTaken) // not noted
+	want(t, publish(""), colabpage.ErrPageTaken)
+	staged := colabpage.Standing{State: colabpage.Staged, Receipt: "receipt"}
+	for range 2 {
+		if at := must2(s.Stage(ctx, page, "receipt"))(t); at != staged {
+			t.Fatal(at)
+		}
+		_, err := s.Stage(ctx, page, "another")
+		want(t, err, colabpage.ErrPageTaken)
+		want(t, publish("another"), colabpage.ErrPageTaken)
+		_, err = s.Freeze(ctx, page)
+		want(t, err, colabpage.ErrNoPage)
+		again := f.Reopen()
+		s = again.(pageowner.Beside)
+		if at := must2(s.Standing(ctx, page))(t); at != staged {
+			t.Fatal(at)
+		}
+		absent(t, again)
+	}
+	must(t, publish("receipt"))
+	if at := must2(s.Stage(ctx, page, "receipt"))(t); at.State != colabpage.Live || at.Revision != 1 {
+		t.Fatal(at)
+	}
+	want(t, publish("receipt"), colabpage.ErrPageTaken)
+}
+
+// Retired is the end of an ID.
+func checkRetire(t *testing.T, f Fixture) {
+	ctx, s := t.Context(), f.Store.(pageowner.Beside)
+	f.Invite("")
+	must2(s.Stage(ctx, page, "receipt"))(t)
+	must(t, f.Delete(ctx, page))
+	_, err := s.Stage(ctx, page, "receipt")
+	want(t, err, colabpage.ErrPageTaken)
+	if at := must2(s.Standing(ctx, page))(t); at.State != colabpage.Retired {
+		t.Fatal(at)
+	}
+	list := []colabpage.Address{{ID: uuid(1), Page: page, Edit: true, Kind: colabpage.BrowserAddress, Made: now}}
+	want(t, s.Publish(ctx, must2(s.Fresh(page))(t), now, parts("One"), [][32]byte{{1}}, list, "receipt"), colabpage.ErrPageTaken)
+	absent(t, f)
 }

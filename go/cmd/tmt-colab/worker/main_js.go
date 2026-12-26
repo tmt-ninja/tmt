@@ -113,6 +113,8 @@ func failure(err error) object {
 		return fail(400, "INVALID")
 	case errors.Is(err, sharepage.ErrUnknown), errors.Is(err, sharepage.ErrNoFile):
 		return fail(404, "NOT_FOUND")
+	case errors.Is(err, colabpage.ErrFrozen):
+		return fail(409, "SHARE_FROZEN")
 	case errors.Is(err, sharepage.ErrOpen):
 		return fail(409, "SHARE_OPEN")
 	case errors.Is(err, sharepage.ErrFiles):
