@@ -81,6 +81,20 @@ describe('topics (#7243)', () => {
     ]);
     expect(['a', 'b', 'd'].map((id) => mayBeTopic(tree, id))).toEqual([true, false, false]);
     expect(blockMenuActions(heading({ level: 2, topic: true }))).not.toContain('topic-on');
+    // A topic opens on its own from the top of its menu; the line of an archived one does not.
+    const menu = (props: Record<string, unknown>) =>
+      blockMenuActions(
+        { type: 'topic', props },
+        undefined,
+        false,
+        true,
+        false,
+        undefined,
+        true,
+        true,
+      );
+    expect(menu({}).slice(0, 2)).toEqual(['open-topic', 'copy-link']);
+    expect(menu({ archived: { at: 1, by: 'x' } })).not.toContain('open-topic');
     const h3 = blockMenuActions(heading({ level: 3 }));
     expect(h3.filter((action) => action.startsWith('topic-'))).toEqual([]);
     expect(blockMenuActions({ type: 'paragraph', props: {} })).not.toContain('topic-on');
