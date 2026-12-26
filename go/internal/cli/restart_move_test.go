@@ -202,3 +202,16 @@ func TestAMoveSaysOnlyWhatIsConfirmed(t *testing.T) {
 		t.Error(said)
 	}
 }
+
+func TestMoveShowsTheOldShellInMemberDetails(t *testing.T) {
+	const reason = "The member now runs without a terminal. tmux pane %7 is left at its shell."
+	row := bindingPresence{
+		identity: &core.Identity{Name: "worker", Lifetime: core.LifetimeSaved},
+		presence: "active", headless: true,
+		operation: &memberOperationDocument{Kind: core.MemberRestart, State: core.OperationDone, Reason: reason},
+	}
+	var out strings.Builder
+	if err := row.writeDetail(&out); err != nil || !strings.HasSuffix(out.String(), "The last restart is done. "+strings.TrimSuffix(reason, ".")+"\n") {
+		t.Fatalf("member details: %q, %v", out.String(), err)
+	}
+}
