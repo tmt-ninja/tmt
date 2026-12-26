@@ -160,6 +160,7 @@ export function aloneBinding(
         chat = {
           of,
           as: over(of, {
+            inTopic: true,
             createChat: (body, attach) => of.createChat(body, attach, undefined, id),
           }),
         };

@@ -5005,6 +5005,7 @@ function OpenPage({
       )}
       <Boards
         page={snapshot.id}
+        inTopic={!!snapshot.topic}
         archived={archived}
         threads={view.threads}
         show={(thread) =>

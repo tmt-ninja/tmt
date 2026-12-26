@@ -3,7 +3,7 @@ import { Component, lazy, type ReactNode, Suspense, useEffect, useRef } from 're
 import { text } from '../strings.js';
 import { closeBoard, onPage, type Show, tellMissed, useMissed, useOpenBoard } from './boards.js';
 import { DrawOn } from './draw-on.js';
-import type { ThreadView } from '../thread-records.js';
+import { isChatThread, type ThreadView } from '../thread-records.js';
 
 const BoardDock = lazy(async () => {
   // A build gives the component its fonts (`board-assets.ts`). The dev server does not, and without
@@ -41,11 +41,14 @@ class BoardBoundary extends Component<{ children: ReactNode }, { failed: boolean
 
 export function Boards({
   page,
+  inTopic,
   show,
   archived,
   threads,
 }: {
   page: string;
+  /** The page is one topic of it, opened on its own (#9479). */
+  inTopic: boolean;
   show: Show;
   archived: boolean | undefined;
   threads: readonly ThreadView[] | undefined;
@@ -54,8 +57,23 @@ export function Boards({
   const missed = useMissed();
   const latest = useRef(show);
   latest.current = show;
+  const threadsNow = useRef(threads);
+  threadsNow.current = threads;
   // Another page has other conversations, so its board does not stay open over this one.
-  useEffect(() => onPage(page, (thread) => latest.current(thread)), [page]);
+  useEffect(
+    () =>
+      onPage(
+        page,
+        (ref) =>
+          latest.current(
+            threadsNow.current?.some((one) => isChatThread(one) && one.ref.id === ref?.id)
+              ? undefined
+              : ref,
+          ),
+        inTopic,
+      ),
+    [page, inTopic],
+  );
   const thread = threads?.find(
     ({ ref }) => open?.conversation.key === `thread:${ref.writer}:${ref.id}`,
   );
@@ -69,7 +87,8 @@ export function Boards({
         : undefined;
   return (
     <>
-      <DrawOn />
+      {/* Until a topic's Chat has a message, there is no board to draw on. */}
+      {(!inTopic || threads?.some(isChatThread)) && <DrawOn />}
       {missed && (
         <p role="alert" className="board-opening board-missed">
           On the board that you closed: {missed}
