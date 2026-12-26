@@ -1027,8 +1027,7 @@ func TopicCodes(blocks map[string]any) map[string]string {
 		if code != "" {
 			used[code] = true
 		}
-		level, _ := jsonUint(props["level"])
-		marked := b["type"] == "heading" && props["topic"] == true && level != 3
+		marked := b["type"] == "heading" && props["topic"] == true && fmt.Sprint(props["level"]) != "3"
 		if !marked && b["type"] != blockTopic || has(b, "deleted") {
 			continue
 		}

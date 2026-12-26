@@ -220,7 +220,7 @@ func TestBlocksHTMLExportBoundary(t *testing.T) {
 		}
 	}
 	readVector(t, "blocks-html-v1", &v)
-	if len(v.Cases) != 17 {
+	if len(v.Cases) != 18 {
 		t.Fatal(len(v.Cases))
 	}
 	for _, r := range v.Cases {

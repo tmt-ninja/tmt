@@ -22,6 +22,13 @@ export const CONTAINER_TYPES: ReadonlySet<EntryType> = new Set<EntryType>(['card
 /** Whether a block of `parent`'s type may hold one of `child`'s: a card holds blocks, never another
  * card; a topic holds cards too, never another topic (#9479). */
 export const canHold = (parent: EntryType, child: EntryType) => holds(parent, child);
+/** Whether a block may go into `holder` now: an archived topic is drawn as a line and takes none. */
+export const canTake = (
+  holder: { type: EntryType; props: Record<string, unknown> },
+  child: EntryType,
+) => canHold(holder.type, child) && !isArchived(holder);
+export const isArchived = (block: { type: EntryType; props: Record<string, unknown> }) =>
+  block.type === 'topic' && block.props.archived !== undefined;
 /** Types with a text body (`text`, a Y.Text in the page document). */
 export const TEXT_TYPES: ReadonlySet<EntryType> = new Set<EntryType>([
   'heading',

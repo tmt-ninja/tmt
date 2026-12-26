@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 // RenderBlocksHTML renders a page of blocks for export: the live blocks in
@@ -347,7 +349,10 @@ func renderBlock(out *strings.Builder, all map[string]any, id string, b any) {
 	case "topic":
 		title := rich(field(b, "text"))
 		if field(props, "archived") != nil {
-			code, _ := optionalEscaped(props, "code")
+			code, stored := optionalEscaped(props, "code")
+			if !stored { // the one the page shows
+				code = colabschema.TopicCodes(all)[id]
+			}
 			out.WriteString("<p data-topic-archived>" + title + " <code>" + code + "</code> (archived)</p>\n")
 			return
 		}
