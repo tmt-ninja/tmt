@@ -22,6 +22,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -1056,7 +1057,9 @@ func (w restartWorker) launchedInShell(ctx context.Context, view restartView, bi
 		return true // The launcher took it over at the last moment.
 	}
 	argv := append([]string{executable}, restartArguments(*view.operation, false, true)...)
-	return client.StartInIdleShell(ctx, binding, append(argv, "--", string(w.id))) == nil
+	// An unclear answer counts as started: a second one could run beside it, and
+	// the watch says so when none comes up.
+	return !errors.Is(client.StartInIdleShell(ctx, binding, append(argv, "--", string(w.id))), tmux.ErrShellInUse)
 }
 
 // placeAtRisk says, before anything is stopped, that the member may come back in

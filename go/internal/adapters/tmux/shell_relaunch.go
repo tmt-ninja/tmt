@@ -17,8 +17,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
-// ErrShellInUse says that a pane's shell is gone, is another one, or has a
-// program: nothing was started and the pane is as it was.
+// ErrShellInUse says that a pane's shell is gone, is another one, has a program
+// or could not be read: nothing was started and the pane is as it was. After any
+// other error the start may have happened.
 var ErrShellInUse = errors.New("the shell of the pane is in use")
 
 // shellIdleWithin is how long a shell whose program just ended may take to be
@@ -37,7 +38,7 @@ func (c Client) StartInIdleShell(ctx context.Context, binding core.Binding, argv
 	shell := runtime.Incarnation{PID: int(binding.PanePID), Start: *binding.PaneIncarnation}
 	host, err := c.BeginWorkspaceRestore(ctx, binding.Server.Socket)
 	if err != nil {
-		return err
+		return errors.Join(ErrShellInUse, err)
 	}
 	if !shell.Valid() || uint64(host.server.PID) != binding.Server.PID {
 		return ErrShellInUse
@@ -45,7 +46,7 @@ func (c Client) StartInIdleShell(ctx context.Context, binding core.Binding, argv
 	body, err := host.run(ctx, "display-message", 64*1024, "display-message", "-p", "-t", binding.PaneID,
 		fields("session_id", "window_id", "window_index", "pane_pid", "pane_id", workspacePaneOption))
 	if err != nil {
-		return err
+		return errors.Join(ErrShellInUse, err)
 	}
 	row, ok := decodeRow(strings.TrimSuffix(body, "\n"), 6)
 	if !ok || row[3] != strconv.Itoa(shell.PID) || row[4] != binding.PaneID {
@@ -74,9 +75,11 @@ func (c Client) StartInIdleShell(ctx context.Context, binding core.Binding, argv
 	}
 	folder, err := host.PaneDirectory(ctx, target)
 	if err != nil {
-		return err
+		return errors.Join(ErrShellInUse, err)
 	}
-	_, err = host.StartRevival(ctx, target, marker, folder, argv)
+	if _, err = host.StartRevival(ctx, target, marker, folder, argv); errors.Is(err, ErrWorkspaceRestoreChanged) {
+		return errors.Join(ErrShellInUse, err)
+	}
 	return err
 }
 
