@@ -19,7 +19,7 @@ declare global {
     /** While set, opening a page waits for it (the open is "slow"). */
     holdPages?: Promise<void>;
     /** When set, a held open that is released fails with this message, as a real open failure. */
-    failPages?: string;
+    failPages?: string | Error;
     /** Fail the live page's binding, after the page has opened. */
     endDraftPage?: (code: string) => void;
     draftProbe?: Promise<void>;
@@ -166,7 +166,8 @@ export async function mount(
     async page(id, signal) {
       window.pageOpens.push(id);
       await window.holdPages;
-      if (window.failPages) throw new Error(window.failPages);
+      if (window.failPages)
+        throw typeof window.failPages === 'string' ? new Error(window.failPages) : window.failPages;
       const snapshot = await base.page(id, signal);
       if (!draft || id !== ID.alpha) return snapshot;
       const blockPage = {

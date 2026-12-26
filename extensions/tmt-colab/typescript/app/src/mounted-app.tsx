@@ -39,6 +39,7 @@ export function MountedView({ runtime }: { runtime: MountedRuntime }) {
             state={snapshot.state}
             retrying={snapshot.state === 'failed' && snapshot.retrying}
             waiting={snapshot.state === 'failed' && snapshot.waiting}
+            stays={snapshot.state === 'failed' && snapshot.stays}
             limit={snapshot.state === 'failed' ? snapshot.limit : undefined}
             keys={snapshot.state === 'failed' ? snapshot.keys : undefined}
             clock={snapshot.state === 'failed' ? snapshot.clock : undefined}
@@ -58,6 +59,7 @@ export function MountedNotice({
   clock,
   retrying,
   waiting = false,
+  stays = false,
 }: {
   state: 'loading' | 'failed' | 'ready';
   /** Why a failed open was refused, when the device is at its Remote session limit. */
@@ -69,6 +71,8 @@ export function MountedNotice({
   retrying?: boolean;
   /** Colab does not answer; the tab opens by itself once it does. */
   waiting?: boolean;
+  /** Colab answers, and the tab failed alike each time it was tried. */
+  stays?: boolean;
 }) {
   const title =
     state !== 'failed'
@@ -120,7 +124,13 @@ export function MountedNotice({
             ) : (
               <RecoveryBody
                 trying={waiting}
-                fallback={retrying ? text.registrationRetry : text.registrationFailed}
+                fallback={
+                  stays
+                    ? text.mountRecoveryStays
+                    : retrying
+                      ? text.registrationRetry
+                      : text.registrationFailed
+                }
               />
             ))}
         </NoticeCard>
