@@ -92,7 +92,7 @@ func DeletedFor(p PageState, ops []PageOp, count int, held bool) (names []string
 			for _, key := range []string{"props", "set"} {
 				all = all || hasAny(obj(o[key]), "topic", "level")
 			}
-			all = all || o["op"] == "topic" || o["op"] == "untopic" // they take deleted blocks along
+			all = all || o["type"] == blockTopic || o["op"] == "topic" || o["op"] == "untopic" // they take deleted blocks along
 			all = all || has(o, "level") || held && (o["op"] == "delete" || o["action"] == "remove-row")
 			all = all || o["action"] == "add-row" && tableRows(p.Blocks, stringOf(o["id"]))+count >= blockTableRows
 		}
