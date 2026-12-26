@@ -26,6 +26,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 // Sharing a page of this Colab: its text and files go to a share service, and
@@ -131,8 +132,13 @@ func (s *Server) applySharing(ctx context.Context, operation, id string, payload
 			}
 		}
 	}
-	if err != nil && ctx.Err() != nil && operation == "share.stop" && !in.KeepLocal {
-		err = errUnfinished
+	if operation == "share.stop" && !in.KeepLocal && err != nil {
+		var child *invoke.Error
+		// On a busy computer a large page can take a decoder longer than it may.
+		slow := errors.As(err, &child) && child.Kind == invoke.FailureDeadline
+		if slow || ctx.Err() != nil {
+			err = errUnfinished
+		}
 	}
 	if err != nil {
 		return nil, sharingRefusal(err)
