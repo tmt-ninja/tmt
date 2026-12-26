@@ -12,7 +12,7 @@ func topicPage() fieldsMap {
 	text := func(s string) fieldsMap { return fieldsMap{"s": s, "marks": []any{}} }
 	gone := json.Number("5")
 	return fieldsMap{
-		testID(1): fieldsMap{"type": "topic", "parent": "root", "pos": "a1", "props": fieldsMap{"code": "T-" + topicDigits(testID(1))[:6]}, "text": text("Launch")},
+		testID(1): fieldsMap{"type": "topic", "parent": "root", "pos": "a1", "props": fieldsMap{"code": "T-" + TopicDigits(testID(1))[:6]}, "text": text("Launch")},
 		testID(2): fieldsMap{"type": "card", "parent": testID(1), "pos": "a1", "props": fieldsMap{}},
 		testID(3): fieldsMap{"type": "question", "parent": testID(2), "pos": "a1", "props": fieldsMap{"description": "Why"}, "text": text("Ship?")},
 		testID(4): fieldsMap{"type": "paragraph", "parent": testID(1), "pos": "a2", "props": fieldsMap{}, "text": text("Words")},

@@ -82,7 +82,6 @@ import {
   shortLocation,
   shortLocationPrefix,
   workNumber,
-  longTopicCode,
   topicSelector,
 } from './short-links.js';
 import {
@@ -95,7 +94,7 @@ import {
   splitPageHint,
   type PageHint,
 } from './reading-link.js';
-import { Archive, ArrowUpRight, CircleHelp, CopyPlus, Ellipsis, X } from 'lucide-react';
+import { Archive, CircleHelp, CopyPlus, Ellipsis, X } from 'lucide-react';
 import { moreButtonRect, PageHeaderActions } from './page-header-actions.js';
 import { AppHeader } from './app-header.js';
 import { SharedTopBar } from './shared-top-bar.js';
@@ -1173,92 +1172,9 @@ const shortPage = createRoute({
     }));
     return { pages, topics: inPages, more: !!named?.more || moreTopics, prefix: params.prefix };
   },
-  component: ShortPageChoice,
+  // Few addresses need a choice, so first paint leaves it out.
+  component: lazyRouteComponent(loadDialogs, 'ShortPageChoice'),
 });
-function ShortPageChoice() {
-  const { pages, topics, more, prefix } = shortPage.useLoaderData();
-  const search = shortPage.useSearch();
-  const deleted = !topics.length && pages.length === 1 && pages[0].deleted;
-  return (
-    <NoticeCard
-      view
-      state={deleted ? 'blocked' : 'waiting'}
-      eyebrow={text.pages}
-      title={
-        deleted
-          ? 'This page was deleted'
-          : topics.length
-            ? text.topic.choose(pages.length > 0)
-            : 'Choose a page'
-      }
-      testId="short-page-choice"
-      actions={
-        deleted ? (
-          <Link className={ui.action} data-variant="text" to={WORK_LIST_PATH}>
-            Back to pages
-          </Link>
-        ) : undefined
-      }
-    >
-      {deleted ? (
-        <p>Its owner deleted it. Ask them for a new link if you still need it.</p>
-      ) : (
-        <p>
-          {topics.length
-            ? text.topic.chooseFrom(prefix)
-            : `More than one page matches ${prefix}. Choose the page you want to open.`}
-          {more && ' There are more than these: use more of the ID to find one of them.'}
-        </p>
-      )}
-      <ul className="short-page-options">
-        {topics.map(({ topicId, title, page, archived }) => (
-          <li key={topicId}>
-            <Link
-              {...(archived
-                ? { to: '/pages/$pageId', params: { pageId: topicId } }
-                : { to: '/topics/$code', params: { code: longTopicCode(topicId) } })}
-              search={search}
-            >
-              <span>
-                <span className="short-page-title">
-                  {title || text.topic.untitled}
-                  {archived ? ' · Archived' : ''}
-                </span>
-                <br />
-                {text.topic.placeIn} {page}
-              </span>
-              <ArrowUpRight aria-hidden />
-            </Link>
-          </li>
-        ))}
-        {pages.map((page) => (
-          <li key={page.id}>
-            {page.deleted ? (
-              <span aria-disabled="true">
-                Deleted page
-                <br />
-                <code className="tmt-ui-code">{page.id}</code>
-              </span>
-            ) : (
-              <Link to="/pages/$pageId" params={{ pageId: page.id }} search={search}>
-                <span>
-                  <span className="short-page-title">
-                    {page.title}
-                    {page.archived ? ' · Archived' : ''}
-                  </span>
-                  <br />
-                  <code className="tmt-ui-code">{page.id}</code>
-                </span>
-                <ArrowUpRight aria-hidden />
-              </Link>
-            )}
-          </li>
-        ))}
-      </ul>
-    </NoticeCard>
-  );
-}
-
 // The Design pack is lazy: ordinary Colab pages do not load its catalog or styles. Its pages are
 // Colab pages, so the route hands it the embedded page view.
 const LazyDesign = lazyRouteComponent(() => import('./design-route.js'), 'DesignRoute');
