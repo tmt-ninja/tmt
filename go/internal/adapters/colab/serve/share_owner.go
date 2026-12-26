@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
@@ -27,22 +25,13 @@ const (
 	publishWithin = 5 * time.Minute
 	publishBytes  = 256 << 20 // a page with all its files
 	pageBytes     = colabschema.MaxStateBytes
-	nameLength    = 64
 )
 
-type givenAddress struct {
-	ID   string `json:"id"`
-	Hash string `json:"hash"`
-	Edit bool   `json:"edit"`
-	Kind string `json:"kind"`
-	Name string `json:"name,omitempty"`
-}
-
 type givenPage struct {
-	Title     string         `json:"title"`
-	Icon      any            `json:"icon,omitempty"`
-	Blocks    object         `json:"blocks"`
-	Addresses []givenAddress `json:"addresses"`
+	Title     string                   `json:"title"`
+	Icon      any                      `json:"icon,omitempty"`
+	Blocks    object                   `json:"blocks"`
+	Addresses []sharepage.GivenAddress `json:"addresses"`
 }
 
 func (h *ShareService) ownerRequest(w http.ResponseWriter, r *http.Request, rest string) {
@@ -117,24 +106,6 @@ func tooLarge(err error) error {
 	return errors.Join(sharepage.ErrInvalid, err)
 }
 
-// validPersonName admits what a person or an agent is called, on one line.
-func validPersonName(name string) bool {
-	return utf8.ValidString(name) && name != "" && strings.TrimSpace(name) == name && utf8.RuneCountInString(name) <= nameLength && !strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) })
-}
-
-func readAddresses(page string, given []givenAddress) (hashes [][32]byte, list []colabpage.Address, err error) {
-	now := uint64(time.Now().UnixMilli())
-	for _, g := range given {
-		hash, ok := colabmodel.Binary(g.Hash, 32)
-		if !ok || len(hash) != 32 || !colabmodel.ValidGeneratedID(g.ID) || g.Kind != colabpage.BrowserAddress && g.Kind != colabpage.MCPAddress || g.Name != "" && (g.Kind == colabpage.BrowserAddress || !validPersonName(g.Name)) {
-			return nil, nil, sharepage.ErrInvalid
-		}
-		hashes = append(hashes, [32]byte(hash))
-		list = append(list, colabpage.Address{ID: g.ID, Page: page, Edit: g.Edit, Kind: g.Kind, Name: g.Name, Made: now})
-	}
-	return hashes, list, nil
-}
-
 func (h *ShareService) publishPage(w http.ResponseWriter, r *http.Request, id string) error {
 	h.publish.Lock() // one at a time: all of it is in memory
 	defer h.publish.Unlock()
@@ -150,7 +121,7 @@ func (h *ShareService) publishPage(w http.ResponseWriter, r *http.Request, id st
 	if err != nil {
 		return err
 	}
-	hashes, addresses, err := readAddresses(id, given.Addresses)
+	hashes, addresses, err := sharepage.ReadAddresses(id, given.Addresses)
 	if err != nil || len(addresses) == 0 {
 		return errors.Join(sharepage.ErrInvalid, err)
 	}
@@ -198,11 +169,11 @@ func readPublication(form *multipart.Reader) (given givenPage, files []sharepage
 }
 
 func (h *ShareService) addAddress(w http.ResponseWriter, r *http.Request, id string) error {
-	var given givenAddress
+	var given sharepage.GivenAddress
 	if err := decodeOwner(http.MaxBytesReader(w, r.Body, 4<<10), &given); err != nil {
 		return err
 	}
-	hashes, list, err := readAddresses(id, []givenAddress{given})
+	hashes, list, err := sharepage.ReadAddresses(id, []sharepage.GivenAddress{given})
 	if err != nil {
 		return err
 	}
