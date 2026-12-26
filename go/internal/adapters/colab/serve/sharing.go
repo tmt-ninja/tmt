@@ -56,6 +56,17 @@ func (s *Server) sharingCommand(ctx context.Context, body []byte) (any, error) {
 	if strict(body, &req) != nil || req.Version != 1 || !colabmodel.ValidGeneratedID(req.Page) {
 		return nil, colabstore.ErrInvalid
 	}
+	if req.Operation == "share.home" { // Page is the service's
+		var in sharingAsk
+		if strict(req.Payload, &in) != nil || in != (sharingAsk{Workspace: in.Workspace}) || in.Workspace == "" {
+			return nil, colabstore.ErrInvalid
+		}
+		out, err := s.bringHome(ctx, req.Page, in.Workspace)
+		if err != nil && ctx.Err() != nil {
+			err = errUnfinished
+		}
+		return out, sharingRefusal(err)
+	}
 	// Asked before: what ends meanwhile was at work then.
 	busy := req.Operation == "share.read" && s.sharing.held(req.Page)
 	out, err := s.applySharing(ctx, req.Operation, req.Page, req.Payload)
@@ -574,22 +585,30 @@ func (s *Server) stopSharing(ctx context.Context, id string) error {
 	if err = s.keep(ctx, p); err != nil {
 		return err
 	}
-	home, err := w.Fetch(ctx, p)
+	home, files, err := s.fetch(ctx, w, p, last)
 	if err != nil {
 		return err
-	}
-	if home.Revision != last {
-		return fmt.Errorf("%w: not the page's last text", errUnfinished)
-	}
-	until := time.Now().Add(s.filesWithin)
-	files := func(page string) (map[string]string, error) {
-		return s.filesHome(ctx, w, p, page, home.Files, until)
 	}
 	if err = s.takeHome(ctx, &p, home, files); err != nil {
 		return err
 	}
 	p.State = shares.AtHome
 	return s.leaveThere(ctx, p)
+}
+
+// fetch reads the closed page there as of its last revision. files brings its files.
+func (s *Server) fetch(ctx context.Context, w shares.Workspace, p shares.Page, last uint64) (*shares.Home, bringing, error) {
+	home, err := w.Fetch(ctx, p)
+	if err != nil {
+		return nil, nil, err
+	}
+	if home.Revision != last {
+		return nil, nil, fmt.Errorf("%w: not the page's last text", errUnfinished)
+	}
+	until := time.Now().Add(s.filesWithin)
+	return home, func(page string) (map[string]string, error) {
+		return s.filesHome(ctx, w, p, page, home.Files, until)
+	}, nil
 }
 
 // leaveThere opens the page here and remembers the one that its service has.
@@ -688,6 +707,11 @@ func (s *Server) takeHome(ctx context.Context, p *shares.Page, home *shares.Home
 	} else if err != nil {
 		return err
 	}
+	return s.commentsHome(ctx, p, home, comments)
+}
+
+// commentsHome puts the comments into pages of their own.
+func (s *Server) commentsHome(ctx context.Context, p *shares.Page, home *shares.Home, comments []any) error {
 	p.Comments = nil
 	for n, part := range commentPages(comments) {
 		var list shares.Home
@@ -960,11 +984,15 @@ func doesNotFit(err error) bool {
 	return pageFull || errors.As(err, &refused) || errors.Is(err, colabdecoder.ErrRejected) || code == "COLAB_INVALID" || code == "COLAB_CAPACITY"
 }
 
+func emptyPage() object {
+	return object{"html": "", "meta": object{"pageType": "blocks"}, "blocks": object{}}
+}
+
 // newHome makes a page for what came home, or finishes the one that an earlier
 // try made. A page near its limits can be too large to be made in one step.
 func (s *Server) newHome(ctx context.Context, domain, key string, home *shares.Home, comments []any, files bringing) (string, error) {
 	id := workID(domain, s.Space(), key)
-	content, err := s.homeContent(object{"html": "", "meta": object{"pageType": "blocks"}, "blocks": object{}}, home, comments)
+	content, err := s.homeContent(emptyPage(), home, comments)
 	if err != nil {
 		return "", err
 	}

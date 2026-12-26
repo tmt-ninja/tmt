@@ -49,9 +49,14 @@ func typedFixture(t *testing.T) *fixture {
 // command is a block edit of the command line beside the serve.
 func (f *fixture) command(t *testing.T, op object) {
 	t.Helper()
+	f.writes(t, id(1), op)
+}
+
+func (f *fixture) writes(t *testing.T, on string, op object) {
+	t.Helper()
 	exe, err := os.Executable()
 	must(t, err)
-	_, err = Edit(t.Context(), f.root, exe, id(1), colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
+	_, err = Edit(t.Context(), f.root, exe, on, colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
 		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{op}}}}, nil
 	})
 	must(t, err)
