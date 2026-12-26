@@ -217,8 +217,8 @@ export function PageOutline({
       const focusInOutline = nav.current?.contains(focused);
       if (!focusInOutline && focused !== document.body) return;
       event.stopPropagation();
-      close();
       if (focusInOutline) stripButton.current?.focus();
+      close();
     };
     document.addEventListener('pointerdown', pointerdown, true);
     document.addEventListener('pointermove', pointermove, true);
@@ -335,13 +335,21 @@ export function PageOutline({
     if (!container || (!floating && !inlinePinned && !phoneMenu)) return;
     const tracking = floating && pointed !== undefined;
     if (floating && !tracking && preview.current?.matches(':hover')) return;
-    const item = container.children[tracking ? pointed : current];
+    const item = container.children[current];
     if (!item) return;
     const row = item.getBoundingClientRect();
     const box = container.getBoundingClientRect();
-    if (!tracking || row.top < box.top + 32 || row.bottom > box.bottom - 32) {
-      container.scrollTop += (row.top + row.bottom - box.top - box.bottom) / 2;
+    let offset = (row.top + row.bottom - box.top - box.bottom) / 2;
+    const target = tracking && container.children[pointed]?.getBoundingClientRect();
+    if (target) {
+      // Keep the reading position in view while possible. Only pan far enough
+      // to bring a distant pointed row inside the list's edge fades.
+      offset = Math.max(
+        target.bottom - box.bottom + 32,
+        Math.min(offset, target.top - box.top - 32),
+      );
     }
+    container.scrollTop += offset;
     setListFade(fadeOf(container));
   }, [current, pointed, floating, inlinePinned, headings, dock, phoneMenu, expanded]);
   useEffect(() => {
@@ -548,7 +556,9 @@ export function PageOutline({
                 } else if (menu) {
                   setMenuOpen(false);
                   toggle.current?.focus({ preventScroll: true });
-                  scrollToHeading(index, keyboard);
+                  // Finish closing the phone menu before starting the document scroll.
+                  if (phoneMenu) requestAnimationFrame(() => scrollToHeading(index, keyboard));
+                  else scrollToHeading(index, keyboard);
                 } else if (innerWidth <= 640) {
                   setPreference(false);
                   try {
@@ -563,7 +573,6 @@ export function PageOutline({
             >
               <AgentDot agent={agents?.get(heading.id)} />
               <OutlineRow
-                preview={!!chatDock && strip && !inlinePinned}
                 title={heading.title}
                 topic={heading.topic}
                 section={bySection.get(heading.id)}
@@ -647,10 +656,7 @@ export function PageOutline({
           }
         }}
         onFocus={(event) => {
-          if (
-            !nav.current?.contains(event.relatedTarget as Node | null) &&
-            stripButton.current?.matches(':focus-visible')
-          )
+          if (event.target === stripButton.current && event.target.matches(':focus-visible'))
             setFloating(true);
         }}
         onBlur={(event) => {
@@ -940,20 +946,18 @@ function AgentDot({ agent }: { agent?: OutlineAgent }) {
  * (#6953, continuous since #6997). Rows past the 64-section contract cap show their plain bar and
  * `done/total` count with no computed-state colour (#7108). */
 function OutlineRow({
-  preview,
   title,
   topic,
   section,
   count,
 }: {
-  preview?: boolean;
   title: string;
   topic?: boolean;
   section?: SectionSummary;
   count?: OutlineSectionCount;
 }) {
   // A topic's row carries the Topic chip before its title (#7243).
-  const chip = topic && !preview && (
+  const chip = topic && (
     <span className="page-outline-topic-chip tmt-ui-chip">
       <span className="tmt-ui-chip-label">{text.topic.chip}</span>
     </span>
@@ -970,7 +974,7 @@ function OutlineRow({
       <>
         {chip}
         <span className="page-outline-title">{title}</span>
-        {!preview && <BrowserProgressBar size="s" share={count.done / count.total} />}
+        <BrowserProgressBar size="s" share={count.done / count.total} />
         <span className="page-outline-section-count">
           {count.done}/{count.total}
         </span>
@@ -983,9 +987,7 @@ function OutlineRow({
       {chip}
       <span className="page-outline-title">{title}</span>
       <QuestionChip count={view.questions} />
-      {!preview && section.total > 0 && (
-        <BrowserProgressBar size="s" share={view.share} tone={view.tone} />
-      )}
+      {section.total > 0 && <BrowserProgressBar size="s" share={view.share} tone={view.tone} />}
       {view.short && (
         <span className="page-outline-section-count" data-tone={view.tone} title={view.word}>
           {view.short}

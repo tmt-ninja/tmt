@@ -2976,12 +2976,13 @@ function OpenPage({
       readers.delete(measure);
     };
   }, [host]);
-  // A page without Colab's column is a sheet with its outline in the space at its left (#9003).
+  // The right column consumes canvas width. Its presence cannot depend on that
+  // measurement or a pinned HTML outline can oscillate as Chat opens.
   const sheet = view.pageType !== 'blocks' && !framedLayout(view.layout);
   const sheetStrip = useMedia('(min-width: 901px)');
   const htmlOutlineAtEdge = sheet
     ? sheetStrip
-    : railCollapsed && view.layout === 'column' && wideOutline && htmlStripFits;
+    : railCollapsed && view.layout === 'column' && wideOutline && (pageHead || htmlStripFits);
   // Resolving hides the margin marker; Reopen restores it. Resolved history stays in Comments.
   // A reply or a status change elsewhere leaves this list as it was, so the document is not told
   // to highlight again.
