@@ -23,6 +23,22 @@ const drawn = (page: Page, count: number) =>
     const at = blocks.findIndex((block) => block.dataset.blockId === 'p');
     return blocks.slice(at, at + count).map((block) => block.innerText.trim());
   }, count);
+/** Every text that the paragraph "p" shows from now on, until the returned function reads them. */
+async function watch(page: Page) {
+  await page.evaluate(() => {
+    const block = document.querySelector<HTMLElement>(
+      '#structured-page-fixture [data-block-id="p"]',
+    )!;
+    const texts = [block.innerText.trim()];
+    new MutationObserver(() => texts.push(block.innerText.trim())).observe(block, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    Object.assign(window, { shownTexts: texts });
+  });
+  return () => page.evaluate(() => (window as unknown as { shownTexts: string[] }).shownTexts);
+}
 const held = (page: Page, count: number) =>
   expect.poll(() => page.evaluate(() => window.heldCommits())).toBeGreaterThanOrEqual(count);
 
@@ -52,6 +68,80 @@ for (const width of [1440, 390]) {
       expect(await page.evaluate(() => window.serveText('p'))).toBe(lines[0]);
       await page.keyboard.type('!');
       await expect.poll(() => drawn(page, 4)).toEqual([...lines.slice(0, 3), 'four!']);
+    });
+
+    // #9445: the page's view from before this tab's own change is nobody's new change.
+    test('words taken back from another block stay away while its text is typed on', async ({
+      page,
+    }) => {
+      const host = await open(page, width);
+      const editor = host.locator('[data-block-id="p"] [contenteditable="true"]');
+      await page.keyboard.type(' One');
+      await page.waitForTimeout(1100); // a pause ends the step
+      await page.keyboard.type(' Two');
+      await expect
+        .poll(() => page.evaluate(() => window.serveText('p')))
+        .toBe('Ship the stack. One Two');
+      await host.locator('[data-block-id="t"]').getByText('Review').click();
+      await page.keyboard.press('End');
+      await page.keyboard.type(' soon');
+      await expect.poll(() => page.evaluate(() => window.serveText('t'))).toBe('Review soon');
+      await page.evaluate(() => window.settleEdits());
+
+      await page.evaluate(() => window.holdServe(true));
+      await page.keyboard.press('ControlOrMeta+z');
+      await page.keyboard.press('ControlOrMeta+z');
+      await host.locator('[data-block-id="p"]').click();
+      await expect(editor).toHaveText('Ship the stack. One');
+      await page.keyboard.press('End');
+      const seen = await watch(page);
+      await page.keyboard.type(' Th');
+      await held(page, 1);
+      // The first undo is saved, and its view still has " Two"; the second one is on its way.
+      await page.evaluate(() => {
+        window.holdServe(false);
+        window.holdServe(true);
+      });
+      await expect.poll(() => page.evaluate(() => window.serveText('t'))).toBe('Review');
+      await page.keyboard.type('ree');
+      await held(page, 1);
+      await page.evaluate(() => window.holdServe(false));
+      await page.evaluate(() => window.settleEdits());
+      await expect
+        .poll(() => page.evaluate(() => window.serveText('p')))
+        .toBe('Ship the stack. One Three');
+      await expect(editor).toHaveText('Ship the stack. One Three');
+      expect((await seen()).filter((text) => text.includes('Two'))).toEqual([]);
+      // What was typed is one step.
+      await page.keyboard.press('ControlOrMeta+z');
+      await expect(editor).toHaveText('Ship the stack. One');
+    });
+
+    test('typed letters stay in sight when their block is left and opened again', async ({
+      page,
+    }) => {
+      const host = await open(page, width);
+      const editor = host.locator('[data-block-id="p"] [contenteditable="true"]');
+      await page.evaluate(() => window.holdServe(true));
+      await page.keyboard.type(' One');
+      await host.locator('[data-block-id="t"]').getByText('Review').click();
+      await host.locator('[data-block-id="p"]').click();
+      await expect(editor).toHaveText('Ship the stack. One');
+      await page.keyboard.press('End');
+      const seen = await watch(page);
+      await held(page, 1);
+      // Somebody writes in another block: this view does not have " One" yet.
+      await page.evaluate(() => window.agentReplace('t', 'Review', 'Check'));
+      await expect(host.locator('[data-block-id="t"]')).toContainText('Check');
+      await page.keyboard.type(' two');
+      await page.evaluate(() => window.agentReplace('p', 'Ship', 'Merge'));
+      await page.evaluate(() => window.holdServe(false));
+      await page.evaluate(() => window.settleEdits());
+      await expect
+        .poll(() => page.evaluate(() => window.serveText('p')))
+        .toBe('Merge the stack. One two');
+      await expect(editor).toHaveText('Merge the stack. One two');
+      expect((await seen()).filter((text) => !text.includes(' One'))).toEqual([]);
     });
 
     // #9376: the new line waits for its save, and its place is after a line that is gone.
