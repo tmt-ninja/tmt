@@ -143,10 +143,14 @@ func TestRestartKeepsThePlaceOfAMemberFromBeforeAnUpdate(t *testing.T) {
 				w := newBuiltInWorldOf(t, "worker", launcher.path)
 				w.until("idle", func() bool { return w.member("worker").Session.Activity.State == "idle" })
 				before := w.member("worker")
+				viewer := w.terminal()
+				w.say(viewer, launcher.path+" attach worker")
+				w.answers(viewer, "before")
 				update(t, w)
+				// The first restart also brings a launcher that is as new as the store.
 				for _, effort := range []string{"high", "low"} {
-					if out := w.run(0, "restart", "--effort", effort, "--", "worker"); strings.Contains(out, "new pty pane") {
-						t.Fatalf("a place that is kept: %s", out)
+					if out := w.run(0, "restart", "--effort", effort, "--", "worker"); strings.Contains(out, "Show it there again with: "+flavor.Binary+" attach -- worker") != (effort == "high") {
+						t.Fatalf("the restart does not say what a terminal that shows it may do: %s", out)
 					}
 					member := w.settled("worker", "done", "failed")
 					starts := w.starts()
@@ -155,6 +159,14 @@ func TestRestartKeepsThePlaceOfAMemberFromBeforeAnUpdate(t *testing.T) {
 						last.Session != starts[0].Session || last.Effort != effort {
 						t.Fatalf("member %+v operation %+v, before %+v\nstart %+v", member, member.Operation, before, last)
 					}
+					if !launcher.asks && effort == "high" {
+						// The stand-in prints nothing that would end the question by itself.
+						w.shows(viewer, "press Enter to leave")
+						w.server.Run("send-keys", "-t", viewer, "Enter")
+						w.shows(viewer, "resume with") // It cannot read where the member is.
+						w.say(viewer, w.tmt+" attach worker")
+					}
+					w.answers(viewer, "after "+effort)
 				}
 			})
 			t.Run("beside a program of its shell", func(t *testing.T) {
