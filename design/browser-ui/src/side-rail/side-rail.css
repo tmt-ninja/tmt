@@ -333,6 +333,10 @@
   .tmt-side-panel-grip {
     display: block;
   }
+  /* A list pulled on past its end leaves the page behind where it is (#9429, sheet-pull.ts). */
+  .tmt-side-panel-body {
+    overscroll-behavior: contain;
+  }
 }
 
 /* With the keyboard open, keep two message lines above the Comments composer. */
