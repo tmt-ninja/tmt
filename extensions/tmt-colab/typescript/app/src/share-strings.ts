@@ -152,7 +152,7 @@ export const guestText = {
   closeKeep: 'Keep open',
   closed: 'Everything here is closed',
   closedBody:
-    'No page can be opened. The pages are kept. To open them again, run tmt colab share hosted open on the Mac that shares them.',
+    'No page can be opened. The pages are kept. To open them again, run tmt colab share hosted open NAME on the Mac that shares them.',
   closing: (count: number) =>
     count === 1
       ? 'One page did not confirm that it is closed, and may still be open. Ask it again.'
