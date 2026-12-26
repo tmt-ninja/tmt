@@ -1465,9 +1465,20 @@ export function useBlockEditing(
     orphan.current = undefined;
     if (cell) restRef.current(cell);
   }, [closedByDelete]);
+  // The line with the caret stays drawn while nobody deleted it: without it its editor would go,
+  // and the keys would go nowhere. A tree that lost it does not know it; a deleted one it knows.
+  // One whose insert was refused leaves: Retry has its text.
+  const caretLine = useRef<BlockRecord | undefined>(undefined);
+  const drawnLine = editing && tree.get(editing.id);
+  if (drawnLine || !editing) caretLine.current = drawnLine;
+  const lost =
+    editing && !drawnLine && !absent.current.has(editing.id) && caretLine.current?.id === editing.id
+      ? caretLine.current
+      : undefined;
   const drawTree = useMemo(
-    () => tree.withDrafts([...drafts.values()].map((draft) => draft.block)),
-    [tree, drafts],
+    () =>
+      tree.withDrafts([...[...drafts.values()].map(({ block }) => block), ...(lost ? [lost] : [])]),
+    [tree, drafts, lost],
   );
   const changeDraft = (id: string, text: string, at: number) => {
     const draft = latestDrafts.current.get(id);

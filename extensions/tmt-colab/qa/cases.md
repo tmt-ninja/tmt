@@ -1640,9 +1640,10 @@ IDs are never reused. A removed case leaves a gap.
   connection is back, and the letters typed meanwhile are gone. With random keys it was 1 of 15 rounds.
 - **Verify:** 15 rounds of the random keys with cuts only, and no letter lost in any.
 - **Automated by:** "the lines and the caret stay when a cut comes between a save and its view" in
-  `acceptance/keys-in-order.spec.ts` and "a block batch that a cut kept from the page waits for the connection
-  that shows it" in `test/live.test.ts`.
-- **Origin:** #9436
+  `acceptance/keys-in-order.spec.ts`, "a block batch that a cut kept from the page waits for the connection
+  that shows it" in `test/live.test.ts` and "a line that the page does not show yet keeps the caret, and what
+  is typed in it" in `e2e/block-keys-order.spec.ts`.
+- **Origin:** #9436, #9437
 
 ### QA-402 Load the page again right after sending in Chat
 

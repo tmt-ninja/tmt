@@ -347,6 +347,29 @@ for (const width of [1440, 390]) {
   });
 }
 
+// The page draws a stored change on top for five seconds, then goes by its view. The line that an
+// Enter made is in neither for a while here, with the caret in it.
+test('a line that the page does not show yet keeps the caret, and what is typed in it', async ({
+  page,
+}) => {
+  await open(page, 1440);
+  await page.evaluate(() => window.delayViews(8_000));
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('two');
+  const line = page.locator('#structured-page-fixture [data-block-id]').filter({ hasText: 'two' });
+  const id = await line.getAttribute('data-block-id');
+  await expect.poll(() => page.evaluate(() => window.sent.length)).toBeGreaterThan(0);
+  await page.waitForTimeout(5_600);
+  await page.keyboard.type(' three');
+  await expect(line).toHaveText('two three');
+  await expect(line.locator('[contenteditable="true"]')).toBeFocused();
+  await expect.poll(() => page.evaluate((id) => window.serveText(id!), id)).toBe('two three');
+  await expect(line).toHaveText('two three');
+  await expect(page.locator('#structured-page-fixture [data-block-id]')).toHaveCount(5, {
+    timeout: 12_000,
+  });
+});
+
 /** Keys at random, the same for the same seed. Every letter is another one. */
 function script(seed: number, keys: readonly string[], length: number): string[] {
   let state = seed;
