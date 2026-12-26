@@ -104,6 +104,8 @@ The optional `wait` on a headless member in `ls --json`, `board.members` and `me
 comes from the same runner snapshot as its activity and open questions.
 It has `kind`, `line` (one plain line), `sinceMs` (Unix milliseconds)
 and `actions` (strings). Omission means no current reason is known. A form takes precedence.
+A completed reply or a plan remains visible above an earlier MCP startup failure or sign-in notice.
+The server notice remains available on the next turn until that server recovers.
 Kinds include `input` (waiting without an open form), `question`, `approval`,
 `message` (read the final reply, including ordinary questions),
 `plan`, `command`, `network`, `retrying`, `mcpSignIn`, `mcpFailed`, `signedOut`, `usageLimit`,

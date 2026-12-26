@@ -113,6 +113,29 @@ func TestWaitClearsOnProgressAndMatchingCompletion(t *testing.T) {
 	}
 }
 
+func TestAReplyGetsThroughAnUnrelatedMCPFailure(t *testing.T) {
+	r := &runner{}
+	r.observe(Event{Kind: EventNotice, ID: "mcp/broken", Text: "server missing", cause: "mcpFailed", AtMs: 1})
+	for _, kind := range []string{"message", "plan"} {
+		r.observe(Event{Kind: EventTurnStarted})
+		r.working = true
+		if kind == "plan" {
+			r.observe(Event{Kind: EventWork, Work: &Work{Kind: "plan"}, AtMs: 3})
+		} else {
+			r.observe(Event{Kind: EventText, Text: "Which file?", AtMs: 3})
+		}
+		r.observe(Event{Kind: EventTurnEnded, State: "done"})
+		r.working = false
+		if w := r.wait(); w == nil || w.Kind != kind || !slices.Contains(w.Actions, "reply") {
+			t.Fatalf("lost %s: %+v", kind, w)
+		}
+		r.observe(Event{Kind: EventTurnStarted})
+		if w := r.wait(); w == nil || w.Kind != "mcpFailed" {
+			t.Fatalf("forgot outstanding server: %+v", w)
+		}
+	}
+}
+
 func TestOnlyTheRecoveredServerClears(t *testing.T) {
 	r := &runner{}
 	r.observe(Event{Kind: EventNotice, ID: "one", cause: "mcpFailed", Text: "one"})

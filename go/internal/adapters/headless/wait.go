@@ -149,7 +149,16 @@ func (r *runner) wait() *Wait {
 			v.line += " · If it waits for a key, continue in a terminal"
 		}
 	} else if len(r.problems) > 0 && (v.kind == "" || v.kind == "message" || v.kind == "plan") {
-		v = r.problems[len(r.problems)-1]
+		// A background MCP outage can last the whole session. It must not
+		// hide a reply or plan from a turn that completed without that tool.
+		for i := len(r.problems) - 1; i >= 0; i-- {
+			p := r.problems[i]
+			if (p.kind == "mcpFailed" || p.kind == "mcpSignIn") && v.kind != "" && p.since <= v.since && (v.kind == "plan" || !r.working) {
+				continue
+			}
+			v = p
+			break
+		}
 	}
 	if v.kind == "" || v.kind == "message" && r.working {
 		return nil
