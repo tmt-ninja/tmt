@@ -293,7 +293,7 @@ func (app application) anotherMembersTerminal(ctx context.Context, root home.Roo
 	if err == nil && member.Shell {
 		return true, nil
 	}
-	command := memberLaunchArguments(inv, resume, name, "pty")
+	command := memberLaunchArguments(inv, resume, name, inv.builtinHostWord())
 	for i := range command {
 		command[i] = core.CommandWord(command[i])
 	}
@@ -343,7 +343,7 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 	if folder != "" {
 		dir = folder
 	}
-	args := memberLaunchArguments(inv, resume, name, "pty")
+	args := memberLaunchArguments(inv, resume, name, inv.builtinHostWord())
 	started, err := app.launchBuiltIn(ctx, root, executable, args, name, name, dir, resume && !inv.has("new"), stderr)
 	if late := app.startedLate(ctx, root, name, err); late != nil {
 		started, err = *late, nil
@@ -351,7 +351,7 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 	out, _ := stdout.(*os.File)
 	diagnostics, _ := stderr.(*os.File)
 	// A person who attaches sees the agent itself.
-	attach := clistyle.DetectInteraction(false, app.stdin, out, diagnostics).View() == clistyle.Interactive
+	attach := !inv.headless && clistyle.DetectInteraction(false, app.stdin, out, diagnostics).View() == clistyle.Interactive
 	if err == nil && !attach {
 		if exited := app.watchStart(ctx, root, started); exited != nil {
 			err = exited

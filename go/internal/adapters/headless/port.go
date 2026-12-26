@@ -36,12 +36,12 @@ type Agent interface {
 // Start says how an agent runs. Each field is named to the provider: what is
 // left out would come from its own defaults, or be recorded there.
 type Start struct {
-	Conversation string
-	Folder       string
-	Model        string
-	Effort       string
-	Sandbox      string
-	Approval     string
+	Conversation string `json:"conversation,omitempty"`
+	Folder       string `json:"folder,omitempty"`
+	Model        string `json:"model,omitempty"`
+	Effort       string `json:"effort,omitempty"`
+	Sandbox      string `json:"sandbox,omitempty"`
+	Approval     string `json:"approval,omitempty"`
 }
 
 // Message is what is said to an agent.

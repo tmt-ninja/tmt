@@ -28,6 +28,11 @@ func SendMemberKeys(ctx context.Context, root home.Root, identity core.Identity,
 		return err
 	}
 	defer client.Close()
+	if headless, err := client.headless(ctx); err != nil {
+		return err
+	} else if headless {
+		return ErrHeadlessKeys
+	}
 	return typeMemberKeys(ctx, client, keys, func() error { return runtime.RefuseShell(ctx, binding.PanePID) })
 }
 

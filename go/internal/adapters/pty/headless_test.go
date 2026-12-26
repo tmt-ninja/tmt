@@ -5,11 +5,17 @@ package pty
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/headless"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 )
@@ -99,5 +105,77 @@ func TestHeadlessProgramReadsOnlyItsOwnOptions(t *testing.T) {
 		if got := HeadlessProgram(strings.Fields(tc.args)); got != tc.want {
 			t.Errorf("%q: %t", tc.args, got)
 		}
+	}
+}
+
+// noted is an agent that only keeps what it was told.
+type noted struct {
+	told   chan string
+	events chan headless.Event
+}
+
+func (n noted) Open(context.Context, headless.Start) (string, error) { return "", nil }
+func (n noted) Send(_ context.Context, message headless.Message) (headless.Outcome, error) {
+	if message.Text == "refuse" {
+		return headless.OutcomeRefused, errors.New("not now")
+	}
+	n.told <- message.Text
+	return headless.OutcomeAccepted, nil
+}
+func (noted) Interrupt(context.Context) error                       { return nil }
+func (noted) Answer(context.Context, string, core.FormAnswer) error { return nil }
+func (n noted) Events() <-chan headless.Event                       { return n.events }
+func (noted) PID() int                                              { return 0 }
+func (n noted) Stop()                                               { close(n.events) }
+
+// Digest, wake and talk all end in DeliverMember or DeliverPane. For a
+// headless member that is a message to its runner, and without one nothing
+// is sent; its terminal gets nothing in either case.
+func TestDeliveryToAHeadlessMemberGoesToItsRunner(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	root, size := shortMemberRoot(t), ptyprotocol.Size{Cols: 80, Rows: 24}
+	member, err := startMemberProcess(ctx, root, "quiet", size, ports.ProcessSpec{
+		Path: "/bin/sh", Args: []string{"-c", `stty -echo; printf ready; read line; printf "read:$line"; sleep 30`, "run", "--host", HeadlessHost, "--", "name"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- member.serve(ctx, size) }()
+	defer func() { cancel(); <-served }()
+	pane := PaneEvidence{Socket: member.socket.listener.Addr().String(), PaneID: "quiet"}
+	if outcome, err := DeliverPane(ctx, root, pane, "early", 0, true); outcome != ports.DeliveryNotStarted || !errors.Is(err, headless.ErrNoRunner) {
+		t.Fatalf("without a runner: %v %v", outcome, err)
+	}
+	agent := noted{told: make(chan string, 1), events: make(chan headless.Event)}
+	running, stop := context.WithCancel(ctx)
+	runner := make(chan error, 1)
+	go func() {
+		_, err := headless.Serve(running, headless.Member{Root: root, Pane: "quiet", Agent: agent, Observer: runtime.Observer{Process: process.Runner{}},
+			Screen: io.Discard, BelowAgent: func(context.Context, int) (bool, error) { return false, nil }})
+		runner <- err
+	}()
+	defer func() { stop(); <-runner }()
+	for {
+		if _, err := os.Lstat(headless.SocketPath(root, "quiet")); err == nil {
+			break
+		} else if ctx.Err() != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if outcome, err := DeliverPane(ctx, root, pane, "hello\nthere", 0, true); outcome != ports.DeliveryDelivered || err != nil {
+		t.Fatalf("%v %v", outcome, err)
+	}
+	if got := <-agent.told; got != "hello\nthere" {
+		t.Fatalf("told %q", got)
+	}
+	if outcome, err := DeliverPane(ctx, root, pane, "refuse", 0, true); outcome != ports.DeliveryNotStarted || err == nil {
+		t.Fatalf("refused: %v %v", outcome, err)
+	}
+	client := connectMemberService(t, member.socket.listener.Addr().(*net.UnixAddr))
+	if text := memberControl(t, client, ptyprotocol.Control{Tag: ptyprotocol.ControlCapture}).Text; strings.Contains(text, "read:") {
+		t.Fatalf("the terminal got input: %q", text)
 	}
 }

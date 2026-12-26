@@ -249,3 +249,21 @@ func validLaunchPath(path string) bool {
 func validLaunchValue(value string) bool {
 	return utf8.ValidString(value) && !strings.ContainsRune(value, 0)
 }
+
+// CodexHeadless is a launch without a screen: the app-server with only the
+// member's own runner on its pipes, and what each start names to it.
+type CodexHeadless struct {
+	Server                           ports.ProcessSpec
+	Folder, Resume                   string
+	Model, SandboxMode, ApprovalMode string
+}
+
+// Headless turns the same options that a launch with a screen takes.
+func (p CodexPlan) Headless() CodexHeadless {
+	server := p.selected
+	server.Dir = p.cwd
+	server.Args = append(slices.Clone(p.server), "app-server", "--listen", "stdio://")
+	server.Env = invoke.OverlayEnv(slices.Clone(server.Env), []string{"NO_COLOR=1", "RUST_LOG=error"})
+	return CodexHeadless{Server: server, Folder: p.cwd, Resume: p.resume,
+		Model: p.model, SandboxMode: p.sandbox, ApprovalMode: p.approval}
+}

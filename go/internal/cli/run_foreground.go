@@ -213,6 +213,14 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		}()
 		command = piLease.Command()
 	}
+	if app.headless {
+		if intent.Driver != core.DriverCodex || !builtin || lease != nil {
+			return refuse(headlessUnsupported(string(intent.Driver)))
+		}
+		if command, failure = headlessCommand(entry.binding.PaneID, command, intent.Resume); failure != nil {
+			return refuse(failure)
+		}
+	}
 	var npmLauncher *codex.NpmLauncher
 	var inspectionErr error
 	if intent.Driver == core.DriverCodex {

@@ -295,6 +295,9 @@ func requireLaunchSettings(root home.Root, inv invocation) *output.Failure {
 	if inv.has("channel") && settings["experimental.channel"].value != true {
 		return bindingFailure("CHANNEL_DISABLED", "Message channels require experimental.channel=true.", 1)
 	}
+	if inv.headless && settings[headlessSetting].value != true {
+		return headlessDisabled()
+	}
 	return nil
 }
 
@@ -473,6 +476,7 @@ func applyRememberedOptions(inv *invocation, options *startOptionsPlan, typed bo
 }
 
 func (app application) runProvider(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
+	app.headless = inv.headless
 	if inv.has("session") && !inv.has("dry-run") {
 		return publish(stdout, stderr, app.runInSession(ctx, root, inv, stderr), inv.json)
 	}

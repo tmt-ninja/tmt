@@ -24,6 +24,8 @@ type invocation struct {
 	help         bool
 	version      bool
 	flow         exchangeFlowOptions
+	// headless: --host headless, which is the built-in host without a screen.
+	headless bool
 }
 
 type argumentScan struct {
@@ -350,6 +352,7 @@ func parse(args []string) (invocation, *output.Failure) {
 			}
 		}
 	}
+	parsed.settleHeadless()
 	if parsed.json && slices.Equal(parsed.path, []string{"resume"}) {
 		return fail("USAGE_ERROR", "Unknown option or argument 'json' for resume.\nUsage: "+flavor.Binary+" resume [OPTIONS] [name]\nTry `"+flavor.Binary+" help resume` for supported options.")
 	}
@@ -420,7 +423,7 @@ type clapGroup struct {
 var (
 	clapEnrollment = &clapGroup{args: []string{"target", "binding"}, display: "<target|--binding <binding>>"}
 	clapRanges     = map[string][]string{"range": {"1d", "7d", "30d"}}
-	clapLaunchHost = []string{"tmux", "herdr", "rex", "pty"}
+	clapLaunchHost = []string{"tmux", "herdr", "rex", "pty", "headless"}
 	clapWorkspace  = clapRules{conflicts: map[string][]string{"host": {"socket"}}}
 	// --host is where a restore opens; --socket says which tmux server's
 	// snapshots to read. --layout-only is tmux's own, --fresh requires host.
@@ -647,7 +650,7 @@ func validateRunOperands(inv invocation) string {
 		switch inv.options["host"] {
 		case "":
 			return "Name the host with --host tmux or --host rex."
-		case "pty":
+		case "pty", "headless":
 			return "The built-in host has no sessions. Run the same command without --session."
 		case "herdr":
 			return "Herdr cannot open a pane with a command yet. Run inside a Herdr pane without --session, or use another host."
