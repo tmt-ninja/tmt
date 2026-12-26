@@ -116,7 +116,9 @@ export function onPage(chat: () => void) {
     agentDraws(key, drawing);
   };
   addEventListener('tmt-board-drawn', drawn);
+  addEventListener('pagehide', flush);
   return () => {
+    removeEventListener('pagehide', flush);
     removeEventListener('tmt-board-drawn', drawn);
     showChat = undefined;
     arriving = undefined;
@@ -178,7 +180,6 @@ export function flush() {
   for (const [key, board] of pending) void write('boards', key, board);
   pending.clear();
 }
-addEventListener('pagehide', flush);
 
 const NAME = /^whiteboard-[0-9a-f]{8}\.png$/;
 export const isBoardPicture = (filename: string) => NAME.test(filename);
