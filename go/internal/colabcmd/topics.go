@@ -1,0 +1,114 @@
+package colabcmd
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+)
+
+var errTopicUnknown = errors.New("COLAB_TOPIC_UNKNOWN")
+
+// topic archives a topic of a page or brings it back.
+func (c *command) topic(ctx context.Context, args []string) error {
+	who, args, err := c.blockCaller(args)
+	if err != nil {
+		return err
+	}
+	check := len(args) == 4 && args[3] == "--check"
+	if check {
+		args = args[:3]
+	}
+	if len(args) != 3 || args[0] != "archive" && args[0] != "unarchive" {
+		return errUsage
+	}
+	ask := serve.TopicAsk{Version: 1, Operation: args[0], Check: check}
+	if ask.Page, ask.Topic, err = c.topicOn(ctx, args[1], args[2]); err != nil {
+		return err
+	}
+	if ask.Operation == "archive" {
+		ask.By = cmp.Or(who.name, "the owner")
+	}
+	var moved serve.TopicMoved
+	if err := c.post(ctx, serve.TopicsPath, ask, &moved); err != nil {
+		return err
+	}
+	if c.json {
+		return c.print(moved)
+	}
+	return tellTopic(c.out, ask, moved)
+}
+
+// topicOn finds a topic by its code or its ID, and its page. A page that is gone
+// names nothing any more, so it takes both full IDs.
+func (c *command) topicOn(ctx context.Context, selector, topic string) (string, string, error) {
+	id, err := c.pageID(ctx, selector)
+	if err != nil {
+		if colabmodel.ValidGeneratedID(selector) && colabmodel.ValidGeneratedID(topic) {
+			return selector, topic, nil
+		}
+		return "", "", err
+	}
+	found := []string{}
+	err = serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		v, err := o.Read(ctx, id)
+		if err != nil {
+			return err
+		}
+		blocks, _ := v.Content["blocks"].(object)
+		for block, code := range colabschema.TopicCodes(blocks) {
+			if strings.EqualFold(topic, code) || block == topic || len(topic) >= 8 && strings.HasPrefix(block, topic) {
+				found = append(found, block)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return "", "", err
+	}
+	if len(found) == 0 && colabmodel.ValidGeneratedID(topic) {
+		found = append(found, topic) // the line may be deleted
+	}
+	if len(found) != 1 {
+		return "", "", errTopicUnknown
+	}
+	return id, found[0], nil
+}
+
+func tellTopic(out io.Writer, ask serve.TopicAsk, m serve.TopicMoved) error {
+	archive := ask.Operation == "archive"
+	said := []string{}
+	say := func(format string, args ...any) { said = append(said, fmt.Sprintf(format, args...)) }
+	switch {
+	case !m.Changed && archive:
+		say("The topic %q is archived already. Nothing was changed.", m.Title)
+	case !m.Changed:
+		say("The topic %q is not archived. Nothing was changed.", m.Title)
+	case ask.Check && archive:
+		say("Nothing was changed. This would archive the topic %q: %d blocks, %d files and %d comment threads leave the page, and one line stays.", m.Title, m.Blocks, m.Files, m.Threads)
+	case ask.Check:
+		say("Nothing was changed. This would bring back the topic %q: %d blocks and %d files.", m.Title, m.Blocks, m.Files)
+	case archive:
+		say("The topic %q is archived. Bring it back with: tmt colab topic unarchive %s %s", m.Title, m.Page, m.Topic)
+	default:
+		say("The topic %q is back on page %s.", m.Title, m.Page)
+	}
+	if m.Changed && m.Questions > 0 {
+		say("%d of its questions have no answer yet.", m.Questions)
+	}
+	if m.Changed && m.Apart {
+		say("Its page is gone, so the topic becomes a page of its own.")
+	}
+	if m.Changed && m.Record {
+		say("Its earlier comments stay only as a record.")
+	}
+	_, err := fmt.Fprintln(out, strings.Join(said, "\n"))
+	return err
+}
