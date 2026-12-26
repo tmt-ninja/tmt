@@ -24,6 +24,8 @@ Read the relevant reference sections before running checks:
 - [tmt-layout](../tmt-layout/SKILL.md): additions, moves and the tracked-file guard.
 - [tmt-e2e](../tmt-e2e/SKILL.md): native fixtures, Docker/tmux scenarios, isolation
   and cleanup; its evidence is separate from tooling tests.
+- [tmt-model-eval](../tmt-model-eval/SKILL.md): evaluations of shorter prompts, skills or guides, and
+  comparisons of models and effort levels.
 - [tmt-release](../tmt-release/SKILL.md): archive, installer, upgrade, publication,
   release-line and CI selection work. A raw-binary smoke is not archive evidence.
 
