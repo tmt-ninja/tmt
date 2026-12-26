@@ -311,6 +311,14 @@ func TestAPermissionIsReadBeforeItIsAnswered(t *testing.T) {
 				t.Fatalf("%v: a click can answer: %+v", size, hit)
 			}
 		}
+
+		// Also with no card at all, and before the first frame of a new menu.
+		a.paintFormCard(tui.EmptyBuffer(tui.NewRect(0, 0, 20, 3)), tui.NewRect(0, 0, 20, 3), a.openForm(a.snapshot(), sceneMember))
+		a.glance.unread, a.glance.armedMS = "", 0
+		pressKey(a, tui.KeyEnter, 0)
+		if len(a.jobs) != 0 || a.notice == nil {
+			t.Fatalf("%v: a form without room was answered", size)
+		}
 	}
 }
 

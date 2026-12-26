@@ -76,6 +76,9 @@ type glanceState struct {
 	// follow the shown ones, and page how many are shown at once.
 	from, page int
 	more       bool
+	// shown is the menu whose request and choice the last frame had room for.
+	// Nothing else takes an answer.
+	shown string
 	// done are recorded forms that this board answered or cancelled. Their
 	// record goes a few seconds after the form itself.
 	done map[string]bool
@@ -604,6 +607,10 @@ func (a *boardApp) answerGlance(member string, menu *glanceMenu) {
 	if g.sending != "" || view == nil || g.choice >= len(menu.options) || g.unread == menu.id {
 		return
 	}
+	if g.shown != menu.id && menu.scope == "" {
+		a.notice = &boardNotice{text: "There is no room to show the whole request · make the window larger, or press t to answer in the terminal.", failed: true}
+		return
+	}
 	if !view.answerable {
 		a.notice = &boardNotice{text: "This terminal host takes no answer from here · press t to answer in the terminal.", failed: true}
 		return
@@ -1034,7 +1041,7 @@ func dropBlankRows(rows []formRow) []formRow {
 // for the chat.
 func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) tui.Rect {
 	a.glance.hits = a.glance.hits[:0]
-	a.glance.visibleScope = ""
+	a.glance.visibleScope, a.glance.shown = "", ""
 	if area.Width < 24 || area.Height < 4 {
 		return area
 	}
@@ -1063,7 +1070,7 @@ func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) t
 		g.unread = ""
 	}
 	over := len(head) + len(rows) + len(foot) + 1 - limit
-	if over > 0 && bodyRows > 0 && card.live && !g.asking && g.sending == "" && g.read != card.id {
+	if over > 0 && bodyRows > 0 && card.live && !g.asking && !g.editing && g.sending == "" && g.read != card.id {
 		// Nobody answers what they cannot read: the request comes first, alone.
 		g.unread = card.id
 		request := head[:bodyRows-1]
@@ -1150,6 +1157,7 @@ func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) t
 			break
 		}
 		if row.picked {
+			g.shown = card.id
 			fill := look.wash(clistyle.RoleWaiting, 24)
 			for x := outer.X + 1; x < outer.Right(); x++ {
 				if fill.HasBg {
