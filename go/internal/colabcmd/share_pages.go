@@ -101,17 +101,6 @@ func (c *command) askSharing(ctx context.Context, id, operation string, payload 
 	return out, err
 }
 
-// stopSharing goes on where one request ran out of time, as with many files.
-func stopSharing(ask func() (sharing, error)) (out sharing, err error) {
-	for range 10 {
-		out, err = ask()
-		if refused := (refusal{}); !errors.As(err, &refused) || refused.code != "COLAB_SHARE_UNFINISHED" {
-			break
-		}
-	}
-	return out, err
-}
-
 // sharedPageID also finds a page that is deleted here, as long as an earlier
 // share of it may be open.
 func (c *command) sharedPageID(ctx context.Context, selector string) (string, error) {
@@ -250,7 +239,7 @@ func (c *command) sharePage(ctx context.Context, verb string, args []string) err
 		if out, done, err = c.keepLocal(ctx, id, words[0], yes); err != nil || !done {
 			return err
 		}
-	} else if out, err = stopSharing(func() (sharing, error) { return c.askSharing(ctx, id, "share.stop", object{}) }); err != nil {
+	} else if out, err = goOn("COLAB_SHARE_UNFINISHED", func() (sharing, error) { return c.askSharing(ctx, id, "share.stop", object{}) }); err != nil {
 		return c.earlierRefused(id, err)
 	}
 	if keep && out.Unconfirmed {

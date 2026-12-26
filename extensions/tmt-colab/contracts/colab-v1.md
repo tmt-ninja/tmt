@@ -4515,7 +4515,7 @@ threads, questions, record, apart}`; a repeat answers `changed: false`.
 - **A record that is the only copy** of a comment goes on into the record of the next archive, which does not begin while the
   earlier one cannot be read.
 - **Refused:** `COLAB_SHARED` while the page is shared, `COLAB_TOPIC_LOCKED` while an agent has a lock on the topic, around it or
-  in it, `COLAB_TOPIC_BUSY` while it keeps changing, `COLAB_TOPIC_FILES` without Remote if there are files or comments,
+  in it, `COLAB_TOPIC_BUSY` while it keeps changing, `COLAB_TOPIC_UNFINISHED` when the time of one request is over (the same request goes on from there), `COLAB_TOPIC_FILES` without Remote if there are files or comments,
   `COLAB_CAPACITY` when a page does not take the files and the record, `COLAB_SPACE_FULL`, `COLAB_TOPIC_DELETED` when the
   topic's page was deleted, and `COLAB_TOPIC_UNKNOWN`. Room for the files is looked at before the topic gets a page, also by
   `--check`. Files that a try listed which was cut off go when the next one does not need them.

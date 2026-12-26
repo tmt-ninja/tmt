@@ -67,6 +67,7 @@ var refusals = map[string]string{
 	"COLAB_TOPIC_DELETED":                "The page that held what this topic had was deleted, so nothing can be brought back from it. To archive a topic that is open, copy it and archive the copy.",
 	"COLAB_TOPIC_FILES":                  "The topic's files, or the record of its comments, could not be moved, so nothing was changed. This needs tmt remote: start it with tmt remote up, then run the command again.",
 	"COLAB_TOPIC_LOCKED":                 "An agent is at work in this topic, so it stayed as it is. tmt colab show PAGE --json shows who, in locks. Run the command again when that is done.",
+	"COLAB_TOPIC_UNFINISHED":             "Not all files are moved yet, so the topic is as it was. Run the command again: it goes on from there.",
 	"COLAB_TOPIC_UNKNOWN":                "The page has no such topic. tmt colab block ls PAGE --topics lists them.",
 	"COLAB_SHARED":                       "This page is shared, so it was not changed here: its text is on the share service now. Change it there. tmt colab share stop PAGE ends the sharing and brings the text back into this page.",
 	"COLAB_SHARE_ADDRESS_UNKNOWN":        "The page has no such address, or its secret is not known here any more, so nothing was changed. tmt colab share ls PAGE lists the open addresses; tmt colab share address PAGE makes a new one.",

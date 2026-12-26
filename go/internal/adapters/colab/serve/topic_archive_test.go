@@ -34,6 +34,13 @@ func (f *fixture) topic(t *testing.T, operation string, check bool, want int) (T
 	}
 	code, raw, err := Post(t.Context(), f.root, TopicsPath, wire(t, ask))
 	must(t, err)
+	for range 9 { // as the command does
+		if code != 503 || !strings.Contains(string(raw), "COLAB_TOPIC_UNFINISHED") {
+			break
+		}
+		code, raw, err = Post(t.Context(), f.root, TopicsPath, wire(t, ask))
+		must(t, err)
+	}
 	if code != want {
 		t.Fatal(code, string(raw))
 	}
@@ -472,6 +479,29 @@ func TestATopicWithAsManyFilesAsAPageTakes(t *testing.T) {
 	f.topic(t, "archive", false, 200)
 	if got, err := f.Server.fileOf(t.Context(), id(71), colabschema.TopicRecordOf(f.contentOf(t, id(71)))); err != nil || strings.Count(string(got), "Is it ready?") != 2 {
 		t.Fatal(string(got), err)
+	}
+}
+
+// Many files can take longer than one request may. It says so before that time is
+// over, and the next one goes on.
+func TestATopicsFilesGoOnWhereTheTimeEnded(t *testing.T) {
+	f, _ := withFiles(t)
+	var files []wantedFile
+	for n := range 20 {
+		files = append(files, wantedFile{id(400 + n), "part.txt", 1, func() ([]byte, error) { return []byte{byte(n)}, nil }})
+	}
+	listed := func() int {
+		t.Helper()
+		meta := f.contentOf(t, id(1))["meta"].(object)
+		return len(meta["attachments"].([]any))
+	}
+	short, stop := context.WithTimeout(t.Context(), topicStep-time.Second)
+	defer stop()
+	if _, err := f.putFiles(short, id(1), files); !errors.Is(err, errTopicUnfinished) || listed() != 16 {
+		t.Fatal(err, listed())
+	}
+	if _, err := f.putFiles(short, id(1), files); err != nil || listed() != len(files) {
+		t.Fatal(err, listed())
 	}
 }
 

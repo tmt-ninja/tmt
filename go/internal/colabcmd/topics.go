@@ -36,8 +36,10 @@ func (c *command) topic(ctx context.Context, args []string) error {
 	if ask.Operation == "archive" {
 		ask.By = cmp.Or(who.name, "the owner")
 	}
-	var moved serve.TopicMoved
-	if err := c.post(ctx, serve.TopicsPath, ask, &moved); err != nil {
+	moved, err := goOn("COLAB_TOPIC_UNFINISHED", func() (moved serve.TopicMoved, err error) {
+		return moved, c.post(ctx, serve.TopicsPath, ask, &moved)
+	})
+	if err != nil {
 		return err
 	}
 	if c.json {
@@ -111,4 +113,16 @@ func tellTopic(out io.Writer, ask serve.TopicAsk, m serve.TopicMoved) error {
 	}
 	_, err := fmt.Fprintln(out, strings.Join(said, "\n"))
 	return err
+}
+
+// goOn asks again where one request ran out of time, as with many files. code is
+// what the refusal says then.
+func goOn[T any](code string, ask func() (T, error)) (out T, err error) {
+	for range 10 {
+		out, err = ask()
+		if refused := (refusal{}); !errors.As(err, &refused) || refused.code != code {
+			break
+		}
+	}
+	return out, err
 }

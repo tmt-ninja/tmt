@@ -70,11 +70,16 @@ var (
 	errTopicLocked  = codedError{http.StatusConflict, "COLAB_TOPIC_LOCKED", colabstore.ErrConflict}
 	errTopicMoving  = codedError{http.StatusConflict, "COLAB_TOPIC_BUSY", colabstore.ErrConflict}
 	errTopicDeleted = codedError{http.StatusConflict, "COLAB_TOPIC_DELETED", colabstore.ErrInvalid}
-	errTopicNoRoom  = codedError{http.StatusConflict, "COLAB_CAPACITY", colabstore.ErrCapacity}
+	// The same request again goes on from there.
+	errTopicUnfinished = codedError{http.StatusServiceUnavailable, "COLAB_TOPIC_UNFINISHED", context.DeadlineExceeded}
+	errTopicNoRoom     = codedError{http.StatusConflict, "COLAB_CAPACITY", colabstore.ErrCapacity}
 )
 
 // topicTries is how often a topic that people write in is read again.
 const topicTries = 5
+
+// topicStep is the time that putting some files on a page can take.
+const topicStep = 20 * time.Second
 
 func (s *Server) topicRequest(ctx context.Context, raw []byte) (any, error) {
 	var ask TopicAsk
@@ -98,6 +103,9 @@ func (s *Server) topicRequest(ctx context.Context, raw []byte) (any, error) {
 		out, err = s.bringTopicBack(ctx, ask)
 	default:
 		return nil, colabstore.ErrInvalid
+	}
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = errTopicUnfinished
 	}
 	if err != nil {
 		return nil, topicRefusal(err)
@@ -564,6 +572,11 @@ func (s *Server) putFiles(ctx context.Context, id string, files []wantedFile) (n
 		if len(some) == 16 || len(some) > 0 && size+f.bytes > colabmodel.AttachmentPlaintextBytes {
 			if err = list(); err != nil {
 				return nil, err
+			}
+			// Time that runs out in a step leaves files that no page lists, so
+			// none is begun late.
+			if end, limited := ctx.Deadline(); limited && time.Until(end) < topicStep {
+				return nil, errTopicUnfinished
 			}
 		}
 		data, err := f.read()
