@@ -83,8 +83,8 @@ test('a mockup is drawn on with Chat closed, given, sent, and leads back', async
     Array.from({ length: 40 }, (_, at) => {
       const turn = (at / 39) * 2 * Math.PI;
       return [
-        x + width * (0.5 + 0.56 * Math.cos(turn)),
-        y + height * (0.5 + 0.56 * Math.sin(turn)),
+        x + width * (0.5 + 0.62 * Math.cos(turn)),
+        y + height * (0.5 + 0.62 * Math.sin(turn)),
       ] as const;
     }),
   );
@@ -305,6 +305,7 @@ test('what every tool draws comes back from the kept items alone', async ({ page
   await page.keyboard.type('Two words');
   await press('Escape');
   await press('n');
+  await expect(page.locator('textarea.excalidraw-wysiwyg')).toBeFocused();
   await page.keyboard.type('A note');
   await press('Escape');
   await count(9);

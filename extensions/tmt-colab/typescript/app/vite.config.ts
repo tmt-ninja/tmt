@@ -350,7 +350,15 @@ export default defineConfig(({ mode }) => ({
             // Its lazy routes (Design, #5866) split into chunks. They go under assets/ beside it:
             // the native app inventory admits no script at the build's root.
             rollupOptions: {
-              output: { chunkFileNames: 'assets/colab-module-[name]-[hash].js', ...diagramChunk },
+              output: {
+                chunkFileNames: 'assets/colab-module-[name]-[hash].js',
+                // The board's fonts are the same files as the app's own; the styles keep their name.
+                assetFileNames: ({ names }) =>
+                  names[0]?.endsWith('.woff2')
+                    ? 'assets/[name]-[hash][extname]'
+                    : 'assets/colab-module[extname]',
+                ...diagramChunk,
+              },
             },
           }
         : mode === 'runtime'
