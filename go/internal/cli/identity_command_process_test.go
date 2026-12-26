@@ -381,7 +381,7 @@ func TestIdentityCommandProcessValidation(t *testing.T) {
 		forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 			writeFixture(t, w.database, "not a sqlite database")
 			failure := w.errorOf(w.run("identity", "list", "--json"), 1, "IDENTITY_ERROR")
-			if failure["message"] != "Could not complete the identity operation." || readFixture(t, w.database) != "not a sqlite database" {
+			if failure["message"] != "Could not complete the identity operation. The store's file is damaged." || readFixture(t, w.database) != "not a sqlite database" {
 				t.Fatalf("%v", failure)
 			}
 		})
