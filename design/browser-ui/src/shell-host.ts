@@ -1,5 +1,4 @@
 import {
-  pageHome,
   forgetShellAnswer,
   loadShellAnswer,
   mountShell,
@@ -310,9 +309,9 @@ export function appHref(routes: readonly ShellRoute[], href: string, id?: string
   const base = owner?.paths.at(-1);
   if (!base) return href;
   if (!mounted) return `${url.origin}${base}`;
-  if (base === pageHome && mounted.module === 'colab') {
+  if (base === '/page/' && mounted.module === 'colab') {
     const rest = mounted.rest.replace(/^(?:pages|short|p)\/([^/]+)$/, '$1');
-    return `${url.origin}${pageHome}${rest}${url.search}${url.hash}`;
+    return `${url.origin}${base}${rest}${url.search}${url.hash}`;
   }
   return `${url.origin}${base.replace(/\/?$/, '/')}${mounted.rest}${url.search}${url.hash}`;
 }

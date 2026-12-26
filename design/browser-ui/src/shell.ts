@@ -312,9 +312,13 @@ export async function loadShellAnswer(address: string): Promise<ShellAnswer | un
 }
 
 /** Public page addresses are independent of the paired extension mount. */
-export const pageBase = '/page';
+// During a rolling upgrade the door can still open this document at the old address.
+export const pageBase = /^\/colab(?:\/|$)/.test(globalThis.location?.pathname ?? '')
+  ? '/colab'
+  : '/page';
 export const pageHome = pageBase + '/';
-export const pagePath = (selector: string) => pageHome + encodeURIComponent(selector);
+export const pagePath = (selector: string) =>
+  pageHome + (pageBase === '/colab' ? 'p/' : '') + encodeURIComponent(selector);
 
 /**
  * The one rail (spec c5ccd17a): the same items in the same order on every page, whatever module

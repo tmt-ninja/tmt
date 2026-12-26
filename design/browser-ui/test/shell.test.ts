@@ -809,3 +809,32 @@ it('maps private page mounts to one selector without losing the query or fragmen
   expect(pagePath('T-8F4A10')).toBe('/page/T-8F4A10');
   expect(pagePath('a/b')).toBe('/page/a%2Fb');
 });
+
+it('uses the entry the door served during a rolling upgrade', async () => {
+  const previous = location.href;
+  try {
+    history.replaceState(null, '', '/colab/p/W-116');
+    vi.resetModules();
+    const shell = await import('../src/shell.js');
+    expect(shell.pageHome).toBe('/colab/');
+    expect(shell.pagePath('W-116')).toBe('/colab/p/W-116');
+    const routes = [
+      {
+        id: 'colab',
+        rail: 'colab',
+        paths: ['/colab', shell.pageHome],
+        load: async () => {
+          throw new Error('unexpected load');
+        },
+      },
+    ];
+    const mount = 'https://example.test/r/abcdefghijklmnop/x/colab/';
+    for (const prefix of ['p/', 'pages/', 'short/'])
+      expect(appHref(routes, mount + prefix + '12345678')).toBe(
+        'https://example.test/colab/' + prefix + '12345678',
+      );
+  } finally {
+    history.replaceState(null, '', previous);
+    vi.resetModules();
+  }
+});
