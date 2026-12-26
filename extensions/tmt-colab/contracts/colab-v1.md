@@ -4449,7 +4449,8 @@ refuses every type that it does not know.
 - Its `text` is its title, with marks. Its parent is always `root`. It holds every block but another topic; a card in it holds
   what a card holds. So a block can be two levels under it, and a deleted block takes off the page all that is under it, at
   any depth.
-- Props, all optional: `code`, by the rule of a marked heading above, and unique together with those codes; `progress`, as a
+- Props, all optional: `code`, by the rule of a marked heading above, and unique together with those codes, but a new one
+  has at least 6 digits, since it names the topic in the whole space; a heading that has a code keeps it; `progress`, as a
   heading's; `owner`
   `{id, name}`, as a page's owner; `archived` `{at, by}`, a time in milliseconds and a name.
 - With `archived` it is the line that is left on the page, and the page and the export show it so. Its blocks are on a page with

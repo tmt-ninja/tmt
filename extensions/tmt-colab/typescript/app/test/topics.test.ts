@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { topicCodes, topicMembers } from '../src/topics.js';
+import { topicCodes, topicDigits, topicMembers } from '../src/topics.js';
 import type { BlockRecord } from '../src/block-model.js';
 import { BlockTree } from '../src/block-tree.js';
 import { blockMenuActions, mayBeTopic } from '../src/use-block-editing.js';
@@ -54,6 +54,16 @@ it('keeps an assigned short topic code when a new heading shares its prefix', ()
   const first = 'abcd1000-0000-4000-8000-000000000001';
   const second = 'abcd2000-0000-4000-8000-000000000002';
   const legacy = { id: first, type: 'heading', props: { topic: true } };
+  // A topic block's code is its address in the space, so a new one is longer; one it has stays.
+  const block = { id: first, type: 'topic', props: {} };
+  expect(topicCodes([block]).get(first)).toBe(`T-${topicDigits(first).slice(0, 6)}`);
+  expect(topicCodes([{ ...block, props: { code: 'T-ABCD' } }]).get(first)).toBe('T-ABCD');
+  const beside = {
+    id: second,
+    type: 'topic',
+    props: { code: `T-${topicDigits(first).slice(0, 6)}` },
+  };
+  expect(topicCodes([block, beside]).get(first)).toBe(`T-${topicDigits(first).slice(0, 7)}`);
   expect(topicCodes([legacy]).get(first)).toBe('T-ABCD');
   expect(
     topicCodes([

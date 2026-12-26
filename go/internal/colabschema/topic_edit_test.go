@@ -159,3 +159,24 @@ func TestTopicsKeepTheOrderOfThePage(t *testing.T) {
 		}
 	}
 }
+
+// The code of a new topic names it in the whole space, so it is longer than that
+// of a marked heading. A heading that has a code keeps it.
+func TestANewTopicHasALongerCode(t *testing.T) {
+	first, second := "8f4a1b2c-0000-4000-8000-000000000001", "8f4a1b2c-0000-4000-8000-000000000002"
+	topic := func(props fieldsMap) fieldsMap { return fieldsMap{"type": "topic", "props": props} }
+	mark := fieldsMap{"type": "heading", "props": fieldsMap{"topic": true}}
+	for _, c := range []struct {
+		blocks fieldsMap
+		want   map[string]string
+	}{
+		{fieldsMap{first: mark}, map[string]string{first: "T-8F4A"}},
+		{fieldsMap{first: topic(fieldsMap{})}, map[string]string{first: "T-8F4A1B"}},
+		{fieldsMap{first: topic(fieldsMap{}), second: topic(fieldsMap{})}, map[string]string{first: "T-8F4A1B", second: "T-8F4A1B2"}},
+		{fieldsMap{first: topic(fieldsMap{"code": "T-8F4A"}), second: topic(fieldsMap{})}, map[string]string{first: "T-8F4A", second: "T-8F4A1B"}},
+	} {
+		if got := TopicCodes(c.blocks); !maps.Equal(got, c.want) {
+			t.Error(got, c.want)
+		}
+	}
+}

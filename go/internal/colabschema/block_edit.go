@@ -1024,7 +1024,8 @@ func tableEdit(blocks fieldsMap, id string, props, op fieldsMap, at any, work *b
 }
 
 // TopicCodes returns live topics by ID. Even inactive headings reserve
-// their assigned code. Legacy topics claim the shortest free prefix in ID order.
+// their assigned code. Topics without one claim the shortest free prefix in ID
+// order, a topic block from six digits on: its code is its address in the space.
 func TopicCodes(blocks map[string]any) map[string]string {
 	used := map[string]bool{}
 	active := map[string]string{}
@@ -1048,8 +1049,11 @@ func TopicCodes(blocks map[string]any) map[string]string {
 	}
 	slices.Sort(missing)
 	for _, id := range missing {
-		digits := topicDigits(id)
-		for n := 4; n <= len(digits); n++ {
+		digits, shortest := topicDigits(id), 4
+		if obj(blocks[id])["type"] == blockTopic {
+			shortest = 6
+		}
+		for n := shortest; n <= len(digits); n++ {
 			code := "T-" + digits[:n]
 			if !used[code] {
 				used[code] = true
