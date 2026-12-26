@@ -718,7 +718,7 @@ test('native automatic opening is single-use, strips history and reuses a paired
   expect(response?.headers()['content-security-policy']).toContain("'sha256-");
   expect(response?.headers()['content-security-policy']).not.toContain("'unsafe-inline'");
   // The short page link now redirects into the one TMT app.
-  await page.waitForURL(`${origin}/colab/p/abcd`);
+  await page.waitForURL(`${origin}/page/abcd`);
   const list = () => pairedMachines();
   const paired = list();
   expect(paired).toHaveLength(1);
@@ -859,9 +859,9 @@ test('short public entries preserve the browser URL and map the SDK mount withou
     extension: 'colab',
     mount,
   };
-  // `/colab/...` is a route of the one TMT app: the door serves the app document itself and
+  // `/page/...` is a route of the one TMT app: the door serves the app document itself and
   // forwards nothing; `/sdk/mount` still names Colab's mount for it.
-  for (const path of ['/colab', '/colab/']) {
+  for (const path of ['/page', '/page/']) {
     const address = `${origin}${path}`;
     const response = await page.goto(address);
     expect(response?.status()).toBe(200);
@@ -870,11 +870,17 @@ test('short public entries preserve the browser URL and map the SDK mount withou
     await expect(page.locator('.tmt-ui-shell')).toBeVisible();
     expect(await lookup()).toEqual(colab);
   }
+  for (const old of ['/colab/pages/abcd', '/colab/p/abcd']) {
+    const response = await page.goto(`${origin}${old}?read=a%2Fb#anchor=kept`);
+    expect(response?.request().redirectedFrom()?.url()).toBe(`${origin}${old}?read=a%2Fb`);
+    expect(page.url()).toBe(`${origin}/page/abcd?read=a%2Fb#anchor=kept`);
+    expect(await lookup()).toEqual(colab);
+  }
   // A short page link redirects into the app; the browser keeps its fragment.
   const short = await page.goto(`${origin}/p/abcd#t=thread-canary`);
   expect(short?.status()).toBe(200);
   expect(short?.request().redirectedFrom()?.url()).toBe(`${origin}/p/abcd`);
-  expect(page.url()).toBe(`${origin}/colab/p/abcd#t=thread-canary`);
+  expect(page.url()).toBe(`${origin}/page/abcd#t=thread-canary`);
   expect(await lookup()).toEqual(colab);
   // The reader stays the forwarded public entry, its URL untouched.
   const address = `${origin}/read/abcd#read-canary`;
@@ -896,7 +902,7 @@ test('short public entries preserve the browser URL and map the SDK mount withou
   expect(network.every((url) => !url.includes('#'))).toBe(true);
   // BFCache restoration need not return a new network response.
   await page.goBack();
-  expect(page.url()).toBe(`${origin}/colab/p/abcd#t=thread-canary`);
+  expect(page.url()).toBe(`${origin}/page/abcd#t=thread-canary`);
   await page.goForward();
   expect(page.url()).toBe(address);
   await expect(page.locator('#context')).toHaveText('none');

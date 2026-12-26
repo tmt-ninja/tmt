@@ -108,7 +108,7 @@ answers or upgrades, also for mounts added after startup. Colab stays on the loo
 build with the `networkcolab` tag, which no release step may name, adds the owner's mount for the
 browser proof and the security review of #8762:
 
-- It serves `/colab/…`, a redirect from `/` to it, which is public and shows nothing, the redirect `/p/<id>`,
+- It serves `/page/…`, a redirect from `/` to it, which is public and shows nothing, the legacy redirects from `/colab` and `/p/<id>`,
   `/sdk/shell.js` and `<prefix>/x/colab/`. The home, Remote,
   settings, Digest and reader routes, the owner reads and diagnostics stay 404.
 - All but the mount carry no authority. Every request to the mount, including assets, file reads and
@@ -151,9 +151,8 @@ request the error `REMOTE_OTHER_PORT`. Neither repeats anything of the request. 
 **Colab origins (#7353).** A space's Colab origin set is exactly this door's origin,
 `http://127.0.0.1:<port>`, which is also the origin the Colab app is served from, so a page reads it as
 `location.origin` and the door serves no origin list. Loopback has no LAN binding, tunnel host or separate
-short-link host: short links are paths on this origin. On it, a Colab page link is `/p/<id>` (redirected
-to `/colab/p/<id>`), `/colab/p/<id>` or the reader entry `/read/<linkId>`, with `<id>` and `<linkId>` 4 to
-64 of `[A-Za-z0-9_-]`. Any other origin, including `localhost:<port>`, IPv6 loopback, another scheme or
+short-link host: short links are paths on this origin. A page opens at `/page/<selector>` or through the legacy redirects below.
+The reader entry stays `/read/<linkId>` with 4 to 64 characters from `[A-Za-z0-9_-]`. Any other origin, including `localhost:<port>`, IPv6 loopback, another scheme or
 another port, is an outside link. Recognizing an origin only decides how a link is displayed; it grants
 nothing. The network binding publishes its origin through the owner read above. [`colab-origins-v1.json`](colab-origins-v1.json) holds the accepted and refused forms;
 the Remote tests check them against the door's own routes.
@@ -166,7 +165,7 @@ the Remote tests check them against the door's own routes.
 | `POST /pair`      | Enrollment fields/proofs for an already machine-opened local offer; no client-created offer.           |
 
 The Remote-owned short-entry table forwards exactly `GET /read/<id>` in place to Colab's public
-mount entry, without a Remote redirect. `/colab/…` is a route of the
+mount entry, without a Remote redirect. `/page/…` is a route of the
 [TMT web app](#public-browser-routes) and `/p/<id>` redirects into it; neither is forwarded. IDs contain exactly 4–64 ASCII `[0-9A-Za-z_-]` characters; on `/read/<id>`, query,
 `tmt-session`, extra segments and upgrades refuse. Thread targets and reader capabilities
 stay in browser fragments, never server paths. Navigation permits absent Origin or the
@@ -189,7 +188,7 @@ register entries in that static table; declared `rootAppFamily` navigation is se
 Browser assets live at the door root, disjoint from the route prefix, under the same Host, path and
 framing rules. The door serves one TMT web app: GET/HEAD of exactly `/`, `/settings`, `/settings/`,
 `/remote`, `/remote/`, `/remote/overview`, `/remote/members`, `/remote/my-devices`, `/remote/settings`,
-`/digest`, `/digest/`, `/colab`, `/colab/`, `/colab/<segments>`,
+`/digest`, `/digest/`, `/page`, `/page/`, `/page/<segments>`,
 and root app families admitted from an extra module description below (each suffix segment
 `[A-Za-z0-9_-]+`, at most 160 bytes after the family plus `/`) answer the same static
 `shell.html`, whose only script is `/sdk/shell.js`. Roots require an explicit admitted
@@ -197,7 +196,11 @@ description, never a catch-all; `/sdk/*`, `/x/`, `/read/`, `/pair` and `/r/` kee
 and the document reads no cookie or session. Its policy is the pairing page policy below plus only
 what the Colab route needs in the same document, `img-src 'self' data:`, `worker-src 'self'` and
 `frame-src 'self'`, with `object-src 'none'`; it is no wider than Colab's mounted document policy.
-`GET /p/<id>` answers 308 with `Location: /colab/p/<id>` (its query kept) and an empty body; a
+GET and HEAD of `/p/<id>`, `/colab/p/<id>` and `/colab/pages/<id>` redirect directly to
+`/page/<id>`. Both `/colab` and `/colab/` lead to `/page/`. Other admitted `/colab/<segments>`
+paths keep their suffix under `/page/`. Each redirect answers 308 with an empty body and
+the original query bytes. Fragments stay in the browser. The door never reads a page catalog.
+The short form `/p/<id>` also accepts a single letter, hyphen and digit 1–9. A
 malformed `/p` path receives the generic HTML 404 page. App/`/p/<id>` queries: `key=value` split on `&`; unreserved keys except
 `tmt-session`; values: unreserved, `+`, `*` or `%HH` (hex). Bad pairs/escapes/escaped keys: 400.
 Remote never decodes; app/308 queries are byte-exact. The client router switches routes in that
@@ -259,7 +262,7 @@ fallbacks without network fonts. Protocol refusals below `/r/` remain JSON. `GET
 build, so it is not cached across upgrades. `POST /sdk/mount` takes exactly `{path}` from a page on
 the door's own origin and answers `{machineId, windowId, address, extension, mount}`: this run's
 identity and the mounted extension that contains `path`, including a valid enabled public short
-entry in the same Remote-owned table, the primary `/colab/…` app family, or an
+entry in the same Remote-owned table, the primary `/page/…` app family, its `/colab` aliases, or an
 admitted extra's declared root app family mapped to that extra's own extension, or null. It
 scopes honest use, such as which extension a page certifies keys for, and is not a security
 boundary: mounted extensions share one browser trust domain and only owner-installed extensions
@@ -715,7 +718,7 @@ server challenge (32 lowercase hex characters). No private key is included in a 
 `tmt remote open [short-target]` opens the local door (default `/remote/`). `open` and `pair`
 start Remote in the background if it is not running, with the loopback entry only, and say so on
 standard error. If Remote is turned off, they refuse. `launch` never starts it. Targets are the
-[web app routes](#public-browser-routes), `/p/<id>` or `/read/<id>`; query/fragment,
+[web app routes](#public-browser-routes), their legacy `/colab` aliases, `/p/<id>` or `/read/<id>`; query/fragment,
 protocol/mount paths and external redirects refuse. Human output contains only the canonical
 origin plus short target. `--json` alone returns the versioned result without opening. For this
 Remote page opener, explicit `--open` overrides that JSON suppression; `--no-open` always wins.
@@ -2266,7 +2269,7 @@ lowercase alphanumeric/hyphen name falls back to `box`, never an SVG or URL. Pat
 escape. The door resolves paths inside that module's own mount, never another module,
 with one declared navigation exception: an extra's optional `rootAppFamily` is one
 absolute segment `/[a-z0-9-]{1,32}`, without a trailing slash. It cannot claim the door's
-reserved roots (`colab`, `remote`, `digest`, `settings`, `sdk`, `x`, `r`, `read`,
+reserved roots (`page`, `colab`, `remote`, `digest`, `settings`, `sdk`, `x`, `r`, `read`,
 `pair`, `p`, `join`); `/__` and other nonmatching segments are invalid too. Invalid claims
 refuse the whole description. If multiple live descriptions claim the same family,
 none receives that root: their extra navigation stays mounted and the composed claim

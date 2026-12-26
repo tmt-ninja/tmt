@@ -17,7 +17,7 @@ func extended(extra string) []byte {
 	return []byte(strings.TrimSuffix(goodDescription, "}") + `,"homePage":"/home","modules":[` + extra + `]}`)
 }
 func TestRootClaimsAndCollectionBounds(t *testing.T) {
-	for _, f := range []string{"", "/", "//design", "/d/", "/d/a", "/../d", "/%64", "/__", "/sdk", "/x", "/r", "/read", "/pair", "/p", "/join", "/colab", "/remote", "/digest", "/settings", "/" + strings.Repeat("a", 33)} {
+	for _, f := range []string{"", "/", "//design", "/d/", "/d/a", "/../d", "/%64", "/__", "/sdk", "/x", "/r", "/read", "/pair", "/p", "/join", "/page", "/colab", "/remote", "/digest", "/settings", "/" + strings.Repeat("a", 33)} {
 		if _, ok := description(extended(strings.Replace(design, "/design", f, 1))); ok {
 			t.Error(f)
 		}

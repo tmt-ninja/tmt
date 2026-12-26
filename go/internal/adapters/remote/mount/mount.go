@@ -17,6 +17,7 @@ import (
 
 const (
 	extension    = "colab"
+	PageRoot     = "/page"
 	maxBody      = 64 << 10
 	maxReply     = 16 << 20
 	maxTunnels   = 16
@@ -162,10 +163,15 @@ func AppFamily(path, family string) bool {
 	return true
 }
 
+// PageRoute includes the old public family so existing links can reach the redirect.
+func PageRoute(path string) bool {
+	return AppFamily(path, PageRoot) || AppFamily(path, "/colab")
+}
+
 func (m *Mounts) ExtensionOf(target string) (name, path string, ok bool) {
 	bare, _, _ := strings.Cut(target, "?")
 	bare, _, _ = strings.Cut(bare, "#")
-	if strings.HasPrefix(bare, m.path()) || PublicEntry(target) || AppFamily(bare, "/colab") {
+	if strings.HasPrefix(bare, m.path()) || PublicEntry(target) || PageRoute(bare) {
 		return extension, m.path(), true
 	}
 	return "", "", false

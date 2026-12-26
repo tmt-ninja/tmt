@@ -119,7 +119,7 @@ func (s *Site) Admit(r *http.Request) (int, *Reply) {
 			if !s.cfg.OwnerOnly || r.Method != "GET" || Upgrade(r) {
 				return s.Routes.Admit(r)
 			}
-			return 0, &Reply{Status: http.StatusFound, Header: [][2]string{{"location", "/colab/"}}}
+			return 0, &Reply{Status: http.StatusFound, Header: [][2]string{{"location", mount.PageRoot + "/"}}}
 		case n.Prefix + "/join":
 			if r.Method != "GET" || Upgrade(r) || foreign(r, n.Origin) {
 				return 0, Empty(403)

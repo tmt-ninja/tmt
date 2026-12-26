@@ -141,7 +141,7 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 	if got := get(loopback, loopback, prefix+"/join"); got != 404 {
 		t.Fatalf("network enrolment on loopback = %d", got)
 	}
-	for _, path := range []string{"/", "/remote/", "/remote/pair", "/remote/settings", "/colab/", "/p/abcd", "/read/abcd", "/sdk/mount",
+	for _, path := range []string{"/", "/remote/", "/remote/pair", "/remote/settings", "/page/", "/colab/", "/p/abcd", "/read/abcd", "/sdk/mount",
 		prefix + "/x/colab/", prefix + "/x/colab/page", prefix + "/x/-/diagnostics", prefix + "/x/-/members"} {
 		if got := get(backend, public, path); got != 404 {
 			t.Errorf("network entry %s = %d", path, got)
@@ -150,7 +150,7 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 
 	// A paired browser reads the current window here to sign in again. The
 	// answer has no mount, although Colab is mounted on this machine.
-	r, err := http.NewRequestWithContext(ctx, "POST", "http://"+backend+"/sdk/mount", strings.NewReader(`{"path":"/colab/"}`))
+	r, err := http.NewRequestWithContext(ctx, "POST", "http://"+backend+"/sdk/mount", strings.NewReader(`{"path":"/page/"}`))
 	if err != nil {
 		t.Fatal(err)
 	}

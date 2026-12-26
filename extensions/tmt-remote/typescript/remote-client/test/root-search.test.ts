@@ -6,7 +6,7 @@ import { navigationSnapshot, RootSearch, type SearchModule } from '../src/root-s
 const here = 'https://door.test/remote/';
 const rail: ShellItem[] = [
   { id: 'home', label: 'Home', href: '/', icon: 'house', current: false },
-  { id: 'colab', label: 'Colab', href: '/colab/', icon: 'file-text', current: false },
+  { id: 'colab', label: 'Colab', href: '/page/', icon: 'file-text', current: false },
   { id: 'remote', label: 'Remote', href: '/remote/', icon: 'monitor-smartphone', current: true },
   { id: 'settings', label: 'TMT settings', href: '/settings/', icon: 'settings', current: false },
 ];
@@ -15,12 +15,12 @@ const answer: ShellAnswer = {
   modules: [
     {
       extension: 'colab',
-      rail: { label: 'Colab', icon: 'file-text', path: '/colab/', order: 1 },
+      rail: { label: 'Colab', icon: 'file-text', path: '/page/', order: 1 },
       menu: [
-        { id: 'pages', label: 'Pages', path: '/colab/' },
+        { id: 'pages', label: 'Pages', path: '/page/' },
         { id: 'foreign', label: 'Foreign', path: 'https://other.test/' },
       ],
-      settings: [{ id: 'settings', label: 'Colab settings', path: '/colab/settings' }],
+      settings: [{ id: 'settings', label: 'Colab settings', path: '/page/settings' }],
     },
   ],
 };
@@ -40,7 +40,7 @@ it('offers only described, admitted navigation and keeps unknown distinct from e
     'settings',
   ]);
   expect(snapshot.items.find((item) => item.key === 'colab:pages')).toMatchObject({
-    href: '/colab/',
+    href: '/page/',
     icon: 'file-text',
     detail: 'Colab',
   });
@@ -51,7 +51,7 @@ it('selects the primary description even when an extra appears before it', () =>
   const extra = {
     ...primary,
     module: 'design',
-    menu: [{ id: 'wrong', label: 'Design only', path: '/colab/design/' }],
+    menu: [{ id: 'wrong', label: 'Design only', path: '/page/design/' }],
     settings: [],
   };
   const snapshot = navigationSnapshot(
@@ -129,8 +129,8 @@ it('prefetches once without admitting a Colab session; repeated opens share one 
   expect(f.options().placeholder).toBe('Search TMT…');
   expect(f.options().registry.groups()[0]?.key).toBe('navigation');
   await f.options().navigate('a/b');
-  expect(f.events.at(-1)).toBe('/colab/pages/a%2Fb');
-  expect(f.options().projectHref('a & b')).toBe('/colab/?scope=a%20%26%20b');
+  expect(f.events.at(-1)).toBe('/page/a%2Fb');
+  expect(f.options().projectHref('a & b')).toBe('/page/?scope=a%20%26%20b');
   f.search.dispose();
   expect(f.events.slice(-2)).toEqual(['dispose', 'remove']);
 });
