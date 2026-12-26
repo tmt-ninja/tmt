@@ -1,0 +1,72 @@
+import { expect, it } from 'vite-plus/test';
+import { placeFor, reveal, type Box, type Lying } from '../src/board/place.js';
+
+const box = (x: number, y: number, width: number, height: number): Box => ({
+  left: x,
+  top: y,
+  right: x + width,
+  bottom: y + height,
+});
+const words = (...at: [number, number, number, number]): Lying => ({ ...box(...at), is: 'words' });
+const thing = (...at: [number, number, number, number]): Lying => ({ ...box(...at), is: 'thing' });
+const line = (...at: [number, number, number, number]): Lying => ({ ...box(...at), is: 'line' });
+const view = box(0, 0, 400, 600);
+
+it('leaves a paste where the pointer is when the place is free', () => {
+  expect(placeFor(box(100, 100, 80, 20), view, [])).toEqual([100, 100]);
+  expect(placeFor(box(100, 100, 80, 20), view, [words(100, 130, 80, 20)])).toEqual([100, 100]);
+  // In a box, on a picture or beside a line that goes past it.
+  expect(placeFor(box(100, 100, 80, 20), view, [thing(50, 50, 200, 200)])).toEqual([100, 100]);
+  expect(placeFor(box(100, 100, 80, 20), view, [line(50, 50, 200, 200)])).toEqual([100, 100]);
+});
+
+it('puts a paste beside the last one, as near as it can', () => {
+  const lying: Lying[] = [];
+  for (let n = 0; n < 6; n += 1) {
+    const [x, y] = placeFor(box(100, 100, 80, 20), view, lying);
+    for (const one of lying)
+      expect(x + 80 <= one.left || x >= one.right || y + 20 <= one.top || y >= one.bottom).toBe(
+        true,
+      );
+    expect(Math.hypot(x - 100, y - 100)).toBeLessThan(110);
+    lying.push(words(x, y, 80, 20));
+  }
+  // The same line, box or picture once more is not one on which the other lies.
+  expect(placeFor(box(100, 100, 80, 20), view, [line(100, 100, 80, 20)])).not.toEqual([100, 100]);
+  expect(placeFor(box(100, 100, 80, 20), view, [thing(100, 100, 80, 20)])).not.toEqual([100, 100]);
+});
+
+it('keeps a paste in the view at each edge, and shows the start of a large one', () => {
+  for (const [x, y] of [
+    [-60, 200],
+    [380, 200],
+    [200, -15],
+    [200, 595],
+    [390, 590],
+  ] as const) {
+    const [left, top] = placeFor(box(x, y, 80, 20), view, []);
+    expect(reveal(box(left, top, 80, 20), view)).toEqual([0, 0]);
+  }
+  expect(placeFor(box(-100, -400, 600, 1000), view, [])).toEqual([0, 0]);
+});
+
+it('goes out of a full view and says how far the view has to follow', () => {
+  const full = [words(0, 0, 400, 600)];
+  const [x, y] = placeFor(box(100, 100, 80, 20), view, full);
+  expect(y >= 612 || y <= -32 || x >= 412 || x <= -92).toBe(true);
+  const [across, down] = reveal(box(x, y, 80, 20), view);
+  const next = box(across, down, 400, 600);
+  expect(reveal(box(x, y, 80, 20), next)).toEqual([0, 0]);
+});
+
+it('stays quick on a crowded board', () => {
+  const crowd = Array.from({ length: 2000 }, (_, n) =>
+    words((n % 50) * 8, Math.floor(n / 50) * 15, 7, 14),
+  );
+  const from = performance.now();
+  const [x, y] = placeFor(box(100, 100, 80, 20), view, crowd);
+  expect(performance.now() - from).toBeLessThan(500);
+  expect(
+    crowd.some((one) => x < one.right && x + 80 > one.left && y < one.bottom && y + 20 > one.top),
+  ).toBe(false);
+});

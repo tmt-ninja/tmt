@@ -29,6 +29,7 @@ import {
   smallPicture,
   withoutAddresses,
 } from './pictures.js';
+import { placeFor, reveal, type Box, type Lying } from './place.js';
 import { type Item } from './record.js';
 import { afterBoth, drawBoard, editScene, followScene, lineStyle, toneNotes } from './scene.js';
 import {
@@ -132,6 +133,32 @@ const bounds = (elements: readonly ExcalidrawElement[]) => {
   };
 };
 
+const lying = (one: ExcalidrawElement): Lying => ({
+  ...reachOf(one),
+  is:
+    one.type === 'text'
+      ? 'words'
+      : one.type === 'arrow' || one.type === 'line' || one.type === 'freedraw'
+        ? 'line'
+        : 'thing',
+});
+/** What the person sees of the board, without its edge and the tools at its foot. */
+const viewOf = (api: ExcalidrawImperativeAPI): Box => {
+  const { scrollX, scrollY, zoom, width, height } = api.getAppState();
+  return {
+    left: 12 / zoom.value - scrollX,
+    top: 12 / zoom.value - scrollY,
+    right: (width - 12) / zoom.value - scrollX,
+    bottom: (height - 76) / zoom.value - scrollY,
+  };
+};
+/** Where the view has to go to show this, when it does not yet. */
+const follow = (api: ExcalidrawImperativeAPI, box: Box) => {
+  const [across, down] = reveal(box, viewOf(api));
+  const { scrollX, scrollY } = api.getAppState();
+  return across || down ? { scrollX: scrollX - across, scrollY: scrollY - down } : {};
+};
+
 /** What is selected and still there: the component keeps the ids of things that have gone. */
 const chosen = (api: ExcalidrawImperativeAPI) => {
   const { selectedElementIds: ids } = api.getAppState();
@@ -217,6 +244,8 @@ export function BoardCanvas({
 
   /** The drawing as the component told it last: it is gone from there before this one is. */
   const latest = useRef<readonly ExcalidrawElement[]>(undefined);
+  /** While a paste is on its way: what was on the board before it, or came from somebody else. */
+  const pasteBefore = useRef<Set<string>>(undefined);
   const handed = useRef<number>(undefined);
   /** The board's own name for each picture that it has. A picture has another one until then. */
   const stored = useRef(
@@ -360,12 +389,14 @@ export function BoardCanvas({
       const { scrollX: x, scrollY: y, zoom } = api.getAppState();
       return { x, y, zoom: zoom.value };
     };
-    const change = (elements: readonly ExcalidrawElement[]) =>
+    const change = (elements: readonly ExcalidrawElement[]) => {
+      for (const { id } of elements) pasteBefore.current?.add(id);
       // One entry in the component's own undo, so one press takes an agent's drawing back.
       api.updateScene({
         elements: toneNotes(elements, darkRef.current) ?? elements,
         captureUpdate: CaptureUpdateAction.IMMEDIATELY,
       });
+    };
     const reversible = (run: () => void) => {
       const all = () => new Map(api.getSceneElements().map((one) => [one.id, { ...one }] as const));
       const before = all();
@@ -499,14 +530,27 @@ export function BoardCanvas({
         const first = surface.current;
         if (first && !api.getSceneElements().length) first.dataset.arriving = '';
         const { right, top } = bounds(api.getSceneElements());
-        const by = Math.min(1, 720 / width);
+        // One that comes to a place in the view fits into it, unless that made it too small to read.
+        const view = viewOf(api);
+        const fits = Math.min((view.right - view.left) / width, (view.bottom - view.top) / height);
+        const by = Math.min(1, 720 / width, middle ? Math.max(fits, 240 / width) : 1);
         const [across, down] = [Math.round(width * by), Math.round(height * by)];
         const { scrollX, scrollY, zoom, offsetLeft, offsetTop } = api.getAppState();
+        const boxAt = (left: number, top: number) => ({
+          left,
+          top,
+          right: left + across,
+          bottom: top + down,
+        });
         const corner = middle
-          ? [
-              Math.round((middle[0] - offsetLeft) / zoom.value - scrollX - across / 2),
-              Math.round((middle[1] - offsetTop) / zoom.value - scrollY - down / 2),
-            ]
+          ? placeFor(
+              boxAt(
+                (middle[0] - offsetLeft) / zoom.value - scrollX - across / 2,
+                (middle[1] - offsetTop) / zoom.value - scrollY - down / 2,
+              ),
+              view,
+              api.getSceneElements().map(lying),
+            ).map(Math.round)
           : [right + GAP, top];
         const item = {
           id: crypto.randomUUID(),
@@ -536,7 +580,12 @@ export function BoardCanvas({
           ]);
         api.setActiveTool({ type: middle ? 'selection' : 'freedraw' });
         if (middle)
-          api.updateScene({ appState: { selectedElementIds: { [item.id]: true } } as never });
+          api.updateScene({
+            appState: {
+              selectedElementIds: { [item.id]: true },
+              ...follow(api, boxAt(corner[0]!, corner[1]!)),
+            } as never,
+          });
         const ready = new Image();
         ready.src = dataURL;
         await ready.decode().catch(() => undefined);
@@ -580,6 +629,7 @@ export function BoardCanvas({
             behind.current.set(id, { base: behind.current.get(id)?.base ?? was, theirs });
         }
         const next = followScene(api.getSceneElements(), before, after, busy);
+        for (const { id } of next) pasteBefore.current?.add(id);
         api.updateScene({
           elements: toneNotes(next, darkRef.current) ?? next,
           captureUpdate: CaptureUpdateAction.NEVER,
@@ -781,7 +831,7 @@ export function BoardCanvas({
     send({ key: redo ? 'Z' : 'z', code: 'KeyZ', shiftKey: redo, ctrlKey: !mac, metaKey: mac });
     focus();
   };
-  const paste = (clipboardData: DataTransfer) =>
+  const dispatchPaste = (clipboardData: DataTransfer) =>
     surface.current
       ?.querySelector('.excalidraw-container')
       ?.dispatchEvent(
@@ -794,15 +844,57 @@ export function BoardCanvas({
     text.setData('text/plain', pasted.current);
     const mac = /Mac|iPhone|iPad/.test(navigator.platform);
     send({ key: 'v', code: 'KeyV', shiftKey: true, ctrlKey: !mac, metaKey: mac });
-    paste(text);
+    dispatchPaste(text);
   };
   // The component's own way for a dropped or pasted picture is no step for Undo.
   const pointer = useRef<readonly [number, number]>(undefined);
-  const bring = (file: File) =>
+  /** Where a paste is meant to go: at the pointer, or in the middle when that is not on the board. */
+  const spot = () => {
+    const { left, top, width, height } = surface.current!.getBoundingClientRect();
+    return pointer.current ?? ([left + width / 2, top + height / 2] as const);
+  };
+  /** What the component has just pasted goes to its place, as part of the same step for Undo. */
+  const settle = (elements: readonly ExcalidrawElement[]) => {
+    const was = pasteBefore.current;
+    if (!api || !was) return false;
+    const now = elements.filter((one) => !one.isDeleted);
+    const fresh = now.filter(({ id }) => !was.has(id));
+    // A picture has its size once it has its file.
+    if (!fresh.length || fresh.some((one) => one.type === 'image' && !one.fileId)) return false;
+    pasteBefore.current = undefined;
+    const box = bounds(fresh);
+    const others = now.filter(({ id }) => was.has(id)).map(lying);
+    const [left, top] = placeFor(box, viewOf(api), others);
+    const [across, down] = [left - box.left, top - box.top];
+    const there = {
+      left,
+      top,
+      right: box.right + across,
+      bottom: box.bottom + down,
+    };
+    const view = follow(api, there);
+    if (!across && !down && !('scrollX' in view)) return false;
+    const ids = new Set(fresh.map(({ id }) => id));
+    api.updateScene({
+      elements: elements.map((one) =>
+        ids.has(one.id)
+          ? {
+              ...one,
+              x: one.x + across,
+              y: one.y + down,
+              version: one.version + 1,
+              versionNonce: one.versionNonce + 1,
+            }
+          : one,
+      ),
+      appState: view as never,
+      captureUpdate: CaptureUpdateAction.NEVER,
+    });
+    return true;
+  };
+  const bring = (file: File, middle?: readonly [number, number]) =>
     void pictureSize(file)
-      .then((size) =>
-        handle.current?.picture(file, file.name || 'picture.png', size, pointer.current),
-      )
+      .then((size) => handle.current?.picture(file, file.name || 'picture.png', size, middle))
       .then(focus)
       .catch(() => onRefused('It could not be read.'));
   const take = (event: { preventDefault(): void; stopPropagation(): void }, files: FileList) => {
@@ -810,16 +902,26 @@ export function BoardCanvas({
     if (!file || readonly) return;
     event.preventDefault();
     event.stopPropagation();
-    bring(file);
+    bring(file, spot());
   };
   return (
     <div
       className="board-canvas"
       ref={surface}
       data-tool={tool}
-      onKeyDownCapture={keyDown}
+      onKeyDownCapture={(event) => {
+        pasteBefore.current = undefined;
+        keyDown(event);
+      }}
+      onPointerDownCapture={() => {
+        pasteBefore.current = undefined;
+      }}
       onPointerMove={(event) => {
         pointer.current = [event.clientX, event.clientY];
+      }}
+      onPointerLeave={(event) => {
+        // A finger leaves whenever it is lifted, and still said where.
+        if (event.pointerType === 'mouse') pointer.current = undefined;
       }}
       onDropCapture={(event) => {
         pointer.current = [event.clientX, event.clientY];
@@ -830,11 +932,20 @@ export function BoardCanvas({
         take(event, event.clipboardData.files);
         if (event.isPropagationStopped()) return;
         pasted.current = event.clipboardData.getData('text/plain');
+        if (readonly || !api) return;
+        // The component takes no paste while the pointer lies on a bar, or beside the board.
+        let [clientX, clientY] = spot();
+        if (!(document.elementFromPoint(clientX, clientY) instanceof HTMLCanvasElement)) {
+          pointer.current = undefined;
+          [clientX, clientY] = spot();
+        }
+        document.dispatchEvent(new PointerEvent('pointermove', { clientX, clientY }));
+        pasteBefore.current = new Set(api.getSceneElements().map(({ id }) => id));
         const own = withoutAddresses(event.clipboardData);
         if (!own) return;
         event.preventDefault();
         event.stopPropagation();
-        paste(own);
+        dispatchPaste(own);
         onRefused('Copy the picture itself and paste it.');
       }}
     >
@@ -879,6 +990,7 @@ export function BoardCanvas({
             if (toned)
               api?.updateScene({ elements: toned, captureUpdate: CaptureUpdateAction.NEVER });
             setFilled(true);
+            if (settle(elements)) return;
             setTool(state.activeTool.type);
             onAreas(boardAreas(readBoard(elements as never).items).length);
             const { scrollX: x, scrollY: y, zoom, width, height } = state;
@@ -1046,7 +1158,6 @@ export function BoardCanvas({
                 const file = event.target.files?.[0];
                 event.target.value = '';
                 if (!file) return;
-                pointer.current = undefined;
                 bring(file);
               }}
             />
