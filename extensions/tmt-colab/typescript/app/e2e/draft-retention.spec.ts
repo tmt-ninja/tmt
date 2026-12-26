@@ -326,7 +326,7 @@ test('switching to Chat and back keeps an unsent new-thread window and its text'
   // The rail's own buttons, Chat then Comments, keep it too.
   await chatAction(page).click();
   await expect(composer).toBeHidden();
-  await commentsAction(page).click();
+  await (await commentsAction(page)).click();
   await expect(composer).toBeVisible();
   await expect(input).toHaveText('Unsent words that a tab switch must keep.', {
     useInnerText: true,

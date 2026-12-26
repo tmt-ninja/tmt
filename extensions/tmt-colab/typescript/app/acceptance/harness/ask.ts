@@ -389,7 +389,10 @@ export async function openChat(page: Page) {
   // whether to click, so a late mount cannot turn an open into a close (#7572).
   const rail = chatAction(page);
   await expect(rail).toBeAttached();
-  if ((await rail.getAttribute('aria-expanded')) !== 'true') {
+  if (
+    !(await page.getByTestId('chat-panel').isVisible()) &&
+    (await rail.getAttribute('aria-expanded')) !== 'true'
+  ) {
     const toggle = await pageAction(page, 'Chat');
     await expect(toggle).toBeAttached();
     await toggle.click();

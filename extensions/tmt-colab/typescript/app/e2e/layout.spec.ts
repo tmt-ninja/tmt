@@ -1,5 +1,5 @@
 import { commentsClose, commentsRegion } from '../test/comments-region.js';
-import { chatAction, commentsAction, moreAction, pageAction } from '../test/page-actions.js';
+import { chatAction, moreAction, pageAction } from '../test/page-actions.js';
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
@@ -209,7 +209,7 @@ for (const width of [1440, 390])
       });
       await commentsClose(page, 'empty').click();
       await expect(comments).not.toBeVisible();
-      await expect(commentsAction(page)).toBeFocused();
+      await expect(moreAction(page)).toBeFocused();
       await (await pageAction(page, 'Chat')).click();
       const asks = page.locator('.tmt-side-panel .discussion-region[data-panel="chat"]');
       await expect(asks.getByTestId('chat-panel')).toBeVisible();
@@ -557,11 +557,12 @@ test('one-row fitting retains full labels, stable content and compact action aut
     const visibleHeading = heading;
     await expect(visibleHeading).toBeVisible();
     await expect(visibleHeading).toHaveText(title);
-    // More is the rail's last control (Ben, 12-02), not the bar's.
+    // The page heading owns More independently of the shell bar.
     await expect(bar.getByRole('navigation', { name: 'Page actions' })).toHaveCount(0);
     const actions = page.getByRole('navigation', { name: 'Page actions' });
-    await expect(actions.getByRole('button')).toHaveCount(1);
     const more = actions.getByRole('button', { name: 'More', exact: true });
+    await expect(more).toBeVisible();
+    await expect(actions.getByRole('button', { name: 'Pin tab' })).toHaveCount(1);
     await more.press('ArrowDown');
     // Share… waits on page management and an empty page has no Files entry. Metadata inspection
     // remains reachable before Agent status, Source and Export page.

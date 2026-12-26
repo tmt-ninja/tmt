@@ -50,6 +50,9 @@ export interface DocumentTabs {
   pending: { current: PendingVisit | undefined };
   /** The page on screen; none on Work and the page list, which show the same tabs (#8723). */
   current?: string;
+  /** The page that the next ordinary visit can replace in this window. */
+  preview?: string;
+  togglePin?(): void;
   /** `number` sets a page apart from another open one with the same title. */
   tabs: readonly (BrowserDocumentTab & { number?: string })[];
   /** An open page tells its own title and icon, newer than the list's. */
@@ -127,6 +130,8 @@ export function useDocumentTabs(
   // A list's address keeps the page the reader left (#8723): arriving there it still says only "the
   // open page", so it is named once, and arriving on the next page says "the open page" again.
   const [left, setLeft] = useState(current);
+  // Explicitly opened tabs are kept. Only the last ordinary visit is replaceable.
+  const [kept, setKept] = useState<readonly string[]>([]);
   if (current && current !== left) setLeft(current);
   const list = current === null ? listDocuments(search, left ?? undefined) : undefined;
   // A short link is on its way to a page: nothing is rewritten under it.
@@ -153,6 +158,12 @@ export function useDocumentTabs(
     const { ids, place = undefined } = current
       ? { ids: documentIds(search, current) }
       : listDocuments(search, left ?? undefined);
+    // Links can also navigate directly through the router. A new ID must never inherit
+    // the previous page's pin simply because both occupied the same slot.
+    const selected = current ?? place;
+    const transient =
+      selected && !kept.includes(selected) ? selected : ids.find((id) => !kept.includes(id));
+    const retained = ids.filter((id) => id !== transient);
     const value = (next: readonly string[]) =>
       current ? tabValue(next, current) : listTabValue(next, place);
     const visitPage = (id: string, next: readonly string[], hint?: object) =>
@@ -194,6 +205,16 @@ export function useDocumentTabs(
     return {
       pending,
       current: current ?? undefined,
+      preview: transient,
+      togglePin: current
+        ? () => {
+            if (current === transient) setKept(ids);
+            else {
+              setKept(ids.filter((id) => id !== current));
+              if (ids.at(-1) !== current) keep([...ids.filter((id) => id !== current), current]);
+            }
+          }
+        : undefined,
       name,
       tabs: ids.map((id) => {
         const page = pages?.find((item) => item.id === id);
@@ -224,26 +245,42 @@ export function useDocumentTabs(
         const next = [...ids, id];
         if (id === current || (!ids.includes(id) && !value(next))) return;
         if (hint) places.current.set(id, hint);
-        if (!ids.includes(id)) keep(next);
+        if (!ids.includes(id)) {
+          setKept([...retained, id]);
+          keep(next);
+        }
       },
       open(id) {
         if (id === current) return;
-        const instead = current ?? place;
-        const swapped = ids.map((held) => (held === instead ? id : held));
-        void show(id, ids.includes(id) ? ids : instead ? swapped : [...ids, id]);
+        if (ids.includes(id)) {
+          setKept(retained);
+          void show(id, ids);
+          return;
+        }
+        const next = [...ids.filter((held) => held !== transient), id];
+        if (next.length > 1 && !tabValue(next, id)) return;
+        setKept(retained);
+        void show(id, next);
       },
       add(id) {
         const next = ids.includes(id) ? ids : [...ids, id];
-        return next.length < 2 || tabValue(next, id) ? show(id, next) : undefined;
+        if (next.length > 1 && !tabValue(next, id)) return;
+        setKept(ids.includes(id) ? retained : [...retained, id]);
+        return show(id, next);
       },
       close(id) {
         const index = ids.indexOf(id);
         const next = ids.filter((held) => held !== id);
         places.current.delete(id);
+        setKept(retained.filter((held) => held !== id));
         if (id !== current) keep(next);
         else if (next.length) void show(next[index] ?? next[index - 1], next);
       },
-      closeOthers: () => current && keep([current]),
+      closeOthers: () => {
+        if (!current) return;
+        setKept(current === transient ? [] : [current]);
+        keep([current]);
+      },
       arrange(next) {
         // The page a press has just chosen may still be loading; the new order goes with it.
         const { pathname: to, search: going } = router.latestLocation;
@@ -260,7 +297,7 @@ export function useDocumentTabs(
         });
       },
     };
-  }, [current, left, pathname, search, pages, router, names, name, opening]);
+  }, [current, left, pathname, search, pages, router, names, name, opening, kept]);
   // What a page was left with goes with its tab.
   useEffect(() => {
     if (tabs) leftPages.open(tabs.tabs.map((tab) => tab.id));
@@ -334,10 +371,20 @@ export function DocumentStrip() {
   const shared = useContext(SharedTopBar);
   const loading = usePageLoading();
   const search = useQuickSwitcher();
+  const strip = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const root = strip.current;
+    if (!root) return;
+    for (const tab of root.querySelectorAll<HTMLElement>('[data-document-tab]')) {
+      const preview = tab.dataset.documentTab === documents?.preview;
+      tab.toggleAttribute('data-preview', preview);
+      tab.setAttribute('aria-description', preview ? 'Preview tab' : 'Pinned tab');
+    }
+  }, [documents, shared]);
   if (!documents || !shared) return null;
   return (
     <BrowserTopBarLead>
-      <div className="colab-document-tabs">
+      <div className="colab-document-tabs" ref={strip}>
         <BrowserDocumentTabs
           label={text.teamWork.menu.openPages}
           current={documents.current}

@@ -14,8 +14,12 @@ export const pageTools = {
 };
 export type PageTool = keyof typeof pageTools;
 /** The tools of the page last on screen. The opening frame draws the same ones (#8815). */
-export const LastPageTools = createContext<{ current: readonly PageTool[] }>({
-  current: ['chat', 'comments', 'resources'],
+export interface PageToolLayout {
+  items: readonly PageTool[];
+  outline: boolean;
+}
+export const LastPageTools = createContext<{ current: PageToolLayout }>({
+  current: { items: ['chat'], outline: true },
 });
 
 /** What the page's tools show and do. */
@@ -102,7 +106,7 @@ export function pageToolItems({
     {
       id: 'comments',
       // No open thread draws no number: the name still says (0) (#6731).
-      label: `${text.comments}${comments === undefined ? '' : ` (${comments})`}${unseen ? ` · ${text.threadUnseen}` : ''}`,
+      label: text.commentsLabel(comments, unseen),
       ...pageTools.comments,
       count: comments,
       attention: unseen,
@@ -165,24 +169,29 @@ export function pageToolItems({
 export function PageFloatingActions({
   scope,
   end,
+  column,
+  outline = false,
   ...tools
 }: PageTools & {
+  column?: boolean;
+  outline?: boolean;
   /** The page's More menu, after the tools. */
   end?: ReactNode;
   /** A hosted page's own box, which makes room for the rail (#7064). */
   scope?(): HTMLElement | null;
 }) {
   const { panel, enabled, selectQueued } = tools;
-  const items = pageToolItems(tools);
+  const all = pageToolItems(tools);
+  const items = column ? all.filter((item) => item.id === 'chat') : all;
   const last = useContext(LastPageTools);
   useLayoutEffect(() => {
-    last.current = items.map((item) => item.id);
+    last.current = { items: items.map((item) => item.id), outline };
   });
   return (
     <BrowserSideRail
       label={text.pageTools}
       items={items}
-      end={end}
+      end={column ? <div className="page-outline-slot" /> : end}
       scope={scope}
       // The hint would lie over the open panel; it returns when the panel closes.
       callout={{

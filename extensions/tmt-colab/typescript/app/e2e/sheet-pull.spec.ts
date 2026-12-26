@@ -78,7 +78,7 @@ for (const [name, make] of Object.entries(pulls)) {
     page,
   }) => {
     await open(page, 14);
-    await commentsAction(page).tap();
+    await (await commentsAction(page)).tap();
     const list = page.locator('.discussion-region[data-panel="comments"]');
     await expect(list.locator('.tmt-thread-card')).toHaveCount(14);
     await settle(page);
@@ -112,7 +112,7 @@ for (const [name, make] of Object.entries(pulls)) {
     const pull = make(await page.context().newCDPSession(page));
     const sheet = page.locator('.tmt-side-panel:not([hidden])');
 
-    await commentsAction(page).tap();
+    await (await commentsAction(page)).tap();
     const list = page.locator('.discussion-region[data-panel="comments"]');
     await expect(list.locator('.tmt-thread-card')).toHaveCount(1);
     await settle(page);

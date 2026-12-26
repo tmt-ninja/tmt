@@ -4,7 +4,7 @@
 // the median, and at most two long tasks. The per-key latency is recorded, not asserted. The
 // composer's final text must also match exactly, including while background work settles (#6267).
 import { backToComments, discussionThread, commentsRegion } from '../test/comments-region.js';
-import { pageAction, commentsAction } from '../test/page-actions.js';
+import { pageAction, commentsStatus } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { createPage, freePort, openChat, openPage, selectInRenderer } from './harness/ask.js';
@@ -157,7 +157,7 @@ for (const [size, rows] of [
       const page = await openPage(door, author, created);
       await expect(page.frameLocator('iframe').locator('#q29')).toBeVisible({ timeout: 120_000 });
       for (let i = 0; i < 30; i++) await annotate(page, `Comment ${i}.`, `#q${i}`);
-      await expect(commentsAction(page)).toHaveAccessibleName(/^Comments \(30\)/);
+      await expect(commentsStatus(page)).toHaveAccessibleName(/^Comments \(30\)/);
       await openChat(page);
       await typeMeasured(page, `${size} idle`);
       await page

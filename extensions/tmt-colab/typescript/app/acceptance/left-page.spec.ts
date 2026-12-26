@@ -12,7 +12,7 @@ import {
   openCard,
 } from '../test/comments-region.js';
 import { backToPageList, homeList } from '../test/home-list.js';
-import { commentsAction } from '../test/page-actions.js';
+import { moreAction } from '../test/page-actions.js';
 import { annotationInput, freePort, selectInRenderer } from './harness/ask.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
@@ -366,7 +366,7 @@ for (const { width, height, phone } of [
 
       // The person had put the focus elsewhere on the page: the caret does not come back.
       await caretIn();
-      await commentsAction(page).focus();
+      await moreAction(page).focus();
       await show(notes);
       await show(plan);
       expect(await typing()).toBe(false);
