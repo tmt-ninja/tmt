@@ -15,10 +15,11 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 )
 
+// Keep the wire refusal recognizable across versions.
 const headlessInputRefused = "this agent is headless: it takes messages, not keys or pasted text"
 
 // ErrHeadlessKeys refuses keys for a member that has nothing to read them.
-var ErrHeadlessKeys = errors.New(headlessInputRefused)
+var ErrHeadlessKeys = errors.New("Input was not sent. This member runs without a terminal and accepts messages only.")
 
 // HeadlessProgram reports whether a member's launch arguments start it
 // headless. The supervisor asks this of the program that it starts itself, so

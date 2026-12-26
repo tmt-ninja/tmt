@@ -63,6 +63,28 @@ func TestHeadlessTerminalTakesNoInput(t *testing.T) {
 				}
 			}
 			until("ready")
+			// A pre-message clock accepts only the ordinary state frame before
+			// pasting. Once it attempts a paste it can only report uncertainty.
+			state := memberControl(t, client, ptyprotocol.Control{Tag: ptyprotocol.ControlInspect})
+			ordinary := (ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyState}).Kind()
+			if state.Tag != ptyprotocol.ReplyState || (state.Kind() == ordinary) != tc.took {
+				t.Errorf("old clock would admit the wrong terminal: %+v", state)
+			}
+			if !tc.took {
+				// A sender that already inspected a terminal can race a relaunch.
+				c, err := dialMember(ctx, address.String(), 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer c.Close()
+				if err := c.withDeadline(ctx, c.hello); err != nil {
+					t.Fatal(err)
+				}
+				outcome, err := sendPaste(ctx, c, ptyprotocol.Control{Tag: ptyprotocol.ControlPaste, Data: []byte("no")})
+				if outcome != ports.DeliveryNotStarted || !errors.Is(err, ErrHeadlessKeys) {
+					t.Fatalf("refused paste: %v %v", outcome, err)
+				}
+			}
 			for _, request := range []ptyprotocol.Control{
 				{Tag: ptyprotocol.ControlPaste, Data: []byte("a")}, {Tag: ptyprotocol.ControlEnter},
 			} {
