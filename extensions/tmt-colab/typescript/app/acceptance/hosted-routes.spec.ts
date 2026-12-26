@@ -257,8 +257,8 @@ test('every remaining hosted route starts below the pill, and a centred notice k
         { name: 'long', path: long.path, first: title, lines: meta },
         { name: 'html', path: html.path, first: title, lines: meta },
         // The bar no longer names these pages, so their own title is the page's h1.
-        { name: 'settings', path: '/colab/settings', first: heading('Settings', 1) },
-        { name: 'templates', path: '/colab/templates', first: heading('Templates', 1) },
+        { name: 'settings', path: '/page/settings', first: heading('Settings', 1) },
+        { name: 'templates', path: '/page/templates', first: heading('Templates', 1) },
         {
           name: 'dashboard',
           path: dashboard.path,
@@ -356,7 +356,7 @@ test('every remaining hosted route starts below the pill, and a centred notice k
         });
       await test.step(`blocked ${width}`, async () => {
         // A centred notice is not a page head: it says so, and clears the pill by centring.
-        await go('/colab/blocked');
+        await go('/page/blocked');
         const notice = page.locator('[data-shell-head-none]');
         await expect(notice).toHaveCount(1);
         await expect(page.locator('[data-shell-head-row]:visible')).toHaveCount(0);
@@ -393,7 +393,7 @@ test('every remaining hosted route starts below the pill, and a centred notice k
         },
         {
           name: 'list',
-          path: '/colab/work/list',
+          path: '/page/work/list',
           state: (tab) => tab.getByLabel('Loading pages', { exact: true }),
           hold: '**/x/colab/api/pages',
           pass: 1,
@@ -501,7 +501,7 @@ test('hosted routes start below the pill and scroll behind it without clipping o
       { name: 'colab', path: colab.path, ready: page.locator('.page-mobile-title h1') },
       {
         name: 'work-landing',
-        path: '/colab/',
+        path: '/page/',
         inner: '.work-frame',
         ready: page
           .locator('[data-work-home]')
@@ -509,14 +509,14 @@ test('hosted routes start below the pill and scroll behind it without clipping o
       },
       {
         name: 'all-pages',
-        path: '/colab/work/list',
+        path: '/page/work/list',
         ready: workHeading,
         heading: workHeading,
         inner: '.work-frame',
       },
       ...(['Pages only', 'To-dos only'] as const).map((mode) => ({
         name: mode === 'Pages only' ? 'work' : 'to-dos',
-        path: `/colab/?view=${mode === 'Pages only' ? 'pages' : 'todos'}`,
+        path: `/page/?view=${mode === 'Pages only' ? 'pages' : 'todos'}`,
         ready: workHeading,
         heading: workHeading,
         mode,
@@ -860,9 +860,9 @@ test('Work tabs scroll from the keyboard and restore their exact position on bro
     const frame = shellMain.locator('.work-frame');
     const scrollTop = () => frame.evaluate((node) => node.scrollTop);
     const workTabs = [
-      { path: '/colab/' },
-      { path: '/colab/work/list', link: '[data-page-id] .tmt-ui-list-title a' },
-      { path: '/colab/?view=todos', link: '.work-home-todo' },
+      { path: '/page/' },
+      { path: '/page/work/list', link: '[data-page-id] .tmt-ui-list-title a' },
+      { path: '/page/?view=todos', link: '.work-home-todo' },
     ];
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 460 });

@@ -286,7 +286,7 @@ test('Work overview and list reserve their headers during a held catalog read', 
     const door = await startDoor(world, await freePort());
     const owner = await pairBrowser(world, 'catalog');
     const created = createPage(world, 'Release notes', '<p>Ready</p>');
-    for (const path of ['/colab/', '/colab/work/list']) {
+    for (const path of ['/page/', '/page/work/list']) {
       const page = await owner.context.newPage();
       await page.setViewportSize(phone);
       await watchLayout(page);

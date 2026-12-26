@@ -96,6 +96,7 @@ func TestRedirectsAndRetiredRoutes(t *testing.T) {
 		"/colab/p/W-7?read=%2f%2F":   "/page/W-7?read=%2f%2F",
 		"/colab/pages/abcd?x=1&y=2":  "/page/abcd?x=1&y=2",
 		"/colab/work/list?scope=a+b": "/page/work/list?scope=a+b",
+		"/colab/short/1234abcd":      "/page/1234abcd",
 		"/colab/pages/a/b":           "/page/pages/a/b",
 		"/pair?code=secret":          "/remote/pair",
 		"/p/abcd?open=%2F":           "/page/abcd?open=%2F",

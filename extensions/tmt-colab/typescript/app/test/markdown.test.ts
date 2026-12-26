@@ -171,24 +171,27 @@ it('reads a pipe table: header, delimiter and body rows, with inline marks and e
   );
   expect(html).toContain('<table class="tmt-ui-table" aria-label="Table in the message">');
   expect(html).toContain('<th scope="col">&lt;b&gt;x&lt;/b&gt;</th>');
-  expect(html).toContain('<a class="tmt-block-link" href="/p/deadbeef">p</a>');
+  expect(html).toContain('<a class="tmt-block-link" href="/page/deadbeef">p</a>');
 });
 
 it('opens same-space page links and keeps outside links inert', () => {
-  expect(classifyHref('/p/deadbeef', origin)).toEqual({ kind: 'page', href: '/p/deadbeef' });
-  expect(classifyHref('/p/w-116#a', origin, false)).toEqual({ kind: 'page', href: '/p/W-116#a' });
+  expect(classifyHref('/p/deadbeef', origin)).toEqual({ kind: 'page', href: '/page/deadbeef' });
+  expect(classifyHref('/p/w-116#a', origin, false)).toEqual({
+    kind: 'page',
+    href: '/page/W-116#a',
+  });
   expect(classifyHref(`${origin}/colab/p/W-116`, origin, true)).toEqual({
     kind: 'page',
-    href: '/colab/p/W-116',
+    href: '/page/W-116',
   });
   expect(classifyHref('/p/W-0', origin)).toEqual({ kind: 'none' });
   expect(classifyHref('/p/deadbeef#section-1', origin)).toEqual({
     kind: 'page',
-    href: '/p/deadbeef#section-1',
+    href: '/page/deadbeef#section-1',
   });
   expect(classifyHref(`${origin}/p/deadbeef#a`, origin)).toEqual({
     kind: 'page',
-    href: '/p/deadbeef#a',
+    href: '/page/deadbeef#a',
   });
   expect(classifyHref('https://example.com/a?b=1', origin)).toEqual({
     kind: 'outside',
@@ -196,7 +199,7 @@ it('opens same-space page links and keeps outside links inert', () => {
   });
   expect(classifyHref('http://localhost:3000/x', origin).kind).toBe('outside');
   const html = render('[page](/p/deadbeef) and [site](https://example.com/a)');
-  expect(html).toContain('<a class="tmt-block-link" href="/p/deadbeef">page</a>');
+  expect(html).toContain('<a class="tmt-block-link" href="/page/deadbeef">page</a>');
   // An outside link is the words and the URL, never an anchor.
   expect(html).toContain('site (https://example.com/a)');
   expect(html.match(/<a /g)).toHaveLength(1);
@@ -206,23 +209,23 @@ it('opens a page link at the app route inside the one TMT web app', () => {
   const shell = true;
   expect(classifyHref('/p/deadbeef', origin, shell)).toEqual({
     kind: 'page',
-    href: '/colab/p/deadbeef',
+    href: '/page/deadbeef',
   });
   expect(classifyHref('/p/DEADBEEF#section-1', origin, shell)).toEqual({
     kind: 'page',
-    href: '/colab/p/deadbeef#section-1',
+    href: '/page/deadbeef#section-1',
   });
   expect(classifyHref('/colab/p/deadbeef#a', origin, shell)).toEqual({
     kind: 'page',
-    href: '/colab/p/deadbeef#a',
+    href: '/page/deadbeef#a',
   });
   expect(classifyHref(`${origin}/colab/p/deadbeef#a`, origin, shell)).toEqual({
     kind: 'page',
-    href: '/colab/p/deadbeef#a',
+    href: '/page/deadbeef#a',
   });
   expect(classifyHref(`${origin}/p/deadbeef`, origin, shell)).toEqual({
     kind: 'page',
-    href: '/colab/p/deadbeef',
+    href: '/page/deadbeef',
   });
   // The app route is no page link on a page's own origin, and a bad prefix is never one.
   expect(classifyHref('/colab/p/deadbeef', origin)).toEqual({ kind: 'none' });
@@ -314,11 +317,11 @@ it('keeps blank lines between blocks in the text so a copied body keeps its para
 it('lowercases the prefix of a page link so the anchor and the in-app route agree', () => {
   expect(classifyHref('/p/DEADBEEF#Top', origin)).toEqual({
     kind: 'page',
-    href: '/p/deadbeef#Top',
+    href: '/page/deadbeef#Top',
   });
   expect(classifyHref(`${origin}/p/DEADBEEF`, origin)).toEqual({
     kind: 'page',
-    href: '/p/deadbeef',
+    href: '/page/deadbeef',
   });
 });
 

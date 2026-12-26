@@ -60,7 +60,7 @@ test('Back to a long page list puts every row where it was', async ({ browserNam
         const name = `${width}, ${steps} scroll step(s)`;
         const page = await browser.context.newPage();
         await page.setViewportSize({ width, height });
-        await openMountedList(page, `${door.address}/x/colab/`, '/colab/work/list');
+        await openMountedList(page, `${door.address}/x/colab/`, '/page/work/list');
         await showAllPages(page);
         await expect(listRows(page).nth(5)).toBeVisible();
         const box = (await listRows(page).nth(3).boundingBox())!;

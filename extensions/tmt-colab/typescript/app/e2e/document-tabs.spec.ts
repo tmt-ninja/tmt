@@ -7,14 +7,14 @@ import { reviewScreenshot } from './captures.js';
 const fixture = '/test/document-tabs-browser.tsx';
 const id = (n: number) => `c01${String(n).padStart(5, '0')}-1111-4111-8111-000000000001`;
 const [gui, chat, core, release] = [1, 2, 3, 4].map(id) as [string, string, string, string];
-const at = (page: string, tabs?: string) => `/colab/pages/${page}${tabs ? `?tabs=${tabs}` : ''}`;
+const at = (page: string, tabs?: string) => `/page/${page}${tabs ? `?tabs=${tabs}` : ''}`;
 
-const list = (tabs?: string) => `/colab/work/list${tabs ? `?tabs=${tabs}` : ''}`;
+const list = (tabs?: string) => `/page/work/list${tabs ? `?tabs=${tabs}` : ''}`;
 
 async function mount(page: Page, url: string, unread?: string) {
   await page.goto('/');
   const origin = new URL(page.url()).origin;
-  await page.route('**/colab/renderer.html', async (route) =>
+  await page.route('**/page/renderer.html', async (route) =>
     route.fulfill({ response: await route.fetch({ url: `${origin}/renderer.html` }) }),
   );
   await page.evaluate(
@@ -98,7 +98,7 @@ for (const theme of ['light', 'dark'] as const)
     await expect(page.locator('[role="tab"][data-document-tab][aria-selected="true"]')).toHaveCount(
       0,
     );
-    while (!(await here(page)).startsWith('/colab/pages/')) await page.goBack();
+    while (!(await here(page)).startsWith('/page/')) await page.goBack();
     await expect(tabs(page)).toHaveCount(2);
 
     // Closing the current tab shows its neighbour, the last one, which stays.
@@ -236,11 +236,11 @@ test('the page left for the list keeps its tab, whose place the next page takes 
 
 test('Work links open tabs behind Work (#8723)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await mount(page, '/colab/?work=home');
+  await mount(page, '/page/?work=home');
   const link = page.locator('[data-work-home]').getByRole('link', { name: 'GUI squad board' });
   await link.first().click({ modifiers: ['ControlOrMeta'] });
   await expect(tabs(page)).toHaveText([/GUI squad board/]);
-  await expect.poll(() => here(page)).toBe(`/colab/?work=home&tabs=${gui}`);
+  await expect.poll(() => here(page)).toBe(`/page/?work=home&tabs=${gui}`);
   expect(page.context().pages()).toHaveLength(1);
   expect((await connections(page)).opened).toEqual([]);
 });
@@ -327,7 +327,7 @@ test('a page that cannot open keeps its own tab when it is the only one (#8814)'
 
 test('the address of a deleted page keeps the other tabs in reach (#8723)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await mount(page, `/colab/p/${id(0).slice(0, 8)}?tabs=${gui},-,${core}`);
+  await mount(page, `/page/${id(0).slice(0, 8)}?tabs=${gui},-,${core}`);
   await expect(page.getByRole('heading', { name: 'This page was deleted' })).toBeVisible();
   await expect(tabs(page)).toHaveText([/GUI squad board/, /Core decisions/]);
   await tab(page, 'Core decisions').click();
@@ -337,7 +337,7 @@ test('the address of a deleted page keeps the other tabs in reach (#8723)', asyn
 
 test('a page whose title is not read yet is named by its number (#8723)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await mount(page, `/colab/p/${id(0).slice(0, 8)}?tabs=${gui},-,${core}`, core);
+  await mount(page, `/page/${id(0).slice(0, 8)}?tabs=${gui},-,${core}`, core);
   await expect(tabs(page)).toHaveText([/GUI squad board/, /W-3/]);
 });
 

@@ -227,7 +227,7 @@ func TestStructuredPageOfflineAndServing(t *testing.T) {
 	inserted := run("", "block", "insert", id, "--type", "paragraph", "--text", "Before")
 	block := inserted["blockIds"].([]any)[0].(string)
 	offline := run("", "open", id[:8], "--block", block)
-	if offline["pageId"] != id || offline["running"] != false || offline["link"] != nil || offline["path"] != "/colab/p/"+id[:8]+"#anchor=block-"+block || offline["next"].([]any)[0] != "tmt colab serve" {
+	if offline["pageId"] != id || offline["running"] != false || offline["link"] != nil || offline["path"] != "/page/W-1#anchor=block-"+block || offline["next"].([]any)[0] != "tmt colab serve" {
 		t.Fatalf("offline link: %v", offline)
 	}
 	s, err := serve.Bind(t.Context(), root, exe, nil)
@@ -253,7 +253,7 @@ esac
 		t.Fatal(err)
 	}
 	home := run("", "open")
-	if home["pageId"] != nil || home["link"] != "http://127.0.0.1:8888/colab/" || home["running"] != true || home["paired"] != false {
+	if home["pageId"] != nil || home["link"] != "http://127.0.0.1:8888/page/" || home["running"] != true || home["paired"] != false {
 		t.Fatalf("home: %v", home)
 	}
 	link := run("", "open", id, "--block", block, "--open")
@@ -386,6 +386,11 @@ func TestWorkNumberOperandsAndOutput(t *testing.T) {
 	if created["workNumber"] != "W-1" {
 		t.Fatal(created)
 	}
+	for _, ref := range []string{"tmt/page/W-1", "tmt/colab/W-1"} {
+		if shown := run("show", ref); shown["page"].(object)["pageId"] != id || shown["path"] != "/page/W-1" {
+			t.Fatal(shown)
+		}
+	}
 	if shown := run("page", "show", "w-1")["page"].(object); shown["pageId"] != id || shown["workNumber"] != "W-1" {
 		t.Fatal(shown)
 	}
@@ -511,7 +516,7 @@ func TestDashboardCreateOfflineAndServing(t *testing.T) {
 		t.Helper()
 		result := run("dashboard", "create", "--title", title, "--json")
 		id := result["pageId"].(string)
-		if result["opened"] != false || result["path"] != "/colab/p/"+id[:8] {
+		if result["opened"] != false || result["path"] != "/page/"+id[:8] {
 			t.Fatal(result)
 		}
 		return id

@@ -370,7 +370,7 @@ advertising a running Colab as absent, without changing owner-session or page ad
 Remote keeps sessions and door cookies in memory, so after a restart a paired browser's
 reload receives Colab's private guidance page. That page loads the public `assets/recovery.js`
 (`src/guidance.ts`), which lets Remote's SDK check its paired key and call
-`reopenSession()` for that tab, then reloads. Inside the one TMT web app (`/colab/…`) the host
+`reopenSession()` for that tab, then reloads. Inside the one TMT web app (`/page/…`) the host
 route does the same before it loads the module: when the composed shell is missing it reopens the
 session from the pairing and reads the shell again (`shell-app.ts`). The public reader entry loads
 the app in place after `reopenSession()`, and a refusal that is the verified
@@ -982,7 +982,7 @@ The views are the tabs All, Needs you, Discussion, In progress, Done and Archive
 (`BrowserTabs variant="flat"` with wrapping); `list-stage.ts` owns the stage vocabulary (`HOME_STAGES`,
 `DEFAULT_VIEW`, `HomeView`, `pageStage`, `stageCounts`, `takeStage`). `stage` in the route search selects a stage or `all`, `archived`
 selects Archived and wins over `needs`, which selects Needs you, and the absent key is `DEFAULT_VIEW`, All (a list without the
-management port has no tabs and is every active page). A mounted address names the list as `/colab/` and carries none of this search, so `keepListSearch` (`list-history.ts`) stores it in the history entry's state and `parseLocation` reads it back: a reload, Back and Forward return to the list as it was left, and a fresh visit opens `DEFAULT_VIEW`. Each label counts what the scope holds: an archived page
+management port has no tabs and is every active page). A mounted address names the list as `/page/?work=list` and carries none of this search, so `keepListSearch` (`list-history.ts`) stores it in the history entry's state and `parseLocation` reads it back: a reload, Back and Forward return to the list as it was left, and a fresh visit opens `DEFAULT_VIEW`. Each label counts what the scope holds: an archived page
 counts only under Archived, and a page whose summary has not arrived (`pageStage` is `undefined`; a
 fresh summary without `work` is in discussion) under no stage, so it is in All only. A stage is one
 state with the search: a typed `stage:<name>` (`takeStage`, applied with Enter) or a suggestion pick

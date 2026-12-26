@@ -151,7 +151,7 @@ it('bounds a work request even when connection readiness never arrives', async (
   } as unknown as Admission;
   const connection = new Connection(
     admission,
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     'private',
     vi.fn(),
     vi.fn(),
@@ -216,7 +216,7 @@ async function open(
     failed = vi.fn();
   const connection = new Connection(
     admission,
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     'private',
     publish,
     failed,
@@ -286,7 +286,7 @@ it.each([
   const publish = vi.fn();
   const replacement = new Connection(
     first.connection.admission,
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     'private',
     publish,
     vi.fn(),
@@ -333,7 +333,7 @@ it('reuses an admitted zero-entry fold without worker apply or publication', asy
   const reuseView = vi.fn(() => true);
   const replacement = new Connection(
     first.connection.admission,
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     'private',
     publish,
     vi.fn(),
@@ -369,7 +369,7 @@ it.each(['whole', 'still working', 'never complete', 'already lost'] as const)(
                 validatePage: vi.fn(),
                 registration: { deviceId: author, syncUrl: 'wss://example.test/colab/sync' },
               } as unknown as Admission,
-              new URL('https://example.test/colab/'),
+              new URL('https://example.test/page/'),
               'private',
               vi.fn(),
               vi.fn(),
@@ -421,7 +421,7 @@ it('hands on the kept state of a return that is left again before it began (#903
   const state = first.leave()!;
   const again = new Connection(
     first.admission,
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     'private',
     vi.fn(),
     vi.fn(),
@@ -459,7 +459,7 @@ it.each([
     await first.run(async () => {});
     const again = new Connection(
       first.admission,
-      new URL('https://example.test/colab/'),
+      new URL('https://example.test/page/'),
       'private',
       vi.fn(),
       vi.fn(),
@@ -494,7 +494,7 @@ it.each(['REMOTE_RATE_LIMITED', 'REMOTE_REPLAY', 'Decoder failed or exceeded its
     await first.run(async () => {});
     const again = new Connection(
       first.admission,
-      new URL('https://example.test/colab/'),
+      new URL('https://example.test/page/'),
       'private',
       vi.fn(),
       vi.fn(),
@@ -531,7 +531,7 @@ it.each([
     await first.run(async () => {});
     const again = new Connection(
       first.admission,
-      new URL('https://example.test/colab/'),
+      new URL('https://example.test/page/'),
       'private',
       vi.fn(),
       vi.fn(),
@@ -564,7 +564,7 @@ it.each([
   provenance.held = { opened: opening.promise, ...how };
   const connection = new Connection(
     first.admission,
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     'private',
     vi.fn(),
     vi.fn(),

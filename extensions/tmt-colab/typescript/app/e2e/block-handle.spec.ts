@@ -92,7 +92,7 @@ test('the handle moves to the next block entered, and goes when the pointer leav
  * the blocks around it are the app's, not the 720px fixture column's. */
 async function mountShell(page: Page, width = 1440) {
   await page.setViewportSize({ width, height: 900 });
-  await page.route('**/colab/renderer.html', async (route) =>
+  await page.route('**/page/renderer.html', async (route) =>
     route.fulfill({
       response: await route.fetch({ url: new URL('/renderer.html', route.request().url()).href }),
     }),
@@ -104,7 +104,7 @@ async function mountShell(page: Page, width = 1440) {
     }),
   );
   // Any served path: the fixture puts the page's own address in place.
-  await page.goto('/colab/design/');
+  await page.goto('/page/design/');
   const stage = page.locator('.structured-page-stage');
   await expect(stage.locator('[data-block-id="two"]')).toBeVisible();
   return stage;

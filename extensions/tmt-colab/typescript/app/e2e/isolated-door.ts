@@ -157,7 +157,7 @@ export function startIsolatedDoor() {
       pagePath(id) {
         const number = numbers.get(id);
         if (!number) throw new Error(`Page ${id} was created without a work number`);
-        return `/colab/p/${number}`;
+        return `/page/${number}`;
       },
       async patchPage(id, find, replace) {
         const patched = start('patch', colabBinary, [

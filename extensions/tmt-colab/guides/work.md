@@ -8,7 +8,7 @@ needs its own discussion or owner. To track work within one page, use [heading s
 counts headings; page progress counts direct children. `sectionsOmitted` flags an incomplete
 listing. Use `tmt colab work order show PROJECT --json` for `projectOrdersOmitted` entries.
 
-Resolve an Ops Work reference with `tmt colab show tmt/colab/COLAB-119 --json` or
+Resolve an Ops Work reference with `tmt colab show tmt/page/COLAB-119 --json` or
 `tmt colab show COLAB-119 --json`. The exact number is scoped to the selected local owner space.
 Pages return the usual `show` response. Use its page ID with `tmt colab page read PAGE --json`
 for the source. A to-do returns `kind: "todo"`, `pageId`, `blockId`, `workNumber`, `revision`

@@ -5442,7 +5442,8 @@ export function shellLocation() {
       path,
     )
   ) {
-    const address = `${pageBase}${path}${search}${keep}`;
+    const publicPath = path.replace(/^\/(?:pages|short|p)\/([^/]+)$/, '/$1');
+    const address = `${pageBase}${publicPath}${search}${keep}`;
     // A module that comes back reads its own address again: nothing to change.
     if (address !== location.pathname + location.search + location.hash)
       history.replaceState(history.state, '', address);

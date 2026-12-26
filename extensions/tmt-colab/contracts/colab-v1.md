@@ -3026,7 +3026,7 @@ only session end requires Live to replace it before original-ID recovery. Frozen
 `vectors/send-preview-v1.json`, with independent Python regeneration.
 
 The frozen `Link:` for a new mounted Ask or Chat turn is the page's short owner URL,
-`<origin>/p/<shortId>`, derived from its admitted full page ID and current discovery catalog.
+`<origin>/page/<selector>`, derived from its admitted full page ID and current discovery catalog.
 Its signed scope retains the full space/page/thread/message IDs; the prefix grants no authority.
 An older captured Ask without a short prefix retains its canonical full owner fragment URL.
 For a new comment or retry, trusted parent chrome supplies the mount origin and pathname.
@@ -3453,7 +3453,7 @@ frame is still current. Invalid, stale or disposed requests do nothing. A render
 claim never authenticate a gesture or author content.
 
 The trusted URL classifier uses the app's base, never an authored `base` element. Only a same-origin
-`/p/SHORT` with a valid page prefix, or an exact same-space owner link, can select app navigation.
+`/page/SHORT` with a valid page prefix, or an exact same-space owner link, can select app navigation.
 Only the page ID/prefix and one bounded cosmetic element fragment survive; extra/duplicate query
 or capability fields, credentials, controls and invalid routes are refused. Short-link resolution
 retains its cosmetic anchor through normal page admission. This adds no cross-space read authority.
@@ -6705,7 +6705,7 @@ A failed, malformed or incomplete lookup is unknown. It only reports. Running
 `serve --json` prints one line, then nothing until shutdown. Keys are stable and absent
 facts are `null`: `spaceId`, `socket`, `profile:"colab-sync-v2"`, `state:"mounted"`,
 `door` (`"attached"|"started"|"unavailable"`), `origin`, `url` (the app link
-`<origin>/colab/`), `paired` (`true|false|null` when unreadable or no door),
+`<origin>/page/`), `paired` (`true|false|null` when unreadable or no door),
 `devices` (count), `pages` (count of non-archived pages, `null` if unreadable), `page` (the
 first page's full link, or its relative path without a door), `shortLink` (its short owner link,
 `null` without a page or door), `next` (commands still
@@ -6731,18 +6731,18 @@ restriction keeps the generic permission copy. No Ask identity, record shape or 
 Every command that names a page tells a person where to open it, from one door and pairing
 lookup per command (`tmt remote status --json`, then the paginated member/machine pairing observation while a door
 runs; the same bounded lookup as `serve`). `page create`, `ls`, `show` and the `share` commands
-print the **short owner link**, `<origin>/colab/p/<shortId>`, while a door runs: a route of the
+print the **short owner link**, `<origin>/page/<selector>`, while a door runs: a route of the
 [one TMT web app](#colab-in-the-tmt-web-app-3937), which does not bypass pairing or grant
-admission. The older `<origin>/p/<shortId>` keeps working: the door redirects it there.
+admission. The selector is the work number when available, else the unique ID prefix.
 Colab uses validated Remote `tmt-mount` only for its internal transport, as defined below.
-Without a door they print root-relative `/colab/p/<shortId>` and the
+Without a door they print root-relative `/page/<selector>` and the
 reason: the install line when Remote gave no answer; Remote's own message for an error envelope,
 with one shared wording for `REMOTE_SERVE_OUTDATED` (`The running Remote serve is older than
 this Colab. Stop it with Ctrl-C in its terminal, then run tmt colab serve.`; the `serve` row then only says `(Remote serve is outdated; see warning)`; else `run tmt colab
 serve to get a full link`; never a manual `tmt remote serve`. When no paired device is known, the same pairing step
 as `serve` follows (`pair for page access: tmt remote pair`, or `if this browser is new, pair for page access: ...`).
 
-`--json` results that name a page carry `path` (root-relative `/colab/p/<prefix>`), `link`
+`--json` results that name a page carry `path` (root-relative `/page/<selector>`), `link`
 and `shortLink` (the same short owner URL, `null` without a door), `paired` (`true|false|null`) and `next` (`["tmt remote pair"]` or `[]`). `ls` carries
 `path`, `link` and `shortLink` on each page and `paired`/`next` once; its human rows lead with
 the title (`Untitled page` when empty), then its shortest unique catalog prefix (at least eight characters) and the
@@ -6767,7 +6767,7 @@ adds `tmt colab serve` to `next`. Browser navigation still undergoes existing ad
 
 With `PAGE --block ID`, `open` validates the exact block ID against the selected page's
 admitted block map before handing off. The existing path, link and shortLink use
-`/colab/p/<page-prefix>#anchor=block-<id>`, including the root-relative path when no door
+`/page/<selector>#anchor=block-<id>`, including the root-relative path when no door
 is available. The fragment is a scroll target and carries no admission. The block handoff
 uses the plain browser opener and never starts a pairing. A missing, foreign or deleted
 block or a table row refuses with `COLAB_BLOCK_NOT_FOUND`. An HTML outline ordinal
@@ -6777,7 +6777,7 @@ is not a block ID. `--block` on a page without blocks refuses with `COLAB_NOT_ST
 
 The door serves one TMT web app document for its routes
 ([remote-channel-v1](../../../contracts/remote-channel-v1.md#public-browser-routes)); Colab is
-the route `/colab/…`. Colab describes its module script as `entry`
+the route `/page/…`. Colab describes its module script as `entry`
 (`/assets/colab-module.js` under its mount); the app loads it only from an owner's composed
 shell and mounts it into the shared shell, using the shell's one Remote session for the tab. When
 another route opens, the app keeps Colab suspended in place, treated as a hidden document: its
@@ -6792,7 +6792,7 @@ The renderer stays its own sandboxed frame under the mount, with its own policy.
 (`/read/<id>`) and the hosted bundle stay outside the app.
 
 The same entry has a second export, `mountSearch(container, options)` (#4841): the global search's
-Colab half, which the app mounts on any route, not only `/colab/…`. It opens one dialog on request
+Colab half, which the app mounts on any route, not only `/page/…`. It opens one dialog on request
 (`open(opener)`), reads the page list each time the dialog opens, lists the groups of the search
 registry the app passes beside Colab's pages and projects, navigates a page through the app's own
 page navigation and anything else through the app's `go(href)`, and holds no keyboard shortcut:
@@ -6816,20 +6816,18 @@ still running, closes the dialog and closes the transport, once however often it
 tab's `pagehide` closes the transport too, and a page restored from the back-forward cache opens a
 new one on its next `open`. It returns `{ open(opener), dispose() }` like `mountSearch`.
 
-Inside the app Colab's locations are paths: `/colab/` (Work), `/colab/pages/<pageId>`,
-`/colab/settings` and `/colab/p/<shortId>` (the printed short link, resolved like `/p/<shortId>`
-below). A page with a work number shows `/colab/p/<number>`, such as `/colab/p/W-116`, in the address
-bar and in the app's own links, whichever form opened it (#8075); its search keys and `#t=` stay. A
-page without one shows `/colab/pages/<pageId>`. Both forms open the same page on a reload, Back and
-Forward. A number the owner's catalog does not name opens no page and stays in the address.
-Every older link form keeps working and lands on the same route, its display hint carried as a
-search key, before anything else reads the location:
+The public locations are `/page/` (Work), `/page/settings` and `/page/<selector>`.
+A page with a work number shows that number, such as `/page/W-116`, in the address bar
+and in the app's own links, whichever form opened it (#8075). A page without one accepts
+its ID or unique prefix. Search keys and `#t=` survive reload, Back and Forward.
+A number the owner's catalog does not name opens no page and stays in the address.
 
-- `/p/<shortId>[?query][#fragment]`: the door answers 308 to `/colab/p/<shortId>` with the query;
-  the browser keeps the fragment.
+- The door redirects `/p/<selector>`, `/colab/p/<selector>` and `/colab/pages/<id>` directly
+  to `/page/<selector>`, and other `/colab/` paths to the corresponding `/page/` path.
+  The 308 keeps the query and the browser carries the fragment.
 - The mount root `<mount>` with an owner fragment (`#space=…&path=/pages/<id>&read=<id>` or
   `anchor=`/`open=`) or a preview fragment (`#/pages/<id>`): the mounted document moves to
-  `/colab/` with its fragment, which becomes the page's address with `?read=<id>` (or `anchor`, `open`).
+  `/page/` with its fragment, which becomes the page's address with `?read=<id>` (or `anchor`, `open`).
 - `#t=<threadId>` stays a fragment.
 
 **Document tabs (#7522).** `tabs=` on any of these paths holds the pages open in the window: page
@@ -6932,7 +6930,7 @@ failing opener warns once and keeps the printed link without undoing creation.
 still emits exactly one JSON document with the short-link fallback.
 
 When Colab decides to open, it calls Remote's hidden `tmt remote launch <short-target> --open`
-once through the invoking core (target `/colab/` or `/colab/p/<id>`; 15-second deadline), and
+once through the invoking core (target `/page/` or `/page/<id>`; 15-second deadline), and
 Remote opens the browser and connects an unpaired one. The launch URL and its code never reach
 Colab, its output or its logs. The answer `{version:1,link,opened,state}` with `state` one of
 `opened`, `skipped`, `no-opener` or `failed` sets `opened` and the row; `failed` warns once.
@@ -7715,7 +7713,7 @@ readable page-scoped creation statement follow in page-ID order. The number is o
 display data, not authority.
 `tmt colab page create --project NAME` sets the initial project before allocating the page number;
 `tmt colab project set NAME --prefix PREFIX` can change the generated prefix until a work number has been issued with it. The owner then refuses a change, including after the numbered item is deleted. Saving the same prefix remains valid.
-`tmt colab show tmt/colab/COLAB-119 --json` also accepts the bare exact work number
+`tmt colab show tmt/page/COLAB-119 --json` also accepts the bare exact work number
 `COLAB-119`. It resolves in the selected local owner space. A numbered page returns the
 same result as its canonical page ID. A numbered to-do returns
 `{kind: "todo", workNumber, pageId, blockId, revision, block}` and the normal link facts;
@@ -7768,9 +7766,9 @@ successful comparison is retained per PR, merge and candidate tag; a positive re
 retained and never polled again for that filter. The reader requests only the checks rollup state.
 No GitHub output is added to page HTML, and share readers receive none of these observations.
 
-The browser calls this module Work. Extension and CLI identifiers remain `colab`. Work Overview is the landing at `/colab/`. The former `/colab/work` index replaces its history entry
-with `/colab/` and carries its search. All pages keeps `/colab/work/list`, including the public
-`?work=list` form. The explicit `/colab/all` alias replaces its entry with List and forwards validated
+The browser calls this module Work. Extension and CLI identifiers remain `colab`. Work Overview is the landing at `/page/`. The former `/page/work` index replaces its history entry
+with `/page/` and carries its search. All pages keeps `/page/work/list`, including the public
+`?work=list` form. The explicit `/page/all` alias replaces its entry with List and forwards validated
 list search. Overview, All pages, Team and To-dos share a title row and tabs in Work. On phones, the tabs scroll horizontally. The Work menu also opens Work, All pages and saved shortcuts.
 
 Work Overview is one column: Pinned chips, Needs you, In progress, then Recently updated.
@@ -8472,7 +8470,7 @@ the sync catch-up returns the page. Once complete, a retry adds no wraps; revoke
 JSON success is `{spaceId,pageId,title,path,operationId,membershipHead,warnings}` with
 `membershipHead:{revision,statementHash}` (decimal text and canonical base64url
 hash32), and `warnings` the [page markup check](#page-markup-check-2753) findings of the source (`[]` when clean). `path` is the root-relative short link
-`/colab/p/<shortId>`; it carries no space and pins nothing. The CLI learns the door only through
+`/page/<selector>`; it carries no space and pins nothing. The CLI learns the door only through
 Remote's public `tmt remote status --json` (`{running,origin,path}`, one call with a
 three-second cap, run through the invoking core executable), never Remote's files. See
 [page links](#page-links-and-opening-the-browser-1614) for what is printed with and without a door.

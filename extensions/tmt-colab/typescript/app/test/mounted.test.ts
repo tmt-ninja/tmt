@@ -62,7 +62,7 @@ const setup = vi.hoisted(() => {
   };
 });
 vi.mock('../src/bootstrap.js', () => ({
-  mountUrl: () => new URL('http://example.test/colab/'),
+  mountUrl: () => new URL('http://example.test/page/'),
   discover: async (_mount: URL, verify: (space: string, owner: Uint8Array) => Promise<void>) => {
     await setup.discover();
     const owner = new Uint8Array(32);
@@ -962,7 +962,7 @@ it('a browser on another machine has no Core client and asks for no device list'
   setup.remote.mockReset().mockResolvedValue({});
   setup.sdk.management.mockClear();
   const mounted = await mountedTransport(undefined, {
-    mount: new URL('https://example.test/colab/'),
+    mount: new URL('https://example.test/page/'),
   });
   await mounted.transport.remotePresence!.refresh();
   expect(mounted.transport.remotePresence!.snapshot()).toEqual({ kind: 'hidden' });

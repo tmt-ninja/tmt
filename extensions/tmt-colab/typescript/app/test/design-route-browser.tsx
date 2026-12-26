@@ -30,7 +30,7 @@ interface PageRecord {
   revision: number;
 }
 export async function mountDesign(
-  url = '/colab/design/',
+  url = '/page/design/',
   owner = true,
   options: {
     terminal?: boolean;
@@ -383,7 +383,7 @@ export async function mountDesign(
     },
   });
   const host = startShellHost(element, [
-    { id: 'colab', paths: ['/colab', '/colab/'], rail: 'colab', load },
+    { id: 'colab', paths: ['/page', '/page/'], rail: 'colab', load },
     { id: 'design', paths: ['/design', '/design/'], rail: 'design', load },
   ]);
   host.setCommonControls({

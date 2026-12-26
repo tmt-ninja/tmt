@@ -37,13 +37,7 @@ async function start(path: string, entry: 'shell' | 'mounted' | 'preview') {
 }
 
 it.each([
-  [
-    'shell owner fragment',
-    '/colab/' + ownerFragment,
-    'shell',
-    '/colab' + pagePath,
-    '/pages/$pageId',
-  ],
+  ['shell owner fragment', '/page/' + ownerFragment, 'shell', '/page' + pagePath, '/pages/$pageId'],
   [
     'mounted owner history',
     '/r/abcdefghijklmnop/x/colab/' + ownerFragment,
@@ -51,7 +45,7 @@ it.each([
     pagePath,
     '/pages/$pageId',
   ],
-  ['public short link', '/p/10000000', 'mounted', '/short/10000000', '/short/$prefix'],
+  ['public short link', '/page/10000000', 'mounted', '/short/10000000', '/short/$prefix'],
 ] as const)(
   '%s matches the page route before loading',
   async (_name, href, entry, path, route) => {
@@ -127,10 +121,10 @@ it('replaces old Work with the root and keeps the query', async () => {
 });
 
 it('reads and emits the Work view search on public and owner entries', async () => {
-  const publicRouter = await start('/colab/?view=team', 'mounted');
+  const publicRouter = await start('/page/?view=team', 'mounted');
   try {
     expect(publicRouter.history.location.search).toBe('?view=team');
-    expect(publicRouter.history.createHref('/?view=team')).toBe('/colab/?view=team');
+    expect(publicRouter.history.createHref('/?view=team')).toBe('/page/?view=team');
   } finally {
     publicRouter.history.destroy();
   }
@@ -147,13 +141,13 @@ it('reads and emits the Work view search on public and owner entries', async () 
 });
 
 it.each([
-  ['the bare mount opens Work', '/colab/', '/', '/_work/', '/colab/'],
+  ['the bare mount opens Work', '/page/', '/', '/_work/', '/page/'],
   [
     '?work=list opens Work list',
-    '/colab/?work=list',
+    '/page/?work=list',
     '/work/list',
     '/_work/work/list',
-    '/colab/?work=list',
+    '/page/?work=list',
   ],
 ] as const)(
   'public mount: %s, and links back to the same address',

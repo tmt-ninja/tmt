@@ -622,7 +622,7 @@ func (c *command) commitCreation(ctx context.Context, req serve.Create, door ser
 		}
 		return e
 	})
-	path := "/colab/p/" + id
+	path := pageAddress(id, number)
 	out := object{"spaceId": space, "pageId": req.Page, "title": req.Title, "path": path, "operationId": m.ID, "membershipHead": ack.MembershipHead, "opened": false, "link": nil, "shortLink": nil, "paired": nil, "next": []string{}}
 	if number != "" {
 		out["workNumber"] = number

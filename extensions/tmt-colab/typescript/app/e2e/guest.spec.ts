@@ -155,11 +155,11 @@ test.describe('share by link', () => {
     await section.getByRole('button', { name: 'Stop sharing', exact: true }).click();
     await expect(section.getByRole('link', { name: 'Open that page' })).toHaveAttribute(
       'href',
-      /\/colab\/pages\/5{8}-/,
+      /\/page\/5{8}-/,
     );
     await expect(section.getByRole('link', { name: 'Open comments' })).toHaveAttribute(
       'href',
-      /\/colab\/pages\/6{8}-/,
+      /\/page\/6{8}-/,
     );
     await expect(section.getByRole('button', { name: 'Share page' })).toBeVisible();
     await expect(section).toBeFocused();

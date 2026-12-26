@@ -659,7 +659,7 @@ for (const entry of ['restart', 'public'] as const) {
       page,
     }) => {
       const mount = '/r/abcdefghijklmnop/x/colab/';
-      const path = entry === 'restart' ? mount : '/colab';
+      const path = entry === 'restart' ? mount : '/page';
       const response = JSON.parse(
         await readFile(
           `${nativeDirectory}/${entry === 'restart' ? 'recovery' : 'public-recovery'}.json`,
