@@ -80,6 +80,7 @@ tmt colab block insert PAGE --type paragraph --text 'First' --after BLOCK --json
 tmt colab block props PAGE BLOCK --set level=3 --unset tone --json
 tmt colab block props PAGE TODO --set due=2026-11-22 --json              # remove the date with --unset due
 tmt colab block retype PAGE BLOCK --type heading --level 3 --json      # text types only; keeps the ID, text and comments
+tmt colab block topic PAGE HEADING --json                              # it holds what follows, to the next level 2 heading
 tmt colab block move PAGE BLOCK --parent CARD --after SIBLING --json
 tmt colab block delete PAGE BLOCK --json                               # and: block restore PAGE BLOCK
 tmt colab block batch PAGE --file ops.json --json                      # many ops, all or nothing
@@ -176,11 +177,13 @@ section cannot be marked done by hand. A question waits until someone answers it
 `block props PAGE HEADING --set progress=off` to exclude the section, or `--unset progress` to
 resume automatic tracking.
 
-Mark the page's big ticket as a topic with `block props PAGE HEADING --set topic=true` (`--unset
-topic` removes it). Only a level 2 heading can be one: the serve refuses `topic` on a level 3
-heading. A topic keeps its ID, comments and progress; the page draws it and everything up to the
-next level 2 heading as one tinted surface, and the outline marks it out. Mark only the tickets
-that lead the page, not every section.
+Make the page's big ticket a topic with `block topic PAGE HEADING`. Only a level 2 heading on the
+page itself can be one. The topic holds the blocks after it up to the next level 2 heading or topic;
+`--through BLOCK` names another last one. Everything keeps its ID, comments and place. Lock the
+heading and the blocks that it takes in first. Put new blocks into it with `--parent TOPIC`; a topic
+holds cards, but no topic. `block untopic PAGE TOPIC` puts its blocks back on the page. Name its
+agent with `block props PAGE TOPIC --set 'owner={"id":"IDENTITY","name":"NAME"}'`. Make topics only
+of the tickets that lead the page, not of every section.
 
 ## Regions
 
