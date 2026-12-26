@@ -1,5 +1,12 @@
 import { landOn } from './reading-place.js';
-import { createContext, useEffect, useState } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { BlockRecord } from './block-model.js';
 import { validMarkValue } from './blocks.js';
 import type { Block, Inline } from './markdown.js';
@@ -32,8 +39,38 @@ export interface ReplyBlockScope {
   localBlocks?: false;
 }
 
+/** The scope of this moment. The object stays while the page changes, so a change of the page
+ * draws only the readers whose own part of the scope changed (#9413). */
+export class ReplyBlockSource {
+  private readonly readers = new Set<() => void>();
+  constructor(private scope?: ReplyBlockScope) {}
+  readonly get = () => this.scope;
+  readonly subscribe = (reader: () => void) => {
+    this.readers.add(reader);
+    return () => void this.readers.delete(reader);
+  };
+  set(scope: ReplyBlockScope | undefined) {
+    if (this.scope === scope) return;
+    this.scope = scope;
+    for (const reader of this.readers) reader();
+  }
+}
+
+export function useReplyBlockSource(scope: ReplyBlockScope | undefined) {
+  const [source] = useState(() => new ReplyBlockSource(scope));
+  useLayoutEffect(() => source.set(scope), [source, scope]);
+  return source;
+}
+
+const NO_BLOCKS = new ReplyBlockSource();
 /** Supplied by the trusted page parent from the current verified, visible block projection. */
-export const ReplyBlockReferenceContext = createContext<ReplyBlockScope | undefined>(undefined);
+export const ReplyBlockReferenceContext = createContext(NO_BLOCKS);
+
+/** The whole scope, for the one composer: its reader draws again with each change of the page. */
+export function useReplyBlockScope() {
+  const source = useContext(ReplyBlockReferenceContext);
+  return useSyncExternalStore(source.subscribe, source.get, source.get);
+}
 
 /** A cited page of this space, named from the space's page list (#7354). */
 export interface ReplyPageReference {

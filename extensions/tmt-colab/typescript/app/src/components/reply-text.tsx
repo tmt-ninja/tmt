@@ -1,5 +1,13 @@
 import { CornerDownRight, ExternalLink, FileText } from 'lucide-react';
-import { use, useContext, useEffect, useMemo, type MouseEvent, type ReactNode } from 'react';
+import {
+  use,
+  useContext,
+  useEffect,
+  useMemo,
+  useSyncExternalStore,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import { BrowserChip } from '@tmt/browser-ui/react';
 import '@tmt/browser-ui/chips-action.css';
 import { MAX_SOURCE, parseMarkdown } from '../markdown.js';
@@ -12,6 +20,7 @@ import {
   revealReplyBlock,
   type ReplyBlockReference,
   type ReplyBlockScope,
+  type ReplyBlockSource,
   type ReplyPageReference,
   type ReplyPageScope,
   type ReplyRemoteReference,
@@ -27,7 +36,8 @@ export function BlockReferenceChip({
   removeDisabled,
 }: {
   reference: ReplyBlockReference;
-  scope: ReplyBlockScope;
+  /** The page's scope when the person presses. */
+  scope(): ReplyBlockScope | undefined;
   remove?(): void;
   removeDisabled?: boolean;
 }) {
@@ -38,9 +48,10 @@ export function BlockReferenceChip({
     disabled: state !== 'live',
     'aria-label': state === 'live' ? `${pageId ? 'Open' : 'Jump to'} ${label}` : undefined,
     onClick: (event: MouseEvent<HTMLButtonElement>) => {
-      if (!event.isTrusted || state !== 'live') return;
-      if (pageId) scope.openOtherTopic?.(pageId, blockId);
-      else revealReplyBlock(scope, blockId);
+      const now = event.isTrusted && state === 'live' ? scope() : undefined;
+      if (!now) return;
+      if (pageId) now.openOtherTopic?.(pageId, blockId);
+      else revealReplyBlock(now, blockId);
     },
   };
   const content = (
@@ -135,7 +146,10 @@ export function RemoteReferenceChip({
   );
 }
 
-export function useCitedTopicPages(value: string, scope?: ReplyBlockScope) {
+export function useCitedTopicPages(
+  value: string,
+  scope?: Pick<ReplyBlockScope, 'readOtherTopics' | 'pageId'>,
+) {
   const read = scope?.readOtherTopics;
   const pageId = scope?.pageId;
   useEffect(() => {
@@ -159,33 +173,82 @@ function useCitedPages(value: string, scope?: ReplyPageScope) {
   }, [value, read]);
 }
 
+type Projected = ReturnType<typeof projectReplyBlockReferences>;
+const sameReferences = (one: Projected, other: Projected) =>
+  one.references.length === other.references.length &&
+  one.references.every((reference, index) => {
+    const twin = other.references[index]!;
+    return (
+      reference.blockId === twin.blockId &&
+      reference.pageId === twin.pageId &&
+      reference.label === twin.label &&
+      reference.state === twin.state
+    );
+  });
+
+/** Reads a message's citations from the page's scope of the moment. The answer stays the same
+ * object until one of them reads otherwise. */
+export function citationReader(
+  value: string,
+  outside: boolean,
+  source: ReplyBlockSource,
+  pageScope?: ReplyPageScope,
+) {
+  const tree = parseMarkdown(value, location.origin, outside ? { outsideLinks: true } : undefined);
+  let seen: ReplyBlockScope | undefined;
+  let drawn:
+    | {
+        pageId?: string;
+        readOtherTopics?: ReplyBlockScope['readOtherTopics'];
+        projected?: Projected;
+      }
+    | undefined;
+  return () => {
+    const scope = source.get();
+    if (drawn && scope === seen) return drawn;
+    seen = scope;
+    const projected =
+      scope || pageScope ? projectReplyBlockReferences(tree, scope, pageScope) : undefined;
+    if (
+      !drawn?.projected ||
+      !projected ||
+      drawn.pageId !== scope?.pageId ||
+      drawn.readOtherTopics !== scope?.readOtherTopics ||
+      !sameReferences(drawn.projected, projected)
+    )
+      drawn = { pageId: scope?.pageId, readOtherTopics: scope?.readOtherTopics, projected };
+    return drawn;
+  };
+}
+const nothing = () => undefined;
+const untold = () => () => {};
+
 export function useBlockReferenceText(value: string) {
   const cites = value.length <= MAX_SOURCE && /colab:\/\/(?:block|page)\/|https?:\/\//u.test(value);
-  // The page's blocks change with each edit in it. Only a message that cites something hears of
-  // them, so a change of the page does not draw every message of a Chat (#9243).
-  const scope = cites ? use(ReplyBlockReferenceContext) : undefined;
-  useCitedTopicPages(value, scope);
+  const source = useContext(ReplyBlockReferenceContext);
   const pageScope = cites ? use(ReplyPageReferenceContext) : undefined;
   useCitedPages(value, pageScope);
-  const outside = useContext(OutsideLinkContext);
-  const projected = useMemo(
-    () =>
-      scope || pageScope
-        ? projectReplyBlockReferences(
-            parseMarkdown(value, location.origin, outside ? { outsideLinks: true } : undefined),
-            scope,
-            pageScope,
-          )
-        : undefined,
-    [value, scope, pageScope, outside],
+  const outside = !!useContext(OutsideLinkContext);
+  // The page's blocks change with each edit in it. A message hears of them only if it cites
+  // something (#9243), and draws again only if a block that it cites reads otherwise (#9413).
+  const read = useMemo(
+    () => (cites ? citationReader(value, outside, source, pageScope) : nothing),
+    [cites, value, outside, source, pageScope],
+  );
+  const drawn = useSyncExternalStore(cites ? source.subscribe : untold, read, read);
+  const projected = drawn?.projected;
+  const pageId = drawn?.pageId;
+  useCitedTopicPages(
+    value,
+    pageId ? { pageId, readOtherTopics: drawn?.readOtherTopics } : undefined,
   );
   const chips = [
-    ...(scope && projected
+    ...(pageId && projected
       ? projected.references.map((reference) => (
           <BlockReferenceChip
-            key={`${reference.pageId ?? scope.pageId}/${reference.blockId}`}
+            key={`${reference.pageId ?? pageId}/${reference.blockId}`}
             reference={reference}
-            scope={scope}
+            scope={source.get}
           />
         ))
       : []),
