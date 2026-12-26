@@ -999,7 +999,8 @@
             content = reading;
             const next = Math.max(1, Math.ceil(Math.max(reading, overflow, lift)));
             if (next === height && !fitChanged) return;
-            cause = next > height && height ? (cause ?? (pressed ? 'press' : undefined)) : undefined;
+            cause =
+              next > height && height ? (cause ?? (pressed ? 'press' : undefined)) : undefined;
             pressed = false;
             height = next;
             fitWidth = fit;
@@ -1067,7 +1068,8 @@
             if (!stopped && schemeTimer === undefined) schemeTimer = setTimeout(measureScheme, 100);
           };
           const scheduleHeight = () => {
-            if (!stopped && heightTimer === undefined) heightTimer = setTimeout(() => measureHeight(), 100);
+            if (!stopped && heightTimer === undefined)
+              heightTimer = setTimeout(() => measureHeight(), 100);
             scheduleScheme();
           };
           // END FRAME CORE
