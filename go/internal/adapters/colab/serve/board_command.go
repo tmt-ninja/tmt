@@ -61,11 +61,11 @@ func AskBoard(ctx context.Context, root string, command BoardCommand) (*BoardSho
 	case errors.Is(err, ErrNotServing), errors.Is(err, ErrBusy):
 		return nil, err
 	case err != nil && len(command.Draw) > 0:
-		return nil, errors.New("COLAB_OUTCOME_UNKNOWN: Colab stopped before it answered, so the drawing may be on the board. Read the board before you draw again.")
+		return nil, errors.New("COLAB_OUTCOME_UNKNOWN: the page server stopped before it answered, so the drawing may be on the board. Read the board before you draw again.")
 	case err != nil:
 		return nil, err
 	case code == http.StatusNotFound:
-		return nil, errors.New("the running Colab has no whiteboards; restart it with tmt colab stop and tmt colab serve")
+		return nil, errors.New("the running page server has no whiteboards; restart it with tmt colab stop and tmt colab serve")
 	case code != http.StatusOK:
 		return nil, colabstore.ErrInvalid
 	}
@@ -121,7 +121,7 @@ func (s *Server) useBoard(ctx context.Context, c BoardCommand) (*BoardShown, err
 		return nil, err
 	}
 	if set == nil {
-		return nil, &colabschema.BlockRefused{Code: "COLAB_UNAVAILABLE", Reason: "this Colab's whiteboards are not available"}
+		return nil, &colabschema.BlockRefused{Code: "COLAB_UNAVAILABLE", Reason: "whiteboards are not available here"}
 	}
 	if len(c.Draw) == 0 {
 		board, revision, err := set.View(ctx, c.Page, c.Board)
