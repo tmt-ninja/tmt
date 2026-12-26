@@ -98,6 +98,36 @@ for (const pageStore of [false, true])
           await page.keyboard.press('ControlOrMeta+Shift+z');
           await stands(want);
         }
+
+        // Copies, from the menu and over the clipboard: the serve takes each as a topic of its own.
+        for (const want of [without, topic]) {
+          await page.keyboard.press('ControlOrMeta+z');
+          await stands(want);
+        }
+        const shape = async (on: Page) =>
+          on.evaluate(() =>
+            [...document.querySelectorAll<HTMLElement>('[data-block-id]')].map((node) => {
+              const words = node.innerText.trim().split('\n')[0];
+              return `${node.parentElement?.closest('[data-block-id]') ? '- ' : ''}${words}`;
+            }),
+          );
+        const one = ['Billing', '- First', '- Gone', '- Last'];
+        const copies = async (count: number) => {
+          const want = [...Array.from({ length: count }, () => one).flat(), 'Other'];
+          await expect.poll(() => shape(page)).toEqual(want);
+          const fresh = await context.newPage();
+          await fresh.goto(url);
+          await expect.poll(() => shape(fresh)).toEqual(want);
+          await fresh.close();
+          await page.bringToFront();
+        };
+        await copies(1);
+        await menu(billing, 'Duplicate');
+        await copies(2);
+        await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+        await page.keyboard.press('ControlOrMeta+c');
+        await page.keyboard.press('ControlOrMeta+v');
+        await copies(3);
       },
       undefined,
       { pageStore },

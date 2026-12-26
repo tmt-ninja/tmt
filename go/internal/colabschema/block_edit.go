@@ -573,8 +573,6 @@ func changeBlocks(base, body, attr fieldsMap, work *batchWork, receipt *BlockRec
 	return blocks, nil
 }
 
-const topicFromHeading = "a topic is made from a heading: insert the heading, then use the topic operation"
-
 // applyBlockOp applies one operation of a batch to blocks in place.
 // An inserted block takes its position from places when it is there.
 func applyBlockOp(blocks, op fieldsMap, places map[string]string, attr fieldsMap, work *batchWork, receipt *BlockReceipt) error {
@@ -629,15 +627,15 @@ func applyBlockOp(blocks, op fieldsMap, places map[string]string, attr fieldsMap
 				return err
 			}
 			kind = stringOf(op["type"])
-			if kind == blockTopic {
-				return refuse(topicFromHeading)
-			}
 			props = fieldsMap{}
 			if has(op, "props") {
 				props = maps.Clone(obj(op["props"]))
 				if props == nil || hasAny(props, "code", "round", "rounds") {
 					return ErrInvalid
 				}
+			}
+			if kind == blockTopic && has(props, "archived") {
+				return refuse("a topic is not archived by setting its fields")
 			}
 			block = fieldsMap{"type": kind, "props": props}
 			if blockTypes[kind].hasText {

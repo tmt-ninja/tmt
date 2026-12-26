@@ -26,7 +26,8 @@ func TestATopicOnThePage(t *testing.T) {
 		return applyBlocks(from, fieldsMap{"ops": []any{op}}, meta, attr, nil)
 	}
 	for name, op := range map[string]fieldsMap{
-		"insert":    {"op": "insert", "id": testID(9), "type": "topic", "text": "New"},
+		"made gone": {"op": "insert", "id": testID(9), "type": "topic", "text": "New", "props": fieldsMap{"archived": fieldsMap{"at": json.Number("1"), "by": "Ada"}}},
+		"made in":   {"op": "insert", "id": testID(9), "type": "topic", "text": "New", "parent": testID(1)},
 		"archive":   {"op": "props", "id": testID(1), "set": fieldsMap{"archived": fieldsMap{"at": json.Number("1"), "by": "Ada"}}},
 		"unarchive": {"op": "props", "id": testID(1), "unset": []any{"archived"}},
 		"no agent":  {"op": "props", "id": testID(1), "set": fieldsMap{"owner": "Ada"}},

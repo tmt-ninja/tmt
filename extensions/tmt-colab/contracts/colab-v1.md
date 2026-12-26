@@ -4381,7 +4381,8 @@ refuses every type that it does not know.
   its blocks after it on the page. No block changes its ID or its place in the order. Deleted blocks between go along, so
   a `restore` puts them where they were; a deleted topic stays on the page. An agent needs the locks of the heading and of
   the live blocks that the topic takes in.
-- `insert` and `retype` do not make one and `block types` does not list it. `props` sets `owner` and `progress` only.
+- `insert` makes a new one on the page itself, as a copy of a topic does; the next inserts of its batch may go into it. It sets
+  no `code` or `archived`. `retype` does not make one and `block types` does not list it. `props` sets `owner` and `progress` only.
 
 - Its `text` is its title, with marks. Its parent is always `root`. It holds every block but another topic; a card in it holds
   what a card holds. So a block can be two levels under it, and a deleted block takes off the page all that is under it, at
