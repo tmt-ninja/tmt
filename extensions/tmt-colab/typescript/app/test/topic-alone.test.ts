@@ -8,7 +8,7 @@ import { mayBeTopic } from '../src/use-block-editing.js';
 import type { BlockDraft } from '../src/block-drafts.js';
 import { LiveDocumentFiles, type DocumentFilesOptions } from '../src/document-files.js';
 import { aloneBinding, aloneBlocks, aloneView, pageOps } from '../src/topic-alone.js';
-import type { PageBinding, PageView } from '../src/transport.js';
+import type { BlocksGuard, PageBinding, PageView } from '../src/transport.js';
 
 const T = 'aaaaaaaa-0000-4000-8000-000000000001';
 const entry = (type: string, parent: string, pos: string, more: Partial<BlockEntry> = {}) =>
@@ -145,7 +145,14 @@ describe('the binding of a topic opened on its own', () => {
     expect(binding.blocks.mock.lastCall).toEqual([
       [{ op: 'move', id: 'deep', parent: T, after: null }],
       undefined,
+      expect.any(Function),
     ]);
+    // The page asks it again before a lost change goes out once more.
+    const [, , guard] = binding.blocks.mock.lastCall as unknown as [unknown, unknown, BlocksGuard];
+    expect(() => guard(PAGE)).not.toThrow();
+    expect(() => guard({ ...PAGE, deep: { ...PAGE.deep!, parent: 'before' } })).toThrow(
+      'no longer in this topic',
+    );
     const base = await alone.metadataRevision!(aloneView(VIEW, T)!, 'title');
     await alone.metadata!('page.title', { title: 'New' }, base);
     expect(binding.blocks.mock.lastCall).toEqual([
@@ -236,10 +243,18 @@ describe('the binding of a topic opened on its own', () => {
     const added = alone.files!.addToBlocks!(stored, [image('one')]);
     ready();
     await added;
-    expect(blocks.mock.lastCall).toEqual([[{ ...image('one'), parent: T }], { set: [descriptor] }]);
+    expect(blocks.mock.lastCall).toEqual([
+      [{ ...image('one'), parent: T }],
+      { set: [descriptor] },
+      expect.any(Function),
+    ]);
     // An Undo of a file's deletion, with the file still to be listed.
     await alone.files!.changeWithBlocks!([image(null)], { set: [descriptor] } as never);
-    expect(blocks.mock.lastCall).toEqual([[{ ...image(null), parent: T }], { set: [descriptor] }]);
+    expect(blocks.mock.lastCall).toEqual([
+      [{ ...image(null), parent: T }],
+      { set: [descriptor] },
+      expect.any(Function),
+    ]);
     blocks.mockClear();
     const late = alone.files!.addToBlocks!(stored, [image('one')]);
     show({ ...VIEW, blocks: { ...PAGE, one: { ...PAGE.one!, parent: 'root' } } });

@@ -7,7 +7,7 @@ import type { BlocksWrite, DocumentFiles } from './document-files.js';
 import { topicOfChat, type ThreadView } from './thread-records.js';
 import type { ThreadBinding } from './thread-store.js';
 import { topicCode } from './topics.js';
-import type { PageBinding, PageSnapshot, PageView } from './transport.js';
+import type { BlocksGuard, PageBinding, PageSnapshot, PageView } from './transport.js';
 
 /** What topic `id` holds, deleted blocks too, as a page of its own (#9479): the topic is the page
  * they are on. Everything but the parent of its own blocks is the page's, the IDs first of all.
@@ -114,16 +114,20 @@ export function aloneBinding(
   let blocks = opened ?? {};
   const at = (block: string) => (Object.hasOwn(blocks, block) ? blocks[block] : undefined);
   /** Every write goes through here. A block can have left the topic since the change was made, by an
-   * Undo of long ago too: then nothing is written. One that the page does not have is the serve's to
-   * judge: this tab may have just made it. */
+   * Undo of long ago too, or while the line was cut: then nothing is written. One that the page does
+   * not have is the serve's to judge: this tab may have just made it. */
   const write: BlocksWrite = async (ops, files) => {
     const sent = pageOps(ops, id);
-    const inside = isInside(id, at);
-    for (const op of sent)
-      for (const [key, name] of Object.entries(op))
-        if (NAMES_A_BLOCK.has(key) && at(name as string) && !inside(name as string))
-          throw new SaveRefused('COLAB_BLOCK_NOT_FOUND', text.topic.left);
-    return binding.blocks!(sent, files);
+    const guard: BlocksGuard = (page) => {
+      const now = (block: string) => (Object.hasOwn(page, block) ? page[block] : undefined);
+      const inside = isInside(id, now);
+      for (const op of sent)
+        for (const [key, name] of Object.entries(op))
+          if (NAMES_A_BLOCK.has(key) && now(name as string) && !inside(name as string))
+            throw new SaveRefused('COLAB_BLOCK_NOT_FOUND', text.topic.left);
+    };
+    guard(blocks);
+    return binding.blocks!(sent, files, guard);
   };
   const removed = async () => {
     const all = (await binding.earlier?.removed()) ?? [];

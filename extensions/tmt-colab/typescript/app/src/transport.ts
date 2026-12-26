@@ -164,6 +164,10 @@ export type MetadataRevisionScope =
   | 'team'
   | { readonly resourceKey: string };
 
+/** Throws when a batch may not go to the page with these blocks. It is asked each time before the batch
+ * leaves, also when a lost one goes out again. */
+export type BlocksGuard = (blocks: NonNullable<PageView['blocks']>) => void;
+
 export interface PageBinding {
   /** Local block drafts for a verified mounted page, with live owner admission checked at use. */
   readonly blockDrafts?: import('./block-drafts.js').BlockDraftStore;
@@ -206,7 +210,11 @@ export interface PageBinding {
   readonly last?: import('./kept-pages.js').LastKnown;
   /** What left a page of the page store and can come back (#8101), while this tab may ask. */
   readonly earlier?: import('./page-channel.js').EarlierContent;
-  blocks?(ops: readonly BlockOp[], attachments?: attachment.DocumentChange): Promise<BlocksOutcome>;
+  blocks?(
+    ops: readonly BlockOp[],
+    attachments?: attachment.DocumentChange,
+    guard?: BlocksGuard,
+  ): Promise<BlocksOutcome>;
   /** The page is one topic of a page, opened on its own (`topic-alone.ts`). */
   readonly inTopic?: boolean;
   /** Those of the page's drafts that are of this topic's blocks; the others wait on the page. */
