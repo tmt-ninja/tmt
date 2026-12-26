@@ -33,9 +33,11 @@ import {
   duplicateBlock,
   editQuestion,
   insertBlock,
+  insertOver,
   inverseOps,
   joinBlock,
   joinTarget,
+  madeAgain,
   moveBlock,
   newQuestionProps,
   nudgeBlocks,
@@ -295,6 +297,7 @@ const GUEST_MAY: Readonly<Record<EntryType, GuestMay>> = {
   quote: 'edit',
   divider: 'edit',
   heading: 'edit',
+  topic: 'move',
   list: 'edit',
   todo: 'edit',
   table: 'edit',
@@ -3128,9 +3131,7 @@ export function useBlockEditing(
       // Nothing of the step is left on the page: others replaced all of it.
       if (!recorded?.length) return;
       // Undo leaves inserted IDs as tombstones. Redo restores those same blocks.
-      const ops: BlockOp[] = recorded.map((op) =>
-        op.op === 'insert' && tree.get(op.id)?.deleted ? { op: 'restore', id: op.id } : op,
-      );
+      const ops = madeAgain(tree, recorded);
       // A step a question cannot take back (its first description) stays taken, so the next ⌘Z
       // goes on to the step before it.
       if (questionRefused(ops)) return;
@@ -3397,7 +3398,8 @@ export function useBlockEditing(
       // The block after the deleted ones (else the one before) takes the selection, so the keys
       // and ⌘Z stay on the page.
       const ids = readingOrder ?? before.flat().map((block) => block.id);
-      const stays = (id: string) => !ops.some((op) => before.within(id, op.id));
+      const stays = (id: string) =>
+        !ops.some((op) => op.op === 'delete' && before.within(id, op.id));
       const last = Math.max(...chosen.map((id) => ids.indexOf(id)));
       const first = Math.min(...chosen.map((id) => ids.indexOf(id)));
       // What was cut pastes after the selected block, so back where it was: beside what the cut
@@ -3653,10 +3655,8 @@ export function useBlockEditing(
     (id: string, text: string, ids: readonly string[]) => {
       const before = treeRef.current;
       setStandIn(crypto.randomUUID());
-      const ops = [
-        insertBlock(before, { id, type: 'paragraph', after: ids[0], text }),
-        ...deleteBlocks(before, ids),
-      ];
+      const made = insertOver(before, ids, id, text);
+      const ops = [made, ...deleteBlocks(before, ids)];
       if (guestRefused(ops)) return;
       setSelection(undefined);
       setBlockMenu(undefined);
@@ -3665,7 +3665,7 @@ export function useBlockEditing(
       history.current.replaced(before, ops, {
         id,
         type: 'paragraph',
-        parent: before.parentOf(ids[0]!)!,
+        parent: made.op === 'insert' ? made.parent : PAGE_PARENT,
         pos: '',
         props: {},
         text,
