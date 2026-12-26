@@ -2,6 +2,7 @@ package remotecmd
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/control"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/line"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/operations"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -136,4 +138,19 @@ func discoveryRoot() (string, error) {
 		return "", err
 	}
 	return root, nil
+}
+
+// sharingSays tells a person about the line, and nothing where none is set up.
+func sharingSays(live map[string]jsontext.Value) string {
+	var state line.State
+	_ = json.Unmarshal(live["sharing"], &state)
+	switch state {
+	case line.Connected:
+		return "Online sharing: this computer is connected\n"
+	case line.Trying:
+		return "Online sharing: not connected now; Remote tries again\n"
+	case line.Refused:
+		return "Online sharing: the service does not take this computer; see tmt colab share workspace ls\n"
+	}
+	return ""
 }

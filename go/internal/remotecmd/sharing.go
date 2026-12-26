@@ -1,14 +1,23 @@
+//go:build colabshare
+
 package remotecmd
 
 import (
-	"encoding/json/jsontext"
-	"encoding/json/v2"
+	"context"
 	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/door"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/line"
 )
+
+// holdLine holds the one line to the hosted service for as long as the door is
+// open. It goes out only and lets nothing in.
+func holdLine(ctx context.Context, root string) (state func() line.State, end func()) {
+	sharing := line.New(func() (line.Target, error) { return sharingTarget(root) })
+	return sharing.State, door.Beside(ctx, sharing.Run)
+}
 
 // sharingTarget returns the hosted service that a page's share goes to: the
 // default one, or the only hosted one. Every page has the same single line.
@@ -34,19 +43,4 @@ func sharingTarget(root string) (line.Target, error) {
 		Address: w.Address, Owner: w.Key, Registration: w.Registration,
 		Client: w.Access.Client, Secret: w.Access.Secret,
 	}, nil
-}
-
-// sharingSays tells a person about the line, and nothing where none is set up.
-func sharingSays(live map[string]jsontext.Value) string {
-	var state line.State
-	_ = json.Unmarshal(live["sharing"], &state)
-	switch state {
-	case line.Connected:
-		return "Online sharing: this computer is connected\n"
-	case line.Trying:
-		return "Online sharing: not connected now; Remote tries again\n"
-	case line.Refused:
-		return "Online sharing: the service does not take this computer; see tmt colab share workspace ls\n"
-	}
-	return ""
 }

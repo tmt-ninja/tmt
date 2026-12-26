@@ -37,10 +37,10 @@ case "$input" in
 esac
 `
 
-func buildRemote(t *testing.T, ctx context.Context) string {
+func buildRemote(t *testing.T, ctx context.Context, flags ...string) string {
 	t.Helper()
 	exe := filepath.Join(t.TempDir(), "tmt-remote")
-	if b, err := clitest.FixtureBuild(ctx, "-o", exe, "../../cmd/tmt-remote").CombinedOutput(); err != nil {
+	if b, err := clitest.FixtureBuild(ctx, append(flags, "-o", exe, "../../cmd/tmt-remote")...).CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, b)
 	}
 	return exe
