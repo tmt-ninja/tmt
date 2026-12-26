@@ -20,7 +20,7 @@ PACKAGE_SHARDS = {
     STORAGE: ("storage",),
     # These packages run each selected test with the page store both off and on.
     "internal/adapters/colab/page": ("page-0", "page-1"),
-    "internal/adapters/colab/serve": ("serve-0", "serve-1"),
+    "internal/adapters/colab/serve": ("serve-0", "serve-1", "serve-2"),
     "internal/colabcmd": ("colabcmd-0", "colabcmd-1"),
 }
 SHARD_PACKAGE = {shard: pkg for pkg, group in PACKAGE_SHARDS.items() for shard in group}
