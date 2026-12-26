@@ -294,7 +294,6 @@ func warnCommandsLeft(stderr io.Writer, left []headless.Command) {
 
 const questionMark = "member.headless-question"
 
-// Only the current runner can change the marker for its member.
 // changeMemberSettings checks the same runner before reading and committing.
 // No provider call may hold a store transaction.
 func changeMemberSettings(ctx context.Context, root home.Root, pane string, agent *headless.Codex, input headless.SettingsRequest) (*headless.SettingsDocument, error) {
@@ -330,13 +329,7 @@ func changeMemberSettings(ctx context.Context, root home.Root, pane string, agen
 				return errors.New("the member changed")
 			}
 			now.Options.Next = next
-			if err := tx.Bindings().RecordStartOptions(id, core.DriverCodex, *now.Options); err != nil {
-				return err
-			}
-			if now.Agreed != "" {
-				return tx.Bindings().AgreeStartOptions(id, core.DriverCodex, now.Agreed)
-			}
-			return nil
+			return saveTurnOptions(tx, id, now)
 		})
 		if err != nil {
 			return errors.New("could not save settings for the same member")
@@ -346,6 +339,7 @@ func changeMemberSettings(ctx context.Context, root home.Root, pane string, agen
 	return agent.ChangeSettings(ctx, input, load, save)
 }
 
+// Only the current runner can change the marker for its member.
 func recordWaitingQuestion(ctx context.Context, root home.Root, pane string, waiting bool) error {
 	self := ownNoticeProcess(ctx)
 	if self == nil {
@@ -415,4 +409,14 @@ func afterRunner(ctx context.Context, root home.Root, pane string, status int, s
 		warnCommandsLeft(stderr, left)
 	}
 	return headless.TakeFailure(root, pane)
+}
+
+func saveTurnOptions(tx ports.StoreTx, id core.IdentityID, now core.StartOptionsRecord) error {
+	if err := tx.Bindings().RecordStartOptions(id, core.DriverCodex, *now.Options); err != nil {
+		return err
+	}
+	if now.Agreed != "" {
+		return tx.Bindings().AgreeStartOptions(id, core.DriverCodex, now.Agreed)
+	}
+	return nil
 }

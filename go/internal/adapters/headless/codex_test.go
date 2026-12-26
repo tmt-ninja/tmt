@@ -418,6 +418,10 @@ func TestMemberSettingsApplyToTheNextTurn(t *testing.T) {
 	if err != nil || doc.Fast.Source != "own" || doc.Effort.Value != "medium" || doc.Model.Source != "own" || doc.Permission.Supported || doc.MCP.Reason == "" {
 		t.Fatalf("%+v %v", doc, err)
 	}
+	if doc.Effort.Running != "low" || doc.Fast.Running != false || doc.Model.Running != nil || !slices.Equal(doc.Effort.Choices, []string{"low", "medium"}) || !slices.Equal(doc.Model.Choices, []string{"small", "basic"}) {
+		t.Fatalf("menu or running values: %+v", doc)
+	}
+	f.until(EventSettings)
 	calls := f.received("thread/settings/update")
 	if len(calls) != 1 || calls[0]["serviceTier"] != "priority" || calls[0]["effort"] != "medium" || calls[0]["model"] != "small" || len(f.received("turn/start")) != 1 || len(f.received("turn/steer")) != 0 {
 		t.Fatal(calls)
@@ -426,6 +430,17 @@ func TestMemberSettingsApplyToTheNextTurn(t *testing.T) {
 	if err != nil || !stream.Working || len(stream.Questions) != 1 || stream.Questions[0].ID != opened.ID {
 		t.Fatal(stream, err)
 	}
+	if _, err := change(map[string]any{"model": "basic"}); err == nil || !strings.Contains(err.Error(), "low") {
+		t.Fatal("missing effort alternative", err)
+	}
+	if _, err := change(map[string]any{"model": "basic", "effort": "low"}); err == nil || !strings.Contains(err.Error(), "off") || len(f.received("thread/settings/update")) != 1 {
+		t.Fatal("incompatible fast mode reached the provider", err)
+	}
+	doc, err = change(map[string]any{"fast": false})
+	if err != nil || doc.Effort.Value != "medium" || doc.Effort.Running != "low" || doc.Fast.Running != nil {
+		t.Fatalf("another reader changed a different key: %+v %v", doc, err)
+	}
+	f.until(EventSettings)
 	doc, err = change(map[string]any{"fast": nil, "effort": nil, "model": nil})
 	if err != nil || doc.Fast.Source != "inherited" || doc.Effort.Value != "low" || stored != (core.TurnOptions{}) {
 		t.Fatal(doc, err)

@@ -185,7 +185,7 @@ func fakeCodex(dir string) {
 			}
 			reply(map[string]any{"config": json.RawMessage(settings), "layers": layered.Layers})
 		case "model/list":
-			reply(map[string]any{"data": []any{map[string]any{"model": "small", "supportedReasoningEfforts": []any{map[string]string{"reasoningEffort": "low"}, map[string]string{"reasoningEffort": "medium"}}, "serviceTiers": []any{map[string]string{"id": "priority"}}}}})
+			reply(map[string]any{"data": []any{map[string]any{"model": "small", "supportedReasoningEfforts": []any{map[string]string{"reasoningEffort": "low"}, map[string]string{"reasoningEffort": "medium"}}, "serviceTiers": []any{map[string]string{"id": "priority"}}}, map[string]any{"model": "basic", "supportedReasoningEfforts": []any{map[string]string{"reasoningEffort": "low"}}}}})
 		case "thread/settings/update":
 			reply(map[string]any{})
 		case "thread/start":

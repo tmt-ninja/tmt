@@ -70,7 +70,7 @@ func (p *startOptionsPlan) give(dir string, args []string) ([]string, bool) {
 	if p.driver == core.DriverCodex && p.next.Fast != nil {
 		tier := "default"
 		if *p.next.Fast {
-			tier = "fast"
+			tier = "priority"
 		}
 		preset = append(slices.Clone(preset), "-c", "service_tier="+tier)
 	}
@@ -216,6 +216,9 @@ func learnStartOptions(ctx context.Context, root home.Root, store ports.Store, r
 	found, ok := processStartOptions(ctx, root, read.current, *binding.Session.Runtime)
 	if !ok || record.Options != nil && !learnsFrom(read.current, *record.Options, found) {
 		return nil
+	}
+	if record.Options != nil {
+		found.Next = record.Options.Next
 	}
 	if _, err := found.Document(); err != nil {
 		return nil // too long to keep, so not known
@@ -371,7 +374,7 @@ func (app application) compareStartOptions(ctx context.Context, root home.Root, 
 		var found []string
 		if !start.usesPreset || len(target.Options.Kept)+len(target.Options.Names)+target.Options.Unknown > 0 {
 			plan.preset, found = presetOptions(start.driver, preset, target.Options.Names, start.usesPreset)
-			given = core.StartOptions{}
+			given = core.StartOptions{Next: plan.next}
 		}
 		lost := core.StartOptions{Unknown: target.Options.Unknown}
 		for _, option := range target.Options.Names {
@@ -586,6 +589,14 @@ func (app application) checkRunOptions(ctx context.Context, root home.Root, inv 
 		}
 		var failure *output.Failure
 		plan, failure = app.checkStartOptions(ctx, root, store, start, stderr)
+		if failure == nil && driver == core.DriverCodex && plan != nil && plan.record != nil {
+			if inv.has("model") {
+				plan.record.Next.Model = new(inv.options["model"])
+			}
+			if inv.has("effort") {
+				plan.record.Next.Effort = new(inv.options["effort"])
+			}
+		}
 		return failure
 	})
 	return plan, failure

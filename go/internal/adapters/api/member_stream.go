@@ -14,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -57,11 +58,19 @@ func (s *requestSession) respondMemberSettings(ctx context.Context, raw jsontext
 	if !decodeObject(raw, &input) || !validOpsReferenceID(string(input.IdentityID)) {
 		return nil, invalid()
 	}
-	pane, fault := s.headlessPane(ctx, input.IdentityID)
+	if fault := s.open(ctx); fault != nil {
+		return nil, fault
+	}
+	return MemberSettings(ctx, s.root, s.store, input)
+}
+
+// MemberSettings is shared by the command and API.
+func MemberSettings(ctx context.Context, root home.Root, store ports.Store, input headless.SettingsRequest) (*headless.SettingsDocument, *Fault) {
+	pane, fault := memberPane(ctx, store, input.IdentityID)
 	if fault != nil {
 		return nil, fault
 	}
-	doc, err := headless.Settings(ctx, s.root, pane, input)
+	doc, err := headless.Settings(ctx, root, pane, input)
 	if refused, ok := errors.AsType[*headless.Refusal](err); ok {
 		return nil, &Fault{Code: "MEMBER_SETTINGS_REFUSED", Message: refused.Reason}
 	}
@@ -135,9 +144,12 @@ func (s *requestSession) headlessPane(ctx context.Context, id core.IdentityID) (
 	if fault := s.open(ctx); fault != nil {
 		return "", fault
 	}
+	return memberPane(ctx, s.store, id)
+}
+func memberPane(ctx context.Context, store ports.Store, id core.IdentityID) (string, *Fault) {
 	var identity *core.Identity
 	var pane string
-	if err := s.store.Read(ctx, func(tx ports.StoreTx) error {
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		if identity, err = tx.Identities().FindByID(id); err != nil || identity == nil {
 			return err

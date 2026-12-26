@@ -57,15 +57,17 @@ type Codex struct {
 	// producers are those that emit beside the reader, which closes events.
 	producers sync.WaitGroup
 
-	mu        sync.Mutex
-	closing   bool   // no producer may begin any more
-	ended     string // the last turn that ended
-	thread    string
-	turn      string
-	defaults  core.TurnOptions
-	effort    string
-	asked     uint64 // counts the questions, for Codex uses its own IDs again
-	questions map[string]*codexQuestion
+	mu         sync.Mutex
+	closing    bool   // no producer may begin any more
+	ended      string // the last turn that ended
+	thread     string
+	turn       string
+	defaults   core.TurnOptions
+	permission Setting
+	running    *core.TurnOptions
+	effort     string
+	asked      uint64 // counts the questions, for Codex uses its own IDs again
+	questions  map[string]*codexQuestion
 	// changes are those of running work, as far as they can be shown whole.
 	changes map[string][]core.FormFileChange
 }
@@ -298,6 +300,20 @@ func (c *Codex) Open(ctx context.Context, start Start) (string, error) {
 	}
 	c.mu.Lock()
 	c.thread, c.effort = opened.Thread.ID, start.Effort
+	var policy string
+	if start.Approval != "" {
+		c.permission = setting(&start.Approval, nil, "Live permission changes are unavailable.")
+	} else {
+		if len(settings.Approval) == 0 || string(settings.Approval) == "null" {
+			policy = "on-request"
+		} else {
+			_ = json.Unmarshal(settings.Approval, &policy)
+		}
+		c.permission = setting(nil, &policy, "Live permission changes are unavailable.")
+		if policy == "" {
+			c.permission.Value = nil
+		}
+	}
 	c.defaults = core.TurnOptions{Model: new(cmp.Or(opened.Model, start.Model)), Effort: new(cmp.Or(start.Effort, opened.Effort)), Fast: new(opened.Tier == "priority")}
 	c.mu.Unlock()
 	return opened.Thread.ID, nil
@@ -544,6 +560,7 @@ func (c *Codex) handle(message wireMessage) error {
 			return nil
 		}
 		c.ended, c.turn = note.Turn.ID, ""
+		c.running = nil
 		// One conversation has one turn at a time, and only a turn asks.
 		gone := make([]Event, 0, len(c.questions))
 		for _, id := range slices.Sorted(maps.Keys(c.questions)) {

@@ -165,6 +165,35 @@ func (app application) recordLaunchPreset(ctx context.Context, store ports.Store
 	case plan.resume == nil && plan.launcher != "" && !plan.fileSettings:
 		preset = capturePreset(plan.launcher, plan.profile, withoutStartOptions(core.DriverName(plan.provider), plan.command.Args), binding.ID, owner, app.caller.lookup)
 	}
+	if plan.settings != nil && plan.provider == string(core.DriverCodex) {
+		err := store.Write(ctx, func(tx ports.StoreTx) error {
+			owns, err := ownsStart(tx, binding, &owner, uint64(wallClock{}.NowMs()))
+			if err != nil {
+				return err
+			}
+			if !owns {
+				return errAgentReplaced
+			}
+			record, err := tx.Bindings().ReadStartOptions(binding.IdentityID, core.DriverCodex)
+			if err != nil {
+				return err
+			}
+			if record.Options == nil {
+				return errAgentReplaced
+			}
+			if plan.settings.model != nil {
+				record.Options.Next.Model = plan.settings.model
+			}
+			if plan.settings.effort != nil {
+				record.Options.Next.Effort = plan.settings.effort
+			}
+			return saveTurnOptions(tx, binding.IdentityID, record)
+		})
+		if err != nil {
+			_ = warn(stderr, flavor.Binary+": could not save the member settings for later starts.")
+		}
+		return
+	}
 	if plan.settings != nil {
 		// A restart that changes the model or effort of the same session
 		// changes what later resumes replay too.

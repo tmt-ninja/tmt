@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -19,10 +20,12 @@ type SettingsRequest struct {
 }
 
 type Setting struct {
-	Value     any    `json:"value"`
-	Source    string `json:"source"`
-	Supported bool   `json:"supported"`
-	Reason    string `json:"reason,omitempty"`
+	Choices   []string `json:"choices,omitempty"`
+	Running   any      `json:"running,omitempty"`
+	Value     any      `json:"value"`
+	Source    string   `json:"source"`
+	Supported bool     `json:"supported"`
+	Reason    string   `json:"reason,omitempty"`
 }
 
 type SettingsDocument struct {
@@ -98,51 +101,82 @@ type codexModel struct {
 func (c *Codex) describe(ctx context.Context, id core.IdentityID, options core.TurnOptions) (*SettingsDocument, error) {
 	doc := &SettingsDocument{IdentityID: id, Driver: core.DriverCodex, Applies: "nextTurn",
 		Model: setting(options.Model, c.defaults.Model, ""), Effort: setting(options.Effort, c.defaults.Effort, ""), Fast: setting(options.Fast, c.defaults.Fast, ""),
-		Permission: Setting{Source: "inherited", Reason: "Live permission changes are unavailable."},
+		Permission: c.permission,
 		MCP:        Setting{Source: "inherited", Reason: "Switching servers for one member is unavailable."}}
 	var page struct {
 		Data   []codexModel `json:"data"`
 		Cursor string       `json:"nextCursor"`
 	}
 	params := map[string]any{}
+	var selected *codexModel
 	for range 8 {
 		page.Data = nil
 		page.Cursor = ""
 		if err := c.wire.call(ctx, "model/list", params, &page); err != nil {
 			return nil, errors.New("Codex did not report its models")
 		}
-		for _, model := range page.Data {
-			if model.Model != doc.Model.Value {
+		for _, m := range page.Data {
+			if !core.ValidTurnSetting(m.Model) {
 				continue
 			}
-			supported := false
-			for _, e := range model.Efforts {
-				if e.Name == doc.Effort.Value {
-					supported = true
-				}
+			doc.Model.Choices = append(doc.Model.Choices, m.Model)
+			if m.Model == doc.Model.Value {
+				selected = &m
 			}
-			if !supported {
-				doc.Effort.Supported = false
-				doc.Effort.Reason = "This model does not offer that effort."
-			}
-			if !slices.ContainsFunc(model.Tiers, func(t struct {
-				ID string `json:"id"`
-			}) bool { return t.ID == "priority" }) {
-				doc.Fast.Supported = false
-				doc.Fast.Reason = "This model does not offer fast mode."
-			}
-			return doc, nil
 		}
 		if page.Cursor == "" {
 			break
 		}
 		params["cursor"] = page.Cursor
 	}
-	for _, field := range []*Setting{&doc.Model, &doc.Effort, &doc.Fast} {
-		field.Supported = false
-		field.Reason = "Codex did not list this model."
+	if selected == nil {
+		for _, field := range []*Setting{&doc.Model, &doc.Effort, &doc.Fast} {
+			field.Supported = false
+			field.Reason = "Choose a model from " + strings.Join(doc.Model.Choices, ", ")
+		}
+		return doc, nil
+	}
+	for _, e := range selected.Efforts {
+		if core.ValidTurnSetting(e.Name) {
+			doc.Effort.Choices = append(doc.Effort.Choices, e.Name)
+		}
+	}
+	if len(doc.Effort.Choices) == 0 {
+		doc.Effort.Supported = false
+		doc.Effort.Reason = "This model offers no effort choices."
+	}
+	doc.Fast.Supported = false
+	for _, tier := range selected.Tiers {
+		if tier.ID == "priority" {
+			doc.Fast.Supported = true
+		}
+	}
+	if !doc.Fast.Supported {
+		doc.Fast.Reason = "This model requires fast mode off. Set fast to off in the same change."
 	}
 	return doc, nil
+}
+
+func (c *Codex) showRunning(doc *SettingsDocument, old core.TurnOptions, changing bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.turn == "" {
+		return
+	}
+	if c.running == nil && changing {
+		c.running = &old
+	}
+	if c.running == nil {
+		return
+	}
+	show := func(field *Setting, v any) {
+		if field.Value != v {
+			field.Running = v
+		}
+	}
+	show(&doc.Model, setting(c.running.Model, c.defaults.Model, "").Value)
+	show(&doc.Effort, setting(c.running.Effort, c.defaults.Effort, "").Value)
+	show(&doc.Fast, setting(c.running.Fast, c.defaults.Fast, "").Value)
 }
 
 // ChangeSettings serializes with Send. Codex applies thread settings also to
@@ -161,34 +195,37 @@ func (c *Codex) ChangeSettings(ctx context.Context, input SettingsRequest, load 
 		return nil, err
 	}
 	doc, err := c.describe(ctx, input.IdentityID, next)
-	if err != nil || len(input.Set) == 0 {
-		return doc, err
+	if err != nil {
+		return nil, err
+	}
+	if len(input.Set) == 0 {
+		c.showRunning(doc, old, false)
+		return doc, nil
 	}
 	if !doc.Model.Supported {
 		return nil, errors.New(doc.Model.Reason)
 	}
-	if !doc.Effort.Supported && (next.Effort != nil || input.Set["effort"] != nil) {
-		return nil, errors.New(doc.Effort.Reason)
+	if effort, ok := doc.Effort.Value.(string); ok && effort != "" && !slices.Contains(doc.Effort.Choices, effort) {
+		if !doc.Effort.Supported {
+			return nil, errors.New(doc.Effort.Reason)
+		}
+		return nil, fmt.Errorf("%s does not accept %s effort. Choose %s in the same change", doc.Model.Value, effort, strings.Join(doc.Effort.Choices, ", "))
 	}
-	if !doc.Fast.Supported && next.Fast != nil && *next.Fast {
+	if !doc.Fast.Supported && doc.Fast.Value == true {
 		return nil, errors.New(doc.Fast.Reason)
 	}
+	if !c.produce() {
+		return nil, errors.New("Codex stopped")
+	}
+	defer c.producers.Done()
+	c.showRunning(doc, old, true)
 	apply := func(values core.TurnOptions) error {
-		params := map[string]any{"threadId": c.thread}
-		for key := range input.Set {
-			switch key {
-			case "model":
-				params[key] = setting(values.Model, c.defaults.Model, "").Value
-			case "effort":
-				params[key] = setting(values.Effort, c.defaults.Effort, "").Value
-			case "fast":
-				tier := "default"
-				if setting(values.Fast, c.defaults.Fast, "").Value == true {
-					tier = "priority"
-				}
-				params["serviceTier"] = tier
-			}
+		tier := "default"
+		if setting(values.Fast, c.defaults.Fast, "").Value == true {
+			tier = "priority"
 		}
+		params := map[string]any{"threadId": c.thread, "model": setting(values.Model, c.defaults.Model, "").Value,
+			"effort": setting(values.Effort, c.defaults.Effort, "").Value, "serviceTier": tier}
 		return c.wire.call(ctx, "thread/settings/update", params, nil)
 	}
 	if err := apply(next); err != nil {
@@ -203,5 +240,6 @@ func (c *Codex) ChangeSettings(ctx context.Context, input SettingsRequest, load 
 	c.mu.Lock()
 	c.effort = ""
 	c.mu.Unlock()
+	c.emit(Event{Kind: EventSettings})
 	return doc, nil
 }

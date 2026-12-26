@@ -471,6 +471,9 @@ func applyRememberedOptions(inv *invocation, options *startOptionsPlan, typed bo
 		return nil
 	}
 	dir, _ := os.Getwd()
+	if inv.options == nil {
+		inv.options = map[string]string{}
+	}
 	if options.next.Model != nil && !inv.has("model") {
 		inv.options["model"] = *options.next.Model
 	}
