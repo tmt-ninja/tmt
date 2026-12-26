@@ -446,12 +446,12 @@ func TestDesignMountKeepsExtensionOwnerPolicy(t *testing.T) {
 }
 func TestPageMappingRejectsUnknownOrMalformedFamilies(t *testing.T) {
 	f := setup(t, Config{})
-	for _, target := range []string{"/colab/foo.bar", "/colab//", "/colab/" + strings.Repeat("a", 161), "/studio/", "/read/xx", prefix + "/x/-/shell"} {
+	for _, target := range []string{"/page/foo.bar", "/page//", "/page/" + strings.Repeat("a", 161), "/colab/foo.bar", "/colab//", "/colab/" + strings.Repeat("a", 161), "/studio/", "/read/xx", prefix + "/x/-/shell"} {
 		if _, _, ok := f.ExtensionOf(target); ok {
 			t.Fatal(target)
 		}
 	}
-	for _, target := range []string{"/colab", "/colab/", "/colab/a_b/2-x?x", "/read/abcd", base + "design/library"} {
+	for _, target := range []string{"/page", "/page/", "/page/a_b/2-x?x", "/colab", "/colab/", "/colab/a_b/2-x?x", "/read/abcd", base + "design/library"} {
 		if name, path, ok := f.ExtensionOf(target); !ok || name != "colab" || path != base {
 			t.Fatal(target)
 		}

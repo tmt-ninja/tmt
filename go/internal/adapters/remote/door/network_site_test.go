@@ -60,7 +60,7 @@ func TestNetworkEntryRoutesColabForTheOwnerOnly(t *testing.T) {
 		return w
 	}
 	off, on := site(false, confirmed), site(true, confirmed)
-	for path, want := range map[string]int{"/colab/": 200, "/colab/p/abcd": 200, "/p/abcd": 308, "/sdk/shell.js": 200} {
+	for path, want := range map[string]int{"/page/": 200, "/page/abcd": 200, "/colab/": 308, "/colab/p/abcd": 308, "/p/abcd": 308, "/sdk/shell.js": 200} {
 		if a, b := call(off, "GET", path, "").Code, call(on, "GET", path, "").Code; a != 404 || b != want {
 			t.Errorf("%s = %d without and %d with the mount", path, a, b)
 		}
@@ -74,16 +74,16 @@ func TestNetworkEntryRoutesColabForTheOwnerOnly(t *testing.T) {
 		}
 	}
 	// A person types the bare address: it leads to the only thing here.
-	if a, b, c := call(off, "GET", "/", ""), call(on, "GET", "/", ""), call(on, "POST", "/", ""); a.Code != 404 || b.Code != 302 || b.Header().Get("Location") != "/colab/" || c.Code != 404 {
+	if a, b, c := call(off, "GET", "/", ""), call(on, "GET", "/", ""), call(on, "POST", "/", ""); a.Code != 404 || b.Code != 302 || b.Header().Get("Location") != "/page/" || c.Code != 404 {
 		t.Errorf("/ = %d, %d to %q, POST %d", a.Code, b.Code, b.Header().Get("Location"), c.Code)
 	}
 	lookup := func(s *Site, path string) string {
 		return call(s, "POST", "/sdk/mount", `{"path":"`+path+`"}`).Body.String()
 	}
-	if got := lookup(off, "/colab/"); !strings.Contains(got, `"mount":null`) || !strings.Contains(got, `"windowId":"window"`) {
+	if got := lookup(off, "/page/"); !strings.Contains(got, `"mount":null`) || !strings.Contains(got, `"windowId":"window"`) {
 		t.Errorf("lookup without the mount = %s", got)
 	}
-	if got := lookup(on, "/colab/"); !strings.Contains(got, `"mount":"`+prefix+`/x/colab/"`) {
+	if got := lookup(on, "/page/"); !strings.Contains(got, `"mount":"`+prefix+`/x/colab/"`) {
 		t.Errorf("lookup = %s", got)
 	}
 	if got := lookup(on, "/remote/"); !strings.Contains(got, `"mount":null`) {

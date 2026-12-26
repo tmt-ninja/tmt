@@ -69,6 +69,7 @@ export function rootAppFamily(family: string): boolean {
   return (
     /^\/[a-z0-9-]{1,32}$/.test(family) &&
     ![
+      'page',
       'colab',
       'remote',
       'digest',

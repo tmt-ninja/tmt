@@ -60,11 +60,11 @@ func TestOpenKeepsSecretsPrivateAndCancelsOnlyTheMatchingOffer(t *testing.T) {
 				c.link += "x"
 			}
 			calls := 0
-			r, err := OpenPage(t.Context(), c, "/colab", OpenOptions{Open: true, JSON: true, Launch: func(link string) error {
+			r, err := OpenPage(t.Context(), c, "/page/W-7", OpenOptions{Open: true, JSON: true, Launch: func(link string) error {
 				calls++
 				want := c.link
 				if mode == "busy" {
-					want = loopback + "/colab"
+					want = loopback + "/page/W-7"
 				}
 				if link != want {
 					t.Error("wrong target")
@@ -83,7 +83,7 @@ func TestOpenKeepsSecretsPrivateAndCancelsOnlyTheMatchingOffer(t *testing.T) {
 				t.Error(r, err, calls)
 			}
 			cancel := mode == "failure" || mode == "foreign" || mode == "invalid-code"
-			if len(c.requests) == 0 || c.requests[0]["op"] != "auto-pair" || c.requests[0]["target"] != "/colab" || cancel != (len(c.requests) == 2) || cancel && (c.requests[1]["op"] != "auto-cancel" || c.requests[1]["offerId"] != c.id) {
+			if len(c.requests) == 0 || c.requests[0]["op"] != "auto-pair" || c.requests[0]["target"] != "/page/W-7" || cancel != (len(c.requests) == 2) || cancel && (c.requests[1]["op"] != "auto-cancel" || c.requests[1]["offerId"] != c.id) {
 				t.Error("incorrect offer lifecycle")
 			}
 		})

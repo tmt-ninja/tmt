@@ -5,6 +5,7 @@ import { remoteRegistryPage, type RemoteRegistryPage } from './remote-registry-p
 export { remoteRegistry } from './remote-registry.js';
 export { RemoteRegistryError } from './registry-catalog.js';
 export { shellApp } from './shell-app.js';
+import { pageBase, pageHome } from '@tmt/browser-ui/shell';
 export type { NavigationHint, RegistryHandoff, ImportPlan } from './remote-registry.js';
 export type { RemoteReference, RemoteCatalog } from './registry-catalog.js';
 import {
@@ -742,7 +743,7 @@ async function networkWayIn(
   if (signal.aborted) return true;
   const entry = element('entry-link');
   const link = entry.querySelector<HTMLAnchorElement>('a')!;
-  link.href = '/colab/';
+  link.href = pageHome;
   // The one thing to do here, so it is the page's main button.
   link.className = 'tmt-ui-action';
   link.dataset.variant = 'primary';
@@ -902,6 +903,8 @@ async function automaticPairingPage(link: string, lifetime: AbortController): Pr
     const { descriptor, target } = offered;
     // The fixed public entry families name Colab; this is recovery copy, not authority.
     if (
+      target === pageBase ||
+      target.startsWith(pageHome) ||
       target === '/colab' ||
       target.startsWith('/colab/') ||
       target.startsWith('/p/') ||
