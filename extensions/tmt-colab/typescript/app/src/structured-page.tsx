@@ -695,7 +695,9 @@ export function StructuredPage(props: StructuredPageProps) {
     jumpedToAnchor.current = false;
   }, [anchor]);
   useEffect(() => {
-    if (!anchor || jumpedToAnchor.current) return;
+    // The first measurement resizes the undrawn space above a deep link before paint.
+    // Scroll only once that space has its measured height.
+    if (!anchor || jumpedToAnchor.current || !later.measured) return;
     const block = props.tree.get(anchor);
     if (!block || block.deleted || block.type === 'row') return;
     const target = blockNode(root.current, anchor);
@@ -704,7 +706,7 @@ export function StructuredPage(props: StructuredPageProps) {
     jumpedToAnchor.current = true;
     target.scrollIntoView({ block: 'start' });
     markBlockArrival(target);
-  }, [anchor, props.tree]);
+  }, [anchor, props.tree, later.measured]);
   const [hovered, setHovered] = useState<string>();
   // The last block the pointer entered: typing hides its handle, and the next move shows it again.
   const entered = useRef<string>(undefined);

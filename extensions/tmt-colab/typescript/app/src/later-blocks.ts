@@ -107,6 +107,8 @@ export function placeBack(places: BlockPlaces) {
 export const LATER = 'tmt-block-later';
 
 export interface LaterBlocks {
+  /** The space above a linked block incorporates the first measured rows. */
+  measured: boolean;
   /** The blocks whose turn has not come. */
   ids: ReadonlySet<string>;
   /** The room of a run of them, from the block before it to the one after it. */
@@ -297,6 +299,7 @@ export function useLaterBlocks(
   }, [later, order]);
 
   return {
+    measured: measured || !later.size,
     ids: later,
     room: (run, before) => {
       const size = before === undefined ? undefined : known.current?.sizes.get(before);
