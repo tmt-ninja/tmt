@@ -55,6 +55,7 @@ const setup = vi.hoisted(() => {
       close: ReturnType<typeof vi.fn>;
       join: ReturnType<typeof vi.fn>;
     }[],
+    topicCheck: vi.fn(),
     managementRead: vi.fn(async () => ({ page: { pageId: 'page' } })),
     managementPrepare: vi.fn(async () => ({ id: 'operation' })),
     managementSend: vi.fn(async () => ({ operationId: 'operation' })),
@@ -135,6 +136,8 @@ vi.mock('../src/management.js', () => ({
     prepare = setup.managementPrepare;
     send = setup.managementSend;
     verify = setup.managementVerify;
+    archivedTopics = async () => ({ topics: [], unread: 0 });
+    topicArchive = { check: setup.topicCheck };
     async snapshot(signal?: AbortSignal) {
       setup.snapshotSignals.push(signal);
       await setup.snapshotGate;
@@ -1012,5 +1015,28 @@ it('a replacement Session reads once after the stale Remote snapshot settles', a
   await presence.refresh();
   expect(presence.snapshot()).toMatchObject({ kind: 'confirmed', count: 0 });
   expect(secondRead).toHaveBeenCalledTimes(1);
+  mounted.close();
+});
+
+it('the mounted port asks for archived topics, and says so when an answer cannot be trusted (#9479)', async () => {
+  setup.register.mockReset().mockResolvedValueOnce(setup.first).mockResolvedValueOnce(setup.second);
+  setup.remote.mockReset().mockResolvedValue({});
+  const mounted = await mountedTransport();
+  await mounted.transport.page('page');
+  const port = mounted.transport.management!;
+  await expect(port.archivedTopics!()).resolves.toEqual({ topics: [], unread: 0 });
+  setup.topicCheck.mockReset().mockResolvedValueOnce({ refused: 'COLAB_SHARED' });
+  await expect(port.topicArchive!.check('page', 'topic')).resolves.toEqual({
+    refused: 'COLAB_SHARED',
+  });
+  expect(setup.topicCheck).toHaveBeenCalledWith('page', 'topic', undefined);
+  // The request may have been done before the connection was replaced: nobody knows.
+  let answer!: (value: unknown) => void;
+  setup.topicCheck.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+  const asked = port.topicArchive!.check('page', 'topic');
+  await vi.waitFor(() => expect(answer).toBeDefined());
+  await setup.owner!.reconnect(setup.first as never);
+  answer({ refused: 'COLAB_SHARED' });
+  await expect(asked).resolves.toEqual({ refused: '' });
   mounted.close();
 });
