@@ -295,6 +295,11 @@ they are done. TMT changes no domain, DNS record or rule, and its configuration 
 - **`close` says that it is shut down only after a guest was refused by the service.** It resets open pages at once. Otherwise it says that this is not confirmed, and how to
   delete the Worker in the dashboard. Later deployments keep it shut.
 - `remove` is refused while a page is shared there or may be, and while the service still answers.
+- **Another computer takes the service over** with the same commands and the same HOST. Before anything is uploaded, `deploy`, `access`, `close` and `open` read what the Worker holds: whether
+  it has an owner's key, and the registration in force. What cannot be read stops the command. `deploy` on a computer that the service does not listen to asks first and uploads nothing.
+  After a yes, `access` proves that strangers are turned away and then gives the service the new computer's key and a higher number. The program, the pages and their addresses stay, also a
+  service that is shut down. The computer before can change nothing there; its shared pages stay read-only until a person opens them there without the shared text, or takes the service back
+  with the same question. `remove` on it forgets the workspace only there.
 
 ## Errors
 
