@@ -352,11 +352,7 @@ export default defineConfig(({ mode }) => ({
             rollupOptions: {
               output: {
                 chunkFileNames: 'assets/colab-module-[name]-[hash].js',
-                // The board's fonts are the same files as the app's own; the styles keep their name.
-                assetFileNames: ({ names }) =>
-                  names[0]?.endsWith('.woff2')
-                    ? 'assets/[name]-[hash][extname]'
-                    : 'assets/colab-module[extname]',
+                assetFileNames: 'assets/colab-module[extname]',
                 ...diagramChunk,
               },
             },

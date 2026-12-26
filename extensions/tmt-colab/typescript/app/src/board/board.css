@@ -1,11 +1,32 @@
 /* The drawing surface and the bars on it (#9466). The dots are the page's, so they follow the theme
    while the component's own picture has no ground. */
+/* The component asks for this name when its own letters lack one: Chinese, Japanese, Korean. The
+   reader's own sans, or a canvas would take a serif. */
+@font-face {
+  font-family: Xiaolai;
+  src:
+    local('PingFang TC'), local('PingFangTC-Regular'), local('Noto Sans CJK TC'),
+    local('NotoSansCJKtc-Regular'), local('Noto Sans TC'), local('Microsoft JhengHei'),
+    local('Hiragino Sans GB'), local('Arial Unicode MS');
+}
 .board-canvas {
   position: absolute;
   inset: 0;
   background-image: radial-gradient(var(--tmt-ui-surface-rule) 1px, transparent 1.2px);
   background-position: var(--board-x, 0) var(--board-y, 0);
   background-size: var(--board-dot, 20px) var(--board-dot, 20px);
+}
+.board-canvas canvas {
+  transition: opacity 0.12s ease-out;
+}
+.board-canvas[data-arriving] canvas {
+  opacity: 0;
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .board-canvas canvas {
+    transition: none;
+  }
 }
 .board-canvas .excalidraw {
   --color-selection: var(--tmt-ui-color-mark-blue);

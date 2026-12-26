@@ -20,7 +20,7 @@ function describe({ items }: Board): string {
     if (item.kind === 'arrow' || item.kind === 'line')
       return `${color}${item.kind}${words} from ${call(item.from)} to ${call(item.to)}`;
     if (item.kind === 'mark')
-      return `${color}pen line${item.around ? ` around ${item.around.map(call).join(', ')}` : ''}${item.over ? ` through ${item.over.map(call).join(', ')}` : ''}${item.near ? ` next to ${call(item.near)}` : ''}`;
+      return `${color}pen line${item.around ? ` around ${item.around.map(call).join(', ')}` : ''}${item.over ? ` through ${item.over.map(call).join(', ')}` : ''}${item.near ? ` next to ${call(item.near)}` : ''}${item.on && item.part ? ` on ${call(item.on)}, ${item.part[0]}-${item.part[0] + item.part[2]}% from the left and ${item.part[1]}-${item.part[1] + item.part[3]}% from the top` : ''}`;
     return `${color}${item.shape ?? item.kind}${words}${item.name ? ` ${item.name}` : ''}`;
   };
   return items.map((item) => `- ${says(item)}`).join('\n');
@@ -35,7 +35,7 @@ function answer(world: AcceptanceWorld, message: string): string {
   const read = JSON.parse(
     execFileSync(
       world.binaries.colab,
-      ['attachment', 'read', page, id, '--output', path.join(out, 'files'), '--json'],
+      ['attachment', 'read', page, id, '--output', out, '--json'],
       { env: world.env(), encoding: 'utf8' },
     ),
   ) as { path: string };

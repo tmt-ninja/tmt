@@ -51,6 +51,10 @@ export interface BoardItem {
   readonly around?: readonly string[];
   readonly over?: readonly string[];
   readonly near?: string;
+  /** The picture under a pen mark that holds nothing whole, and which part of it, in percent:
+   * left, top, width, height. */
+  readonly on?: string;
+  readonly part?: Place;
   readonly [other: string]: unknown;
 }
 export interface Board {
@@ -155,6 +159,25 @@ export function readMark(
   const ends = [first, last].flatMap((end) => items.filter(({ at }) => inside(end, at, REACH)));
   const near = [...new Set(ends.map(({ id }) => id))];
   return near.length === 1 ? { near: near[0]! } : {};
+}
+
+/** A ring around one button of a mockup: the part of the picture that it stands on. */
+export function partOf(
+  [x, y, width, height]: Place,
+  pictures: readonly { id: string; at: Place }[],
+): Pick<BoardItem, 'on' | 'part'> {
+  // The uppermost picture is the one that a person sees there.
+  const under = pictures.findLast(({ at }) => inside([x + width / 2, y + height / 2], at));
+  if (!under) return {};
+  const [left, top, wide, high] = under.at;
+  const cut = (value: number) => Math.min(1, Math.max(0, value));
+  const [from, down] = [cut((x - left) / wide), cut((y - top) / high)];
+  const [to, end] = [cut((x + width - left) / wide), cut((y + height - top) / high)];
+  const percent = (value: number) => Math.round(value * 100);
+  return {
+    on: under.id,
+    part: [percent(from), percent(down), percent(to - from), percent(end - down)],
+  };
 }
 
 const colorName = (value: string | undefined): Color | undefined => {
@@ -288,7 +311,9 @@ export function readBoard(
 ): Board {
   const { items } = keepBoard(drawn, fileName);
   const places = items.flatMap(({ id, kind, at }) =>
-    ['box', 'note', 'words', 'picture'].includes(kind) ? [{ id, at: at as unknown as Place }] : [],
+    ['box', 'note', 'words', 'picture'].includes(kind)
+      ? [{ id, kind, at: at as unknown as Place }]
+      : [],
   );
   return {
     board: 1,
@@ -296,7 +321,18 @@ export function readBoard(
       const seen = Object.entries(item).filter(([name]) => !DRAWING.has(name));
       const own = joins(item) && !item.at && drawn.find(({ id }) => id === item.id);
       const at = own && { at: own.points?.length ? around(absolute(own)) : place(own) };
-      const marks = item.kind === 'mark' ? readMark(unpackLine(item.line!, item.at!), places) : {};
+      let marks: Partial<BoardItem> = {};
+      if (item.kind === 'mark') {
+        marks = readMark(unpackLine(item.line!, item.at!), places);
+        if (!marks.around)
+          marks = {
+            ...marks,
+            ...partOf(
+              item.at as Place,
+              places.filter(({ kind }) => kind === 'picture'),
+            ),
+          };
+      }
       return { ...(Object.fromEntries(seen) as unknown as BoardItem), ...at, ...marks };
     }),
   };
@@ -478,10 +514,11 @@ export function boardAreas(items: readonly BoardItem[], apart = 200): Area[] {
  * place, for the mark cannot follow. */
 export function tidyItems(items: readonly BoardItem[]): BoardItem[] {
   const marked = new Set(
-    items.flatMap(({ around = [], over = [], near }) => [
+    items.flatMap(({ around = [], over = [], near, on }) => [
       ...around,
       ...over,
       ...(near ? [near] : []),
+      ...(on ? [on] : []),
     ]),
   );
   const joined = new Set(items.flatMap(({ from, to }) => (from && to ? [from, to] : [])));

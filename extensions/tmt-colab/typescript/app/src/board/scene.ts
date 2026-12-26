@@ -125,7 +125,7 @@ function drawItem(
   }
   const [x, y, width, height] = item.at as Place;
   if (item.kind === 'words') {
-    const made = make([{ id: item.id, type: 'text', text: item.text ?? '', x, y, ...letters }]);
+    const made = make([{ ...base, type: 'text', text: item.text ?? '', x, y, ...letters }]);
     if (!item.wrap) return finish(made);
     // Its width is the person's; the component breaks the lines anew.
     return finish(

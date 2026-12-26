@@ -330,10 +330,14 @@ export function BoardCanvas({
       async picture(file, name, [width, height]) {
         const id = crypto.randomUUID() as string as FileId;
         names.current.set(id, name);
+        const dataURL = await dataUrl(file);
+        // On an empty board the component's grey stand-in would be the first thing to see.
+        const first = surface.current;
+        if (first && !api.getSceneElements().length) first.dataset.arriving = '';
         api.addFiles([
           {
             id,
-            dataURL: (await dataUrl(file)) as never,
+            dataURL: dataURL as never,
             mimeType: file.type as never,
             created: Date.now(),
           },
@@ -358,6 +362,11 @@ export function BoardCanvas({
             one.height,
           ]);
         api.setActiveTool({ type: 'freedraw' });
+        const ready = new Image();
+        ready.src = dataURL;
+        await ready.decode().catch(() => undefined);
+        await new Promise((next) => requestAnimationFrame(() => requestAnimationFrame(next)));
+        delete first?.dataset.arriving;
       },
       area() {
         const { right, top } = bounds(api.getSceneElements());

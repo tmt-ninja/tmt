@@ -61,10 +61,18 @@ export function boardAssets() {
             fonts++;
             // The component's own word for a font that the reader has or has not.
             if (!KEPT.test(file)) return '"local:"';
-            const name = take('', `${path.join(path.dirname(id), file)}?url&no-inline`);
-            return `new URL(${name}, location.href).href`;
+            return take('', `${path.join(path.dirname(id), file)}?inline`);
           })
           .replace(/`https:\/\/esm\.sh\/(?:[^`]|`[^`]*`)*?\/dist\/prod\/`/, '"about:invalid"');
+        // The page that Remote puts around Colab loads no font files (its policy names none), so the
+        // two travel in the board's own file and are handed over as bytes.
+        const whole = code;
+        code = code.replace(
+          /new FontFace\((\w+),\s*(\w+),/,
+          (_, family: string, from: string) =>
+            `new FontFace(${family}, ${from}.includes('base64,') ? Uint8Array.from(atob(${from}.split(/base64,|\\)/)[1]), (one) => one.charCodeAt(0)) : ${from},`,
+        );
+        if (code === whole) throw new Error('The board makes its fonts in another way now');
         if (code.includes('https://esm.sh')) throw new Error('The board still names a font host');
       }
       return imports.length ? { code: `${imports.join('\n')}\n${code}`, map: null } : undefined;

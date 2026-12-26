@@ -10,6 +10,7 @@ import {
   placeItems,
   readBoard,
   boardAreas,
+  partOf,
   readMark,
   tidyItems,
   type Drawn,
@@ -205,4 +206,15 @@ it('says where an arrow holds on in the terms of the thing, and back', () => {
       expect(focusOf({ ...end, hold }, from)).toBeCloseTo(focus, 1);
     }
   expect(holdOf({ at: [0, 0, 100, 60] }, 0, from)).toBeUndefined();
+});
+
+it('a ring on a picture says which part of it, and only of the picture that is seen there', () => {
+  const pictures = [
+    { id: 'below', at: [0, 0, 400, 400] as const },
+    { id: 'above', at: [100, 100, 200, 100] as const },
+  ];
+  expect(partOf([110, 120, 100, 50], pictures)).toEqual({ on: 'above', part: [5, 20, 50, 50] });
+  // A ring a little wider than the picture ends at its edges.
+  expect(partOf([-20, 300, 440, 40], pictures)).toEqual({ on: 'below', part: [0, 75, 100, 10] });
+  expect(partOf([500, 500, 40, 40], pictures)).toEqual({});
 });

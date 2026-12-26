@@ -123,7 +123,8 @@ test('a private Colab for the board', async () => {
         mode: 0o600,
       });
       void pair
-        .event((value) => value.event === 'candidate')
+        // A person takes their time; the link ends by itself and the next one comes.
+        .event((value) => value.event === 'candidate', 24 * 60 * 60 * 1000)
         .then(() => pair.child.stdin.write('confirm\n'))
         .catch(() => undefined);
     };
