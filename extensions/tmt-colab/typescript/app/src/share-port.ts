@@ -33,7 +33,7 @@ export interface ShareView {
   /** What goes on with this page now, begun by an earlier request. */
   readonly working?: 'start' | 'stop';
   /** Why this page cannot be shared. */
-  readonly unavailable?: 'blocks-only';
+  readonly unavailable?: 'blocks-only' | 'board';
 }
 /** Each change answers the state after it (#8980). */
 export interface SharePort {
@@ -69,7 +69,7 @@ export function shareView(value: unknown): ShareView {
   const view = value as Record<string, any>;
   keys(view, ['shared', 'workspaces'], 'goes', 'unavailable', 'working');
   requireValue(!('working' in view) || ['start', 'stop'].includes(view.working));
-  requireValue(!('unavailable' in view) || view.unavailable === 'blocks-only');
+  requireValue(!('unavailable' in view) || ['blocks-only', 'board'].includes(view.unavailable));
   if ('goes' in view) {
     exactKeys(view.goes, ['pictures', 'files', 'bytes', 'missing']);
     const { pictures, files, bytes, missing } = view.goes;

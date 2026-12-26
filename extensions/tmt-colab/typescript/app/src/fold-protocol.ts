@@ -128,6 +128,8 @@ export interface Projection {
   convertedAt?: number;
   /** On the page of an archived topic: the page that has its line, and its code there (#9479). */
   topicOf?: { page: string; code: string };
+  /** The page keeps this whiteboard: that of a page's Chat (`chat`) or of a thread (#9466). */
+  board?: { page: string; conversation: string };
   legacyLayout?: { layout: 'column' | 'full' | 'canvas'; layoutReason?: string };
   creationRecipient?: CreationRecipient;
   source: string;
@@ -304,6 +306,21 @@ export function validateProjection(value: unknown): asserts value is Projection 
     exactKeys(of, ['page', 'code']);
     generatedId(of.page);
     requireValue(blocksPage && validTopicCode(of.code));
+  }
+  if (Object.hasOwn(value, 'board')) {
+    const of = (value as Projection).board;
+    exactKeys(of, ['page', 'conversation']);
+    generatedId(of.page);
+    if (of.conversation !== 'chat') generatedId(of.conversation);
+    // The page is the board: it holds no text, no file and nothing it came from.
+    requireValue(
+      blocksPage &&
+        Object.keys((value as Projection).blocks ?? {}).length === 0 &&
+        (value as Projection).source === '' &&
+        !['convertedAt', 'topicOf', 'fromTemplate', 'attachments'].some((key) =>
+          Object.hasOwn(value, key),
+        ),
+    );
   }
   if (Object.hasOwn(value, 'legacyLayout')) {
     const legacy = (value as Projection).legacyLayout;

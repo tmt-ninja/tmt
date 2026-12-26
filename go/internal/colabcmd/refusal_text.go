@@ -65,6 +65,7 @@ var refusals = map[string]string{
 	"COLAB_SHARED":                       "This page is shared, so it was not changed here: its text is on the share service now. Change it there. tmt colab share stop PAGE ends the sharing and brings the text back into this page.",
 	"COLAB_SHARE_ADDRESS_UNKNOWN":        "The page has no such address, or its secret is not known here any more, so nothing was changed. tmt colab share ls PAGE lists the open addresses; tmt colab share address PAGE makes a new one.",
 	"COLAB_SHARE_BLOCKS_ONLY":            "Only a page of blocks that is not archived can be shared. Nothing was shared.",
+	"COLAB_SHARE_BOARD":                  "This page is a whiteboard, and a whiteboard cannot be shared yet. Nothing was shared.",
 	"COLAB_SHARE_EXISTS":                 "The page is shared already, so nothing was changed. tmt colab share ls PAGE shows where, and tmt colab share address PAGE makes another address.",
 	"COLAB_SHARE_FILE_MISSING":           "A file that the page shows is not here, so nothing was shared. Add the file again or delete its block, then share the page.",
 	"COLAB_SHARE_LOST":                   "The service at this address does not have the page, or is another service, so its text cannot come back from there. Nothing was changed. If the right one is gone for good, tmt colab share stop PAGE --keep-local opens the page here without the shared text.",

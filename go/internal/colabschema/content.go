@@ -51,6 +51,8 @@ func ValidateContent(roots map[string]any) error {
 		// the conversion time, the frozen legacy layout and where a topic was.
 		blocks && hasAny(meta, "template", "layout", "layoutReason") ||
 		!blocks && hasAny(meta, "convertedAt", "topicOf") ||
+		// The page of a kept whiteboard is that board: it holds no text, no file and nothing it came from.
+		has(meta, "board") && (!blocks || len(obj(roots["blocks"])) > 0 || html != "" || hasAny(meta, "convertedAt", "topicOf", "fromTemplate", "attachments")) ||
 		has(meta, "legacyLayout") && (!blocks || !has(meta, "convertedAt")) ||
 		shell && html != "" ||
 		shell && has(meta, "attachments") {
@@ -95,6 +97,8 @@ func ValidMetaValue(key string, value any) bool {
 		return validProjectionMillis(value)
 	case "topicOf":
 		return validTopicOf(value)
+	case "board":
+		return validBoardOf(value)
 	case "legacyLayout":
 		layout, ok := value.(map[string]any)
 		return ok && validLegacyLayout(layout)

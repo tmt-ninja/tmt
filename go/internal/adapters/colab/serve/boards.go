@@ -57,6 +57,10 @@ var (
 	errArchived = &colabschema.BlockRefused{Code: "COLAB_PAGE_ARCHIVED", Reason: "the page is archived, so its boards can only be seen; restore the page to draw"}
 )
 
+// errBoardPage refuses to share the page of a kept whiteboard: whoever is not the
+// owner gets no boards, so the page would be empty for them.
+var errBoardPage = codedError{409, "COLAB_SHARE_BOARD", colabstore.ErrInvalid}
+
 // rulesOf reads what a page's signed records say about its boards now.
 func (s *Server) rulesOf(ctx context.Context, page string) (boardRules, error) {
 	revision, err := s.owner.Store.PageRevision(ctx, s.owner.Key, page)

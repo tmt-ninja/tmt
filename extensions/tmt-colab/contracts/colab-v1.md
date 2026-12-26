@@ -2134,6 +2134,11 @@ deleted thread's board goes after seven days. A deleted board takes its key alon
 When only an item or a picture goes, SQLite overwrites it, but a short sealed rest of a row that it had moved can stay in the
 file until its place is used again. The board's key still opens that rest.
 
+**The page of a kept whiteboard** is a page of blocks without blocks. `meta.board` `{page, conversation}` says which board it is:
+that of the page's Chat (`chat`) or of the thread with this ID. Such a page has no text, no attachments, and neither `convertedAt`,
+`topicOf` nor `fromTemplate`. **This release reads it; nothing sets the field yet.** Sharing it by a link, with a person or on
+a share service is refused with `COLAB_SHARE_BOARD`, since they get no boards.
+
 ### The page store (#8101)
 
 **Off unless the owner [turns it on](#turning-it-on-and-off).** While it is off, nothing in this section
@@ -2373,8 +2378,8 @@ such as a snapshot of its volume, keeps them.
 | `guest.remove` | `{memberId}` | Removes the person, or takes the invite back. Again it changes nothing                               |
 
 Each answers `{operationId, guest}`. `guest` is `{person, cleaning[, unavailable]}`: `person` is null or
-`{id, name, state:"invited"|"joined"[, expiresAt]}`, and `unavailable` is `not-a-hub`, `other-page` or
-`blocks-only`. An invite while there is a guest answers 409 `GUEST_TAKEN`.
+`{id, name, state:"invited"|"joined"[, expiresAt]}`, and `unavailable` is `not-a-hub`, `other-page`,
+`blocks-only` or `board`. An invite while there is a guest answers 409 `GUEST_TAKEN`.
 
 **Removal**, in this order: the grant ends in `pages.db`, under the locks that every change and comment is stored
 under; the person's connections are closed; the owner is answered. Nothing of the guest is stored after that.

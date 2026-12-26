@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { BearerArtifact } from './bearer-artifact.js';
 import { GuestRefused, type GuestPort, type GuestView } from './guest-port.js';
-import { guestText } from './share-strings.js';
+import { guestText, shareText } from './share-strings.js';
 
 const NAME_LENGTH = 64;
 const when = new Intl.DateTimeFormat('en', {
@@ -91,7 +91,13 @@ export function GuestSection({ port, pageId }: { port: GuestPort; pageId: string
       )}
       {view?.cleaning && <p role="status">{guestText.cleaning}</p>}
       {view && !person && view.unavailable && (
-        <p>{view.unavailable === 'other-page' ? guestText.otherPage : guestText.blocksOnly}</p>
+        <p>
+          {view.unavailable === 'other-page'
+            ? guestText.otherPage
+            : view.unavailable === 'board'
+              ? shareText.board
+              : guestText.blocksOnly}
+        </p>
       )}
       {view && !person && !view.unavailable && (
         <form
