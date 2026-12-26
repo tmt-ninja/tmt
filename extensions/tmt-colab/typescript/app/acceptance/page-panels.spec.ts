@@ -58,7 +58,19 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
           expect((await add.boundingBox())!.x).toBeCloseTo((await header.boundingBox())!.x, 0);
         } else {
           desktopTop = await titleTop();
-          expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(900);
+          const size = await page.evaluate(() => ({
+            viewport: innerHeight,
+            page: document.documentElement.scrollHeight,
+            overflow: [
+              ...document.querySelectorAll(
+                '.page, .workspace, .canvas, .page-main, .tmt-ui-shell-main',
+              ),
+            ].flatMap((element) => {
+              const { top, bottom } = element.getBoundingClientRect();
+              return bottom > innerHeight + 1 ? [{ element: element.className, top, bottom }] : [];
+            }),
+          }));
+          expect(size.page, JSON.stringify(size.overflow)).toBe(size.viewport);
         }
         await expect(page.getByTestId('chat-panel')).toBeHidden();
         for (const theme of ['dark', 'light'] as const) {

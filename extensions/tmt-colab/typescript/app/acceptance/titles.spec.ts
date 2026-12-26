@@ -44,7 +44,10 @@ async function captureHeader(page: Page, testInfo: TestInfo, screen: 'page' | 'h
           await expect(menu.getByRole('menuitem', { name, exact: true })).toBeVisible();
         await expect(menu.getByRole('menuitem', { name: /^Remote:/ })).toHaveCount(0);
         await expect(menu.getByRole('menuitem', { name: /^Share…/ })).toHaveCount(0);
-        await page.screenshot({ path: testInfo.outputPath(`page-more-${width}-${theme}.png`) });
+        await page.screenshot({
+          path: testInfo.outputPath(`page-more-${width}-${theme}.png`),
+          animations: 'disabled',
+        });
         await page.keyboard.press('Escape');
         await expect(menu).toHaveCount(0);
         await expect(more).toBeFocused();
