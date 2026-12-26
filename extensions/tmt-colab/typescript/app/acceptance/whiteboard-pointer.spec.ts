@@ -1,7 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
-import { trialPage } from '../board-trial/page.js';
+import { boardPage, plainPicture } from './harness/board-page.js';
 import type { Board } from '../src/board/structure.js';
 import { freePort } from './harness/ask.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
@@ -78,7 +76,7 @@ const BOX = [
 test('a stroke lands under the pointer after each way of opening the board', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
-    const link = trialPage(world, door.address);
+    const link = boardPage(world, door.address);
     const browser = await pairBrowser(world, 'pointer', { talk: true });
     const page = await browser.context.newPage();
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -150,7 +148,7 @@ test('a stroke lands under the pointer after each way of opening the board', asy
       await settled(page, 2);
     });
 
-    const bytes = readFileSync(path.join(import.meta.dirname, '../board-trial/home.png'));
+    const bytes = plainPicture(1200, 675);
     for (const way of ['drop', 'paste'] as const)
       await test.step(`A picture by ${way}, and back`, async () => {
         const at = (await surface(page).boundingBox())!;

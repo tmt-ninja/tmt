@@ -103,7 +103,8 @@ export function BoardDock() {
     };
     void (async () => {
       wait(true);
-      const mine = await openSession(key, watcher);
+      const mine = await openSession(key, watcher, () => current);
+      if (!mine) return;
       if (!current) return closeSession(mine);
       session = mine;
       const { channel } = mine;
