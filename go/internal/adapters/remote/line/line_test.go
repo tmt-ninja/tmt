@@ -251,6 +251,75 @@ func TestALostLineComesBack(t *testing.T) {
 	s.line(t)
 }
 
+// The service lets a line in for 15 minutes, whatever goes over it. A page that
+// asks meanwhile must find one.
+func TestAnOldLineAnswersUntilTheNextOneStands(t *testing.T) {
+	if l := New(nil); l.Renew >= 15*time.Minute || l.Renew < 10*time.Minute {
+		t.Errorf("a new line after %v", l.Renew)
+	}
+	for name, serviceEnds := range map[string]bool{"the Mac ends the old one": false, "the service ends it first": true} {
+		t.Run(name, func(t *testing.T) {
+			s := newService(t)
+			l := start(t, fixed(s.target()), func(l *Line) {
+				l.Renew, l.Ping, l.PingWait, l.Longest = 300*time.Millisecond, 10*time.Millisecond, time.Second, time.Hour
+			})
+			o := s.line(t)
+			o.next(t)
+			o.say(t, websocket.MessageText, welcome)
+			for range 3 {
+				next := s.line(t)
+				if got := next.next(t); got != hello {
+					t.Fatalf("first message %s", got)
+				}
+				o.say(t, websocket.MessageText, ask)
+				if got := o.next(t); got != answer {
+					t.Fatalf("the old line said %s", got)
+				}
+				if serviceEnds {
+					o.Close(4001, "")
+				}
+				next.say(t, websocket.MessageText, welcome)
+				if !serviceEnds {
+					if code := o.ended(t); code != websocket.StatusNormalClosure {
+						t.Errorf("closed with %d", code)
+					}
+				}
+				next.say(t, websocket.MessageText, ask)
+				if got := next.next(t); got != answer {
+					t.Fatalf("the new line said %s", got)
+				}
+				eventually(t, l, Connected)
+				o = next
+			}
+		})
+	}
+}
+
+func TestAnOldLineStaysWhileNoNextOneComes(t *testing.T) {
+	s := newService(t)
+	start(t, fixed(s.target()), func(l *Line) { l.Renew = 100 * time.Millisecond })
+	o := s.line(t)
+	o.next(t)
+	o.say(t, websocket.MessageText, welcome)
+	s.refuse.Store(503)
+	for end := time.Now().Add(5 * time.Second); s.asked.Load() < 4; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("it did not try again")
+		}
+	}
+	o.say(t, websocket.MessageText, ask)
+	if got := o.next(t); got != answer {
+		t.Fatalf("answer %s", got)
+	}
+	s.refuse.Store(0)
+	next := s.line(t)
+	next.next(t)
+	next.say(t, websocket.MessageText, welcome)
+	if code := o.ended(t); code != websocket.StatusNormalClosure {
+		t.Errorf("closed with %d", code)
+	}
+}
+
 // A line that is dead without a close, as after a sleep, is found by its ping.
 func TestALineWhosePingIsNotAnsweredIsOpenedAgain(t *testing.T) {
 	s := newService(t)

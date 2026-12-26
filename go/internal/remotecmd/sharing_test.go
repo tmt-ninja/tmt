@@ -52,6 +52,7 @@ func TestSharingTargetIsOneServiceInUse(t *testing.T) {
 		"shut down":           {with(func(w *shares.Workspace) { w.Closed = true }), "a", ""},
 		"not made":            {with(func(w *shares.Workspace) { w.Unmade = true }), "a", ""},
 		"a key on its way":    {with(func(w *shares.Workspace) { w.Next = "n" }), "a", ""},
+		"taken over, not yet": {with(func(w *shares.Workspace) { w.Takes = true }), "a", ""},
 		"no registration":     {with(func(w *shares.Workspace) { w.Registration = 0 }), "a", ""},
 		"no sign-in":          {with(func(w *shares.Workspace) { w.Access = nil }), "a", ""},
 		"sign-in not proven":  {with(func(w *shares.Workspace) { w.Access.Proven = false }), "a", ""},
