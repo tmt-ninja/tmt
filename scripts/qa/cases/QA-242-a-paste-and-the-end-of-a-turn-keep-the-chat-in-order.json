@@ -1,0 +1,93 @@
+{
+  "id": "QA-242",
+  "title": "A paste and the end of a turn leave the chat in order in both widths",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    9349
+  ],
+  "start": [
+    "The board shows twelve own messages with answers and messages from another agent.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used.",
+    "The provider may tell its hook a pasted text between marks of its own, as Claude Code 2.1.337 does."
+  ],
+  "steps": [
+    "Paste eight lines and press Enter, at 100 columns, with \"You + agent\" and with lines that end in CR. Wait until the turn is over; send another message; open the board again.",
+    "Let another agent send sixty messages, open the board, press Ctrl+O, and let a turn of several steps end."
+  ],
+  "expect": [
+    "Within ten seconds the message says \"answered\" and the answer stands below it, also after opening again.",
+    "Each pasted line has its own row.",
+    "At most six rows are empty below the last text while there are older messages."
+  ],
+  "symptom": [
+    "The message says \"delivered\" and stands below its own answer.",
+    "The pasted lines are glued: \"the first lineline 2\".",
+    "Half of the pane or more is empty below a few rows, though older messages are there."
+  ],
+  "control": "Eight lines without marks, one pasted line and one typed line stand above their answer (QA-300 has the wide order, the filter and the filling).",
+  "proof": {
+    "fails_on": [
+      "ops alpha.478 with Core alpha.959, for pasted, empty-stacked and empty-steps"
+    ],
+    "passes_on": [
+      "ops alpha.478 with Core alpha.959, for lines",
+      "ops alpha.484 with Core alpha.969, all variants but lines-cr, ten rounds in a row",
+      "main 09181defc2 with #9399 and #9416, all variants, one round"
+    ],
+    "by": "qa-claude-2"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 240,
+  "run": "chat_filter.py",
+  "variants": [
+    {
+      "name": "lines",
+      "runs": 3,
+      "what": "eight pasted lines without marks, 180 columns"
+    },
+    {
+      "name": "pasted-stacked",
+      "runs": 3,
+      "what": "eight pasted lines between marks, 100 columns"
+    },
+    {
+      "name": "pasted-filtered",
+      "runs": 3,
+      "what": "the same with \"You + agent\", 180 columns"
+    },
+    {
+      "name": "lines-cr",
+      "runs": 3,
+      "what": "eight pasted lines that end in CR"
+    },
+    {
+      "name": "empty-stacked",
+      "runs": 3,
+      "what": "the filter on a board that was just opened, 100 columns"
+    },
+    {
+      "name": "empty-answered",
+      "runs": 3,
+      "what": "the same, and the agent answers each message of the other agent; its answers may fill the pane"
+    },
+    {
+      "name": "empty-steps",
+      "runs": 3,
+      "what": "the same at 180 columns, and after a turn of several steps"
+    }
+  ],
+  "automated_by": "board_chat_filter_test.go in go/internal/ops, for the order, the filter and the empty area"
+}

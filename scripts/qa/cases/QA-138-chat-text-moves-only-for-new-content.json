@@ -1,0 +1,142 @@
+{
+  "id": "QA-138",
+  "title": "The text of a chat on the board moves only for new content",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    9071
+  ],
+  "start": [
+    "The board shows a chat with twelve messages and answers, more than one screen, at 180 and at 100 columns.",
+    "A second agent can send messages to the same agent.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "Send a message and wait for the answer; the same with \"You + agent\" (Ctrl+O), and with a long message that fills several rows of the box.",
+    "Send a message to an agent that works in steps, and two while it works for another agent.",
+    "With \"You + agent\", let the other agent send messages, also as the first one after an own message, and with a turn of several steps.",
+    "Scroll up with the wheel, and let messages and answers come in.",
+    "With \"You + agent\", let a turn that the other agent asked for end; then switch the filter off and on, and close and open the board."
+  ],
+  "expect": [
+    "The message takes its place once, each note of the agent once and the answer once. All text moves together and never goes back down.",
+    "With \"You + agent\", messages between agents and their turns move nothing. Only the count changes.",
+    "Further up, nothing that comes in moves the text that is being read.",
+    "An own message is never there twice.",
+    "Under \"You + agent\" no step of an ended turn of another agent stays in the chat."
+  ],
+  "symptom": [
+    "The chat jumps when a message is sent: up by 4 rows, up by 1, down by 1, up by 3.",
+    "With \"You + agent\" on, the Updates of the agent stay at the bottom of the chat after its turn."
+  ],
+  "control": "The board counts each hidden message, says \"answered\" under each own one, and shows the steps of a turn without the filter.",
+  "proof": {
+    "fails_on": [
+      "b2107a169f for send, long, traffic and working, wide and stacked"
+    ],
+    "passes_on": [
+      "b2107a169f for up, wide and stacked",
+      "ops alpha.482 with Core alpha.966, all 16 variants, ten rounds in a row",
+      "main 09181defc2 with #9399 and #9416, all variants, one round"
+    ],
+    "by": "qa-claude-2"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 360,
+  "run": "steady_chat.py",
+  "variants": [
+    {
+      "name": "send",
+      "runs": 3,
+      "what": "an own message and its answer, without and with \"You + agent\", and after a message between agents, 180 columns"
+    },
+    {
+      "name": "send-stacked",
+      "runs": 3,
+      "what": "an own message and its answer, without and with \"You + agent\", and after a message between agents, 100 columns"
+    },
+    {
+      "name": "long",
+      "runs": 3,
+      "what": "a message that fills several rows of the box, 180 columns"
+    },
+    {
+      "name": "long-stacked",
+      "runs": 3,
+      "what": "a message that fills several rows of the box, 100 columns"
+    },
+    {
+      "name": "steps",
+      "runs": 3,
+      "what": "an agent that works in steps, and two messages while it works for another agent, 180 columns"
+    },
+    {
+      "name": "steps-stacked",
+      "runs": 3,
+      "what": "an agent that works in steps, and two messages while it works for another agent, 100 columns"
+    },
+    {
+      "name": "traffic",
+      "runs": 3,
+      "what": "messages between agents with \"You + agent\", 180 columns"
+    },
+    {
+      "name": "traffic-stacked",
+      "runs": 3,
+      "what": "messages between agents with \"You + agent\", 100 columns"
+    },
+    {
+      "name": "working",
+      "runs": 3,
+      "what": "a turn of several steps that another agent asked for, with \"You + agent\", 180 columns"
+    },
+    {
+      "name": "working-stacked",
+      "runs": 3,
+      "what": "a turn of several steps that another agent asked for, with \"You + agent\", 100 columns"
+    },
+    {
+      "name": "up",
+      "runs": 3,
+      "what": "reading further up while messages and answers come in, 180 columns"
+    },
+    {
+      "name": "up-stacked",
+      "runs": 3,
+      "what": "reading further up while messages and answers come in, 100 columns"
+    },
+    {
+      "name": "up-filtered",
+      "runs": 3,
+      "what": "the same with \"You + agent\", also while the agent works in steps, 180 columns"
+    },
+    {
+      "name": "up-filtered-stacked",
+      "runs": 3,
+      "what": "the same with \"You + agent\", also while the agent works in steps, 100 columns"
+    },
+    {
+      "name": "ended",
+      "runs": 3,
+      "what": "ended turns of another agent under \"You + agent\", 180 columns"
+    },
+    {
+      "name": "ended-stacked",
+      "runs": 3,
+      "what": "ended turns of another agent under \"You + agent\", 100 columns"
+    }
+  ],
+  "automated_by": "The recorded frames of #9093 in go/internal/ops"
+}
