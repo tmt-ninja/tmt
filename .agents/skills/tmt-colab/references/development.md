@@ -123,6 +123,33 @@ and browser rule, a reason-code row in colab-v1 and the shared vectors together.
 
 ## App and browser client
 
+### Live edits on a local service
+
+Only the person who owns the service runs this command. Use a trusted worktree with
+the app dependencies and Playwright Chromium installed. Start from the local tag of
+the running Colab release and keep protocol and client code unchanged. Run from the
+repository root with an optional work number and an optional absolute worktree path.
+
+```sh
+node extensions/tmt-colab/scripts/live-ui.mjs W-116
+```
+
+The command checks the existing Remote on 127.0.0.1 port 50711 and makes a private
+backup before opening Chromium. Keep the terminal open. If pairing is needed, run
+`tmt remote pair --no-open` separately and paste its link into the first tab.
+After pairing, return to the printed page in that tab. Check for “development UI”
+at bottom left. Edits, comments and agent requests are real.
+
+Only the first tab uses the local Colab module. Other tabs load the released app.
+Vite uses loopback port 5173 for assets and hot updates. No service restart, origin
+change or new grant is needed beyond the normal pairing. Close the first tab to
+stop Vite. The private profile and backups remain in `~/.tmt-live-ui`. A missing
+release tag, a mismatch or a failed backup blocks the development UI.
+
+Agents exercise this path only in the isolated `acceptance/live-ui.spec.ts` world.
+
+### App checks
+
 Editor metadata checks: app `test/link-metadata.test.ts` covers request identity, receipt provenance, uncertainty and replacement; `e2e/reader-metadata.spec.ts`
 covers controls, focus, drafts and 1440/390 light/dark captures. Real owner state and reader
 receipts are checked by the `editor metadata` case in `acceptance/reader.spec.ts`.
