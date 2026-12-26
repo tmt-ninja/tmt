@@ -1,5 +1,6 @@
 import type { Root } from 'react-dom/client';
 import { GuestApp } from './guest-app.js';
+import { GuestHome } from './guest-home.js';
 import { type GuestLink, GuestSession } from './guest-session.js';
 import { guestText } from './share-strings.js';
 
@@ -24,11 +25,17 @@ const session = (root: Root, link: GuestLink, shown?: (name: string) => void) =>
 
 /** The app for whoever has an address of a shared page (#8980): `/<page ID>#<secret>`. The secret stays
  * after the #, so that a reload, a bookmark and a copy of the address work. No request carries that part.
- * At a hosted service the address is `/<page ID>` alone, for the person who `signsIn` there. */
+ * At a hosted service the address is `/<page ID>` alone, for the person who `signsIn` there, and `/`
+ * lists every page. */
 export function startGuest(root: Root, signsIn: boolean) {
   document.title = guestText.tab;
   const given = location.hash;
   const page = location.pathname.split('/').pop()!;
+  if (signsIn && !page) {
+    document.title = `${guestText.home} · tmt`;
+    root.render(<GuestHome />);
+    return;
+  }
   if (signsIn) return session(root, { page, name: '' });
   const [, secret] = SECRET.exec(given) ?? [];
   addEventListener('hashchange', () => {

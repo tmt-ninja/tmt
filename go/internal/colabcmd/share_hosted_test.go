@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,10 @@ type standIn struct {
 	enters  error
 	// registration is the number of the computer that the service listens to.
 	registration string
+	// pending are the pages that did not take over a change, and shut a service
+	// that a person closed there.
+	pending []string
+	shut    bool
 }
 
 func (s *standIn) run(_ context.Context, dir string, args ...string) ([]byte, error) {
@@ -121,6 +126,8 @@ func hostedTest(t *testing.T) (*command, *standIn, func(args ...string) (string,
 				return &shares.Refused{Status: 403, Code: "SHARE_DOOR"}
 			case hex.EncodeToString(sum[:]) != s.hash:
 				return &shares.Refused{Status: 401, Code: "SHARE_KEY"}
+			case strconv.FormatUint(w.Registration, 10) != s.registration:
+				return &shares.Refused{Status: 409, Code: "SHARE_REPLACED"}
 			}
 			return nil
 		},
@@ -139,6 +146,13 @@ func hostedTest(t *testing.T) (*command, *standIn, func(args ...string) (string,
 				return shares.ErrUnreachable
 			}
 			return s.enters
+		},
+		func(_ context.Context, w shares.Workspace, open bool) ([]string, error) {
+			if strconv.FormatUint(w.Registration, 10) != s.registration {
+				return nil, &shares.Refused{Status: 409, Code: "SHARE_REPLACED"}
+			}
+			s.shut = s.shut && !open
+			return s.pending, nil
 		}, time.Millisecond, 0,
 	}
 	worker, app := t.TempDir(), t.TempDir()
@@ -348,7 +362,7 @@ func TestAHostedServiceIsMadeShutOpenedAndDeleted(t *testing.T) {
 	}
 	made(t, c, run)
 	first := workspaceNow(t, c)
-	if first.Ready() != nil || !first.Hosted || first.Registration != 1 || s.registration != "1" || s.mode != "immediate" || s.closed {
+	if first.Ready() != nil || !first.Hosted || first.Registration < 1 || first.Raised != 0 || s.registration != strconv.FormatUint(first.Registration, 10) || s.mode != "immediate" || s.closed {
 		t.Fatalf("made: %+v %+v", first, s)
 	}
 	hash := s.hash
@@ -357,7 +371,7 @@ func TestAHostedServiceIsMadeShutOpenedAndDeleted(t *testing.T) {
 		t.Fatal("an update changed the key")
 	}
 	must("runs at", "deploy", "trial", "--new-key")
-	if now := workspaceNow(t, c); now.Key == first.Key || now.Registration != 2 || s.registration != "2" || s.hash == hash || now.Ready() != nil {
+	if now := workspaceNow(t, c); now.Key == first.Key || now.Registration <= first.Registration || now.Raised != 0 || s.registration != strconv.FormatUint(now.Registration, 10) || s.hash == hash || now.Ready() != nil {
 		t.Fatal("the key is still the old one")
 	}
 	must("nothing was sent", "close", "trial", "--dry-run")
@@ -442,6 +456,51 @@ func TestADeploymentGoesOnWithItsKeyAfterACut(t *testing.T) {
 	}
 	if now := workspaceNow(t, c); now.Key != next.Next || now.Next != "" {
 		t.Fatal("the second run did not take the key of the first")
+	}
+}
+
+// Whatever holds for the whole service gets a higher number, which this computer
+// takes over once the service answers to it. It is done when each page has it.
+func TestAChangeOfAHostedServiceIsDoneWhenEachPageHasIt(t *testing.T) {
+	c, s, run := hostedTest(t)
+	made(t, c, run)
+	before := workspaceNow(t, c)
+	for _, args := range [][]string{{"access", "trial"}, {"close", "trial"}, {"open", "trial"}, {"deploy", "trial", "--new-key"}} {
+		types(t, c, signIn...)
+		s.breaks = "deploy" // it was done, and the answer was lost
+		if text, err := run(args...); err == nil {
+			t.Fatalf("%v: %s", args, text)
+		}
+		cut := workspaceNow(t, c)
+		if cut.Registration != before.Registration || cut.Raised <= before.Registration {
+			t.Fatalf("%v, cut off: %d and %d after %d", args, cut.Registration, cut.Raised, before.Registration)
+		}
+		s.breaks, s.pending = "", []string{"44444444-4444-4444-8444-444444444444"}
+		types(t, c, signIn...)
+		if text, err := run(args...); err == nil || !strings.Contains(strings.ToLower(text), "confirm") {
+			t.Fatalf("%v, with a page that does not answer: %v %s", args, err, text)
+		}
+		s.pending = nil
+		types(t, c, signIn...)
+		if text, err := run(args...); err != nil {
+			t.Fatalf("%v, asked again: %v %s", args, err, text)
+		}
+		now := workspaceNow(t, c)
+		if now.Registration <= before.Registration || now.Raised != 0 || s.registration != strconv.FormatUint(now.Registration, 10) {
+			t.Fatalf("%v: %d after %d, and there it is %s", args, now.Registration, before.Registration, s.registration)
+		}
+		before = now
+	}
+	// What a person closed there stays closed until this computer opens it.
+	s.shut = true
+	for _, args := range [][]string{{"deploy", "trial"}, {"access", "trial"}, {"close", "trial"}} {
+		types(t, c, signIn...)
+		if text, err := run(args...); err != nil || !s.shut {
+			t.Fatalf("%v: open %v, %v %s", args, !s.shut, err, text)
+		}
+	}
+	if text, err := run("open", "trial"); err != nil || s.shut {
+		t.Fatalf("open: %v %s", err, text)
 	}
 }
 

@@ -196,6 +196,7 @@ func (t *turn) publish() error {
 	var given struct {
 		Title     string
 		Icon      any
+		SharedBy  string
 		Blocks    json.RawMessage
 		Addresses []sharepage.GivenAddress
 		Files     []struct {
@@ -212,9 +213,10 @@ func (t *turn) publish() error {
 		meta["icon"] = given.Icon
 	}
 	n, err := sharepage.HostedBytes(meta, nil, len(given.Files))
-	if err != nil || len(given.Blocks) == 0 {
+	if err != nil || len(given.Blocks) == 0 || given.SharedBy != "" && !sharepage.ValidPersonName(given.SharedBy) {
 		return sharepage.ErrInvalid
 	}
+	t.out["sharedBy"] = given.SharedBy
 	if n-sharepage.HostedBraces(0)+len(given.Blocks) > sharepage.HostedLimit {
 		return objectstore.ErrCapacity
 	}

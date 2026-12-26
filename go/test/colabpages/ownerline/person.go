@@ -79,9 +79,9 @@ func byPerson(t *testing.T, w shares.Workspace, p shares.Page, tool string, argu
 			if op["id"] == nil {
 				op["id"] = colabmodel.NewGeneratedID()
 			}
-			ops = append(ops, object{"edit": op})
+			ops = append(ops, op)
 		}
-		err = send(object{"type": "page-change", "change": object{"number": 1, "base": joined.Revision, "ops": ops}})
+		err = send(object{"type": "page-change", "change": object{"number": 1, "base": joined.Revision, "ops": []object{{"edit": object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}}}})
 	case "comment":
 		err = send(object{"type": "comment", "operation": colabmodel.NewGeneratedID(), "comment": arguments})
 	default:

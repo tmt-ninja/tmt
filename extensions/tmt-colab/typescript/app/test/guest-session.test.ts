@@ -253,7 +253,7 @@ describe('a tab’s connection to a shared page (#8980)', () => {
       operation: expect.any(String),
       comment: { block: BLOCK, body: 'Hello' },
     });
-    open.close();
+    session.close();
     await refused;
   });
 

@@ -245,6 +245,22 @@ func (s *Store) Load(ctx context.Context, id string) (*colabpage.Page, error) {
 	return p, nil
 }
 
+// Part returns one part of the page as it is stored, without reading the rest.
+func (s *Store) Part(ctx context.Context, id string) (part []byte, err error) {
+	err = s.run(ctx, nil, func(t *tx) error {
+		if !t.exists() {
+			return colabpage.ErrNoPage
+		}
+		rows := t.query("SELECT value FROM parts WHERE id=?", id)
+		if len(rows) != 1 {
+			return colabpage.ErrNoPage
+		}
+		part = []byte(rows[0][0])
+		return nil
+	})
+	return part, err
+}
+
 func (t *tx) parts() map[string][]byte {
 	m := map[string][]byte{}
 	for _, r := range t.query("SELECT id,value FROM parts") {

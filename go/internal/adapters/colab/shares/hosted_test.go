@@ -251,3 +251,24 @@ func TestEverySecretIsItsOwn(t *testing.T) {
 		}
 	}
 }
+
+// A hosted service lists a page that did not answer it by its ID alone. That says
+// nothing about its addresses, and least of all that they have ended.
+func TestAPageThatDoesNotAnswerIsNotTakenForAnEndedOne(t *testing.T) {
+	addresses := ``
+	w := served(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"version":1,"pages":[{"page":"`+remotePage+`"`+addresses+`}]}`)
+	})
+	w.Hosted = true
+	p := Page{Remote: remotePage}
+	if open, err := w.Addresses(t.Context(), p); !errors.Is(err, ErrUnreachable) {
+		t.Fatal(open, err)
+	}
+	if there, err := w.Has(t.Context(), p); err != nil || !there {
+		t.Fatal(there, err)
+	}
+	addresses = `,"addresses":[]`
+	if open, err := w.Addresses(t.Context(), p); err != nil || len(open) != 0 {
+		t.Fatal(open, err)
+	}
+}

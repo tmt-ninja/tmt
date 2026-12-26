@@ -12,6 +12,8 @@ const cap = { requests: 30000, read: 3000000, write: 60000 };
 const share = { requests: 512, read: 50000, write: 1536 };
 // What publishing a page of any size may take, in whole batches.
 const publication = { ...share, write: 5 * batch.write };
+// How long a list waits for one page.
+const patience = 3000;
 const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 export function daily() {
   return Response.json(
@@ -39,7 +41,7 @@ export async function allowance(page, id, op, length = 0) {
         ? length <= 40000
           ? share.write - 2
           : 2304
-        : op === 'check' || op === 'download'
+        : op === 'check' || op === 'row' || op === 'download'
           ? 0
           : op === 'page-change'
             ? 1024
@@ -142,27 +144,37 @@ export class Index {
         this.sql.exec('DELETE FROM grants WHERE day<?', day);
       return Response.json({ day, amount });
     }
+    const { kv } = this.ctx.storage;
+    const shut = kv.get('shut') === true;
+    // What holds for the whole service is done when each page has it. A page that did
+    // not say so is told by name, and the same can be asked again.
+    if (op === 'apply' || op === 'open' || op === 'close') {
+      if (op === 'close') kv.put('shut', true);
+      const to = op === 'close' ? '/shut' : '/apply';
+      const who = op === 'open' ? { 'X-Colab-Open': '1' } : {};
+      const pending = await this.ask('/owner/pages/', who, (id) => id, to);
+      if (op === 'open' && !pending.length) kv.delete('shut');
+      const registration = op === 'close' ? undefined : Number(this.env.REGISTRATION);
+      return Response.json({ registration, pending }, { headers });
+    }
+    if (shut && (op === 'note' || op === 'home'))
+      return Response.json({ code: 'SHARE_CLOSED' }, { status: 503, headers });
     if (op === 'note') {
       if (this.sql.exec('SELECT count(*) AS n FROM pages WHERE id!=?', arg).one().n >= 32)
         return Response.json({ code: 'CAPACITY' }, { status: 413, headers });
       this.sql.exec('INSERT OR REPLACE INTO pages VALUES(?,?)', arg, crypto.randomUUID());
       return new Response(null, { status: 204 });
     }
-    const pages = [];
-    for (const { id, generation } of this.sql.exec('SELECT * FROM pages ORDER BY id').toArray()) {
-      const page = this.env.PAGE.get(this.env.PAGE.idFromName(id));
-      const response = await page.fetch('https://page.invalid/owner/pages/' + id, {
-        headers: { 'X-Colab-List': '1', 'X-Colab-Settings': settings(this.env) },
-      });
-      if (response.status === 404) {
-        this.sql.exec('DELETE FROM pages WHERE id=? AND generation=?', id, generation);
-        continue;
-      }
-      if (!response.ok) return Response.json({ code: 'UNAVAILABLE' }, { status: 503, headers });
-      pages.push(await response.json());
+    // For the person a page checks the grant before it tells its title.
+    if (op === 'home') {
+      const who = {};
+      for (const name of ['X-Colab-Person', 'X-Colab-Until']) who[name] = req.headers.get(name);
+      const pages = await this.ask('/api/guest/', who, (id) => ({ id }));
+      return Response.json({ pages }, { headers });
     }
+    const pages = await this.ask('/owner/pages/', {}, (page) => ({ page }));
     const full = !this.fits('', publication);
-    const publishing = this.env.CLOSED === 'true' ? 'closed' : full ? 'daily' : 'open';
+    const publishing = shut || this.env.CLOSED === 'true' ? 'closed' : full ? 'daily' : 'open';
     return Response.json(
       {
         version: 1,
@@ -173,6 +185,40 @@ export class Index {
       },
       { headers }
     );
+  }
+  // Asks every page at once. One that is not there, or not for this person, is left
+  // out. One that does not answer in time stands there by its ID alone.
+  async ask(path, who, alone, to = '') {
+    const all = this.sql.exec('SELECT * FROM pages ORDER BY id').toArray();
+    const rows = await Promise.all(
+      all.map(async ({ id, generation }) => {
+        let timer;
+        const late = new Promise((_, reject) => {
+          timer = setTimeout(() => reject(Error('late')), patience);
+        });
+        const told = async () => {
+          const page = this.env.PAGE.get(this.env.PAGE.idFromName(id));
+          const response = await page.fetch('https://page.invalid' + path + id + to, {
+            method: to ? 'POST' : 'GET',
+            headers: { ...who, 'X-Colab-List': '1', 'X-Colab-Settings': settings(this.env) },
+          });
+          if (response.status === 204) return;
+          const row = await response.json();
+          if (response.ok) return row;
+          if (response.status === 404)
+            this.sql.exec('DELETE FROM pages WHERE id=? AND generation=?', id, generation);
+          return response.status === 404 || response.status === 401 ? undefined : alone(id);
+        };
+        try {
+          return await Promise.race([told(), late]);
+        } catch {
+          return alone(id);
+        } finally {
+          clearTimeout(timer);
+        }
+      })
+    );
+    return rows.filter(Boolean);
   }
   webSocketMessage(ws, body) {
     this.mac.message(ws, body);

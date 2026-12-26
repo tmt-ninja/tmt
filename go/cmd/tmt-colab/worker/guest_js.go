@@ -25,6 +25,8 @@ func (t *turn) guest(op string) error {
 		}
 		t.answer(object{"right": right, "stream": true, "name": a.Name})
 		return nil
+	case "row":
+		return t.row()
 	case "download":
 		return t.file(true)
 	}
@@ -67,6 +69,34 @@ func (t *turn) guest(op string) error {
 		}
 		t.out["threads"] = encode(colabpage.GuestThreads(threads))
 	}
+	return nil
+}
+
+// row is what the list of all pages shows of this one. It leaves the text unread.
+func (t *turn) row() error {
+	at, err := t.service.Standing(t, t.id)
+	if err != nil {
+		return err
+	}
+	raw, err := t.store.Part(t, "meta")
+	if err != nil {
+		return err
+	}
+	var meta struct {
+		Title string `json:"title"`
+		Icon  any    `json:"icon,omitzero"`
+	}
+	if err = json.Unmarshal(raw, &meta); err != nil {
+		return err
+	}
+	row := object{"id": t.id, "title": meta.Title, "state": at.State, "at": t.address.Made}
+	if meta.Icon != nil {
+		row["icon"] = meta.Icon
+	}
+	if by := t.text("sharedBy"); by != "" {
+		row["sharedBy"] = by
+	}
+	t.answer(row)
 	return nil
 }
 

@@ -141,6 +141,8 @@ func (w Workspace) Reach(ctx context.Context) error {
 	return err
 }
 
+// listed is a page of a service. One that did not answer its own service has no
+// Addresses, not even an empty list.
 type listed struct {
 	Page      string `json:"page"`
 	Addresses []struct {
@@ -204,6 +206,9 @@ func (w Workspace) Addresses(ctx context.Context, p Page) ([]string, error) {
 	open := []string{}
 	for _, x := range answer.Pages {
 		if x.Page == p.Remote {
+			if x.Addresses == nil {
+				return nil, ErrUnreachable
+			}
 			for _, a := range x.Addresses {
 				open = append(open, a.ID)
 			}
@@ -232,6 +237,9 @@ func (w Workspace) Publish(ctx context.Context, p Page, text Text, files []File)
 		page["icon"] = text.Icon
 	}
 	page["files"] = listing(files)
+	if w.Hosted && p.By != "" {
+		page["sharedBy"] = p.By
+	}
 	raw, err := encode(page)
 	if err != nil {
 		return err

@@ -48,6 +48,8 @@ through the bridge and metered page SQL rows. The local isolate has a separate
   hibernation, and the object's alarm ends them in time. A new operation
   reads current permissions.
   Ending an address closes its sockets. Bytes already queued can still arrive.
+- `limits.mjs` also asks all pages at once, for the two lists and for whatever
+  holds for the whole service, and names those that did not answer in time.
 - `mac.mjs` holds the one line from the owner's Mac in the index object and asks
   over it whether the Mac answers. It has no timer while no question is open, so
   the object sleeps.

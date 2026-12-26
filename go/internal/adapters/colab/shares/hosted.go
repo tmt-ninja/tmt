@@ -117,6 +117,28 @@ func listing(files []File) []any {
 	return list
 }
 
+// Apply has every page of a hosted service take over what was deployed, and opens
+// the service again if a person closed it there. It returns the pages that did not
+// say so; until they do, the change is not done, and it can be asked for again.
+func (w Workspace) Apply(ctx context.Context, open bool) (pending []string, err error) {
+	body, err := json.Marshal(map[string]bool{"open": open})
+	if err != nil {
+		return nil, err
+	}
+	raw, err := w.ask(ctx, http.MethodPost, "apply", "application/json", bytes.NewReader(body), quick, 1<<20)
+	if err != nil {
+		return nil, err
+	}
+	var told struct {
+		Registration uint64
+		Pending      []string
+	}
+	if json.Unmarshal(raw, &told) != nil || told.Pending == nil || told.Registration != w.Registration {
+		return nil, ErrUnreachable
+	}
+	return told.Pending, nil
+}
+
 func hashOf(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])

@@ -8,7 +8,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { local, key, access, grant, host, person, sha, signedIn, signIn, stage, token } from './local.mjs';
+import {
+  local,
+  key,
+  access,
+  grant,
+  host,
+  person,
+  sha,
+  signedIn,
+  signIn,
+  stage,
+  token,
+} from './local.mjs';
 
 const owner = key(),
   admin = access(owner),
@@ -32,7 +44,7 @@ async function check(status, path, method = 'GET', headers = {}, body) {
     : text;
 }
 const as = (given) => ({ 'X-Trial-Access': given, 'X-Trial-Origin': 'https://' + host });
-const by = { sharedBy: 'Robin', at: 1766750000000 };
+const by = { sharedBy: 'Robin' };
 function content(title, addresses) {
   const block = randomUUID();
   const text = { s: 'Test', marks: [] };
@@ -190,12 +202,18 @@ test('the list has every page, also when some do not answer', async () => {
   assert.ok(Date.now() - started < 4000);
   assert.equal(pages.length, before.length + 4);
   const row = (at) => pages.find(({ id }) => id === shared[at].id);
-  assert.deepEqual(row(0), { id: shared[0].id, title: 'One', state: 'live', ...by });
+  const { at, ...first } = row(0);
+  assert.deepEqual(first, { id: shared[0].id, title: 'One', state: 'live', ...by });
+  assert.ok(Math.abs(Date.now() - at) < 60000);
   assert.deepEqual(row(1), { id: shared[1].id });
   assert.deepEqual(row(2), { id: shared[2].id });
   assert.equal(row(3).title, 'Four');
   // The Mac's own list is no worse.
-  assert.equal((await check(200, '/owner/pages', 'GET', admin)).pages.length, pages.length);
+  const { pages: all } = await check(200, '/owner/pages', 'GET', admin);
+  const told = (at) => all.find(({ page }) => page === shared[at].id);
+  assert.equal(told(0).title, 'One');
+  assert.equal(told(3).addresses.length, 1);
+  for (const at of [1, 2]) assert.deepEqual(told(at), { page: shared[at].id });
   await mode(2, 'well');
 });
 
@@ -223,4 +241,90 @@ test('only the registered Mac acts as the owner', async () => {
   assert.equal((await check(401, path, 'GET', stranger)).code, 'SHARE_KEY');
   await check(200, path, 'GET', admin);
   await check(503, path, 'GET', { ...admin, 'X-Trial-Bad': 'REGISTRATION' });
+});
+
+/** A service of its own, for what changes all of it. */
+async function alone(t) {
+  const folder = mkdtempSync(join(tmpdir(), 'colab-sign-in-'));
+  const shared = server;
+  const start = async () => (server = await local(folder, process.argv[2], owner));
+  t.after(async () => {
+    await server.stop();
+    server = shared;
+    rmSync(folder, { recursive: true, force: true });
+  });
+  await start();
+  return {
+    async restart() {
+      await server.stop();
+      await start();
+    },
+  };
+}
+
+test('a change for the whole service is done when every page has it', async (t) => {
+  await alone(t);
+  const pages = [await publish('One'), await publish('Two'), await publish('Three')];
+  const tabs = [];
+  for (const { id } of pages) tabs.push(await person(server.base, id));
+  const next = { REGISTRATION: '8' };
+  const now = { 'X-Trial-Env': JSON.stringify(next), 'X-Colab-Registration': '8' };
+  const newer = (at, value) =>
+    check(204, pages[at].path, 'GET', { ...admin, 'X-Trial-Settings': JSON.stringify(value) });
+  await server.ask('/', 'GET', { 'X-Trial-Line': JSON.stringify(next) });
+  await newer(0, next);
+  await newer(2, next);
+  const apply = () => check(200, '/owner/apply', 'POST', { ...admin, ...now }, '{}');
+  // The second page still runs with what was there before.
+  assert.deepEqual(await apply(), { registration: 8, pending: [pages[1].id] });
+  assert.equal(await tabs[0].ended, 1008);
+  assert.equal(await tabs[2].ended, 1008);
+  await check(503, pages[1].guest, 'GET', now);
+  await newer(1, next);
+  assert.deepEqual(await apply(), { registration: 8, pending: [] });
+  assert.equal(await tabs[1].ended, 1008);
+  await check(200, pages[1].guest, 'GET', now);
+  // A page never goes back to an earlier number.
+  await newer(0, { REGISTRATION: '7' });
+  await check(503, pages[0].guest);
+  await check(503, pages[0].path, 'GET', admin);
+});
+
+test('a person closes everything without the Mac, and only the Mac opens it', async (t) => {
+  const service = await alone(t);
+  const pages = [await publish('One'), await publish('Two')];
+  const tab = await person(server.base, pages[0].id);
+  const shut = (status, headers) => check(status, '/api/close', 'POST', headers);
+  await shut(403, { 'X-Trial-Origin': 'https://elsewhere.example' });
+  await shut(403, { 'X-Trial-Origin': 'none' });
+  for (const who of ['owner', 'agent', 'none'])
+    await shut(403, as(who === 'none' ? who : token(who)));
+  await check(200, pages[0].guest);
+
+  const mode = (value) => check(204, pages[1].path, 'GET', { ...admin, 'X-Trial-Mode': value });
+  await mode('broken');
+  assert.deepEqual(await shut(200), { pending: [pages[1].id] });
+  assert.equal(await tab.ended, 1008);
+  assert.equal((await check(503, pages[0].guest)).code, 'SHARE_CLOSED');
+  assert.equal((await check(503, '/api/pages')).code, 'SHARE_CLOSED');
+  await mode('well');
+  assert.deepEqual(await shut(200), { pending: [] });
+  await service.restart();
+  for (const { guest, path } of pages) {
+    assert.equal((await check(503, guest)).code, 'SHARE_CLOSED');
+    await check(200, path, 'GET', admin); // the Mac can take them home
+  }
+  assert.equal((await check(200, '/owner/pages', 'GET', admin)).publishing, 'closed');
+  const { page } = content('New', [signedIn()]);
+  const path = '/owner/pages/' + randomUUID(),
+    raw = JSON.stringify(page);
+  await stage(server, path, admin, raw);
+  assert.equal((await check(503, path, 'POST', admin, raw)).code, 'SHARE_CLOSED');
+
+  const apply = (body) => check(200, '/owner/apply', 'POST', admin, body);
+  assert.deepEqual(await apply('{}'), { registration: 7, pending: [] });
+  await check(503, pages[0].guest);
+  assert.deepEqual(await apply('{"open":true}'), { registration: 7, pending: [] });
+  for (const { guest } of pages) await check(200, guest);
+  await check(204, path, 'POST', admin, raw);
 });

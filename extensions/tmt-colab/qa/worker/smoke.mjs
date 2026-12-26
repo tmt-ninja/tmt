@@ -282,10 +282,7 @@ try {
   assert.equal(home.threads[0].comments[0].body, 'Reply');
   const uploaded = await check(200, url, 'PUT', uploadHeaders, bytes);
   assert.equal(uploaded.bytes, bytes.length);
-  assert.deepEqual(
-    await check(200, url, 'PUT', uploadHeaders, bytes),
-    uploaded
-  );
+  assert.deepEqual(await check(200, url, 'PUT', uploadHeaders, bytes), uploaded);
   await check(404, url);
   assert.equal(
     sha(
@@ -334,7 +331,7 @@ try {
   assert.equal(await check(200, guest + '/files/' + file), data.toString());
   reopened.socket.close();
   await start(false, 'partial');
-  await check(503, '/owner/pages', 'GET', admin);
+  assert.deepEqual((await check(200, '/owner/pages', 'GET', admin)).pages, [{ page: id }]);
   assert.equal((await check(200, path, 'GET', admin)).blocks[block].text.s, 'xTest');
   assert.equal(await check(200, path + '/files/' + file, 'GET', admin), data.toString());
   await check(204, path + '/addresses/' + address.id, 'DELETE', admin);
@@ -342,7 +339,7 @@ try {
   await check(503, guest);
   assert.equal((await check(200, path, 'GET', admin)).meta.title, 'Test');
   await start(false, 'partial');
-  await check(503, '/owner/pages', 'GET', admin);
+  assert.deepEqual((await check(200, '/owner/pages', 'GET', admin)).pages, [{ page: id }]);
   await check(204, path + '/addresses', 'DELETE', admin);
   await retire(path);
   await start();

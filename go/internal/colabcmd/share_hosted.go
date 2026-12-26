@@ -32,13 +32,16 @@ type hosting struct {
 	// the last upload.
 	fenced func(context.Context, shares.Workspace) error
 	enters func(ctx context.Context, w shares.Workspace, proof string) error
+	// applies has every page take over a change, and returns those that did not.
+	applies func(ctx context.Context, w shares.Workspace, open bool) ([]string, error)
 	// A new address and a new version take a while to be everywhere.
 	every, within time.Duration
 }
 
 var cloudflare = hosting{sharehost.Installed, func(ctx context.Context, w shares.Workspace) error { return w.Reach(ctx) },
 	func(ctx context.Context, w shares.Workspace) (bool, error) { return w.GuestsRefused(ctx) },
-	func(ctx context.Context, w shares.Workspace) error { return w.Fenced(ctx) }, func(ctx context.Context, w shares.Workspace, proof string) error { return w.Enters(ctx, proof) }, 2 * time.Second, 90 * time.Second}
+	func(ctx context.Context, w shares.Workspace) error { return w.Fenced(ctx) }, func(ctx context.Context, w shares.Workspace, proof string) error { return w.Enters(ctx, proof) },
+	func(ctx context.Context, w shares.Workspace, open bool) ([]string, error) { return w.Apply(ctx, open) }, 2 * time.Second, 90 * time.Second}
 
 const hostWanted = "It is a new name below a domain that you have at Cloudflare, such as pages.example.com, for this service alone."
 
@@ -60,7 +63,7 @@ const dashboard = "In Cloudflare's dashboard, under Workers & Pages, choose %s, 
 func proven(w shares.Workspace) bool { return w.Access != nil && w.Access.Proven }
 
 func siteOf(w shares.Workspace) sharehost.Site {
-	site := sharehost.Site{Host: w.Host(), Closed: w.Closed, Registration: max(w.Registration, 1), Door: !proven(w)}
+	site := sharehost.Site{Host: w.Host(), Closed: w.Closed, Registration: w.Number(), Door: !proven(w)}
 	if w.Access != nil {
 		site.Team, site.Audience = w.Access.Team, w.Access.Audience
 	}
@@ -108,7 +111,7 @@ func (c *command) hosted(ctx context.Context, args []string) error {
 		if in.host == "" {
 			return says(errInputInvalid, "Nothing was made: --host is missing. "+hostWanted)
 		}
-		return c.deployHosted(ctx, in, shares.Workspace{Name: in.name, Address: "https://" + in.host, Hosted: true, Unmade: true, Registration: 1, Key: shares.NewKey()}, true, dir)
+		return c.deployHosted(ctx, in, shares.Workspace{Name: in.name, Address: "https://" + in.host, Hosted: true, Unmade: true, Registration: uint64(time.Now().Unix()), Key: shares.NewKey()}, true, dir)
 	case i < 0:
 		return workspaceRefusal(shares.ErrUnknown)
 	case !list.List[i].Hosted:
@@ -255,13 +258,12 @@ func (c *command) deployHosted(ctx context.Context, in hostedAsk, w shares.Works
 	key := ""
 	if _, err = shares.Change(ctx, c.root, func(list *shares.Workspaces) error {
 		return list.Hosting(w.Name, func(x *shares.Workspace) {
-			defer func() { w.Registration, site.Registration = x.Registration, x.Registration }()
-			x.Registration = max(x.Registration, 1)
+			defer func() { site.Registration = x.Number() }()
 			if x.Unmade {
 				key = x.Key
 			} else if in.newKey && x.Next == "" {
 				x.Next = shares.NewKey()
-				x.Registration++
+				x.Raise(time.Now())
 			}
 			if x.Next != "" {
 				key = x.Next
@@ -276,12 +278,19 @@ func (c *command) deployHosted(ctx context.Context, in hostedAsk, w shares.Works
 	if key != "" {
 		w.Key = key
 	}
+	w.Registration = site.Registration
 	if err = c.until(ctx, func() error { return cloudflare.answers(ctx, w) }); err != nil {
 		return says(errors.Join(errHostedUnconfirmed, err), "Cloudflare took the Worker, but it did not answer at https://%s yet, so no page can be shared there. Run the same command again in a few minutes: it goes on from there.", site.Host)
 	}
 	if _, err = shares.Change(ctx, c.root, func(list *shares.Workspaces) error {
-		return list.Hosting(w.Name, func(x *shares.Workspace) { x.Key, x.Next, x.Unmade = w.Key, "", false })
+		return list.Hosting(w.Name, func(x *shares.Workspace) {
+			x.Key, x.Next, x.Unmade = w.Key, "", false
+			x.Registration, x.Raised = w.Registration, 0
+		})
 	}); err != nil {
+		return err
+	}
+	if err = c.applied(ctx, w, false); err != nil {
 		return err
 	}
 	return c.say(object{"workspace": w.Name, "host": site.Host, "state": hostedState(shares.Workspace{Closed: w.Closed})},
@@ -368,6 +377,11 @@ func (c *command) accessHosted(ctx context.Context, w shares.Workspace, dir stri
 	first := !proven(w)
 	next.Proven = !first
 	w.Access = &next
+	if !first {
+		if err = c.raise(ctx, &w); err != nil {
+			return err
+		}
+	}
 	site := siteOf(w)
 	site.Proof = shares.NewKey()
 	if err = tool.Deploy(ctx, dir, site, sharehost.Secrets("", &who)); err != nil {
@@ -394,11 +408,19 @@ func (c *command) accessHosted(ctx context.Context, w shares.Workspace, dir stri
 	}
 	next.Proven = true
 	if _, err = shares.Change(ctx, c.root, func(list *shares.Workspaces) error {
-		return list.Hosting(w.Name, func(x *shares.Workspace) { x.Access = &next })
+		return list.Hosting(w.Name, func(x *shares.Workspace) {
+			x.Access = &next
+			if !first {
+				x.Registration, x.Raised = w.Registration, 0
+			}
+		})
 	}); err != nil {
 		return err
 	}
 	if !first {
+		if err = c.applied(ctx, w, false); err != nil {
+			return err
+		}
 		return c.say(object{"workspace": w.Name, "host": w.Host(), "state": "closed to others"}, "Changed at https://%s: strangers are turned away, and this computer gets in with its new token.", w.Host())
 	}
 	return c.say(object{"workspace": w.Name, "host": w.Host(), "state": "proven", "next": "tmt colab share hosted deploy " + w.Name}, `Proven at https://%[1]s: the name leads to your empty Worker, a stranger, a wrong token and a stranger's live connection are turned away, and this computer gets through, also with a live connection.
@@ -407,6 +429,32 @@ Check these yourself before you go on:
 - In the dashboard, under the Worker's Domains & Routes, only this address is on: no workers.dev, version or preview address.
 - In the Worker's metrics, see whether the refused requests are counted.
 Then run its tmt colab share hosted deploy command again, which puts the share service there.`, w.Host())
+}
+
+// raise keeps the number of a change before Cloudflare hears of it. From here on
+// w speaks with that number.
+func (c *command) raise(ctx context.Context, w *shares.Workspace) error {
+	_, err := shares.Change(ctx, c.root, func(list *shares.Workspaces) error {
+		return list.Hosting(w.Name, func(x *shares.Workspace) { w.Registration = x.Raise(time.Now()) })
+	})
+	return err
+}
+
+// applied waits until every page has taken over what was deployed.
+func (c *command) applied(ctx context.Context, w shares.Workspace, open bool) error {
+	pending := 0
+	if err := c.until(ctx, func() error {
+		list, err := cloudflare.applies(ctx, w, open)
+		if pending = len(list); err == nil && pending > 0 {
+			err = errHostedUnconfirmed
+		}
+		return err
+	}); err != nil && pending > 0 {
+		return says(errors.Join(errHostedUnconfirmed, err), "The change is at https://%s, but %d of its pages did not confirm it yet. Run the same command again: it asks them again.", w.Host(), pending)
+	} else if err != nil {
+		return says(errors.Join(errHostedUnconfirmed, err), "The change is at https://%s, but whether every page has it was not confirmed. Run the same command again. (%v)", w.Host(), err)
+	}
+	return nil
 }
 
 // until asks again while a change spreads.
@@ -455,15 +503,24 @@ func (c *command) closeHosted(ctx context.Context, in hostedAsk, w shares.Worksp
 	if err = tool.Reaches(ctx, dir, site); err != nil {
 		return unconfirmedClose(shut, site, hostedRefusal(err))
 	}
-	// Kept first when it shuts down: a later deployment never opens it by mistake.
-	keep := func() error {
+	if err = c.raise(ctx, &w); err != nil {
+		return err
+	}
+	site.Registration = w.Registration
+	keep := func(done bool) error {
 		_, err := shares.Change(ctx, c.root, func(list *shares.Workspaces) error {
-			return list.Hosting(w.Name, func(x *shares.Workspace) { x.Closed = shut })
+			return list.Hosting(w.Name, func(x *shares.Workspace) {
+				x.Closed = shut
+				if done {
+					x.Registration, x.Raised = w.Registration, 0
+				}
+			})
 		})
 		return err
 	}
+	// Kept first when it shuts down: a later deployment never opens it by mistake.
 	if shut {
-		if err = keep(); err != nil {
+		if err = keep(false); err != nil {
 			return err
 		}
 	}
@@ -479,10 +536,16 @@ func (c *command) closeHosted(ctx context.Context, in hostedAsk, w shares.Worksp
 	}); err != nil {
 		return unconfirmedClose(shut, site, err)
 	}
+	// Also what a person closed there opens again, and nothing else opens it.
+	if err = c.applied(ctx, w, !shut); err != nil && shut {
+		return unconfirmedClose(shut, site, err)
+	} else if err != nil {
+		return err
+	}
+	if err = keep(true); err != nil {
+		return err
+	}
 	if !shut {
-		if err = keep(); err != nil {
-			return err
-		}
 		return c.say(object{"workspace": w.Name, "state": "open"}, "Open again: the addresses at https://%s work as before.", site.Host)
 	}
 	return c.say(object{"workspace": w.Name, "state": "shut down"}, "Shut down: https://%s refuses every guest now, and takes no page. Its pages are still there. tmt colab share stop PAGE takes one home, and tmt colab share hosted open %s opens it again.", site.Host, w.Name)

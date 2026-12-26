@@ -160,7 +160,7 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
   | `share.start`   | `{workspace}`             |                                                                                                                                                      |
   | `share.address` | `{right, client[, name]}` |                                                                                                                                                      |
   | `share.end`     | `{address}`               |                                                                                                                                                      |
-  | `share.copy`    | `{address}`               | `url` instead of `share`; no other answer has it                                                         |
+  | `share.copy`    | `{address}`               | `url` instead of `share`; no other answer has it                                                                                                     |
   | `share.stop`    | `{}`                      | `saved`, a new page, if the text did not fit into the one it came from. `comments`, a list of new pages, if the comments did not fit beside the text |
 
   `share` is `{shared, workspaces[, goes][, unavailable]}`. `shared` is null or `{workspace, reachable, addresses:[{id, right, client[, name]}]}`;
@@ -206,8 +206,18 @@ holds except for the following. [Its guide](../worker/README.md) has the Worker'
 - **What changes something names its site.** Every request of a person other than a plain `GET`, and the WebSocket, needs an `Origin` that is exactly the service's.
 - **A connection lasts 15 minutes at most**, and never longer than the sign-in that opened it. Traffic moves neither, and an idle one ends too. The tab opens the next one itself.
   Before each message in either direction the service looks at that time, at the grant, and at the settings that the connection was opened under.
-- **The registration** is a number from 1 to 9007199254740991 that goes up with each new key. Every request to `/owner/` carries it as `X-Colab-Registration`, and any other than the
+- **The registration** is a number from 1 to 9007199254740991 that goes up with each change of the whole service: a new key or computer, another person or application, shutting down and
+  opening. The clock is in it, so another computer's is higher without asking the one before. Every request to `/owner/` carries it as `X-Colab-Registration`, and any other than the
   service's own gets 409 `SHARE_REPLACED`, once the key was right.
+- **A change of the whole service is done when each page has it.** After a deployment `POST /owner/apply` with `{open}` asks every page. Each keeps the number, ends the connections
+  that were let in before, and serves under no earlier number again. The answer is `{registration, pending:[<page ID>]}`: the pages that did not say so within 3 seconds. The
+  same request asks them again, and until none is left the change is not called done.
+- **`/` is the list of the pages,** from `GET /api/pages`, for the person alone: `{pages:[{id, title[, icon], state, sharedBy, at}]}`. Each page looks at the grant before it tells its row,
+  and one without a grant is left out. All are asked at once. One that does not answer within 3 seconds has only its `id`, and hides no other. `sharedBy` is an optional member of the
+  publication. `GET /owner/pages` does the same, with only `page` for such a one, which says nothing about its addresses.
+- **The person can close everything without the computer that shares:** `POST /api/close`, answered with `{pending}` as above. From then on, also after a restart, a new deployment or another
+  number, no page is opened, listed or published, with 503 `SHARE_CLOSED`. Whoever shares can still read and remove. Only `POST /owner/apply` with `{open:true}` ends it, which
+  `tmt colab share hosted open` sends.
 - A browser asks with `X-Requested-With: XMLHttpRequest`, so that Access answers 401 instead of sending it on. Only
   `SHARE_ENDED` ends a page there. After any other 401 and after `SIGN_IN` the tab keeps the page and unsent text, and has a link to `/signed-in`.
 - **One host.** `/owner/` takes the key in `Authorization` and nothing with an `Origin`. Whoever shares follows no redirect and uses no proxy.
@@ -265,8 +275,8 @@ they are done. TMT changes no domain, DNS record or rule, and its configuration 
 | Command                                                | What it does                                                                                                                                    |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `deploy NAME --host HOST --worker DIR [--app-dir DIR]` | First puts an empty program into the Worker. After `access`, puts the service there. Again, it updates the program. `--new-key` changes the key |
-| `access NAME`                                          | Asks for the team, the AUD tag, the person, their name and the service token, and proves that the address is closed. Again, it changes them                |
-| `close NAME`, `open NAME`                              | Shuts it down for guests, or ends that                                                                                                          |
+| `access NAME`                                          | Asks for the team, the AUD tag, the person, their name and the service token, and proves that the address is closed. Again, it changes them     |
+| `close NAME`, `open NAME`                              | Shuts it down for guests, or ends that, also what the person closed there                                                                       |
 | `remove NAME`                                          | Says how a person deletes the Worker. When it does not answer any more, forgets the workspace and its key, after the name was typed             |
 
 - `--dry-run` of `deploy`, `close` and `open` builds and checks everything, sends nothing and needs no account.

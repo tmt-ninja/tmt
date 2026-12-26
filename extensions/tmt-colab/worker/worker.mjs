@@ -2,7 +2,15 @@ import { entered, guarded, personHash, settings } from './access.mjs';
 import { upload, download } from './files.mjs';
 import { Bridge } from './bridge.mjs';
 import { Index, allowance, daily, index } from './limits.mjs';
-import { sockets, stands, send, close, sweep, authenticate, message as handleSocket } from './tabs.mjs';
+import {
+  sockets,
+  stands,
+  send,
+  close,
+  sweep,
+  authenticate,
+  message as handleSocket,
+} from './tabs.mjs';
 export { Index };
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -51,6 +59,9 @@ function route(path, method) {
   if (extra.length) return;
   if (path === '/owner/line' && method === 'GET') return { op: 'line' };
   if (path === '/api/mac' && method === 'GET') return { op: 'mac' };
+  if (path === '/api/pages' && method === 'GET') return { op: 'home' };
+  if (path === '/api/close' && method === 'POST') return { op: 'close' };
+  if (path === '/owner/apply' && method === 'POST') return { op: 'settle' };
   if (first === 'owner' && second === 'pages') {
     if (id === undefined && method === 'GET') return { op: 'pages' };
     if (!uuid.test(id)) return;
@@ -59,6 +70,8 @@ function route(path, method) {
     if (last === undefined && what === 'state' && method === 'GET') return { id, op: 'state' };
     if (last === undefined && what === 'stage' && method === 'POST') return { id, op: 'begin' };
     if (last === undefined && what === 'freeze' && method === 'POST') return { id, op: 'freeze' };
+    if (last === undefined && (what === 'apply' || what === 'shut') && method === 'POST')
+      return { id, op: what };
     if (what === 'files' && uuid.test(last))
       return { id, file: last, op: { GET: 'file', PUT: 'stage' }[method] };
     if (what === 'addresses') {
@@ -76,7 +89,7 @@ function route(path, method) {
   }
 }
 async function app(env, url) {
-  const entry = uuid.test(url.pathname.slice(1));
+  const entry = url.pathname === '/' || uuid.test(url.pathname.slice(1));
   if (!entry && !/^\/(assets\/[\w.-]+|(?:mockup-)?renderer\.html)$/.test(url.pathname))
     return refuse(404, 'NOT_FOUND');
   const asset = await env.ASSETS.fetch(
@@ -84,7 +97,10 @@ async function app(env, url) {
   );
   if (!asset.ok) return refuse(404, 'NOT_FOUND');
   const body = entry
-    ? (await asset.text()).replace('</head>', '<meta name="tmt-colab-guest" content="person"></head>')
+    ? (await asset.text()).replace(
+        '</head>',
+        '<meta name="tmt-colab-guest" content="person"></head>'
+      )
     : asset.body;
   const h = headers(asset.headers.get('Content-Type') ?? 'application/octet-stream');
   if (url.pathname === '/renderer.html' || url.pathname === '/mockup-renderer.html')
@@ -95,7 +111,9 @@ async function app(env, url) {
 const signedIn =
   '<!doctype html><html lang="en"><meta charset="utf-8"><title>Signed in · tmt</title>' +
   '<p>You are signed in. Close this tab and go back to the page.</p></html>';
-const recovery = new Set(['pages', 'state', 'freeze', 'read', 'file', 'remove', 'end', 'list']);
+const recovery = new Set(
+  'pages state freeze read file remove end list settle apply shut'.split(' ')
+);
 async function request(req, env) {
   if (!configured(env)) return refuse(503, 'UNAVAILABLE');
   const guest = await entered(req, env);
@@ -132,7 +150,21 @@ async function request(req, env) {
   const r = route(url.pathname, req.method);
   if (!r?.op) return !isOwner && req.method === 'GET' ? app(env, url) : refuse(404, 'NOT_FOUND');
   if (!recovery.has(r.op) && env.CLOSED === 'true') return refuse(503, 'SHARE_CLOSED');
-  if (r.op === 'pages' || r.op === 'mac') return index(env, r.op);
+  if (r.op === 'pages' || r.op === 'mac' || r.op === 'close') return index(env, r.op);
+  if (r.op === 'settle') {
+    let open;
+    try {
+      const said = JSON.parse(new TextDecoder().decode(await body(req, 256, () => {})));
+      open = said.open === true;
+    } catch {
+      return refuse(400, 'INVALID');
+    }
+    return index(env, open ? 'open' : 'apply');
+  }
+  if (r.op === 'home') {
+    const h = { 'X-Colab-Person': await personHash(env), 'X-Colab-Until': String(guest.until) };
+    return index(env, 'home', { headers: h });
+  }
   if (r.op === 'line') {
     const h = new Headers({ 'X-Colab-Until': String(guest.until) });
     for (const name of ['Upgrade', 'Sec-WebSocket-Protocol'])
@@ -229,11 +261,29 @@ export class Page {
     this.suspended();
   }
   suspended() {
-    if (!configured(this.env) || this.env.CLOSED === 'true') {
+    if (!configured(this.env) || this.closed || this.older) {
       close(this.ctx);
       return true;
     }
     return false;
+  }
+  // By the settings, or by the person, whom only the Mac can undo.
+  get closed() {
+    return this.env.CLOSED === 'true' || this.ctx.storage.kv.get('shut') === true;
+  }
+  // The highest registration that this page has heard of. With an earlier one this
+  // is a program from before, which must not serve any more.
+  get older() {
+    return Number(this.env.REGISTRATION) < (this.ctx.storage.kv.get('registration') ?? 0);
+  }
+  // Takes over what holds for the whole service, and ends what came in before.
+  apply(op, open) {
+    const { kv } = this.ctx.storage;
+    kv.put('registration', Number(this.env.REGISTRATION));
+    if (op === 'shut') kv.put('shut', true);
+    else if (open) kv.delete('shut');
+    if (!this.suspended()) close(this.ctx, undefined, settings(this.env));
+    return new Response(null, { status: 204 });
   }
   // Bound a live page independently of the edge IP gate. Only validated
   // address IDs enter the per-minute counters.
@@ -257,10 +307,11 @@ export class Page {
     const r = route(new URL(req.url).pathname, req.method);
     if (!r?.op || !this.ctx.id.equals(this.env.PAGE.idFromName(r.id)))
       return refuse(404, 'NOT_FOUND');
-    if (req.headers.get('X-Colab-List') === '1' && r.op === 'read') r.op = 'list';
-    if (this.env.CLOSED === 'true' && !recovery.has(r.op)) return refuse(503, 'SHARE_CLOSED');
+    if (req.headers.get('X-Colab-List') === '1')
+      r.op = { read: 'list', check: 'row' }[r.op] ?? r.op;
+    if (this.closed && !recovery.has(r.op)) return refuse(503, 'SHARE_CLOSED');
     const db = new Bridge(this.ctx.storage);
-    const guest = ['check', 'download', 'upload'].includes(r.op);
+    const guest = ['check', 'row', 'download', 'upload'].includes(r.op);
     const person = req.headers.get('X-Colab-Person') ?? '';
     const entry = {
       person,
@@ -268,7 +319,9 @@ export class Page {
       until: Number(req.headers.get('X-Colab-Until')),
     };
     // One of the two has newer settings than the other.
-    if (entry.settings !== settings(this.env)) return refuse(503, 'UNAVAILABLE');
+    if (this.older || entry.settings !== settings(this.env)) return refuse(503, 'UNAVAILABLE');
+    if (r.op === 'apply' || r.op === 'shut')
+      return this.apply(r.op, req.headers.get('X-Colab-Open') === '1');
     const ws = r.op === 'check' && req.headers.get('Upgrade') === 'websocket';
     if (ws) {
       if (
@@ -298,8 +351,8 @@ export class Page {
       const generation = this.generation;
       // Runs again in the same step as whatever is stored or handed out.
       const recheck = () => {
-        if (entry.settings !== settings(this.env)) throw refuse(503, 'UNAVAILABLE');
-        if (this.env.CLOSED === 'true' && !recovery.has(r.op)) throw refuse(503, 'SHARE_CLOSED');
+        if (this.older || entry.settings !== settings(this.env)) throw refuse(503, 'UNAVAILABLE');
+        if (this.closed && !recovery.has(r.op)) throw refuse(503, 'SHARE_CLOSED');
         if (guest && !(entry.until > Date.now())) throw refuse(403, 'SIGN_IN');
         if (guest && !stands(db, key)) throw refuse(401, 'SHARE_ENDED');
       };
@@ -310,8 +363,7 @@ export class Page {
         spending = await allowance(this, r.id, r.op, arg.body?.length);
         if (!spending) return daily();
       }
-      if (r.op === 'upload' || r.op === 'stage')
-        return await upload(this, db, r, req, arg, refuse);
+      if (r.op === 'upload' || r.op === 'stage') return await upload(this, db, r, req, arg, refuse);
       if (r.op === 'publish') {
         if (this.uploading) return refuse(503, 'BUSY');
         return await this.ctx.blockConcurrencyWhile(async () => {
@@ -339,6 +391,8 @@ export class Page {
     if (!recovery.has(r.op)) db.credit = this.credit;
     const result = db.run(r.id, r.op, arg);
     if (result.status === 429) return daily();
+    if (result.status === 204 && r.op === 'publish')
+      this.ctx.storage.kv.put('registration', Number(this.env.REGISTRATION));
     if (result.status === 204 && r.op === 'remove') {
       this.generation++;
       if (db.retired()) this.ctx.storage.kv.delete('balance');

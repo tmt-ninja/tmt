@@ -94,6 +94,7 @@ var refusals = map[string]string{
 	"COLAB_SHARE_REFUSED":                "The share service did not take this. tmt colab share ls PAGE shows how the page stands now.",
 	"COLAB_SHARE_UNREACHABLE":            "The share service does not answer. " + unreachable,
 	"COLAB_SHARE_NO_PERSON":              "Nothing was shared, and nothing was sent: this hosted workspace was made before pages there opened by signing in, and does not know who may. Run tmt colab share hosted access WORKSPACE, which asks for that person.",
+	"COLAB_SHARE_REPLACED":               "Nothing was changed: the hosted service does not take this computer. Either another computer took it over, or a change of the service was cut off here. If you did not move it, run its tmt colab share hosted deploy command again, which finishes such a change. Its pages stay read-only here until the service takes this computer again.",
 	"COLAB_SHARE_SIGN_IN_ONLY":           "No address was made: a page in a hosted workspace has no links. You open it by signing in, and nobody else can. To give somebody a link, take it home with tmt colab share stop PAGE and share it in a workspace on this computer.",
 	"COLAB_SHARE_WORKSPACE_UNFINISHED":   "The hosted share service was not finished, so nothing was changed. Run its tmt colab share hosted deploy command again: it goes on from there.",
 	"COLAB_SHARE_WORKSPACE_UNKNOWN":      "There is no such share workspace, so nothing was shared. tmt colab share workspace ls lists them.",

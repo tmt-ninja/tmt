@@ -55,7 +55,7 @@ func dispatch(_ js.Value, args []js.Value) (reply any) {
 	switch op {
 	case "seal", "open":
 		err = t.piece(op)
-	case "check", "socket", "upload", "download":
+	case "check", "row", "socket", "upload", "download":
 		t.address, err = t.service.Person(t, t.id, t.text("person"))
 		if err != nil || op == "socket" && t.address.ID != t.text("address") {
 			return fail(401, "SHARE_ENDED")

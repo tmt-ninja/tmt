@@ -132,6 +132,9 @@ const cases = {
       [403, { ...good, 'X-Trial-Access': token('person') }],
       [403, { ...good, 'X-Trial-Access': token('agent') }],
       [403, { ...good, Origin: 'https://trial.local.workers.dev' }],
+      // Only the number in force: neither the Mac before nor one that comes later.
+      [409, { ...good, 'X-Colab-Registration': '6' }],
+      [409, { ...good, 'X-Colab-Registration': '8' }],
     ]) {
       const line = await open(server, headers);
       assert.equal(line.status, status, Object.keys(headers).join(' '));

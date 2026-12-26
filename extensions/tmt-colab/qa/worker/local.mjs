@@ -59,7 +59,10 @@ export function token(who, seconds = 3600, change = {}) {
       exp: now + seconds,
       ...(who === 'person'
         ? { email: signIn.ACCESS_PERSON, sub: randomUUID() }
-        : { common_name: who === 'owner' ? signIn.ACCESS_OWNER : '2'.repeat(32) + '.access', sub: '' }),
+        : {
+            common_name: who === 'owner' ? signIn.ACCESS_OWNER : '2'.repeat(32) + '.access',
+            sub: '',
+          }),
       ...change,
     });
   return body + '.' + createSign('SHA256').update(body).sign(signer.privateKey, 'base64url');

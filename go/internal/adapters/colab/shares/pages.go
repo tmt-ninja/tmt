@@ -44,7 +44,9 @@ type Page struct {
 	Remote    string    `json:"remote"`
 	State     string    `json:"state"`
 	Addresses []Address `json:"addresses"`
-	Saved     string    `json:"saved,omitempty"` // the new page that has the text, if not this one
+	// By is who shared it, for the list of a hosted service.
+	By    string `json:"by,omitempty"`
+	Saved string `json:"saved,omitempty"` // the new page that has the text, if not this one
 	// Comments are the new pages with the comments that found no room beside the text.
 	Comments []string `json:"comments,omitempty"`
 }

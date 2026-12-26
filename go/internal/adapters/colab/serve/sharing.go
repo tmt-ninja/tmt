@@ -182,6 +182,8 @@ func sharingRefusal(err error) error {
 		switch refused.Code {
 		case "SHARE_DISK":
 			return codedError{409, "COLAB_SHARE_DISK", err}
+		case "SHARE_REPLACED":
+			return codedError{409, "COLAB_SHARE_REPLACED", err}
 		case "SHARE_CLOSED":
 			return codedError{409, "COLAB_SHARE_CLOSED", err}
 		case "SHARE_DAILY_LIMIT":
@@ -375,7 +377,7 @@ func (s *Server) startSharing(ctx context.Context, id, workspace string) error {
 	if err = w.Reach(ctx); err != nil {
 		return err
 	}
-	p := shares.Page{ID: id, Workspace: w.Name, Remote: colabmodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{first}}
+	p := shares.Page{ID: id, Workspace: w.Name, Remote: colabmodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{first}, By: first.Name}
 	out, err := s.leave(ctx, p)
 	if err != nil {
 		return errors.Join(err, s.back(ctx, id))

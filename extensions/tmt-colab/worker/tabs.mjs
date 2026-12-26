@@ -49,10 +49,12 @@ export function sweep(ctx) {
   }
   return next;
 }
-export function close(ctx, address) {
+/** Ends the connections of one address or of all, except those under these settings. */
+export function close(ctx, address, settings) {
   for (const ws of ctx.getWebSockets()) {
     const a = ws.deserializeAttachment();
-    if (!address || a?.address === address) ws.close(1008);
+    if ((!address || a?.address === address) && (!settings || a?.settings !== settings))
+      ws.close(1008);
   }
 }
 const encoder = new TextEncoder();
@@ -72,7 +74,8 @@ function frame(ws, type, raw) {
 function live(page, db, session) {
   return (
     session?.until > Date.now() &&
-    page.env.CLOSED === 'false' &&
+    !page.closed &&
+    !page.older &&
     session.settings === currentSettings(page.env) &&
     stands(db, session.address)
   );
