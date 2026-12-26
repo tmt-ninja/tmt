@@ -328,11 +328,14 @@ export function AnnotationInput({
       : section.current?.querySelector<HTMLElement>('[role="combobox"]')
     )?.focus();
   }, [directory.state, retrying]);
-  useEffect(() => {
+  function reportDraft(current: ComposerEdit) {
     // A retained Chat send already has its own unconfirmed record. Keep the
     // actual composer (including any newer typing) separate on reload.
-    const kept = unsent && !unsent.separate && !(chat && unsent.retained) ? unsent.edit : edit;
+    const kept = unsent && !unsent.separate && !(chat && unsent.retained) ? unsent.edit : current;
     onDraft?.(kept.value, kept);
+  }
+  useEffect(() => {
+    reportDraft(edit);
   }, [value, edit, unsent]); // eslint-disable-line react-hooks/exhaustive-deps
   // The host still sees a send in flight until its Asks are done, as before (#7489).
   useEffect(() => onBusy?.(busy || deliveringCount > 0), [busy, deliveringCount]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -972,7 +975,10 @@ export function AnnotationInput({
             );
           const seedOnly =
             next.mentions?.some((mention) => mention.defaultCreator) && !remainder?.trim();
-          setEdit({ ...next, edited: !seedOnly });
+          const typed = { ...next, edited: !seedOnly };
+          setEdit(typed);
+          // At once: a composer that is replaced before the next render would lose it (#9459).
+          reportDraft(typed);
           // Mention normalization can report a new edit object without any deliberate text edit.
           if (next.value !== value) setError(undefined);
           if (!next.value.trim() && retention === 'failed') {

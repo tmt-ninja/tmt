@@ -5788,6 +5788,10 @@ device cannot store drafts (unavailable, blocked, full), the draft stays in the 
 single line says `Drafts are not saved on this device.`; success is claimed only after
 the storage transaction completed. Source-editor text is outside this record.
 
+Stored words fill only a box in which nothing newer is typed, and only that box is drawn anew. Any
+other composer stays the same element while drafts are read, with its words, caret and composition.
+A composer reports each edit at once, not after its next render (#9459).
+
 Pairing the browser again gives it a new device. Once the new pairing is proven to be the space
 owner's, with the admission that [block draft recovery](#block-draft-recovery-after-pairing-again-6796)
 needs, opening a page moves the message drafts that the owner's earlier pairings in this browser

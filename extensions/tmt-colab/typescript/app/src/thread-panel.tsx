@@ -979,8 +979,8 @@ export function ThreadPanel({
   /** A selection's window leads Comments: the selected thread stays mounted under it, hidden. */
   concealed?: boolean;
   close(): void;
-  /** Changes when the composer should remount for newly loaded or recovered drafts without remounting history. */
-  composerKey?: string;
+  /** Changes when this thread's composer should remount for newly loaded or recovered drafts without remounting history. */
+  composerKey?(ref: DiscussionRef): string;
   draft?(ref: DiscussionRef): ComposerEdit | undefined;
   onDraft?(ref: DiscussionRef, edit: ComposerEdit): void;
   presentations?: readonly ThreadPresentation[];
@@ -1101,7 +1101,7 @@ export function ThreadPanel({
           title={title}
           close={close}
           blocked={blocked}
-          composerKey={composerKey}
+          composerKey={composerKey?.(thread.ref)}
           initialEdit={draft?.(thread.ref)}
           onDraft={(edit) => onDraft?.(thread.ref, edit)}
           onBusy={onBusy}

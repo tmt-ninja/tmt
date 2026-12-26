@@ -2326,6 +2326,8 @@ export const text = {
   crashRetry: 'Try again',
   mountRetrying: 'Trying again…',
   mountRecoveryBody: 'Work isn’t answering right now. This view will come back on its own.',
+  mountRecoveryStays:
+    'Work is running, but this view failed each time it was tried. Reload to try again.',
   failureAccessEnded: 'Your access to this page ended. Open it again to continue.',
   failureAccessRefused: 'Your access to this page ended.',
   failurePairingRemoved: "This browser's pairing was removed.",

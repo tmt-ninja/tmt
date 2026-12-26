@@ -9,12 +9,13 @@ const source = '<p id="selected">Exact selected text</p>';
 const storageKey = 'colab-fixture-drafts:00000000-0000-4000-8000-000000000001';
 
 type Mode = 'session' | 'failing' | 'split' | 'sealed';
-async function mount(page: Page, drafts: Mode, holdQuestionView = false) {
-  await page.evaluate(
-    async ({ fixture, drafts, holdQuestionView }) =>
-      (await import(fixture)).mount({ drafts, holdQuestionView }),
-    { fixture, drafts, holdQuestionView },
-  );
+async function mount(page: Page, drafts: Mode, holdQuestionView = false, holdDraftRead = false) {
+  await page.evaluate(async ({ fixture, ...options }) => (await import(fixture)).mount(options), {
+    fixture,
+    drafts,
+    holdQuestionView,
+    holdDraftRead,
+  });
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
 }
 async function call(page: Page, method: string, argument?: unknown) {
@@ -405,6 +406,57 @@ test('Chat and thread reply drafts survive reload; an emptied draft stays gone',
     useInnerText: true,
   });
   expect((await call(page, 'proof')).sends).toEqual([]);
+});
+
+for (const [title, earlier] of [
+  ['with nothing stored', undefined],
+  ['with an older draft stored', 'An older draft.'],
+] as const)
+  test(`words typed in Chat as the stored drafts arrive stay, in the same box, ${title} (#9459)`, async ({
+    page,
+  }) => {
+    await page.goto('/test/ask-page-browser.html');
+    if (earlier) {
+      await mount(page, 'session');
+      await panel(page, 'chat');
+      await (await annotationInput(page.getByTestId('chat-panel'), 'Agent 1')).fill(earlier);
+      await stored(page, earlier);
+      await page.reload();
+    }
+    await mount(page, 'session', false, true);
+    if (!earlier) await panel(page, 'chat');
+    const input = await annotationInput(page.getByTestId('chat-panel'), 'Agent 1');
+    await input.click();
+    const box = (await input.elementHandle())!;
+    // The last words and the stored drafts come in one task, so one render has both.
+    await page.evaluate(async (fixture) => {
+      const { finishDraftRead } = await import(fixture);
+      document.execCommand('insertText', false, 'Typed as they arrive');
+      finishDraftRead();
+    }, fixture);
+    await stored(page, 'Typed as they arrive');
+    await page.keyboard.type(', and on.');
+    await expect(input).toHaveText('Typed as they arrive, and on.', { useInnerText: true });
+    expect(await input.evaluate((now, before) => now === before, box)).toBe(true);
+    await stored(page, 'Typed as they arrive, and on.');
+  });
+
+test('an older draft comes into the empty Chat box that has the cursor (#9459)', async ({
+  page,
+}) => {
+  await page.goto('/test/ask-page-browser.html');
+  await mount(page, 'session');
+  await panel(page, 'chat');
+  await (await annotationInput(page.getByTestId('chat-panel'), 'Agent 1')).fill('An older draft.');
+  await stored(page, 'An older draft.');
+  await page.reload();
+  await mount(page, 'session', false, true);
+  const input = await annotationInput(page.getByTestId('chat-panel'), 'Agent 1');
+  await input.click();
+  await expect(input).toHaveText('', { useInnerText: true });
+  await call(page, 'finishDraftRead');
+  await expect(input).toHaveText('An older draft.', { useInnerText: true });
+  await expect(input).toBeFocused();
 });
 
 test('dragging another tab opens its page and keeps the unsent text of this one (#8819)', async ({
