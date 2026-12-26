@@ -57,11 +57,12 @@ func (h *ShareService) takeFile(w http.ResponseWriter, r *http.Request, page str
 	if err == nil {
 		err = h.change(func() error { return h.addFile(context.WithoutCancel(r.Context()), a, f) })
 	}
+	if err == nil {
+		err = h.through(w, r, a.ID, func() { respond(w, http.StatusOK, object{"id": f.id, "name": f.name, "bytes": len(f.data)}) })
+	}
 	if err != nil {
 		h.failed(w, err)
-		return
 	}
-	respond(w, http.StatusOK, object{"id": f.id, "name": f.name, "bytes": len(f.data)})
 }
 
 // readUpload reads a form with one file, whose field name is its ID.
