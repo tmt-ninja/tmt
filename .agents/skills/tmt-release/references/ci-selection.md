@@ -150,7 +150,7 @@ nightly race matrix from a pushed fix branch, run
 `gh workflow run go.yml --ref "$(git branch --show-current)" -f race=full`.
 This keeps ordinary dispatch checks and never files a scheduled failure report.
 At 02:37 UTC on main, the full race matrix includes the workspace budget pass
-and two shards each for Colab page, serve and colabcmd. Each selected Colab
+and two shards each for Colab page and colabcmd, three for serve. Each selected Colab
 test in these packages runs with the page store both off and on. The collector
 verifies the exact shard union and nativecompat complement. One round of
 `BenchmarkPageStore` shows that it still runs, with no limit on its times; no
