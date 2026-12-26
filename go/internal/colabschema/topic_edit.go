@@ -4,6 +4,9 @@ import (
 	"cmp"
 	"maps"
 	"slices"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
 type sibling struct {
@@ -138,4 +141,27 @@ func unmakeTopic(blocks, op fieldsMap, id string) error {
 	heading["type"], heading["props"] = "heading", props
 	blocks[id] = heading
 	return nil
+}
+
+// TopicChatID is the ID of a writer's Chat thread of a topic (#9479), an
+// ordinary thread on the topic's block: the digits of both IDs, one XOR the
+// other, as a version 4 UUID.
+func TopicChatID(writer, topic string) string {
+	if !colabmodel.ValidGeneratedID(writer) || !colabmodel.ValidGeneratedID(topic) {
+		return ""
+	}
+	const digits = "0123456789abcdef"
+	id := []byte(writer)
+	for i, c := range id {
+		switch i {
+		case 8, 13, 14, 18, 23: // the hyphens and the version
+			continue
+		}
+		digit := strings.IndexByte(digits, c) ^ strings.IndexByte(digits, topic[i])
+		if i == 19 {
+			digit |= 8 // the variant
+		}
+		id[i] = digits[digit]
+	}
+	return string(id)
 }
