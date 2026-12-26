@@ -1,0 +1,287 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// #9479: a topic holds its blocks, and keys, mouse and clipboard go over its border as on one page.
+const undo = 'ControlOrMeta+z';
+const redo = 'ControlOrMeta+Shift+z';
+const textEnd = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End';
+const textStart = process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home';
+
+async function mount(page: Page, width = 1440) {
+  await page.setViewportSize({ width, height: 900 });
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('topic-blocks');
+  });
+  await expect(block(page, 'billing')).toBeVisible();
+}
+const block = (page: Page, id: string) =>
+  page.locator(`#structured-page-fixture [data-block-id="${id}"]`);
+const editor = (page: Page) => page.locator('#structured-page-fixture [contenteditable="true"]');
+/** Each drawn block behind the ones it is in. */
+const drawn = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('#structured-page-fixture [data-block-id]')].map(
+      (node) => {
+        const path = [node.dataset.blockId!];
+        for (
+          let at = node.parentElement?.closest<HTMLElement>('[data-block-id]');
+          at;
+          at = at.parentElement?.closest<HTMLElement>('[data-block-id]')
+        )
+          path.unshift(at.dataset.blockId!);
+        return path.join('/');
+      },
+    ),
+  );
+const selected = (page: Page) =>
+  page.evaluate(() =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        '#structured-page-fixture [data-block-id][data-selected]',
+      ),
+    ].map((node) => node.dataset.blockId!),
+  );
+const settled = (page: Page) => page.evaluate(() => window.settleEdits());
+const text = (page: Page, id: string) => page.evaluate((id) => window.serveText(id), id);
+/** The caret is in `id`, at the start or the end of its text. */
+async function caretIn(page: Page, id: string, key: string) {
+  // Its own words: a title has its code before them.
+  await block(page, id)
+    .getByText((await text(page, id))!, { exact: true })
+    .first()
+    .click();
+  await expect(block(page, id).locator('[contenteditable="true"]').first()).toBeFocused();
+  await page.keyboard.press(key);
+}
+/** `id` is selected by itself, from the keys. */
+async function select(page: Page, id: string) {
+  await caretIn(page, id, textEnd);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => selected(page)).toContain(id);
+}
+
+const START = [
+  'intro',
+  'search',
+  'find',
+  'details',
+  'notes',
+  'billing',
+  'billing/invoice',
+  'billing/audit',
+  'billing/box',
+  'billing/box/deep',
+  'other',
+  'outside',
+  'old',
+];
+const without = (...gone: string[]) =>
+  START.filter((path) => !path.split('/').some((id) => gone.includes(id)));
+
+for (const width of [1440, 390])
+  test.describe(`at ${width}`, () => {
+    test('Delete takes what is selected over the border, and the topic stays with the rest', async ({
+      page,
+    }) => {
+      await mount(page, width);
+      expect(await drawn(page)).toEqual(START);
+      await select(page, 'notes');
+      await page.keyboard.press('Shift+ArrowDown');
+      await page.keyboard.press('Shift+ArrowDown');
+      await expect.poll(() => selected(page)).toEqual(['notes', 'billing', 'invoice']);
+      await page.keyboard.press('Delete');
+      await expect.poll(() => drawn(page)).toEqual(without('notes', 'invoice'));
+      await settled(page);
+      expect(await text(page, 'billing')).toBe('');
+      expect(await text(page, 'audit')).toBe('Audit the ledger.');
+      await page.keyboard.press(undo);
+      await expect.poll(() => drawn(page)).toEqual(START);
+      await settled(page);
+      expect(await text(page, 'billing')).toBe('Billing');
+      await page.keyboard.press(redo);
+      await expect.poll(() => drawn(page)).toEqual(without('notes', 'invoice'));
+    });
+
+    test('a topic selected by itself is all of it, also for the next blocks and for Delete', async ({
+      page,
+    }) => {
+      await mount(page, width);
+      await select(page, 'billing');
+      const all = ['billing', 'invoice', 'audit', 'box', 'deep'];
+      await expect.poll(() => selected(page)).toEqual(all);
+      await page.keyboard.press('Shift+ArrowDown');
+      await expect.poll(() => selected(page)).toEqual([...all, 'other']);
+      await page.keyboard.press('Shift+ArrowUp');
+      await page.keyboard.press('Delete');
+      await expect.poll(() => drawn(page)).toEqual(without('billing'));
+      await page.keyboard.press(undo);
+      await expect.poll(() => drawn(page)).toEqual(START);
+    });
+
+    test('typing over a selection that begins with its title stays in the topic', async ({
+      page,
+    }) => {
+      await mount(page, width);
+      await select(page, 'invoice');
+      await page.keyboard.press('Shift+ArrowUp');
+      await expect.poll(() => selected(page)).toEqual(['billing', 'invoice']);
+      await page.keyboard.type('New');
+      await expect(editor(page)).toHaveText('New');
+      await settled(page);
+      const now = await drawn(page);
+      expect(now[6]).toMatch(/^billing\//);
+      expect(now.slice(7, 8)).toEqual(['billing/audit']);
+      await page.keyboard.press(undo);
+      await expect.poll(() => drawn(page)).toEqual(START);
+    });
+
+    test('Enter goes on in the topic from its title, and below it from its empty last line', async ({
+      page,
+    }) => {
+      await mount(page, width);
+      await page.evaluate(() => window.agentBatch([{ op: 'delete', id: 'box' }]));
+      await expect(block(page, 'box')).toHaveCount(0);
+      await caretIn(page, 'billing', textEnd);
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('first');
+      await expect(editor(page)).toHaveText('first');
+      await expect.poll(async () => (await drawn(page))[6]).toMatch(/^billing\/[^/]+$/);
+      await caretIn(page, 'audit', textEnd);
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('last');
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('below');
+      await expect(editor(page)).toHaveText('below');
+      await settled(page);
+      const now = await drawn(page);
+      const last = now.findIndex((path) => path === 'billing/audit') + 1;
+      expect(now[last]).toMatch(/^billing\/[^/]+$/);
+      expect(now[last + 1]).not.toContain('/');
+      expect(now[last + 2]).toBe('other');
+      expect(await text(page, now[last]!.split('/')[1]!)).toBe('last');
+      expect(await text(page, now[last + 1]!)).toBe('below');
+    });
+
+    test('Backspace joins the title from the first paragraph only, and never over the end', async ({
+      page,
+    }) => {
+      await mount(page, width);
+      await caretIn(page, 'other', textStart);
+      await page.keyboard.press('Backspace');
+      await expect(editor(page)).toHaveText('Two levels down.');
+      await page.keyboard.type('!');
+      await settled(page);
+      expect(await text(page, 'deep')).toBe('Two levels down.!');
+      expect(await drawn(page)).toEqual(START);
+      await caretIn(page, 'billing', textStart);
+      await page.keyboard.press('Backspace');
+      await settled(page);
+      expect(await drawn(page), 'the title holds the topic').toEqual(START);
+      await page.evaluate(() => window.agentBatch([{ op: 'delete', id: 'invoice' }]));
+      await expect(block(page, 'invoice')).toHaveCount(0);
+      await caretIn(page, 'audit', textStart);
+      await page.keyboard.press('Backspace');
+      await expect(editor(page)).toHaveText('BillingAudit the ledger.');
+      await page.keyboard.press(undo);
+      await expect.poll(() => drawn(page)).toEqual(without('invoice'));
+    });
+
+    test('Move up and Move down go into nothing, out of the topic at its ends, and around it', async ({
+      page,
+    }) => {
+      await mount(page, width);
+      await select(page, 'invoice');
+      await page.keyboard.press('Alt+Shift+ArrowUp');
+      const out = ['notes', 'invoice', 'billing', 'billing/audit'];
+      await expect.poll(async () => (await drawn(page)).slice(4, 8)).toEqual(out);
+      await page.keyboard.press('Alt+Shift+ArrowDown');
+      await expect
+        .poll(async () => (await drawn(page)).slice(4, 7))
+        .toEqual(['notes', 'billing', 'billing/audit']);
+      expect((await drawn(page)).indexOf('invoice')).toBe(9);
+      await page.keyboard.press(undo);
+      await page.keyboard.press(undo);
+      await expect.poll(() => drawn(page)).toEqual(START);
+    });
+
+    test('a topic that is cut and pasted is the same one, beside a block and in an empty line', async ({
+      page,
+      context,
+    }) => {
+      await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+      await mount(page, width);
+      await select(page, 'billing');
+      await page.keyboard.press('ControlOrMeta+x');
+      await expect.poll(() => drawn(page)).toEqual(without('billing'));
+      await select(page, 'outside');
+      await page.keyboard.press('ControlOrMeta+v');
+      const topic = START.slice(5, 10);
+      const pasted = [...START.slice(0, 5), 'other', 'outside', ...topic, 'old'];
+      await expect.poll(() => drawn(page)).toEqual(pasted);
+      await settled(page);
+      expect(await page.evaluate(() => window.serveProps('billing'))).toEqual({ code: 'T-8F4A' });
+      await page.keyboard.press(undo);
+      await page.keyboard.press(undo);
+      await expect.poll(() => drawn(page)).toEqual(START);
+      // And from a text: an empty line gives its place.
+      await select(page, 'billing');
+      await page.keyboard.press('ControlOrMeta+x');
+      await expect.poll(() => drawn(page)).toEqual(without('billing'));
+      await caretIn(page, 'intro', textEnd);
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('ControlOrMeta+v');
+      await expect
+        .poll(() => drawn(page))
+        .toEqual(['intro', ...topic, ...START.slice(1, 5), ...START.slice(10)]);
+    });
+
+    test('a copied topic is a heading and its blocks while the serve makes no topic', async ({
+      page,
+      context,
+    }) => {
+      await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+      await mount(page, width);
+      await select(page, 'billing');
+      await page.keyboard.press('ControlOrMeta+c');
+      await select(page, 'intro');
+      await page.keyboard.press('ControlOrMeta+v');
+      await expect.poll(async () => (await drawn(page)).length).toBeGreaterThan(START.length);
+      await settled(page);
+      const made = (await drawn(page)).slice(1, -(START.length - 1));
+      const [kinds, texts] = await page.evaluate(
+        (ids) => [ids.map((id) => window.serveType(id)), ids.map((id) => window.serveText(id))],
+        made,
+      );
+      expect(kinds?.[0]).toBe('heading');
+      expect(kinds).not.toContain('topic');
+      expect(texts).toEqual(
+        expect.arrayContaining(['Billing', 'Send the invoices', 'Audit the ledger.']),
+      );
+      await page.keyboard.press(undo);
+      await expect.poll(() => drawn(page)).toEqual(START);
+    });
+
+    test('a block is dragged into the topic and out of it', async ({ page }) => {
+      test.skip(width === 390, 'a finger moves blocks from the menu');
+      await mount(page, width);
+      const drag = async (id: string, y: number) => {
+        await block(page, id).hover();
+        const grip = block(page, id).locator('[data-grip]').first();
+        const from = (await grip.boundingBox())!;
+        await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(from.x + from.width / 2, y, { steps: 8 });
+        await page.mouse.up();
+      };
+      const audit = (await block(page, 'audit').boundingBox())!;
+      await drag('outside', audit.y + 2);
+      await expect
+        .poll(async () => (await drawn(page)).slice(6, 9))
+        .toEqual(['billing/invoice', 'billing/outside', 'billing/audit']);
+      const other = (await block(page, 'other').boundingBox())!;
+      await drag('outside', other.y + other.height - 2);
+      await expect.poll(() => drawn(page)).toEqual(START);
+    });
+  });
