@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
@@ -315,7 +315,7 @@ func TestATopicComesBackAfterACleanUpFromABackup(t *testing.T) {
 		defer f.pause(id(1))()
 		v, err := f.owner.ReadToWrite(t.Context(), id(1))
 		must(t, err)
-		late := uint64(time.Now().UnixMilli()) + 2*pagestore.KeptFor
+		late := uint64(time.Now().UnixMilli()) + 2*colabpage.KeptFor
 		must(t, f.owner.DiscardHistory(t.Context(), v, f.local, late))
 		v, err = f.owner.ReadToWrite(t.Context(), id(1))
 		must(t, err)
