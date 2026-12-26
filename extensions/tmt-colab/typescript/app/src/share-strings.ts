@@ -54,7 +54,7 @@ export const shareText = {
   earlierOpen:
     'An earlier link of this page may still open. When its service runs, end it with tmt colab share stop PAGE.',
   undeleted:
-    'Saved here. The online copy is not deleted yet. Nobody can open it any more. To delete it, run tmt colab share stop PAGE.',
+    'The online copy is not deleted yet. Nobody can open it any more. To delete it, run tmt colab share stop PAGE.',
   stoppedNew:
     'Sharing has stopped. The shared text could not go into this page, so it is in a new one.',
   openSaved: 'Open that page',
