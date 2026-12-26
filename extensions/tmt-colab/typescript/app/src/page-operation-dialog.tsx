@@ -12,6 +12,7 @@ const LISTED = 5;
 export function PageOperationDialog({
   operation,
   titles,
+  topics,
   busy,
   onConfirm,
   onCancel,
@@ -20,6 +21,8 @@ export function PageOperationDialog({
   operation: PageOperation | undefined;
   /** The pages' titles, in the order they will be changed. */
   titles: readonly string[];
+  /** How many archived topics the pages have, which stay (#9479). Undefined while unknown. */
+  topics?: number;
   busy: boolean;
   onConfirm(): void;
   onCancel(): void;
@@ -83,6 +86,7 @@ export function PageOperationDialog({
     >
       <div className="page-operation">
         <p>{body}</p>
+        {deleting && topics !== 0 && <p>{t.topicsStay(topics)}</p>}
         {many && (
           <ul className="page-operation-titles">
             {titles.slice(0, LISTED).map((title, index) => (

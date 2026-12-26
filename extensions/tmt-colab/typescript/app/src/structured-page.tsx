@@ -387,6 +387,8 @@ export interface StructuredPageProps {
   /** Where a mark naming a block on another page points (#6208); it opens through `onLink`. */
   blockPageHref?(page: string, block: string): string;
   canCopyBlockLink?(id: string): boolean;
+  /** The topic menu offers Archive. */
+  canArchiveTopic?: boolean;
   /** The block menu offers what a text block said before (#8101). */
   hasEarlier?: boolean;
   topicCodes?: ReadonlyMap<string, string>;
@@ -467,6 +469,7 @@ type BlockPage = Pick<
   StructuredPageProps,
   | (typeof BLOCK_HANDLERS)[number]
   | 'blockPageHref'
+  | 'canArchiveTopic'
   | 'drafts'
   | 'guest'
   | 'hasEarlier'
@@ -912,6 +915,7 @@ export function StructuredPage(props: StructuredPageProps) {
       references: props.references,
       startDrag: start,
       topicCodes: props.topicCodes,
+      canArchiveTopic: props.canArchiveTopic,
       uploads: props.uploads,
       wasDrag,
     },
@@ -1541,6 +1545,7 @@ const PageBlock = memo(function PageBlock({
           hasEarlier={rest.hasEarlier}
           guest={rest.guest ? guestMay(tree, block.id) : undefined}
           canTopic={mayBeTopic(tree, block.id)}
+          canArchive={rest.canArchiveTopic}
           onAction={rest.onAction}
           onHoverAction={rest.onHoverAction}
           onClose={rest.onCloseBlockMenu}
@@ -1982,6 +1987,7 @@ function ActionsPopover({
   hasEarlier,
   guest,
   canTopic,
+  canArchive,
   onAction,
   onHoverAction,
   onClose,
@@ -1997,6 +2003,7 @@ function ActionsPopover({
   hasEarlier?: boolean;
   guest?: GuestMay;
   canTopic: boolean;
+  canArchive?: boolean;
   onAction?(action: BlockMenuAction, id: string): void;
   onHoverAction?(action: string): void;
   onClose?(): void;
@@ -2097,7 +2104,16 @@ function ActionsPopover({
             );
           })}
         {!list &&
-          blockMenuActions(block, undefined, canComment, canCopy, hasEarlier, guest)
+          blockMenuActions(
+            block,
+            undefined,
+            canComment,
+            canCopy,
+            hasEarlier,
+            guest,
+            true,
+            canArchive,
+          )
             .filter(
               (id) =>
                 !id.startsWith('progress-') && (block.type === 'topic' || !id.startsWith('topic-')),
@@ -2111,7 +2127,8 @@ function ActionsPopover({
                 id === 'edit-question' ||
                 id === 'turn-into' ||
                 id === 'earlier-text' ||
-                id === 'topic-off'
+                id === 'topic-off' ||
+                id === 'topic-archive'
                   ? {
                       comment: strings.blockActions.comment,
                       'copy-link':
@@ -2122,6 +2139,7 @@ function ActionsPopover({
                       'turn-into': strings.blockActions.turnInto,
                       'earlier-text': strings.blockActions.earlierText,
                       'topic-off': strings.topic.toHeading,
+                      'topic-archive': strings.topic.archive,
                     }[id]
                   : action?.label;
               if (!label) return null;

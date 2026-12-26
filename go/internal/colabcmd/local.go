@@ -832,15 +832,20 @@ func (c *command) confirmDelete(ctx context.Context, args []string) (done bool, 
 	if err != nil {
 		return false, err
 	}
+	topics, err := c.topicsArchivedOn(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	stay := topicsStay(len(topics.Topics))
 	if c.ask != nil {
-		yes, err := c.ask(fmt.Sprintf("Delete page %s for good, with its comments and attachments? [y/N] ", c.pageName(ctx, id)))
+		yes, err := c.ask(fmt.Sprintf("Delete page %s for good, with its comments and attachments?%s [y/N] ", c.pageName(ctx, id), stay))
 		if err != nil || yes {
 			return false, err
 		}
 		_, err = fmt.Fprintln(c.out, "The page was not deleted.")
 		return true, err
 	}
-	return false, says(errConfirm, "The page was not deleted. A delete also removes its comments and attachments, and cannot be undone. To do it, run tmt colab delete %s --yes.", selector)
+	return false, says(errConfirm, "The page was not deleted. A delete also removes its comments and attachments, and cannot be undone.%s To do it, run tmt colab delete %s --yes.", stay, selector)
 }
 
 // pageName is a page's title in quotes, or its ID while it cannot be read.

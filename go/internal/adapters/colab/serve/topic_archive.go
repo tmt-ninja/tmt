@@ -2,6 +2,7 @@ package serve
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -81,11 +82,13 @@ const topicTries = 5
 // topicStep is the time that putting some files on a page can take.
 const topicStep = 20 * time.Second
 
-func (s *Server) topicRequest(ctx context.Context, raw []byte) (any, error) {
+// topicRequest answers one. by is the browser that asks, whatever it says itself.
+func (s *Server) topicRequest(ctx context.Context, raw []byte, by string) (any, error) {
 	var ask TopicAsk
 	if strict(raw, &ask) != nil || ask.Version != 1 || !colabmodel.ValidGeneratedID(ask.Page) || !colabmodel.ValidGeneratedID(ask.Topic) || ask.Page == ask.Topic {
 		return nil, colabstore.ErrInvalid
 	}
+	ask.By = cmp.Or(by, ask.By)
 	// The same lock as for sharing: neither starts while the other is at work.
 	defer s.sharing.lock(ask.Page)()
 	if s.owner.Away.Has(ask.Page) {
