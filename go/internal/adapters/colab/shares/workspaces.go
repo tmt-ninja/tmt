@@ -47,9 +47,6 @@ type Workspace struct {
 	// the service is being given. Until it takes that, nobody can say which it has.
 	Unmade bool   `json:"unmade,omitempty"`
 	Next   string `json:"next,omitempty"`
-	// Registration counts whoever had the key of a hosted service. It goes up with
-	// each new key, and the service refuses every other number.
-	Registration uint64 `json:"registration,omitempty"`
 	// Closed is a hosted service that a person shut down.
 	Closed bool `json:"closed,omitempty"`
 	// Registration is this computer's number at a hosted service, which takes no

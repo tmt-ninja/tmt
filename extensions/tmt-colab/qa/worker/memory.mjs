@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { local, key, access, person, sha, signedIn } from './local.mjs';
+import { local, key, access, person, sha, signedIn, stage } from './local.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'colab-memory-'));
 const owner = key(),
@@ -55,7 +55,9 @@ async function publish(n, large = false) {
     addresses: [signedIn()],
     files: [],
   });
-  await call(path, 'POST', admin, large ? raw.padEnd(5 * MiB) : raw);
+  const whole = large ? raw.padEnd(5 * MiB) : raw;
+  await stage(server, path, admin, whole);
+  await call(path, 'POST', admin, whole);
   return { id, title, block, read: () => call(path, 'GET', admin) };
 }
 
@@ -76,25 +78,22 @@ async function run() {
     file = randomUUID(),
     filePath = path + '/files/' + file;
   const digest = sha(bytes);
-  await call(filePath, 'PUT', { ...admin, 'X-Content-SHA256': digest }, bytes);
-  await call(
-    path,
-    'POST',
-    admin,
-    JSON.stringify({
-      title: 'Upload',
-      addresses: [signedIn()],
-      files: [{ id: file, name: 'example', bytes: bytes.length, sha256: digest }],
-      blocks: {
-        [randomUUID()]: {
-          type: 'image',
-          parent: 'root',
-          pos: 'a',
-          props: { images: [{ src: 'colab-attachment:' + file }] },
-        },
+  const upload = JSON.stringify({
+    title: 'Upload',
+    addresses: [signedIn()],
+    files: [{ id: file, name: 'example', bytes: bytes.length, sha256: digest }],
+    blocks: {
+      [randomUUID()]: {
+        type: 'image',
+        parent: 'root',
+        pos: 'a',
+        props: { images: [{ src: 'colab-attachment:' + file }] },
       },
-    })
-  );
+    },
+  });
+  await stage(server, path, admin, upload);
+  await call(filePath, 'PUT', { ...admin, 'X-Content-SHA256': digest }, bytes);
+  await call(path, 'POST', admin, upload);
   const fileResult = await server.ask(filePath, 'GET', admin);
   assert.equal(fileResult.status, 200);
   assert.equal(sha(new Uint8Array(await fileResult.arrayBuffer())), digest);

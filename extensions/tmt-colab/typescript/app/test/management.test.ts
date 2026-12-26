@@ -822,10 +822,10 @@ it('shares a page, and tells a refusal from no answer', async () => {
     const hosted = 'https://pages.example.dev';
     await expect(shares.copy(v.page, address, hosted)).rejects.toThrow();
     more = { url: `${hosted}/P` };
-    expect(await shares.copy(v.page, address, hosted)).toBe(more.url);
+    expect(await shares.copy(v.page, address, hosted)).toBe(`${hosted}/P`);
     await expect(shares.copy(v.page, address)).rejects.toThrow();
     more = { url: 'http://127.0.0.1:7444/#x' };
-    expect(await shares.copy(v.page, address)).toBe(more.url);
+    expect(await shares.copy(v.page, address)).toBe('http://127.0.0.1:7444/#x');
     const person = { id: address, right: 'edit', client: 'person', name: 'Robin' };
     more = { share: { ...view, shared: { ...view.shared, addresses: [person] } } };
     expect((await shares.read(v.page)).shared!.addresses).toEqual([person]);

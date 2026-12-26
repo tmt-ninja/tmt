@@ -73,6 +73,7 @@ import {
   selectColabChrome,
   selectColabContainer,
   selectColabPowerCut,
+  selectColabWorker,
   selectBrowserUi,
   selectWireContracts,
   selectColabServed,
@@ -319,6 +320,7 @@ describe('complete trusted-main verification', () => {
       'colab_chrome',
       'colab_container',
       'colab_power_cut',
+      'colab_worker',
       'browser_ui',
       'docker_e2e',
     ]) {
@@ -1123,6 +1125,53 @@ describe('native dependency notices selection', () => {
     expect(gate).toContain('gate "$POWER_CUT_SELECTED" "$POWER_CUT_RESULT"');
     expect(MAIN_FULL_JOBS).toContain('colab-power-cut');
     expect(job('complete-main')).toContain('- colab-power-cut\n');
+  });
+
+  it('selects the hosted share suite for the service, its Go packages and the suite', () => {
+    for (const file of [
+      '.github/workflows/ci.yml',
+      'extensions/tmt-colab/worker/worker.mjs',
+      'extensions/tmt-colab/qa/worker/serve.mjs',
+      'go/cmd/tmt-colab/worker/main.go',
+      'go/internal/adapters/colab/shares/hosted.go',
+      'go/internal/adapters/storage/colabstore/objectstore/store.go',
+      'go/test/colabpages/ownerline/ownerline.go',
+      'go/scripts/colab-worker-suite.sh',
+      'go/go.sum',
+    ])
+      expect(selectColabWorker(['README.md', file]), file).toBe(true);
+    expect(
+      selectColabWorker([
+        'extensions/tmt-colab/app/src/main.tsx',
+        'extensions/tmt-colab/worker-notes.md',
+        'go/internal/adapters/colabdecoder/decoder.go',
+        'go/internal/core/x.go',
+      ])
+    ).toBe(false);
+  });
+
+  it('requires the hosted share suite with the pinned runtime even if selection fails', () => {
+    const read = (file: string) =>
+      readFileSync(new URL('../../../' + file, import.meta.url), 'utf8');
+    const ci = read('.github/workflows/ci.yml');
+    const job = (name: string) => ci.split(`\n  ${name}:\n`)[1].split(/\n  [a-z0-9-]+:\n/)[0];
+    const suite = job('colab-worker');
+    expect(suite).toContain(
+      "if: ${{ !cancelled() && (needs.changes.result == 'failure' || (needs.changes.outputs.verify == 'true' && needs.changes.outputs.colab_worker != 'false')) }}"
+    );
+    expect(suite).toMatch(/sha256: [0-9a-f]{64}\n/);
+    expect(suite).toContain('go/scripts/colab-worker-suite.sh\n');
+    expect(suite).not.toMatch(/reused|continue-on-error|secrets|: write|strategy:/);
+    // A skipped or missing case fails the suite: go test itself reports it as passed.
+    const script = read('go/scripts/colab-worker-suite.sh');
+    expect(script).toContain("grep -q -- '--- SKIP'");
+    expect(script).toContain('--- PASS: $name ');
+    const gate = job('native-install-gate');
+    expect(gate).toContain('colab-worker,');
+    expect(gate).toContain('WORKER_RESULT: ${{ needs.colab-worker.result }}');
+    expect(gate).toContain('gate "$WORKER_SELECTED" "$WORKER_RESULT"');
+    expect(MAIN_FULL_JOBS).toContain('colab-worker');
+    expect(job('complete-main')).toContain('- colab-worker\n');
   });
 
   it('requires a fresh hosted Colab recovery on selected diffs and every admitted main push', () => {
@@ -2633,7 +2682,8 @@ describe('Colab QA outlines', () => {
       .split('\0')
       .filter((file: string) => /\.(?:ts|tsx|mjs|js|go|py|sh|ya?ml|json)$|Dockerfile$/.test(file))
       .filter((file: string) =>
-        readFileSync(path.join(repository, file), 'utf8').includes('tmt-colab/qa')
+        // qa/worker holds programs, which stay unmapped and select everything.
+        /tmt-colab\/qa(?!\/worker\b)/.test(readFileSync(path.join(repository, file), 'utf8'))
       );
     expect(readers).toEqual([
       '.github/components.json',
@@ -3655,6 +3705,7 @@ describe('CI diff and command integration', () => {
         colab_chrome: 'false',
         colab_container: 'false',
         colab_power_cut: 'false',
+        colab_worker: 'false',
         browser_ui: 'false',
         native_scope: 'ops',
         go_tests: 'false',
@@ -4515,6 +4566,7 @@ describe('CI diff and command integration', () => {
         ...full,
         colab_container: 'true',
         colab_power_cut: 'true',
+        colab_worker: 'true',
         native_notices: 'true',
         wire_contracts: 'true',
       });
@@ -4530,6 +4582,7 @@ describe('CI diff and command integration', () => {
           ...full,
           colab_container: 'true',
           colab_power_cut: 'true',
+          colab_worker: 'true',
           native_notices: 'true',
           wire_contracts: 'true',
         });
@@ -4600,6 +4653,7 @@ describe('CI diff and command integration', () => {
         wire_contracts: 'true',
         colab_container: 'true',
         colab_power_cut: 'true',
+        colab_worker: 'true',
       });
       expect(pending.evidence).toContain(`${base.slice(0, 12)}..${siteTip.slice(0, 12)}`);
       for (const file of ['go/go.mod', 'go/go.sum']) {
@@ -4611,6 +4665,7 @@ describe('CI diff and command integration', () => {
         ...full,
         colab_container: 'true',
         colab_power_cut: 'true',
+        colab_worker: 'true',
         native_notices: 'true',
         wire_contracts: 'true',
       });
@@ -4649,6 +4704,7 @@ describe('CI diff and command integration', () => {
         ...full,
         colab_container: 'true',
         colab_power_cut: 'true',
+        colab_worker: 'true',
         native_notices: 'true',
         wire_contracts: 'true',
       });

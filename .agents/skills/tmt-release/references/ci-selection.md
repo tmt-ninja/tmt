@@ -249,6 +249,13 @@ runs it again. Native package matrix requires success when selected. Missing sud
 `dm-log-writes` fails the job. Replay checks distinct disk states at flushes, FUA writes
 and confirmation marks without sampling.
 
+`colab-worker` builds the hosted share Worker and runs
+[`go/scripts/colab-worker-suite.sh`](../../../../go/scripts/colab-worker-suite.sh) against it on
+a `workerd` pinned by digest. `colab_worker` selects the Worker, the Colab Go packages, the suite
+and their build inputs. A skipped or missing case fails the script; selection failure keeps the
+job. Every admitted main push runs it again, and Native package matrix requires success when
+selected. The ordinary Go shards run only the local half of the same suite.
+
 `colab-container` runs the [single-user container recovery proof](../../../../extensions/tmt-colab/contracts/colab-v1.md#single-user-container)
 on hosted Linux x64. `colab_container` selects the Dockerfile, build and recovery scripts,
 the embedded app and skills, workspace and setup inputs, and the Go imports and embedded

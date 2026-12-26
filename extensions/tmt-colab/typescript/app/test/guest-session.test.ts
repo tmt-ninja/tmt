@@ -246,12 +246,15 @@ describe('a tab’s connection to a shared page (#8980)', () => {
     expect(socket!.sent.map(({ type }) => type)).toEqual(['page-join']);
     const { name, rename, session: open } = ready();
     expect([name, rename]).toEqual(['Robin', undefined]);
-    void open.discussion.create('Hello', { block: BLOCK! });
+    const comment = open.discussion.create('Hello', { block: BLOCK! });
+    const refused = expect(comment).rejects.toThrow('Access ended');
     expect(socket!.sent[1]).toEqual({
       type: 'comment',
       operation: expect.any(String),
       comment: { block: BLOCK, body: 'Hello' },
     });
+    open.close();
+    await refused;
   });
 
   it('sends an edit, and shows it once it is stored', async () => {

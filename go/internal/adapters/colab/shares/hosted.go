@@ -107,8 +107,23 @@ func (o offer) takes(text uint64, files []File) error {
 	return nil
 }
 
+// listing names the files of a page with their hashes, so that the request says
+// all that is published.
+func listing(files []File) []any {
+	list := []any{}
+	for _, f := range files {
+		list = append(list, map[string]any{"id": f.ID, "name": f.Name, "bytes": len(f.Data), "sha256": hashOf(f.Data)})
+	}
+	return list
+}
+
+func hashOf(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
 // publishHosted sends nothing before the service has said that it takes the page.
-func (w Workspace) publishHosted(ctx context.Context, p Page, page map[string]any, text Text, files []File) error {
+func (w Workspace) publishHosted(ctx context.Context, p Page, page []byte, text Text, files []File) error {
 	size, err := text.Size(len(files))
 	if err != nil {
 		return err
@@ -120,27 +135,17 @@ func (w Workspace) publishHosted(ctx context.Context, p Page, page map[string]an
 	if err = there.takes(uint64(size), files); err != nil {
 		return err
 	}
-	list := []any{}
+	// A page that is there takes no file of whoever shares, and may cut one off.
+	if at, err := w.stage(ctx, p, page); err != nil || at.has(page) {
+		return err
+	}
 	for _, f := range files {
-		sum := sha256.Sum256(f.Data)
-		hash := hex.EncodeToString(sum[:])
-		list = append(list, map[string]any{"id": f.ID, "name": f.Name, "bytes": len(f.Data), "sha256": hash})
-		_, err = w.ask(ctx, http.MethodPut, "pages/"+p.Remote+"/files/"+f.ID, "application/octet-stream", bytes.NewReader(f.Data), publish, 1<<20, "X-Content-SHA256", hash)
-		var refused *Refused
-		if errors.As(err, &refused) && refused.Code == "SHARE_EXISTS" {
-			err = nil // perhaps the page is there and its answer was lost, which the next request tells
-		}
+		_, err = w.ask(ctx, http.MethodPut, "pages/"+p.Remote+"/files/"+f.ID, "application/octet-stream", bytes.NewReader(f.Data), publish, 1<<20, "X-Content-SHA256", hashOf(f.Data))
 		if err != nil {
 			return err
 		}
 	}
-	page["files"] = list
-	raw, err := encode(page)
-	if err != nil {
-		return err
-	}
-	_, err = w.ask(ctx, http.MethodPost, "pages/"+p.Remote, "application/json", bytes.NewReader(raw), publish, 1<<20)
-	return err
+	return w.make(ctx, p, page, "application/json", bytes.NewReader(page))
 }
 
 // encode leaves <, > and & as they are: each would be six times as long.

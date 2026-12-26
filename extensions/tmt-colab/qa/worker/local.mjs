@@ -20,6 +20,13 @@ export const signedIn = (edit = true, name = 'Robin') => ({
     .update('tmt-colab-person-v1\n' + signIn.ACCESS_PERSON)
     .digest('base64url'),
 });
+/** Notes a page as whoever shares does before they send it: only this request makes it. */
+export async function stage(server, path, headers, raw) {
+  const body = JSON.stringify({ receipt: sha(raw) });
+  const r = await server.ask(path + '/stage', 'POST', headers, body);
+  if (r.status !== 200) throw Error('stage ' + r.status + ' ' + (await r.text()));
+  return r.json();
+}
 export function grant(secret, kind = 'browser', edit = true) {
   return {
     id: randomUUID(),

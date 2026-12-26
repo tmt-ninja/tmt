@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { local, key, access, grant, host, person, sha, signedIn, signIn, token } from './local.mjs';
+import { local, key, access, grant, host, person, sha, signedIn, signIn, stage, token } from './local.mjs';
 
 const owner = key(),
   admin = access(owner),
@@ -43,7 +43,9 @@ async function publish(title = 'Weekly', more = {}) {
   const id = randomUUID(),
     who = signedIn();
   const { block, page } = content(title, [who]);
-  await check(204, '/owner/pages/' + id, 'POST', admin, JSON.stringify({ ...page, ...more }));
+  const raw = JSON.stringify({ ...page, ...more });
+  await stage(server, '/owner/pages/' + id, admin, raw);
+  await check(204, '/owner/pages/' + id, 'POST', admin, raw);
   return { id, block, grant: who.id, path: '/owner/pages/' + id, guest: '/api/guest/' + id };
 }
 const change = (block, number, base = number) => ({
@@ -70,6 +72,7 @@ test('a secret opens nothing, and a page that has one is not taken', async () =>
   const secret = key(),
     old = randomUUID();
   const refused = content('Old', [grant(secret)]).page;
+  await stage(server, '/owner/pages/' + old, admin, JSON.stringify(refused));
   await check(400, '/owner/pages/' + old, 'POST', admin, JSON.stringify(refused));
   await check(401, '/api/guest/' + old, 'GET', access(secret));
   const { path } = await publish();

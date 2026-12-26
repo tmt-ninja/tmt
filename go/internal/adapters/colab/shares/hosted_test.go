@@ -41,6 +41,17 @@ func hostedService(t *testing.T) *hosted {
 			limits, _ := json.Marshal(map[string]int{"pageBytes": h.pageBytes, "files": 2, "fileBytes": 8})
 			_, _ = io.WriteString(w, `{"version":1,"pages":[],"limits":`+string(limits)+`,`+h.publishing+`}`)
 			return
+		case strings.HasPrefix(asked, "POST pages/"+remotePage+"/stage"), asked == "GET pages/"+remotePage+"/state":
+			at := Standing{State: "staged"}
+			if h.page != "" {
+				at = Standing{State: "live", Receipt: hashOf([]byte(h.page)), Revision: 7}
+			}
+			if r.Method == "POST" && h.page != "" && !strings.Contains(string(body), at.Receipt) {
+				status, code = 409, "SHARE_EXISTS"
+				break
+			}
+			_ = json.NewEncoder(w).Encode(at)
+			return
 		case isFile && h.page != "":
 			status, code = 409, "SHARE_EXISTS"
 		case isFile:
@@ -74,12 +85,23 @@ var (
 func TestAHostedPageGoesOutInPieces(t *testing.T) {
 	p := Page{Remote: remotePage, Addresses: []Address{{ID: other, Edit: true, Kind: Person, Name: "Robin", Person: key}}}
 	files := []File{{ID: fileID, Name: "a.png", Data: []byte("bytes")}, {ID: other, Name: "b.png", Data: []byte("more")}}
-	whole := []string{"GET pages", "PUT pages/" + remotePage + "/files/" + fileID, "PUT pages/" + remotePage + "/files/" + other, "POST pages/" + remotePage}
-	for _, silent := range append([]string{""}, whole[1:]...) {
+	state := "GET pages/" + remotePage + "/state"
+	stage := "POST pages/" + remotePage + "/stage"
+	whole := []string{"GET pages", stage, "PUT pages/" + remotePage + "/files/" + fileID, "PUT pages/" + remotePage + "/files/" + other, "POST pages/" + remotePage}
+	for _, silent := range append([]string{""}, whole[2:]...) {
 		h := hostedService(t)
 		h.silent = silent
 		err := h.Publish(t.Context(), p, plan, files)
-		if silent != "" {
+		if silent == whole[len(whole)-1] { // the page is there, and says so
+			if err != nil || !slices.Equal(h.asked, append(slices.Clone(whole), state)) {
+				t.Fatal(silent, err, h.asked)
+			}
+			h.asked = nil
+			if err = h.Publish(t.Context(), p, plan, files); err != nil || !slices.Equal(h.asked, whole[:2]) {
+				t.Fatal("again:", err, h.asked)
+			}
+			h.asked = whole
+		} else if silent != "" {
 			if !errors.Is(err, ErrUnreachable) || h.asked[len(h.asked)-1] != silent {
 				t.Fatal(silent, err, h.asked)
 			}

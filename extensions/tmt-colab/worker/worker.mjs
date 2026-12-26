@@ -56,6 +56,9 @@ function route(path, method) {
     if (!uuid.test(id)) return;
     if (what === undefined)
       return { id, op: { GET: 'read', POST: 'publish', DELETE: 'remove' }[method] };
+    if (last === undefined && what === 'state' && method === 'GET') return { id, op: 'state' };
+    if (last === undefined && what === 'stage' && method === 'POST') return { id, op: 'begin' };
+    if (last === undefined && what === 'freeze' && method === 'POST') return { id, op: 'freeze' };
     if (what === 'files' && uuid.test(last))
       return { id, file: last, op: { GET: 'file', PUT: 'stage' }[method] };
     if (what === 'addresses') {
@@ -92,7 +95,7 @@ async function app(env, url) {
 const signedIn =
   '<!doctype html><html lang="en"><meta charset="utf-8"><title>Signed in · tmt</title>' +
   '<p>You are signed in. Close this tab and go back to the page.</p></html>';
-const recovery = new Set(['pages', 'read', 'file', 'remove', 'end', 'list']);
+const recovery = new Set(['pages', 'state', 'freeze', 'read', 'file', 'remove', 'end', 'list']);
 async function request(req, env) {
   if (!configured(env)) return refuse(503, 'UNAVAILABLE');
   const guest = await entered(req, env);
@@ -189,8 +192,9 @@ async function input(req, r, recheck) {
   const arg = { ...r, person: req.headers.get('X-Colab-Person') ?? '' };
   switch (r.op) {
     case 'add':
+    case 'begin':
     case 'publish': {
-      const bytes = await body(req, { publish: 5 * MiB, add: 4096 }[r.op], recheck);
+      const bytes = await body(req, r.op === 'publish' ? 5 * MiB : 4096, recheck);
       if (r.op === 'publish') arg.hash = await hash(bytes);
       try {
         arg.body = new TextDecoder('utf-8', { fatal: true }).decode(bytes);

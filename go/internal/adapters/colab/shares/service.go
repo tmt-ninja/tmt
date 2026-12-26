@@ -51,8 +51,8 @@ type File struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Bytes uint64 `json:"bytes"`
-	// SHA256 comes from a hosted service, in hex.
-	SHA256 string `json:"sha256,omitempty"`
+	// SHA256 comes from the service, in hex.
+	SHA256 string `json:"sha256"`
 	Data   []byte `json:"-"`
 }
 
@@ -65,6 +65,8 @@ type Home struct {
 	Blocks  map[string]any  `json:"blocks"`
 	Threads json.RawMessage `json:"threads"`
 	Files   []File          `json:"files"`
+	// Revision is that of the text. Freeze said the same one.
+	Revision uint64 `json:"revision"`
 }
 
 // client speaks to the service itself: no proxy, and it follows nobody elsewhere
@@ -229,13 +231,70 @@ func (w Workspace) Publish(ctx context.Context, p Page, text Text, files []File)
 	if text.Icon != nil {
 		page["icon"] = text.Icon
 	}
-	if w.Hosted {
-		return w.publishHosted(ctx, p, page, text, files)
-	}
+	page["files"] = listing(files)
 	raw, err := encode(page)
 	if err != nil {
 		return err
 	}
+	if w.Hosted {
+		return w.publishHosted(ctx, p, raw, text, files)
+	}
+	if at, err := w.stage(ctx, p, raw); err != nil || at.has(raw) {
+		return err
+	}
+	return w.publishWhole(ctx, p, raw, files)
+}
+
+// make sends the request that makes the page, all of it or nothing. If no answer
+// comes, the page says whether it is there.
+func (w Workspace) make(ctx context.Context, p Page, page []byte, kind string, body io.Reader) error {
+	_, err := w.ask(ctx, http.MethodPost, "pages/"+p.Remote, kind, body, publish, 1<<20)
+	if errors.Is(err, ErrUnreachable) {
+		if at, e := w.State(context.WithoutCancel(ctx), p); e == nil && at.has(page) {
+			return nil
+		}
+	}
+	return err
+}
+
+// Standing is how a page stands in its service.
+type Standing struct {
+	State    string `json:"state"`
+	Receipt  string `json:"receipt"`
+	Revision uint64 `json:"revision"`
+}
+
+// has reports whether this request made the page, and the page is still there.
+func (at Standing) has(request []byte) bool {
+	return (at.State == "live" || at.State == "frozen") && at.Receipt == hashOf(request)
+}
+
+// State asks how a page stands. One that is not there has the state none.
+func (w Workspace) State(ctx context.Context, p Page) (at Standing, err error) {
+	raw, err := w.ask(ctx, http.MethodGet, "pages/"+p.Remote+"/state", "", nil, quick, 1<<20)
+	return standing(raw, notNow(err))
+}
+
+// stage notes the page before anything of it is sent, and tells how it stands.
+func (w Workspace) stage(ctx context.Context, p Page, page []byte) (Standing, error) {
+	body, err := json.Marshal(map[string]string{"receipt": hashOf(page)})
+	if err != nil {
+		return Standing{}, err
+	}
+	return standing(w.ask(ctx, http.MethodPost, "pages/"+p.Remote+"/stage", "application/json", bytes.NewReader(body), quick, 1<<20))
+}
+
+func standing(raw []byte, err error) (at Standing, _ error) {
+	if err != nil {
+		return at, err
+	}
+	if json.Unmarshal(raw, &at) != nil || at.State == "" {
+		return Standing{}, ErrUnreachable
+	}
+	return at, nil
+}
+
+func (w Workspace) publishWhole(ctx context.Context, p Page, raw []byte, files []File) error {
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	part, err := form.CreateFormField("page")
@@ -256,8 +315,7 @@ func (w Workspace) Publish(ctx context.Context, p Page, text Text, files []File)
 	if err = errors.Join(err, form.Close()); err != nil {
 		return err
 	}
-	_, err = w.ask(ctx, http.MethodPost, "pages/"+p.Remote, form.FormDataContentType(), &body, publish, 1<<20)
-	return err
+	return w.make(ctx, p, raw, form.FormDataContentType(), &body)
 }
 
 // Open makes another address of a page.
@@ -308,14 +366,27 @@ func (w Workspace) Fetch(ctx context.Context, p Page) (*Home, error) {
 func (w Workspace) Download(ctx context.Context, p Page, f File) ([]byte, error) {
 	data, err := w.ask(ctx, http.MethodGet, "pages/"+p.Remote+"/files/"+f.ID, "", nil, publish, colabmodel.AttachmentPlaintextBytes)
 	sum := sha256.Sum256(data)
-	if err == nil && (uint64(len(data)) != f.Bytes || (w.Hosted || f.SHA256 != "") && f.SHA256 != hex.EncodeToString(sum[:])) {
+	if err == nil && (uint64(len(data)) != f.Bytes || f.SHA256 != hex.EncodeToString(sum[:])) {
 		err = fmt.Errorf("%w: a file came in part or changed", ErrUnreachable)
 	}
 	return data, notNow(err)
 }
 
-// Drop takes a page out of the service, also one that is out already. The service
-// refuses while an address is open.
+// Freeze stops every change to a page for good, and returns its last revision.
+func (w Workspace) Freeze(ctx context.Context, p Page) (uint64, error) {
+	raw, err := w.ask(ctx, http.MethodPost, "pages/"+p.Remote+"/freeze", "", nil, quick, 1<<20)
+	if err != nil {
+		return 0, notNow(err)
+	}
+	var at struct{ Revision uint64 }
+	if json.Unmarshal(raw, &at) != nil || at.Revision == 0 {
+		return 0, ErrUnreachable
+	}
+	return at.Revision, nil
+}
+
+// Drop takes a page out of the service for good, also one that is out already or
+// never came. The service refuses one that is not frozen.
 func (w Workspace) Drop(ctx context.Context, p Page) error {
 	return notNow(w.tell(ctx, http.MethodDelete, "pages/"+p.Remote, nil))
 }

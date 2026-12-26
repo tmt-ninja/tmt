@@ -5,6 +5,7 @@ package ownerline
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,9 +13,11 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
@@ -32,6 +35,7 @@ type Carrier struct {
 // States of a page as the service tells them.
 const (
 	None    = "none"
+	Staged  = "staged"
 	Live    = "live"
 	Frozen  = "frozen"
 	Retired = "retired"
@@ -78,6 +82,9 @@ func Ask(t *testing.T, w shares.Workspace, method, path, bearer string, body []b
 	r, err := http.NewRequestWithContext(t.Context(), method, w.Address+path, bytes.NewReader(body))
 	must(t, err)
 	r.Header.Set("Authorization", "Bearer "+bearer)
+	if w.Hosted && strings.HasPrefix(path, "/owner/") {
+		r.Header.Set("X-Colab-Registration", strconv.FormatUint(w.Registration, 10))
+	}
 	for i := 0; i < len(header); i += 2 {
 		r.Header.Set(header[i], header[i+1])
 	}
@@ -145,25 +152,48 @@ func plan(title string) (shares.Text, []shares.File) {
 	}}, []shares.File{{ID: shown, Name: "notes.txt", Bytes: uint64(len(file)), Data: file}}
 }
 
-// newPage is a page with a way in for each right and each kind of client.
-func newPage() shares.Page {
-	return shares.Page{ID: colabmodel.NewGeneratedID(), Workspace: "home", Remote: colabmodel.NewGeneratedID(), Addresses: []shares.Address{
-		shares.NewAddress(shares.Browser, true, ""), shares.NewAddress(shares.MCP, true, "Robin"), shares.NewAddress(shares.Browser, false, ""),
-	}}
+// newPage is a page with a way in for each right and each kind of client that
+// the service takes.
+func (l *line) newPage() shares.Page {
+	l.t.Helper()
+	first, err := l.FirstAddress()
+	must(l.t, err)
+	p := shares.Page{ID: colabmodel.NewGeneratedID(), Workspace: "home", Remote: colabmodel.NewGeneratedID(), Addresses: []shares.Address{first}}
+	if !l.Hosted {
+		p.Addresses = append(p.Addresses, shares.NewAddress(shares.MCP, true, "Robin"), shares.NewAddress(shares.Browser, false, ""))
+	}
+	return p
+}
+
+// agent is the way in that Tool takes. A hosted service has only the person.
+func agent(p shares.Page) shares.Address { return p.Addresses[min(1, len(p.Addresses)-1)] }
+
+// OpenAgent makes one more way in for Tool where the service has one for tools.
+func OpenAgent(t *testing.T, w shares.Workspace, p shares.Page) shares.Address {
+	t.Helper()
+	if w.Hosted {
+		return p.Addresses[0]
+	}
+	a := shares.NewAddress(shares.MCP, true, "Robin")
+	must(t, w.Open(t.Context(), p, a))
+	return a
 }
 
 func (l *line) publish() shares.Page {
 	l.t.Helper()
-	p := newPage()
+	p := l.newPage()
 	text, files := plan("Plan")
 	must(l.t, l.Publish(l.t.Context(), p, text, files))
 	return p
 }
 
-// Tool uses a tool as an agent does that has the address. said is its answer, or
-// why it was refused.
+// Tool uses a tool as an agent does that has the address, or does the same as the
+// person where only they come in. said is the answer, or why it was refused.
 func Tool(t *testing.T, w shares.Workspace, p shares.Page, a shares.Address, tool string, arguments map[string]any) (ok bool, said string) {
 	t.Helper()
+	if a.Kind == shares.Person {
+		return byPerson(t, w, p, tool, arguments)
+	}
 	url := p.URL(w, a)
 	body, err := json.Marshal(object{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": object{"name": tool, "arguments": arguments}})
 	must(t, err)
@@ -195,7 +225,7 @@ func inserted(text string) object {
 }
 
 func checkState(t *testing.T, l *line) {
-	p := newPage()
+	p := l.newPage()
 	l.state(p, None)
 	text, files := plan("Plan")
 	must(t, l.Publish(t.Context(), p, text, files))
@@ -203,7 +233,7 @@ func checkState(t *testing.T, l *line) {
 	if len(first.Receipt) != 64 || first.Revision != 1 {
 		t.Fatalf("%+v", first)
 	}
-	if ok, said := Tool(t, l.Workspace, p, p.Addresses[1], "edit_blocks", inserted("More.")); !ok {
+	if ok, said := Tool(t, l.Workspace, p, agent(p), "edit_blocks", inserted("More.")); !ok {
 		t.Fatal(said)
 	}
 	l.restart()
@@ -225,7 +255,7 @@ func checkState(t *testing.T, l *line) {
 }
 
 func checkAgain(t *testing.T, l *line) {
-	p := newPage()
+	p := l.newPage()
 	text, files := plan("Plan")
 	other, _ := plan("Another plan")
 	for range 2 {
@@ -247,22 +277,27 @@ func checkAgain(t *testing.T, l *line) {
 
 func checkFreeze(t *testing.T, l *line) {
 	p := l.publish()
-	browser, agent := p.Addresses[0], p.Addresses[1]
+	browser, tools := p.Addresses[0], agent(p)
 	comment := object{"block": block, "body": "A comment."}
-	if ok, said := Tool(t, l.Workspace, p, agent, "comment", comment); !ok {
+	if ok, said := Tool(t, l.Workspace, p, tools, "comment", comment); !ok {
 		t.Fatal(said)
 	}
 	at := l.freeze(p)
+	another := shares.NewAddress(shares.Browser, true, "")
+	if l.Hosted {
+		hash := colabpage.PersonHash("kim@example.com")
+		another = shares.Address{ID: another.ID, Edit: true, Kind: shares.Person, Name: "Kim", Person: base64.RawURLEncoding.EncodeToString(hash[:])}
+	}
 	for range 2 {
 		for tool, arguments := range map[string]object{"edit_blocks": inserted("Late."), "comment": comment} {
-			if ok, said := Tool(t, l.Workspace, p, agent, tool, arguments); ok {
+			if ok, said := Tool(t, l.Workspace, p, tools, tool, arguments); ok {
 				t.Errorf("%s was taken: %s", tool, said)
 			}
 		}
 		if code, said := Upload(t, l.Workspace, p, browser, colabmodel.NewGeneratedID(), "late.txt", []byte("late")); code/100 == 2 {
 			t.Error("a file was taken:", code, said)
 		}
-		if err := l.Open(t.Context(), p, shares.NewAddress(shares.Browser, true, "")); !refused(err, "SHARE_FROZEN") {
+		if err := l.Open(t.Context(), p, another); !refused(err, "SHARE_FROZEN") {
 			t.Error("another way in was made:", err)
 		}
 		if again := l.freeze(p); again != at {
@@ -294,8 +329,13 @@ func checkRetire(t *testing.T, l *line) {
 		must(t, l.EndAll(t.Context(), live))
 	}
 	l.freeze(live)
-	never := newPage()
-	for _, p := range []shares.Page{live, never} {
+	never, staged := l.newPage(), l.newPage()
+	if code, raw := Ask(t, l.Workspace, "POST", "/owner/pages/"+staged.Remote+"/stage", l.Key, []byte(`{"receipt":"`+strings.Repeat("a", 64)+`"}`)); code != 200 {
+		t.Fatalf("stage: %d %s", code, raw)
+	}
+	l.restart()
+	l.state(staged, Staged)
+	for _, p := range []shares.Page{live, never, staged} {
 		for range 2 {
 			must(t, l.Drop(t.Context(), p))
 			l.restart()
@@ -306,7 +346,7 @@ func checkRetire(t *testing.T, l *line) {
 			if _, err := l.Fetch(t.Context(), p); !refused(err, "NOT_FOUND") {
 				t.Fatal("a retired page was read:", err)
 			}
-			if ok, said := Tool(t, l.Workspace, p, p.Addresses[1], "read_page", object{}); ok {
+			if ok, said := Tool(t, l.Workspace, p, agent(p), "read_page", object{}); ok {
 				t.Fatal("a retired page is open:", said)
 			}
 		}
@@ -349,7 +389,7 @@ func checkOtherPage(t *testing.T, l *line) {
 	must(t, l.Drop(t.Context(), first))
 	l.restart()
 	l.state(second, Live)
-	if ok, said := Tool(t, l.Workspace, second, second.Addresses[1], "edit_blocks", inserted("Still here.")); !ok {
+	if ok, said := Tool(t, l.Workspace, second, agent(second), "edit_blocks", inserted("Still here.")); !ok {
 		t.Fatal(said)
 	}
 }
