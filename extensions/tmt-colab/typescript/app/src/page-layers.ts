@@ -13,7 +13,7 @@ import type {
   RenderState,
   ReviewAnchor,
 } from './renderer.js';
-import type { ComposerConnectionPresentation } from './router.js';
+import type { ComposerConnectionPresentation } from './page-notices.js';
 
 /** One composition owns the admitted state and actions of the page's inline layers. */
 export function usePageLayers({

@@ -17,7 +17,7 @@ import {
   type ThreadAnchor,
   type ThreadView,
 } from './thread-records.js';
-import type { ThreadBinding } from './thread-store.js';
+import type { CommentBinding } from './thread-store.js';
 
 /** The longest name that a comment can carry. */
 const NAME_LENGTH = 64;
@@ -36,19 +36,10 @@ export type GuestComment = { thread: string } | { anchor: ThreadAnchor };
 const refused = async (): Promise<never> => {
   throw new Error('Not available to a guest');
 };
-/** The shared thread window's binding. A guest has no agent, file or status action in it. */
-function windowBinding({ writer, edit }: GuestDiscussion): ThreadBinding {
-  return {
-    deviceId: writer,
-    edit,
-    create: refused,
-    createChat: refused,
-    reply: refused,
-    setStatus: refused,
-    setStatuses: refused,
-    notificationFailed: refused,
-    updateThread: refused,
-  } as unknown as ThreadBinding;
+/** The shared thread window's binding. A guest has no agent, file or status action in it, and writes
+ * a comment through the composer here. */
+function windowBinding({ writer, edit }: GuestDiscussion): CommentBinding {
+  return { deviceId: writer, edit, create: refused, reply: refused };
 }
 
 function Composer({
