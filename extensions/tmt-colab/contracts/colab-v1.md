@@ -2130,7 +2130,9 @@ A picture's type is what its bytes say. Cleaning gives the file's room back in s
 looks at the page's signed records. It refuses one for a resolved thread (`COLAB_THREAD_RESOLVED`) or an archived page
 (`COLAB_PAGE_ARCHIVED`), whose boards can still be seen, and for a thread that is not there (`COLAB_THREAD_GONE`). A device that
 was removed draws nothing more, also when its change is on the way. A deleted page takes its boards along. A
-deleted thread's board goes after seven days.
+deleted thread's board goes after seven days. A deleted board takes its key along, so nothing of it can be read again.
+When only an item or a picture goes, SQLite overwrites it, but a short sealed rest of a row that it had moved can stay in the
+file until its place is used again. The board's key still opens that rest.
 
 ### The page store (#8101)
 
