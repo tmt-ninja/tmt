@@ -214,7 +214,7 @@ func TestCompleteApplyRemoteFailureSkipsPageOnly(t *testing.T) {
 	if got, want := f.statuses(), []string{"ops changed", "remote failed", "page failed", "digest changed"}; !slices.Equal(got, want) {
 		t.Fatalf("rows = %v, want %v", got, want)
 	}
-	if message, _ := f.run.rows[2].get("message").(string); message != "Remote is not ready; Page needs Remote." {
+	if message, _ := f.run.rows[2].get("message").(string); message != "The page extension requires Remote. Remote is not ready." {
 		t.Fatalf("Page row = %v", f.run.rows[2])
 	}
 }

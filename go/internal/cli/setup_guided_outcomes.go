@@ -55,7 +55,7 @@ func (p guidedSetupExtensionProgress) withheld(row guidedExtensionRow) (guidedSe
 	case !p.remoteReady && slices.ContainsFunc(officialExtensions, func(product extensionProduct) bool {
 		return product.name == row.product && slices.Contains(product.dependencies, "remote")
 	}):
-		notice.Status, notice.Reason = "skipped", "Remote is not ready; Page needs Remote. Rerun: tmt setup --yes"
+		notice.Status, notice.Reason = "skipped", "The page extension requires Remote. Remote is not ready. Rerun: tmt setup --yes"
 	default:
 		return notice, false
 	}

@@ -472,7 +472,7 @@ func extensionUpgradeRestartHint(product, version string) string {
 	case "ops":
 		return fmt.Sprintf("If an Ops board is open, restart it to use ops %s.", version)
 	case "page":
-		return fmt.Sprintf("If Page serve is running, restart it to use page %s.", version)
+		return fmt.Sprintf("If tmt page serve is running, restart it to use page %s.", version)
 	default:
 		return ""
 	}

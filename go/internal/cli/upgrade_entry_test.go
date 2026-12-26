@@ -311,7 +311,7 @@ func TestUpgradePreviewTextMatchesNative(t *testing.T) {
 
   tmt     5.0.0-alpha.1 → 5.0.0-alpha.2  migration needed (data kept)
   ops     0.1.0-alpha.1                  up to date
-  page    0.1.0-alpha.1 → 0.1.0-alpha.2  migration unknown; If Page serve is running, restart it to use page 0.1.0-alpha.2.
+  page    0.1.0-alpha.1 → 0.1.0-alpha.2  migration unknown; If tmt page serve is running, restart it to use page 0.1.0-alpha.2.
   remote  0.1.0-alpha.2                  pinned
 
   Application data is kept.
@@ -354,7 +354,7 @@ func TestUpgradeChooserReviewsExactScopeBeforeOneConfirmation(t *testing.T) {
 			t.Fatalf("lost reviewed selection: %v", row)
 		}
 	}
-	for _, line := range []string{"Page was unchecked because it needs Remote.", "Remote was checked because Page needs it.",
+	for _, line := range []string{"The page extension was unchecked because it needs Remote.", "Remote was checked because the page extension needs it.",
 		setupUsageNote, "  skill: /fixture/codex/tmt", "  /fixture/codex/hooks.json: Stop"} {
 		if !strings.Contains(stdout.String(), line) {
 			t.Fatalf("missing %q in %q", line, stdout.String())

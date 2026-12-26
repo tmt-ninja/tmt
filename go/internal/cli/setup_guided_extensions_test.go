@@ -21,11 +21,11 @@ func TestGuidedExtensionSelectionMatchesNative(t *testing.T) {
 		{product: "page", selected: true},
 		{product: "digest", selected: true},
 	}
-	if reason := plan.toggle("remote"); reason != "Page was unchecked because it needs Remote." ||
+	if reason := plan.toggle("remote"); reason != "The page extension was unchecked because it needs Remote." ||
 		plan[1].selected || plan[2].selected || !plan[0].selected || !plan[3].selected {
 		t.Fatalf("uncheck Remote: %q %+v", reason, plan)
 	}
-	if reason := plan.toggle("page"); reason != "Remote was checked because Page needs it." ||
+	if reason := plan.toggle("page"); reason != "Remote was checked because the page extension needs it." ||
 		!plan[1].selected || !plan[2].selected {
 		t.Fatalf("check Page: %q %+v", reason, plan)
 	}

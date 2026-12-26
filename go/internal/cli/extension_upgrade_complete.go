@@ -635,7 +635,7 @@ func (r *completeApplyRun) applyOffer(index int, row orderedDocument) orderedDoc
 		return skippedCompleteProduct(product, "Upgrade interrupted; no later item was changed.")
 	}
 	if product == "page" && install.ReadExtensionInstallation(r.prefix, "remote", Version).Version == nil {
-		return skippedCompleteProduct(product, "Remote is not ready; Page needs Remote.")
+		return skippedCompleteProduct(product, "The page extension requires Remote. Remote is not ready.")
 	}
 	if action := row.get("action"); action == "replace" || action == "resume" {
 		sender := r.senders[index]
@@ -648,7 +648,7 @@ func (r *completeApplyRun) applyOffer(index int, row orderedDocument) orderedDoc
 			return skippedCompleteProduct(product, err.Error()+" Run tmt upgrade again.")
 		}
 		return orderedDocument{{"product", product}, {"version", row.get("version")}, {"status", "changed"},
-			{"details", orderedDocument{{"restartHint", "If Colab is running, stop it before starting tmt page serve."}}}}
+			{"details", orderedDocument{{"restartHint", "If the previous service is running, run tmt page stop, then tmt page serve --background."}}}}
 	}
 	installed := install.ReadExtensionInstallation(r.prefix, product, Version)
 	version := row.get("version").(string)

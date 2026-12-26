@@ -840,7 +840,7 @@ func TestApplyCompleteExtensionChildPlanUsesExactPrivateWorker(t *testing.T) {
 		})
 		result, err := applyCompleteExtensionChildPlan(t.Context(), guarded, env, revalidated, nil)
 		if err != nil || calls != 1 || len(result.Products) != 1 || len(result.Providers) != 0 || result.Interrupted ||
-			!bytes.Contains(result.Products[0], []byte("Remote is not ready; Page needs Remote.")) ||
+			!bytes.Contains(result.Products[0], []byte("The page extension requires Remote. Remote is not ready.")) ||
 			!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
 			t.Fatalf("private dependency refusal: %+v %v calls=%d", result, err, calls)
 		}

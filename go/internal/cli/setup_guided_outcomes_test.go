@@ -45,7 +45,7 @@ func TestGuidedSetupAppliedJSONOutcomeOrder(t *testing.T) {
   "extensions":[
     {"extension":"ops","installed":true,"changed":true,"version":"1.2.3","executable":"/private/ops","skills":{"status":"current","available":["ops"]},"retiredSquadHint":"fixture hint","selected":true,"status":"installed"},
     {"extension":"remote","selected":true,"status":"failed","error":{"code":"EXTENSION_INSTALL_FAILED","message":"fixture refuses before activation","suggestion":"Keep the installed prefix."},"retry":"tmt setup --yes"},
-    {"extension":"page","selected":true,"status":"skipped","reason":"Remote is not ready; Page needs Remote. Rerun: tmt setup --yes"},
+    {"extension":"page","selected":true,"status":"skipped","reason":"The page extension requires Remote. Remote is not ready. Rerun: tmt setup --yes"},
     {"extension":"digest","installed":true,"changed":false,"skills":{"status":"current"},"selected":true,"status":"current"}
   ],
   "guidance":{"actions":[{"id":"setup","kind":"use","argv":["tmt","setup"],"description":"Set up agents and optional features"}]},

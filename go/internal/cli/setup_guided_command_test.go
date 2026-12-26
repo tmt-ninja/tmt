@@ -132,7 +132,7 @@ func TestGuidedSetupSelectionRestoresTerminalBeforeConsent(t *testing.T) {
 				}
 				return
 			}
-			if plan[0].selected || plan[1].selected || !strings.Contains(stdout.String(), "Page was unchecked because it needs Remote.") {
+			if plan[0].selected || plan[1].selected || !strings.Contains(stdout.String(), "The page extension was unchecked because it needs Remote.") {
 				t.Fatalf("dependency selection = %+v, output = %q", plan, &stdout)
 			}
 			approved, err := askGuidedSetupConsent(screen.input, &stdout, &stderr)

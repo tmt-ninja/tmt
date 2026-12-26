@@ -773,11 +773,11 @@ func TestCompleteExtensionUpgradePlanSelectionDependencies(t *testing.T) {
 		t.Fatal("fixture refused")
 	}
 	selected := plan.withDefaults(false)
-	if hint := selected.toggleSelection(1); hint != "Remote was checked because Page needs it." ||
+	if hint := selected.toggleSelection(1); hint != "Remote was checked because the page extension needs it." ||
 		selected.missing[0]["selected"] != true || selected.missing[1]["selected"] != true {
 		t.Fatalf("Page selection: %s %+v", hint, selected.missing)
 	}
-	if hint := selected.toggleSelection(0); hint != "Page was unchecked because it needs Remote." ||
+	if hint := selected.toggleSelection(0); hint != "The page extension was unchecked because it needs Remote." ||
 		selected.missing[0]["selected"] != false || selected.missing[1]["selected"] != false {
 		t.Fatalf("Remote deselection: %s %+v", hint, selected.missing)
 	}
@@ -795,7 +795,7 @@ func TestCompleteExtensionUpgradePlanSelectionDependencies(t *testing.T) {
 		selected.missing[0]["selected"] != false {
 		t.Fatalf("failed Remote selection: %s %+v", hint, selected.missing)
 	}
-	if hint := selected.toggleSelection(1); hint != "Remote needs attention before Page can be installed." ||
+	if hint := selected.toggleSelection(1); hint != "Remote needs attention before the page extension can be installed." ||
 		selected.missing[1]["selected"] != false {
 		t.Fatalf("Page without eligible Remote: %s %+v", hint, selected.missing)
 	}
@@ -824,7 +824,7 @@ func TestApplyCompleteProductOffersPrivate(t *testing.T) {
 		{name: "concurrent activation", offers: ops, first: "failed", acquisitions: 1},
 		// Every selected install downloads ahead (complete.rs Item::prefetch),
 		// so Page's archive is fetched before its Remote check refuses it.
-		{name: "page requires remote", offers: page, first: "failed", message: "Remote is not ready; Page needs Remote.", acquisitions: 1},
+		{name: "page requires remote", offers: page, first: "failed", message: "The page extension requires Remote. Remote is not ready.", acquisitions: 1},
 		{name: "already interrupted", offers: ops + "," + digest, first: "failed", message: "Upgrade interrupted; no later item was changed.", second: "failed"},
 		// Both selected installs download at once (complete.rs:596-611); the
 		// fake lets both start before the interrupt, so exactly two are asked.

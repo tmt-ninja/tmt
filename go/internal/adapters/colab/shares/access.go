@@ -41,7 +41,7 @@ var (
 )
 
 // agent names the program: Cloudflare refuses the usual name of a library.
-const agent = "tmt-colab"
+const agent = "tmt-page"
 
 func (a *Access) sign(h http.Header) {
 	h.Set("User-Agent", agent)

@@ -78,14 +78,14 @@ func (plan *completeExtensionUpgradePlan) toggleSelection(index int) string {
 	switch row["product"] {
 	case "remote":
 		page["selected"] = false
-		return "Page was unchecked because it needs Remote."
+		return "The page extension was unchecked because it needs Remote."
 	case "page":
 		if remote["status"] != "pending" {
 			page["selected"] = false
-			return "Remote needs attention before Page can be installed."
+			return "Remote needs attention before the page extension can be installed."
 		}
 		remote["selected"] = true
-		return "Remote was checked because Page needs it."
+		return "Remote was checked because the page extension needs it."
 	}
 	return ""
 }

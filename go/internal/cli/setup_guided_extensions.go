@@ -77,11 +77,11 @@ func (p guidedExtensionPlan) toggle(product string) string {
 	}
 	if product == "remote" && !p[remote].selected && p[page].selected {
 		p[page].selected = false
-		return "Page was unchecked because it needs Remote."
+		return "The page extension was unchecked because it needs Remote."
 	}
 	if product == "page" && p[page].selected && !p[remote].selected {
 		p[remote].selected = true
-		return "Remote was checked because Page needs it."
+		return "Remote was checked because the page extension needs it."
 	}
 	return ""
 }

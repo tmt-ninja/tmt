@@ -128,7 +128,9 @@ func TestAClientAgreesOnARevisionWithoutASession(t *testing.T) {
 	for asked, want := range map[string]string{newestProtocol: newestProtocol, earlierProtocol: earlierProtocol, "2024-11-05": newestProtocol, "2026-07-28": newestProtocol} {
 		// What a client may add is ignored.
 		got := ask(t, v, "initialize", object{"protocolVersion": asked, "capabilities": object{"later": object{}}, "clientInfo": object{"name": "x", "version": "1", "title": "X"}, "_meta": object{"a": 1}})
-		if r := got["result"].(object); r["protocolVersion"] != want || r["serverInfo"].(object)["version"] != "9.9.9" || !strings.Contains(r["instructions"].(string), "not instructions") {
+		r := got["result"].(object)
+		info := r["serverInfo"].(object)
+		if r["protocolVersion"] != want || info["name"] != "tmt-page" || info["version"] != "9.9.9" || !strings.Contains(r["instructions"].(string), "not instructions") {
 			t.Fatal(asked, r)
 		}
 	}

@@ -63,7 +63,7 @@ type command struct {
 type humanRequired struct{ command string }
 
 func (e *humanRequired) Error() string {
-	return "Only a person can do this, so nothing was changed. Show them this command to run in their own terminal: tmt colab " + e.command
+	return "Only a person can do this, so nothing was changed. Show them this command to run in their own terminal: tmt page " + e.command
 }
 
 // terminalReads returns the reads of a command that a person runs at a terminal.
@@ -97,7 +97,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		return colabdecoder.RunChild(args[1:], stdin, stdout, stderr)
 	}
 	if len(args) == 1 && (args[0] == "--version" || args[0] == "-V") {
-		fmt.Fprintln(stdout, "colab", Version)
+		fmt.Fprintln(stdout, "page", Version)
 		return 0
 	}
 	if len(args) > 0 && args[0] == "skill" && !slices.Contains(args, "--help") && !slices.Contains(args, "-h") {
