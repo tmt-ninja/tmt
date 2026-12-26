@@ -1726,6 +1726,32 @@ export function selectColabPowerCut(paths) {
   );
 }
 
+/** What the hosted share service is built from, and the suite that runs against it (#9453). */
+const COLAB_WORKER_INPUTS = [
+  CI_WORKFLOW,
+  '.github/actions/setup-go-toolchain',
+  '.github/actions/setup-node-toolchain',
+  '.github/actions/fetch-pinned-archive',
+  'extensions/tmt-colab/worker',
+  'extensions/tmt-colab/qa/worker',
+  'go/cmd/tmt-colab/worker',
+  'go/internal/adapters/colab',
+  'go/internal/adapters/remote/objects',
+  'go/internal/adapters/remote/objecthub',
+  'go/internal/adapters/storage/colabstore',
+  'go/internal/colabmodel',
+  'go/internal/colabschema',
+  'go/internal/extobjects',
+  'go/test/colabpages',
+  'go/scripts/colab-worker-suite.sh',
+  'go/go.mod',
+  'go/go.sum',
+];
+
+export function selectColabWorker(paths) {
+  return paths.some((path) => COLAB_WORKER_INPUTS.some((input) => within(input, path)));
+}
+
 // Inputs outside the package scan for build-container.sh, the two Go builders and the app.
 const COLAB_CONTAINER_INPUTS = [
   CI_WORKFLOW,
@@ -1908,6 +1934,7 @@ export const MAIN_FULL_JOBS = [
   'colab-chrome',
   'colab-container',
   'colab-power-cut',
+  'colab-worker',
   'browser-ui',
   'native-process-build',
   'native-process-shard-1',
@@ -2111,6 +2138,7 @@ export function mainFullGatePasses(context, needs) {
       'colab_chrome',
       'colab_container',
       'colab_power_cut',
+      'colab_worker',
       'browser_ui',
       'docker_e2e',
     ].some((key) => outputs[key] !== 'true')
@@ -2667,6 +2695,8 @@ export function runCiScope(
   const colabChrome = mainFull || (!seed && !full && selectColabChrome(selection.paths));
   const colabPowerCut =
     mainFull || (!seed && !full && (Boolean(fallback) || selectColabPowerCut(selection.paths)));
+  const colabWorker =
+    mainFull || (!seed && !full && (Boolean(fallback) || selectColabWorker(selection.paths)));
   const colabContainer =
     mainFull ||
     (!seed && !full && (Boolean(fallback) || selectColabContainer(selection.paths, cwd)));
@@ -2693,6 +2723,7 @@ export function runCiScope(
       : '') +
     `\nColab cross-screen chrome spec selection (app suite inputs or native fallback chrome; required through Native package matrix): ${colabChrome}.\n` +
     `\nColab power-cut recovery (store, page, page owner, script or Go module inputs; required through Native package matrix): ${colabPowerCut}.\n` +
+    `\nColab hosted share suite (Worker, Colab Go packages, suite or Go module inputs; required through Native package matrix): ${colabWorker}.\n` +
     `\nColab container recovery (image, app or Go build inputs; required through Native package matrix): ${colabContainer}.\n` +
     `\nBrowser UI gallery audits selection (leaf, tokens or closed build inputs; required through Native package matrix): ${browserUi}.\n` +
     `\nNative dependency notices selection: ${nativeNotices}.\n`;
@@ -2718,6 +2749,7 @@ export function runCiScope(
       `colab_chrome=${colabChrome}\n` +
       `colab_container=${colabContainer}\n` +
       `colab_power_cut=${colabPowerCut}\n` +
+      `colab_worker=${colabWorker}\n` +
       `browser_ui=${browserUi}\n` +
       `wire_contracts=${wireContracts}\n` +
       `native_notices=${nativeNotices}\n` +

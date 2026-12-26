@@ -105,6 +105,10 @@ func fixture(t *testing.T) storetest.Fixture {
 			return func() { _, err := db.db.Exec(fmt.Sprintf("PRAGMA max_page_count=%d", max)); must(err) }
 		},
 		IsFull: colabstore.DiskRefuses,
+		Older: func() {
+			_, err := db.db.Exec("DROP TABLE standing")
+			must(err)
+		},
 		Invite: func(id string) (string, string) {
 			if id != "" {
 				must(s.MakeAddresses(t.Context(), [][32]byte{{1}}, []colabpage.Address{{ID: "visitor", Page: id, Kind: colabpage.BrowserAddress, Edit: true, Made: 1}}))
@@ -141,7 +145,7 @@ func TestPageObjectSchema(t *testing.T) {
 	db := f.Reopen().(*Store).db.(*local).db
 	var names string
 	const tables = "SELECT group_concat(name, ',') FROM (SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name)"
-	if err := db.QueryRow(tables).Scan(&names); err != nil || names != "addresses,changes,comments,devices,page,parts,retired,threads,trash,versions,writers" {
+	if err := db.QueryRow(tables).Scan(&names); err != nil || names != "addresses,changes,comments,devices,page,parts,retired,standing,threads,trash,versions,writers" {
 		t.Fatal(names, err)
 	}
 	var column string

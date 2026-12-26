@@ -185,6 +185,9 @@ func (s *Store) Save(ctx context.Context, p *colabpage.Page, steps []*colabpage.
 			if err = one(result, err, colabpage.ErrNotOwner); err != nil {
 				return err
 			}
+			if err = s.thawed(ctx, tx, p.ID, step.Guest); err != nil {
+				return err
+			}
 			if step.Writer != "" {
 				result, err = tx.ExecContext(ctx, "UPDATE writers SET number=@number,hash=@hash,revision=@revision,at=@at WHERE page=@page AND writer=@writer AND device=@device AND number=@number-1 AND "+s.may(step.Guest),
 					sql.Named("number", step.From.Number), sql.Named("hash", step.From.Hash), sql.Named("revision", step.Change.Revision), sql.Named("at", step.Change.At),
@@ -374,6 +377,9 @@ func (s *Store) Know(ctx context.Context, p *colabpage.Page, writer, device, gue
 		if err != nil {
 			return err
 		}
+		if err = s.thawed(ctx, tx, p.ID, guest); err != nil {
+			return err
+		}
 		result, err := tx.ExecContext(ctx, "INSERT INTO writers SELECT @page,@writer,@device,0,x'',0,@at WHERE EXISTS(SELECT 1 FROM pages WHERE page=@page AND owner=@owner) AND "+s.may(guest),
 			sql.Named("page", p.ID), sql.Named("writer", writer), sql.Named("device", device), sql.Named("at", int64(at)), sql.Named("owner", h.owner), sql.Named("guest", guest))
 		return one(result, err, colabpage.ErrDenied)
@@ -506,7 +512,7 @@ func (s *Store) Delete(ctx context.Context, pages ...string) error {
 			all = append(all, removal{"DELETE FROM " + table + " WHERE page=?", page})
 		}
 		if s.addresses.Load() {
-			for _, table := range []string{"addresses", "threads", "comments"} {
+			for _, table := range []string{"addresses", "threads", "comments", "standing"} {
 				all = append(all, removal{"DELETE FROM " + table + " WHERE page=?", page})
 			}
 			all = append(all, removal{"INSERT INTO gone VALUES(?) ON CONFLICT DO NOTHING", page}) // its ID never comes back

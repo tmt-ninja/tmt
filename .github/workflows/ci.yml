@@ -54,6 +54,7 @@ jobs:
       colab_chrome: ${{ steps.mainfull.outputs.colab_chrome || steps.scope.outputs.colab_chrome || steps.queue.outputs.colab_chrome || 'false' }}
       colab_container: ${{ steps.mainfull.outputs.colab_container || steps.scope.outputs.colab_container || steps.queue.outputs.colab_container }}
       colab_power_cut: ${{ steps.mainfull.outputs.colab_power_cut || steps.scope.outputs.colab_power_cut || steps.queue.outputs.colab_power_cut }}
+      colab_worker: ${{ steps.mainfull.outputs.colab_worker || steps.scope.outputs.colab_worker || steps.queue.outputs.colab_worker }}
       browser_ui: ${{ steps.mainfull.outputs.browser_ui || steps.scope.outputs.browser_ui || steps.queue.outputs.browser_ui || steps.seed.outputs.browser_ui || 'false' }}
       scoped_native_tests: ${{ steps.mainfull.outputs.scoped_native_tests || steps.scope.outputs.scoped_native_tests || steps.queue.outputs.scoped_native_tests }}
       scoped_unit_tests: ${{ steps.mainfull.outputs.scoped_unit_tests || steps.scope.outputs.scoped_unit_tests || steps.queue.outputs.scoped_unit_tests || 'false' }}
@@ -337,6 +338,40 @@ jobs:
         run: |
           sudo -n true
           go/scripts/power-cut.sh
+
+  colab-worker:
+    name: Colab hosted share suite
+    needs: changes
+    # A failed selector or missing decision must never silently drop the suite.
+    if: ${{ !cancelled() && (needs.changes.result == 'failure' || (needs.changes.outputs.verify == 'true' && needs.changes.outputs.colab_worker != 'false')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      - uses: ./.github/actions/setup-node-toolchain
+        with:
+          node-version: 26.15.1
+      - name: Fetch the pinned Worker runtime
+        uses: ./.github/actions/fetch-pinned-archive
+        with:
+          name: workerd-1.20261217.1-linux-x64
+          url: https://registry.npmjs.org/@cloudflare/workerd-linux-64/-/workerd-linux-64-1.20261217.1.tgz
+          sha256: dc141e1b0548178d7e4fdd01839d7b5114650033dc60646cabb14593b644521f
+          path: ${{ runner.temp }}/workerd/workerd.tgz
+          cache: 'false'
+      - name: Run the owner's line against the hosted service
+        env:
+          WORKERD: ${{ runner.temp }}/workerd/package/bin/workerd
+        run: |
+          tar -xzf "$RUNNER_TEMP/workerd/workerd.tgz" -C "$RUNNER_TEMP/workerd" package/bin/workerd
+          go/scripts/colab-worker-suite.sh
 
   colab-container:
     name: Colab container recovery
@@ -1594,6 +1629,7 @@ jobs:
         colab-chrome,
         colab-container,
         colab-power-cut,
+        colab-worker,
         browser-ui,
         native-process-build,
         native-process-shard-1,
@@ -1659,6 +1695,11 @@ jobs:
           POWER_CUT_SELECTED: ${{ needs.changes.outputs.colab_power_cut }}
           POWER_CUT_RESULT: ${{ needs.colab-power-cut.result }}
         run: node typescript/scripts/ci-scope.mjs gate "$POWER_CUT_SELECTED" "$POWER_CUT_RESULT"
+      - name: Require the selected Colab hosted share suite
+        env:
+          WORKER_SELECTED: ${{ needs.changes.outputs.colab_worker }}
+          WORKER_RESULT: ${{ needs.colab-worker.result }}
+        run: node typescript/scripts/ci-scope.mjs gate "$WORKER_SELECTED" "$WORKER_RESULT"
       - name: Require selected Colab container recovery
         env:
           CONTAINER_SELECTED: ${{ needs.changes.outputs.colab_container }}
@@ -1679,6 +1720,7 @@ jobs:
       - colab-chrome
       - colab-container
       - colab-power-cut
+      - colab-worker
       - browser-ui
       - native-process-build
       - native-process-shard-1

@@ -1,0 +1,24 @@
+// Runs the hosted service for a test in another language: node serve.mjs BUNDLE DIR.
+// Each start prints one line, the address and the owner's key. A line "restart"
+// ends the runtime and starts it with the same data on a new day of its limits, so
+// that a long test does not use one up. The end of the input ends it.
+import { createInterface } from 'node:readline';
+import { local, key } from './local.mjs';
+
+const [bundle, dir] = process.argv.slice(2);
+const owner = key();
+let server;
+async function start() {
+  server = await local(dir, bundle, owner, false, 'tomorrow');
+  console.log(server.base + ' ' + owner);
+}
+try {
+  await start();
+  for await (const line of createInterface({ input: process.stdin })) {
+    if (line !== 'restart') throw Error('unknown command');
+    await server.stop();
+    await start();
+  }
+} finally {
+  await server?.stop();
+}

@@ -27,6 +27,7 @@ import (
 const (
 	shareEnded  = "SHARE_ENDED"
 	shareDisk   = "SHARE_DISK"
+	shareFrozen = "SHARE_FROZEN"
 	mcpPath     = "/mcp/"
 	ownerPath   = "/owner/"
 	openWithin  = 10 * time.Second
@@ -114,6 +115,8 @@ func (h *ShareService) failed(w http.ResponseWriter, err error) {
 		h.refuse(w, http.StatusInsufficientStorage, shareDisk)
 	case errors.Is(err, sharepage.ErrUnknown), errors.Is(err, sharepage.ErrNoFile):
 		h.refuse(w, http.StatusNotFound, "NOT_FOUND")
+	case errors.Is(err, colabpage.ErrFrozen):
+		h.refuse(w, http.StatusConflict, shareFrozen)
 	case errors.Is(err, sharepage.ErrOpen):
 		h.refuse(w, http.StatusConflict, "SHARE_OPEN")
 	case errors.Is(err, sharepage.ErrTaken), errors.Is(err, colabpage.ErrPageTaken), errors.Is(err, colabpage.ErrAddressTaken):

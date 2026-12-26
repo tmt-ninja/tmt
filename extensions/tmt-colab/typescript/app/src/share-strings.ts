@@ -54,6 +54,8 @@ export const shareText = {
   stopped: 'Sharing has stopped. The shared text is in this page again.',
   earlierOpen:
     'An earlier link of this page may still open. When its service runs, end it with tmt colab share stop PAGE.',
+  undeleted:
+    'The online copy is not deleted yet. Nobody can open it any more. To delete it, run tmt colab share stop PAGE.',
   stoppedNew:
     'Sharing has stopped. The shared text could not go into this page, so it is in a new one.',
   openSaved: 'Open that page',
@@ -120,6 +122,8 @@ export const guestText = {
   tab: 'Shared page · tmt',
   viewing: 'View only',
   disk: 'Not saved: the computer that has this page is full. Your text is kept here and sent again. If this stays, tell the person who shared it.',
+  frozen:
+    'Not saved: this page is being taken back by the person who shared it. Copy anything you want to keep.',
   yourName: 'Your name, shown with your comments',
   commentAs: (name: string) => `Commenting as ${name}`,
   changeName: 'Change',

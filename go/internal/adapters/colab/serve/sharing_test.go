@@ -3,13 +3,16 @@
 package serve
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -25,11 +28,12 @@ import (
 // fakeShare answers as a share service does, and can be down.
 type fakeShare struct {
 	sync.Mutex
-	pages map[string]object
-	open  map[string][]string
-	files map[string][]byte // of every page, by ID
-	asked []string
-	fail  func(method, path string) int
+	pages    map[string]object
+	receipts map[string]string
+	open     map[string][]string
+	files    map[string][]byte // of every page, by ID
+	asked    []string
+	fail     func(method, path string) int
 }
 
 func (h *fakeShare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -71,12 +75,22 @@ func (h *fakeShare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		form, _ := r.MultipartReader()
 		part, _ := form.NextPart()
 		var given object
-		_ = json.NewDecoder(part).Decode(&given)
-		h.pages[parts[1]] = given
+		raw, _ := io.ReadAll(part)
+		_ = json.Unmarshal(raw, &given)
+		h.pages[parts[1]], h.receipts[parts[1]] = given, hashOf(raw)
 		for _, a := range given["addresses"].([]any) {
 			h.open[parts[1]] = append(h.open[parts[1]], a.(object)["id"].(string))
 		}
 		w.WriteHeader(204)
+	case what == "POST pages" && parts[2] == "stage":
+		answer(shares.Standing{State: "staged"})
+	case what == "POST pages" && parts[2] == "freeze":
+		if h.pages[parts[1]] == nil {
+			w.WriteHeader(404)
+			answer(object{"code": "NOT_FOUND"})
+			return
+		}
+		answer(object{"revision": 1})
 	case what == "POST pages":
 		var a object
 		_ = json.NewDecoder(r.Body).Decode(&a)
@@ -85,6 +99,12 @@ func (h *fakeShare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case what == "DELETE pages" && len(parts) == 4:
 		h.open[parts[1]] = slices.DeleteFunc(h.open[parts[1]], func(a string) bool { return a == parts[3] })
 		w.WriteHeader(204)
+	case what == "GET pages" && len(parts) == 3:
+		at := shares.Standing{State: "none"}
+		if h.pages[parts[1]] != nil {
+			at = shares.Standing{State: "live", Receipt: h.receipts[parts[1]], Revision: 1}
+		}
+		answer(at)
 	case h.pages[parts[1]] == nil && r.Method == "DELETE":
 		w.WriteHeader(204)
 	case h.pages[parts[1]] == nil:
@@ -106,14 +126,27 @@ func (h *fakeShare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		p, files := h.pages[parts[1]], []any{}
 		for id, data := range h.files {
-			files = append(files, object{"id": id, "name": "photo.png", "bytes": len(data)})
+			name := "photo.png"
+			if sent, _ := p["files"].([]any); sent != nil {
+				for _, f := range sent { // one that went out keeps its name
+					if f.(object)["id"] == id {
+						name = f.(object)["name"].(string)
+					}
+				}
+			}
+			files = append(files, object{"id": id, "name": name, "bytes": len(data), "sha256": hashOf(data)})
 		}
 		threads := p["threads"]
 		if threads == nil {
 			threads = []any{}
 		}
-		answer(object{"meta": object{"title": p["title"]}, "blocks": p["blocks"], "threads": threads, "replies": []any{}, "files": files})
+		answer(object{"meta": object{"title": p["title"]}, "blocks": p["blocks"], "threads": threads, "replies": []any{}, "files": files, "revision": 1})
 	}
+}
+
+// makesAPage tells the request that publishes a page from the others.
+func makesAPage(method, path string) bool {
+	return method == "POST" && strings.Count(path, "/") == 1
 }
 
 func sharingFixture(t *testing.T) (*fixture, *fakeShare) {
@@ -125,7 +158,7 @@ func sharingFixture(t *testing.T) (*fixture, *fakeShare) {
 // sharesWith gives a Colab a workspace whose service is a fake one.
 func sharesWith(t *testing.T, f *fixture) *fakeShare {
 	t.Helper()
-	h := &fakeShare{pages: map[string]object{}, open: map[string][]string{}}
+	h := &fakeShare{pages: map[string]object{}, receipts: map[string]string{}, open: map[string][]string{}}
 	service := httptest.NewServer(h)
 	t.Cleanup(service.Close)
 	_, err := shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error {
@@ -216,7 +249,7 @@ func TestAPageGoesToTheServiceAndComesBackIntoTheSamePage(t *testing.T) {
 	h.Unlock()
 
 	// The service is down in the middle, twice, and then is back.
-	for n, step := range []string{"DELETE pages/" + remote + "/addresses", "GET pages/" + remote, "DELETE pages/" + remote} {
+	for n, step := range []string{"DELETE pages/" + remote + "/addresses", "GET pages/" + remote} {
 		h.Lock()
 		h.fail = func(method, path string) int {
 			if method+" "+path == step {
@@ -231,10 +264,21 @@ func TestAPageGoesToTheServiceAndComesBackIntoTheSamePage(t *testing.T) {
 		}
 	}
 	h.Lock()
+	h.fail = func(method, path string) int {
+		if method+" "+path == "DELETE pages/"+remote {
+			return 503
+		}
+		return 0
+	}
+	h.Unlock()
+	if first := f.guestAction(t, 119, "share.stop", object{}, 200); first["undeleted"] != true || len(h.pages) != 1 {
+		t.Fatal(first)
+	}
+	h.Lock()
 	h.fail = nil
 	h.Unlock()
 	stopped := f.guestAction(t, 120, "share.stop", object{}, 200)
-	if stopped["share"].(object)["shared"] != nil || stopped["saved"] != nil || len(h.pages) != 0 {
+	if stopped["undeleted"] != nil || stopped["share"].(object)["shared"] != nil || stopped["saved"] != nil || len(h.pages) != 0 {
 		t.Fatal(stopped, h.pages)
 	}
 	blocks := f.blocks(t)
@@ -333,13 +377,10 @@ func TestAPageWhoseServiceIsGoneOpensAgain(t *testing.T) {
 			return 0
 		}
 		h.Unlock()
-		f.guestAction(t, 101, "share.stop", object{}, 409)
-		h.Lock()
-		h.fail = func(string, string) int { return 401 }
-		h.Unlock()
-		if got := f.guestAction(t, 102, "share.stop", keep, 200); got["share"].(object)["shared"] != nil {
+		if got := f.guestAction(t, 101, "share.stop", object{}, 200); got["share"].(object)["shared"] != nil || got["undeleted"] != true {
 			t.Fatal(got)
 		}
+		f.guestAction(t, 102, "share.stop", keep, 409) // it is not shared any more
 	})
 	// A service that has trouble may still have the page.
 	f, h := sharingFixture(t)
@@ -361,7 +402,10 @@ func TestAPageIsReadBackBeforeItsServiceRemovesIt(t *testing.T) {
 	if len(blocks) == 0 {
 		t.Fatal("the page has no block")
 	}
-	must(t, f.readBack(t.Context(), id(1), blocks, true, nil, nil))
+	home := &shares.Home{}
+	meta := view.Content["meta"].(object)
+	home.Meta.Title, home.Meta.Icon = str(meta["title"]), meta["icon"]
+	must(t, f.readBack(t.Context(), id(1), blocks, true, true, home, nil))
 	missing := maps.Clone(blocks)
 	missing[id(40)] = object{"type": "paragraph"}
 	changed, moved := object{}, object{}
@@ -375,7 +419,7 @@ func TestAPageIsReadBackBeforeItsServiceRemovesIt(t *testing.T) {
 	}
 	for name, written := range map[string]object{"missing": missing, "changed": changed, "moved": moved} {
 		for _, placed := range []bool{true, false} {
-			err := f.readBack(t.Context(), id(1), written, placed, nil, nil)
+			err := f.readBack(t.Context(), id(1), written, placed, true, home, nil)
 			if name == "moved" && !placed {
 				must(t, err)
 			} else if !errors.Is(err, errUnfinished) {
@@ -383,7 +427,8 @@ func TestAPageIsReadBackBeforeItsServiceRemovesIt(t *testing.T) {
 			}
 		}
 	}
-	if err := f.readBack(t.Context(), id(1), blocks, true, []shares.File{{ID: id(42)}}, nil); !errors.Is(err, errUnfinished) {
+	home.Files = []shares.File{{ID: id(42)}}
+	if err := f.readBack(t.Context(), id(1), blocks, true, true, home, nil); !errors.Is(err, errUnfinished) {
 		t.Errorf("a file that is missing: %v", err)
 	}
 }
@@ -429,21 +474,129 @@ func TestAPageStaysReadOnlyUntilAServiceOutOfItsDayGivesItBack(t *testing.T) {
 			t.Fatal(got)
 		}
 	}
-	for _, what := range []string{"end", "fetch", "drop"} {
+	for _, what := range []string{"end", "fetch"} {
 		for _, status := range []int{429, 530} {
 			refuses(status, what)
 		}
 	}
+	// All is home and nobody can change it there, so the page here is open. Only
+	// the copy is left.
+	for i, status := range []int{429, 530} {
+		h.Lock()
+		h.fail = func(method, path string) int {
+			if method == "DELETE" && !strings.Contains(path, "/addresses") {
+				return status
+			}
+			return 0
+		}
+		h.Unlock()
+		if got := f.guestAction(t, 180+i, "share.stop", object{}, 200); got["undeleted"] != true || got["unconfirmed"] != nil {
+			t.Fatal(got)
+		}
+		list, err := shares.Read(f.root)
+		must(t, err)
+		if left := list.Earlier(id(1)); len(list.Pages) != 0 || len(left) != 1 || left[0].State != shares.AtHome {
+			t.Fatal(list)
+		}
+		must(t, f.try(t, object{"op": "insert", "id": id(60 + i), "type": "paragraph", "text": "Mine again."}))
+	}
 	h.Lock()
 	h.fail = nil
 	h.Unlock()
-	f.guestAction(t, 190, "share.stop", object{}, 200)
-	if list, err := shares.Read(f.root); err != nil || len(list.Pages) != 0 || len(h.pages) != 0 {
-		t.Fatal("not home the next day", list, err)
+	if got := f.guestAction(t, 190, "share.stop", object{}, 200); got["undeleted"] != nil || got["earlier"] != true {
+		t.Fatal(got)
+	}
+	if list, err := shares.Read(f.root); err != nil || len(list.Earlier(id(1))) != 0 || len(h.pages) != 0 {
+		t.Fatal("not deleted the next day", list, err)
 	}
 	if got := text(f.blocks(t)[id(typedBlock)]); got != "Start." {
 		t.Fatal(got)
 	}
+}
+
+// What comes home is compared with what was sent, besides the blocks too.
+func TestAPageComesHomeOnlyWhole(t *testing.T) {
+	f, attach := withFiles(t)
+	h := sharesWith(t, f)
+	old := attach("plan.png", []byte("old"))
+	f.command(t, object{"op": "insert", "id": id(12), "type": "image", "props": object{"images": []any{object{"src": "colab-attachment:" + old, "alt": "Old"}}}})
+	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+	h.addThere(t, id(12), old, []byte("something else")) // under the ID of a file that is here
+	f.guestAction(t, 101, "share.stop", object{}, 200)
+	if got := f.pictureIn(t, id(1), id(12)); string(got) != "something else" {
+		t.Fatalf("%q", got)
+	}
+	v, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	meta := v.Content["meta"].(object)
+	for name, change := range map[string]func(*shares.Home){
+		"title": func(h *shares.Home) { h.Meta.Title += "?" },
+		"icon":  func(h *shares.Home) { h.Meta.Icon = "🌵" },
+	} {
+		home := &shares.Home{}
+		home.Meta.Title, home.Meta.Icon = str(meta["title"]), meta["icon"]
+		must(t, f.readBack(t.Context(), id(1), nil, true, true, home, nil))
+		change(home)
+		if err := f.readBack(t.Context(), id(1), nil, true, true, home, nil); !errors.Is(err, errUnfinished) {
+			t.Errorf("another %s: %v", name, err)
+		}
+		must(t, f.readBack(t.Context(), id(1), nil, true, false, home, nil)) // renamed since an earlier try
+	}
+	wrong := &shares.Home{Files: []shares.File{{ID: old, Name: "plan.png", Bytes: uint64(len("something else")), SHA256: shares.HashOf([]byte("something else"))}}}
+	wrong.Meta.Title, wrong.Meta.Icon = str(meta["title"]), meta["icon"]
+	if err := f.readBack(t.Context(), id(1), nil, true, true, wrong, nil); !errors.Is(err, errUnfinished) {
+		t.Error("other bytes:", err)
+	}
+}
+
+// A build that knew no state of a page shared it, or had it home already and
+// kept it closed until the copy was deleted.
+func TestAPageSharedByAnEarlierBuildComesHome(t *testing.T) {
+	for _, state := range []string{shares.Shared, shares.AtHome} {
+		f := typedFixture(t)
+		s := startShare(t, newShareFolder(t))
+		_, err := shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error {
+			return w.Add(shares.Workspace{Name: "home", Address: s.base, Key: s.ownerKey})
+		})
+		must(t, err)
+		f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+		db, err := sql.Open("sqlite", filepath.Join(s.dir, "colab", "pages.db")+"?_pragma=busy_timeout(5000)")
+		must(t, err)
+		gone, err := db.ExecContext(t.Context(), "DELETE FROM standing")
+		must(t, err)
+		must(t, db.Close())
+		if n, err := gone.RowsAffected(); err != nil || n != 1 {
+			t.Fatal(n, err)
+		}
+		_, err = shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error {
+			w.Pages[0].State = state
+			return nil
+		})
+		must(t, err)
+		if got := f.guestAction(t, 101, "share.stop", object{}, 200); got["undeleted"] != nil || got["unconfirmed"] != nil {
+			t.Fatal(state, got)
+		}
+		list, err := shares.Read(f.root)
+		must(t, err)
+		if there := must2(s.pages.List(t.Context()))(t); len(there) != 0 || len(list.Pages) != 0 || len(list.Earlier(id(1))) != 0 {
+			t.Fatal(state, there, list)
+		}
+		must(t, f.try(t, object{"op": "insert", "id": id(60), "type": "paragraph", "text": "Mine again."}))
+	}
+}
+
+// A start that was cut off, as by a kill, goes on with the same page there.
+func TestAStartThatWasCutOffGoesOn(t *testing.T) {
+	f, h := sharingFixture(t)
+	p := shares.Page{ID: id(1), Workspace: "home", Remote: id(90), State: shares.Starting, Addresses: []shares.Address{shares.NewAddress(shares.Browser, true, "")}}
+	must(t, f.keep(t.Context(), p))
+	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+	now, _, err := f.sharedPage(id(1))
+	must(t, err)
+	if now.State != shares.Shared || now.Remote != p.Remote || len(h.pages) != 1 {
+		t.Fatal(now, len(h.pages))
+	}
+	f.guestAction(t, 101, "share.start", object{"workspace": "home"}, 409)
 }
 
 func TestAnOpenTabCannotTypeIntoASharedPage(t *testing.T) {
@@ -468,7 +621,7 @@ func TestAShareThatFailsLeavesThePageAsItWas(t *testing.T) {
 	f, h := sharingFixture(t)
 	f.guestAction(t, 100, "share.start", object{"workspace": "wrok"}, 404)
 	h.fail = func(method, path string) int {
-		if method == "POST" {
+		if makesAPage(method, path) {
 			return 503
 		}
 		return 0

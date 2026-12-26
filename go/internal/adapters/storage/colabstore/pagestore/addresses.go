@@ -33,7 +33,7 @@ func (s *Store) AllowAddresses(ctx context.Context) error {
 		return err
 	}
 	err := s.alone(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, addressSchema+commentSchema)
+		_, err := tx.ExecContext(ctx, addressSchema+commentSchema+standingSchema)
 		return err
 	})
 	if err == nil {
@@ -55,7 +55,18 @@ func (s *Store) MakeAddresses(ctx context.Context, hashes [][32]byte, list []col
 	if !s.addresses.Load() || len(hashes) != len(list) {
 		return colabpage.ErrDenied
 	}
-	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error { return s.addAddresses(ctx, tx, hashes, list) })
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		for _, a := range list {
+			var frozen bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM standing WHERE page=? AND frozen IS NOT NULL)", a.Page).Scan(&frozen); err != nil {
+				return err
+			}
+			if frozen {
+				return colabpage.ErrFrozen
+			}
+		}
+		return s.addAddresses(ctx, tx, hashes, list)
+	})
 }
 
 func (s *Store) addAddresses(ctx context.Context, tx *sql.Tx, hashes [][32]byte, list []colabpage.Address) error {
@@ -91,7 +102,7 @@ func (s *Store) Fresh(page string) (*colabpage.Page, error) {
 }
 
 // Publish stores a fresh page with its addresses. See pageowner.Beside.
-func (s *Store) Publish(ctx context.Context, p *colabpage.Page, at uint64, parts map[string][]byte, hashes [][32]byte, list []colabpage.Address) error {
+func (s *Store) Publish(ctx context.Context, p *colabpage.Page, at uint64, parts map[string][]byte, hashes [][32]byte, list []colabpage.Address, receipt string) error {
 	h, ok := p.Handle.(*handle)
 	if !ok || h.store != s || h.ID != p.ID || h.fresh == nil {
 		return colabpage.ErrNotOwner
@@ -100,11 +111,9 @@ func (s *Store) Publish(ctx context.Context, p *colabpage.Page, at uint64, parts
 		return colabpage.ErrDenied
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		var taken bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pages WHERE page=?1) OR EXISTS(SELECT 1 FROM gone WHERE page=?1)", p.ID).Scan(&taken); err != nil {
+		if now, err := standing(ctx, tx, p.ID); err != nil {
 			return err
-		}
-		if taken {
+		} else if now.State != colabpage.Staged || now.Receipt != receipt {
 			return colabpage.ErrPageTaken
 		}
 		if err := h.create(ctx, tx, at, parts, nil); err != nil {
