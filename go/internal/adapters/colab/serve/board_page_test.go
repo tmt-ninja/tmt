@@ -42,8 +42,8 @@ func TestThePageOfAWhiteboardGoesIntoANewEpoch(t *testing.T) {
 	}
 }
 
-// keep makes the page of a drawn board as the serve will.
-func (f *fixture) keep(t *testing.T, n int, from, conversation string) {
+// keepAs makes the page of a drawn board as the serve will.
+func (f *fixture) keepAs(t *testing.T, n int, from, conversation string) {
 	t.Helper()
 	set, err := f.openBoards(t.Context())
 	must(t, err)
@@ -72,7 +72,7 @@ func TestAPageShowsTheWhiteboardThatItKeeps(t *testing.T) {
 	bob.put("board-join", object{"board": "chat", "writer": id(51), "fresh": true, "from": "0"})
 	bob.refused(t, "COLAB_STATE_MISSING")
 
-	f.keep(t, 9, id(1), "chat")
+	f.keepAs(t, 9, id(1), "chat")
 	bob = f.boardTabOn(t, 5, id(9))
 	if got := bob.joinBoard("chat", id(51), "0"); got.Items["a"] == nil {
 		t.Fatalf("%+v", got)

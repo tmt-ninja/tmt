@@ -2139,6 +2139,18 @@ that of the page's Chat (`chat`) or of the thread with this ID. Such a page has 
 `topicOf` nor `fromTemplate`. **This release reads it; nothing sets the field yet.** Sharing it by a link, with a person or on
 a share service is refused with `COLAB_SHARE_BOARD`, since they get no boards.
 
+- **The board stays where it is stored** and gets a mark, sealed with its key, that names the page (`kept` in `boards.db`, made with
+  the first mark; the file's version stays the same). So it is never empty in between. The page's `chat` board is then that board.
+  A page that names a board whose mark does not name the page gets `COLAB_STATE_MISSING`.
+- **The mark comes first and the page after it.** If the serve stops between them, the mark names a page that is not there: the
+  board belongs to its conversation as before and can be kept again. A board is kept once: whoever comes second gets the first page.
+- **Drawing:** from the page while it is not archived; from the old conversation while that and the page both allow it.
+- **Deleting** the old page or thread leaves the board. Deleting the page that keeps it deletes the board, also when the serve
+  stopped in between: the hourly cleaning finishes it. While a mark cannot be read, the board is not deleted, its conversation
+  still shows it, and a backup says so and fails.
+- **After going back to a version from before marks**, deleting the old page or thread there deletes the board too, although a page
+  keeps it. That version refuses to open the page.
+
 ### The page store (#8101)
 
 **Off unless the owner [turns it on](#turning-it-on-and-off).** While it is off, nothing in this section
