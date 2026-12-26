@@ -224,12 +224,12 @@ describe('public local extension API', () => {
   it('refuses API skill replacement at user names unless force keeps a backup', async () => {
     await withSandbox(async (sandbox) => {
       // Even an official-looking name/owner cannot substitute for a verified release.
-      for (const name of ['personal', 'tmt-colab']) {
+      for (const name of ['personal', 'tmt-page']) {
         const target = path.join(sandbox.home, '.agents/skills', name);
         mkdirSync(target, { recursive: true });
         writeFileSync(path.join(target, 'SKILL.md'), 'user content');
         const input = {
-          owner: 'colab',
+          owner: 'page',
           consent: true,
           skills: [{ name, files: [{ path: 'SKILL.md', content: 'API content' }] }],
         };

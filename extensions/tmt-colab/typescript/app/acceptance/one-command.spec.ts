@@ -52,19 +52,19 @@ test('Colab help lists one form per command and shows how to edit HTML', async (
 test('an installed Colab upgrade restarts its owned door on the same link and admits the new CLI', async () => {
   await withWorld(async (world) => {
     world.linkExtensions();
-    const lib = path.join(world.root, 'lib/tmt-colab');
+    const lib = path.join(world.root, 'lib/tmt-page');
     const old = path.join(lib, 'releases/old');
     const next = path.join(lib, 'releases/next');
     fs.mkdirSync(old, { recursive: true });
     fs.mkdirSync(next);
-    fs.copyFileSync(world.binaries.colab, path.join(old, 'tmt-colab'));
-    fs.chmodSync(path.join(old, 'tmt-colab'), 0o755);
+    fs.copyFileSync(world.binaries.colab, path.join(old, 'tmt-page'));
+    fs.chmodSync(path.join(old, 'tmt-page'), 0o755);
     fs.writeFileSync(
       path.join(old, 'receipt.json'),
       JSON.stringify({ version: 'running-fixture' }),
     );
     fs.symlinkSync('releases/old', path.join(lib, 'current'));
-    const colab = world.spawn('installed-colab', path.join(old, 'tmt-colab'), [
+    const colab = world.spawn('installed-colab', path.join(old, 'tmt-page'), [
       'serve',
       '--json',
       '--no-open',
@@ -87,12 +87,12 @@ test('an installed Colab upgrade restarts its owned door on the same link and ad
 if [ "$2" = '--upgrade-check' ]; then printf '%s\\n' ${word(JSON.stringify(prepared))}; exit 0; fi
 exec ${word(world.binaries.colab)} "$@"
 `;
-    fs.writeFileSync(path.join(next, 'tmt-colab'), program, { mode: 0o755 });
+    fs.writeFileSync(path.join(next, 'tmt-page'), program, { mode: 0o755 });
     fs.writeFileSync(
       path.join(next, 'receipt.json'),
       JSON.stringify({
         version: prepared.version,
-        file_sha256: { 'tmt-colab': createHash('sha256').update(program).digest('hex') },
+        file_sha256: { 'tmt-page': createHash('sha256').update(program).digest('hex') },
       }),
     );
     fs.unlinkSync(path.join(lib, 'current'));

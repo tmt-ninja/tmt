@@ -28,7 +28,7 @@ describe('tmt uninstall on a disposable HOME and prefix', () => {
     await withSandbox(async (sandbox) => {
       const tmt = await setUpMachine(sandbox);
       const { prefix, claudeSettings, codexHooks, userSkill, record } = paths(sandbox);
-      for (const product of ['remote', 'colab'] as const) {
+      for (const product of ['remote', 'page'] as const) {
         const artifact = await createArtifact(sandbox, '0.1.0-alpha.1', new Uint8Array(), product);
         const installed = await runCli(
           sandbox,
@@ -48,7 +48,7 @@ describe('tmt uninstall on a disposable HOME and prefix', () => {
           { deadlineMs: 15_000 }
         );
         expect(installed.status, installed.stdout + installed.stderr).toBe(0);
-        const extensionState = path.join(sandbox.globalDir, product);
+        const extensionState = path.join(sandbox.globalDir, product === 'page' ? 'colab' : product);
         mkdirSync(extensionState, { recursive: true });
         writeFileSync(path.join(extensionState, 'machine.key'), `retained ${product} key`);
       }
@@ -97,10 +97,13 @@ describe('tmt uninstall on a disposable HOME and prefix', () => {
         expect(names.filter((name) => name !== 'user-skill')).toEqual([]);
       }
       expect(tree(prefix)).toEqual({});
-      for (const product of ['remote', 'colab']) {
-        expect(readFileSync(path.join(sandbox.globalDir, product, 'machine.key'), 'utf8')).toBe(
-          `retained ${product} key`
-        );
+      for (const product of ['remote', 'page']) {
+        expect(
+          readFileSync(
+            path.join(sandbox.globalDir, product === 'page' ? 'colab' : product, 'machine.key'),
+            'utf8'
+          )
+        ).toBe(`retained ${product} key`);
       }
       expect(existsSync(record)).toBe(false);
       expect(existsSync(path.join(sandbox.globalDir, 'skill-assets'))).toBe(false);
