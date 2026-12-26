@@ -126,10 +126,36 @@ func TestAPageWithTooManyChangesTakesItsTextHome(t *testing.T) {
 	}
 }
 
+func TestAStopGoesOnAfterADecoderWasTooSlow(t *testing.T) {
+	f, h := sharingFixture(t)
+	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+	h.Lock()
+	for _, p := range h.pages {
+		p["blocks"] = grown(p["blocks"].(object), 2048, 1)
+		p["blocks"].(object)[id(typedBlock)].(object)["text"] = object{"s": "Changed there.", "marks": []any{}}
+	}
+	h.Unlock()
+	h.saidThere("First.") // it gets a page of its own, which a decoder makes
+	must(t, f.owner.Decoder.SetDeadline(time.Nanosecond))
+	if _, err := f.applySharing(t.Context(), "share.stop", id(1), []byte("{}")); !errors.Is(err, errUnfinished) {
+		t.Fatal(err) // which the serve answers by going on
+	}
+	must(t, f.owner.Decoder.SetDeadline(heldDeadline))
+	stopped, err := f.applySharing(t.Context(), "share.stop", id(1), []byte("{}"))
+	must(t, err)
+	if pages, _ := stopped["comments"].([]string); len(pages) != 1 {
+		t.Fatal(stopped)
+	}
+	if got := text(f.blocks(t)[id(typedBlock)]); got != "Changed there." {
+		t.Fatal(got)
+	}
+}
+
 func TestFourMegabytesOfTextComeHome(t *testing.T) {
 	for name, count := range map[string]int{"long blocks": 66, "many blocks": 2048} {
 		t.Run(name, func(t *testing.T) {
 			f, h := sharingFixture(t)
+			must(t, f.owner.Decoder.SetDeadline(heldDeadline)) // this is about the size, also on a busy host
 			f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
 			var whole object
 			h.Lock()
