@@ -1048,7 +1048,7 @@ func TopicCodes(blocks map[string]any) map[string]string {
 	}
 	slices.Sort(missing)
 	for _, id := range missing {
-		digits := topicDigits(id)
+		digits := TopicDigits(id)
 		for n := 4; n <= len(digits); n++ {
 			code := "T-" + digits[:n]
 			if !used[code] {
