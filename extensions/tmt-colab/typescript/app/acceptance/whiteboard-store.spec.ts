@@ -321,6 +321,15 @@ async function drops(page: Page, color: string, x: number, size = 0) {
   );
   await expect.poll(async () => (await items(page)).length).toBe(before + 1);
 }
+/** Looks at the place `x` to the right of where the board begins. Pictures are not laid on each other,
+ * so many of them need a place of their own. */
+const looks = (page: Page, x: number) =>
+  page.evaluate((x) => {
+    const { tmtBoard } = window as unknown as {
+      tmtBoard: { look(view: { x: number; y: number; zoom: number }): void };
+    };
+    tmtBoard.look({ x: -x, y: 0, zoom: 1 });
+  }, x);
 /** Deletes what lies on top at `x`. */
 async function deletes(page: Page, x: number) {
   const before = (await items(page)).length;
@@ -367,10 +376,13 @@ test('a full board shows no empty picture: an Undo brings it back whole, or says
     const link = boardPage(world, door.address);
     const ann = await person(world, 'ann', link);
     const MiB = 1024 * 1024;
+    await looks(ann, 3000);
     for (let n = 0; n < 19; n++) await drops(ann, '#0000ff', 500, MiB);
+    await looks(ann, 0);
     await drops(ann, '#ff0000', 260, MiB);
     await expect(waits(ann)).toBeHidden();
     const bob = await person(world, 'bob', link);
+    await looks(bob, 0);
     await expect.poll(() => red(bob), { timeout: 30_000 }).toBeGreaterThan(5_000);
     const all = (await items(ann)).map(({ id }) => id).sort();
 
@@ -390,6 +402,7 @@ test('a full board shows no empty picture: an Undo brings it back whole, or says
       await late.setViewportSize({ width: 1440, height: 900 });
       await late.goto(link);
       await openBoard(late);
+      await looks(late, 0);
       await expect.poll(() => red(late), { timeout: 30_000 }).toBeGreaterThan(5_000);
       await late.close();
     });

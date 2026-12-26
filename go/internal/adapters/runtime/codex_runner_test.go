@@ -27,6 +27,7 @@ func TestHeadlessRunnerStandsForItsAppServer(t *testing.T) {
 		recorded            uint64
 		want                int
 	}{
+		{"unreadable runner arguments", "", "codex app-server --listen stdio://", 18, 0},
 		{"its runner", " __headless codex", "codex app-server --listen stdio://", 18, 18},
 		{"another program of ours", " talk __headless", "codex app-server --listen stdio://", 18, 0},
 		{"another process is recorded", " __headless codex", "codex app-server --listen stdio://", 20, 0},
@@ -50,6 +51,9 @@ func TestHeadlessRunnerStandsForItsAppServer(t *testing.T) {
 				case strings.Contains(line, "comm="):
 					return ports.Bounded{Stdout: []byte("/fixture/codex")}, nil
 				case strings.Contains(line, "args=") && ours:
+					if tc.runner == "" {
+						return ports.Bounded{ExitCode: 1}, nil
+					}
 					return ports.Bounded{Stdout: []byte("/fixture/" + flavor.Binary + tc.runner)}, nil
 				case strings.Contains(line, "args="):
 					return ports.Bounded{Stdout: []byte(tc.codex)}, nil

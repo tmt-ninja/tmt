@@ -148,11 +148,16 @@ test('a stroke lands under the pointer after each way of opening the board', asy
       await settled(page, 2);
     });
 
+    // A picture is not laid on another one, so the board goes to where nothing lies.
+    const board = (await surface(page).boundingBox())!;
+    await page.mouse.move(board.x + 440, board.y + 400);
+    await page.mouse.wheel(450, 0);
+    await settled(page, 2);
     const bytes = plainPicture(1200, 675);
     for (const way of ['drop', 'paste'] as const)
       await test.step(`A picture by ${way}, and back`, async () => {
         const at = (await surface(page).boundingBox())!;
-        const [clientX, clientY] = [at.x + 450, at.y + 400];
+        const [clientX, clientY] = [at.x + 440, at.y + 400];
         await page.mouse.move(clientX, clientY);
         await page.evaluate(
           ({ bytes, way, clientX, clientY }) => {
@@ -172,7 +177,7 @@ test('a stroke lands under the pointer after each way of opening the board', asy
         );
         await settled(page, 3);
         const [x, y, width, height] = (await drawn(page)).at(-1)!.place as number[];
-        under([x! + width! / 2, y! + height! / 2], [450, 400], 'middle of the picture');
+        under([x! + width! / 2, y! + height! / 2], [440, 400], 'middle of the picture');
         // Also once the serve has it.
         await page.keyboard.press('ControlOrMeta+z');
         await settled(page, 2);

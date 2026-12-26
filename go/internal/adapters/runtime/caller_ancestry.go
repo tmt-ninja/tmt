@@ -111,12 +111,17 @@ func (o Observer) CallerAncestryTo(ctx context.Context, processID, last int) ([]
 
 // HasChildren reports whether any process has pid as its parent.
 func (o Observer) HasChildren(ctx context.Context, pid int) (bool, error) {
+	return o.HasChildrenBeside(ctx, pid, 0)
+}
+
+// HasChildrenBeside is HasChildren without the child except.
+func (o Observer) HasChildrenBeside(ctx context.Context, pid, except int) (bool, error) {
 	table, err := o.readCallerPSTable(ctx)
 	if err != nil {
 		return false, err
 	}
-	for _, row := range table.rows {
-		if row.parent == pid {
+	for child, row := range table.rows {
+		if row.parent == pid && child != except {
 			return true, nil
 		}
 	}

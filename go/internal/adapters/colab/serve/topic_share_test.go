@@ -6,7 +6,6 @@ import (
 	"errors"
 	"maps"
 	"net/http"
-	"os"
 	"testing"
 )
 
@@ -65,8 +64,6 @@ func TestAPageWithATopicIsSharedAndComesHome(t *testing.T) {
 }
 
 func TestAServiceKeepsATopicAlsoInItsBackup(t *testing.T) {
-	exe, err := os.Executable()
-	must(t, err)
 	s := &sharer{t: t, dir: newShareFolder(t)}
 	s.killedShare()
 	if code, raw := s.post(sharedPageID, object{"title": "Plan", "blocks": withTopic(blocksOf(t, object{"op": "insert", "id": id(typedBlock), "type": "paragraph", "text": "Start."})),
@@ -75,7 +72,7 @@ func TestAServiceKeepsATopicAlsoInItsBackup(t *testing.T) {
 	}
 	holdsTopic(t, s.read(200).Blocks, "Launch")
 	to := newShareFolder(t)
-	if report, err := BackupShare(t.Context(), s.dir, exe, to); err != nil || report.Pages != 1 {
+	if report, err := BackupShare(t.Context(), s.dir, to); err != nil || report.Pages != 1 {
 		t.Fatal(report, err)
 	}
 	holdsTopic(t, startShare(t, to).read(200).Blocks, "Launch")

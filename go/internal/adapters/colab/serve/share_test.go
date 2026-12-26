@@ -27,7 +27,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -45,6 +45,26 @@ const (
 // picture is a small PNG header with a mark to find.
 var picture = append([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00"), "find this picture"...)
 
+// diesWithAFile, added to a service's folder, names what makes its process die
+// as soon as a file is stored.
+const diesWithAFile = ".dies"
+
+type lastFile struct{ sharepage.Files }
+
+func (f lastFile) Put(id string, sealed []byte) error {
+	if err := f.Files.Put(id, sealed); err != nil {
+		return err
+	}
+	self, err := os.FindProcess(os.Getpid())
+	if err == nil {
+		err = self.Kill()
+	}
+	if err != nil {
+		return err
+	}
+	select {} // the signal may take a moment
+}
+
 func shareUntilKilled(dir string, listener func(net.Listener) net.Listener) int {
 	exe, err := os.Executable()
 	if err == nil {
@@ -52,6 +72,9 @@ func shareUntilKilled(dir string, listener func(net.Listener) net.Listener) int 
 		app, e := testApp()
 		if err = e; err == nil {
 			if h, err = OpenShare(context.Background(), dir, exe, 0, app); err == nil {
+				if _, e := os.Stat(dir + diesWithAFile); e == nil {
+					h.pages.Files = lastFile{h.pages.Files}
+				}
 				h.listener = listener(h.listener)
 				fmt.Println(h.Address())
 				err = h.Run(context.Background())
@@ -267,7 +290,7 @@ func TestTwoBrowsersAndAnAgentUseASharedPage(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 
-	visit := s.visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
+	visit := s.pages.Visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
 	read, err := visit.Read(t.Context())
 	must(t, err)
 	revision, _, err := visit.Edit(t.Context(), read.Revision, insert(object{"id": id(33), "type": "paragraph", "text": "From an agent."}).Edit)
@@ -365,7 +388,7 @@ func TestALinkToViewWritesNothing(t *testing.T) {
 	raw, _ := colabmodel.Binary(linkSecret(viewLink), 32)
 	a, err := s.addresses().FindAddress(t.Context(), id(sharedPageID), sha256.Sum256(raw), "browser")
 	must(t, err)
-	visit := s.visit(a)
+	visit := s.pages.Visit(a)
 	if _, _, err := visit.Edit(t.Context(), 1, insert(object{"id": id(36), "type": "paragraph", "text": "x"}).Edit); !errors.Is(err, pageops.ErrViewOnly) {
 		t.Fatal(err)
 	}
@@ -518,7 +541,7 @@ func TestACommentDuringAJoinReachesWhoJoins(t *testing.T) {
 				}
 				s.hub.Lock()
 				for g := range s.guests {
-					if g.who.signer == signerOf(id(editLink), id(kim)) {
+					if g.who.member == id(editLink) && g.who.person == id(kim) {
 						tab = g
 					}
 				}
@@ -566,7 +589,7 @@ func TestAProgramAndABrowserDoNotUndoEachOther(t *testing.T) {
 		return object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": op, "id": id(typedBlock)}}}}
 	}
 	program := func(op string) error {
-		visit := s.visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
+		visit := s.pages.Visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
 		read, err := visit.Read(t.Context())
 		must(t, err)
 		_, _, err = visit.Edit(t.Context(), read.Revision, edit(op))
@@ -622,7 +645,7 @@ func TestAnAddressOpensOnePageUntilItEnds(t *testing.T) {
 
 	editor, viewer := s.tabJoined(editLink, sam, 81), s.tab(viewLink, kim)
 	viewer.joinAs("")
-	visit := s.visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
+	visit := s.pages.Visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
 	for range 2 {
 		s.owner("DELETE", "addresses/"+id(editLink), nil, 204)
 	}
@@ -747,10 +770,12 @@ func TestAnIDOfAnotherPageIsTaken(t *testing.T) {
 		t.Fatal(text)
 	}
 
-	// The addresses were refused, so the page has none. It can be completed, and
-	// not become another one.
+	// The addresses were refused, so there is no page, and no file of it.
 	post(409, otherSharedPage, plan("Two", givenLink(editLink, true, "browser", "")))
-	post(409, otherSharedPage, plan("Not two", other))
+	s.owner("GET", "pages/"+id(otherSharedPage), nil, 404)
+	if left, err := os.ReadDir(filepath.Join(s.dir, "colab", filesFolder)); err != nil || len(left) != 1 {
+		t.Fatal(left, err)
+	}
 	post(204, otherSharedPage, plan("Two", other))
 	if code, _ := s.ask("GET", "/api/guest/"+id(otherSharedPage), linkSecret(viewLink), nil, nil); code != 200 {
 		t.Fatal(code)
@@ -790,41 +815,14 @@ func TestAPageIsSharedAgainAfterItStopped(t *testing.T) {
 	}
 }
 
-func (s *runningShare) usage() page.Usage {
-	s.t.Helper()
-	v := must2(s.Server.owner.Read(s.t.Context(), id(sharedPageID)))(s.t)
-	return must2(v.Usage(s.local.ID))(s.t)
-}
-
-// fillTo writes small changes of a visitor past the service, until the page
-// holds n that nothing has combined: as after as many comments, in a moment.
-func (s *runningShare) fillTo(n int, who visitor) {
-	s.t.Helper()
-	s.writer.Lock()
-	defer s.writer.Unlock()
-	defer s.pause(id(sharedPageID))()
-	owner := s.Server.owner
-	w := must2(owner.GuestWriter(s.t.Context(), who.signer))(s.t)
-	snap := must2(owner.Store.Snapshot(s.t.Context(), owner.Key, id(sharedPageID)))(s.t)
-	for _, e := range smallUpdates(s.t, snap, s.Space(), id(sharedPageID), w, n-s.usage().Updates) {
-		must2(owner.Store.Append(s.t.Context(), e, false))(s.t)
-	}
-	if u := s.usage(); u.Updates != n || n > u.UpdateLimit {
-		s.t.Fatal(u)
-	}
-}
-
 func TestAPageTakesCommentsBeyondWhatItHoldsUncombined(t *testing.T) {
 	dir := newShareFolder(t)
 	s := startShare(t, dir)
 	s.sharePlan()
-	agent := s.visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
+	agent := s.pages.Visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
 	browser := must2(s.addresses().OpenAddress(t.Context(), id(editLink)))(t)
-	const each = 12
+	const each = 105 // together they pass the 200 changes of a page
 	for n := range each {
-		if n == 6 || n == 9 { // twice the next comments pass the 200 changes of a page
-			s.fillTo(198, s.visitorOf(browser, id(3000)))
-		}
 		must(t, agent.Comment(t.Context(), id(1000+n), pageops.Written{Block: id(typedBlock), Text: fmt.Sprint("Agent ", n)}))
 		// Six people, who have a writer each.
 		must(t, s.guestComment(t.Context(), s.visitorOf(browser, id(3000+n%6)), "Visitor", id(2000+n), page.GuestComment{Block: id(typedBlock), Body: fmt.Sprint("Person ", n)}))
@@ -840,9 +838,6 @@ func TestAPageTakesCommentsBeyondWhatItHoldsUncombined(t *testing.T) {
 		}
 	}
 	check(s)
-	if u := s.usage(); u.Updates >= 100 {
-		t.Fatal("nothing was combined", u)
-	}
 	// The first comment is combined by now, and is still its writer's.
 	of := func(threads []page.Thread, body string) int {
 		return slices.IndexFunc(threads, func(t page.Thread) bool { return t.Comments[0].Body == body })
@@ -862,7 +857,7 @@ func TestOneLargeEditIsKeptAndTheServiceGoesOn(t *testing.T) {
 	dir := newShareFolder(t)
 	s := startShare(t, dir)
 	s.sharePlan()
-	agent := s.visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
+	agent := s.pages.Visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
 	var ops []any
 	for n := range 6 {
 		ops = append(ops, object{"op": "insert", "id": id(6000 + n), "type": "paragraph", "text": strings.Repeat("w", 50_000)})
@@ -933,7 +928,6 @@ func TestALargePasteIsWholeOnBothPages(t *testing.T) {
 
 func TestEveryPageThatColabHoldsCanBeShared(t *testing.T) {
 	s := startShare(t, newShareFolder(t))
-	must(t, s.Server.owner.Decoder.SetDeadline(heldDeadline)) // this is about the size, also on a busy host
 	// JSON writes each of these characters as six bytes.
 	text := bytes.Trim(wire(t, strings.Repeat("<&>", 12_000)), `"`)
 	one := wire(t, blocksOf(t, object{"op": "insert", "id": id(typedBlock), "type": "paragraph", "text": "TEXT"})[id(typedBlock)])
@@ -962,7 +956,7 @@ func TestACommentIsTakenWhileOthersChangeThePage(t *testing.T) {
 	var editors sync.WaitGroup
 	for e := range 3 {
 		editors.Go(func() {
-			agent := s.visit(a)
+			agent := s.pages.Visit(a)
 			for n := 0; ; n++ {
 				select {
 				case <-done:
@@ -980,7 +974,7 @@ func TestACommentIsTakenWhileOthersChangeThePage(t *testing.T) {
 			}
 		})
 	}
-	agent := s.visit(a)
+	agent := s.pages.Visit(a)
 	const comments = 60
 	for n := range comments {
 		if err := agent.Comment(t.Context(), id(1000+n), pageops.Written{Block: id(typedBlock), Text: fmt.Sprint("Comment ", n)}); err != nil {
@@ -1093,7 +1087,7 @@ func TestAShareServiceTakesOnlyItsOwnFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.stop()
-	if serve, err := Bind(t.Context(), s.dir, exe, app); !errors.Is(err, colabstore.ErrShared) {
+	if serve, err := Bind(t.Context(), s.dir, exe, app); !errors.Is(err, errIsShared) {
 		t.Fatal(serve, err)
 	}
 	open := newShareFolder(t)
@@ -1108,9 +1102,100 @@ func TestAShareServiceTakesOnlyItsOwnFolder(t *testing.T) {
 	}
 	must(t, os.Chmod(fixed, 0o700))
 	normal := start(t)
-	if _, err := OpenShare(t.Context(), normal.root, exe, 0, app); err == nil {
-		t.Fatal("a normal Colab was taken")
+	if _, err := OpenShare(t.Context(), normal.root, exe, 0, app); !errors.Is(err, errNotShared) {
+		t.Fatal("a normal Colab was taken", err)
 	}
+	// An earlier build kept its pages in space.db.
+	must(t, os.WriteFile(filepath.Join(s.dir, "colab", "space.db"), []byte("pages"), 0o600))
+	before, whole := tree(t, s.dir), must2(filepath.EvalSymlinks(s.dir))(t)
+	_, err = OpenShare(t.Context(), s.dir, exe, 0, app)
+	if err == nil || !strings.Contains(err.Error(), "tmt colab share-service '"+whole+"'") || !strings.Contains(err.Error(), "tmt colab share stop PAGE") {
+		t.Fatal(err)
+	}
+	if after := tree(t, s.dir); !maps.Equal(before, after) {
+		t.Fatal("the refusal changed the folder", before, after)
+	}
+}
+
+func TestAShareServiceKeepsWhatIsLeftOfALostPageStore(t *testing.T) {
+	exe, err := os.Executable()
+	must(t, err)
+	app, err := testApp()
+	must(t, err)
+	s := startShare(t, newShareFolder(t))
+	s.sharePlan()
+	s.stop()
+	folder := filepath.Join(must2(filepath.EvalSymlinks(s.dir))(t), "colab")
+	database := filepath.Join(folder, pagestore.DatabaseName)
+	whole, err := os.ReadFile(database)
+	must(t, err)
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if err = os.Remove(database + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	refused := func(left string) {
+		t.Helper()
+		before := tree(t, s.dir)
+		h, err := OpenShare(t.Context(), s.dir, exe, 0, app)
+		if err == nil {
+			must(t, h.Close())
+			t.Fatal("it started without its pages")
+		}
+		for _, part := range []string{"nothing in", "colab/pages.db", "colab/" + left + " is still there", "tmt colab share-service BACKUP", "-new'"} {
+			if !strings.Contains(err.Error(), part) {
+				t.Fatalf("%q is not in: %v", part, err)
+			}
+		}
+		if !maps.Equal(before, tree(t, s.dir)) {
+			t.Fatal("the refusal changed the folder")
+		}
+	}
+	refused(filesFolder)
+	kept, away := filepath.Join(folder, filesFolder), filepath.Join(t.TempDir(), filesFolder)
+	must(t, os.Rename(kept, away))
+	refused(shareKeyName)
+	must(t, os.Rename(away, kept))
+
+	files := tree(t, kept)
+	if len(files) != 1 {
+		t.Fatal(files)
+	}
+	must(t, os.WriteFile(database, nil, 0o600)) // a store without any page
+	startShare(t, s.dir).stop()
+	if !maps.Equal(files, tree(t, kept)) {
+		t.Fatal("a start with an empty store removed files")
+	}
+
+	must(t, os.WriteFile(database, whole, 0o600)) // put back, everything is there
+	again := startShare(t, s.dir)
+	again.read(200)
+	if code, raw := again.ask("GET", "/api/guest/"+id(sharedPageID)+"/files/"+id(pictureID), linkSecret(editLink), nil, nil); code != 200 || !bytes.Equal(raw, picture) {
+		t.Fatal(code)
+	}
+	again.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses", nil, 204)
+	again.owner("DELETE", "pages/"+id(sharedPageID), nil, 204)
+	again.stop()
+	must(t, os.WriteFile(filepath.Join(kept, id(77)), []byte("left by a kill"), 0o600))
+	startShare(t, s.dir).stop()
+	if left := tree(t, kept); len(left) != 0 {
+		t.Fatal("files stayed after the service removed its last page", left)
+	}
+}
+
+// tree is every file below a folder with its content.
+func tree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	must(t, filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		out[path] = string(raw)
+		return err
+	}))
+	return out
 }
 
 // killedShare starts the service as a process of its own.
@@ -1214,9 +1299,54 @@ func TestWhatWasConfirmedLastsThroughAKillAndACopy(t *testing.T) {
 	}
 }
 
-func TestABackupOfARunningShareServiceStarts(t *testing.T) {
-	exe, err := os.Executable()
+func TestAKillBetweenAPagesFilesAndItsTextLeavesNoPage(t *testing.T) {
+	s := &sharer{t: t, dir: newShareFolder(t)}
+	must(t, os.WriteFile(s.dir+diesWithAFile, nil, 0o600))
+	kill := s.killedShare()
+	page := object{"title": "Plan", "blocks": planBlocks(t), "addresses": []givenAddress{givenLink(editLink, true, "browser", "")}}
+	files := map[string][]byte{id(pictureID): picture}
+	body, header := s.publishForm(page, files)
+	r, err := http.NewRequestWithContext(t.Context(), "POST", s.base+"/owner/pages/"+id(sharedPageID), body)
 	must(t, err)
+	r.Header = header.Clone()
+	r.Header.Set("Authorization", "Bearer "+s.ownerKey)
+	if resp, err := http.DefaultClient.Do(r); err == nil {
+		resp.Body.Close()
+		t.Fatal("the service answered", resp.StatusCode)
+	}
+	kill()
+	stored := func() int {
+		t.Helper()
+		names, err := os.ReadDir(filepath.Join(s.dir, "colab", filesFolder))
+		must(t, err)
+		return len(names)
+	}
+	if stored() != 1 {
+		t.Fatal("the kill came before the file:", stored())
+	}
+	must(t, os.Remove(s.dir+diesWithAFile))
+	kill = s.killedShare()
+	s.read(404)
+	if code, _ := s.ask("GET", "/api/guest/"+id(sharedPageID), linkSecret(editLink), nil, nil); code != 401 {
+		t.Fatal("an address without a page opened", code)
+	}
+	if stored() != 1 { // the store never had a page, so the file could be of a lost one
+		t.Fatal("files beside an empty store:", stored())
+	}
+	if code, raw := s.post(sharedPageID, page, files); code != 204 {
+		t.Fatal(code, string(raw))
+	}
+	kill()
+	kill = s.killedShare()
+	if stored() != 1 {
+		t.Fatal("files of no page stayed:", stored())
+	}
+	if code, raw := s.ask("GET", "/api/guest/"+id(sharedPageID)+"/files/"+id(pictureID), linkSecret(editLink), nil, nil); code != 200 || !bytes.Equal(raw, picture) {
+		t.Fatal(code)
+	}
+}
+
+func TestABackupOfARunningShareServiceStarts(t *testing.T) {
 	s := &sharer{t: t, dir: newShareFolder(t)}
 	s.killedShare()
 	s.sharePlan()
@@ -1224,7 +1354,7 @@ func TestABackupOfARunningShareServiceStarts(t *testing.T) {
 	tab.send(typed("Saved. "))
 	tab.changed()
 	to := newShareFolder(t)
-	report, err := BackupShare(t.Context(), s.dir, exe, to)
+	report, err := BackupShare(t.Context(), s.dir, to)
 	must(t, err)
 	if report.Pages != 1 || report.Attachments != 1 {
 		t.Fatalf("%+v", report)
@@ -1243,16 +1373,16 @@ func TestABackupOfARunningShareServiceStarts(t *testing.T) {
 	if code, raw := again.ask("GET", "/api/guest/"+id(sharedPageID)+"/files/"+id(pictureID), linkSecret(viewLink), nil, nil); code != 200 || !bytes.Equal(raw, picture) {
 		t.Fatal(code)
 	}
-	if _, err = BackupShare(t.Context(), s.dir, exe, to); !errors.Is(err, ErrBackup) {
+	if _, err = BackupShare(t.Context(), s.dir, to); !errors.Is(err, ErrBackup) {
 		t.Fatal(err)
 	}
-	if _, err = BackupShare(t.Context(), start(t).root, exe, newShareFolder(t)); !errors.Is(err, ErrBackup) {
+	if _, err = BackupShare(t.Context(), start(t).root, newShareFolder(t)); !errors.Is(err, ErrBackup) {
 		t.Fatal("a normal Colab was copied as a service")
 	}
 }
 
 // fullDisk is a store for files on a disk without room.
-type fullDisk struct{ FileStore }
+type fullDisk struct{ sharepage.Files }
 
 func (fullDisk) Put(string, []byte) error { return &os.PathError{Op: "write", Err: sys.ErrDiskFull} }
 
@@ -1305,13 +1435,13 @@ func TestAPageWhoseFilesFindNoRoomIsNotPublished(t *testing.T) {
 	s := startShare(t, newShareFolder(t))
 	whole := object{"title": "Plan", "blocks": planBlocks(t), "addresses": []givenAddress{givenLink(editLink, true, "browser", "")}}
 	files := map[string][]byte{id(pictureID): picture}
-	folder := s.files
-	s.files = fullDisk{folder}
+	folder := s.pages.Files
+	s.pages.Files = fullDisk{folder}
 	if code, raw := s.post(sharedPageID, whole, files); code != 507 || string(raw) != `{"code":"SHARE_DISK"}` {
 		t.Fatal(code, string(raw))
 	}
 	s.read(404)
-	s.files = folder
+	s.pages.Files = folder
 	if code, raw := s.post(sharedPageID, whole, files); code != 204 {
 		t.Fatal(code, string(raw))
 	}

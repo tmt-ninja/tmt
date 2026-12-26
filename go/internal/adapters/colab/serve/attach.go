@@ -161,22 +161,6 @@ func (s *Server) attachRun(ctx context.Context, body []byte) (any, error) {
 // takes the serve's single writer and commits under the broadcast hub.
 type nativePage struct{ s *Server }
 
-// heldPage is the page for a caller that has the writer and has the page wait,
-// so that nothing is written between its steps.
-type heldPage struct{ nativePage }
-
-func (h heldPage) Capture(ctx context.Context, id string) (objectchannel.Cut, error) {
-	return h.capture(ctx, id)
-}
-
-func (h heldPage) PublishProof(ctx context.Context, base string, proofs ...colabmodel.AttachmentPublication) error {
-	return h.publishProof(ctx, h.commitHeld, base, proofs)
-}
-
-func (h heldPage) PublishList(ctx context.Context, id, base string, source [32]byte, change colabmodel.DocumentAttachmentChange) error {
-	return h.publishList(ctx, h.commitHeld, id, base, source, change)
-}
-
 type committing func(context.Context, string, func(*page.View) (*page.Publication, error)) error
 
 // A read takes no lock: it folds one snapshot, and the decoder serializes its

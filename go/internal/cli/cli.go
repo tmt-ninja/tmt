@@ -575,6 +575,8 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return publish(stdout, stderr, app.runRestart(ctx, root, invocation, stderr), invocation.json)
 	case "__member-operation":
 		return app.runMemberOperationWorker(ctx, root, invocation, stdout)
+	case takeOverCommand:
+		return app.runTakeOver(ctx, root, invocation, stdout)
 	case "__hook":
 		if invocation.has("caller-session") {
 			return app.runCallerSessionWorker(ctx, root, invocation, stderr)

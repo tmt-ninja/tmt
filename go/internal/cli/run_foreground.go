@@ -613,9 +613,11 @@ observeLaunch:
 	if admitted != nil && child.ProcessState != nil {
 		replaced, err := finishLaunchState(ctx, root, store, launchStoreClosed, *admitted, intent.Driver, child.Process.Pid, observer.Observe)
 		switch {
+		case storage.IsNewerSchema(err) && app.operationLaunch != nil:
+			// Not worth a word when a restart stopped this agent: runMemberLaunch.
+			app.operationLaunch.unrecorded = true
 		case storage.IsNewerSchema(err):
-			_ = warn(stderr, "command exited, but a newer "+flavor.Binary+" upgraded identity storage while it ran, so this exit was not recorded; no command was retried.")
-			_ = clistyle.WriteHint(stderr, outputTerminal(stderr), "to continue this pane's remembered session, use the current "+flavor.Binary+": "+flavor.Binary+" resume")
+			warnUnrecordedExit(stderr)
 		case err != nil:
 			_ = warn(stderr, "command exited, but its final state could not be stored; no command was retried.")
 		case replaced && !app.restarting(ctx, root, admitted.IdentityID):

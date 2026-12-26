@@ -56,7 +56,6 @@ type Server struct {
 	peers        map[*peer]bool
 	guests       map[*guestPeer]bool // under hub; nil unless this serve is a hub
 	guestGone    chan struct{}       // a removal that Remote has to hear of
-	files        FileStore           // a share service's files; nil in any other serve
 	readers      readerSessions
 	attach       attachSlots
 	tunnels      sync.WaitGroup
@@ -88,12 +87,10 @@ func (s *Server) Catalog(ctx context.Context) (*colabstore.Catalog, error) {
 }
 
 // A checked copy uses the original's key. A move opens the stores itself
-// under the same lock, before applying either setting. A share service has a
-// space of its own kind.
+// under the same lock, before applying either setting.
 type opening struct {
-	key   *pagestore.KeyFile
-	move  bool
-	share bool
+	key  *pagestore.KeyFile
+	move bool
 }
 
 func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...opening) (*Server, error) {
@@ -112,6 +109,9 @@ func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...open
 			s.release()
 		}
 	}()
+	if err = refuseShared(root); err != nil {
+		return nil, err
+	}
 	s.owner.Decoder, err = colabdecoder.NewOwner(exe)
 	if err != nil {
 		return nil, err
@@ -120,12 +120,7 @@ func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...open
 	if err != nil {
 		return nil, err
 	}
-	if len(copy) > 0 && copy[0].share {
-		s.owner.Store, err = colabstore.OpenShared(ctx, root)
-	} else {
-		s.owner.Store, err = colabstore.Open(ctx, root, nil)
-	}
-	if err != nil {
+	if s.owner.Store, err = colabstore.Open(ctx, root, nil); err != nil {
 		return nil, err
 	}
 	s.local.ID, s.local.Seed, err = s.owner.Store.LocalWriter(ctx, s.owner.Key)

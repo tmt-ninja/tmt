@@ -1008,7 +1008,12 @@ checks, one handoff request and one TERM. A detached worker records the
 operation turn, asks for the handoff when the conversation will change, and stops the old
 agent. The launcher that ran that agent sees it end, claims the operation and runs the
 ordinary `tmt resume` in its place, so the pane, folder and environment stay. The worker
-never types into a pane. When no launcher is left, the built-in host relaunches the
+never types into a pane. A launcher runs for as
+long as its agent, so an update can leave it with a store that it cannot read: it then asks the
+installed `tmt` to claim the operation (`__member-take-over <identity-id> <pid> <start>`, which
+answers the words of the resume as one JSON array) and runs that. For a tmux launcher that ended
+without a claim, the worker starts the agent in the place of the pane's shell, only when that same
+shell is at its prompt with nothing below it; a new shell follows the agent. When no launcher is left, the built-in host relaunches the
 member's own terminal, a host with a launch template opens a pane, and any other host
 fails with the command to run. An agent that the TERM did not end within the stop's 10 seconds
 has 20 more: when it ends in them the restart goes on, else it fails and names the command

@@ -30,10 +30,6 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 		// No writes: do not require an exclusive lock just to close this check.
 		return tx.Rollback()
 	}
-	_, shared, err := formatNumber(ctx, tx)
-	if err != nil {
-		return err
-	}
 	if start != 0 {
 		if err := schemacopy.Take(ctx, path, start); err != nil {
 			return &BackupError{Err: err}
@@ -54,7 +50,7 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 				return err
 			}
 		}
-		if err := setFormat(ctx, tx, uint32(version), shared); err != nil {
+		if err := setFormat(ctx, tx, version); err != nil {
 			return err
 		}
 	}

@@ -1473,6 +1473,10 @@ func (p bindingPresence) writeDetail(w io.Writer) error {
 	if err := p.session.Learning.writeWarning(w, term, ""); err != nil {
 		return err
 	}
+	if o := p.operation; o != nil && o.State == core.OperationDone && o.Reason != "" {
+		// The member came back in another place.
+		return clistyle.WriteWarning(w, term, fmt.Sprintf("The last %s is done. %s", o.Kind, o.Reason), "")
+	}
 	return p.writeFailedOperation(w, term)
 }
 

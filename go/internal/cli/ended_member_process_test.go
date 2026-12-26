@@ -20,6 +20,14 @@ import (
 // host, whose fake agent runs. Everything that starts from it ends with the test.
 func newBuiltInWorld(t *testing.T, name string) *restartWorld {
 	t.Helper()
+	tmt := filepath.Join(t.TempDir(), flavor.Binary)
+	buildPrivateFixture(t, t.Context(), tmt, "../../cmd/tmt")
+	return newBuiltInWorldOf(t, name, tmt)
+}
+
+// newBuiltInWorldOf starts the member with its own link to the program built.
+func newBuiltInWorldOf(t *testing.T, name, built string) *restartWorld {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "tmt-end-")
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +40,9 @@ func newBuiltInWorld(t *testing.T, name string) *restartWorld {
 		}
 	}
 	tmt := filepath.Join(bin, flavor.Binary)
-	buildPrivateFixture(t, t.Context(), tmt, "../../cmd/tmt")
+	if err := os.Link(built, tmt); err != nil {
+		t.Fatal(err)
+	}
 	buildPrivateFixture(t, t.Context(), filepath.Join(bin, "tmt-ops"), "../../cmd/tmt-ops")
 	buildPrivateFixture(t, t.Context(), filepath.Join(bin, "claude"), "../../test/fixtures/fakeagent")
 	w := newRestartWorldIn(t, world, tmt, bin)
