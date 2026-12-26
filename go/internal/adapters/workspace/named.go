@@ -43,7 +43,7 @@ func saveNamed(root home.Root, key, name string, read namedReader) (SnapshotEntr
 	if !validSnapshotName(name) {
 		return SnapshotEntry{}, ErrInvalidSelector
 	}
-	store, err := openPublicationKey(root, key)
+	store, err := awaitPublicationKey(root, key)
 	if err != nil {
 		return SnapshotEntry{}, err
 	}
@@ -89,7 +89,7 @@ func removeNamed(root home.Root, key, name string, read namedReader) error {
 	if !validSnapshotName(name) {
 		return ErrInvalidSelector
 	}
-	store, err := openPublicationKey(root, key)
+	store, err := awaitPublicationKey(root, key)
 	if err != nil {
 		return err
 	}

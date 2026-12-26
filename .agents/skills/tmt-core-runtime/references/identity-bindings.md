@@ -671,10 +671,12 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   caller it cannot verify is that failure line, not a silent success; a turn end stays
   silent. External caller discovery and server-incarnation verification use the earlier of
   the hook's absolute deadline and each operation's existing cap.
-  Hook storage opens wait at most 500 ms. Verified managed Claude SessionStart
-  and embedded Codex lifecycle writes can use the remaining worker budget less
-  100 ms for commit and context completion. Budget exhaustion keeps the
-  unavailable-context behavior.
+  Hook storage opens wait at most 500 ms. Verified managed Claude SessionStart,
+  Pi start and embedded Codex lifecycle writes, before or after launch admission, can use the
+  remaining worker budget less 100 ms for commit and context completion. A start that waited
+  through its own launch admission is learned on that admitted binding, and an admission takes
+  its time only once it holds the writer, so a start staged before it is never later. Budget exhaustion
+  keeps the unavailable-context behavior.
 - With its provisioned queue, Stop durably enqueues capture without taking the Core writer;
   an otherwise current main store with an unavailable queue keeps bounded direct capture. Its finite flusher owns
   capture ingestion, the existing consented Stop usage follow-up and terminal launch diagnostic;
