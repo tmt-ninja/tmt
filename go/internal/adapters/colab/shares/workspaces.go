@@ -52,6 +52,9 @@ type Workspace struct {
 	Registration uint64 `json:"registration,omitempty"`
 	// Closed is a hosted service that a person shut down.
 	Closed bool `json:"closed,omitempty"`
+	// Registration is this computer's number at a hosted service, which takes no
+	// other. Each new key raises it; 0 is none.
+	Registration uint64 `json:"registration,omitempty"`
 	// Access is what a hosted service is closed with.
 	Access *Access `json:"access,omitempty"`
 }

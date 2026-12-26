@@ -19,6 +19,7 @@ var concurrentPackages = []string{
 	"internal/adapters/pty",
 	"internal/adapters/release",
 	"internal/adapters/remote/door",
+	"internal/adapters/remote/line",
 	"internal/adapters/remote/objecthub",
 	"internal/adapters/tick",
 	"internal/extobjects/carrier",

@@ -4,6 +4,10 @@
 const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 const encoder = new TextEncoder();
 const MINUTE = 60000;
+// A line is let in for this long, and traffic never moves that.
+const longest = 15 * MINUTE;
+// How long the Mac has for an answer.
+const patience = 5000;
 const replaced = 4001,
   unknownVersion = 4002;
 
@@ -16,22 +20,21 @@ function members(value, ...names) {
 
 export class Mac {
   asked = []; // when the questions of the last minute were sent
-  waiting; // the one question that is open, {ws, nonce, answer, settle, fail}
+  waiting; // the one question that is open, {ws, nonce, by, answer, settle, fail}
   constructor(index) {
     this.index = index;
   }
   // A deployment keeps the sockets of a sleeping object, so a line is held
   // against the settings each time and not only when it opens. Its times are
   // checked here too: a timer would keep the object awake.
-  stands(a) {
+  current(a) {
     const { env } = this.index;
     return (
-      env.CLOSED === 'false' &&
-      a?.registration === env.REGISTRATION &&
-      a.key === env.OWNER_SHA256 &&
-      a.until > Date.now() &&
-      (a.hello || a.by > Date.now())
+      env.CLOSED === 'false' && a?.registration === env.REGISTRATION && a.key === env.OWNER_SHA256
     );
+  }
+  stands(a) {
+    return this.current(a) && a.until > Date.now() && (a.hello || a.by > Date.now());
   }
   lines() {
     return this.index.ctx
@@ -54,8 +57,9 @@ export class Mac {
     const [client, ws] = Object.values(new WebSocketPair());
     this.index.ctx.acceptWebSocket(ws, ['mac']);
     const { REGISTRATION: registration, OWNER_SHA256: key } = this.index.env;
-    const until = Number(req.headers.get('X-Colab-Until'));
-    ws.serializeAttachment({ registration, key, until, by: Date.now() + 10000 });
+    const now = Date.now();
+    const until = Math.min(Number(req.headers.get('X-Colab-Until')), now + longest);
+    ws.serializeAttachment({ registration, key, until, by: now + 10000 });
     return new Response(null, {
       status: 101,
       webSocket: client,
@@ -71,8 +75,11 @@ export class Mac {
     }
   }
   async question() {
+    // The present Mac's line that ran out says nothing about the Mac.
+    const ranOut = this.lines().some(({ a }) => a?.hello && this.current(a) && !this.stands(a));
     this.sweep();
     const line = this.lines().find(({ a }) => a?.hello)?.ws;
+    if (!line && ranOut) throw Error('ran out');
     if (!line) return 'silent';
     if (this.waiting) return this.waiting.answer;
     const now = Date.now();
@@ -84,10 +91,17 @@ export class Mac {
       omitPadding: true,
     });
     const { promise: answer, resolve: settle, reject: fail } = Promise.withResolvers();
-    const question = (this.waiting = { ws: line, nonce, answer, settle, fail });
+    const question = (this.waiting = {
+      ws: line,
+      nonce,
+      by: now + patience,
+      answer,
+      settle,
+      fail,
+    });
     const timer = setTimeout(
       () => (this.stands(line.deserializeAttachment()) ? settle('silent') : fail(Error('changed'))),
-      5000
+      patience
     );
     try {
       line.send(JSON.stringify({ channel: 0, type: 'ask', nonce }));
@@ -128,8 +142,9 @@ export class Mac {
       )
         return this.end(ws, 1008);
       // One that comes late answers nothing.
-      if (this.waiting?.ws === ws && this.waiting.nonce === said.nonce)
-        this.waiting.settle('answers');
+      const open = this.waiting;
+      if (open?.ws === ws && open.nonce === said.nonce && Date.now() < open.by)
+        open.settle('answers');
     } catch {
       this.end(ws, 1008);
     }

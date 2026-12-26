@@ -54,6 +54,7 @@ func TestDiscoveryRejectsMalformedPeers(t *testing.T) {
 		"host":      `{"running":true,"origin":"http://localhost:12345","path":"/r/k7qxm4tz2pbwn6rh"}`,
 		"prefix":    `{"running":true,"origin":"http://127.0.0.1:12345","path":"/r/foo"}`,
 		"stopped":   `{"running":false,"lastPort":null}`, "error shape": `{"error":{"code":"REMOTE_IO","message":"x","extra":1}}`,
+		"sharing state": `{` + fields + `,"sharing":"none"}`, "sharing shape": `{` + fields + `,"sharing":{}}`,
 		"error code": `{"error":{"code":"BAD","message":"x"}}`} {
 		t.Run(name, func(t *testing.T) {
 			c, _ := reply(t, line)
@@ -76,6 +77,20 @@ func TestDiscoveryRejectsMalformedPeers(t *testing.T) {
 		})
 	}
 }
+
+func TestStatusTellsOfTheSharingLine(t *testing.T) {
+	for _, state := range []string{"trying", "connected", "refused"} {
+		line := `{` + fields + `,"sharing":"` + state + `"}`
+		c, _ := reply(t, line)
+		if got, err := c.Status(t.Context(), Ordinary); err != nil || string(got["sharing"]) != `"`+state+`"` {
+			t.Errorf("%s: %v %v", state, got, err)
+		}
+		c, _ = reply(t, line)
+		_, err := c.Status(t.Context(), Machine)
+		code(t, err, "REMOTE_IO")
+	}
+}
+
 func TestAbsentOwnerAndConnectedErrorStayDistinct(t *testing.T) {
 	c := Client{Directory: filepath.Join(root(t), "remote")}
 	if got, err := c.Status(t.Context(), Ordinary); err != nil || got != nil {

@@ -1510,6 +1510,11 @@ access. `origin` and `path` have no trailing slash; mounted Colab URLs are
 {"running":false,"lastPort":49152}
 ```
 
+The running form of this plain status alone has two optional keys: `origins` while a network
+entry is open, and `sharing` where a hosted sharing service is set up. That is `connected`,
+`trying` or `refused`, for the [line to that service](../extensions/tmt-colab/contracts/share-service-v1.md#whether-the-mac-answers).
+It names no address and no secret.
+
 `lastPort` is the remembered nonzero integer port, or `null` if none has been recorded. It is
 advisory, not a live address. Live `origin` and `path` come only from the running serve through its
 owner-only control socket. Stopped inspection creates nothing and does not initialize or migrate

@@ -234,14 +234,15 @@ with exactly these members. `nonce` is 16 random bytes in base64url.
 
 - Channel 0 is the line itself. Another channel or type, a missing or added member and a binary message end the line with 1008, on either side.
 - 4002 ends a line whose `version` the service does not know. 4001 ends the older line when a newer one has said hello.
+- A line ends at the end of its sign-in or 15 minutes after it was let in, whichever comes first. Nothing that goes over it moves that. The Mac opens a new one a minute earlier.
 - The Mac sends a ping frame each 45 seconds. The runtime answers it, and the service's object sleeps on.
 - The service holds a line against its present settings, key and sign-in whenever it uses it, as a deployment does not end the connections of an object that sleeps.
 
 **`GET /api/mac`**, for the person, answers `{mac:"answers"}` or `{mac:"silent"}`, and never from an earlier answer:
 
 - `answers`: this question's `nonce` came back within 5 seconds.
-- `silent`: there is no line, or nothing came back in that time.
-- Anything else, as 429 `BUSY` after 20 questions in a minute, 503, or no reply, means that it is **not known**. So does a line or a setting that changed during the question.
+- `silent`: there is no line, or nothing came back in that time. An answer that comes later is dropped.
+- Anything else, as 429 `BUSY` after 20 questions in a minute, 503, or no reply, means that it is **not known**. So does a line that ran out, and a line or a setting that changed during the question.
 
 Questions at the same time share one. The answer proves that Remote runs there and holds the line, not that an agent is free, and not that this browser is on that computer.
 
