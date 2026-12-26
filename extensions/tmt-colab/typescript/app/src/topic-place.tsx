@@ -1,3 +1,4 @@
+import './topic-place.css';
 import type { RegisteredAgent } from './question-registry.js';
 import { text } from './strings.js';
 
@@ -15,7 +16,7 @@ export function TopicPlace({
     <>
       <span>
         {text.topic.placeIn}{' '}
-        <a className="page-meta-author" href={href}>
+        <a className="topic-place-name" href={href}>
           {page || text.unknownPageTitle}
         </a>
       </span>
@@ -24,7 +25,7 @@ export function TopicPlace({
       </span>
       <span>
         {text.pageMeta.owner}{' '}
-        <span className="page-meta-author">{owner?.name ?? text.pageMeta.noOwner}</span>
+        <span className="topic-place-name">{owner?.name ?? text.pageMeta.noOwner}</span>
       </span>
     </>
   );
