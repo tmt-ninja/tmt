@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"io"
 	"math/rand/v2"
 	"net/http"
 	"regexp"
@@ -79,13 +80,13 @@ type Line struct {
 // New returns a line to what target returns, now and later. An error other than
 // ErrNone changes nothing.
 func New(target func() (Target, error)) *Line {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
+	direct := http.DefaultTransport.(*http.Transport).Clone()
+	direct.Proxy = nil
 	l := &Line{
 		Look: 30 * time.Second, First: time.Second, Longest: 5 * time.Minute, Settled: time.Minute,
 		Ping: 45 * time.Second, PingWait: 10 * time.Second, target: target,
 		// A redirect or a proxy would carry the secrets to another place.
-		client: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		client: &http.Client{Transport: direct, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 	l.state.Store(None)
 	return l
@@ -154,8 +155,17 @@ func (l *Line) follow(ctx context.Context, target Target) (context.Context, func
 func (l *Line) hold(ctx context.Context, target Target) (refused bool) {
 	dial, cancel := context.WithTimeout(ctx, dialWait)
 	defer cancel()
+	var wire io.Closer
+	client := *l.client
+	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		reply, err := l.client.Transport.RoundTrip(r)
+		if err == nil {
+			wire = reply.Body
+		}
+		return reply, err
+	})
 	c, reply, err := websocket.Dial(dial, target.Address+"/owner/line", &websocket.DialOptions{
-		HTTPClient: l.client, HTTPHeader: target.header(), Subprotocols: []string{protocol},
+		HTTPClient: &client, HTTPHeader: target.header(), Subprotocols: []string{protocol},
 	})
 	if err != nil {
 		if reply != nil {
@@ -172,9 +182,9 @@ func (l *Line) hold(ctx context.Context, target Target) (refused bool) {
 	}
 	c.SetReadLimit(messageBytes)
 
-	// Close waits for the peer, and nothing but the end of a read cuts it short. So
-	// one goroutine closes while this one reads on.
-	reads, cut := context.WithCancel(context.Background())
+	// The library's Close waits long for the peer, and its CloseNow then waits for
+	// that. Only the end of the connection below them cuts both short.
+	cut := func() { _ = wire.Close() }
 	stands, end := context.WithCancelCause(ctx)
 	var beside sync.WaitGroup
 	defer beside.Wait()
@@ -193,13 +203,13 @@ func (l *Line) hold(ctx context.Context, target Target) (refused bool) {
 		defer late.Stop()
 		_ = c.Close(code, "")
 	})
-	if !write(reads, c, message{Type: "hello", Version: 1}) {
+	if !write(c, message{Type: "hello", Version: 1}) {
 		return false
 	}
 	silent := time.AfterFunc(welcomeWait, cut)
 	defer silent.Stop()
 	for welcomed := false; ; {
-		kind, raw, err := c.Read(reads)
+		kind, raw, err := c.Read(context.Background())
 		if err != nil {
 			code := websocket.CloseStatus(err)
 			return code == replaced || code == version
@@ -215,7 +225,7 @@ func (l *Line) hold(ctx context.Context, target Target) (refused bool) {
 			l.state.Store(Connected)
 			beside.Go(func() { l.ping(stands, c, cut) })
 		case ok && welcomed && said.Type == "ask":
-			if !write(reads, c, message{Type: "answer", Nonce: said.Nonce}) {
+			if !write(c, message{Type: "answer", Nonce: said.Nonce}) {
 				return false
 			}
 		default:
@@ -240,6 +250,10 @@ func (l *Line) ping(ctx context.Context, c *websocket.Conn, cut func()) {
 		}
 	}
 }
+
+type transport func(*http.Request) (*http.Response, error)
+
+func (t transport) RoundTrip(r *http.Request) (*http.Response, error) { return t(r) }
 
 type message struct {
 	Channel int    `json:"channel"`
@@ -274,12 +288,12 @@ func parse(kind websocket.MessageType, raw []byte) (message, bool) {
 	return message{}, false
 }
 
-func write(ctx context.Context, c *websocket.Conn, m message) bool {
+func write(c *websocket.Conn, m message) bool {
 	raw, err := json.Marshal(m)
 	if err != nil {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(ctx, dialWait)
+	ctx, cancel := context.WithTimeout(context.Background(), dialWait)
 	defer cancel()
 	return c.Write(ctx, websocket.MessageText, raw) == nil
 }
