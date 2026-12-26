@@ -808,11 +808,20 @@ export const text = {
   filesRemoveTitle: (filename: string) => `Remove ${filename}?`,
   filesRemoveHint:
     'The file reference will be removed from this page. Files on your computer stay unchanged.',
+  filesRemoveShown: (places: number) =>
+    places === 1
+      ? 'The page shows this file, and its picture or card there is removed with it. Files on your computer stay unchanged.'
+      : `The page shows this file in ${places} places. Its pictures or cards there are removed with it. Files on your computer stay unchanged.`,
+  filesRemoveAmong:
+    'A gallery or a mockup on the page shows this file with other things. Take it out there first, then remove it here.',
   filesRemoveConfirm: 'Remove file',
   filesCancel: 'Cancel',
   filesEmpty: 'No files yet.',
   filesListLabel: 'Page files',
   filesAdd: 'Add to page',
+  filesChooseHintBlocks: 'Stage files here, then add them. They show at the end of the page.',
+  filesAdded: (count: number) =>
+    `${count === 1 ? 'Added' : `${count} files added`} at the end of the page.`,
   filesReady: 'Ready to add',
   filesAgainPageChanged: 'The page changed. Add to upload it again.',
   filesAgainNotStored: 'No longer stored. Add to upload it again.',
@@ -828,6 +837,7 @@ export const text = {
     save: 'Files were not added. The page could not be saved; add them again.',
     source: 'Files were not added. The change in Source could not be saved; look there first.',
     connection: 'Files were not added. The page is not connected; add them again when it is.',
+    because: (reason: string) => `Files were not added. ${reason}`,
   },
   messageAttachmentsLabel: 'Attached files',
   attachmentDownload: 'Download',

@@ -121,7 +121,9 @@ import {
   fileBlock,
   fitsAttachments,
   readBlockFile,
+  storedBlock,
 } from './block-uploads.js';
+import { showsFile } from './blocks-attachments.js';
 import {
   SaveHeld,
   SaveKept,
@@ -621,10 +623,27 @@ const JOINED_OPS = 256;
 interface Unsent {
   ops: BlockOp[];
   stored?: readonly StoredAttachment[];
+  listing?: attachment.DocumentChange;
   /** Whether the person hears of its refusal. */
   tells: boolean;
   sent: Promise<number | void>;
 }
+
+/** The files of a page of blocks, for its Files panel (#9447). */
+export interface PageFiles {
+  /** Lists stored files and shows them at the end of the page. Resolves with the first block. */
+  add(stored: readonly StoredAttachment[]): Promise<string>;
+  /** Takes a file off the page, with the blocks that show only it. */
+  remove(file: attachment.AttachmentDescriptor): Promise<void>;
+}
+/** A block shows the file among other things, so neither can go. */
+export class FileInUse extends Error {}
+
+/** The step that lists stored files, and what takes it back. */
+const added = (stored: readonly StoredAttachment[]) => ({
+  change: { set: stored.map(({ original }) => original.descriptor) },
+  inverse: { remove: stored.map(({ original }) => original.descriptor.attachmentId) },
+});
 
 /** A change that never left, as the block it is for was refused before it. That one told the person. */
 class SaveBehind extends Error {}
@@ -665,7 +684,12 @@ function sending(recovery: BlockDraftSession, { id, cell, base, value }: SentTex
 export function useBlockEditing(
   records: readonly BlockRecord[],
   /** Sends one batch; `stored` files join the page's attachment list in that same batch. */
-  send: (ops: BlockOp[], stored?: readonly StoredAttachment[]) => Promise<number | void>,
+  send: (
+    ops: BlockOp[],
+    stored?: readonly StoredAttachment[],
+    /** A change to that list for files the page knows already: an undo, a redo, a removal. */
+    listing?: attachment.DocumentChange,
+  ) => Promise<number | void>,
   /** The local order of the view `records` came from (`PageView.seq`), when the page gives one. */
   seq?: number,
   /** The page's files, when this tab may add them (#6202). */
@@ -1109,6 +1133,7 @@ export function useBlockEditing(
       stored?: readonly StoredAttachment[],
       report: boolean | ((error: unknown) => void) = stored === undefined,
       pastedBlocks = false,
+      listing?: attachment.DocumentChange,
     ): Promise<boolean> => {
       // Text leaving for the serve is the draft a reload restores until it lands (#6769), whoever
       // sends it (typing, undo, a paste, a picked mention): it is remembered here, and its landing
@@ -1135,6 +1160,8 @@ export function useBlockEditing(
         unsent.current.length >= UNSENT_BATCHES &&
         !stored?.length &&
         !last!.stored?.length &&
+        !listing &&
+        !last!.listing &&
         last!.ops.length + ops.length <= JOINED_OPS &&
         !overRef.current?.([...last!.ops, ...ops]);
       let sent: Promise<number | void>;
@@ -1151,6 +1178,7 @@ export function useBlockEditing(
         const batch: Unsent = {
           ops: [...ops],
           stored,
+          listing,
           tells: report !== false,
           sent: Promise.resolve(),
         };
@@ -1161,7 +1189,7 @@ export function useBlockEditing(
           const gone = (id: unknown) =>
             absent.current.has(id as string) && !pageRef.current.get(id as string);
           if (batch.ops.some((op) => Object.values(op).some(gone))) throw new SaveBehind();
-          return sendRef.current(batch.ops.map(BlockTextSync.turn), stored);
+          return sendRef.current(batch.ops.map(BlockTextSync.turn), stored, listing);
         });
         batch.sent = sent;
       }
@@ -2700,7 +2728,7 @@ export function useBlockEditing(
           anchor = after;
           const ops = [place(stored)];
           anchor = id;
-          history.current.record(treeRef.current, ops);
+          history.current.record(treeRef.current, ops, undefined, added([stored]));
           // The tile gives way to the batch in one render: the page draws the block either way.
           draw();
           void out(undefined, ops, [stored], (error) =>
@@ -2736,6 +2764,60 @@ export function useBlockEditing(
       }
     },
     [files, flush, guest, notice, out, selection?.focus],
+  );
+
+  /** The Files panel's part (#9447). It resolves once the page has the change, and rejects with the
+   * refusal, which the panel tells. Each call is one step of this tab's history. */
+  const change = useCallback(
+    async (
+      ops: BlockOp[],
+      stored: readonly StoredAttachment[] | undefined,
+      listing: { change: attachment.DocumentChange; inverse: attachment.DocumentChange },
+    ) => {
+      const before = treeRef.current;
+      let refused: unknown;
+      const tell = (error: unknown) => {
+        refused = error;
+      };
+      if (!(await out(undefined, ops, stored, tell, false, stored ? undefined : listing.change)))
+        throw refused ?? new SaveBehind();
+      history.current.record(before, ops, undefined, listing);
+    },
+    [out],
+  );
+  const pageFiles = useMemo<PageFiles>(
+    () => ({
+      async add(stored) {
+        clearTimeout(timer.current);
+        flush();
+        let after = treeRef.current.children().at(-1)?.id ?? null;
+        const ops = stored.map((file): BlockOp => {
+          const id = crypto.randomUUID();
+          const op: BlockOp = {
+            op: 'insert',
+            id,
+            parent: PAGE_PARENT,
+            after,
+            ...storedBlock(file),
+          };
+          after = id;
+          return op;
+        });
+        await change(ops, stored, added(stored));
+        return ops[0]!.id;
+      },
+      async remove(file) {
+        const id = file.attachmentId;
+        const shown = treeRef.current.flat().filter((block) => showsFile(block, id));
+        if (shown.some((block) => showsFile(block, id) === 'among')) throw new FileInUse();
+        const ops = deleteBlocks(
+          treeRef.current,
+          shown.map((block) => block.id),
+        );
+        await change(ops, undefined, { change: { remove: [id] }, inverse: { set: [file] } });
+      },
+    }),
+    [change, flush],
   );
 
   // Keys and pointer actions use exactly the rows the menu displays.
@@ -3010,6 +3092,7 @@ export function useBlockEditing(
    * others wrote meanwhile. A restored block is selected again. */
   const replay = useCallback(
     (direction: 'undo' | 'redo', tree = treeRef.current) => {
+      const listing = history.current.listing(direction);
       const recorded =
         direction === 'undo' ? history.current.undo(tree) : history.current.redo(tree);
       // Nothing of the step is left on the page: others replaced all of it.
@@ -3133,7 +3216,7 @@ export function useBlockEditing(
         const own = text.flush();
         return own ? [own] : [];
       });
-      void out(undefined, sent).then((landed) => {
+      void out(undefined, sent, undefined, true, false, listing).then((landed) => {
         if (landed) return;
         // Refused: the step is not taken, and what was typed since stays.
         for (const { text, was, now } of steps) {
@@ -3971,6 +4054,7 @@ export function useBlockEditing(
       (slow > 0 ? { count: 0, notice: strings.blockEdit.saving, id: 0 } : undefined),
     undo,
     attach,
+    pageFiles,
     refuseFiles,
     uploads,
     choosing,
