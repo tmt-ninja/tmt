@@ -1597,6 +1597,26 @@ IDs are never reused. A removed case leaves a gap.
   published version.
 - **Origin:** #9376
 
+### QA-407 Type on when the connection goes away as a save arrives
+
+- **Kind:** functional
+- **Severity:** critical
+- **Steps:**
+  1. Open a page whose messages need 250 ms to the server and 250 ms back. Click at the end of a text and
+     type at once: letters, two or three times Enter, one key about every 35 ms.
+  2. Cut the connection 0 to 10 ms after the answer to the page's first change. Type on for two seconds, and
+     let the connection come back. A person cannot do this by hand: use a script.
+  3. Repeat with `tmt colab settings page-store off`, with the cut after a later change.
+- **Expected:** The lines made before the cut stay on the screen and the caret stays in its line, while the
+  connection is away and while the page catches up. Every letter is stored once.
+- **Reproduce:** On a version without the fix, the page goes back to the text from before the typing until the
+  connection is back, and the letters typed meanwhile are gone. With random keys it was 1 of 15 rounds.
+- **Verify:** 15 rounds of the random keys with cuts only, and no letter lost in any.
+- **Automated by:** "the lines and the caret stay when a cut comes between a save and its view" in
+  `acceptance/keys-in-order.spec.ts` and "a block batch that a cut kept from the page waits for the connection
+  that shows it" in `test/live.test.ts`.
+- **Origin:** #9436
+
 ### QA-402 Load the page again right after sending in Chat
 
 - **Kind:** functional

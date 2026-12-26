@@ -599,10 +599,13 @@ export class Connection {
   }
   /** The latest apply: a commit whose stream position the objects already show may still be
    * folding, and `applied()` waits for it. */
-  #applying: Promise<void> = Promise.resolve();
+  #applying: Promise<boolean> = Promise.resolve(true);
   #apply(stream: string, entry: ReceivedEntry, prepared?: PreparedUpdate): Promise<void> {
     const run = this.#applyNow(stream, entry, prepared);
-    this.#applying = run.catch(() => {});
+    this.#applying = run.then(
+      () => !this.#stopped,
+      () => false,
+    );
     return run;
   }
   async #applyNow(stream: string, entry: ReceivedEntry, prepared?: PreparedUpdate) {
@@ -619,9 +622,15 @@ export class Connection {
       update.update.fill(0);
     }
   }
-  /** Resolves once every entry admitted so far has been folded and published to the binding. */
-  applied(): Promise<void> {
-    return this.#applying;
+  /** Resolves once every entry admitted so far has been folded: whether the binding has them. A
+   * connection that ended first published nothing of them, and the next one brings them. */
+  async applied(): Promise<boolean> {
+    const caughtUp = await this.ready.then(
+      () => true,
+      () => false,
+    );
+    // On a new connection the page store's page and what is signed show together.
+    return caughtUp && (await this.#applying) && !this.page?.waits;
   }
   async #receive(frame: Record<string, unknown>, prepared?: PreparedUpdate | null) {
     if (frame.type === 'error') {

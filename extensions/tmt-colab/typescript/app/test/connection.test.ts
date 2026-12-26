@@ -1522,6 +1522,25 @@ it('serializes a held local decoder command ahead of an arriving broadcast', asy
   }
 });
 
+it('an update that a cut kept from the binding does not count as applied', async () => {
+  const { connection, socket, publish } = await open();
+  expect(await connection.applied()).toBe(true);
+  const folding = Promise.withResolvers<Awaited<ReturnType<typeof connection.fold.run>>>();
+  const decode = vi.spyOn(connection.fold, 'run').mockImplementationOnce(() => folding.promise);
+  try {
+    publish.mockClear();
+    socket.receive(broadcast(false));
+    await vi.waitFor(() => expect(decode).toHaveBeenCalledTimes(1));
+    const applied = connection.applied();
+    connection.close(new Error('Sync disconnected'));
+    folding.resolve({ source: 'updated', title: 'Title', own: {}, update: new Uint8Array() });
+    expect(await applied).toBe(false);
+    expect(publish).not.toHaveBeenCalled();
+  } finally {
+    connection.close();
+  }
+});
+
 it('sends a question recipient clear after an outstanding save without replacing its base', async () => {
   const { connection, socket } = await open();
   const remote = new RemoteDouble();

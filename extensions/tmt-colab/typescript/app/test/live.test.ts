@@ -66,7 +66,12 @@ const connectionPlans = vi.hoisted(
 );
 /** Connections the serve upgraded without an object channel; later ones start so too when set. */
 const objectChannel = vi.hoisted(() => ({ missing: new Set<object>(), startMissing: false }));
-const unseen = vi.hoisted(() => ({ cuts: new Set<object>(), startUnseen: false }));
+const unseen = vi.hoisted(() => ({
+  cuts: new Set<object>(),
+  /** Connections that ended with an update that they hold and the page has not. */
+  undrawn: new Set<object>(),
+  startUnseen: false,
+}));
 /** Each connection's objects head of the serve's writer stream, and the head a new one catches up
  * to (#6735). */
 const streams = vi.hoisted(() => ({ heads: new Map<object, bigint>(), next: 0n }));
@@ -158,7 +163,7 @@ vi.mock('../src/connection.js', () => ({
       noticeCovers: (_stream: string, seq: bigint) =>
         unseen.cuts.has(this) && (streams.heads.get(this) ?? 0n) < seq,
     };
-    applied = async () => {};
+    applied = async () => !unseen.undrawn.has(this);
     attachmentSnapshot = async () => {
       throw new Error('reached the snapshot');
     };
@@ -1107,6 +1112,44 @@ it('a block batch waits for what it applied through, never for the page revision
     retryFixture.revision = 'v1:revision';
     streams.next = 0n;
     unseen.cuts.clear();
+    saves.blocks.mockReset();
+    live.close();
+  }
+});
+it('a block batch that a cut kept from the page waits for the connection that shows it', async () => {
+  const { live, first } = await liveWithUnseenCut();
+  unseen.cuts.clear();
+  saves.blocks.mockImplementation(async (_connection, operationId: string) => ({
+    operationId,
+    state: 'committed',
+    revision: 'v1:revision',
+    appliedThrough: { streamId: 'serve-writer', seq: 7n },
+  }));
+  try {
+    // The update is here, and the line was cut before the page took it.
+    streams.heads.set(first, 7n);
+    streams.next = 7n;
+    unseen.undrawn.add(first);
+    const before = connections.length;
+    let shown = false;
+    const batch = live.blocks([]).then(() => (shown = true));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(shown).toBe(false);
+    first.failed(new Error(SYNC_DISCONNECTED));
+    await batch;
+    expect(connections.length).toBeGreaterThan(before);
+    // A page that closes meanwhile ends the wait.
+    unseen.undrawn.add(connections.at(-1)!);
+    let ended = false;
+    const last = live.blocks([]).then(() => (ended = true));
+    await vi.waitFor(() => expect(saves.blocks).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(ended).toBe(false);
+    live.close();
+    await last;
+  } finally {
+    streams.next = 0n;
+    unseen.undrawn.clear();
     saves.blocks.mockReset();
     live.close();
   }

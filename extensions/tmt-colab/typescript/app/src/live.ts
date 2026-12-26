@@ -1693,11 +1693,13 @@ export class Live implements PageBinding {
     }
     settled(result);
     // A serve that names what the batch applied through (#6735) ends the wait when this tab holds
-    // it; one that does not (an older serve, or a status reply) is waited out by revision.
-    if (result.appliedThrough) await this.#holds(result.appliedThrough, operationId);
-    else await this.#showsRevision(result.revision);
-    // The objects show the commit once it is admitted; its content may still be folding.
-    await c.applied();
+    // it; one that does not (an older serve, or a status reply) is waited out by revision. The
+    // objects hold the commit before the page shows it: a line that is cut in between leaves that
+    // to the next connection, and until then the page has the batch only from its sender.
+    do {
+      if (result.appliedThrough) await this.#holds(result.appliedThrough, operationId);
+      else await this.#showsRevision(result.revision);
+    } while (!(await this.#published()));
     if (this.canWork()) this.#retryTodoNumbers();
     // A status reply carries no receipt: the page's text then shows what landed.
     return { droppedHunks: result.receipt?.droppedHunks ?? [], seq: this.texts.order };
@@ -2029,6 +2031,12 @@ export class Live implements PageBinding {
         throw new SaveOutcomeUnknown(operationId);
       return;
     }
+  }
+  /** Whether the page has what its connection holds. If not, it may be worth asking again. */
+  async #published(): Promise<boolean> {
+    if (this.#closed || this.#error || (await this.#connection?.applied())) return true;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    return false;
   }
   async #showsRevision(revision: string | undefined) {
     if (revision === undefined) return;
