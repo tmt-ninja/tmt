@@ -720,6 +720,12 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 				}
 				paint.leaveOut(page, entry)
 			}
+			// Another agent's message can join the viewer's own turn.
+			if block.kind != committedInputs || (paint.open < block.start || paint.open >= block.end) && endedWithout(page, block) {
+				if batch := page.entries[block.start].batch; batch != nil {
+					s.paintWorking(paint, batch, workingBoundary{})
+				}
+			}
 			continue
 		}
 		history.boundary()
@@ -880,7 +886,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 			}
 		case committedFinal, committedReply:
 			entry := page.entries[block.start]
-			if entry.batch != nil && (after == nil || !s.onlyUs) {
+			if entry.batch != nil {
 				s.paintWorking(paint, entry.batch, workingBoundary{})
 			}
 			s.paintCommittedAnswer(paint, page, entry, after)

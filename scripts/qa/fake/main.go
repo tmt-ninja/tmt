@@ -15,7 +15,8 @@
 // "itself" or "group" to stop the process or its group; without it, see suspend.
 // The file $HOME/slowend says how long it needs to end, for example 2s;
 // with "hold" it ends when $HOME/letend exists, or after 30 s.
-// The file $HOME/steps says how many steps each turn of Claude has; its transcript tells them.
+// The file $HOME/steps says how many steps each turn of Claude or Codex has; its transcript tells them.
+// With the file $HOME/joins a message that comes during such a turn joins it after the next step, as in both.
 // Esc ends such a turn as Claude does: a line in the transcript, and no Stop hook.
 // With the file $HOME/quiet it ends a turn without words when the text has the word in that file.
 // The file $HOME/report has words between | in its first line and a text below: a turn whose text has one of them ends with that text.
@@ -298,7 +299,7 @@ func (a *agent) turns(lines <-chan string, leave func(int)) {
 			a.hook("UserPromptSubmit", map[string]any{"turn_id": id, "prompt": "<task-notification>\n<status>completed</status>\n</task-notification>"})
 			time.Sleep(500 * time.Millisecond)
 		}
-		if !a.steps(text) {
+		if !a.steps(text, id, lines) {
 			say("Interrupted")
 			continue
 		}
@@ -307,14 +308,18 @@ func (a *agent) turns(lines <-chan string, leave func(int)) {
 	}
 }
 
-// steps writes what a working Claude writes to its transcript: the prompt, then words and a tool for each step.
-func (a *agent) steps(prompt string) bool {
+// steps writes what a working agent writes to its transcript: the prompt, then words and a tool for each step.
+func (a *agent) steps(prompt, turn string, lines <-chan string) bool {
 	text, _ := os.ReadFile(filepath.Join(a.home, "steps"))
 	count, _ := strconv.Atoi(strings.TrimSpace(string(text)))
-	if a.name != "claude" || count == 0 {
+	if !a.provider || count == 0 {
 		return true
 	}
 	a.escape.Store(false)
+	if a.name == "codex" {
+		a.codexSteps(count, turn, lines)
+		return true
+	}
 	write := func(kind string, content any) {
 		row, _ := json.Marshal(map[string]any{"type": kind, "sessionId": a.session, "uuid": fmt.Sprintf("%s-%d", a.session, time.Now().UnixNano()),
 			"timestamp": time.Now().UTC().Format(time.RFC3339Nano), "message": map[string]any{"role": kind, "content": content}})
@@ -335,8 +340,47 @@ func (a *agent) steps(prompt string) bool {
 			write("user", []any{map[string]any{"type": "text", "text": "[Request interrupted by user]"}})
 			return false
 		}
+		a.join(turn, lines)
 	}
 	return true
+}
+
+// codexSteps are the same steps as a rollout of Codex tells them.
+func (a *agent) codexSteps(count int, turn string, lines <-chan string) {
+	write := func(kind string, payload map[string]any) {
+		row, _ := json.Marshal(map[string]any{"timestamp": time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), "type": kind, "payload": payload})
+		if f, err := os.OpenFile(a.transcript, os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			f.Write(append(row, '\n'))
+			f.Close()
+		}
+	}
+	write("event_msg", map[string]any{"type": "task_started"})
+	for n := 1; n <= count; n++ {
+		tool := fmt.Sprintf("tool-%d-%d", a.turn, n)
+		time.Sleep(700 * time.Millisecond)
+		write("response_item", map[string]any{"type": "message", "role": "assistant", "phase": "commentary",
+			"content": []any{map[string]any{"type": "output_text", "text": fmt.Sprintf("Step %d of the work", n)}}})
+		write("response_item", map[string]any{"type": "function_call", "name": "exec_command", "call_id": tool, "arguments": `{"cmd":"ls"}`})
+		time.Sleep(700 * time.Millisecond)
+		write("response_item", map[string]any{"type": "function_call_output", "call_id": tool})
+		a.join(turn, lines)
+	}
+	write("event_msg", map[string]any{"type": "task_complete"})
+}
+
+// join takes what was typed since the last step into the turn that runs.
+func (a *agent) join(turn string, lines <-chan string) {
+	if _, err := os.Stat(filepath.Join(a.home, "joins")); err != nil {
+		return
+	}
+	for len(lines) > 0 {
+		text := strings.Trim(<-lines, "\x1b \t")
+		if text == "" {
+			continue
+		}
+		a.record("turns.jsonl", map[string]any{"at": time.Now().UnixMilli(), "session": a.session, "pid": os.Getpid(), "text": text})
+		a.hook("UserPromptSubmit", map[string]any{"turn_id": turn, "prompt": a.reported(text)})
+	}
 }
 
 // lastWords is what the agent says at the end of a turn: "ok", the text of $HOME/report, or nothing for a text that has a word of $HOME/quiet.

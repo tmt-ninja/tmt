@@ -212,7 +212,8 @@ type convSession struct {
 	// whether that one had the notes of the agent.
 	turn      turnState
 	notesSeen bool
-	noteAges  map[string]noteAge
+	// endedNotes were there when their turn was seen to end.
+	endedNotes map[string]bool
 	// awaited are the input batches that a note named before the stream had
 	// them, and how many reads the note still waits for.
 	awaited map[string]int
