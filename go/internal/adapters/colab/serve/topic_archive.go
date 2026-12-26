@@ -295,6 +295,14 @@ func (s *Server) archiveTopic(ctx context.Context, ask TopicAsk) (*TopicMoved, e
 	}
 	if !more { // such as the one of a try that was cut off
 		earlierID, size = "", 0
+	} else {
+		cut, err := nativePage{s}.Capture(ctx, ask.Topic)
+		if err != nil {
+			return nil, err
+		}
+		if nameOn(cut, ask.Topic, recordID(ask.Topic, l.record)) == earlierID {
+			size = 0 // it says the same, so the page has it already
+		}
 	}
 	if err = s.filesFit(ctx, l, size); err != nil || ask.Check {
 		return moved(l), err
@@ -403,7 +411,7 @@ func (s *Server) topicFiles(ctx context.Context, topic string, l *leavingTopic, 
 		files = append(files, wantedFile{d.AttachmentID, d.Filename, size, func() ([]byte, error) { return s.fileOf(ctx, l.out.Page, d.AttachmentID) }})
 	}
 	if l.record != nil {
-		record = workID("topic-record", topic, string(l.record))
+		record = recordID(topic, l.record)
 		files = append(files, wantedFile{record, colabschema.TopicRecord, uint64(len(l.record)), func() ([]byte, error) { return bytes.Clone(l.record), nil }})
 	}
 	if err = s.dropFiles(ctx, topic, files, earlier); err != nil {
@@ -411,6 +419,39 @@ func (s *Server) topicFiles(ctx context.Context, topic string, l *leavingTopic, 
 	}
 	names, err = s.putFiles(ctx, topic, files)
 	return names, record, err
+}
+
+// stillOn finds the files that the page lists since they went to the topic's page,
+// where a second archive gave them another ID. The rest has to be put there.
+func (s *Server) stillOn(ctx context.Context, page, topic string, files []wantedFile) (names map[string]string, rest []wantedFile, err error) {
+	names = map[string]string{}
+	if len(files) == 0 {
+		return names, nil, nil
+	}
+	here, err := nativePage{s}.Capture(ctx, page)
+	if err != nil {
+		return nil, nil, err
+	}
+	there, err := nativePage{s}.Capture(ctx, topic)
+	if err != nil {
+		return nil, nil, err
+	}
+	from := map[string]string{}
+	for _, d := range here.Listed {
+		from[nameOn(there, topic, d.AttachmentID)] = d.AttachmentID
+	}
+	for _, f := range files {
+		if id, listed := from[f.id]; !listed {
+			rest = append(rest, f)
+		} else if id != f.id {
+			names[f.id] = id
+		}
+	}
+	return names, rest, nil
+}
+
+func recordID(topic string, record []byte) string {
+	return workID("topic-record", topic, string(record))
 }
 
 // dropFiles takes from the page of a topic that is open what a try listed that was
@@ -712,10 +753,15 @@ func (s *Server) bringTopicBack(ctx context.Context, ask TopicAsk) (*TopicMoved,
 	if ask.Check {
 		return out, nil
 	}
+	still, files, err := s.stillOn(ctx, ask.Page, ask.Topic, files)
+	if err != nil {
+		return nil, err
+	}
 	names, err := s.putFiles(ctx, ask.Page, files)
 	if err != nil {
 		return nil, err
 	}
+	maps.Copy(names, still)
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	defer s.pause(ask.Page)()

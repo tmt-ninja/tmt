@@ -436,18 +436,7 @@ func TestATopicWhosePageIsDeletedSaysSo(t *testing.T) {
 func TestATopicWithAsManyFilesAsAPageTakes(t *testing.T) {
 	f, _ := withFiles(t)
 	f.launch(t)
-	files, ops := []wantedFile{}, []any{}
-	for n := range colabmodel.DocumentAttachments {
-		file := id(400 + n)
-		files = append(files, wantedFile{file, "part.txt", 1, func() ([]byte, error) { return []byte{byte(n)}, nil }})
-		ops = append(ops, object{"op": "insert", "id": id(200 + n), "type": "image", "parent": id(71), "props": fileProps(file)})
-	}
-	_, err := f.putFiles(t.Context(), id(1), files)
-	must(t, err)
-	_, err = Edit(t.Context(), f.root, f.exe, id(1), colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
-		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
-	})
-	must(t, err)
+	f.manyFiles(t, 0, colabmodel.DocumentAttachments)
 	f.commentOn(t, id(73), 80)
 	pages := func() int {
 		t.Helper()
@@ -484,6 +473,23 @@ func TestATopicWithAsManyFilesAsAPageTakes(t *testing.T) {
 	if got, err := f.Server.fileOf(t.Context(), id(71), colabschema.TopicRecordOf(f.contentOf(t, id(71)))); err != nil || strings.Count(string(got), "Is it ready?") != 2 {
 		t.Fatal(string(got), err)
 	}
+}
+
+// manyFiles puts the files from one number to another into the topic.
+func (f *fixture) manyFiles(t *testing.T, from, to int) {
+	t.Helper()
+	files, ops := []wantedFile{}, []any{}
+	for n := from; n < to; n++ {
+		file := id(400 + n)
+		files = append(files, wantedFile{file, "part.txt", 1, func() ([]byte, error) { return []byte{byte(n)}, nil }})
+		ops = append(ops, object{"op": "insert", "id": id(200 + n), "type": "image", "parent": id(71), "props": fileProps(file)})
+	}
+	_, err := f.putFiles(t.Context(), id(1), files)
+	must(t, err)
+	_, err = Edit(t.Context(), f.root, f.exe, id(1), colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
+		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
+	})
+	must(t, err)
 }
 
 func TestATopicStaysArchivedWhileAnAgentIsAtWorkAroundIt(t *testing.T) {
@@ -525,9 +531,12 @@ func TestATopicStaysArchivedWhileAnAgentIsAtWorkAroundIt(t *testing.T) {
 
 // The record can be the only copy of a comment. The next archive takes it along,
 // and does not begin when it cannot be read.
+// With as many files as a page takes beside it, a record that says the same as
+// before needs no second place, and one that says more does.
 func TestARecordThatIsTheOnlyCopyStays(t *testing.T) {
 	f, _ := withFiles(t)
 	f.launch(t)
+	f.manyFiles(t, 0, colabmodel.DocumentAttachments-2)
 	f.commentOn(t, id(73), 80)
 	ask := TopicAsk{Version: 1, Operation: "archive", Page: id(1), Topic: id(71), By: "Ada"}
 	l, err := f.readTopic(t.Context(), ask)
@@ -545,7 +554,11 @@ func TestARecordThatIsTheOnlyCopyStays(t *testing.T) {
 		must(t, err)
 		return string(raw)
 	}
-	for range 2 {
+	for turn := range 2 {
+		if turn == 1 {
+			f.manyFiles(t, colabmodel.DocumentAttachments-2, colabmodel.DocumentAttachments-1)
+			f.topic(t, "archive", true, 200)
+		}
 		f.topic(t, "archive", false, 200)
 		if got := saved(); strings.Count(got, "Only here.") != 1 || strings.Count(got, "Is it ready?") != 1 {
 			t.Fatal(got)
@@ -553,11 +566,27 @@ func TestARecordThatIsTheOnlyCopyStays(t *testing.T) {
 		if back, _ := f.topic(t, "unarchive", false, 200); !back.Record {
 			t.Fatal(back)
 		}
+		// The page has its files once, however often the topic goes and comes.
+		if n := len(f.contentOf(t, id(1))["meta"].(object)["attachments"].([]any)); n != colabmodel.DocumentAttachments-2+turn {
+			t.Fatal(n)
+		}
+		if text := string(wire(t, f.blocks(t)[id(200)])); !strings.Contains(text, id(400)) {
+			t.Fatal(text)
+		}
 	}
 	v, err := f.owner.Read(t.Context(), id(1))
 	must(t, err)
 	if raw := string(wire(t, v.Conversations())); strings.Contains(raw, "Only here.") {
 		t.Fatal("a record became a comment:", raw)
+	}
+	f.commentOn(t, id(73), 90)
+	for _, check := range []bool{true, false} {
+		if _, raw := f.topic(t, "archive", check, 409); !strings.Contains(raw, `"COLAB_CAPACITY"`) {
+			t.Fatal(raw)
+		}
+	}
+	if got := saved(); strings.Count(got, "Only here.") != 1 {
+		t.Fatal(got)
 	}
 }
 
