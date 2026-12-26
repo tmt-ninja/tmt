@@ -2104,7 +2104,7 @@ adds the picture again if it is gone. Cleaning gives the file's room back in sma
 | -------------------- | ----- | ------------------------------------------------------------------------------------------------------------- |
 | `board-ready`        | Serve | The serve keeps boards                                                                                        |
 | `board-join`         | Tab   | `board` (`chat` or the thread's ID), `writer`, `fresh` and `from`, as `page-join`. One board at a time        |
-| `board-joined`       | Serve | `revision`, `last`, `known`, and the changes `missed` or all `items`                                          |
+| `board-joined`       | Serve | `revision`, `last`, `known`, and all `items` if `whole`, else the changes `missed`                            |
 | `board-change`       | Tab   | `change`, or its parts, as `page-change`                                                                      |
 | `board-changed`      | Serve | A stored change, to everyone on the board, its writer too                                                     |
 | `board-refused`      | Serve | `number`, `code` and `message`. Number `0` refuses the join                                                   |

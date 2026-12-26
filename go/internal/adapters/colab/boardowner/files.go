@@ -127,7 +127,7 @@ func (b *Board) loose(ctx context.Context, now uint64) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	trash, err := b.deleted(ctx, now)
+	trash, err := b.deleted(ctx, now) // a thing past its time is not among them
 	if err != nil {
 		return nil, err
 	}

@@ -35,8 +35,10 @@ export interface BoardWatcher {
 }
 
 const PART_BYTES = 32 * 1024;
-/** The serve takes so many operations in one change. */
+/** The serve takes so many operations in one change, and 4 MiB of them. */
 const CHANGE_OPS = 5000;
+const CHANGE_BYTES = 1024 * 1024;
+const MOST_BYTES = 4 * CHANGE_BYTES;
 
 export class BoardChannel implements BoardPort {
   #writer = crypto.randomUUID();
@@ -50,8 +52,13 @@ export class BoardChannel implements BoardPort {
   #ordered: Items = new Map();
   /** What this tab saw deleted, to bring it back. */
   #gone = new Map<string, Items extends ReadonlyMap<string, infer T> ? T : never>();
-  #sent?: { readonly number: number; readonly ops: readonly BoardOp[] };
-  #queue: BoardOp[] = [];
+  /** Each list is one `draw`, which stands or falls on its own. */
+  #sent?: { readonly number: number; readonly draws: readonly (readonly BoardOp[])[] };
+  #queue: (readonly BoardOp[])[] = [];
+  /** So many go out one by one, after they were refused together. */
+  #alone = 0;
+  /** What was on its way when the serve forgot this tab, so it may be stored or not. */
+  #unsure: readonly BoardOp[] = [];
   #shown: Items = this.#ordered;
   readonly #waiters: (() => void)[] = [];
   readonly #files: BoardFiles;
@@ -89,7 +96,10 @@ export class BoardChannel implements BoardPort {
     const ops = changeOps(this.#shown, items, this.#gone);
     if (!ops.length) return;
     const waited = this.waits;
-    this.#queue.push(...ops);
+    // Undo can come before the serve has answered to the delete.
+    for (const op of ops) if ('delete' in op) this.#gone.set(op.id, this.#shown.get(op.id)!);
+    for (let at = 0; at < ops.length; at += CHANGE_OPS)
+      this.#queue.push(ops.slice(at, at + CHANGE_OPS));
     this.#show();
     // A full board can have dropped the picture of a deleted item. This tab still has it.
     for (const op of ops) {
@@ -155,9 +165,11 @@ export class BoardChannel implements BoardPort {
   #join(joined: Joined) {
     if (!joined.known) {
       // Away for so long that the serve forgot this tab, and what it stored of it. It comes as a new
-      // one. What waits goes out again: an operation that was stored already changes nothing.
+      // one, and `#settle` looks at what was on its way.
       this.#writer = crypto.randomUUID();
       this.#fresh = true;
+      this.#unsure = [...this.#unsure, ...(this.#sent?.draws.flat() ?? [])];
+      this.#sent = undefined;
       this.connect(this.#line!);
       return;
     }
@@ -165,7 +177,7 @@ export class BoardChannel implements BoardPort {
     this.#number = joined.last;
     this.#joined = true;
     const before = this.#shown;
-    if (joined.missed) for (const change of joined.missed) this.#order(change);
+    if (!joined.whole) for (const change of joined.missed ?? []) this.#order(change);
     else {
       const items: Items = new Map(Object.entries(joined.items ?? {}));
       for (const [id, item] of this.#ordered) if (!items.has(id)) this.#gone.set(id, item);
@@ -177,14 +189,35 @@ export class BoardChannel implements BoardPort {
     requireValue(this.#revision === joined.revision);
     if (this.#sent) {
       // It was not stored. It goes out again, with what was drawn since.
-      this.#queue.unshift(...this.#sent.ops);
+      this.#queue.unshift(...this.#sent.draws);
       this.#sent = undefined;
     }
+    const lost = this.#settle();
     this.#show();
     this.#files.connect(this.#line!);
     for (const resolve of this.#waiters.splice(0)) resolve();
     if (changeOps(before, this.#shown).length) this.watcher.moved(this.#shown);
+    if (lost) this.watcher.refused?.('COLAB_STALE_BASE');
     this.#next();
+  }
+  /** Sends again what is surely missing: new items. A change to one that is there could undo what
+   * another person did to it since, so it is left out, and this says so. */
+  #settle(): boolean {
+    const items = this.#ordered;
+    const ops = this.#unsure;
+    this.#unsure = [];
+    const add = ops.filter((op) => 'put' in op && !items.has(op.id));
+    if (add.length) this.#queue.unshift(add);
+    return ops.some((op) => {
+      const item = items.get(op.id);
+      if ('put' in op) return false;
+      if ('restore' in op) return !item;
+      if ('delete' in op) return item !== undefined;
+      return (
+        applyOps(items, [op]).get(op.id) !== item &&
+        changeOps(items, applyOps(items, [op])).length > 0
+      );
+    });
   }
 
   #order(change: AppliedBoardChange) {
@@ -202,7 +235,7 @@ export class BoardChannel implements BoardPort {
     this.#ordered = applyOps(this.#ordered, change.ops);
     this.#revision = change.revision;
     if (change.writer === this.#writer && change.number === this.#sent?.number) {
-      this.#again(this.#sent.ops);
+      this.#again(this.#sent.draws.flat());
       this.#sent = undefined;
     }
   }
@@ -217,7 +250,7 @@ export class BoardChannel implements BoardPort {
     // With what the same Undo changed of them.
     const items = applyOps(new Map(back.map((item) => [item.id, item])), ops);
     for (const { id } of back) this.#gone.delete(id);
-    this.#queue.unshift(...changeOps(new Map(), items));
+    this.#queue.unshift(changeOps(new Map(), items));
   }
   #take(change: AppliedBoardChange) {
     const before = this.#shown;
@@ -226,9 +259,9 @@ export class BoardChannel implements BoardPort {
     if (changeOps(before, this.#shown).length) this.watcher.moved(this.#shown);
   }
   #show() {
-    let shown = this.#ordered;
-    if (this.#sent) shown = applyOps(shown, this.#sent.ops, this.#gone);
-    this.#shown = this.#queue.length ? applyOps(shown, this.#queue, this.#gone) : shown;
+    const shown = this.#ordered;
+    const ops = [...(this.#sent?.draws ?? []), ...this.#queue].flat();
+    this.#shown = ops.length ? applyOps(shown, ops, this.#gone) : shown;
   }
 
   #next() {
@@ -237,18 +270,29 @@ export class BoardChannel implements BoardPort {
       this.watcher.waiting?.(false);
       return;
     }
-    const ops = this.#queue.splice(0, CHANGE_OPS);
-    this.#sent = { number: ++this.#number, ops };
-    const change = { number: this.#sent.number, ops };
+    let [count, size, ops] = [0, 0, 0];
+    for (const draw of this.#queue) {
+      const more = bytesOf(JSON.stringify(draw)).length;
+      if (count && (this.#alone || ops + draw.length > CHANGE_OPS || size + more > CHANGE_BYTES))
+        break;
+      [count, size, ops] = [count + 1, size + more, ops + draw.length];
+    }
+    this.#alone = Math.max(0, this.#alone - 1);
+    const draws = this.#queue.splice(0, count);
+    this.#sent = { number: ++this.#number, draws };
+    // The serve would end the connection, and it would come back with the same.
+    if (size > MOST_BYTES)
+      return this.#refused({ number: String(this.#number), code: 'COLAB_CAPACITY' });
+    const change = { number: this.#number, ops: draws.flat() };
     const bytes = bytesOf(JSON.stringify(change));
     if (bytes.length <= WHOLE_CHANGE_BYTES)
       return this.#line.send('board-change', { board: this.board, change });
-    const count = Math.ceil(bytes.length / PART_BYTES);
-    for (let index = 0; index < count; index++)
+    const parts = Math.ceil(bytes.length / PART_BYTES);
+    for (let index = 0; index < parts; index++)
       this.#line.send('board-change', {
         board: this.board,
         index,
-        count,
+        count: parts,
         bytes: encodeBinary(bytes.subarray(index * PART_BYTES, (index + 1) * PART_BYTES)),
       });
   }
@@ -259,7 +303,15 @@ export class BoardChannel implements BoardPort {
       return;
     }
     this.#number--;
+    const { draws } = this.#sent!;
     this.#sent = undefined;
+    if (draws.length > 1 && (code === 'COLAB_CAPACITY' || code === 'COLAB_INVALID')) {
+      // One of them is at fault, and the others are not lost with it.
+      this.#queue.unshift(...draws);
+      this.#alone = draws.length;
+      this.#next();
+      return;
+    }
     // What was drawn since may stand on what was refused, but each item stands for itself.
     this.#show();
     this.watcher.moved(this.#shown);
@@ -272,6 +324,8 @@ interface Joined {
   readonly revision: number;
   readonly last: number;
   readonly known: boolean;
+  /** `items` is all of the board. Otherwise this tab goes on with what it has, and `missed`. */
+  readonly whole: boolean;
   readonly items?: Record<string, never>;
   readonly missed?: readonly AppliedBoardChange[];
 }

@@ -422,7 +422,14 @@ type removal struct {
 // So the file is written anew, and the log is emptied. The mark in the store
 // makes the next call finish what a crash interrupted.
 func (s *Store) remove(ctx context.Context, removals []removal) error {
-	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+	if err := s.drop(ctx, removals); err != nil {
+		return err
+	}
+	return s.clean(ctx)
+}
+
+func (s *Store) drop(ctx context.Context, removals []removal) error {
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		gone := int64(0)
 		for _, r := range removals {
 			result, err := tx.ExecContext(ctx, r.query, r.which)
@@ -441,9 +448,9 @@ func (s *Store) remove(ctx context.Context, removals []removal) error {
 		_, err := tx.ExecContext(ctx, "UPDATE store SET removed=1")
 		return err
 	})
-	if err != nil {
-		return err
-	}
+}
+
+func (s *Store) clean(ctx context.Context) (err error) {
 	var removed bool
 	if err = s.db.QueryRowContext(ctx, "SELECT removed FROM store").Scan(&removed); err != nil || !removed {
 		return err
