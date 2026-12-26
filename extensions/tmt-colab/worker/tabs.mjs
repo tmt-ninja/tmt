@@ -1,31 +1,60 @@
 import { Bridge } from './bridge.mjs';
+import { settings as currentSettings } from './access.mjs';
 import { allowance } from './limits.mjs';
 
-export function authenticate(db, page, secret, mcp = false) {
-  const r = db.run(page, mcp ? 'mcpCheck' : 'check', { secret });
+export function authenticate(db, page, person) {
+  const r = db.run(page, 'check', { person });
   return r.status === 200 ? r : null;
 }
+/** Whether a person's grant of this page has not ended. */
+export function stands(db, address) {
+  return (
+    db.rows("SELECT 1 FROM addresses WHERE id=? AND kind='person' AND ended=0", address).length ===
+    1
+  );
+}
 
-export function sockets(page, id, signed) {
-  const all = page.ctx.getWebSockets();
-  if (all.length >= 32 || all.filter((ws) => !ws.deserializeAttachment()?.address).length >= 4)
-    return new Response(null, { status: 503 });
+// However long a sign-in lasts, a connection asks for it again after this time.
+const LASTS = 900000;
+/** Takes the socket of a person that the Worker let in. */
+export async function sockets(page, db, id, { person, settings, until: signed }) {
+  const refuse = (status) => new Response(null, { status });
+  if (!db.live()) return refuse(401);
+  const until = Math.min(signed, Date.now() + LASTS);
+  if (!(until > Date.now())) return refuse(403);
+  // The alarm is there first: a socket never stands without its end.
+  await page.wake(until);
+  const grant = db.live() && authenticate(db, id, person);
+  const session = { id, address: grant?.address, person, settings, until };
+  if (!grant || !live(page, db, session)) return refuse(401);
+  if (!page.admit(grant.address)) return refuse(429);
+  if (page.ctx.getWebSockets().length >= 32) return refuse(503);
   const [client, ws] = Object.values(new WebSocketPair());
   page.ctx.acceptWebSocket(ws);
-  ws.serializeAttachment({ id, until: Date.now() + 10000, signed });
-  setTimeout(() => {
-    if (!ws.deserializeAttachment()?.address) ws.close(1008);
-  }, 10000);
+  ws.serializeAttachment(session);
   return new Response(null, {
     status: 101,
     webSocket: client,
     headers: { 'Sec-WebSocket-Protocol': 'colab-guest-v1', 'Cache-Control': 'no-store' },
   });
 }
-export function close(ctx, address) {
+/** Ends the connections whose time is over, and returns when the next one ends. */
+export function sweep(ctx) {
+  let next;
+  for (const ws of ctx.getWebSockets()) {
+    if (ws.readyState !== WebSocket.OPEN) continue;
+    const { until } = ws.deserializeAttachment();
+    if (until <= Date.now()) ws.close(1008);
+    else next = Math.min(next ?? until, until);
+  }
+  return next;
+}
+/** Ends the connections of one address or of all, except those under these settings. */
+export function close(ctx, address, settings) {
   for (const ws of ctx.getWebSockets()) {
     const a = ws.deserializeAttachment();
-    if (!address || a?.address === address) ws.close(1008);
+    if ((!address || a?.address === address) && (!settings || a?.settings !== settings))
+      ws.close(1008);
   }
 }
 const encoder = new TextEncoder();
@@ -40,13 +69,15 @@ function frame(ws, type, raw) {
     ws.send(JSON.stringify({ type, index: i, count, bytes }));
   }
 }
-// A connection stands no longer than the sign-in that opened it.
-function live(db, session) {
+// Looked at before each word in either direction: the time, the settings that the
+// person was let in under, and the grant.
+function live(page, db, session) {
   return (
-    session?.address &&
-    session.signed > Date.now() &&
-    db.rows("SELECT 1 FROM addresses WHERE id=? AND kind='browser' AND ended=0", session.address)
-      .length === 1
+    session?.until > Date.now() &&
+    !page.closed &&
+    !page.older &&
+    session.settings === currentSettings(page.env) &&
+    stands(db, session.address)
   );
 }
 export function send(page, db, id, result, target) {
@@ -55,7 +86,7 @@ export function send(page, db, id, result, target) {
     const a = ws.deserializeAttachment();
     if (!a?.joined || a.id !== id) continue;
     try {
-      if (page.env.CLOSED === 'true' || !live(db, a)) {
+      if (!live(page, db, a)) {
         ws.close(1008);
         continue;
       }
@@ -88,10 +119,8 @@ export function send(page, db, id, result, target) {
 export async function message(page, ws, body) {
   try {
     const a = ws.deserializeAttachment();
-    const limit = a?.address ? 65536 : 1024;
+    const limit = 65536;
     if (
-      page.env.CLOSED === 'true' ||
-      !(a?.signed > Date.now()) ||
       typeof body !== 'string' ||
       body.length > limit ||
       encoder.encodeInto(body, new Uint8Array(limit)).read !== body.length
@@ -99,37 +128,12 @@ export async function message(page, ws, body) {
       return ws.close(1008);
     const db = new Bridge(page.ctx.storage);
     const f = JSON.parse(body);
-    if (!a.address) {
-      if (
-        f.type !== 'open' ||
-        Date.now() > a.until ||
-        typeof f.secret !== 'string' ||
-        typeof f.person !== 'string' ||
-        f.person.length !== 36
-      )
-        return ws.close(1008);
-      const grant = authenticate(db, a.id, f.secret);
-      if (
-        !grant ||
-        !page.admit(grant.address) ||
-        page.ctx.getWebSockets().filter((s) => s.deserializeAttachment()?.address === grant.address)
-          .length >= 8
-      )
-        return ws.close(1008);
-      ws.serializeAttachment({
-        id: a.id,
-        signed: a.signed,
-        address: grant.address,
-        person: f.person,
-      });
-      return;
-    }
-    if (!live(db, a) || !page.admit(a.address) || (!a.joined && f.type !== 'page-join'))
+    if (!live(page, db, a) || !page.admit(a.address) || (!a.joined && f.type !== 'page-join'))
       return ws.close(1008);
     const ok = await allowance(page, a.id, f.type);
     if (!ok) return ws.close(1013, 'SHARE_DAILY_LIMIT');
     try {
-      if (!live(db, a) || page.env.CLOSED === 'true') return ws.close(1008);
+      if (!live(page, db, a)) return ws.close(1008);
       db.credit = page.credit;
       const result = db.run(a.id, 'socket', { ...a, body });
       if (result.status === 429) return ws.close(1013, 'SHARE_DAILY_LIMIT');

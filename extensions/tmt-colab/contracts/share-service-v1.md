@@ -160,7 +160,7 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
   | `share.start`   | `{workspace}`             |                                                                                                                                                      |
   | `share.address` | `{right, client[, name]}` |                                                                                                                                                      |
   | `share.end`     | `{address}`               |                                                                                                                                                      |
-  | `share.copy`    | `{address}`               | `url` instead of `share`, and `bearer` for MCP at a hosted service; no other answer has them                                                         |
+  | `share.copy`    | `{address}`               | `url` instead of `share`; no other answer has it                                                                                                     |
   | `share.stop`    | `{}`                      | `saved`, a new page, if the text did not fit into the one it came from. `comments`, a list of new pages, if the comments did not fit beside the text |
 
   `share` is `{shared, workspaces[, goes][, unavailable]}`. `shared` is null or `{workspace, reachable, addresses:[{id, right, client[, name]}]}`;
@@ -199,12 +199,30 @@ holds except for the following. [Its guide](../worker/README.md) has the Worker'
 
 - **Closed to others.** Cloudflare Access stands before that name, and the Worker checks its signed token itself, before a route, a file or a page:
   signature, issuer, audience, times, and who it is. Without a whole configuration, without the team's keys or in any doubt it answers 403 `SIGN_IN` or 503 and nothing else.
-  Three may enter, each to one part: one person to the pages, the service token of this computer to `/owner/`, and the one of agents to `/mcp/`.
-  The key and the secret of an address are needed as before.
-- **A connection ends with its sign-in.** A browser asks with `X-Requested-With: XMLHttpRequest`, so that Access answers 401 instead of sending it on. Only
+  Two may enter, each to one part: one person to the pages, and the service token of this computer to `/owner/`, where the key is needed as well.
+- **A page opens by signing in, and by nothing else.** Its address is `https://<host>/<page ID>` and holds no secret. A page is published with one grant,
+  `{id, kind:"person", edit, name, hash}`. `hash` is SHA-256 of `tmt-colab-person-v1`, a line feed and the person's address in lower case, so another person never gets what somebody
+  else had. A grant of the kind `browser` or `mcp` is refused with 400. `name` stands beside the person's comments, on each of their devices alike, and `GET /api/guest/<page ID>` tells it.
+  No header, first message or name from the browser says who somebody is.
+- **What changes something names its site.** Every request of a person other than a plain `GET`, and the WebSocket, needs an `Origin` that is exactly the service's.
+- **A connection lasts 15 minutes at most**, and never longer than the sign-in that opened it. Traffic moves neither, and an idle one ends too. The tab opens the next one itself.
+  Before each message in either direction the service looks at that time, at the grant, and at the settings that the connection was opened under.
+- **The registration** is a number from 1 to 9007199254740991 that goes up with each change of the whole service: a new key or computer, another person or application, shutting down and
+  opening. The clock is in it, so another computer's is higher without asking the one before. Every request to `/owner/` carries it as `X-Colab-Registration`, and any other than the
+  service's own gets 409 `SHARE_REPLACED`, once the key was right.
+- **A change of the whole service is done when each page has it.** After a deployment `POST /owner/apply` with `{open}` asks every page. Each keeps the number, ends the connections
+  that were let in before, and serves under no earlier number again. The answer is `{registration, pending:[<page ID>]}`: the pages that did not say so within 3 seconds. The
+  same request asks them again, and until none is left the change is not called done.
+- **`/` is the list of the pages,** from `GET /api/pages`, for the person alone: `{pages:[{id, title[, icon], state, sharedBy, at}]}`. Each page looks at the grant before it tells its row,
+  and one without a grant is left out. All are asked at once. One that does not answer within 3 seconds has only its `id`, and hides no other. `sharedBy` is an optional member of the
+  publication. `GET /owner/pages` does the same, with only `page` for such a one, which says nothing about its addresses.
+- **The person can close everything without the computer that shares:** `POST /api/close`, answered with `{pending}` as above. From then on, also after a restart, a new deployment or another
+  number, no page is opened, listed or published, with 503 `SHARE_CLOSED`. Whoever shares can still read and remove. Only `POST /owner/apply` with `{open:true}` ends it, which
+  `tmt colab share hosted open` sends.
+- A browser asks with `X-Requested-With: XMLHttpRequest`, so that Access answers 401 instead of sending it on. Only
   `SHARE_ENDED` ends a page there. After any other 401 and after `SIGN_IN` the tab keeps the page and unsent text, and has a link to `/signed-in`.
 - **One host.** `/owner/` takes the key in `Authorization` and nothing with an `Origin`. Whoever shares follows no redirect and uses no proxy.
-- **MCP** is `POST /mcp/<page ID>` with `Authorization: Bearer <secret>`, as others can log a path.
+- **MCP** has no way in yet.
 - **`GET /owner/pages`** also has `limits:{pageBytes, files, fileBytes}` and `publishing`: `open`, `daily` with `until`, or `closed`. Whoever shares
   asks this first. When it is not `open`, or the page is above a limit, nothing of the page is sent, and the refusal names its size and the limit.
 - **A page has at most 4 MiB:** its title and icon and its blocks as JSON, and 2 KiB for each file.
@@ -218,19 +236,48 @@ holds except for the following. [Its guide](../worker/README.md) has the Worker'
   stays read-only until all of it came home.
 - **Shut down** (`CLOSED`), it answers guests, uploads and publishing with 503 `SHARE_CLOSED` and closes connections. Reading, ending and removing go on for whoever shares.
 
+### Whether the Mac answers
+
+Remote on the computer of whoever shares keeps **one** connection to the service, however many pages it has. A page can ask over it whether that computer answers.
+Nothing else goes over it: no talk, no page and no request of a browser.
+
+`GET /owner/line` opens it, a WebSocket with the protocol `colab-line-v1`, let in as all of `/owner/`. Each message is one JSON object in a text message of at most 1,024 bytes,
+with exactly these members. `nonce` is 16 random bytes in base64url.
+
+| From        | Message                                  |                               |
+| ----------- | ---------------------------------------- | ----------------------------- |
+| The Mac     | `{channel:0, type:"hello", version:1}`   | First, within 10 seconds      |
+| The service | `{channel:0, type:"welcome", version:1}` | The line stands               |
+| The service | `{channel:0, type:"ask", nonce}`         | For a question of a page      |
+| The Mac     | `{channel:0, type:"answer", nonce}`      | The same `nonce`, immediately |
+
+- Channel 0 is the line itself. Another channel or type, a missing or added member and a binary message end the line with 1008, on either side.
+- 4002 ends a line whose `version` the service does not know. 4001 ends the older line when a newer one has said hello.
+- A line ends at the end of its sign-in or 15 minutes after it was let in, whichever comes first. Nothing that goes over it moves that. The Mac opens a new one a minute earlier.
+- The Mac sends a ping frame each 45 seconds. The runtime answers it, and the service's object sleeps on.
+- The service holds a line against its present settings, key and sign-in whenever it uses it, as a deployment does not end the connections of an object that sleeps.
+
+**`GET /api/mac`**, for the person, answers `{mac:"answers"}` or `{mac:"silent"}`, and never from an earlier answer:
+
+- `answers`: this question's `nonce` came back within 5 seconds.
+- `silent`: there is no line, or nothing came back in that time. An answer that comes later is dropped.
+- Anything else, as 429 `BUSY` after 20 questions in a minute, 503, or no reply, means that it is **not known**. So does a line that ran out, and a line or a setting that changed during the question.
+
+Questions at the same time share one. The answer proves that Remote runs there and holds the line, not that an agent is free, and not that this browser is on that computer.
+
 ### Making, shutting down and deleting it
 
 `tmt colab share hosted` is for a person only and runs Cloudflare's tool Wrangler in one fixed version, which npx fetches after a yes.
 
-**What a person makes by hand, once and in this order:** two service tokens, the Access application for exactly this name, an empty Worker `tmt-<host with dashes>` with the name as its
+**What a person makes by hand, once and in this order:** a service token, the Access application for exactly this name, an empty Worker `tmt-<host with dashes>` with the name as its
 custom domain, and an account API token with the role [Workers Editor for this Worker alone](https://developers.cloudflare.com/workers/authorization/workers/). `deploy` prints the steps until
 they are done. TMT changes no domain, DNS record or rule, and its configuration for Wrangler names none. An account-wide token could move other names, so it should not be used.
 
 | Command                                                | What it does                                                                                                                                    |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `deploy NAME --host HOST --worker DIR [--app-dir DIR]` | First puts an empty program into the Worker. After `access`, puts the service there. Again, it updates the program. `--new-key` changes the key |
-| `access NAME`                                          | Asks for the team, the AUD tag, the person and the service tokens, and proves that the address is closed. Again, it changes them                |
-| `close NAME`, `open NAME`                              | Shuts it down for guests, or ends that                                                                                                          |
+| `access NAME`                                          | Asks for the team, the AUD tag, the person, their name and the service token, and proves that the address is closed. Again, it changes them     |
+| `close NAME`, `open NAME`                              | Shuts it down for guests, or ends that, also what the person closed there                                                                       |
 | `remove NAME`                                          | Says how a person deletes the Worker. When it does not answer any more, forgets the workspace and its key, after the name was typed             |
 
 - `--dry-run` of `deploy`, `close` and `open` builds and checks everything, sends nothing and needs no account.
@@ -244,11 +291,16 @@ they are done. TMT changes no domain, DNS record or rule, and its configuration 
 - **The empty program** has no page, file or storage and answers nobody. `access` counts as proven only when Access sent a stranger to the team's sign-in and turned away a wrong token and a
   stranger's live connection, and this computer got through, also with a live connection. Each deployment of the service asks as a stranger again first.
 - **The service token** of this computer is typed in without being shown and kept in `shares.json`. The person's address goes to Cloudflare as a secret of the Worker and is not kept
-  here. The agents' secret is never asked for: whoever sets up an agent puts it in there.
+  here, only the hash that a grant has.
 - The Worker has no logs, traces, log exports or source maps, and no `workers.dev`, version or preview address.
 - **`close` says that it is shut down only after a guest was refused by the service.** It resets open pages at once. Otherwise it says that this is not confirmed, and how to
   delete the Worker in the dashboard. Later deployments keep it shut.
 - `remove` is refused while a page is shared there or may be, and while the service still answers.
+- **Another computer takes the service over** with the same commands and the same HOST. Before anything is uploaded, `deploy`, `access`, `close` and `open` read what the Worker holds: whether
+  it has an owner's key, and the registration in force. What cannot be read stops the command. `deploy` on a computer that the service does not listen to asks first and uploads nothing.
+  After a yes, `access` proves that strangers are turned away and then gives the service the new computer's key and a higher number. The program, the pages and their addresses stay, also a
+  service that is shut down. The computer before can change nothing there; its shared pages stay read-only until a person opens them there without the shared text, or takes the service back
+  with the same question. `remove` on it forgets the workspace only there.
 
 ## Errors
 
@@ -257,11 +309,12 @@ they are done. TMT changes no domain, DNS record or rule, and its configuration 
 | Status           | Code                | When                                                                       |
 | ---------------- | ------------------- | -------------------------------------------------------------------------- |
 | 400              | `INVALID`           | The request has another form, or `Host` or `Origin` do not fit             |
-| 401, for MCP 404 | `SHARE_ENDED`       | The address was ended or never was one                                     |
+| 401, for MCP 404 | `SHARE_ENDED`       | The address was ended or never was one, or is of another person            |
 | 401              | `SHARE_KEY`         | The key of whoever shares is wrong                                         |
 | 403, hosted      | `SIGN_IN`           | Not signed in, or not for this part                                        |
 | 403              | `SHARE_VIEW_ONLY`   | A file sent with an address to view                                        |
 | 404              | `NOT_FOUND`         | Not in the lists above, or no such page for whoever shares                 |
+| 409, hosted      | `SHARE_REPLACED`    | Another computer has taken over, or the number is missing                  |
 | 409              | `SHARE_OPEN`        | The page is not frozen                                                     |
 | 409              | `SHARE_FROZEN`      | Whoever shares the page takes it back, so nothing on it changes            |
 | 409              | `SHARE_EXISTS`      | The ID or hash is taken by something else                                  |

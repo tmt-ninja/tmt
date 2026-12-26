@@ -29,24 +29,24 @@ type Database interface {
 // Store belongs to the object's exclusive turn. A new turn starts a new
 // instance. Neither handles nor page data escape into the shared runtime.
 type Store struct {
-	db          Database
-	id          string
-	current     *handle
-	closed      bool
-	guest, kind string
+	db      Database
+	id      string
+	current *handle
+	closed  bool
+	guest   string
 }
 
 var _ pageowner.Store = (*Store)(nil)
 
 func New(db Database, id string) *Store { return &Store{db: db, id: id} }
 
-// ForGuest binds a request to the address and client that were admitted.
-// Mutations check the same pair again against the stored grant.
-func ForGuest(db Database, page, guest, kind string) (*Store, error) {
-	if guest == "" || kind != colabpage.BrowserAddress && kind != colabpage.MCPAddress {
+// ForGuest binds a request to the grant of the person who was admitted. Every
+// step checks it again as it is stored.
+func ForGuest(db Database, page, guest string) (*Store, error) {
+	if guest == "" {
 		return nil, colabpage.ErrDenied
 	}
-	return &Store{db: db, id: page, guest: guest, kind: kind}, nil
+	return &Store{db: db, id: page, guest: guest}, nil
 }
 
 type handle struct {
@@ -129,7 +129,7 @@ func (s *Store) run(ctx context.Context, p *colabpage.Page, fn func(*tx) error) 
 			return colabpage.ErrNotOwner
 		}
 		t := &tx{db: s.db, guest: s.guest}
-		if s.guest != "" && (!t.exists() || len(t.query("SELECT 1 FROM addresses JOIN page WHERE page.id=? AND addresses.id=? AND kind=? AND ended=0", s.id, s.guest, s.kind)) != 1) {
+		if s.guest != "" && (!t.exists() || len(t.query("SELECT 1 FROM addresses JOIN page WHERE page.id=? AND addresses.id=? AND kind=? AND ended=0", s.id, s.guest, colabpage.PersonAddress)) != 1) {
 			return colabpage.ErrDenied
 		}
 		err := fn(t)
@@ -249,6 +249,22 @@ func (s *Store) Load(ctx context.Context, id string) (*colabpage.Page, error) {
 	}
 	s.current = h
 	return p, nil
+}
+
+// Part returns one part of the page as it is stored, without reading the rest.
+func (s *Store) Part(ctx context.Context, id string) (part []byte, err error) {
+	err = s.run(ctx, nil, func(t *tx) error {
+		if !t.exists() {
+			return colabpage.ErrNoPage
+		}
+		rows := t.query("SELECT value FROM parts WHERE id=?", id)
+		if len(rows) != 1 {
+			return colabpage.ErrNoPage
+		}
+		part = []byte(rows[0][0])
+		return nil
+	})
+	return part, err
 }
 
 func (t *tx) parts() map[string][]byte {

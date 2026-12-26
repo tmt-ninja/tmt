@@ -4,19 +4,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { local, key, access, grant, sha, signIn, tab, token } from './local.mjs';
+import { local, key, access, sha, signedIn, signIn, person, token, stage } from './local.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'colab-object-'));
 const owner = key(),
-  secret = key(),
-  agent = key(),
   id = randomUUID(),
   file = randomUUID();
 const admin = access(owner),
   path = '/owner/pages/' + id,
   guest = '/api/guest/' + id;
-const address = grant(secret),
-  mcp = grant(agent, 'mcp');
+const address = signedIn();
 const data = Buffer.from('synthetic file');
 const meta = { ...admin, 'X-Content-SHA256': sha(data) };
 const block = randomUUID();
@@ -37,7 +34,7 @@ const page = {
       props: { images: [{ src: 'colab-attachment:' + file }] },
     },
   },
-  addresses: [address, mcp],
+  addresses: [address],
   files: [{ id: file, name: 'test.txt', bytes: data.length, sha256: sha(data) }],
 };
 let server;
@@ -57,11 +54,15 @@ async function check(status, ...args) {
     return JSON.parse(text);
   return text;
 }
+async function retire(path) {
+  await check(200, path + '/freeze', 'POST', admin);
+  await check(204, path, 'DELETE', admin);
+}
 try {
   await start();
   await check(400, path, 'GET', { ...admin, 'X-Trial-URL': 'version-trial.local.workers.dev' });
   await check(400, path, 'GET', { ...admin, 'X-Trial-Host': 'foreign.invalid' });
-  for (const name of ['HOST', 'OWNER_SHA256', ...Object.keys(signIn)])
+  for (const name of ['HOST', 'OWNER_SHA256', 'REGISTRATION', ...Object.keys(signIn)])
     await check(503, '/' + id, 'GET', { 'X-Trial-Bad': name });
   for (const n of [1, 2, 32]) {
     const budget = (status, op) => check(status, '/' + op, 'GET', { 'X-Trial-Index': String(n) });
@@ -92,7 +93,7 @@ try {
   ]);
   // Nothing is answered without the right sign-in: no page, file, route or key.
   const as = (given) => ({ 'X-Trial-Access': given });
-  for (const place of ['/', '/' + id, '/renderer.html', '/signed-in', path, guest, '/mcp/' + id])
+  for (const place of ['/', '/' + id, '/renderer.html', '/signed-in', path, guest])
     for (const given of [
       'none',
       'x.y.z',
@@ -109,8 +110,7 @@ try {
     ['owner', guest, 'GET'],
     ['agent', guest, 'GET'],
     ['owner', '/' + id, 'GET'],
-    ['owner', '/mcp/' + id, 'POST'],
-    ['person', '/mcp/' + id, 'POST'],
+    ['agent', '/' + id, 'GET'],
   ])
     await check(403, place, method, { ...admin, ...as(token(who)) });
   assert.match(await check(200, '/signed-in'), /You are signed in/);
@@ -126,19 +126,23 @@ try {
   const app = await server.ask('/' + id);
   assert.equal(app.status, 200);
   assert.equal(app.headers.get('cache-control'), 'no-store');
-  assert.match(await app.text(), /<meta name="tmt-colab-guest" content=""><\/head>/);
+  assert.match(await app.text(), /<meta name="tmt-colab-guest" content="person"><\/head>/);
   assert.match(app.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/);
   for (const name of ['renderer.html', 'mockup-renderer.html']) {
     const frame = await server.ask('/' + name);
     assert.equal(await frame.text(), name);
     assert.match(frame.headers.get('Content-Security-Policy'), /sandbox allow-scripts$/);
   }
-  await check(403, path, 'GET', { ...admin, Origin: 'https://trial.local.workers.dev' });
-  await check(403, guest, 'GET', { ...access(secret), Origin: 'https://foreign.invalid' });
+  await check(403, path, 'GET', { ...admin, 'X-Trial-Origin': 'https://trial.local.workers.dev' });
+  await check(403, guest, 'GET', { 'X-Trial-Origin': 'https://foreign.invalid' });
   await check(404, '/index.html');
   await check(401, path);
-  await check(401, guest, 'GET', access(secret));
+  await check(401, guest);
   assert.deepEqual((await check(200, '/owner/pages', 'GET', admin)).pages, []);
+  await check(409, path, 'POST', admin, JSON.stringify(page));
+  await check(409, path + '/files/' + file, 'PUT', meta, data);
+  // Whoever shares notes the page first. Then its files and this request are taken.
+  await stage(server, path, admin, JSON.stringify(page));
   await check(409, path, 'POST', admin, JSON.stringify(page));
   assert.deepEqual((await check(200, '/owner/pages', 'GET', admin)).pages, []);
   await check(
@@ -148,9 +152,10 @@ try {
     admin,
     JSON.stringify({ ...page, blocks: { [block]: 'z'.repeat(4 << 20) } })
   );
-  await check(401, guest, 'GET', access(secret));
+  await check(401, guest);
   for (const room of ['count', 'size', 'stream']) {
     const temp = '/owner/pages/' + randomUUID();
+    await stage(server, temp, admin, 'room');
     await check(204, temp + '/files/' + file, 'PUT', meta, data);
     const payload = Buffer.alloc(room === 'stream' ? 527361 : 4096);
     const result = await check(
@@ -184,84 +189,78 @@ try {
   assert.equal(await expiry('time'), at);
   await check(400, attempt, 'PUT', meta, Buffer.from('other'));
   assert.equal(await expiry('time'), at);
-  await check(
-    409,
-    path,
-    'POST',
-    admin,
-    JSON.stringify({ ...page, files: [{ ...page.files[0], sha256: sha('other') }] })
-  );
+  const wrong = JSON.stringify({ ...page, files: [{ ...page.files[0], sha256: sha('other') }] });
+  await check(409, path, 'POST', admin, wrong);
+  const elsewhere = '/owner/pages/' + randomUUID();
+  await stage(server, elsewhere, admin, wrong);
+  await check(204, elsewhere + '/files/' + file, 'PUT', meta, data);
+  assert.equal((await check(409, elsewhere, 'POST', admin, wrong)).code, 'SHARE_INCOMPLETE');
+  await check(204, elsewhere, 'DELETE', admin);
   assert.equal(await expiry('time'), at);
   assert.deepEqual(await expiry('wait'), { chunks: 0 });
   await check(409, path, 'POST', admin, JSON.stringify(page));
   await check(204, path + '/files/' + file, 'PUT', meta, data);
-  await check(401, guest, 'GET', access(secret));
+  await check(401, guest);
   await start();
   await check(204, path + '/files/' + file, 'PUT', meta, data);
   await check(204, path, 'POST', admin, JSON.stringify(page));
   await check(204, path, 'POST', admin, JSON.stringify(page));
   await check(409, path + '/files/' + file, 'PUT', meta, data);
-  assert.equal((await check(200, guest, 'GET', access(secret))).right, 'edit');
-  assert.equal(await check(200, guest + '/files/' + file, 'GET', access(secret)), data.toString());
+  assert.equal((await check(200, guest)).right, 'edit');
+  assert.equal(await check(200, guest + '/files/' + file), data.toString());
   assert.deepEqual((await check(200, path, 'GET', admin)).files, page.files);
   assert.equal((await check(200, '/owner/pages', 'GET', admin)).pages[0].page, id);
+  // A page that is not there takes no connection, and nothing is stored for it.
   const empty = randomUUID();
-  for (const target of [id, empty]) {
-    const socket = new WebSocket(
-      server.base.replace('http:', 'ws:') + '/api/guest/' + target,
-      'colab-guest-v1'
-    );
-    const options = { signal: AbortSignal.timeout(5000) };
-    await once(socket, 'open', options);
-    assert.equal(socket.protocol, 'colab-guest-v1');
-    const closed = once(socket, 'close', options);
-    socket.send(JSON.stringify({ type: 'open', person: randomUUID(), secret: key() }));
-    const [event] = await closed;
-    assert.deepEqual([event.code, event.reason], [1008, '']);
-  }
+  const socket = new WebSocket(
+    server.base.replace('http:', 'ws:') + '/api/guest/' + empty,
+    'colab-guest-v1'
+  );
+  await once(socket, 'error', { signal: AbortSignal.timeout(5000) });
   assert.deepEqual(
     await check(200, '/owner/pages/' + empty, 'GET', { ...admin, 'X-Trial-Schema': '1' }),
     { tables: [], balance: null, alarm: null }
   );
-  await check(401, guest, 'GET', access(agent));
-  const rpc = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
-  const call = () =>
-    check(200, '/mcp/' + id, 'POST', { ...access(agent), 'Content-Type': 'application/json' }, rpc);
-  assert.ok((await call()).result.tools.length);
   const bytes = Buffer.alloc(524289, 3);
   const newFile = randomUUID(),
     url = guest + '/files/' + newFile;
-  const make = async (kind = 'browser', edit = true) => {
-    const keyForTest = key(),
-      a = grant(keyForTest, kind, edit);
-    await check(204, path + '/addresses', 'POST', admin, JSON.stringify(a));
-    return { ...access(keyForTest), 'X-Trial-End': path + '/addresses/' + a.id };
+  const make = async (edit = true) => {
+    const at = randomUUID(),
+      its = '/owner/pages/' + at,
+      a = signedIn(edit);
+    const raw = JSON.stringify({ ...page, addresses: [a] });
+    await stage(server, its, admin, raw);
+    await check(204, its + '/files/' + file, 'PUT', meta, data);
+    await check(204, its, 'POST', admin, raw);
+    return { path: its, guest: '/api/guest/' + at, end: its + '/addresses/' + a.id };
   };
   const uploadHeaders = { 'X-Content-SHA256': sha(bytes), 'X-Colab-Name': 'guest.txt' };
-  await check(401, url, 'PUT', { ...(await make()), ...uploadHeaders }, bytes);
-  await check(410, guest + '/files/' + file, 'GET', await make());
+  const during = await make();
   await check(
-    404,
-    '/mcp/' + id,
-    'POST',
-    { ...(await make('mcp')), 'Content-Type': 'application/json' },
-    rpc
+    401,
+    during.guest + '/files/' + newFile,
+    'PUT',
+    { ...uploadHeaders, 'X-Trial-End': during.end },
+    bytes
   );
-  const view = await make('browser', false);
-  await check(403, url, 'PUT', { Authorization: view.Authorization, ...uploadHeaders }, bytes);
-  await check(204, view['X-Trial-End'], 'DELETE', admin);
+  const reading = await make();
+  await check(410, reading.guest + '/files/' + file, 'GET', { 'X-Trial-End': reading.end });
+  const view = await make(false);
+  assert.equal((await check(200, view.guest)).right, 'view');
+  await check(403, view.guest + '/files/' + newFile, 'PUT', uploadHeaders, bytes);
+  await check(204, view.end, 'DELETE', admin);
+  for (const gone of [during, reading, view]) await retire(gone.path);
   // A connection ends with the sign-in that opened it.
-  const brief = await tab(server.base, id, secret, true, as(token('person', 2)));
+  const brief = await person(server.base, id, as(token('person', 2)));
   await new Promise((resolve) => setTimeout(resolve, 2100));
   brief.send({
     type: 'comment',
-    name: 'Guest',
     operation: randomUUID(),
     comment: { block, body: 'Late' },
   });
   assert.equal(await brief.ended, 1008);
-  const one = await tab(server.base, id, secret);
-  const two = await tab(server.base, id, secret);
+  const one = await person(server.base, id);
+  const two = await person(server.base, id);
   assert.equal(one.joined.revision, 1);
   one.send({
     type: 'page-change',
@@ -272,23 +271,19 @@ try {
   one.send({
     type: 'comment',
     operation: randomUUID(),
-    name: 'Guest',
     comment: { block, body: 'Reply' },
   });
   assert.equal((await one.next('commented')).code, undefined);
   assert.equal((await one.next('threads')).threads[0].comments[0].own, true);
-  assert.equal((await two.next('threads')).threads[0].comments[0].own, false);
+  assert.equal((await two.next('threads')).threads[0].comments[0].own, true);
   await check(204, path, 'POST', admin, JSON.stringify(page));
   const home = await check(200, path, 'GET', admin);
   assert.equal(home.blocks[block].text.s, 'xTest');
   assert.equal(home.threads[0].comments[0].body, 'Reply');
-  const uploaded = await check(200, url, 'PUT', { ...access(secret), ...uploadHeaders }, bytes);
+  const uploaded = await check(200, url, 'PUT', uploadHeaders, bytes);
   assert.equal(uploaded.bytes, bytes.length);
-  assert.deepEqual(
-    await check(200, url, 'PUT', { ...access(secret), ...uploadHeaders }, bytes),
-    uploaded
-  );
-  await check(404, url, 'GET', access(secret));
+  assert.deepEqual(await check(200, url, 'PUT', uploadHeaders, bytes), uploaded);
+  await check(404, url);
   assert.equal(
     sha(
       new Uint8Array(
@@ -297,43 +292,29 @@ try {
     ),
     sha(bytes)
   );
-  await check(204, path + '/addresses/' + address.id, 'DELETE', admin);
-  await check(401, guest, 'GET', access(secret));
-  assert.deepEqual(
-    await Promise.race([
-      Promise.all([one.ended, two.ended]),
-      new Promise((_, reject) => setTimeout(() => reject(Error('end timeout')), 3000).unref()),
-    ]),
-    [1008, 1008]
-  );
-  await call();
   await check(409, path, 'DELETE', admin);
-  const other = key();
-  await check(204, path + '/addresses', 'POST', admin, JSON.stringify(grant(other)));
-  const awake = await tab(server.base, id, other);
   await check(204, path, 'GET', { ...admin, 'X-Trial-Wake': 'closed' });
-  awake.send({
+  one.send({
     type: 'comment',
-    name: 'Guest',
     operation: randomUUID(),
     comment: { block, body: 'Too late' },
   });
-  assert.equal(
+  assert.deepEqual(
     await Promise.race([
-      awake.ended,
+      Promise.all([one.ended, two.ended]),
       new Promise((_, reject) => setTimeout(() => reject(Error('wake timeout')), 3000).unref()),
     ]),
-    1008
+    [1008, 1008]
   );
   // A restart must not make this page reserve the same batch twice.
   await start(false, 'allocated');
   assert.equal((await check(200, '/owner/pages', 'GET', admin)).publishing, 'daily');
-  assert.equal((await check(200, guest, 'GET', access(other))).right, 'edit');
+  assert.equal((await check(200, guest)).right, 'edit');
   await start(false, true);
   const listing = await check(200, '/owner/pages', 'GET', admin);
   assert.equal(listing.publishing, 'daily');
   assert.ok(Date.parse(listing.until) > Date.now());
-  const exhausted = await server.ask(guest, 'GET', access(other));
+  const exhausted = await server.ask(guest);
   assert.equal(exhausted.status, 429);
   assert.equal((await exhausted.json()).code, 'SHARE_DAILY_LIMIT');
   assert.ok(Number(exhausted.headers.get('Retry-After')) > 0);
@@ -341,59 +322,44 @@ try {
   await check(429, path + '/files/' + file, 'PUT', meta, data);
   assert.equal((await check(200, path, 'GET', admin)).threads.length, 1);
   assert.equal(await check(200, path + '/files/' + file, 'GET', admin), data.toString());
-  await check(204, path + '/addresses/' + mcp.id, 'DELETE', admin);
   // A new UTC day resumes the stored page and preserves revocations.
   await start(false, 'tomorrow');
   assert.equal((await check(200, '/owner/pages', 'GET', admin)).publishing, 'open');
-  const reopened = await tab(server.base, id, other);
+  const reopened = await person(server.base, id);
   assert.equal(reopened.joined.page.blocks[block].text.s, 'xTest');
   assert.equal((await check(200, path, 'GET', admin)).threads[0].comments[0].body, 'Reply');
-  assert.equal(await check(200, guest + '/files/' + file, 'GET', access(other)), data.toString());
-  await check(401, guest, 'GET', access(secret));
-  await check(
-    404,
-    '/mcp/' + id,
-    'POST',
-    { ...access(agent), 'Content-Type': 'application/json' },
-    rpc
-  );
+  assert.equal(await check(200, guest + '/files/' + file), data.toString());
   reopened.socket.close();
   await start(false, 'partial');
-  await check(503, '/owner/pages', 'GET', admin);
+  assert.deepEqual((await check(200, '/owner/pages', 'GET', admin)).pages, [{ page: id }]);
   assert.equal((await check(200, path, 'GET', admin)).blocks[block].text.s, 'xTest');
   assert.equal(await check(200, path + '/files/' + file, 'GET', admin), data.toString());
   await check(204, path + '/addresses/' + address.id, 'DELETE', admin);
   await start(true);
-  await check(503, guest, 'GET', access(secret));
-  await check(503, '/mcp/' + id, 'POST', access(agent), rpc);
+  await check(503, guest);
   assert.equal((await check(200, path, 'GET', admin)).meta.title, 'Test');
   await start(false, 'partial');
-  await check(503, '/owner/pages', 'GET', admin);
+  assert.deepEqual((await check(200, '/owner/pages', 'GET', admin)).pages, [{ page: id }]);
   await check(204, path + '/addresses', 'DELETE', admin);
-  await check(204, path, 'DELETE', admin);
+  await retire(path);
   await start();
   await check(409, path, 'POST', admin, JSON.stringify(page));
   assert.deepEqual((await check(200, '/owner/pages', 'GET', admin)).pages, []);
   for (const cold of [true, false]) {
     const target = randomUUID(),
       ownerPath = '/owner/pages/' + target;
-    const first = grant(secret),
-      second = grant(other);
-    await check(
-      204,
-      ownerPath,
-      'POST',
-      admin,
-      JSON.stringify({
-        title: 'Overlap',
-        blocks: { [block]: page.blocks[block] },
-        addresses: [first, second],
-        files: [],
-      })
-    );
+    const first = signedIn();
+    const overlap = JSON.stringify({
+      title: 'Overlap',
+      blocks: { [block]: page.blocks[block] },
+      addresses: [first],
+      files: [],
+    });
+    await stage(server, ownerPath, admin, overlap);
+    await check(204, ownerPath, 'POST', admin, overlap);
     const clients = [];
     if (cold) await start();
-    else for (const token of [secret, other]) clients.push(await tab(server.base, target, token));
+    else for (let i = 0; i < 2; i++) clients.push(await person(server.base, target));
     const paths = [ownerPath + '/addresses', ownerPath + '/addresses/' + first.id];
     if (cold) paths.reverse();
     await Promise.all(
@@ -410,11 +376,10 @@ try {
         1008
       );
     await start();
-    for (const token of [secret, other])
-      await check(401, '/api/guest/' + target, 'GET', access(token));
+    await check(401, '/api/guest/' + target);
     const listing = await check(200, '/owner/pages', 'GET', admin);
     assert.deepEqual(listing.pages.find((p) => p.page === target).addresses, []);
-    await check(204, ownerPath, 'DELETE', admin);
+    await retire(ownerPath);
   }
   console.log('Hosted sharing smoke passed');
 } finally {

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
@@ -47,8 +48,17 @@ type Workspace struct {
 	// the service is being given. Until it takes that, nobody can say which it has.
 	Unmade bool   `json:"unmade,omitempty"`
 	Next   string `json:"next,omitempty"`
+	// Takes is a service of another computer that a person moves here. Until it took
+	// this one's key, that one shares there.
+	Takes bool `json:"takes,omitempty"`
 	// Closed is a hosted service that a person shut down.
 	Closed bool `json:"closed,omitempty"`
+	// Registration is this computer's number at a hosted service, which takes no
+	// other. Each change of the whole service raises it; 0 is none.
+	Registration uint64 `json:"registration,omitempty"`
+	// Raised is the number that a change of the whole service puts there. It takes
+	// the place of Registration once the service answered to it.
+	Raised uint64 `json:"raised,omitempty"`
 	// Access is what a hosted service is closed with.
 	Access *Access `json:"access,omitempty"`
 }
@@ -253,4 +263,19 @@ func parse(raw []byte) (w Workspaces, err error) {
 		err = json.Unmarshal(raw, &w)
 	}
 	return w, err
+}
+
+// Raise prepares a change of the whole service, and returns the number that it
+// puts there. Cut off, the next run goes on with the same one. The clock is in it,
+// so that another computer's is higher without asking for this one.
+func (w *Workspace) Raise(now time.Time) uint64 {
+	if w.Raised == 0 {
+		w.Raised = max(w.Registration+1, uint64(now.Unix()))
+	}
+	return w.Raised
+}
+
+// Number is what the next deployment puts there.
+func (w Workspace) Number() uint64 {
+	return max(w.Raised, w.Registration, 1)
 }

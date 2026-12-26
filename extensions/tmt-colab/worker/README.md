@@ -15,6 +15,8 @@ configured host, local assets, a sign-in of its own with its own keys, and a sta
 out=$(mktemp -d)
 sh extensions/tmt-colab/worker/build.sh "$out"
 node extensions/tmt-colab/qa/worker/smoke.mjs "$out"
+node extensions/tmt-colab/qa/worker/presence.mjs "$out"
+node extensions/tmt-colab/qa/worker/sign-in.mjs "$out"
 node extensions/tmt-colab/qa/worker/memory.mjs "$out" --hour
 ```
 
@@ -27,24 +29,30 @@ through the bridge and metered page SQL rows. The local isolate has a separate
 ## Request path
 
 - `access.mjs` runs before everything else. It checks the signed token that
-  Cloudflare Access adds, and lets in `ACCESS_PERSON` for pages, the service
-  token `ACCESS_OWNER` for `/owner/` and `ACCESS_AGENT` for `/mcp/`.
+  Cloudflare Access adds, and lets in `ACCESS_PERSON` for pages and the
+  service token `ACCESS_OWNER` for `/owner/`.
   `ACCESS_TEAM` and `ACCESS_AUD` name the application. Missing values refuse
   everybody, and no setting turns the check off. Keys are kept for an hour. An
   unknown key causes at most one new look per minute.
 - `door.mjs` is the empty program of the first deployment. It has the same check
   and no page.
 - `worker.mjs` owns the HTTPS routes. It uses the exact `HOST` binding and
-  `OWNER_SHA256` for owner requests. The browser gets a static shell from
-  `ASSETS`. MCP uses a bearer header at `/mcp/<page>`. `CLOSED=true` leaves
-  owner recovery available. A change of deployment can take time to reach a
-  running object.
+  `OWNER_SHA256` for owner requests, which also name the present `REGISTRATION`. The browser gets a static shell from
+  `ASSETS`. A page is told who asks and under which settings, and refuses
+  if its own are others. `CLOSED=true` leaves owner recovery available. Every
+  deployment resets running objects.
 - `PAGE` selects one SQLite object per page. `bridge.mjs` runs a synchronous
   transaction around each Go turn. `go/cmd/tmt-colab/worker` uses
   `colabstore/objectstore` with the same page owner, schema, sharing service
-  and MCP handlers as the native server. Tabs in `tabs.mjs` retain their
-  identities across hibernation. A new operation reads current permissions.
+  as the native server. Tabs in `tabs.mjs` retain their identities across
+  hibernation, and the object's alarm ends them in time. A new operation
+  reads current permissions.
   Ending an address closes its sockets. Bytes already queued can still arrive.
+- `limits.mjs` also asks all pages at once, for the two lists and for whatever
+  holds for the whole service, and names those that did not answer in time.
+- `mac.mjs` holds the one line from the owner's Mac in the index object and asks
+  over it whether the Mac answers. It has no timer while no question is open, so
+  the object sleeps.
 - `files.mjs` takes raw PUTs. A browser that receives `stream:true` uses
   `/api/guest/<page>/files/<id>` with a percent-encoded `X-Colab-Name`.
   Both clients send lowercase hex `X-Content-SHA256`. Each 512 KiB piece
@@ -61,8 +69,7 @@ through the bridge and metered page SQL rows. The local isolate has a separate
 ## Capacity
 
 A workspace indexes at most 32 pages. Each page allows 64 addresses over its
-lifetime, 32 tabs, eight per address, four waiting to authenticate, and one
-incoming file at once. A live object admits up to 600 guest actions per minute,
+lifetime, 32 tabs and one incoming file at once. A live object admits up to 600 guest actions per minute,
 180 per address. Transfers have 30 seconds. Page content uses
 `sharepage.HostedBytes` with a 4 MiB ceiling. File bytes travel separately.
 

@@ -84,10 +84,7 @@ func (s *Server) applySharing(ctx context.Context, operation, id string, payload
 	case "share.end":
 		err = s.endAddress(ctx, id, in.Address)
 	case "share.copy":
-		var bearer string
-		if out["url"], bearer, err = s.addressURL(id, in.Address); bearer != "" {
-			out["bearer"] = bearer
-		}
+		out["url"], err = s.addressURL(id, in.Address)
 		return out, sharingRefusal(err)
 	case "share.stop":
 		if in.KeepLocal {
@@ -179,6 +176,8 @@ func sharingRefusal(err error) error {
 		shares.ErrNoWorkspace: {404, "COLAB_SHARE_WORKSPACE_UNKNOWN", err},
 		shares.ErrUnreachable: {503, "COLAB_SHARE_UNREACHABLE", err},
 		shares.ErrUnfinished:  {409, "COLAB_SHARE_WORKSPACE_UNFINISHED", err},
+		shares.ErrNoPerson:    {409, "COLAB_SHARE_NO_PERSON", err},
+		shares.ErrSignIn:      {409, "COLAB_SHARE_SIGN_IN_ONLY", err},
 		shares.ErrClosed:      {409, "COLAB_SHARE_CLOSED", err},
 		shares.ErrDaily:       {409, "COLAB_SHARE_DAILY", err},
 		shares.ErrTooLarge:    {409, "COLAB_SHARE_TOO_LARGE", err},
@@ -191,12 +190,14 @@ func sharingRefusal(err error) error {
 		return codedError{409, "COLAB_SHARE_NO_ROOM", err}
 	}
 	if errors.As(err, &refused) {
-		if lost(refused) {
+		if refused.Code != shares.Replaced && lost(refused) {
 			return codedError{409, "COLAB_SHARE_LOST", err}
 		}
 		switch refused.Code {
 		case "SHARE_DISK":
 			return codedError{409, "COLAB_SHARE_DISK", err}
+		case shares.Replaced:
+			return codedError{409, "COLAB_SHARE_REPLACED", err}
 		case "SHARE_CLOSED":
 			return codedError{409, "COLAB_SHARE_CLOSED", err}
 		case "SHARE_DAILY_LIMIT":
@@ -388,6 +389,10 @@ func (s *Server) startSharing(ctx context.Context, id, workspace string) error {
 	if err = w.Ready(); err != nil {
 		return err
 	}
+	first, err := w.FirstAddress()
+	if err != nil {
+		return err
+	}
 	if err = w.Reach(ctx); err != nil {
 		return err
 	}
@@ -404,7 +409,7 @@ func (s *Server) startSharing(ctx context.Context, id, workspace string) error {
 		}
 	}
 	if begun != nil {
-		p = shares.Page{ID: id, Workspace: w.Name, Remote: colabmodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{shares.NewAddress(shares.Browser, true, "")}}
+		p = shares.Page{ID: id, Workspace: w.Name, Remote: colabmodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{first}, By: first.Name}
 	}
 	out, err := s.leave(ctx, p)
 	if err != nil {
@@ -499,6 +504,9 @@ func (s *Server) addAddress(ctx context.Context, id string, in sharingAsk) (stri
 	if p.State != shares.Shared {
 		return "", shares.ErrNotShared
 	}
+	if w.Hosted {
+		return "", shares.ErrSignIn
+	}
 	// It is stored first: an address that opens and that nobody here knows could
 	// never be shown or ended alone.
 	a := shares.NewAddress(in.Client, in.Right == "edit", in.Name)
@@ -533,19 +541,17 @@ func (s *Server) endAddress(ctx context.Context, id, address string) error {
 	return s.keep(ctx, p)
 }
 
-// addressURL returns an address as a person gives it to others, and apart from it
-// the secret that a hosted service takes in a header only.
-func (s *Server) addressURL(id, address string) (url, bearer string, err error) {
+// addressURL returns an address as a person uses it.
+func (s *Server) addressURL(id, address string) (string, error) {
 	p, w, err := s.sharedPage(id)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	a, err := p.Address(address)
 	if err != nil || p.State != shares.Shared {
-		return "", "", shares.ErrNoAddress
+		return "", shares.ErrNoAddress
 	}
-	url, bearer = p.URL(w, a)
-	return url, bearer, nil
+	return p.URL(w, a), nil
 }
 
 // stopSharing freezes the page there, takes all of it home and opens it here
@@ -602,9 +608,9 @@ func (s *Server) leaveThere(ctx context.Context, p shares.Page) error {
 }
 
 // lost reports that a service does not have the page: it says so, or it is
-// another one, with another key.
+// another one, with another key, or another computer has it now.
 func lost(r *shares.Refused) bool {
-	return r.Status == http.StatusNotFound || r.Status == http.StatusUnauthorized
+	return r.Status == http.StatusNotFound || r.Status == http.StatusUnauthorized || r.Code == shares.Replaced
 }
 
 // giveUpShared ends the sharing without the shared text, so that a page whose

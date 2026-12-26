@@ -72,6 +72,7 @@ func (l *local) Query(q string, args ...any) ([][]string, error) {
 func TestObjectStore(t *testing.T) {
 	storetest.Run(t, fixture)
 	storetest.RunBeside(t, fixture)
+	t.Run("Person", func(t *testing.T) { storetest.RunPerson(t, fixture(t)) })
 }
 
 func fixture(t *testing.T) storetest.Fixture {
@@ -163,15 +164,19 @@ func TestBoundStore(t *testing.T) {
 	if err := s.Create(ctx, id, 1, map[string][]byte{"meta": []byte("{}")}, nil); err != nil {
 		t.Fatal(err)
 	}
-	guest, _ := f.Invite(id)
-	wrong, err := ForGuest(s.db, id, guest, colabpage.MCPAddress)
+	secret, _ := f.Invite(id)
+	wrong, err := ForGuest(s.db, id, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = wrong.Load(ctx, id); err != colabpage.ErrDenied {
 		t.Fatal(err)
 	}
-	right, err := ForGuest(s.db, id, guest, colabpage.BrowserAddress)
+	const guest = "10000000-0000-4000-8000-000000000009"
+	if err = s.MakeAddresses(ctx, [][32]byte{{9}}, []colabpage.Address{{ID: guest, Page: id, Edit: true, Kind: colabpage.PersonAddress, Name: "Robin"}}); err != nil {
+		t.Fatal(err)
+	}
+	right, err := ForGuest(s.db, id, guest)
 	if err != nil {
 		t.Fatal(err)
 	}

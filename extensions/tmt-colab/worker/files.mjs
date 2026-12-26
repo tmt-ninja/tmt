@@ -1,8 +1,7 @@
-import { authenticate } from './tabs.mjs';
 import { pieceSize } from './bridge.mjs';
 const max = 8 << 20;
 
-export async function upload(page, db, r, req, secret, refuse) {
+export async function upload(page, db, r, req, arg, refuse) {
   const guest = r.op === 'upload';
   const name = guest ? decodeURIComponent(req.headers.get('X-Colab-Name') ?? '') : '';
   const digest = req.headers.get('X-Content-SHA256') ?? '';
@@ -18,12 +17,8 @@ export async function upload(page, db, r, req, secret, refuse) {
   const generation = page.generation;
   const until = Date.now() + 30000;
   function check() {
-    if (
-      page.env.CLOSED === 'true' ||
-      generation !== page.generation ||
-      (guest && !authenticate(db, r.id, secret)?.edit)
-    )
-      throw refuse(401, 'SHARE_ENDED');
+    arg.recheck();
+    if (generation !== page.generation) throw refuse(401, 'SHARE_ENDED');
     if (Date.now() >= until) throw refuse(408, 'INVALID');
   }
   page.uploading = true;
@@ -71,7 +66,7 @@ export async function upload(page, db, r, req, secret, refuse) {
     check();
     if (!size || (length !== null && size !== length) || hash !== digest)
       throw refuse(400, 'INVALID');
-    return page.finish(db, r, { ...r, secret, token, size, parts, hash, name });
+    return page.finish(db, r, { ...arg, token, size, parts, hash, name });
   } finally {
     clearTimeout(timer);
     page.uploading = false;
@@ -84,7 +79,7 @@ export async function upload(page, db, r, req, secret, refuse) {
   }
 }
 
-export function download(page, db, r, result, headers) {
+export function download(db, r, result, headers, recheck) {
   const [token, descriptor, size, hash] = db.rows(
     'SELECT token,manifest,size,digest FROM uploads WHERE id=?',
     r.file
@@ -113,15 +108,7 @@ export function download(page, db, r, result, headers) {
         !db.rows('SELECT 1 FROM page WHERE id=? AND revision=?', r.id, result.revision).length
       )
         throw Error('Page changed');
-      if (
-        r.op === 'download' &&
-        (page.env.CLOSED === 'true' ||
-          !db.rows(
-            "SELECT 1 FROM addresses WHERE id=? AND kind='browser' AND ended=0",
-            result.address
-          ).length)
-      )
-        throw Error('Ended');
+      recheck();
       const data = open(next, JSON.stringify(index.parts[next]));
       if (data.length !== Math.min(pieceSize, size - next * pieceSize))
         throw Error('Incomplete file');

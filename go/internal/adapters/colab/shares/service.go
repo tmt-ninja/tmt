@@ -32,6 +32,9 @@ type Refused struct {
 
 func (e *Refused) Error() string { return "the share service refused: " + e.Code }
 
+// Replaced is the code of a hosted service that listens to another computer.
+const Replaced = "SHARE_REPLACED"
+
 const (
 	quick     = 20 * time.Second
 	publish   = 5 * time.Minute
@@ -85,6 +88,9 @@ func (w Workspace) ask(ctx context.Context, method, path, kind string, body io.R
 	}
 	r.Header.Set("Authorization", "Bearer "+w.Key)
 	w.Access.sign(r.Header)
+	if w.Hosted {
+		r.Header.Set("X-Colab-Registration", strconv.FormatUint(w.Registration, 10))
+	}
 	if kind != "" {
 		r.Header.Set("Content-Type", kind)
 	}
@@ -110,6 +116,10 @@ func (w Workspace) ask(ctx context.Context, method, path, kind string, body io.R
 			return nil, fmt.Errorf("%w: status %d", ErrUnreachable, reply.StatusCode)
 		}
 		refused := &Refused{Status: reply.StatusCode, Code: refusal.Code}
+		// Whoever takes a hosted service over gives it a new key.
+		if w.Hosted && refused.Code == "SHARE_KEY" {
+			refused.Code = Replaced
+		}
 		if n, err := strconv.ParseUint(reply.Header.Get("Retry-After"), 10, 32); err == nil {
 			refused.Until = time.Now().Add(time.Duration(n) * time.Second)
 		}
@@ -138,6 +148,8 @@ func (w Workspace) Reach(ctx context.Context) error {
 	return err
 }
 
+// listed is a page of a service. One that did not answer its own service has no
+// Addresses, not even an empty list.
 type listed struct {
 	Page      string `json:"page"`
 	Addresses []struct {
@@ -201,6 +213,9 @@ func (w Workspace) Addresses(ctx context.Context, p Page) ([]string, error) {
 	open := []string{}
 	for _, x := range answer.Pages {
 		if x.Page == p.Remote {
+			if x.Addresses == nil {
+				return nil, ErrUnreachable
+			}
 			for _, a := range x.Addresses {
 				open = append(open, a.ID)
 			}
@@ -229,6 +244,9 @@ func (w Workspace) Publish(ctx context.Context, p Page, text Text, files []File)
 		page["icon"] = text.Icon
 	}
 	page["files"] = listing(files)
+	if w.Hosted && p.By != "" {
+		page["sharedBy"] = p.By
+	}
 	raw, err := encode(page)
 	if err != nil {
 		return err

@@ -230,24 +230,25 @@ test.describe('share by link', () => {
     }
   });
 
-  test('gives the agent of a hosted page its address and its header', async ({ page }) => {
+  test('has no link to make for a page that opens by signing in', async ({ page }) => {
     await ownClipboard(page);
     await shares(page, 'hosted-shared');
-    const copy = links(page).getByRole('button', { name: 'Copy: Agent (MCP), can edit Scout' });
+    const copy = links(page).getByRole('button', { name: 'Copy: Only you, signed in Robin' });
     await copy.click();
-    await expect(links(page).getByRole('status')).toContainText('The agent needs both.');
+    await expect(links(page).getByRole('status')).toContainText('The address is on the clipboard.');
     expect(await page.evaluate(() => (window as unknown as { copied: string }).copied)).toBe(
-      `https://pages.example.dev/mcp/P\nAuthorization: Bearer ${'3'.repeat(43)}`,
+      'https://pages.example.dev/P',
     );
+    await expect(links(page).getByRole('button', { name: /^(Make link|End)/ })).toHaveCount(0);
     await page.evaluate(() => {
       navigator.clipboard.writeText = () => Promise.reject(new Error('no'));
     });
     await copy.click();
-    await expect(links(page).getByRole('textbox')).toHaveCount(2);
+    await expect(links(page).getByRole('textbox')).toHaveCount(1);
   });
 
   test('says that an end was not confirmed, and asks again only when told to', async ({ page }) => {
-    await shares(page, 'hosted-shared');
+    await shares(page, 'stop-unsure');
     await links(page).getByRole('button', { name: 'End: Link to view' }).click();
     await links(page).getByRole('button', { name: 'End link' }).click();
     await expect(links(page).getByRole('alert')).toContainText('it may still open');
@@ -716,8 +717,8 @@ for (const look of LOOKS) {
     await page.evaluate(() => {
       navigator.clipboard.writeText = () => Promise.reject(new Error('no'));
     });
-    await links(page).getByRole('button', { name: 'Copy: Agent (MCP), can edit Scout' }).click();
-    await expect(links(page).getByRole('textbox')).toHaveCount(2);
+    await links(page).getByRole('button', { name: 'Copy: Only you, signed in Robin' }).click();
+    await expect(links(page).getByRole('textbox')).toHaveCount(1);
     expect(await fits(page)).toBe(true);
     await reviewScreenshot(page, `links-hosted-shared-${name}.png`);
     for (const state of ['view', 'full']) {
@@ -756,3 +757,106 @@ for (const look of LOOKS) {
     }
   });
 }
+
+test.describe('the list of a hosted service', () => {
+  const row = (n: number, title: string, more = {}) => ({
+    id: at(n),
+    title,
+    state: 'live',
+    sharedBy: 'Robin',
+    at: Date.now() - n * 3_600_000,
+    ...more,
+  });
+  const PAGES = [
+    row(3, 'Product weekly'),
+    row(2, 'Sign-up flow: what visitors read first, and what they skip', { icon: '🌿' }),
+    row(4, 'Trip in May', { state: 'frozen' }),
+    { id: at(9) },
+  ];
+  /** What the service answers from now on, and what it was asked. */
+  async function service(page: Page) {
+    const say = {
+      list: { status: 200, json: { pages: PAGES } as object },
+      pending: [] as string[],
+    };
+    const asked: string[] = [];
+    await page.route('**/api/pages', (route) => {
+      asked.push('list');
+      return route.fulfill(say.list);
+    });
+    await page.route('**/api/close', (route) => {
+      asked.push(route.request().method() + ' close');
+      return route.fulfill({ json: { pending: say.pending } });
+    });
+    return { say, asked };
+  }
+  const rows = (page: Page) => page.getByRole('main').getByRole('listitem');
+
+  test('has every page, newest first, and finds one by its title', async ({ page }) => {
+    await service(page);
+    await guest(page, 'home');
+    await expect(rows(page)).toHaveCount(4);
+    await expect(rows(page).first()).toContainText('Sign-up flow');
+    await expect(rows(page).first()).toContainText('Shared by Robin, 2 hours ago');
+    await expect(page.getByRole('link', { name: /Product weekly/ })).toHaveAttribute(
+      'href',
+      `/${at(3)}`,
+    );
+    await expect(rows(page).filter({ hasText: 'Trip in May' })).toContainText('Read only');
+    // One that is silent hides no other, and can still be opened.
+    await expect(page.getByRole('link', { name: /did not answer/ })).toHaveAttribute(
+      'href',
+      `/${at(9)}`,
+    );
+    await page.getByRole('searchbox', { name: 'Search by title' }).fill('  WEEKLY ');
+    await expect(rows(page)).toHaveCount(1);
+    await page.getByRole('searchbox', { name: 'Search by title' }).fill('nothing like it');
+    await expect(page.getByRole('status')).toHaveText('No title has these words.');
+  });
+
+  test('shows nothing after the sign-in ended', async ({ page }) => {
+    const { say } = await service(page);
+    await guest(page, 'home');
+    await expect(rows(page)).toHaveCount(4);
+    say.list = { status: 401, json: {} };
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(page.getByRole('link', { name: 'Sign in again' })).toBeVisible();
+    await expect(page.getByText('Product weekly')).toHaveCount(0);
+  });
+
+  test('closes everything after a second yes, and asks silent pages again', async ({ page }) => {
+    const { say, asked } = await service(page);
+    await guest(page, 'home');
+    await page.getByRole('button', { name: 'Close everything…' }).click();
+    await page.getByRole('button', { name: 'Keep open' }).click();
+    expect(asked).not.toContain('POST close');
+    say.pending = [at(9)];
+    await page.getByRole('button', { name: 'Close everything…' }).click();
+    await page.getByRole('button', { name: 'Close everything', exact: true }).click();
+    await expect(page.getByRole('alert')).toContainText('One page did not confirm');
+    await expect(page.getByText('Product weekly')).toHaveCount(0);
+    say.pending = [];
+    await page.getByRole('button', { name: 'Ask again' }).click();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(page.getByText('Everything here is closed').first()).toBeVisible();
+    expect(asked.filter((one) => one === 'POST close')).toHaveLength(2);
+  });
+
+  for (const look of LOOKS) {
+    const name = `${look.width}-${look.theme}`;
+    test(`fits at ${name}`, async ({ page }) => {
+      await service(page);
+      await guest(page, 'home', look);
+      await expect(rows(page)).toHaveCount(4);
+      expect(await fits(page)).toBe(true);
+      await reviewScreenshot(page, `guest-home-${name}.png`);
+      await page.getByRole('button', { name: 'Close everything…' }).click();
+      await expect(page.getByRole('heading', { name: 'Close every page here?' })).toBeVisible();
+      expect(await fits(page)).toBe(true);
+      await reviewScreenshot(page, `guest-home-close-${name}.png`);
+      await page.getByRole('button', { name: 'Close everything', exact: true }).click();
+      await expect(page.locator('.notice-card')).toBeVisible();
+      await reviewScreenshot(page, `guest-home-closed-${name}.png`);
+    });
+  }
+});

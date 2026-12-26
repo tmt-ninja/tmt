@@ -10,6 +10,23 @@ export const host = 'trial.local.workers.dev';
 export const key = () => randomBytes(32).toString('base64url');
 export const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 export const access = (secret) => ({ Authorization: 'Bearer ' + secret });
+/** The one grant of a page that is opened by signing in. It has no secret. */
+export const signedIn = (edit = true, name = 'Robin') => ({
+  id: randomUUID(),
+  kind: 'person',
+  edit,
+  name,
+  hash: createHash('sha256')
+    .update('tmt-colab-person-v1\n' + signIn.ACCESS_PERSON)
+    .digest('base64url'),
+});
+/** Notes a page as whoever shares does before they send it: only this request makes it. */
+export async function stage(server, path, headers, raw) {
+  const body = JSON.stringify({ receipt: sha(raw) });
+  const r = await server.ask(path + '/stage', 'POST', headers, body);
+  if (r.status !== 200) throw Error('stage ' + r.status + ' ' + (await r.text()));
+  return r.json();
+}
 export function grant(secret, kind = 'browser', edit = true) {
   return {
     id: randomUUID(),
@@ -27,7 +44,6 @@ export const signIn = {
   ACCESS_AUD: 'a'.repeat(64),
   ACCESS_PERSON: 'person@example.com',
   ACCESS_OWNER: '1'.repeat(32) + '.access',
-  ACCESS_AGENT: '2'.repeat(32) + '.access',
 };
 const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 export function token(who, seconds = 3600, change = {}) {
@@ -43,7 +59,10 @@ export function token(who, seconds = 3600, change = {}) {
       exp: now + seconds,
       ...(who === 'person'
         ? { email: signIn.ACCESS_PERSON, sub: randomUUID() }
-        : { common_name: signIn['ACCESS_' + who.toUpperCase()], sub: '' }),
+        : {
+            common_name: who === 'owner' ? signIn.ACCESS_OWNER : '2'.repeat(32) + '.access',
+            sub: '',
+          }),
       ...change,
     });
   return body + '.' + createSign('SHA256').update(body).sign(signer.privateKey, 'base64url');
@@ -57,11 +76,31 @@ const certs = JSON.stringify({
 const adapter = `
 import worker,{Page as LivePage,Index as LiveIndex} from "./worker.mjs";
 import door from "./door.mjs";
+// Settings that a deployment changed. They outlive an instance, as there.
+let changed={};
 export class Index extends LiveIndex{
  constructor(ctx,env){
- super(ctx,env);
+ super(ctx,{...env,...changed});
+ this.instance=crypto.randomUUID();
  if(env.FULL==="tomorrow")this.sql.exec("UPDATE budget SET day=day-1");
  if(env.FULL==="true" || env.FULL==="allocated")this.sql.exec("INSERT OR REPLACE INTO budget VALUES(?,?,?,?)",Math.floor(Date.now()/86400000),30000,3000000,60000);
+ }
+ async fetch(req){
+ const trial=req.headers.get("X-Trial-Line");
+ if(trial==="instance")return Response.json(this.instance);
+ // Every line here was let in so many minutes earlier.
+ if(trial?.startsWith("later-")){
+ const by=Number(trial.slice(6))*60000;
+ for(const ws of this.ctx.getWebSockets("mac")){const a=ws.deserializeAttachment();ws.serializeAttachment({...a,until:a.until-by})}
+ return new Response(null,{status:204});
+ }
+ if(trial==="abort")this.ctx.abort("trial");
+ if(trial){
+ changed=JSON.parse(trial);
+ this.env={...this.env,...changed};
+ return new Response(null,{status:204});
+ }
+ return super.fetch(req);
  }
 }
 let memory,boots=0,maxPiece=0,reads=0,writes=0;
@@ -103,6 +142,21 @@ export class Page extends LivePage {
  const timer=setTimeout(()=>reject(Error("Missing second request")),5000);
  this.release=()=>{clearTimeout(timer);delete this.release;resolve()};
  });
+ }
+ if(req.headers.has("X-Trial-Sockets"))return Response.json(this.ctx.getWebSockets().map((ws)=>ws.deserializeAttachment()));
+ // Settings that change under a page that sleeps, as a deployment does.
+ if(req.headers.has("X-Trial-Settings")){
+ this.env={...this.env,...JSON.parse(req.headers.get("X-Trial-Settings"))};
+ return new Response(null,{status:204});
+ }
+ const mode=req.headers.get("X-Trial-Mode");
+ if(mode){
+ this.trial=mode;
+ return new Response(null,{status:204});
+ }
+ if(req.headers.has("X-Colab-List")){
+ if(this.trial==="broken")return new Response(null,{status:500});
+ if(this.trial==="silent")await new Promise((resolve)=>setTimeout(resolve,20000));
  }
  if(req.headers.has("X-Trial-Schema")){
  const storage=this.ctx.storage;
@@ -158,7 +212,7 @@ export class Page extends LivePage {
  const end=req.headers.get("X-Trial-End");
  const interrupt=async()=>{
  if(end==="interrupt")throw Error("Interrupted");
- const response=await super.fetch(new Request("https://page.invalid"+end,{method:"DELETE"}));
+ const response=await super.fetch(new Request("https://page.invalid"+end,{method:"DELETE",headers:{"X-Colab-Settings":req.headers.get("X-Colab-Settings")}}));
  if(response.status!==204)throw Error("End failed");
  };
  if(end && req.body){
@@ -198,10 +252,16 @@ export default {fetch(req,env){
  url.hostname=req.headers.get("X-Trial-URL")??env.HOST;
  const h=new Headers(req.headers);
  h.set("Host",h.get("X-Trial-Host")??url.host);
- if(h.get("Upgrade")==="websocket")h.set("Origin","https://"+env.HOST);
  // What Access adds for whoever may enter that part, unless a test says otherwise.
  const given=h.get("X-Trial-Access");
  const part=url.pathname.startsWith("/owner/")?"owner":url.pathname.startsWith("/mcp/")?"agent":"person";
+ // A browser names the site that a write or a socket comes from.
+ if(part==="person" && (h.get("Upgrade")==="websocket" || req.method!=="GET"))h.set("Origin","https://"+env.HOST);
+ const site=h.get("X-Trial-Origin");
+ if(site==="none")h.delete("Origin");
+ else if(site)h.set("Origin",site);
+ if(part==="owner" && !h.has("X-Colab-Registration"))h.set("X-Colab-Registration","7");
+ if(h.get("X-Colab-Registration")==="none")h.delete("X-Colab-Registration");
  if(given!=="none")h.set("Cf-Access-Jwt-Assertion",given??JSON.parse(env.TOKENS)[part]);
  h.delete("X-Trial-Access");
  const request=new Request(url,new Request(req,{headers:h}));
@@ -209,7 +269,9 @@ export default {fetch(req,env){
  const test=env.INDEX.get(env.INDEX.idFromName("test-"+h.get("X-Trial-Index")));
  return test.fetch(request);
  }
+ if(h.has("X-Trial-Line"))return env.INDEX.get(env.INDEX.idFromName("workspace")).fetch(request);
  const config={...env};
+  if(h.has("X-Trial-Env"))Object.assign(config,JSON.parse(h.get("X-Trial-Env")));
  if(h.has("X-Trial-Bad"))delete config[h.get("X-Trial-Bad")];
  if(h.has("X-Trial-Door"))return door.fetch(request,{...config,PROOF:"trial"});
  return worker.fetch(request,{...config,GATE:{limit:()=>({success:true})}});
@@ -223,6 +285,7 @@ export async function local(dir, bundle, owner, closed = false, full = false) {
     'access.mjs',
     'door.mjs',
     'limits.mjs',
+    'mac.mjs',
     'bridge.mjs',
     'tabs.mjs',
     'files.mjs',
@@ -264,7 +327,7 @@ export async function local(dir, bundle, owner, closed = false, full = false) {
  ${Object.entries(text)
    .map(([name, value]) => `(name="${name}",text=${JSON.stringify(value)})`)
    .join(',')},
- (name="FULL",text="${full}"),(name="HOST",text="${host}"),(name="OWNER_SHA256",text="${sha(owner)}"),(name="CLOSED",text="${closed}")]);
+ (name="FULL",text="${full}"),(name="HOST",text="${host}"),(name="OWNER_SHA256",text="${sha(owner)}"),(name="REGISTRATION",text="7"),(name="CLOSED",text="${closed}")]);
  `
   );
   const child = spawn(process.env.WORKERD, ['serve', 'local.capnp', '--control-fd=1'], {
@@ -310,6 +373,10 @@ export async function local(dir, bundle, owner, closed = false, full = false) {
   }
 }
 
+/** A tab of whoever signed in: it says nothing of who it is. */
+export async function person(base, id, headers = {}) {
+  return tab(base, id, undefined, true, headers);
+}
 export async function tab(base, id, secret, edit = true, headers = {}) {
   const socket = new WebSocket(base.replace('http:', 'ws:') + '/api/guest/' + id, {
     protocols: 'colab-guest-v1',
@@ -349,7 +416,7 @@ export async function tab(base, id, secret, edit = true, headers = {}) {
     return item.data;
   };
   await once(socket, 'open', { signal: AbortSignal.timeout(10000) });
-  send({ type: 'open', person: randomUUID(), secret });
+  if (secret) send({ type: 'open', person: randomUUID(), secret });
   send({ type: 'page-join', writer: edit ? randomUUID() : '', fresh: edit });
   const joined = await next('page-joined');
   await next('threads');

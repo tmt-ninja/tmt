@@ -29,12 +29,11 @@ export const shareText = {
     'browser view': 'Link to view',
     'mcp edit': 'Agent (MCP), can edit',
     'mcp view': 'Agent (MCP), can view',
+    'person edit': 'Only you, signed in',
   },
   copy: 'Copy',
   copied: 'Copied',
   copiedStatus: 'The address is on the clipboard.',
-  copiedBoth:
-    'The address and its Authorization header are on the clipboard, one line each. The agent needs both.',
   copyOne: (kind: string, name = '') => `Copy: ${kind} ${name}`.trim(),
   byHand: 'The clipboard is not available. Select and copy the address.',
   end: 'End…',
@@ -70,6 +69,10 @@ export const shareText = {
   lost: 'The service at this address does not have the page, or is another service. Nothing was changed. If the right one is gone for good, tmt colab share stop PAGE --keep-local opens this page without the shared text.',
   shutDown:
     'The share service is shut down, so nothing new was shared. You can still stop sharing, which brings the shared text back.',
+  replaced:
+    'Nothing changed: the hosted service does not take this Mac. Another Mac took its place, or a change of the service was cut off here. In a terminal, tmt colab share hosted deploy finishes such a change, or asks whether this Mac takes the service back.',
+  noPerson:
+    'This workspace does not know yet who may sign in. Nothing was shared. Run `tmt colab share hosted access WORKSPACE` in a terminal on this computer.',
   unfinishedWorkspace:
     'This workspace was not finished, and nothing was changed. Run its tmt colab share hosted deploy command again.',
   daily:
@@ -136,6 +139,30 @@ export const guestText = {
     'Your sign-in has ended. Sign in, then come back to this tab: it opens the page by itself.',
   signedOutHeld: 'Your sign-in has ended. Unsent text is kept in this tab.',
   signIn: 'Sign in again',
+  home: 'Shared pages',
+  homeSearch: 'Search by title',
+  homeNone: 'No page is shared here now.',
+  homeNoMatch: 'No title has these words.',
+  homeSilent: 'A page that did not answer',
+  homeSilentNote: 'Open it, or load the list again.',
+  homeLocked: 'Read only: it is being taken back',
+  homeBy: (name: string, when: string) => `Shared by ${name}, ${when}`,
+  homeAgain: 'Load again',
+  close: 'Close everything…',
+  closeTitle: 'Close every page here?',
+  closeBody:
+    'Nobody can open a page here any more, and you cannot either. Nothing is deleted. Only the Mac that shares them opens them again.',
+  closeNow: 'Close everything',
+  closeKeep: 'Keep open',
+  closed: 'Everything here is closed',
+  closedBody:
+    'No page can be opened. The pages are kept. To open them again, run tmt colab share hosted open NAME on the Mac that shares them.',
+  closing: (count: number) =>
+    count === 1
+      ? 'One page did not confirm that it is closed, and may still be open. Ask it again.'
+      : `${count} pages did not confirm that they are closed, and may still be open. Ask them again.`,
+  closeAgain: 'Ask again',
+  closeFailed: 'It is not known whether everything is closed. Try again.',
   ended: 'This link has ended',
   endedBody:
     'Nothing more can be read or changed with it. Ask the person who shared the page for a new link.',

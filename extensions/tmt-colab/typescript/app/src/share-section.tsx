@@ -14,7 +14,8 @@ import { shareText } from './share-strings.js';
 const NAME_LENGTH = 64;
 const KINDS = ['browser edit', 'browser view', 'mcp edit', 'mcp view'] as const;
 type Kind = (typeof KINDS)[number];
-const kindOf = ({ client, right }: Omit<ShareAddress, 'id'>) => `${client} ${right}` as Kind;
+const kindOf = ({ client, right }: Omit<ShareAddress, 'id'>) =>
+  `${client} ${right}` as Kind | 'person edit';
 
 const pageHref = (id: string) =>
   new URL(`/colab/pages/${encodeURIComponent(id)}`, location.href).href;
@@ -29,6 +30,8 @@ const REASONS: Record<string, string> = {
   COLAB_SHARE_CLOSED: shareText.shutDown,
   COLAB_SHARE_DAILY: shareText.daily,
   COLAB_SHARE_WORKSPACE_UNFINISHED: shareText.unfinishedWorkspace,
+  COLAB_SHARE_NO_PERSON: shareText.noPerson,
+  COLAB_SHARE_REPLACED: shareText.replaced,
 };
 
 /** Large files take longer than one request may. The serve goes on with the work, and the same request
@@ -54,9 +57,9 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
   const [long, setLong] = useState(false);
   const [asking, setAsking] = useState<ShareAddress | 'stop'>();
   const [error, setError] = useState('');
-  const [copied, setCopied] = useState<{ id: string; both: boolean }>();
+  const [copied, setCopied] = useState<string>();
   /** An address that the clipboard did not take, to be selected by hand. */
-  const [shown, setShown] = useState<{ id: string; lines: string[] }>();
+  const [shown, setShown] = useState<{ id: string; url: string }>();
   /** Sharing stopped, and what of it is not in this page again. */
   const [stopped, setStopped] = useState<ShareHome>();
   const life = useRef<AbortController | undefined>(undefined);
@@ -153,14 +156,13 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
   const again = () => void run(() => port.read(pageId, life.current!.signal));
   const copy = (address: ShareAddress) =>
     run(async () => {
-      const { url, bearer } = await port.copy(pageId, address.id, view && hostedAt(view));
-      const lines = bearer ? [url, `Authorization: Bearer ${bearer}`] : [url];
+      const url = await port.copy(pageId, address.id, view && hostedAt(view));
       try {
-        await navigator.clipboard.writeText(lines.join('\n'));
+        await navigator.clipboard.writeText(url);
         setShown(undefined);
-        setCopied({ id: address.id, both: !!bearer });
+        setCopied(address.id);
       } catch {
-        setShown({ id: address.id, lines });
+        setShown({ id: address.id, url });
       }
       return undefined;
     });
@@ -285,27 +287,27 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
                     aria-label={shareText.copyOne(label, address.name)}
                     onClick={() => void copy(address)}
                   >
-                    {copied?.id === address.id ? shareText.copied : shareText.copy}
+                    {copied === address.id ? shareText.copied : shareText.copy}
                   </button>
-                  <button
-                    disabled={busy || !shared.reachable}
-                    aria-label={shareText.endOne(label, address.name)}
-                    onClick={() => setAsking(address)}
-                  >
-                    {shareText.end}
-                  </button>
+                  {/* Without the one person nobody could open it: that is to stop sharing. */}
+                  {address.client !== 'person' && (
+                    <button
+                      disabled={busy || !shared.reachable}
+                      aria-label={shareText.endOne(label, address.name)}
+                      onClick={() => setAsking(address)}
+                    >
+                      {shareText.end}
+                    </button>
+                  )}
                   {shown?.id === address.id && (
                     <label className="share-shown">
                       {shareText.byHand}
-                      {shown.lines.map((line) => (
-                        <input
-                          key={line}
-                          readOnly
-                          aria-label={shareText.byHand}
-                          value={line}
-                          onFocus={(event) => event.target.select()}
-                        />
-                      ))}
+                      <input
+                        readOnly
+                        aria-label={shareText.byHand}
+                        value={shown.url}
+                        onFocus={(event) => event.target.select()}
+                      />
                     </label>
                   )}
                   {typeof asking === 'object' && asking.id === address.id && (
@@ -323,9 +325,9 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
             })}
           </ul>
           <span className="share-status" role="status">
-            {copied && (copied.both ? shareText.copiedBoth : shareText.copiedStatus)}
+            {copied && shareText.copiedStatus}
           </span>
-          {shared.reachable && (
+          {shared.reachable && !hostedAt(view) && (
             <form
               className="share-add"
               onSubmit={(event) => {

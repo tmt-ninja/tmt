@@ -32,7 +32,7 @@ func hostedService(t *testing.T) *hosted {
 		body, _ := io.ReadAll(r.Body)
 		asked := r.Method + " " + strings.TrimPrefix(r.URL.Path, "/owner/")
 		h.asked = append(h.asked, asked)
-		if r.Header.Get("Authorization") != "Bearer "+key {
+		if r.Header.Get("Authorization") != "Bearer "+key || r.Header.Get("X-Colab-Registration") != "3" {
 			t.Error(r.Header)
 		}
 		status, code := 204, ""
@@ -73,7 +73,7 @@ func hostedService(t *testing.T) *hosted {
 			_, _ = io.WriteString(w, `{"code":"`+code+`"}`)
 		}
 	})
-	h.Hosted = true
+	h.Hosted, h.Registration = true, 3
 	return h
 }
 
@@ -83,7 +83,7 @@ var (
 )
 
 func TestAHostedPageGoesOutInPieces(t *testing.T) {
-	p := Page{Remote: remotePage, Addresses: []Address{NewAddress(Browser, true, ""), NewAddress(MCP, true, "Robin")}}
+	p := Page{Remote: remotePage, Addresses: []Address{{ID: other, Edit: true, Kind: Person, Name: "Robin", Person: key}}}
 	files := []File{{ID: fileID, Name: "a.png", Data: []byte("bytes")}, {ID: other, Name: "b.png", Data: []byte("more")}}
 	state := "GET pages/" + remotePage + "/state"
 	stage := "POST pages/" + remotePage + "/stage"
@@ -125,10 +125,8 @@ func TestAHostedPageGoesOutInPieces(t *testing.T) {
 				t.Fatal(f)
 			}
 		}
-		for _, a := range p.Addresses {
-			if strings.Contains(h.page, a.Secret) {
-				t.Fatal("a secret went out")
-			}
+		if !strings.Contains(h.page, `"hash":"`+key+`","id":"`+other+`","kind":"person","name":"Robin"`) {
+			t.Fatal("the page is not for the person: " + h.page)
 		}
 		// Something else is under this ID.
 		var refused *Refused
@@ -196,8 +194,22 @@ func TestAHostedWorkspaceIsOneHTTPSHost(t *testing.T) {
 	if err := new(Workspaces).Add(Workspace{Name: "home", Address: "https://pages.example.dev", Key: key}); !errors.Is(err, ErrAddress) {
 		t.Error(err)
 	}
-	a := NewAddress(MCP, true, "")
-	if u, bearer := (Page{Remote: remotePage}).URL(Workspace{Address: "https://pages.example.dev", Hosted: true}, a); u != "https://pages.example.dev/mcp/"+remotePage || bearer != a.Secret {
+}
+
+func TestAHostedPageIsForWhoSignsIn(t *testing.T) {
+	w := Workspace{Address: "https://pages.example.dev", Hosted: true}
+	for _, access := range []*Access{nil, {}, {Name: "Robin"}, {Person: key}} {
+		w.Access = access
+		if _, err := w.FirstAddress(); !errors.Is(err, ErrNoPerson) {
+			t.Error(access, err)
+		}
+	}
+	w.Access = &Access{Person: key, Name: "Robin"}
+	a, err := w.FirstAddress()
+	if err != nil || a.Kind != Person || a.Secret != "" || a.Name != "Robin" || !a.Edit || a.hash() != key {
+		t.Fatal(a, err)
+	}
+	if u := (Page{Remote: remotePage}).URL(w, a); u != "https://pages.example.dev/"+remotePage {
 		t.Error(u)
 	}
 }
@@ -237,5 +249,26 @@ func TestEverySecretIsItsOwn(t *testing.T) {
 			}
 			seen[text] = true
 		}
+	}
+}
+
+// A hosted service lists a page that did not answer it by its ID alone. That says
+// nothing about its addresses, and least of all that they have ended.
+func TestAPageThatDoesNotAnswerIsNotTakenForAnEndedOne(t *testing.T) {
+	addresses := ``
+	w := served(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"version":1,"pages":[{"page":"`+remotePage+`"`+addresses+`}]}`)
+	})
+	w.Hosted = true
+	p := Page{Remote: remotePage}
+	if open, err := w.Addresses(t.Context(), p); !errors.Is(err, ErrUnreachable) {
+		t.Fatal(open, err)
+	}
+	if there, err := w.Has(t.Context(), p); err != nil || !there {
+		t.Fatal(there, err)
+	}
+	addresses = `,"addresses":[]`
+	if open, err := w.Addresses(t.Context(), p); err != nil || len(open) != 0 {
+		t.Fatal(open, err)
 	}
 }

@@ -58,13 +58,11 @@ func (c *command) shareService(ctx context.Context, args []string) (known bool, 
 
 // sharing is what the serve answers about a page.
 type sharing struct {
-	Share   sharingView `json:"share"`
-	Address string      `json:"address"`
-	URL     string      `json:"url"`
-	// Bearer goes beside URL, for an MCP client of a hosted service.
-	Bearer   string   `json:"bearer"`
-	Saved    string   `json:"saved"`
-	Comments []string `json:"comments"`
+	Share    sharingView `json:"share"`
+	Address  string      `json:"address"`
+	URL      string      `json:"url"`
+	Saved    string      `json:"saved"`
+	Comments []string    `json:"comments"`
 	// Unconfirmed: the page is open here, and its service did not say that the
 	// sharing has ended. Earlier: such a share has ended now.
 	Unconfirmed bool `json:"unconfirmed"`
@@ -442,15 +440,11 @@ func (c *command) printAddress(ctx context.Context, id, address string, view sha
 	}
 	for _, a := range view.Shared.Addresses {
 		if a.ID == address {
-			shown, value := out.URL, object{"pageId": id, "workspace": view.Shared.Workspace, "address": a, "url": out.URL}
-			if out.Bearer != "" {
-				value["bearer"] = out.Bearer
-				shown += "\nAuthorization: Bearer " + out.Bearer + "\nThe client needs both lines, the second one as a header. It also sends CF-Access-Client-Id and CF-Access-Client-Secret, with the service token for agents. That token is not on this computer, so put it in yourself."
-			} else if a.Client == "browser" && strings.HasPrefix(out.URL, "https://") {
-				host, _, _ := strings.Cut(strings.TrimPrefix(out.URL, "https://"), "/")
-				shown += "\nSign in first at https://" + host + "/signed-in, then open the address."
+			value := object{"pageId": id, "workspace": view.Shared.Workspace, "address": a, "url": out.URL}
+			if a.Client == shares.Person {
+				return c.say(value, "%s\nOnly you can open it, by signing in as %s. The address alone opens nothing.", out.URL, a.Name)
 			}
-			return c.say(value, "%s\n%s in a %s; whoever has this address can use it. Its ID is %s.", shown, map[string]string{"edit": "View and edit", "view": "View only"}[a.Right], map[string]string{"browser": "browser", "mcp": "MCP client"}[a.Client], a.ID)
+			return c.say(value, "%s\n%s in a %s; whoever has this address can use it. Its ID is %s.", out.URL, map[string]string{"edit": "View and edit", "view": "View only"}[a.Right], map[string]string{"browser": "browser", "mcp": "MCP client"}[a.Client], a.ID)
 		}
 	}
 	return errors.New("COLAB_SHARE_ADDRESS_UNKNOWN")

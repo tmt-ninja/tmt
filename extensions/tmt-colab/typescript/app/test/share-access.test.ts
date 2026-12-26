@@ -7,7 +7,6 @@ const env = {
   ACCESS_AUD: 'a'.repeat(64),
   ACCESS_PERSON: 'Person@example.com',
   ACCESS_OWNER: `${'1'.repeat(32)}.access`,
-  ACCESS_AGENT: `${'2'.repeat(32)}.access`,
 };
 const pair = () => generateKeyPairSync('rsa', { modulusLength: 2048 });
 const [ours, next, foreign] = [pair(), pair(), pair()];
@@ -66,11 +65,10 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('who may enter a closed trial', () => {
-  it('is one person and two service tokens, until their sign-in ends', async () => {
+  it('is one person and the service token of one computer, until their sign-in ends', async () => {
     const until = NOW + 600_000;
     expect(await enters(sign(person))).toEqual({ who: 'person', until });
     expect(await enters(sign(service(env.ACCESS_OWNER)))).toEqual({ who: 'owner', until });
-    expect(await enters(sign(service(env.ACCESS_AGENT)))).toEqual({ who: 'agent', until });
     expect(certs.mock.calls).toEqual([[`https://${TEAM}/cdn-cgi/access/certs`, expect.anything()]]);
   });
 
@@ -123,8 +121,9 @@ describe('who may enter a closed trial', () => {
       expect(await enters(sign(person), { ...env, [name]: value })).toBeUndefined();
     expect(certs).not.toHaveBeenCalled();
   });
-  it('is nobody while both service tokens are the same one', async () => {
-    expect(await enters(sign(person), { ...env, ACCESS_AGENT: env.ACCESS_OWNER })).toBeUndefined();
+  it('is no second service token, also where an earlier deployment named one', async () => {
+    const agent = `${'2'.repeat(32)}.access`;
+    expect(await enters(sign(service(agent)), { ...env, ACCESS_AGENT: agent })).toBeUndefined();
   });
 
   it('takes a new key after one look, and an unknown one costs no more than that', async () => {

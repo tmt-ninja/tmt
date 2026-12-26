@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/door"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/line"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objecthub"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/operations"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/pairing"
@@ -63,6 +64,8 @@ type Config struct {
 	Restart        *RestartView
 	Diagnostics    func(uint64) any
 	ValidTarget    func(string) bool
+	// Sharing is the line to the hosted sharing service.
+	Sharing func() line.State
 }
 
 type Server struct {
