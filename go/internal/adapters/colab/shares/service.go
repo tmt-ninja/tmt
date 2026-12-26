@@ -281,7 +281,7 @@ type Standing struct {
 
 // has reports whether this request made the page, and the page is still there.
 func (at Standing) has(request []byte) bool {
-	return (at.State == "live" || at.State == "frozen") && at.Receipt == hashOf(request)
+	return (at.State == "live" || at.State == "frozen") && at.Receipt == HashOf(request)
 }
 
 // State asks how a page stands. One that is not there has the state none.
@@ -292,7 +292,7 @@ func (w Workspace) State(ctx context.Context, p Page) (at Standing, err error) {
 
 // stage notes the page before anything of it is sent, and tells how it stands.
 func (w Workspace) stage(ctx context.Context, p Page, page []byte) (Standing, error) {
-	body, err := json.Marshal(map[string]string{"receipt": hashOf(page)})
+	body, err := json.Marshal(map[string]string{"receipt": HashOf(page)})
 	if err != nil {
 		return Standing{}, err
 	}

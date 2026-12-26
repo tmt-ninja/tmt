@@ -458,6 +458,21 @@ describe('a tab’s connection to a shared page (#8980)', () => {
     expect([ready().full, stored]).toEqual([false, true]);
   });
 
+  it('keeps what a page that is taken back refused, and does not send it again', async () => {
+    await start();
+    const [socket] = Socket.all;
+    socket!.open();
+    let settled = false;
+    const typed = { op: 'text', id: BLOCK!, format: { from: 0, to: 5, mark: 'bold', value: true } };
+    void ready().session.binding.blocks!([typed as never])
+      .catch(() => {}) // when the tab is closed
+      .then(() => (settled = true));
+    const change = socket!.sent[2];
+    socket!.hear('page-refused', { number: String(change!.change.number), code: 'SHARE_FROZEN' });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect([ready().frozen, settled, socket!.sent.length]).toEqual([true, false, 3]);
+  });
+
   it('says that there is no room to edit, and joins as the same writer once there is', async () => {
     await start();
     // Each connection is refused, until the page says so.

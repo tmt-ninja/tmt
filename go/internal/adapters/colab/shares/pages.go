@@ -26,7 +26,7 @@ const (
 	Starting = "starting" // it may be in the service
 	Shared   = "shared"
 	Stopping = "stopping" // its addresses have ended; the text is not home yet
-	AtHome   = "home"     // the text is home; the service may still have the page
+	AtHome   = "home"     // all is home and open here; the service still has the closed copy
 )
 
 // Kinds of address.
@@ -141,8 +141,8 @@ func (w *Workspaces) Forget(id string) {
 	w.Pages = slices.DeleteFunc(w.Pages, func(p Page) bool { return p.ID == id })
 }
 
-// Leave drops a page whose service did not say that the sharing has ended, and
-// remembers which page that service may still have.
+// Leave opens a page here again, and remembers which page its service still has or
+// may have. AtHome tells that nobody can open that one.
 func (w *Workspaces) Leave(p Page) {
 	w.Forget(p.ID)
 	p.Addresses = nil

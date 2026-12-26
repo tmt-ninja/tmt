@@ -12,6 +12,7 @@ import type { GuestDiscussion } from './guest-comments.js';
 import type { GuestPage, GuestState } from './guest-app.js';
 import {
   DISK_FULL,
+  FROZEN,
   DISK_RETRY_MS,
   MessageParts,
   PageChannel,
@@ -542,6 +543,7 @@ export class GuestSession {
     if (refusal === 'FILES_FULL') throw new BlockFileRefused(text.guest.filesFull);
     if (refusal === 'SHARE_VIEW_ONLY') throw new BlockFileRefused(guestText.fileViewOnly);
     if (refusal === 'SHARE_DAILY_LIMIT') throw new BlockFileRefused(guestText.daily);
+    if (refusal === FROZEN) throw new BlockFileRefused(guestText.frozen);
     if (refusal === 'SHARE_DISK') throw new BlockFileRefused(guestText.fileDisk);
     throw new AttachmentUploadError({ kind: 'refused', reason: 'unavailable' });
   }
@@ -597,6 +599,7 @@ export class GuestSession {
       daily: this.#dailyMs > 0,
       signedOut: this.#signedOut,
       full: this.#full || this.#texts.full,
+      frozen: this.#texts.frozen,
       right: this.#right!,
       name: this.link.name,
       ...(this.link.bearer && { rename: this.#rename }),

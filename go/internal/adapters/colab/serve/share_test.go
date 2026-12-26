@@ -669,6 +669,9 @@ func TestPublishingIsAllOrNothingAndCanBeRepeated(t *testing.T) {
 	bad := givenLink(editLink, true, "browser", "")
 	bad.Hash = "short"
 	files := map[string][]byte{id(pictureID): picture}
+	// An ID stays with the request that it was noted for, also a refused one.
+	last := 600
+	fresh := func() int { last++; return last }
 	for name, c := range map[string]struct {
 		page  object
 		files map[string][]byte
@@ -681,11 +684,14 @@ func TestPublishingIsAllOrNothingAndCanBeRepeated(t *testing.T) {
 		"a file is missing":   {whole, nil},
 		"a file no one shows": {whole, map[string][]byte{id(38): picture}},
 	} {
-		if code, raw := s.post(sharedPageID, c.page, c.files); code != 400 {
+		if code, raw := s.post(fresh(), c.page, c.files); code != 400 {
 			t.Fatal(name, code, string(raw))
 		}
 	}
-	if code, raw := s.post(sharedPageID, whole, map[string][]byte{id(pictureID): make([]byte, colabmodel.AttachmentPlaintextBytes+1)}); code != 413 {
+	if code, raw := s.post(fresh(), whole, map[string][]byte{id(pictureID): make([]byte, colabmodel.AttachmentPlaintextBytes+1)}); code != 413 {
+		t.Fatal(code, string(raw))
+	}
+	if code, raw := s.post(last, whole, files); code != 409 {
 		t.Fatal(code, string(raw))
 	}
 	var list struct{ Pages []object }
@@ -738,8 +744,8 @@ func TestAnIDOfAnotherPageIsTaken(t *testing.T) {
 	if left, err := os.ReadDir(filepath.Join(s.dir, "colab", filesFolder)); err != nil || len(left) != 1 {
 		t.Fatal(left, err)
 	}
-	post(204, otherSharedPage, plan("Two", other))
-	if code, _ := s.ask("GET", "/api/guest/"+id(otherSharedPage), linkSecret(viewLink), nil, nil); code != 200 {
+	post(204, 9, plan("Two", other)) // another request takes another ID
+	if code, _ := s.ask("GET", "/api/guest/"+id(9), linkSecret(viewLink), nil, nil); code != 200 {
 		t.Fatal(code)
 	}
 }

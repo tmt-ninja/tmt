@@ -44,7 +44,7 @@ func hostedService(t *testing.T) *hosted {
 		case strings.HasPrefix(asked, "POST pages/"+remotePage+"/stage"), asked == "GET pages/"+remotePage+"/state":
 			at := Standing{State: "staged"}
 			if h.page != "" {
-				at = Standing{State: "live", Receipt: hashOf([]byte(h.page)), Revision: 7}
+				at = Standing{State: "live", Receipt: HashOf([]byte(h.page)), Revision: 7}
 			}
 			if r.Method == "POST" && h.page != "" && !strings.Contains(string(body), at.Receipt) {
 				status, code = 409, "SHARE_EXISTS"

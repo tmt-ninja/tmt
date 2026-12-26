@@ -112,7 +112,7 @@ func (o offer) takes(text uint64, files []File) error {
 func listing(files []File) []any {
 	list := []any{}
 	for _, f := range files {
-		list = append(list, map[string]any{"id": f.ID, "name": f.Name, "bytes": len(f.Data), "sha256": hashOf(f.Data)})
+		list = append(list, map[string]any{"id": f.ID, "name": f.Name, "bytes": len(f.Data), "sha256": HashOf(f.Data)})
 	}
 	return list
 }
@@ -139,7 +139,8 @@ func (w Workspace) Apply(ctx context.Context, open bool) (pending []string, err 
 	return told.Pending, nil
 }
 
-func hashOf(data []byte) string {
+// HashOf is a SHA-256 as the service writes it.
+func HashOf(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
@@ -162,7 +163,7 @@ func (w Workspace) publishHosted(ctx context.Context, p Page, page []byte, text 
 		return err
 	}
 	for _, f := range files {
-		_, err = w.ask(ctx, http.MethodPut, "pages/"+p.Remote+"/files/"+f.ID, "application/octet-stream", bytes.NewReader(f.Data), publish, 1<<20, "X-Content-SHA256", hashOf(f.Data))
+		_, err = w.ask(ctx, http.MethodPut, "pages/"+p.Remote+"/files/"+f.ID, "application/octet-stream", bytes.NewReader(f.Data), publish, 1<<20, "X-Content-SHA256", HashOf(f.Data))
 		if err != nil {
 			return err
 		}

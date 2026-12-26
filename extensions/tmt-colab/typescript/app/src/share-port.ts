@@ -60,6 +60,8 @@ export interface ShareHome {
   readonly comments?: readonly string[];
   /** An earlier share of the page, left by the owner, did not end: its service does not answer. */
   readonly unconfirmed?: boolean;
+  /** All is home, and the service still has a copy that nobody can open. */
+  readonly undeleted?: boolean;
 }
 /** The serve refused, so nothing changed. Any other failure leaves the result open. */
 export class ShareRefused extends Error {
@@ -144,7 +146,7 @@ export function shareClient(
       exactKeys(answer, [
         'operationId',
         ...keys,
-        ...['saved', 'comments', 'address', 'earlier', 'unconfirmed'].filter(
+        ...['saved', 'comments', 'address', 'earlier', 'unconfirmed', 'undeleted'].filter(
           (key) => key in answer,
         ),
       ]);
@@ -177,13 +179,13 @@ export function shareClient(
     },
     end: async (page, address) => shareView((await ask(page, 'share.end', { address })).share),
     stop: async (page) => {
-      const { share, saved, comments, unconfirmed } = await ask(page, 'share.stop', {});
+      const { share, saved, comments, unconfirmed, undeleted } = await ask(page, 'share.stop', {});
       if (saved !== undefined) generatedId(saved);
       if (comments !== undefined) {
         requireValue(Array.isArray(comments) && comments.length > 0);
         comments.forEach((id: string) => generatedId(id));
       }
-      return { view: shareView(share), saved, comments, unconfirmed };
+      return { view: shareView(share), saved, comments, unconfirmed, undeleted };
     },
   };
 }
