@@ -6775,7 +6775,7 @@ for (const content of ['spec', 'layout', 'charts', 'diagrams'])
       const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
       const controls = [
         ...root.querySelectorAll<HTMLElement>(
-          '[data-block-id] :is(label, button, input, select, textarea, summary, a[href], [contenteditable="true"], [role="button"], [role="tab"], [role="row"])',
+          '[data-block-id] :is(label, button, input, select, textarea, summary, a[href], [contenteditable="true"], [role="button"], [role="tab"], [role="row"][tabindex])',
         ),
       ];
       const faults: string[] = [];
@@ -6796,17 +6796,21 @@ for (const content of ['spec', 'layout', 'charts', 'diagrams'])
       }
       return { faults, pressed };
     });
-    console.log(content, selecting.pressed);
     expect(selecting.faults).toEqual([]);
-    // The block itself still answers a press on what is no control.
-    const plain = host
-      .locator('[data-kind="question"] .tmt-block-question-mark, .structured-diagram-drawing')
-      .first();
-    if (await plain.count()) {
-      await plain.click();
-      await expect(host.locator('[data-chosen]')).toHaveCount(1);
-    }
+    if (content !== 'charts') expect(selecting.pressed).toBeGreaterThan(2);
   });
+
+test('a press on a drawing, also one that scrolls, still selects its block (#9465)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const host = await mountFixture(page, 'diagrams');
+  const block = host.locator('[data-block-id]').filter({
+    has: page.locator('.structured-diagram-drawing[tabindex]'),
+  });
+  await block.first().locator('.structured-diagram-drawing').click();
+  await expect(block.first()).toHaveAttribute('data-chosen');
+});
 
 // QA-412: a field in a block has the caret for as long as the person types in it.
 for (const field of ['Message', 'Other…'] as const)
@@ -6850,6 +6854,41 @@ for (const field of ['Message', 'Other…'] as const)
     await type();
     expect((await words()).split(`${letters}你`)).toHaveLength(3);
   });
+
+test('the message box keeps the caret while the answer above it is on its way (#9465)', async ({
+  page,
+}) => {
+  await page.goto(fixturePage);
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', { failAsks: 0, holdAnswers: true, holdAsks: true });
+  });
+  const question = page.locator(`#structured-page-fixture [data-block-id="${answeredQuestion}"]`);
+  await question.getByRole('button', { name: 'Discuss', exact: true }).click();
+  const input = question.getByRole('combobox', { name: 'Message' });
+  await input.click();
+  const box = await input.elementHandle();
+  await question.getByText('圖片', { exact: true }).click();
+  await question.getByRole('button', { name: 'Send', exact: true }).click();
+  const typed = async (words: string) => {
+    await page.keyboard.type(words, { delay: 10 });
+    await expect(input).toContainText(words);
+    await expect(input).toBeFocused();
+    expect(await input.evaluate((node, first) => node === first, box)).toBe(true);
+  };
+  // Not stored yet, then stored and its agent not asked yet, then told.
+  await input.click();
+  await typed('first words ');
+  const send = question.locator('.question-discuss-panel').getByRole('button', { name: 'Send' });
+  await expect(send).toBeDisabled();
+  await page.evaluate(() => window.releaseAnswers());
+  await expect.poll(() => page.evaluate(() => window.answers().length)).toBe(1);
+  await typed('and then more ');
+  await page.evaluate(() => window.releaseAsks());
+  await expect(send).toBeEnabled();
+  await typed('and the end');
+  await expect(input).toContainText('first words and then more and the end');
+});
 
 test('an answer is not called answered, and leaving asks first, until its agent was asked (#9353)', async ({
   page,
