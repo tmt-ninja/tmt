@@ -3330,6 +3330,8 @@ export function useBlockEditing(
         guest &&
         ops.some(
           (op) =>
+            op.op === 'topic' ||
+            op.op === 'untopic' ||
             ('type' in op && GUEST_MAY[op.type] === 'move') ||
             (op.op === 'insert' && given(op.props)) ||
             (op.op === 'delete' && guestMay(treeRef.current, op.id) === 'move'),
@@ -3530,7 +3532,11 @@ export function useBlockEditing(
         return;
       }
       if (action === 'topic-off') {
-        gesture([{ op: 'props', id, set: {}, unset: ['topic'] }]);
+        gesture([
+          tree.get(id)!.type === 'topic'
+            ? { op: 'untopic', id }
+            : { op: 'props', id, set: {}, unset: ['topic'] },
+        ]);
         setSelection(selectBlock(id));
         return;
       }
@@ -4103,7 +4109,11 @@ export function useBlockEditing(
       const block = treeRef.current.get(id);
       if (!block || !treeRef.current.visible(id) || block.type !== 'heading' || isTopic(block))
         return;
-      gesture([{ op: 'props', id, set: { topic: true }, unset: [] }]);
+      gesture([
+        newTopics.allowed && treeRef.current.parentOf(id) === PAGE_PARENT
+          ? { op: 'topic', id }
+          : { op: 'props', id, set: { topic: true }, unset: [] },
+      ]);
       setSelection(selectBlock(id));
     },
     questionEdit,

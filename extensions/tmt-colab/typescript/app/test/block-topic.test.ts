@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
-import { applyOps } from '../src/block-apply.js';
+import { applyOps, topicTakes } from '../src/block-apply.js';
 import { copiedBlocks, cutBlocks, lostBlocks, pasteOver } from '../src/block-copy.js';
 import { dropTarget } from '../src/block-drop.js';
 import { BlockHistory } from '../src/block-history.js';
@@ -364,7 +364,18 @@ it('random gestures lose no block and double none, and undoing all of them gives
       const chosen = selectedIds(tree, { anchor: a, focus: b });
       const id = `${seed}-${step}`;
       const up = roll(2) ? 'up' : 'down';
-      const kinds = ['delete', 'over', 'nudge', 'drop', 'copy', 'split', 'join', 'leave'] as const;
+      const kinds = [
+        'delete',
+        'over',
+        'nudge',
+        'drop',
+        'copy',
+        'split',
+        'join',
+        'leave',
+        'mark',
+        'unmark',
+      ] as const;
       const kind = kinds[roll(kinds.length)]!;
       let ops: BlockOp[] = [];
       const block = tree.get(a)!;
@@ -390,6 +401,13 @@ it('random gestures lose no block and double none, and undoing all of them gives
         ops = splitBlock(tree, a, roll([...block.text].length + 1), id);
       if (kind === 'join') ops = joinBlock(tree, a);
       if (kind === 'leave') ops = leaveTopic(tree, a, '', id);
+      if (kind === 'mark') {
+        const page = tree.children(PAGE_PARENT);
+        const heading = page.filter(({ id }) => topicTakes(page, id));
+        if (heading.length) ops = [{ op: 'topic', id: heading[roll(heading.length)]!.id }];
+      }
+      if (kind === 'unmark' && block.type === 'topic' && !block.props.archived)
+        ops = [{ op: 'untopic', id: a }];
       if (!ops.length) continue;
       met.set(kind, (met.get(kind) ?? 0) + 1);
       const why = `seed ${seed}, step ${step}: ${kind} ${a} ${b}`;
@@ -427,9 +445,27 @@ it('random gestures lose no block and double none, and undoing all of them gives
       expect(drawn(blocks), `seed ${seed}, redo to ${at}`).toEqual(states[at]);
     }
   }
-  for (const kind of ['delete', 'over', 'nudge', 'drop', 'copy', 'split', 'join', 'leave'])
+  for (const kind of [
+    'delete',
+    'over',
+    'nudge',
+    'drop',
+    'copy',
+    'split',
+    'join',
+    'leave',
+    'mark',
+    'unmark',
+  ])
     expect(met.get(kind), kind).toBeGreaterThan(50);
 });
+
+/** A topic's heading, or a heading's topic; nothing where neither can be. */
+const toggled = (tree: BlockTree, id: string): BlockOp[] => {
+  const { type, props } = tree.get(id)!;
+  if (type === 'topic') return props.archived ? [] : [{ op: 'untopic', id }];
+  return topicTakes(tree.children(PAGE_PARENT), id) ? [{ op: 'topic', id }] : [];
+};
 
 it('with a second writer on the page, undoing all of one’s own keeps every block of both', () => {
   const originals = new Set(page().map(({ id }) => id));
@@ -469,7 +505,7 @@ it('with a second writer on the page, undoing all of one’s own keeps every blo
       if (!all.length) break;
       const a = all[roll(all.length)]!;
       const chosen = selectedIds(tree, { anchor: a, focus: all[roll(all.length)]! });
-      const kind = roll(4);
+      const kind = roll(6);
       const id = `${seed}-${step}`;
       const ops =
         kind === 0
@@ -478,7 +514,9 @@ it('with a second writer on the page, undoing all of one’s own keeps every blo
             ? nudgeBlocks(tree, chosen, roll(2) ? 'up' : 'down')
             : kind === 2
               ? [insertOver(tree, chosen, id, 'over'), ...deleteBlocks(tree, chosen)]
-              : joinBlock(tree, a);
+              : kind === 3
+                ? joinBlock(tree, a)
+                : toggled(tree, a);
       if (ops.length) {
         history.record(tree, ops);
         blocks = applyOps(blocks, ops);
@@ -533,5 +571,59 @@ describe('undo after another person changed what is around', () => {
       expect(now[at + 1]).toBe('root/below:below');
       expect(now[at - 1]).toBe(theirs.op === 'delete' ? 'root/above:above' : 'root/T:T');
     }
+  });
+});
+
+describe('a heading that becomes a topic, and back', () => {
+  const heading = (id: string, pos: string) =>
+    block(id, pos, PAGE_PARENT, { type: 'heading', props: { level: 2 } });
+  const start = [
+    heading('H', 'b'),
+    block('one', 'c'),
+    { ...block('gone', 'd'), deleted: true },
+    block('two', 'e'),
+    heading('Next', 'f'),
+    block('last', 'g'),
+  ];
+  const back = (from: BlockRecord[], ops: BlockOp[], theirs: BlockOp[] = []) => {
+    const history = new BlockHistory();
+    history.record(new BlockTree(from), ops);
+    const now = applyOps(applyOps(from, ops), theirs);
+    return applyOps(now, history.undo(new BlockTree(now))!);
+  };
+  it('takes what follows it up to the next heading, and one undo gives all of it back', () => {
+    const now = applyOps(start, [{ op: 'topic', id: 'H' }]);
+    expect(drawn(now)).toEqual([
+      'root/H:H',
+      'H/one:one',
+      'H/two:two',
+      'root/Next:Next',
+      'root/last:last',
+    ]);
+    expect(drawn(back(start, [{ op: 'topic', id: 'H' }]))).toEqual(drawn(start));
+    expect(() => applyOps(start, [{ op: 'topic', id: 'one' }])).toThrow('cannot become a topic');
+  });
+  it('undo of the heading holds a heading that was in the topic, and nothing for an empty one', () => {
+    const wide = applyOps(start, [{ op: 'topic', id: 'H', through: 'last' }]);
+    const owned = applyOps(wide, [
+      { op: 'props', id: 'H', set: { owner: 'o', code: 'T-1' }, unset: [] },
+    ]);
+    const again = back(owned, [{ op: 'untopic', id: 'H' }]);
+    expect(drawn(again)).toEqual(drawn(owned));
+    expect(new BlockTree(again).get('H')!.props).toEqual({ owner: 'o', code: 'T-1' });
+    const empty = applyOps(start, [{ op: 'topic', id: 'H', through: 'H' }]);
+    expect(drawn(back(empty, [{ op: 'untopic', id: 'H' }]))).toEqual(drawn(empty));
+  });
+  it('undo of the heading goes as far as a block it held when another person took the last away', () => {
+    const topic = applyOps(start, [{ op: 'topic', id: 'H' }]);
+    for (const theirs of [
+      { op: 'delete', id: 'two' },
+      { op: 'move', id: 'two', parent: PAGE_PARENT, after: null },
+    ] satisfies BlockOp[])
+      expect(
+        new BlockTree(back(topic, [{ op: 'untopic', id: 'H' }], [theirs]))
+          .children('H')
+          .map(({ id }) => id),
+      ).toEqual(['one']);
   });
 });

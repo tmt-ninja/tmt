@@ -237,6 +237,19 @@ export type BlockOp =
    * have stay, as the serve holds them when it applies the op, and `level` sets a heading's. Into
    * code, its marks go. */
   | {
+      /** A heading of level 2 on the page becomes a topic that holds what follows it: up to the next
+       * such heading or topic, or up to `through`; `through` the heading itself holds nothing
+       * (#9479). IDs and order stay. */
+      readonly op: 'topic';
+      readonly id: string;
+      readonly through?: string;
+    }
+  | {
+      /** The topic is a heading again, and what it held follows it. */
+      readonly op: 'untopic';
+      readonly id: string;
+    }
+  | {
       readonly op: 'retype';
       readonly id: string;
       readonly type: BlockType;
