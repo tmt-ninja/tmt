@@ -4,17 +4,21 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"os/signal"
+	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/term"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -184,12 +188,12 @@ func settledOperation(ctx context.Context, store ports.Store, view restartView) 
 	switch {
 	case operation.Working() && !unclaimed && !processAlive(ctx, operation.Worker):
 		if operation.State == core.OperationStarting && view.replaced() && view.ready() {
-			settle(core.OperationDone, "")
+			settle(core.OperationDone, leftBehind(operation, view.binding))
 		} else {
 			settle(core.OperationFailed, "The restart was interrupted.")
 		}
 	case operation.State == core.OperationNeedsYou && view.replaced() && view.ready():
-		settle(core.OperationDone, "")
+		settle(core.OperationDone, leftBehind(operation, view.binding))
 	case operation.State == core.OperationNeedsYou && (view.binding == nil || !processAlive(ctx, view.binding.Session.Runtime)):
 		settle(core.OperationFailed, string(operation.Driver)+" ended before it was ready.")
 	}
@@ -233,6 +237,8 @@ func (app application) continueWaitingOperations(ctx context.Context, root home.
 type operationLaunch struct {
 	identity core.IdentityID
 	refusal  *output.Failure
+	// unrecorded: a newer tmt upgraded the store, so the exit is not in it.
+	unrecorded bool
 }
 
 // refuseLaunch prints a launch refusal, which also names the result of the
@@ -265,14 +271,26 @@ func (app application) runMemberLaunch(ctx context.Context, root home.Root, inv 
 	}
 	// A relayed resume ends with its agent; the launcher above it goes on, so
 	// a member that restarts often keeps the same two processes.
-	if id == "" || !app.processEntry || inv.has("relayed") {
+	if inv.has("relayed") {
+		return status
+	}
+	unrecorded := app.operationLaunch.unrecorded
+	if id == "" || !app.processEntry {
+		if unrecorded {
+			warnUnrecordedExit(stderr)
+		}
 		return status
 	}
 	for owner := ownNoticeProcess(ctx); owner != nil; {
-		arguments := app.takeOver(ctx, root, id, *owner)
+		arguments, newer := app.takeOver(ctx, root, id, *owner)
+		if newer {
+			arguments = askCurrentToTakeOver(ctx, root, id, *owner)
+			unrecorded = true
+		}
 		if arguments == nil {
 			break
 		}
+		unrecorded = false
 		if terminal != nil {
 			_ = term.Restore(int(app.stdin.Fd()), terminal)
 		}
@@ -281,7 +299,52 @@ func (app application) runMemberLaunch(ctx context.Context, root home.Root, inv 
 		_, _ = io.WriteString(stdout, "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[<u\x1b[?25h\x1b[0m\r\n")
 		status, owner = app.relayLaunch(ctx, arguments, stdout, stderr)
 	}
+	if unrecorded {
+		warnUnrecordedExit(stderr)
+	}
 	return status
+}
+
+func warnUnrecordedExit(stderr io.Writer) {
+	_ = warn(stderr, "command exited, but a newer "+flavor.Binary+" upgraded identity storage while it ran, so this exit was not recorded; no command was retried.")
+	_ = clistyle.WriteHint(stderr, outputTerminal(stderr), "to continue this pane's remembered session, use the current "+flavor.Binary+": "+flavor.Binary+" resume")
+}
+
+// takeOverCommand is how a launcher that is older than the store asks the tmt
+// installed now for its member's restart: takeOver, with the resume as JSON
+// words. A launcher runs for as long as its agent, so over many upgrades
+// (#9510); an installed tmt therefore has to keep answering it.
+const takeOverCommand = "__member-take-over"
+
+// askCurrentToTakeOver answers nil when the installed tmt is this one, does not
+// know the command or has nothing for this launcher.
+func askCurrentToTakeOver(ctx context.Context, root home.Root, id core.IdentityID, owner core.ProcessIncarnation) []string {
+	executable, err := invoke.CoreExecutable()
+	if err != nil {
+		return nil
+	}
+	result, err := (process.Runner{}).Run(context.WithoutCancel(ctx), ports.ProcessSpec{Path: executable,
+		Args:    []string{takeOverCommand, "--", string(id), strconv.FormatUint(owner.PID, 10), owner.StartIdentity},
+		Env:     invoke.OverlayEnv(os.Environ(), []string{flavor.EnvHome + "=" + root.Dir}),
+		Timeout: restartStoppedWithin + time.Second, MaxOut: 64 * 1024})
+	var arguments []string
+	if err != nil || result.ExitCode != 0 || json.Unmarshal(result.Stdout, &arguments) != nil || len(arguments) == 0 {
+		return nil
+	}
+	return arguments
+}
+
+// runTakeOver answers askCurrentToTakeOver.
+func (app application) runTakeOver(ctx context.Context, root home.Root, inv invocation, stdout io.Writer) int {
+	pid, err := strconv.ParseUint(inv.operands[1], 10, 31)
+	if err != nil {
+		return 1
+	}
+	arguments, _ := app.takeOver(ctx, root, core.IdentityID(inv.operands[0]), core.ProcessIncarnation{PID: pid, StartIdentity: inv.operands[2]})
+	if arguments == nil || json.NewEncoder(stdout).Encode(arguments) != nil {
+		return 1
+	}
+	return 0
 }
 
 // relayLaunch runs one resume as this launcher's child in its place in the
@@ -337,17 +400,19 @@ func (app application) openOwnRestartStore(ctx context.Context, root home.Root) 
 
 // takeOver claims the member's restart after the agent that owner launched has
 // ended, and answers the resume to run here; nil when none is meant for it.
-func (app application) takeOver(ctx context.Context, root home.Root, id core.IdentityID, owner core.ProcessIncarnation) []string {
+// newer says that this tmt is too old for the store.
+func (app application) takeOver(ctx context.Context, root home.Root, id core.IdentityID, owner core.ProcessIncarnation) (arguments []string, newer bool) {
 	bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), restartStoppedWithin)
 	defer cancel()
-	app, closeStore, failure := app.openOwnRestartStore(bounded, root)
-	if failure != nil {
-		return nil
+	store, err := storage.Open(bounded, root)
+	if err != nil {
+		return nil, storage.IsNewerSchema(err)
 	}
-	defer closeStore()
+	defer store.Close()
+	app.store = store
 	view, err := readRestartView(bounded, app.store, id)
 	if err != nil || view == nil || view.operation == nil {
-		return nil
+		return nil, false
 	}
 	operation := *view.operation
 	waited := operation.State == core.OperationWaiting
@@ -358,7 +423,7 @@ func (app application) takeOver(ctx context.Context, root home.Root, id core.Ide
 			waitForTalkTimer(bounded, restartPoll)
 			if view, err = readRestartView(bounded, app.store, id); err != nil || view == nil || view.operation == nil ||
 				view.operation.ID != operation.ID || view.operation.State != core.OperationStarting {
-				return nil
+				return nil, false
 			}
 			if !processAlive(bounded, view.operation.Worker) {
 				break
@@ -366,7 +431,7 @@ func (app application) takeOver(ctx context.Context, root home.Root, id core.Ide
 		}
 	case waited && view.binding != nil && view.binding.Session.LaunchOwner != nil && *view.binding.Session.LaunchOwner == owner:
 	default:
-		return nil
+		return nil, false
 	}
 	if app.updateOperation(bounded, id, operation.ID, func(current *core.MemberOperation) bool {
 		if current.State != operation.State || !waited && (current.Owner == nil || *current.Owner != owner) {
@@ -378,13 +443,13 @@ func (app application) takeOver(ctx context.Context, root home.Root, id core.Ide
 		}
 		return true
 	}) != nil {
-		return nil
+		return nil, false
 	}
 	if waited {
 		_ = startMemberOperation(bounded, root, id, operation.ID)
 	}
 	builtin := view.binding != nil && view.binding.Server.Host == "pty"
-	return append(restartArguments(operation, builtin, false), "--relayed", "--", string(id))
+	return append(restartArguments(operation, builtin, false), "--relayed", "--", string(id)), false
 }
 
 // restarting: the member's agent was just replaced by an operation, so an

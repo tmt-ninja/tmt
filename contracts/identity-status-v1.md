@@ -185,6 +185,8 @@ While something is being done to a member, or its last result still stands, its
 | `done`      | the new agent reported itself ready                              |
 | `failed`    | it ended without its result; `reason` says why                   |
 
+A `done` operation has a `reason` only when the agent came back in another pane; it names both.
+
 `driver` is the agent afterwards and `from` the one before. `model` and `effort` are present
 only when they were asked to change; `fresh: true` marks a new conversation from the notes.
 `reason` is one plain line of untrusted display text, at most 320 bytes and an ellipsis.
@@ -200,7 +202,8 @@ every stop, handoff and launch makes its own checks.
 
 `tmt restart <identity> [--driver <driver>] [--model <model>] [--effort <effort>] [--new]
 [--when-idle] [--json]` records a restart and answers `{"identity": {"id", "name"},
-"operation"}`, the operation as recorded. What is known to fail refuses before anything is
+"operation"}`, the operation as recorded. `notice` is there when the member may lose its pane: its
+launcher is older than the store, and its host or a program in its shell leaves no room to start there. What is known to fail refuses before anything is
 recorded or stopped: a conversation that its provider does not have, or whose file TMT may
 not read (`RESUME_UNAVAILABLE`, `error.reason` `session_missing` or `session_unreadable`),
 and an agent without a conversation that TMT's launcher cannot prove (`RESTART_FAILED`).

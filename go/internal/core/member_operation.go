@@ -70,6 +70,9 @@ type MemberOperation struct {
 	Worker  *ProcessIncarnation `json:"worker,omitempty"`
 	Owner   *ProcessIncarnation `json:"owner,omitempty"`
 	Runtime *ProcessIncarnation `json:"runtime,omitempty"`
+	// Left is the place where the old agent ended, when the new one could not
+	// start there.
+	Left string `json:"left,omitempty"`
 	// Stopped: the old agent's stop is recorded, so its launcher may go on.
 	Stopped bool `json:"stopped,omitempty"`
 }
