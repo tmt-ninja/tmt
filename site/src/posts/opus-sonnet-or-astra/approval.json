@@ -2,10 +2,10 @@
   "decision": "approved",
   "method": "owner-instruction",
   "approvedBy": "Ben Hsieh",
-  "instruction": "東西都上去了嗎？eval這些完整了嗎？不完整的話跑完以後我覺得要更新blog (direct chat with tmt-mkt-lead, 2026-12-25: update the published story once all issues are graded)",
+  "instruction": "是更新線上文章對吧？; 這個部分你和 tmt/mkt-codex 一起寫完整體看完流暢度和風格內容; 都同意就可以自己推上去 (direct chat with tmt-mkt-lead, 2026-12-26); share picture: 提案2！就這樣上吧; 然後這個skill的連結也可以分享出去在同一個blog post; 然後這個eval的執行方式可以在這篇的底下加入一個章節用簡單且有視覺化的方式來說明怎麼setup怎麼執行 (page W-327, 2026-12-26)",
   "pageId": "9680c2f5-cbca-47cf-a4cf-95dee3638234",
   "pageRevision": "v1:51e3d8aa685c3a96550f55e63766d62d9c0b3331fc8264506d1b2907a8a02859",
   "sourceSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "approvedAt": "2026-12-25T10:00:00.000Z",
-  "artifactSha256": "7c1ea4fa4633611ca8a6cfcd8d1236bc282ad56b0ab4d2b3f112e3b9d1760cdb"
+  "approvedAt": "2026-12-26T03:35:00.000Z",
+  "artifactSha256": "9e692385f562e1001dba2662331ecc2fc1d83c55f705606b33be2dc98723890b"
 }

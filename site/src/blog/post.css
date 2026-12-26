@@ -1516,3 +1516,35 @@ article:not(.report) > .spread + .end {
     padding-right: 12px;
   }
 }
+
+/* Beside a picture a chart has half the width, so it uses its narrow drawing. */
+@media (min-width: 901px) {
+  .eval .spread figure svg.wide {
+    display: none;
+  }
+  .eval .spread figure svg.phone {
+    display: block;
+    max-width: 420px;
+  }
+  .eval .spread figure:has(svg.phone) figcaption {
+    margin-top: 10px;
+  }
+}
+
+/* Commands keep their lines and scroll sideways, so a break never looks like part of a command. */
+.eval pre {
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+  font-size: 13.5px;
+}
+.eval .chapter > pre {
+  width: 100%;
+  max-width: 800px;
+  box-sizing: border-box;
+  margin: 16px auto 26px;
+}
+.eval pre.wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
