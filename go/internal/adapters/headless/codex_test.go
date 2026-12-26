@@ -204,6 +204,26 @@ func TestAnAnswerGoesToTheQuestionItWasFor(t *testing.T) {
 	if len(in.line) != 0 || len(codex.events) != 0 {
 		t.Fatal("something else went out")
 	}
+
+	// A refusal must also end the first question without waiting for a resolution.
+	close(in.let)
+	ask("three")
+	first := <-codex.events
+	codex.ask(wireMessage{ID: json.RawMessage("7"), Method: "item/commandExecution/requestApproval",
+		Params: json.RawMessage(`{"command":"four"}`)})
+	if len(codex.questions) != 0 || len(codex.events) != 2 || len(in.line) != 1 {
+		t.Fatalf("%d open, %d events, %d writes", len(codex.questions), len(codex.events), len(in.line))
+	}
+	gone, notice = <-codex.events, <-codex.events
+	if gone.Kind != EventQuestionGone || gone.ID != first.ID || gone.Answer != nil || notice.Kind != EventNotice {
+		t.Fatalf("%+v, %+v", gone, notice)
+	}
+	if refused := <-in.line; !strings.Contains(refused, "error") {
+		t.Fatal(refused)
+	}
+	if err := codex.Answer(t.Context(), first.ID, core.FormAnswer{Decision: new(true)}); !errors.Is(err, ErrQuestionGone) || len(in.line) != 0 {
+		t.Fatalf("answer after refusal: %v, %d writes", err, len(in.line))
+	}
 }
 
 // An end that does not name the running turn ends nothing.

@@ -61,6 +61,11 @@ func (c *Codex) ask(message wireMessage) {
 		c.emit(Event{Kind: EventNotice, Text: "Codex asked for something that TMT cannot show" + what + " (" + message.Method + "). It was refused."})
 	}
 	refuse := func() { refuseAs("") }
+	// Even a request we refuse makes an earlier question under its ID ambiguous.
+	if c.resolved(message.ID) {
+		refuseAs(", under the ID of a question that was still open")
+		return
+	}
 	if json.Unmarshal(message.Params, &asked) != nil {
 		refuse()
 		return
@@ -172,29 +177,18 @@ func (c *Codex) ask(message wireMessage) {
 	}
 	form := question.form
 	question.bytes = jsonBytes(form)
-	c.answering.Lock()
 	c.mu.Lock()
-	// Two questions under one ID cannot be told apart later on, neither in an
-	// answer nor when Codex calls one over. So neither stays open.
-	before, replaced := c.asking(message.ID)
-	delete(c.questions, before)
 	open := question.bytes
 	for _, other := range c.questions {
 		open += other.bytes
 	}
-	fits := question.bytes <= questionBytes && open <= openQuestionBytes && replaced == nil
+	fits := question.bytes <= questionBytes && open <= openQuestionBytes
 	c.asked++
 	id := strconv.FormatUint(c.asked, 10)
 	if fits {
 		c.questions[id] = question
 	}
 	c.mu.Unlock()
-	c.answering.Unlock()
-	if replaced != nil {
-		c.emit(Event{Kind: EventQuestionGone, ID: before, Answer: replaced.sent})
-		refuseAs(", under the ID of a question that was still open")
-		return
-	}
 	if !fits {
 		refuseAs(" for its size")
 		return

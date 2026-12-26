@@ -595,8 +595,8 @@ func (c *Codex) asking(request json.RawMessage) (string, *codexQuestion) {
 	return "", nil
 }
 
-// resolved takes the question away that Codex calls over, if it is that one.
-func (c *Codex) resolved(request json.RawMessage) {
+// resolved reports whether it closed an open question under this request ID.
+func (c *Codex) resolved(request json.RawMessage) bool {
 	c.answering.Lock()
 	c.mu.Lock()
 	id, question := c.asking(request)
@@ -606,6 +606,7 @@ func (c *Codex) resolved(request json.RawMessage) {
 	if question != nil {
 		c.emit(Event{Kind: EventQuestionGone, ID: id, Answer: question.sent})
 	}
+	return question != nil
 }
 
 func (c *Codex) item(item codexItem, whole bool) {
