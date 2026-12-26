@@ -241,9 +241,12 @@ export const text = {
     undo: 'Undo',
     /** After a cut (#9057) or a paste over blocks (#9191): what no clipboard holds is not taken. */
     kept: (count: number) =>
+      `${count === 1 ? '1 block stays' : `${count} blocks stay`}: the clipboard holds only text and tables.`,
+    /** After `kept`, unless a guest may only move one of them. */
+    remove: (count: number) =>
       count === 1
-        ? '1 block stays: the clipboard holds only text and tables. To remove it, select it and press Delete.'
-        : `${count} blocks stay: the clipboard holds only text and tables. To remove them, select them and press Delete.`,
+        ? 'To remove it, select it and press Delete.'
+        : 'To remove them, select them and press Delete.',
     /** After the paste of a copied topic: what the clipboard did not hold (#9479). */
     left: (count: number) =>
       count === 1
