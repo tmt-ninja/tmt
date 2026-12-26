@@ -5,6 +5,7 @@ import { takeBoardLine, type BoardLine, type BoardPort } from './line.js';
 import {
   applyOps,
   changeOps,
+  takeBack,
   type AppliedBoardChange,
   type BoardOp,
   type Items,
@@ -30,6 +31,8 @@ export interface BoardWatcher {
   live?(live: Live): void;
   /** What was drawn last did not reach the board, and is off it again. */
   refused?(code: string, message?: string): void;
+  /** An agent drew: `BoardChannel.drawn` has more. */
+  drawn?(): void;
   /** Whether what is drawn is stored, or waits in this browser. */
   waiting?(waits: boolean): void;
 }
@@ -95,6 +98,16 @@ export class BoardChannel implements BoardPort {
   async ready(): Promise<void> {
     if (!this.#joined) await new Promise<void>((resolve) => this.#waiters.push(resolve));
   }
+  /** The changes of agents that the serve still has, the last at the end. */
+  get drawn(): readonly AppliedBoardChange[] {
+    return this.#drawn;
+  }
+  #drawn: readonly AppliedBoardChange[] = [];
+  #agents(changes: readonly AppliedBoardChange[]) {
+    const last = this.#drawn.at(-1)?.revision ?? 0;
+    this.#drawn = changes;
+    if ((changes.at(-1)?.revision ?? 0) > last) this.watcher.drawn?.();
+  }
   get waits(): boolean {
     return this.#sent !== undefined || this.#queue.length > 0;
   }
@@ -102,10 +115,25 @@ export class BoardChannel implements BoardPort {
   /** The board as a person left it. Only what differs goes out. */
   draw(items: Items): void {
     const ops = changeOps(this.#shown, items, this.#gone);
+    this.#draw(ops);
+  }
+  /** What takes back what agents drew. */
+  undoOf(changes: readonly AppliedBoardChange[]): readonly BoardOp[] {
+    return takeBack(this.#shown, changes, this.#gone);
+  }
+  /** Takes it back, as one change. */
+  takeBack(changes: readonly AppliedBoardChange[]): void {
+    this.#draw(this.undoOf(changes));
+    this.watcher.moved(this.#shown);
+  }
+  #draw(ops: readonly BoardOp[]) {
     if (!ops.length) return;
     const waited = this.waits;
     // Undo can come before the serve has answered to the delete.
-    for (const op of ops) if ('delete' in op) this.#gone.set(op.id, this.#shown.get(op.id)!);
+    for (const op of ops) {
+      const item = 'delete' in op && this.#shown.get(op.id);
+      if (item) this.#gone.set(op.id, item);
+    }
     this.#queue.push(ops);
     this.#stay ??= askBeforeLeaving();
     this.#show();
@@ -155,6 +183,7 @@ export class BoardChannel implements BoardPort {
       if (type === 'board-joined') this.#join(whole);
       else if (this.#joined) {
         this.#take(whole.change);
+        if (whole.change.agent) this.#agents([...this.#drawn, whole.change]);
         this.#next();
       }
     } else if (frame.board !== this.board) return;
@@ -179,6 +208,7 @@ export class BoardChannel implements BoardPort {
     this.#number = joined.last;
     this.#joined = true;
     const before = this.#shown;
+    for (const [id, item] of Object.entries(joined.gone ?? {})) this.#gone.set(id, item);
     if (!joined.whole) for (const change of joined.missed ?? []) this.#order(change);
     else {
       const items: Items = new Map(Object.entries(joined.items ?? {}));
@@ -200,6 +230,7 @@ export class BoardChannel implements BoardPort {
     for (const resolve of this.#waiters.splice(0)) resolve();
     if (changeOps(before, this.#shown).length) this.watcher.moved(this.#shown);
     if (lost) this.watcher.refused?.('COLAB_STALE_BASE');
+    this.#agents(joined.drawn ?? []);
     this.#next();
   }
   /** Sends again what is missing: new items. One that somebody deleted more than seven days ago can
@@ -357,4 +388,8 @@ interface Joined {
   readonly whole: boolean;
   readonly items?: Record<string, never>;
   readonly missed?: readonly AppliedBoardChange[];
+  /** The changes of agents that are still kept, missed or not. */
+  readonly drawn?: readonly AppliedBoardChange[];
+  /** The deleted things that taking those back would bring back. */
+  readonly gone?: Record<string, never>;
 }

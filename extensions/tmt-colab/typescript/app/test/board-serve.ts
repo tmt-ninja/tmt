@@ -1,6 +1,12 @@
 import { binary, decodeText, encodeBinary, text } from '@tmt/colab-client';
 import { boardFrame, boardLine } from '../src/board/line.js';
-import { applyOps, type BoardOp, type Item, type Items } from '../src/board/record.js';
+import {
+  applyOps,
+  type AppliedBoardChange,
+  type BoardOp,
+  type Item,
+  type Items,
+} from '../src/board/record.js';
 
 const PART_BYTES = 32 * 1024;
 interface Kept {
@@ -8,6 +14,7 @@ interface Kept {
   gone: Map<string, Item>;
   revision: number;
   last: Map<string, number>;
+  drawn: AppliedBoardChange[];
 }
 
 /** Keeps the boards of one page for a browser test, as the serve does. It holds no rules: those are
@@ -17,6 +24,7 @@ export function serveBoards(page: string) {
   const files = new Map<string, { kind: string; parts: Uint8Array[] }>();
   let parts: Uint8Array[] = [];
   let writer = '';
+  let refusal: string | undefined;
   const tell = (frame: Record<string, unknown>) => setTimeout(() => boardFrame(page, frame));
   const whole = (type: string, value: unknown) => {
     const raw = text(JSON.stringify(value));
@@ -30,11 +38,12 @@ export function serveBoards(page: string) {
       });
   };
   const keptOf = (board: string) => {
-    const kept = boards.get(board) ?? {
+    const kept: Kept = boards.get(board) ?? {
       items: new Map(),
       gone: new Map(),
       revision: 1,
       last: new Map(),
+      drawn: [],
     };
     boards.set(board, kept);
     return kept;
@@ -44,7 +53,7 @@ export function serveBoards(page: string) {
       const board = fields.board as string;
       if (type === 'board-join') {
         writer = fields.writer as string;
-        const { items, revision, last } = keptOf(board);
+        const { items, gone, revision, last, drawn } = keptOf(board);
         whole('board-joined', {
           board,
           revision,
@@ -52,6 +61,8 @@ export function serveBoards(page: string) {
           known: true,
           whole: true,
           items: Object.fromEntries(items),
+          drawn,
+          gone: Object.fromEntries(gone),
         });
       } else if (type === 'board-change') {
         if (fields.bytes) parts.push(binary(fields.bytes, PART_BYTES));
@@ -62,6 +73,11 @@ export function serveBoards(page: string) {
           ops: BoardOp[];
         };
         parts = [];
+        if (refusal) {
+          tell({ type: 'board-refused', board, number: `${number}`, code: refusal });
+          refusal = undefined;
+          return;
+        }
         const kept = keptOf(board);
         const made = ops.flatMap((op): BoardOp[] => {
           const back = 'restore' in op ? kept.gone.get(op.id) : undefined;
@@ -92,4 +108,25 @@ export function serveBoards(page: string) {
       }
     },
   });
+  /** The next change is not taken. */
+  const refuse = (code: string) => {
+    refusal = code;
+  };
+  /** What an agent's command does: new things in one change, with what takes them back. */
+  const draw = (board: string, agent: string, items: readonly Item[]) => {
+    const kept = keptOf(board);
+    const change = {
+      revision: ++kept.revision,
+      writer: 'agent',
+      number: kept.revision,
+      agent,
+      ops: items.map((item) => ({ id: item.id, put: { ...item, by: agent } })),
+      undo: items.map(({ id }) => ({ id, delete: true as const })),
+    };
+    kept.items = applyOps(kept.items, change.ops);
+    kept.drawn.push(change);
+    whole('board-changed', { board, change });
+    tell({ type: 'board-drawn', board, agent });
+  };
+  return { draw, refuse };
 }

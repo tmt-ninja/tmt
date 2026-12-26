@@ -49,6 +49,9 @@ type boardRules struct {
 	archived bool
 	threads  map[string]bool   // whether each thread that is there is resolved
 	deleted  map[string]uint64 // when each deleted one went
+	// asked has the agents that a message went to, by board and identity.
+	asked map[[2]string]bool
+	chats map[string]bool // the threads that are the page's Chat
 }
 
 // Why a board takes no change now. It can still be seen.
@@ -75,15 +78,24 @@ func (s *Server) rulesOf(ctx context.Context, page string) (boardRules, error) {
 	if err != nil {
 		return boardRules{}, err
 	}
-	rules = boardRules{revision: v.Revision, archived: v.Archived(), threads: map[string]bool{}, deleted: map[string]uint64{}}
-	for _, t := range v.Conversations().Threads {
+	rules = boardRules{revision: v.Revision, archived: v.Archived(), threads: map[string]bool{}, deleted: map[string]uint64{}, asked: map[[2]string]bool{}, chats: map[string]bool{}}
+	c := v.Conversations()
+	for _, t := range c.Threads {
 		switch at, _ := strconv.ParseUint(t.At, 10, 63); {
 		case t.Id == t.Writer && t.Anchor == nil: // the page's Chat is a thread too; its board has one name, "chat"
+			rules.chats[t.Id] = true
 		case t.Deleted:
 			rules.deleted[t.Id] = at
 		default:
 			rules.threads[t.Id] = t.Resolved
 		}
+	}
+	for _, a := range c.Asks {
+		board := a.Thread
+		if rules.chats[board] || board == a.Writer {
+			board = boardowner.Chat
+		}
+		rules.asked[[2]string{board, a.Agent}] = true
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
