@@ -417,7 +417,7 @@ for (const width of [1440, 390])
     };
     // The title stands at the bottom, where the line comes.
     await block(page, 'search').evaluate((node) => {
-      document.body.style.paddingBottom = '100vh';
+      document.body.style.paddingBlock = '100vh';
       node.scrollIntoView({ block: 'end' });
     });
     await marked();
