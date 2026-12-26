@@ -150,7 +150,7 @@ func (a *boardApp) memberOpenHint(target OpsTarget) *tui.Line {
 		return &hint
 	}
 	if target.Kind == TargetMember && a.chatOnly(target.Identity) {
-		hint := tui.StyledLine("chat only", a.role(clistyle.RoleMuted))
+		hint := tui.StyledLine(" chat only", a.role(clistyle.RoleMuted))
 		return &hint
 	}
 	if !a.stripEnabled() || a.talkRunReader() || a.workspace.Selected == nil || *a.workspace.Selected != target || target.Kind != TargetMember {

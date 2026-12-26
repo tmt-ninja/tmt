@@ -551,3 +551,25 @@ func TestALostQuestionShowsBesideAnMCPNotice(t *testing.T) {
 		t.Errorf("after it was asked again: %+v", state)
 	}
 }
+
+// The words beside a name never touch it, however long the name is.
+func TestChatOnlyNeverTouchesTheName(t *testing.T) {
+	a, _ := askScene(t)
+	hint := a.memberOpenHint(memberTarget(ptr(sceneRoom), sceneMember))
+	shown := 0
+	for width := uint16(16); width < 40; width++ {
+		area := tui.NewRect(0, 0, width, 1)
+		b := tui.EmptyBuffer(area)
+		source := OpsTreeRow{Target: memberTarget(ptr(sceneRoom), sceneMember), Title: "broken-only"}
+		paintTreeRow(b, area, []fieldSlot{{FieldAgent, area}}, &treeRowPaint{source: &source, openHint: hint}, boardLooks()[0].look)
+		if bufferContains(b, "onlychat") {
+			t.Errorf("%d: the name and the words run together", width)
+		}
+		if bufferContains(b, "broken-only") && bufferContains(b, " chat only") {
+			shown++
+		}
+	}
+	if shown == 0 {
+		t.Error("the words never show")
+	}
+}

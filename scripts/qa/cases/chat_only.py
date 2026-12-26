@@ -114,6 +114,9 @@ def there_and_back(host):
         time.sleep(1)
         m.choose_place()
         m.save()
+        until('the way back or a changed member', lambda: not m.listed().get('headless') or 'changed meanwhile' in m.shown(), 30)
+        if 'changed meanwhile' in m.shown():
+            m.save()  # Its agent reported only just now: the form took that and asks once more.
         until('the way back', lambda: not m.listed().get('headless'), 30)
         m.moved(False)
         w.check(m.listed()['location']['host'] == 'pty', "it is in TMT's own terminal", m.listed()['location'])
