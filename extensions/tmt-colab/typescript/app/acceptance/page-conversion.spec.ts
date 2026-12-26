@@ -6,7 +6,7 @@ import { pairBrowser, startDoor } from './harness/browser.js';
 import { createPage, freePort, openPage, run } from './harness/ask.js';
 import { pageTest } from './harness/page-journey.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
-import { pageAction, selectDiscussion } from '../test/page-actions.js';
+import { pageAction, selectDiscussion, selectionAction } from '../test/page-actions.js';
 
 test.afterEach(disposeActiveWorlds);
 
@@ -144,7 +144,7 @@ test('a page converts in place and restores retained HTML after counted confirma
     await expect(heading).toBeVisible();
     await capture(page, 'html-before');
     const selection = page.getByRole('button', { name: 'Selection mode', exact: true });
-    await selection.click();
+    await (await selectionAction(page)).click();
     await expect(selection).toHaveAttribute('aria-pressed', 'true');
     await heading.click();
     const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
@@ -170,6 +170,8 @@ test('a page converts in place and restores retained HTML after counted confirma
       .click();
     await expect(heading).toHaveCount(0);
     await expect(selection).toHaveCount(0);
+    await expect(await selectionAction(page)).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await capture(page, 'converted-empty');
     expect(colab(['page', 'read', created.pageId, '--legacy']).source).toBe(source);
     const afterConversion = path.join(world.workspace, 'after-conversion');

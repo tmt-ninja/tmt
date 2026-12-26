@@ -25,7 +25,8 @@ import {
 } from 'react';
 import type { SearchEdit } from './page-list-search.js';
 import { WorkBand, type WorkBandProps } from './work-band.js';
-import { AddSubpageDialog, type AddChoice } from './work-add-dialog.js';
+import { AddSubpageDialog } from './late-dialogs.js';
+import type { AddChoice } from './work-add-dialog.js';
 import type { PageBinding, PageTransport } from './transport.js';
 import { rememberPages } from './quick-switcher-source.js';
 import { useLinkedPages } from './work-stages.js';

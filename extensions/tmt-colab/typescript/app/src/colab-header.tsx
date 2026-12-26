@@ -368,7 +368,7 @@ export function ColabHeader({
             {chipsAside && headingSuffix !== undefined && (
               <div className="colab-topbar-chips">{headingSuffix}</div>
             )}
-            {tabs && structuredPage && !titleAway && pillSummary && (
+            {tabs && structuredPage && (!titleAway || !chipsAside) && pillSummary && (
               <PageStateChip {...pillSummary} />
             )}
             {status}

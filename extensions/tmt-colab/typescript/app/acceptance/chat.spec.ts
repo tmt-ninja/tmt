@@ -1,5 +1,5 @@
 import { discussionThread } from '../test/comments-region.js';
-import { pageAction, sidePanelAtRest } from '../test/page-actions.js';
+import { pageAction, sidePanelAtRest, toolAction } from '../test/page-actions.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -119,15 +119,13 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     const input = panel.getByRole('combobox', { name: 'Message' });
     await expect(input).toHaveText(`@${agent.name} `, { useInnerText: true });
     await expect(panel.locator('.annotation-compose details')).toHaveCount(0);
-    // Chat names no audience under its tabs (Ben, #7194).
-    await expect(
-      first.locator(
-        '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]) .tmt-side-panel-caption',
-      ),
-    ).toHaveCount(0);
+    const heading = first.locator('.tmt-side-panel:visible .page-chat-heading');
+    await expect(heading).toBeVisible();
+    await expect(heading.getByRole('button', { name: 'Close (Esc)' })).toBeVisible();
+    await expect(heading.locator('strong')).not.toBeEmpty();
     await expect(panel.getByRole('button', { name: 'Delete thread', exact: true })).toHaveCount(0);
     // From 1280px the panel pushes the page (#7026): the frame keeps its place and loses the
-    // panel's width and its gap to the rail.
+    // panel's width plus its outline ticks and two outer insets, minus the former rail.
     const panelWidth = await first.evaluate((): number =>
       parseFloat(
         getComputedStyle(document.documentElement).getPropertyValue('--tmt-ui-side-panel-width'),
@@ -136,12 +134,15 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     expect(panelWidth).toBe(384);
     await sidePanelAtRest(first);
     const sheet = (await first.locator('.tmt-side-panel:visible').boundingBox())!;
-    const rail = (await first.locator('.tmt-side-rail:visible').boundingBox())!;
-    expect(sheet.width).toBe(panelWidth);
-    expect(rail.x - sheet.x - sheet.width).toBe(10);
+    const dock = first.locator('.tmt-side-panel:visible .chat-outline-dock');
+    await expect(dock.locator('.page-outline-strip')).toBeVisible();
+    await expect(first.locator('.tmt-side-rail')).toBeHidden();
+    expect(sheet.width).toBe(panelWidth + 48);
+    expect(sheet.x + sheet.width).toBe(1440 - 12);
+    await expect(first.locator('iframe')).toBeVisible();
     expect(await first.locator('iframe').boundingBox()).toEqual({
       ...before!,
-      width: before!.width - panelWidth - 10,
+      width: before!.width - (sheet.width + 24 - 70),
     });
     const opening = '<script>private Chat turn</script> Explain this page.';
     await input.fill(opening);
@@ -393,36 +394,35 @@ test('Tidy opens the To-dos tab, and only its trusted Send sends the fixed Chat 
       .getByRole('button', { name: 'Close (Esc)', exact: true })
       .click();
 
-    const tidy = page.getByRole('button', { name: 'Tidy to-dos', exact: true });
+    const tidy = await toolAction(page, /^To-dos\b/);
     await expect(tidy).toBeVisible();
     await expect(tidy).toBeEnabled();
     const prompt =
       "Tidy this page's checklists using the tmt-colab skill: put each section's to-dos under its own heading, not scattered elsewhere, and put any question for me in that section as a question block. Keep each to-do's text, check state, assignee and due date.";
     const captureDirectory = process.env.COLAB_6996_CAPTURE_DIR;
     await tidy.hover();
-    const help = page.locator(
-      '.tmt-side-rail-item[data-id="tidy"] .tmt-ui-icon-action-tooltip-label',
-    );
-    await expect(help).toBeVisible();
-    await expect(help).toHaveText("Tidy to-dos\nShow this page's to-dos", { useInnerText: true });
+    await expect(tidy).toHaveAccessibleName(/^To-dos\b/);
     if (captureDirectory) {
       fs.mkdirSync(captureDirectory, { recursive: true });
       await page.screenshot({
-        path: path.join(captureDirectory, 'tidy-tooltip-1440.png'),
+        path: path.join(captureDirectory, 'tidy-menu-1440.png'),
         animations: 'disabled',
       });
     }
-    // The rail only opens and closes the To-dos tab (#7157): pressing it again and again sends nothing.
+    // Reopening To-dos through More sends nothing (#7157).
     const sidePanel = page.locator('.tmt-side-panel[aria-label="Page panel"]');
     const todos = sidePanel.getByRole('region', { name: 'Review release notes', exact: true });
     for (let press = 0; press < 3; press += 1) {
-      await tidy.click();
-      await expect(tidy).toHaveAttribute('aria-expanded', 'true');
+      await (await toolAction(page, /^To-dos\b/)).click();
+      await expect(sidePanel.getByRole('tab', { name: 'To-dos' })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
       await expect(todos).toContainText('Draft the upgrade notes');
-      await tidy.click();
-      await expect(tidy).toHaveAttribute('aria-expanded', 'false');
+      await (await toolAction(page, /^To-dos\b/)).click();
+      await expect(sidePanel).toBeHidden();
     }
-    await tidy.click();
+    await (await toolAction(page, /^To-dos\b/)).click();
     const send = sidePanel.getByRole('button', { name: /^Send to / });
     await expect(send).toBeEnabled();
     // An untrusted press is ignored; the trusted-click gate stays (#7040).

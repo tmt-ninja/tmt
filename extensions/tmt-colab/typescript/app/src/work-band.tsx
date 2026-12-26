@@ -277,6 +277,7 @@ export function MobileWorkTitle({
   meta,
   headRow,
   opening = false,
+  actions,
   children,
 }: {
   title: string;
@@ -286,6 +287,7 @@ export function MobileWorkTitle({
   headRow?: boolean;
   /** The page is still on its way: the icon's place is held, so the title stands where it will. */
   opening?: boolean;
+  actions?: ReactNode;
   /** The owner renames the page here (#6709). */
   rename?: TitleRename;
   notice?: ReactNode;
@@ -339,6 +341,7 @@ export function MobileWorkTitle({
           <PageIconTile icon={icon} onChange={onIcon} />
         )}
         <TitleRow title={title} workNumber={workNumber} rename={rename} />
+        {actions}
       </div>
       {meta && <PageMetaLine {...meta} />}
       {notice}

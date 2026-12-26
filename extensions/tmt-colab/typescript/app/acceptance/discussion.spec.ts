@@ -7,6 +7,9 @@ import {
 } from '../test/comments-region.js';
 import {
   chatAction,
+  commentsStatus,
+  commentsAction,
+  selectionAction,
   pageAction,
   selectThread,
   selectDiscussion,
@@ -49,16 +52,19 @@ async function edit(found: Locator, body: string) {
 }
 const cards = (page: Page) =>
   commentsRegion(page).getByTestId('comments-list').locator('.tmt-thread-card');
+/** The count belongs to the launcher. The open conversation replaces it with Close. */
+async function closeRestoredChat(page: Page) {
+  await expect(page.getByTestId('chat-panel')).toBeVisible();
+  await page.locator('.page-chat-back').getByRole('button', { name: 'Close (Esc)' }).click();
+  await expect(page.getByTestId('chat-panel')).toBeHidden();
+  await sidePanelAtRest(page);
+}
 async function comments(page: Page) {
   // A visible discussion returns to its cards through the shared Comments caption.
   if (await backToComments(page).isVisible()) await backToComments(page).click();
-  // The rail's Comments action precedes verified threads after reload. Its count is absent until
-  // that projection is ready; do not toggle before it and lose the action.
-  const rail = page.locator('.tmt-side-rail').getByRole('button', { name: /^Comments \(\d+\)/ });
-  await expect(rail).toBeVisible();
-  // A restored tab can be expanded before its thread list mounts. Toggling
-  // based on the list's visibility would close that tab (#8552).
-  if ((await rail.getAttribute('aria-expanded')) !== 'true') await rail.click();
+  // Wait for the verified count. A restored thread can precede its list (#8552).
+  await expect(commentsStatus(page)).toHaveAccessibleName(/^Comments \(\d+\)/);
+  if (!(await commentsRegion(page).isVisible())) await (await commentsAction(page)).click();
   await expect(commentsRegion(page)).toBeVisible();
 }
 
@@ -137,7 +143,7 @@ test('a same-request annotation reply recovers from a visible transient read fai
     );
     const page = await openPage(door, browser, created);
     const mode = page.getByRole('button', { name: 'Selection mode', exact: true });
-    await mode.click();
+    await (await selectionAction(page)).click();
     await expect(mode).toHaveAttribute('aria-pressed', 'true');
     await page.frameLocator('iframe').locator('#quote').click();
     expect(agent.received()).toHaveLength(0);
@@ -1091,7 +1097,7 @@ test('paired comment-only selection creates one durable comment without any Ask 
     );
     const page = await openPage(door, browser, created);
     const mode = page.getByRole('button', { name: 'Selection mode', exact: true });
-    await mode.click();
+    await (await selectionAction(page)).click();
     await expect(mode).toHaveAttribute('aria-pressed', 'true');
     await page.frameLocator('iframe').locator('#quote').click();
     const window = page.getByRole('dialog', { name: 'Annotate selection' });
@@ -1525,6 +1531,7 @@ test('interrupted Chat send remains visible after reload', async () => {
     await expect.poll(() => composerText(input)).toBe(newer);
     await page.reload();
     // #7544: the earlier visit's copy belongs to Chat, counted on its button, never on the page.
+    await closeRestoredChat(page);
     const chatButton = chatAction(page);
     await expect(chatButton).toHaveAccessibleName('Chat · 1 unconfirmed', { timeout: 15_000 });
     await expect(chatButton.locator('.tmt-side-rail-count')).toHaveText('1');
@@ -1568,7 +1575,7 @@ test('interrupted anchored comment remains visible after reload', async () => {
     const created = createPage(world, 'Reload comment', '<p id="quote">Quoted passage.</p>');
     const page = await openPage(door, author, created);
     const mode = page.getByRole('button', { name: 'Selection mode', exact: true });
-    await mode.click();
+    await (await selectionAction(page)).click();
     await expect(mode).toHaveAttribute('aria-pressed', 'true');
     await page.frameLocator('iframe').locator('#quote').click();
     const dialog = page.getByRole('dialog', { name: 'Annotate selection' });
@@ -1612,7 +1619,7 @@ test('interrupted anchored comment remains visible after reload', async () => {
     expect(await phoneHeadRow(), 'the head row ignores the notices row').toBe(headWithNotice);
     const heldBeforeRestore = held;
     await (await pageAction(page, 'Comments')).click();
-    await mode.click();
+    await (await selectionAction(page)).click();
     await page.frameLocator('iframe').locator('#quote').click();
     const restored = await inputFor(dialog);
     await expect.poll(() => composerText(restored)).toBe(body);
@@ -1641,7 +1648,7 @@ test('an interrupted reply returns to its original thread without sending', asyn
     const created = createPage(world, 'Reload comment', '<p id="quote">Quoted passage.</p>');
     const page = await openPage(door, author, created);
     const mode = page.getByRole('button', { name: 'Selection mode', exact: true });
-    await mode.click();
+    await (await selectionAction(page)).click();
     await expect(mode).toHaveAttribute('aria-pressed', 'true');
     await page.frameLocator('iframe').locator('#quote').click();
     const dialog = page.getByRole('dialog', { name: 'Annotate selection' });
@@ -1972,11 +1979,11 @@ test('a message that arrived is not unconfirmed too after a reload, and an equal
     const entries = panel.getByTestId('comment-entry').filter({ hasText: said });
     await expect(entries).toHaveCount(1, { timeout: 30_000 });
     await expect(panel).not.toContainText(text.messageInterrupted);
+    await closeRestoredChat(page);
     await expect(chatAction(page)).toHaveAccessibleName('Chat');
     expect(await seen(page)).toEqual([]);
 
-    const mode = page.getByRole('button', { name: 'Selection mode', exact: true });
-    await mode.click();
+    await (await selectionAction(page)).click();
     await page.frameLocator('iframe').locator('#quote').click();
     const dialog = page.getByRole('dialog', { name: 'Annotate selection' });
     await (await inputFor(dialog)).fill('A comment whose receipt was lost');
@@ -1996,6 +2003,7 @@ test('a message that arrived is not unconfirmed too after a reload, and an equal
     lose = 'append';
     await panel.getByRole('button', send).click();
     await reload();
+    await closeRestoredChat(page);
     await expect(chatAction(page)).toHaveAccessibleName('Chat · 1 unconfirmed', {
       timeout: 15_000,
     });
@@ -2008,6 +2016,7 @@ test('a message that arrived is not unconfirmed too after a reload, and an equal
     await panel.getByRole('button', send).click();
     await expect(entries).toHaveCount(2, { timeout: 30_000 });
     await expect(panel.getByTestId('saved-draft')).toHaveCount(0);
+    await closeRestoredChat(page);
     await expect(chatAction(page)).toHaveAccessibleName('Chat');
   });
 });
