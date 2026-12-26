@@ -336,3 +336,84 @@ func TestAQuestionShowsBeforeARestartThatWaitsForIt(t *testing.T) {
 		t.Fatal(screen)
 	}
 }
+
+func TestACutRequestOffersNoChoice(t *testing.T) {
+	a, draw := glanceScene(t)
+	show := func(title, options string) string {
+		value, err := Decode([]byte(`{"phase":"menu","answerable":true,"menu":{"id":"p","state":"p.1","title":"` + title + `","body":["rm -rf build"],"hint":"Esc to cancel","cut":true,"options":[` + options + `]}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.focus = 1
+		a.setGlance(sceneMember, parseGlance(value))
+		screen := draw()
+		a.glance.armedMS, a.jobs, a.notice = 0, nil, nil
+		return screen
+	}
+	screen := show("Do you want to proceed?", `{"label":"Yes","cursor":true},{"label":"No"}`)
+	if strings.Contains(screen, "1  Yes") || !strings.Contains(screen, "Only a part of this request can be read here · t answers in the terminal") || !strings.Contains(screen, "Esc Cancel") {
+		t.Fatal(screen)
+	}
+	typeText(a, "1")
+	pressKey(a, tui.KeyEnter, 0)
+	if len(a.jobs) != 0 || a.notice == nil {
+		t.Fatal("a cut request was answered")
+	}
+	for _, hit := range a.glance.hits {
+		if hit.option != glanceCancel {
+			t.Fatalf("a click can answer: %+v", hit)
+		}
+	}
+	const text = `{"label":"Tea","cursor":true},{"label":"Type something.","text":true}`
+	if screen := show("Do you want to proceed?", text); strings.Contains(screen, "1  Tea") {
+		t.Fatal(screen)
+	}
+	// A question asks for no permission.
+	if screen := show("Which drink?", text); !strings.Contains(screen, "1  Tea") {
+		t.Fatal(screen)
+	}
+}
+
+// What the person saw is what the key answers.
+func TestAKeyNeverAnswersARequestThatWasNotDrawn(t *testing.T) {
+	a, draw := glanceScene(t)
+	a.focus = 1
+	ask := func(id string) {
+		a.setGlance(sceneMember, &memberGlance{phase: "menu", answerable: true, menu: &glanceMenu{id: id, state: id + ".0", title: "Allow " + id + "?", options: []glanceOption{{label: "Yes", cursor: true}, {label: "No"}}}})
+	}
+	ask("one")
+	draw()
+	a.glance.armedMS, a.jobs = 0, nil
+	var answer glanceHit
+	for _, hit := range a.glance.hits {
+		if hit.option == glanceAnswer {
+			answer = hit
+		}
+	}
+	click := func() {
+		a.glanceMouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: answer.area.X, Row: answer.area.Y})
+	}
+	ask("two")
+	for range 2 {
+		pressKey(a, tui.KeyEnter, 0)
+		click()
+		a.glance.armedMS = 0 // However long the frame takes.
+	}
+	if len(a.jobs) != 0 {
+		t.Fatal("the choice for the old request answered the new one")
+	}
+	draw()
+	pressKey(a, tui.KeyEnter, 0)
+	click()
+	if len(a.jobs) != 0 || a.glance.armedMS == 0 {
+		t.Fatal("the half second counts from the frame that drew the card")
+	}
+	armed := a.glance.armedMS
+	if draw(); a.glance.armedMS != armed {
+		t.Fatal("a later frame of the same card starts it again")
+	}
+	a.glance.armedMS = 0
+	if pressKey(a, tui.KeyEnter, 0); len(a.jobs) != 1 {
+		t.Fatal("the drawn request takes its answer")
+	}
+}

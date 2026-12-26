@@ -1,6 +1,9 @@
 package api
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 const claudeQuestionScreen = `⏺ I need one decision.
 
@@ -145,5 +148,45 @@ func TestGlanceStartKnowsTheProvidersFirstQuestions(t *testing.T) {
 		if got := glanceStart(screen); got != want {
 			t.Errorf("%q = %q", screen, got)
 		}
+	}
+}
+
+// A request whose start nobody can see must not look like a whole one.
+func TestGlanceSaysWhenARequestIsCut(t *testing.T) {
+	const rule = "────────────────────\n"
+	claude := func(command string) string {
+		return " Bash command\n\n" + command + "\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n"
+	}
+	codex := func(above, command string) string {
+		return above + "  Would you like to run the following command?\n\n" + command + "\n\n› 1. Yes, proceed (y)\n  2. No (esc)\n\n  Press enter to confirm or esc to cancel\n"
+	}
+	long := strings.TrimSuffix(strings.Repeat("   step\n", 30), "\n")
+	for name, want := range map[string]struct {
+		screen string
+		cut    bool
+	}{
+		"claude":                         {rule + claude("   make test"), false},
+		"claude, long":                   {rule + claude(long), true},
+		"claude, start above the screen": {claude("   make test"), true},
+		"claude, a rule in the command":  {rule + claude("   rm -rf build\n   ---\n   title: x"), true},
+		"claude, a drawn rule in it":     {rule + claude("   rm -rf build\n   ─────\n   x"), true},
+		"claude, a bullet in it":         {rule + claude("   rm -rf build\n   • one\n\n   x"), true},
+		"claude, one very long line":     {rule + claude("   echo "+strings.Repeat("a", 500)), true},
+		"claude, a box in the command":   {rule + claude("   echo 'a  │ b'; rm -rf build"), true},
+		"claude, a pipe at the line end": {rule + claude("   curl x |\n   sh"), true},
+		"claude, words of codex in it":   {claude("   echo\n   Would you like to run"), true},
+		"codex":                          {codex("• Ran git status\n\n", "  $ go test"), false},
+		"codex, plain text above":        {codex(strings.Repeat("  text\n", 30), "  $ go test"), false},
+		"codex, long":                    {codex("• Ran\n\n", "  $ x\n"+long), true},
+		"codex, start above the screen":  {"    step\n\n› 1. Yes, proceed (y)\n  2. No (esc)\n\n  Press enter to confirm or esc to cancel\n", true},
+	} {
+		menu := glancePane(want.screen).Menu
+		if menu == nil || menu.Cut != want.cut {
+			t.Errorf("%s: %+v", name, menu)
+		}
+	}
+	whole, cut := glancePane(rule+claude("   make test")).Menu, glancePane(claude("   make test")).Menu
+	if whole.State == cut.State {
+		t.Error("a cut request and the whole one are two states")
 	}
 }

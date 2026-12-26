@@ -34,6 +34,8 @@ type glanceMenu struct {
 	id, state, title, tabs, hint string
 	body                         []string
 	options                      []glanceOption
+	// cut: Core could not read the whole request.
+	cut bool
 }
 
 type memberGlance struct {
@@ -53,7 +55,10 @@ type glanceState struct {
 	member, menu string
 	choice       int
 	armedMS      uint64
-	editing      bool
+	// drawn names the card that the last frames showed. The time in which
+	// Enter is not taken starts with the frame that first draws it.
+	drawn   string
+	editing bool
 	// tight: this frame's form does not fit, so the message field has no
 	// padding.
 	tight   bool
@@ -98,6 +103,14 @@ const (
 	glanceRead
 )
 
+const glanceCutNote = "Only a part of this request can be read here · t answers in the terminal"
+
+// unreadable: Core did not get the whole request, so no choice may allow it.
+// Only a question takes free text or marks; that one asks for no permission.
+func (m *glanceMenu) unreadable() bool {
+	return m.cut && !(glanceKind(m) == "QUESTION" && slices.ContainsFunc(m.options, func(option glanceOption) bool { return option.text || option.check != "" }))
+}
+
 // cancels: the form's own key line offers Escape.
 func (m *glanceMenu) cancels() bool { return strings.Contains(strings.ToLower(m.hint), "esc") }
 
@@ -124,6 +137,7 @@ func parseGlance(document any) *memberGlance {
 	menu.title, _ = Str(Path(raw, "title"))
 	menu.tabs, _ = Str(Path(raw, "tabs"))
 	menu.hint, _ = Str(Path(raw, "hint"))
+	menu.cut, _ = Path(raw, "cut").(bool)
 	body, _ := Arr(Path(raw, "body"))
 	for _, line := range body {
 		text, _ := Str(line)
@@ -365,7 +379,7 @@ func (g *glanceState) follow(member string, menu *glanceMenu, now uint64) {
 		g.text, g.unsure = tui.NewEditor(""), false
 	}
 	g.confirming, g.visibleScope, g.answered = false, "", false
-	g.unread, g.read, g.from = "", "", 0
+	g.unread, g.read, g.drawn, g.from = "", "", "", 0
 	g.member, g.menu, g.armedMS, g.editing, g.asking = member, menu.id, now+glanceArmMS, false, false
 	g.choice = max(0, slices.IndexFunc(menu.options, func(option glanceOption) bool { return option.cursor }))
 }
@@ -484,6 +498,12 @@ func (g *glanceState) readKey(key tui.KeyEvent) bool {
 	return true
 }
 
+func (g *glanceState) arm(card string) {
+	if g.drawn != card {
+		g.drawn, g.armedMS = card, nowMS()+glanceArmMS
+	}
+}
+
 func (g *glanceState) readLabel() string {
 	if g.more {
 		return "read on"
@@ -589,7 +609,7 @@ func (a *boardApp) glanceMouse(event tui.MouseEvent) bool {
 				g.readOn()
 			}
 		case hit.option == glanceAnswer:
-			if menu.scope == "" || nowMS() >= g.armedMS {
+			if nowMS() >= g.armedMS {
 				a.answerGlance(member, menu)
 			}
 		default:
@@ -606,6 +626,13 @@ func (a *boardApp) answerGlance(member string, menu *glanceMenu) {
 	view := g.views[member]
 	if g.sending != "" || view == nil || g.choice >= len(menu.options) || g.unread == menu.id {
 		return
+	}
+	if menu.unreadable() {
+		a.notice = &boardNotice{text: glanceCutNote + ".", failed: true}
+		return
+	}
+	if g.shown != "" && g.shown != menu.id {
+		return // The frame that the person saw held another request.
 	}
 	if g.shown != menu.id && menu.scope == "" {
 		a.notice = &boardNotice{text: "There is no room to show the whole request · make the window larger, or press t to answer in the terminal.", failed: true}
@@ -783,6 +810,12 @@ func (a *boardApp) openForm(snapshot *OpsWorkspaceSnapshot, identity string) *fo
 		}
 		card.foot = []keyHint{{"↑↓", "choose"}, {"←", "list"}, {"v", "screen"}, {"t", "terminal"}}
 		card.cancels = menu.cancels()
+		if menu.unreadable() {
+			// Nobody allows what they cannot read whole. Refusing stays possible.
+			card.live, card.options, card.button = false, nil, ""
+			card.foot = []keyHint{{"t", "read all of it and answer there"}, {"v", "screen"}}
+			card.note = glanceCutNote
+		}
 		if menu.scope != "" {
 			card.scopeState = menu.state
 			switch menu.scope {
@@ -1073,6 +1106,7 @@ func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) t
 	if over > 0 && bodyRows > 0 && card.live && !g.asking && !g.editing && g.sending == "" && g.read != card.id {
 		// Nobody answers what they cannot read: the request comes first, alone.
 		g.unread = card.id
+		g.arm(card.id + " request")
 		request := head[:bodyRows-1]
 		g.page = min(max(1, limit-1), len(request))
 		g.from = min(g.from, len(request)-g.page)
@@ -1158,6 +1192,7 @@ func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) t
 		}
 		if row.picked {
 			g.shown = card.id
+			g.arm(card.id)
 			fill := look.wash(clistyle.RoleWaiting, 24)
 			for x := outer.X + 1; x < outer.Right(); x++ {
 				if fill.HasBg {
@@ -1218,7 +1253,7 @@ func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) t
 		}
 		x += hit.Width + 1
 	}
-	if card.live && card.cancels && focused {
+	if card.cancels && focused {
 		button(" Esc Cancel ", tui.ChipKindSecondary, tui.ChipStateIdle, glanceCancel)
 	}
 	if x++; x < outer.Right() {
