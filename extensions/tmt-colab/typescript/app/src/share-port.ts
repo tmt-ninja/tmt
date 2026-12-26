@@ -12,6 +12,13 @@ export interface ShareWorkspace {
   readonly name: string;
   readonly address: string;
   readonly default: boolean;
+  /** Runs outside this computer, with limits of its own. */
+  readonly hosted?: true;
+}
+/** What a person gives to others: a hosted service takes an agent's secret in a header, not in the address. */
+export interface ShareCopy {
+  readonly url: string;
+  readonly bearer?: string;
 }
 export interface ShareView {
   readonly shared: {
@@ -29,6 +36,9 @@ export interface ShareView {
     readonly bytes: number;
     /** The names of files that a block shows and that are not here. */
     readonly missing: readonly string[];
+    /** The page as a hosted workspace counts it, and the most it takes. With such a workspace only. */
+    readonly text?: number;
+    readonly hostedText?: number;
   };
   /** What goes on with this page now, begun by an earlier request. */
   readonly working?: 'start' | 'stop';
@@ -40,8 +50,9 @@ export interface SharePort {
   read(page: string, signal?: AbortSignal): Promise<ShareView>;
   start(page: string, workspace: string): Promise<ShareView>;
   add(page: string, address: Omit<ShareAddress, 'id'>): Promise<ShareView>;
-  /** The whole address, with its secret, for the person who asked for it. */
-  copy(page: string, address: string): Promise<string>;
+  /** The whole address, with its secret, for the person who asked for it. It is on this computer, or at
+   * `hosted`, the address of the page's workspace. */
+  copy(page: string, address: string, hosted?: string): Promise<ShareCopy>;
   end(page: string, address: string): Promise<ShareView>;
   stop(page: string): Promise<{ view: ShareView } & ShareHome>;
 }
@@ -64,6 +75,10 @@ export class ShareRefused extends Error {
 const keys = (value: Record<string, unknown>, required: string[], ...optional: string[]) =>
   exactKeys(value, [...required, ...optional.filter((key) => key in value)]);
 
+/** Where a shared page is, if its workspace runs outside this computer. */
+export const hostedAt = ({ shared, workspaces }: ShareView) =>
+  workspaces.find((one) => one.hosted && one.name === shared?.workspace)?.address;
+
 export function shareView(value: unknown): ShareView {
   requireValue(value !== null && typeof value === 'object');
   const view = value as Record<string, any>;
@@ -71,23 +86,25 @@ export function shareView(value: unknown): ShareView {
   requireValue(!('working' in view) || ['start', 'stop'].includes(view.working));
   requireValue(!('unavailable' in view) || view.unavailable === 'blocks-only');
   if ('goes' in view) {
-    exactKeys(view.goes, ['pictures', 'files', 'bytes', 'missing']);
-    const { pictures, files, bytes, missing } = view.goes;
+    keys(view.goes, ['pictures', 'files', 'bytes', 'missing'], 'text', 'hostedText');
+    const { pictures, files, bytes, missing, text = 0, hostedText = 0 } = view.goes;
     requireValue(
-      [pictures, files, bytes].every(
-        (count) => Number.isSafeInteger(count) && Number(count) >= 0,
-      ) &&
+      'text' in view.goes === 'hostedText' in view.goes &&
+        [pictures, files, bytes, text, hostedText].every(
+          (count) => Number.isSafeInteger(count) && Number(count) >= 0,
+        ) &&
         Array.isArray(missing) &&
         missing.every((name) => typeof name === 'string'),
     );
   }
   requireValue(Array.isArray(view.workspaces));
   for (const workspace of view.workspaces) {
-    exactKeys(workspace, ['name', 'address', 'default']);
+    keys(workspace, ['name', 'address', 'default'], 'hosted');
     requireValue(
       typeof workspace.name === 'string' &&
         typeof workspace.address === 'string' &&
-        typeof workspace.default === 'boolean',
+        typeof workspace.default === 'boolean' &&
+        (!('hosted' in workspace) || workspace.hosted === true),
     );
   }
   if (view.shared !== null) {
@@ -131,7 +148,7 @@ export function shareClient(
       exactKeys(answer, [
         'operationId',
         ...keys,
-        ...['saved', 'comments', 'address', 'earlier', 'unconfirmed'].filter(
+        ...['saved', 'comments', 'address', 'earlier', 'unconfirmed', 'bearer'].filter(
           (key) => key in answer,
         ),
       ]);
@@ -152,10 +169,16 @@ export function shareClient(
     start: async (page, workspace) =>
       shareView((await ask(page, 'share.start', { workspace })).share),
     add: async (page, address) => shareView((await ask(page, 'share.address', address)).share),
-    copy: async (page, address) => {
-      const { url } = await ask(page, 'share.copy', { address }, ['url']);
-      requireValue(typeof url === 'string' && /^http:\/\/(127\.0\.0\.1|localhost):/.test(url));
-      return url;
+    copy: async (page, address, hosted) => {
+      const { url, bearer } = await ask(page, 'share.copy', { address }, ['url']);
+      requireValue(
+        typeof url === 'string' &&
+          (hosted
+            ? url.startsWith('https://') && new URL(url).origin === hosted
+            : /^http:\/\/(127\.0\.0\.1|localhost):/.test(url)),
+      );
+      requireValue(bearer === undefined || (!!hosted && /^[\w-]{43}$/.test(bearer)));
+      return { url, bearer };
     },
     end: async (page, address) => shareView((await ask(page, 'share.end', { address })).share),
     stop: async (page) => {

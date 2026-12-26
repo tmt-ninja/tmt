@@ -13,7 +13,7 @@ import {
   type Pending,
   type Selection,
 } from '../src/management.js';
-import { shareClient, ShareRefused } from '../src/share-port.js';
+import { hostedAt, shareClient, ShareRefused } from '../src/share-port.js';
 import { text } from '../src/strings.js';
 import type { Registration } from '../src/registration.js';
 import type { Bootstrap, PageInfo } from '../src/bootstrap.js';
@@ -819,6 +819,21 @@ it('shares a page, and tells a refusal from no answer', async () => {
     await expect(shares.read(v.page)).rejects.toThrow();
     more = { url: 'https://elsewhere.example/#x' };
     await expect(shares.copy(v.page, address)).rejects.toThrow();
+    const hosted = 'https://pages.example.dev';
+    await expect(shares.copy(v.page, address, hosted)).rejects.toThrow();
+    const bearer = 'k'.repeat(43);
+    more = { url: `${hosted}/mcp/P`, bearer };
+    expect(await shares.copy(v.page, address, hosted)).toEqual(more);
+    await expect(shares.copy(v.page, address)).rejects.toThrow();
+    more = { url: 'http://127.0.0.1:7444/#x' };
+    expect(await shares.copy(v.page, address)).toEqual(more);
+    const trial = { name: 'Trial', address: hosted, default: false, hosted: true };
+    const goes = { pictures: 0, files: 0, bytes: 0, missing: [], text: 5, hostedText: 9 };
+    const wide = { shared: { ...view.shared, workspace: 'Trial' }, workspaces: [trial], goes };
+    more = { share: wide };
+    expect(hostedAt(await shares.read(v.page))).toBe(hosted);
+    more = { share: { ...wide, goes: { ...goes, text: undefined } } };
+    await expect(shares.read(v.page)).rejects.toThrow();
 
     for (const [status, code, refused] of [
       [409, 'COLAB_SHARE_REFUSED', true],
