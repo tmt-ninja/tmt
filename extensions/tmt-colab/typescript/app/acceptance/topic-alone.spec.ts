@@ -179,6 +179,7 @@ test('a topic code that names more than one thing asks which, and one that names
     await page.goto(new URL('/colab/p/T-ABCDEF', `${door.address}/`).href);
     const choice = page.getByTestId('short-page-choice');
     await expect(choice.getByRole('link')).toHaveCount(2);
+    await expect(choice.getByText('Choose a topic', { exact: true })).toBeVisible();
     await expect(choice).toContainText('Topic in Second page');
     await capture(page, 'choice');
     await choice.getByRole('link', { name: 'Second topic' }).click();

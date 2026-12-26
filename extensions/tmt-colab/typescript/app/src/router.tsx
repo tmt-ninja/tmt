@@ -1183,7 +1183,11 @@ function ShortPageChoice() {
       state={deleted ? 'blocked' : 'waiting'}
       eyebrow={text.pages}
       title={
-        deleted ? 'This page was deleted' : topics.length ? text.topic.choose : 'Choose a page'
+        deleted
+          ? 'This page was deleted'
+          : topics.length
+            ? text.topic.choose(pages.length > 0)
+            : 'Choose a page'
       }
       testId="short-page-choice"
       actions={
