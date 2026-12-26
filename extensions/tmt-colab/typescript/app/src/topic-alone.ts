@@ -108,8 +108,7 @@ export function aloneView(view: PageView, id: string): PageView | undefined {
 }
 
 /** The page's binding for topic `id` opened on its own: one connection and one history, so an edit
- * here is an edit of the page. When the page has the topic
- * no longer, this view of it has failed. */
+ * here is an edit of the page. When the page has the topic no longer, this view of it has failed. */
 export function aloneBinding(
   binding: PageBinding,
   id: string,
