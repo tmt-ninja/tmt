@@ -132,11 +132,11 @@ Core owns delivery acceptance, identity state, [message priority](contracts/requ
 Core appends [reminders](extensions/tmt-digest/contracts/digest-v1.md#after-compaction) on verified compact starts. Its launch-only `__rule-hook`
 verifies the managed caller before recording [shell observations](extensions/tmt-digest/contracts/digest-v1.md#team-rules). Core authorizes [team counts](contracts/extension-api.md#digest-rule-counts) from private Digest history.
 
-The tmt-core-runtime references own each area's module rules:
-[identities, names and bindings](.agents/skills/tmt-core-runtime/references/identity-bindings.md#ownership-overview),
+The tmt-core-runtime references cover [identities, names and bindings](.agents/skills/tmt-core-runtime/references/identity-bindings.md#ownership-overview),
 [storage, requests and configuration](.agents/skills/tmt-core-runtime/references/requests-storage.md#ownership-overview),
 [hosts, drivers and channels](.agents/skills/tmt-core-runtime/references/hosts-drivers.md#ownership-overview) (drivers declare [evaluators](contracts/evaluators-v1.md); `adapters/check` runs them)
 and [managed skills and native installation](.agents/skills/tmt-core-runtime/references/install-architecture.md#ownership-overview).
+The [workspace adapter](.agents/skills/tmt-core-runtime/references/workspace.md) saves [headless mode](contracts/headless-agents-v1.md). The CLI supplies restore destinations and records lost questions.
 The [E2E reference](.agents/skills/tmt-e2e/references/test-boundaries.md#evidence-boundaries) defines test evidence. The native harness owns deadline diagnostics. Storage phases and Go stacks grant no process authority.
 
 ## Ops extension

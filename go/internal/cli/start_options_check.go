@@ -642,6 +642,13 @@ func (app application) checkResumeOptions(ctx context.Context, root home.Root, s
 // resumeAgain is the same resume with a person's agreement.
 func resumeAgain(inv invocation, name string) string {
 	command := flavor.Binary + " resume --" + acceptMissingOptions
+	if inv.has("host") {
+		host := inv.options["host"]
+		if inv.headless {
+			host = core.HeadlessHost
+		}
+		command += " --host " + core.CommandWord(host)
+	}
 	if inv.has("driver") {
 		command += " --driver " + core.CommandWord(inv.options["driver"])
 	}
@@ -746,7 +753,26 @@ func (app application) checkRestartOptions(ctx context.Context, root home.Root, 
 			}
 		}
 	}
+	again := restartAgain(operation)
+	start := memberStart{id: view.identity.ID, driver: operation.Driver,
+		// The start itself knows its folder. Here a kept folder only has to be
+		// one that can be given anywhere.
+		profile: view.resume.Profile(), dir: string(filepath.Separator), again: again + " -- " + core.CommandWord(string(view.identity.Name)),
+		accept: inv.has(acceptMissingOptions), accepted: operation.Accepted}
+	return app.checkStartOptions(ctx, root, app.store, start, stderr)
+}
+
+// restartAgain preserves the requested destination and timing when a start needs consent.
+func restartAgain(operation *core.MemberOperation) string {
 	again := flavor.Binary + " restart --" + acceptMissingOptions
+	if operation.Moves() {
+		again += " --host " + core.CommandWord(operation.Host)
+		if !operation.WhenIdle {
+			again += " --now"
+		}
+	} else if operation.WhenIdle {
+		again += " --when-idle"
+	}
 	if operation.Driver != operation.From {
 		again += " --driver " + core.CommandWord(string(operation.Driver))
 	}
@@ -758,10 +784,5 @@ func (app application) checkRestartOptions(ctx context.Context, root home.Root, 
 	if operation.Fresh {
 		again += " --new"
 	}
-	start := memberStart{id: view.identity.ID, driver: operation.Driver,
-		// The start itself knows its folder. Here a kept folder only has to be
-		// one that can be given anywhere.
-		profile: view.resume.Profile(), dir: string(filepath.Separator), again: again + " -- " + core.CommandWord(string(view.identity.Name)),
-		accept: inv.has(acceptMissingOptions), accepted: operation.Accepted}
-	return app.checkStartOptions(ctx, root, app.store, start, stderr)
+	return again
 }

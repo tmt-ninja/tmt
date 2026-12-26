@@ -60,6 +60,32 @@ func (r bindingRows) observeCodexTurnStart(event ports.CodexHookObservation, fen
 	if !valid {
 		return false, nil
 	}
+	if event.RunnerInput {
+		// The runner learns the input after turn/started. Fill only its still
+		// open batch. A hook that got there first keeps its own inputs.
+		if independent || event.Mode != core.ResumeRuntimeEmbedded || event.Prompt == nil || *event.Prompt == "" ||
+			previous == nil || previous.State != "working" || previous.Session != event.Session || previous.PID != event.Runtime.PID ||
+			previous.Start != event.Runtime.StartIdentity || event.ObservedAtMs < previous.LastActivityMs || !equalOptionalText(previous.Turn, &event.Turn) {
+			return false, nil
+		}
+		var batch string
+		err := r.one(`SELECT id FROM capture_batches b WHERE identity_id=? AND binding_id=? AND driver='codex'
+ AND runtime_pid=? AND runtime_start=? AND session_id=? AND provider_turn=? AND closed_ms IS NULL
+ AND NOT EXISTS (SELECT 1 FROM capture_entries e WHERE e.batch_id=b.id AND e.kind='input')`,
+			binding.IdentityID, binding.ID, event.Runtime.PID, event.Runtime.StartIdentity, event.Session, event.Turn).Scan(&batch)
+		if isNoRows(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		matches, err := codexPromptSelectionMatches(r.records, binding.ID, event.Runtime, event.Session, &batch)
+		if err != nil || !matches {
+			return false, err
+		}
+		err = recordPromptInBatch(r.records, promptBoundary{binding: binding, driver: core.DriverCodex, runtime: event.Runtime, session: event.Session, turn: &event.Turn, now: event.ObservedAtMs}, event.Prompt, nil, batch)
+		return err == nil, err
+	}
 	if previous != nil && previous.Session == event.Session && previous.PID == event.Runtime.PID &&
 		previous.Start == event.Runtime.StartIdentity &&
 		(event.ObservedAtMs < previous.LastActivityMs || equalOptionalText(previous.Turn, &event.Turn)) {

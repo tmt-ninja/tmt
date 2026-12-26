@@ -63,6 +63,10 @@ func openPromptBatch(r records, id core.IdentityID) (string, error) {
 }
 
 func recordPromptBoundary(r records, boundary promptBoundary, prompt *string, keepOwner *core.IdentityID) error {
+	return recordPromptInBatch(r, boundary, prompt, keepOwner, "")
+}
+
+func recordPromptInBatch(r records, boundary promptBoundary, prompt *string, keepOwner *core.IdentityID, batch string) error {
 	if prompt == nil {
 		_, err := beginPromptBatch(r, boundary)
 		return err
@@ -86,7 +90,6 @@ func recordPromptBoundary(r records, boundary promptBoundary, prompt *string, ke
 	if err != nil {
 		return err
 	}
-	var batch string
 	if continues {
 		batch, err = openPromptBatch(r, id)
 	}

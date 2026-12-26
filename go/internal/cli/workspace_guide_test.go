@@ -26,6 +26,46 @@ func TestGuideTakesEnterANumberOrStops(t *testing.T) {
 	}
 }
 
+func TestNamedWorkspaceKeepsHeadlessUnlessAHostIsChosen(t *testing.T) {
+	world := t.TempDir()
+	root := filepath.Join(world, "state")
+	t.Setenv("HOME", world)
+	t.Setenv(flavor.EnvHome, root)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
+	dir := filepath.Join(root, "workspace", "pty")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	fixture := strings.Replace(builtinFixture, `"channel":false`, `"channel":false,"headless":true`, 1)
+	if err := os.WriteFile(filepath.Join(dir, "latest.json"), []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) string {
+		t.Helper()
+		var out, diagnostic bytes.Buffer
+		if status := systemApplication().run(t.Context(), append(args, "--json"), &out, &diagnostic); status != 0 || diagnostic.Len() != 0 {
+			t.Fatalf("%v: %d %s %s", args, status, &out, &diagnostic)
+		}
+		return out.String()
+	}
+	run("workspace", "save", "--host", "pty", "trial")
+	for _, test := range []struct {
+		args     []string
+		headless bool
+	}{
+		{[]string{"show", "trial"}, true},
+		{[]string{"restore"}, true},
+		{[]string{"restore", "trial"}, true},
+		{[]string{"restore", "--host", "pty"}, false},
+		{[]string{"restore", "trial", "--host", "pty"}, false},
+	} {
+		body := run(append([]string{"workspace"}, test.args...)...)
+		if !strings.Contains(body, `"name":"Worker"`) || strings.Contains(body, `"headless":true`) != test.headless {
+			t.Fatalf("%v: %s", test.args, body)
+		}
+	}
+}
+
 func TestRestoreWithoutATerminalAsksNothing(t *testing.T) {
 	world := t.TempDir()
 	root := filepath.Join(world, "state")

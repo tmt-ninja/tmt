@@ -17,6 +17,63 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
+func TestWorkspaceHeadlessDestination(t *testing.T) {
+	folder := t.TempDir()
+	saved := BuiltinSnapshot{CapturedAtMs: 1}
+	for _, name := range []string{"worker", "other"} {
+		saved.Members = append(saved.Members, BuiltinMember{Cwd: &folder, Identity: SnapshotIdentity{
+			ID: name, Name: name, Binding: name, Lifetime: "saved", Headless: name == "worker", Session: new("same"),
+		}})
+	}
+	wire, err := EncodeBuiltin(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := DecodeBuiltin(wire)
+	if err != nil || !snapshot.Members[0].Identity.Headless || snapshot.Members[1].Identity.Headless || *snapshot.Members[0].Identity.Session != "same" {
+		t.Fatalf("snapshot: %+v, %v", snapshot, err)
+	}
+	if _, err := DecodeBuiltin(bytes.Replace(wire, []byte(`"headless":true`), []byte(`"headless":"true"`), 1)); err == nil {
+		t.Fatal("accepted a non-boolean mode")
+	}
+	source := builtinSource(BuiltinRestoreChoice{document: BuiltinDocument{snapshot: snapshot}})
+	if members := source.Members(); len(members) != 2 || !members[0].Headless || members[1].Headless {
+		t.Fatalf("listed %+v", members)
+	}
+	for _, destination := range []string{"", "pty"} {
+		choice, _ := source.BuiltinMembers()
+		choice.Destination = destination
+		live := map[core.IdentityID]bool{}
+		check := func(_ context.Context, member BuiltinMember) (BuiltinMemberPreview, error) {
+			action := "resumable"
+			if live[core.IdentityID(member.Identity.ID)] {
+				action = "live"
+			}
+			return BuiltinMemberPreview{Name: member.Identity.Name, Action: action}, nil
+		}
+		start := func(_ context.Context, id core.IdentityID, cwd string, fresh, headless bool) BuiltinRestoreStart {
+			if live[id] || fresh || cwd != folder || headless != (id == "worker" && destination == "") {
+				t.Fatalf("destination %q: %s, %s, fresh=%t headless=%t", destination, id, cwd, fresh, headless)
+			}
+			live[id] = true
+			return BuiltinRestoreStart{}
+		}
+		rows := choice.restoreBuiltin(t.Context(), false, check, start, nil)
+		want := "pty"
+		if destination == "" {
+			want = "headless"
+		}
+		if len(live) != 2 || rows[0].retryCommand("") != "cd "+core.CommandWord(folder)+" && "+flavor.Binary+" resume --host "+want+" -- worker" {
+			t.Fatalf("destination %q: %+v", destination, rows)
+		}
+		for _, row := range choice.restoreBuiltin(t.Context(), false, check, start, nil) {
+			if row.Reason != "live" {
+				t.Fatalf("second restore: %+v", row)
+			}
+		}
+	}
+}
+
 func TestWorkspaceBuiltinCodecAndGenerationInventory(t *testing.T) {
 	wire := []byte(`{"version":1,"host":"pty","capturedAtMs":7,"members":[{"cwd":null,"identity":{"id":"same","name":"Worker","lifetime":"saved","binding":"first","harness":null,"session":null,"mode":null,"channel":false}},{"cwd":"/tmp/private","identity":{"id":"same","name":"Worker","lifetime":"saved","binding":"second","harness":"codex","session":null,"mode":null,"channel":null}}]}`)
 	snapshot, err := DecodeBuiltin(wire)
@@ -98,6 +155,37 @@ func TestWorkspaceBuiltinPreviewUsesCurrentDurableState(t *testing.T) {
 		member := BuiltinMember{Cwd: test.cwd, Identity: SnapshotIdentity{ID: "old-id", Name: "Recorded"}}
 		if got := builtinMemberAction(member, test.saved, test.live, test.active); got != test.action {
 			t.Errorf("want %q, got %q", test.action, got)
+		}
+	}
+}
+
+func TestWorkspaceModeChangeWithAMissingPeer(t *testing.T) {
+	root := home.Root{Dir: t.TempDir()}
+	root.Config = filepath.Join(root.Dir, "config.json")
+	worker := BuiltinMember{Identity: SnapshotIdentity{ID: "worker", Name: "Worker", Binding: "old", Lifetime: "saved"}}
+	peer := BuiltinMember{Identity: SnapshotIdentity{ID: "peer", Name: "Peer", Binding: "peer", Lifetime: "saved"}}
+	save := func(at uint64, members ...BuiltinMember) {
+		t.Helper()
+		ok, err := publishBuiltinEvent(t.Context(), root, func(context.Context) (BuiltinSnapshot, error) {
+			return BuiltinSnapshot{CapturedAtMs: at, Members: members}, nil
+		})
+		if err != nil || !ok {
+			t.Fatalf("save at %d: %t, %v", at, ok, err)
+		}
+	}
+	save(1, peer, worker)
+	for i, mode := range []bool{true, false} {
+		worker.Identity.Headless = mode
+		worker.Identity.Binding = fmt.Sprintf("next-%d", i)
+		worker.Cwd = new("/" + worker.Identity.Binding)
+		save(uint64(i+2), worker)
+		doc, err := AcquireBuiltin(root, "")
+		if err != nil || len(doc.snapshot.Members) != 2 || doc.snapshot.Members[0].Identity.ID != "peer" {
+			t.Fatalf("lost the peer: %+v, %v", doc.snapshot, err)
+		}
+		got := doc.snapshot.Members[1]
+		if got.Identity.Headless != mode || got.Identity.Binding != worker.Identity.Binding || got.Cwd == nil || *got.Cwd != *worker.Cwd {
+			t.Fatalf("wrong recovery choice: %+v", got)
 		}
 	}
 }
@@ -317,11 +405,11 @@ func TestWorkspaceBuiltinRestoreRechecksMembersInOrder(t *testing.T) {
 		}
 		return BuiltinMemberPreview{Name: id, Action: action}, nil
 	}
-	start := func(ctx context.Context, id core.IdentityID, dir string, fresh bool) BuiltinRestoreStart {
+	start := func(ctx context.Context, id core.IdentityID, dir string, fresh, headless bool) BuiltinRestoreStart {
 		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 20*time.Second {
 			t.Fatalf("member start is unbounded: %v", deadline)
 		}
-		if id != "a" || dir != "/work/a" || fresh {
+		if id != "a" || dir != "/work/a" || fresh || headless {
 			t.Fatalf("resume(%q, %q, %v)", id, dir, fresh)
 		}
 		started = append(started, string(id))
@@ -364,7 +452,7 @@ func TestWorkspaceBuiltinRestoreEndsOnlyWhenItIsStopped(t *testing.T) {
 	check := func(_ context.Context, member BuiltinMember) (BuiltinMemberPreview, error) {
 		return BuiltinMemberPreview{Name: member.Identity.ID, Action: "resumable"}, nil
 	}
-	start := func(startCtx context.Context, id core.IdentityID, _ string, _ bool) BuiltinRestoreStart {
+	start := func(startCtx context.Context, id core.IdentityID, _ string, _, _ bool) BuiltinRestoreStart {
 		started = append(started, string(id))
 		stop()
 		if startCtx.Err() != nil {
@@ -444,7 +532,7 @@ func TestWorkspaceBuiltinRestorePinsAcceptanceAndReport(t *testing.T) {
 
 func TestWorkspaceBuiltinRestoreRefusesMissingStarter(t *testing.T) {
 	member := BuiltinMember{Identity: SnapshotIdentity{ID: "worker", Name: "Worker"}}
-	row := restoreBuiltinMember(t.Context(), member, false,
+	row := (BuiltinRestoreChoice{}).restoreBuiltinMember(t.Context(), member, false,
 		func(context.Context, BuiltinMember) (BuiltinMemberPreview, error) {
 			return BuiltinMemberPreview{Name: "Worker", Action: "resumable"}, nil
 		}, nil)

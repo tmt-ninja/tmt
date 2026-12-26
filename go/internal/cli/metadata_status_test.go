@@ -16,6 +16,55 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
+func TestQuestionLostOnNextLaunch(t *testing.T) {
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+	t.Setenv(home.EnvHome, root.Dir)
+	store, err := storage.Open(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	app := application{store: store}
+	run := func(args ...string) string {
+		t.Helper()
+		var out, diagnostic bytes.Buffer
+		if status := app.run(t.Context(), args, &out, &diagnostic); status != 0 {
+			t.Fatalf("%q: %d %s %s", args, status, &out, &diagnostic)
+		}
+		return out.String()
+	}
+	var created struct{ Identity struct{ ID core.IdentityID } }
+	if err := json.Unmarshal([]byte(run("identity", "create", "Worker", "--json")), &created); err != nil {
+		t.Fatal(err)
+	}
+	id := created.Identity.ID
+	run("identity", "meta", "set", questionMark, "waiting", "--identity", string(id))
+	verify := func(lost bool) {
+		t.Helper()
+		raw, err := app.boardReads(root).Members(t.Context(), store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		board, err := json.Marshal(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, body := range []string{string(board), run("ls", "--json"), run("ls", "Worker", "--json")} {
+			if strings.Contains(body, `"questionLost":true`) != lost || !strings.Contains(body, string(id)) {
+				t.Fatalf("lost=%t: %s", lost, body)
+			}
+		}
+		if got := run("ls"); strings.Contains(got, "a question was lost") != lost {
+			t.Fatalf("lost=%t: %s", lost, got)
+		}
+	}
+	verify(false)
+	app.recordHeadless(t.Context(), store, id, io.Discard)
+	verify(true)
+	app.recordHeadless(t.Context(), store, id, io.Discard)
+	verify(false)
+}
+
 func TestIdentityMetadataAndStatusThroughCLI(t *testing.T) {
 	world := t.TempDir()
 	t.Setenv("HOME", world)

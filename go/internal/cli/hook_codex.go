@@ -459,6 +459,17 @@ func commitCodexHook(ctx context.Context, store ports.Store, event codex.Lifecyc
 	var committed bool
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
+		// A runner owns one thread for its entire lifetime. Even a resume or
+		// clear from a later hook cannot replace that thread.
+		if evidence.expected.Server.Host == core.BuiltinHost && state.ProviderSessionID != nil && *state.ProviderSessionID != event.Session {
+			metadata, readErr := tx.Identities().ReadMetadata(evidence.expected.IdentityID)
+			if readErr != nil {
+				return readErr
+			}
+			if metadata[core.MemberHeadlessKey] != "" {
+				return errCodexHookUnavailable
+			}
+		}
 		committed, err = tx.Bindings().ObserveCodexHook(ports.CodexHookObservation{
 			Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main,
 			Session: event.Session, Model: model, Kind: kind,

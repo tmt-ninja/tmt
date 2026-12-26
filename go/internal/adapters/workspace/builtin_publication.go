@@ -218,14 +218,24 @@ func (s BuiltinSnapshot) against(baseline BuiltinSnapshot) (BuiltinSnapshot, boo
 	if !missing {
 		return s, false
 	}
-	held := builtinIdentitySet(baseline.Members)
+	// A mode change must reach the protected choice even while a peer is
+	// missing. Keep the new binding and folder together with the mode.
+	held := make(map[string]int, len(baseline.Members))
+	for i, member := range baseline.Members {
+		held[member.Identity.ID] = i
+	}
 	members := slices.Clone(baseline.Members)
+	changed := false
 	for _, member := range s.Members {
-		if _, found := held[member.Identity.ID]; !found {
+		if index, found := held[member.Identity.ID]; !found {
 			members = append(members, member)
+			changed = true
+		} else if members[index].Identity.Headless != member.Identity.Headless {
+			members[index] = member
+			changed = true
 		}
 	}
-	if len(members) == len(baseline.Members) {
+	if !changed {
 		return s, true
 	}
 	slices.SortFunc(members, compareBuiltinMembers)

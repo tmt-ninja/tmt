@@ -7,20 +7,15 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
-func startWorkspaceBuiltinMember(ctx context.Context, root home.Root, id core.IdentityID, folder string, fresh bool) workspace.BuiltinRestoreStart {
+func startWorkspaceBuiltinMember(ctx context.Context, root home.Root, id core.IdentityID, folder string, fresh, headless bool) workspace.BuiltinRestoreStart {
 	// Native workspace_restore_command/builtin.rs execute: core_executable::selected.
 	executable, err := invoke.CoreExecutable()
-	if err != nil {
-		return workspaceBuiltinStartFailure(err.Error())
-	}
-	headless, err := storage.MemberHeadless(ctx, root, id)
 	if err != nil {
 		return workspaceBuiltinStartFailure(err.Error())
 	}

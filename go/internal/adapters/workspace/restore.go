@@ -118,7 +118,7 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 		if len(records) == 0 && slices.ContainsFunc(snapshot.Panes, func(pane SnapshotPane) bool { return pane.Identity != nil }) {
 			return LayoutRestoreResult{}, ErrRestoreMembersUnknown
 		}
-		revival = prepareRevival(snapshot, records, executable)
+		revival = prepareRevival(snapshot, records, executable, "tmux")
 		skipRunningMembers(ctx, revival, records, running)
 		holdMembers(revival, r.Held)
 		if r.document.Rest && r.document.PlainOf == "" {
@@ -554,12 +554,13 @@ func (r *restoreApplication) rememberRebuiltPane(id string, target tmux.Restored
 
 type preparedRevival struct {
 	RestoreOmission
+	terminal string
 	saved    SnapshotPane
 	argv     []string
 	floating bool
 }
 
-func prepareRevival(snapshot Snapshot, records []PreviewRecord, executable string) []preparedRevival {
+func prepareRevival(snapshot Snapshot, records []PreviewRecord, executable, destination string) []preparedRevival {
 	plans := planPreviewPanes(snapshot, records)
 	rows := make([]preparedRevival, 0, len(plans))
 	for i, plan := range plans {
@@ -579,13 +580,17 @@ func prepareRevival(snapshot Snapshot, records []PreviewRecord, executable strin
 			RestoreOmission: RestoreOmission{Recorded: saved.ID, Name: name, Status: "skipped", Message: "skipped (ordinary shell)"},
 			saved:           saved, floating: plan.Action == "floating",
 		}
+		// A bare resume would follow the member's last headless launch out of this pane.
+		if saved.Command == nil && plan.Identity != nil && (plan.Identity.Headless || saved.Identity.Headless) {
+			row.terminal = destination
+		}
 		switch {
 		case row.floating:
 			row.Message = "skipped (floating pane)"
 			if saved.Command != nil {
 				row.needsYou("floating pane is not restored; start it yourself")
 			} else if saved.Identity != nil {
-				row.needsYou("floating pane is not restored; tmt resume -- " + core.CommandWord(name))
+				row.needsYou("floating pane is not restored; " + row.resumeCommand(""))
 			}
 		case plan.Action == "resumable" || plan.Action == "relaunch_command":
 			row.prepareCommand(executable)
@@ -595,7 +600,7 @@ func prepareRevival(snapshot Snapshot, records []PreviewRecord, executable strin
 		case plan.Action == "no_remembered_session":
 			row.needsYou("no remembered conversation")
 		case plan.Action == "stale_requires_retry":
-			row.needsYou("its last start failed; tmt resume -- " + core.CommandWord(name))
+			row.needsYou("its last start failed; " + row.resumeCommand(""))
 		}
 		rows = append(rows, row)
 	}
@@ -604,7 +609,7 @@ func prepareRevival(snapshot Snapshot, records []PreviewRecord, executable strin
 
 func (r *preparedRevival) prepareCommand(executable string) {
 	if info, err := os.Stat(r.saved.Cwd); err != nil || !info.IsDir() {
-		command := "tmt resume -- " + core.CommandWord(r.Name)
+		command := r.resumeCommand("")
 		if r.saved.Command != nil {
 			words := make([]string, 0, len(r.saved.Command.Argv))
 			for _, word := range r.saved.Command.Argv {
@@ -617,7 +622,11 @@ func (r *preparedRevival) prepareCommand(executable string) {
 		r.argv = append([]string{executable}, r.saved.Command.Argv[1:]...)
 		r.Status, r.Message = "relaunched", "relaunch started"
 	} else {
-		r.argv = []string{executable, "resume", "--", r.Name}
+		r.argv = []string{executable, "resume"}
+		if r.terminal != "" {
+			r.argv = append(r.argv, "--host", r.terminal)
+		}
+		r.argv = append(r.argv, "--", r.Name)
 		r.Status, r.Message = "started", "resume started"
 	}
 }
@@ -756,10 +765,17 @@ func pause(ctx context.Context, wait time.Duration) bool {
 }
 
 func (r *preparedRevival) retry(flag string) string {
+	return "cd " + core.CommandWord(r.saved.Cwd) + " && " + r.resumeCommand(flag)
+}
+
+func (r *preparedRevival) resumeCommand(flag string) string {
 	if flag != "" {
 		flag += " "
 	}
-	return "cd " + core.CommandWord(r.saved.Cwd) + " && tmt resume " + flag + "-- " + core.CommandWord(r.Name)
+	if r.terminal != "" {
+		flag = "--host " + core.CommandWord(r.terminal) + " " + flag
+	}
+	return "tmt resume " + flag + "-- " + core.CommandWord(r.Name)
 }
 
 // next is the command for one row that did not start.

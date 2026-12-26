@@ -17,6 +17,7 @@ var errWorkspaceIdentityLimit = errors.New("workspace identity limit exceeded")
 // WorkspaceIdentity is the narrow recorded evidence used by preview and capture.
 // Channel preserves the independent preference even without a remembered session.
 type WorkspaceIdentity struct {
+	Headless        bool
 	Identity        core.Identity
 	Binding         *core.Binding
 	PreferredDriver *core.DriverName
@@ -109,7 +110,7 @@ func scanWorkspaceIdentity(row scanner) (workspaceIdentityRow, error) {
 	var stale, pending *uint64
 	i := &result.Identity
 	err := row.Scan(&i.ID, &i.Name, &i.CanonicalName, &i.Lifetime, &i.CreatedAt, &i.UpdatedAt, &i.AutoNamed,
-		&result.bindingID, &result.PreferredDriver, &driver, &mode, &session, &stale, &pending, &result.Channel)
+		&result.bindingID, &result.PreferredDriver, &driver, &mode, &session, &stale, &pending, &result.Channel, &result.Headless)
 	if err != nil {
 		return result, err
 	}
@@ -132,11 +133,13 @@ func readWorkspaceIdentities(ctx context.Context, root home.Root, predicate stri
 	identities := []WorkspaceIdentity{}
 	err := withCurrentReadOnlyDatabase(ctx, root, "workspace", 0, func(r records) error {
 		query := "SELECT i." + strings.ReplaceAll(identityColumns, ", ", ", i.") + `,b.id,p.preferred_harness,
-			p.remembered_harness,p.runtime_mode,p.provider_session_id,p.stale_at_ms,p.resume_pending_at_ms,p.channel
+			p.remembered_harness,p.runtime_mode,p.provider_session_id,p.stale_at_ms,p.resume_pending_at_ms,p.channel,
+			EXISTS(SELECT 1 FROM identity_metadata m WHERE m.identity_id=i.id AND m.key=?)
 			FROM identities i LEFT JOIN bindings b ON b.identity_id=i.id
 			LEFT JOIN identity_session_preferences p ON p.identity_id=i.id
 			WHERE i.retired_at_ms IS NULL AND ` + predicate + " LIMIT ?"
-		rows, err := scanRows(r, query, scanWorkspaceIdentity, append(args, workspaceIdentityLimit+1)...)
+		params := append([]any{core.MemberHeadlessKey}, args...)
+		rows, err := scanRows(r, query, scanWorkspaceIdentity, append(params, workspaceIdentityLimit+1)...)
 		if err != nil {
 			return err
 		}
