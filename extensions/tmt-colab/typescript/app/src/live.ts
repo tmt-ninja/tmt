@@ -40,6 +40,7 @@ import { attachment, digest, encodeBinary, requireValue, text as bytesOf } from 
 import type { Bootstrap, PageInfo } from './bootstrap.js';
 import { ReopenFailedError, type Registration } from './registration.js';
 import type {
+  BlocksGuard,
   BlocksOutcome,
   MetadataRevisionScope,
   PageBinding,
@@ -77,7 +78,7 @@ import {
 } from './save.js';
 import type { BlockOp } from './block-model.js';
 import { hunksOf } from './save-hunks.js';
-import { CodeUnavailableError } from './code-unavailable.js';
+import { lateCode } from './code-unavailable.js';
 import type { ExportBundle } from './export.js';
 import { hex } from './hex.js';
 import { loadDialogs } from './late-dialogs.js';
@@ -1292,10 +1293,9 @@ export class Live implements PageBinding {
   }
   async export(designSystems?: DesignSystemSource): Promise<ExportBundle> {
     // First, so that nothing waits for it between the page's view and its files.
-    const { gatherAttachments, prepareExport, standaloneRequest } = await loadDialogs().catch(
-      (error: unknown) => {
-        throw new CodeUnavailableError(error);
-      },
+    const { gatherAttachments, prepareExport, standaloneRequest } = await lateCode(
+      'dialogs',
+      loadDialogs(),
     );
     const c = await this.#settled();
     const view = await c.run(async () => {
@@ -1677,11 +1677,12 @@ export class Live implements PageBinding {
   async blocks(
     ops: readonly BlockOp[],
     attachments?: attachment.DocumentChange,
+    guard?: BlocksGuard,
   ): Promise<BlocksOutcome> {
     if (this.#closed || this.#error) throw new Error('Page editing unavailable');
     let c = await this.#joined();
     if (this.texts.page && (!attachments || attachment.emptyDocumentChange(attachments))) {
-      await this.texts.change(ops);
+      await this.texts.change(ops, guard);
       if (this.canWork()) this.#retryTodoNumbers();
       return { droppedHunks: [], seq: this.texts.order };
     }
@@ -1691,6 +1692,11 @@ export class Live implements PageBinding {
     // asks on its next connection, and sends the change again if it never arrived, under the same ID:
     // the serve applies an ID once (#9375).
     for (let asks = false; ;) {
+      if (guard && !asks) {
+        // What others changed while the line was cut is on the page first.
+        while (!(await this.#published()));
+        guard(this.#admitted.blocks ?? {});
+      }
       try {
         result = await (asks ? c.saveStatus(operationId) : c.blocks(operationId, ops, attachments));
         if (!asks || (result.state !== 'absent' && !unfinished(result))) break;
