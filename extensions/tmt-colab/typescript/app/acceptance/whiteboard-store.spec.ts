@@ -4,7 +4,6 @@ import { freePort, run } from './harness/ask.js';
 import { pairBrowser, restartColab, restartRemote, startDoor } from './harness/browser.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import type { AcceptanceWorld } from './harness/world.js';
-import { text } from '../src/strings.js';
 
 /** What people draw on a whiteboard is with its serve, in order, whatever ends in between (#9466). */
 test.afterEach(disposeActiveWorlds);
@@ -46,6 +45,19 @@ async function openBoard(page: Page, chat: 'closed' | 'opens by itself' = 'close
     )
     .toBe(true);
 }
+const pageOf = (world: AcceptanceWorld) => {
+  const { pages } = JSON.parse(run(world, world.binaries.colab, ['ls', '--json'])) as {
+    pages: { pageId: string; title: string }[];
+  };
+  return pages.find(({ title }) => title === 'Two screens')!.pageId;
+};
+const commentsOn = (world: AcceptanceWorld) => {
+  const pageId = pageOf(world);
+  const { threads } = JSON.parse(
+    run(world, world.binaries.colab, ['threads', pageId, '--json']),
+  ) as { threads: { id: string }[] };
+  return { pageId, threads };
+};
 /** Draws with a real pointer: 2 is a box and 7 the pen. */
 async function draws(page: Page, key: '2' | '7', x: number, y: number) {
   const before = (await items(page)).length;
@@ -176,11 +188,7 @@ test('an archived page keeps its board, takes no stroke and says why', async () 
     await draws(ann, '2', 200, 160);
     await expect(waits(ann)).toBeHidden();
     const before = await items(ann);
-    const pages = JSON.parse(run(world, world.binaries.colab, ['ls', '--json'])) as {
-      pages: { pageId: string; title: string }[];
-    };
-    const { pageId } = pages.pages.find(({ title }) => title === 'Two screens')!;
-    run(world, world.binaries.colab, ['archive', pageId]);
+    run(world, world.binaries.colab, ['archive', pageOf(world)]);
 
     // The tab may not know it yet. The serve decides.
     await ann.evaluate(() => {
@@ -351,8 +359,9 @@ test('the board of a resolved comment is seen and not drawn on, until it is reop
     await expect(waits(ann)).toBeHidden();
     const before = await items(ann);
 
-    await button(ann, text.threadResolve).click();
-    await expect(button(ann, text.threadReopen)).toBeEnabled();
+    // Somebody else does it, while the board is open here.
+    const { pageId, threads } = commentsOn(world);
+    run(world, world.binaries.colab, ['threads', 'resolve', pageId, threads[0]!.id]);
     const edit = (id: string) =>
       ann.evaluate((id) => {
         const { tmtBoard } = window as unknown as { tmtBoard: { edit(change: object): void } };
@@ -364,8 +373,7 @@ test('the board of a resolved comment is seen and not drawn on, until it is reop
     ).toBeVisible({ timeout: 15_000 });
     await expect.poll(() => items(ann)).toEqual(before);
 
-    await button(ann, text.threadReopen).click();
-    await expect(button(ann, text.threadResolve)).toBeEnabled();
+    run(world, world.binaries.colab, ['threads', 'reopen', pageId, threads[0]!.id]);
     await draws(ann, '2', 200, 420);
     await expect(waits(ann)).toBeHidden();
     await expect.poll(async () => (await items(ann)).length).toBe(before.length + 1);
