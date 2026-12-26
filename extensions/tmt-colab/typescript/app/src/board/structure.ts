@@ -3,12 +3,12 @@
 
 export type Place = readonly [x: number, y: number, width: number, height: number];
 export const COLORS = {
-  ink: '#1e1e1c',
-  grey: '#77756e',
-  red: '#b4442f',
-  blue: '#2f6fb4',
-  green: '#3b7a57',
-  yellow: '#a8790c',
+  ink: '#1f1e1b',
+  red: '#b33a2a',
+  orange: '#9e4a15',
+  green: '#2a6f48',
+  blue: '#2a67b0',
+  purple: '#6a5aa8',
 } as const;
 export type Color = keyof typeof COLORS;
 
@@ -299,6 +299,7 @@ export function textSize(text: string): readonly [number, number] {
 export function placeItems(items: readonly BoardItem[]): (BoardItem & { readonly at?: Place })[] {
   const size = (item: BoardItem): readonly [number, number] => {
     if (item.at?.length === 4) return [item.at[2]!, item.at[3]!];
+    if (Array.isArray(item.size)) return item.size as unknown as readonly [number, number];
     const [width, height] = textSize(item.text ?? '');
     if (item.kind === 'words') return [Math.max(width, 20), Math.max(height, 25)];
     if (item.kind === 'picture') return [240, 160];
@@ -337,13 +338,87 @@ export function placeItems(items: readonly BoardItem[]): (BoardItem & { readonly
       placed.set(item.id, [x, y, width, height]);
       y += height + 50;
     }
-    if (stack.length) x += Math.max(...stack.map((item) => size(item)[0])) + 130;
+    // The words of an arrow need their room between two columns.
+    const words = Math.max(
+      0,
+      ...arrows
+        .filter(({ from }) => column.get(from!) === at)
+        .map(({ text }) => textSize(text ?? '')[0]),
+    );
+    if (stack.length)
+      x += Math.max(...stack.map((item) => size(item)[0])) + Math.max(90, words + 70);
   }
   return items.map((item) => {
     if (item.kind === 'arrow' || item.kind === 'mark') return item as never;
     const at = placed.get(item.id) ?? [item.at![0]!, item.at![1]!, ...size(item)];
     return { ...item, at: at as Place };
   });
+}
+
+export interface Area {
+  readonly name: string;
+  readonly at: Place;
+}
+/** The areas of a board: what stands together, apart from the rest by a wide empty strip. */
+export function boardAreas(items: readonly BoardItem[], apart = 200): Area[] {
+  const placed = items.filter((item) => item.at?.length === 4);
+  const sorted = placed.toSorted((a, b) => a.at![0]! - b.at![0]!);
+  const groups: BoardItem[][] = [];
+  let edge = -Infinity;
+  for (const item of sorted) {
+    if (item.at![0]! - edge > apart) groups.push([]);
+    groups.at(-1)!.push(item);
+    edge = Math.max(edge, item.at![0]! + item.at![2]!);
+  }
+  return groups.map((group, index) => {
+    const side = (pick: (at: Place) => number, best: (...all: number[]) => number) =>
+      best(...group.map(({ at }) => pick(at as Place)));
+    const left = side(([x]) => x, Math.min);
+    const top = side(([, y]) => y, Math.min);
+    const first = group
+      .filter(({ text, name }) => text || name)
+      .toSorted((a, b) => a.at![1]! - b.at![1]!)[0];
+    return {
+      name: (first?.text ?? first?.name ?? `Area ${index + 1}`).split('\n')[0]!.slice(0, 40),
+      at: [
+        left,
+        top,
+        side(([x, , width]) => x + width, Math.max) - left,
+        side(([, y, , height]) => y + height, Math.max) - top,
+      ],
+    };
+  });
+}
+
+/** Things joined by arrows in even columns, where they stand. What a pen mark is about keeps its
+ * place, for the mark cannot follow. */
+export function tidyItems(items: readonly BoardItem[]): BoardItem[] {
+  const marked = new Set(
+    items.flatMap(({ around = [], over = [], near }) => [
+      ...around,
+      ...over,
+      ...(near ? [near] : []),
+    ]),
+  );
+  const joined = new Set(items.flatMap(({ from, to }) => (from && to ? [from, to] : [])));
+  const loose = items.filter(({ id }) => joined.has(id) && !marked.has(id));
+  if (loose.length < 2) return [];
+  const left = Math.min(...loose.map(({ at }) => at![0]!));
+  const top = Math.min(...loose.map(({ at }) => at![1]!));
+  const ids = new Set(loose.map(({ id }) => id));
+  const sizes = new Map(loose.map((item) => [item.id, item.at!]));
+  const placed = placeItems([
+    ...loose.map((item) => ({ ...item, at: undefined, size: sizes.get(item.id)!.slice(2) })),
+    ...items.filter(({ from, to }) => ids.has(from ?? '') && ids.has(to ?? '')),
+  ] as BoardItem[]).filter(({ kind }) => kind !== 'arrow');
+  const first = [
+    Math.min(...placed.map(({ at }) => at![0])),
+    Math.min(...placed.map(({ at }) => at![1])),
+  ];
+  return placed.map((item) => ({
+    ...loose.find(({ id }) => id === item.id),
+    at: [item.at![0] - first[0]! + left, item.at![1] - first[1]! + top, item.at![2], item.at![3]],
+  })) as BoardItem[];
 }
 
 /** Where an arrow between two items starts and ends: on their edges, along their middle line. */

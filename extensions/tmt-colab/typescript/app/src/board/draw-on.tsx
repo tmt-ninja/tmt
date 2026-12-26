@@ -22,7 +22,17 @@ async function draw(image: HTMLImageElement, width: number, height: number, scal
   return png(canvas);
 }
 
-async function take(target: Element): Promise<Drawing | undefined> {
+/** The pictures and mockups that stand on the page now. */
+export const drawable = () =>
+  [...document.querySelectorAll(PLACES)]
+    .filter((target) => target.closest('.canvas-structured'))
+    .slice(0, 6)
+    .map((target) => ({
+      target,
+      name: target instanceof HTMLImageElement ? target.alt || 'Picture' : 'Mockup',
+    }));
+
+export async function takeDrawing(target: Element): Promise<Drawing | undefined> {
   if (target instanceof HTMLImageElement) {
     const { naturalWidth: width, naturalHeight: height } = target;
     if (!width) return undefined;
@@ -53,7 +63,7 @@ export function DrawOn() {
   useEffect(() => {
     const over = (event: Event) => {
       const node = event.target as Element | null;
-      if (node?.closest('.colab-board-draw-on')) return;
+      if (node?.closest('.board-draw-on')) return;
       const block = node?.closest('.tmt-block-images figure, .tmt-block-mockup');
       const target = block?.closest('.canvas-structured') && block.querySelector(PLACES);
       if (!target) return setAt(undefined);
@@ -75,13 +85,13 @@ export function DrawOn() {
   return (
     <button
       type="button"
-      className="colab-board-draw-on"
+      className="board-draw-on"
       style={{ top: at.top, right: at.right }}
       disabled={state === 'busy'}
       onClick={async () => {
         setState('busy');
         try {
-          const drawing = await take(at.target);
+          const drawing = await takeDrawing(at.target);
           if (!drawing || !drawOn(drawing)) throw new Error('Nothing to draw on.');
           setAt(undefined);
         } catch {

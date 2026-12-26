@@ -1,5 +1,6 @@
 import { BrowserAction, BrowserIconAction } from '@tmt/browser-ui/react';
-import { FileText, Image as ImageIcon, Paperclip, X } from 'lucide-react';
+import { FileText, Image as ImageIcon, Paperclip, X, Presentation } from 'lucide-react';
+import { boardItems, isBoardPicture, isBoardStructure } from './board/boards.js';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AttachmentDraft, Chip } from './attachment-draft.js';
 import { FAILED_MARK, text } from './strings.js';
@@ -195,9 +196,18 @@ export function PendingAttachments({
               data-testid="attachment-chip"
               data-state={chip.state.kind}
               data-kind={chip.mediaType.startsWith('image/') ? 'image' : 'file'}
+              data-board={isBoardPicture(chip.filename) || undefined}
+              hidden={isBoardStructure(chip.filename) && chip.state.kind !== 'refused'}
               title={chip.filename}
             >
               <LocalPreview draft={draft} chip={chip} />
+              {isBoardPicture(chip.filename) && (
+                <span className="board-tag">
+                  <Presentation aria-hidden="true" /> Board
+                  {boardItems(chip.filename) !== undefined &&
+                    ` · ${boardItems(chip.filename)} ${boardItems(chip.filename) === 1 ? 'item' : 'items'}`}
+                </span>
+              )}
               <AttachmentLabel
                 filename={chip.filename}
                 mediaType={chip.mediaType}
@@ -229,6 +239,11 @@ export function PendingAttachments({
                   onActivate={(event) => {
                     if (event.isTrusted) {
                       draft.remove(chip.id);
+                      // Its structure goes with the picture.
+                      const beside = chip.filename.replace(/\.png$/, '.json');
+                      if (isBoardPicture(chip.filename))
+                        for (const one of snapshot.chips)
+                          if (one.filename === beside) draft.remove(one.id);
                       onRemoved();
                     }
                   }}

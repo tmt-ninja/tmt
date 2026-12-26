@@ -1,0 +1,45 @@
+// The board of a conversation, beside its message box (#9466).
+import { BrowserIconAction } from '@tmt/browser-ui/react';
+import { Presentation } from 'lucide-react';
+import { useEffect, useMemo } from 'react';
+import type { AttachmentDraft } from '../attachment-draft.js';
+import { anchorQuote, type ThreadView } from '../thread-records.js';
+import { openBoard, registerBox } from './boards.js';
+
+/** The page's Chat has one board, and so has each thread that is replied to. A comment that is not
+ * sent yet has none. */
+export function BoardButton({
+  chat,
+  thread,
+  page = 'page',
+  draft,
+  disabled,
+}: {
+  chat: boolean | undefined;
+  thread: ThreadView | undefined;
+  page: string | undefined;
+  draft: AttachmentDraft;
+  disabled: boolean;
+}) {
+  const passage = chat ? undefined : anchorQuote(thread?.anchor)?.exact;
+  const key = chat ? `chat:${page}` : thread && `thread:${thread.ref.writer}:${thread.ref.id}`;
+  const conversation = useMemo(
+    () => key && { key, label: chat ? 'Chat' : 'Comment', ...(passage && { passage }) },
+    [key, chat, passage],
+  );
+  useEffect(
+    () => (conversation ? registerBox(conversation, (given) => void draft.add(given)) : undefined),
+    [conversation, draft],
+  );
+  if (!conversation) return null;
+  return (
+    <BrowserIconAction
+      type="button"
+      variant="text"
+      label="Whiteboard"
+      icon={<Presentation aria-hidden="true" />}
+      disabled={disabled}
+      onActivate={() => openBoard(conversation)}
+    />
+  );
+}

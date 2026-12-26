@@ -1,7 +1,7 @@
-import { isBoardPicture, openPlace } from './board/boards.js';
+import { isBoardPicture, isBoardStructure, openPlace } from './board/boards.js';
 import { visibleElement } from './visible-element.js';
 import { BrowserAction, BrowserIconAction } from '@tmt/browser-ui/react';
-import { Download, ImageOff } from 'lucide-react';
+import { Download, ImageOff, Presentation } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { PendingFiles } from './draft-store.js';
 import { RASTER_TYPES } from './attachment-file.js';
@@ -204,6 +204,11 @@ function ImageTile({
           handoff={handoff}
           fallback={error ? null : <span>{text.attachmentOpening}</span>}
         />
+        {isBoardPicture(item.filename) && (
+          <span className="board-tag">
+            <Presentation aria-hidden="true" /> Open the board
+          </span>
+        )}
       </button>
       {/* A failure is said once, inside the tile it belongs to (#5955). */}
       {error && (
@@ -343,7 +348,10 @@ export function EchoAttachments({
   local: string;
 }) {
   const images = attachments.filter((item) => RASTER_TYPES.some((type) => type === item.mediaType));
-  const files = attachments.filter((item) => !RASTER_TYPES.some((type) => type === item.mediaType));
+  const files = attachments.filter(
+    (item) =>
+      !RASTER_TYPES.some((type) => type === item.mediaType) && !isBoardStructure(item.filename),
+  );
   return (
     <AttachmentTiles
       images={images.map((item, index) => (
@@ -380,7 +388,7 @@ export function MessageAttachments({
   const referenceKey = JSON.stringify([reference, descriptors]);
   const opener = useAttachmentOpener(binding, reference, descriptors);
   const images = descriptors.filter(isRaster);
-  const files = descriptors.filter((d) => !isRaster(d));
+  const files = descriptors.filter((d) => !isRaster(d) && !isBoardStructure(d.filename));
   const [viewer, setViewer] = useState<{ index: number; trigger: HTMLElement; lifetime: object }>();
   const active = viewer?.lifetime === opener.lifetime ? viewer : undefined;
   const show = (index: number, trigger: HTMLElement) => {

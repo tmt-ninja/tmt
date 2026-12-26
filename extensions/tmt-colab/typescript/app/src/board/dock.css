@@ -1,70 +1,385 @@
-/* A plain working look; the look itself follows the drafts. */
-.colab-board-dock {
+/* The board beside its conversation (#9466). All that lies on it is a sheet with one shadow. */
+.board-dock {
   position: fixed;
   z-index: 49;
   inset: var(--tmt-ui-space-m) var(--board-end, 12px) var(--tmt-ui-space-m) auto;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  width: min(760px, 100vw - var(--board-end, 12px) - 12px);
+  width: min(820px, 100vw - var(--board-end, 12px) - 12px);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius-menu);
   background: var(--tmt-ui-surface-sheet);
+  color: var(--tmt-ui-color-text);
   box-shadow: var(--tmt-ui-shadow-elevation-2);
+  font-size: 13px;
+  line-height: 1.5;
   overflow: clip;
+  container: board / inline-size;
+  animation: board-in 0.16s ease-out;
 }
-/* The keys go to the board now. */
-.colab-board-dock[data-keys] {
-  border-color: var(--tmt-ui-color-text);
+@keyframes board-in {
+  from {
+    opacity: 0;
+    translate: 24px 0;
+  }
 }
-.colab-board-dock[data-wide] {
+@media (prefers-reduced-motion: reduce) {
+  .board-dock {
+    animation: none;
+  }
+}
+.board-dock[data-wide] {
   width: auto;
   left: var(--tmt-ui-space-m);
 }
-.colab-board-dock .colab-board {
+.board-dock :is(button, input),
+.board-switch button,
+.board-draw-on {
+  font: inherit;
+}
+.board-dock button,
+.board-switch button {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  color: inherit;
+  cursor: pointer;
+}
+.board-dock button:disabled {
+  cursor: default;
+}
+.board-dock :is(button, input):focus-visible,
+.board-switch button:focus-visible {
+  outline: 2px solid var(--tmt-ui-color-focus);
+  outline-offset: 1px;
+}
+.board-dock svg,
+.board-switch svg,
+.board-draw-on svg,
+.board-tag svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.board-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+}
+.board-head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+/* The mark in the corner of the board says that the keys are here. */
+.board-head > svg {
+  color: var(--tmt-ui-color-secondary);
+}
+.board-dock[data-keys] .board-head > svg {
+  color: var(--tmt-ui-color-text);
+}
+.board-dock[data-keys] {
+  border-color: var(--tmt-ui-color-secondary);
+}
+.board-dock .board-of {
+  overflow: hidden;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--tmt-ui-color-secondary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.board-of:not(:disabled):hover {
+  background: var(--tmt-ui-surface-selection);
+}
+.board-space {
+  flex: 1;
+}
+.board-dock .board-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: 8px;
+  background: var(--tmt-ui-surface-sheet);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.board-button svg {
+  width: 13px;
+  height: 13px;
+}
+.board-button:hover {
+  background: var(--tmt-ui-surface-selection);
+}
+.board-dock .board-button[data-first] {
+  border-color: var(--tmt-ui-color-text);
+  background: var(--tmt-ui-color-text);
+  color: var(--tmt-ui-surface-paper);
+}
+.board-button:disabled {
+  opacity: 0.5;
+}
+.board-dock .board-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+}
+.board-icon:hover {
+  background: var(--tmt-ui-surface-selection);
+}
+
+.board-body {
+  position: relative;
   flex: 1;
   min-height: 0;
 }
-.colab-board-head {
+.board-opening {
+  margin: 0;
+  padding: 24px;
+  color: var(--tmt-ui-color-secondary);
+}
+.board-float {
+  position: absolute;
+  z-index: 5;
   display: flex;
   align-items: center;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: 14px;
+  background: var(--tmt-ui-surface-sheet);
+  box-shadow: 0 6px 22px color-mix(in srgb, var(--tmt-ui-color-text) 13%, transparent);
+}
+:root[data-theme='dark'] .board-float {
+  box-shadow: 0 6px 22px rgb(0 0 0 / 40%);
+}
+.board-pill {
+  bottom: 74px;
+  left: 50%;
   gap: 8px;
-  padding: 8px 12px;
-}
-.colab-board-head h2 {
+  width: max-content;
+  max-width: calc(100% - 20px);
   margin: 0;
-  font-size: 15px;
+  padding: 7px 10px;
+  transform: translateX(-50%);
 }
-.colab-board-space {
-  flex: 1;
+.board-who {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--tmt-ui-surface-rule);
+  font-size: 11px;
+  font-weight: 600;
 }
-.colab-board-back {
+
+.board-areas {
+  position: absolute;
+  z-index: 6;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  align-content: start;
+  gap: 36px 38px;
+  padding: 34px 36px;
+  background: var(--tmt-ui-surface-sheet);
+  overflow: auto;
+}
+.board-areas > button {
+  display: grid;
+  gap: 9px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+}
+.board-areas > button b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.board-areas img,
+.board-areas > .board-area-new {
+  box-sizing: border-box;
+  width: 100%;
+  height: 146px;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: 10px;
+  object-fit: contain;
+}
+.board-areas > button:is(:hover, :focus-visible) img {
+  outline: 2px solid var(--tmt-ui-color-text);
+  outline-offset: 3px;
+}
+.board-areas > .board-area-new {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px dashed var(--tmt-ui-surface-rule);
+  color: var(--tmt-ui-color-secondary);
+}
+.board-keep {
+  position: static;
+  display: grid;
+  align-self: start;
+  gap: 8px;
+  padding: 14px;
+}
+.board-keep p {
+  margin: 0;
+  color: var(--tmt-ui-color-secondary);
+  font-size: 12px;
+}
+.board-keep input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+}
+.board-keep .board-button {
+  justify-self: end;
+}
+
+/* On a picture or a mockup of the page. */
+.board-draw-on {
+  position: fixed;
+  z-index: 48;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  min-height: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--tmt-ui-color-text);
+  color: var(--tmt-ui-surface-paper);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.board-draw-on svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* A board in a message, and in the message box before it is sent. */
+.board-tag {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: var(--tmt-ui-color-text);
+  color: var(--tmt-ui-surface-paper);
+  font-size: 12px;
+  pointer-events: none;
+}
+.board-tag svg {
+  width: 12px;
+  height: 12px;
+}
+.attachment-pending-item[data-board] {
+  position: relative;
+  width: 100%;
+  max-width: 280px;
+  height: auto;
+  aspect-ratio: 16 / 9;
+}
+.attachment-pending-item[data-board] img {
+  width: 100%;
+  height: 100%;
+  background: #fff;
+  object-fit: contain;
+}
+
+.board-switch {
   display: none;
 }
 @media (max-width: 760px) {
-  .colab-board-dock,
-  .colab-board-dock[data-wide] {
+  .board-switch {
+    position: fixed;
+    z-index: 61;
+    inset: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 56px;
+    padding: 0 52px;
+    background: var(--tmt-ui-surface-sheet);
+    font-size: 13px;
+  }
+  .board-switch button {
+    flex: 0 1 110px;
+    height: 36px;
+    border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+    border-radius: 8px;
+    background: var(--tmt-ui-surface-sheet);
+    font-weight: 500;
+  }
+  .board-switch button[aria-pressed='true'] {
+    border-color: var(--tmt-ui-color-text);
+    background: var(--tmt-ui-color-text);
+    color: var(--tmt-ui-surface-paper);
+  }
+  .board-switch button:last-child {
+    position: absolute;
+    right: 6px;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+  }
+  .board-dock,
+  .board-dock[data-wide] {
     z-index: 60;
-    inset: 0;
+    inset: 56px 0 0;
     width: auto;
     border: 0;
     border-radius: 0;
+    animation: none;
   }
-  .colab-board-dock[data-aside] {
+  .board-dock[data-aside] {
     visibility: hidden;
   }
-  .colab-board-back {
-    display: flex;
+  .board-head {
+    padding: 0 12px 8px;
+    border: 0;
   }
-  .colab-board-wider,
-  .colab-board-of {
+  .board-head :is(svg:first-child, h2),
+  .board-dock :is(.board-wider, .board-close) {
     display: none;
   }
-}
-.colab-board-draw-on {
-  position: fixed;
-  z-index: 48;
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  .board-dock .board-head .board-button {
+    height: 36px;
+  }
 }

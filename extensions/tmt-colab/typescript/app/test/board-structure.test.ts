@@ -5,7 +5,9 @@ import {
   parseBoard,
   placeItems,
   readBoard,
+  boardAreas,
   readMark,
+  tidyItems,
   type Drawn,
   type Place,
 } from '../src/board/structure.js';
@@ -30,7 +32,7 @@ it('reads things, their words, and what an arrow joins', () => {
     [
       box('a', [0, 0, 100, 60]),
       box('a:t', [10, 10, 50, 20], { type: 'text', text: 'Page', containerId: 'a' }),
-      box('b', [300, 0, 100, 60], { type: 'ellipse', strokeColor: '#b4442f' }),
+      box('b', [300, 0, 100, 60], { type: 'ellipse', strokeColor: '#b33a2a' }),
       box('c', [100, 30, 200, 0], {
         type: 'arrow',
         startBinding: { elementId: 'a' },
@@ -111,4 +113,31 @@ it('changes items by their id, keeps an unknown kind, and refuses what it cannot
   expect(() => parseBoard({ board: 1, items: [{ id: 'x', kind: 'arrow', to: 'y' }] })).toThrow(
     'goes to "y"',
   );
+});
+
+it('finds areas by the empty room between them, and tidies only what no mark is about', () => {
+  const at = (id: string, x: number, y: number, more = {}) => ({
+    id,
+    kind: 'box',
+    text: id,
+    at: [x, y, 100, 60],
+    ...more,
+  });
+  expect(boardAreas([at('b', 160, 0), at('a', 0, 20), at('far', 700, 0)])).toEqual([
+    { name: 'b', at: [0, 0, 260, 80] },
+    { name: 'far', at: [700, 0, 100, 60] },
+  ]);
+  const arrow = (from: string, to: string) => ({ id: from + to, kind: 'arrow', from, to });
+  const tidy = tidyItems([
+    at('a', 30, 50),
+    at('b', 90, 300),
+    at('c', 10, 700),
+    arrow('a', 'b'),
+    arrow('b', 'c'),
+    { id: 'm', kind: 'mark', around: ['c'], at: [0, 690, 140, 90] },
+  ]);
+  expect(tidy.map(({ id, at }) => [id, at])).toEqual([
+    ['a', [30, 50, 100, 60]],
+    ['b', [220, 50, 100, 60]],
+  ]);
 });

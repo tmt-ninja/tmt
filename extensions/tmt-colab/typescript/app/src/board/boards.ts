@@ -48,7 +48,9 @@ const write = async (name: string, key: string, value: unknown) => {
 };
 
 /** What an agent drew and no open board has shown yet, by conversation. */
-export type FromAgent = { readonly board: Board } | { readonly edit: BoardEdit };
+export type FromAgent = ({ readonly board: Board } | { readonly edit: BoardEdit }) & {
+  readonly by?: string;
+};
 const fromAgent = new Map<string, FromAgent[]>();
 export function agentDraws(key: string, drawing: FromAgent) {
   // Refused here, so that the agent hears why and nobody sees half a board.
@@ -144,15 +146,21 @@ addEventListener('pagehide', flush);
 
 const NAME = /^whiteboard-[0-9a-f]{8}\.png$/;
 export const isBoardPicture = (filename: string) => NAME.test(filename);
+/** The structure goes beside the picture, for the agent; a person sees the picture. */
+export const isBoardStructure = (filename: string) =>
+  /^whiteboard-[0-9a-f]{8}\.json$/.test(filename);
+const counts = new Map<string, number>();
+export const boardItems = (filename: string) => counts.get(filename);
 
 /** Puts the board into the message box. It never sends. */
 export function give(
   { key, label }: Conversation,
-  { picture, structure, view }: { picture: Blob; structure: unknown; view: BoardView },
+  { picture, structure, view }: { picture: Blob; structure: Board; view: BoardView },
 ) {
   const take = boxes.get(key);
   if (!take) return false;
   const name = `whiteboard-${crypto.randomUUID().slice(0, 8)}`;
+  counts.set(`${name}.png`, structure.items.length);
   // The trial's stand-in for the agent's side reads this once the message is sent.
   dispatchEvent(new CustomEvent('tmt-board-given', { detail: { name, key, picture, structure } }));
   void write('places', `${name}.png`, { conversation: { key, label }, view });

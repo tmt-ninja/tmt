@@ -2,31 +2,24 @@
 // module and all it imports load when a board is opened, never with a page.
 import '@excalidraw/excalidraw/index.css';
 import './board.css';
-import { CaptureUpdateAction, Excalidraw, exportToBlob } from '@excalidraw/excalidraw';
+import {
+  CaptureUpdateAction,
+  Excalidraw,
+  exportToBlob,
+  exportToCanvas,
+} from '@excalidraw/excalidraw';
 import type { ExcalidrawElement, FileId } from '@excalidraw/excalidraw/element/types';
 import type { BinaryFileData, ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
-import {
-  ArrowUpRight,
-  Circle,
-  Diamond,
-  Eraser,
-  Hand,
-  ImagePlus,
-  MousePointer2,
-  Minus,
-  Pencil,
-  Redo2,
-  SquareDashed,
-  Square,
-  StickyNote,
-  Type,
-  Undo2,
-} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKey } from 'react';
+import { BoardTools, MENU_ICONS, MenuRow, StyleBar, type Selected, type Tool } from './bars.js';
+import { drawable, takeDrawing } from './draw-on.js';
 import { closedKey, isWriting, physicalKey } from './keys.js';
 import { editScene, lineStyle } from './scene.js';
 import {
+  boardAreas,
   parseBoard,
+  tidyItems,
+  type Area,
   readBoard,
   COLORS,
   type Board,
@@ -53,13 +46,22 @@ export interface BoardPicture {
   readonly view: BoardView;
 }
 export interface BoardHandle {
-  give(): Promise<BoardPicture>;
-  edit(edit: BoardEdit): void;
+  /** The whole board, or what is selected with the words and arrows that belong to it. */
+  give(selected?: boolean): Promise<BoardPicture>;
+  /** Each returns what takes it back: only what it changed, whatever a person drew since. */
+  edit(edit: BoardEdit): () => void;
+  /** Go to an empty place beside what is there. */
+  area(): void;
+  /** Look at a part of the board. */
+  show(at: Place): void;
+  /** How many items are selected, and the areas with a small picture of each. */
+  selected(): number;
+  areas(): Promise<(Area & { readonly picture: string })[]>;
   /** Whether Escape still has something to end on the board itself. */
   busy(): boolean;
   /** What an empty board begins with. It is not a step to undo. */
   start(item: BoardItem): void;
-  replace(board: unknown): void;
+  replace(board: unknown): () => void;
   /** Put a picture into an empty place and look at it. */
   picture(file: Blob, name: string, size: readonly [number, number]): Promise<void>;
   look(view: BoardView): void;
@@ -67,31 +69,8 @@ export interface BoardHandle {
   where(id: string): Place | undefined;
 }
 
-type Tool =
-  | 'selection'
-  | 'rectangle'
-  | 'diamond'
-  | 'ellipse'
-  | 'arrow'
-  | 'line'
-  | 'freedraw'
-  | 'text'
-  | 'image'
-  | 'eraser';
-/** In the order of their number keys: the place is the number, and the last one is 0. */
-const TOOLS: readonly (readonly [Tool, string, typeof Hand])[] = [
-  ['selection', 'Select', MousePointer2],
-  ['rectangle', 'Box', Square],
-  ['diamond', 'Diamond', Diamond],
-  ['ellipse', 'Ellipse', Circle],
-  ['arrow', 'Arrow', ArrowUpRight],
-  ['line', 'Line', Minus],
-  ['freedraw', 'Pen', Pencil],
-  ['text', 'Text', Type],
-  ['image', 'Picture', ImagePlus],
-  ['eraser', 'Eraser', Eraser],
-];
-const GAP = 120;
+/** Between two areas, wide enough to tell them apart (`boardAreas`). */
+const GAP = 260;
 
 const dataUrl = (file: Blob) =>
   new Promise<string>((resolve, reject) => {
@@ -106,13 +85,16 @@ const bounds = (elements: readonly ExcalidrawElement[]) =>
         left: Math.min(...elements.map(({ x, width }) => Math.min(x, x + width))),
         top: Math.min(...elements.map(({ y, height }) => Math.min(y, y + height))),
         right: Math.max(...elements.map(({ x, width }) => Math.max(x, x + width))),
+        bottom: Math.max(...elements.map(({ y, height }) => Math.max(y, y + height))),
       }
-    : { left: 0, top: 0, right: -GAP };
+    : { left: 0, top: 0, right: -GAP, bottom: 0 };
 
 export function BoardCanvas({
   kept,
   dark,
   hand,
+  onHand,
+  onAreas,
   readonly = false,
   onKeep,
   onReady,
@@ -121,6 +103,8 @@ export function BoardCanvas({
   dark: boolean;
   /** Boxes and arrows drawn as by hand, too: a switch of the trial. */
   hand: boolean;
+  onHand(): void;
+  onAreas(count: number): void;
   readonly?: boolean;
   onKeep(board: KeptBoard): void;
   onReady(handle: BoardHandle | undefined): void;
@@ -129,13 +113,16 @@ export function BoardCanvas({
   // The component hands itself out before it has read what is kept; an edit made then is lost.
   const [filled, setFilled] = useState(false);
   const [tool, setTool] = useState<string>('freedraw');
-  const [color, setColor] = useState<Color>('ink');
+  const [selected, setSelected] = useState<Selected>();
+  const [room, setRoom] = useState<readonly [number, number]>([0, 0]);
   const names = useRef(
     new Map(Object.values(kept?.files ?? {}).map((one) => [one.id as string, one.name])),
   );
   const handle = useRef<BoardHandle>(undefined);
   const handRef = useRef(hand);
   handRef.current = hand;
+  const darkRef = useRef(dark);
+  darkRef.current = dark;
   const initial = useMemo(
     () => ({
       elements: kept?.elements ?? [],
@@ -189,9 +176,37 @@ export function BoardCanvas({
     const change = (elements: readonly ExcalidrawElement[]) =>
       // One entry in the component's own undo, so one press takes an agent's drawing back.
       api.updateScene({ elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+    const reversible = (run: () => void) => {
+      const all = () => new Map(api.getSceneElements().map((one) => [one.id, { ...one }] as const));
+      const before = all();
+      run();
+      const after = all();
+      return () => {
+        const fresh = (one: ExcalidrawElement) => ({
+          ...one,
+          version: Math.max(one.version, after.get(one.id)?.version ?? 0) + 1,
+          versionNonce: one.versionNonce + 1,
+        });
+        const now = api.getSceneElements();
+        const left = now.flatMap((one) => {
+          const was = before.get(one.id);
+          const made = after.get(one.id);
+          // Untouched by it, or changed again since by a person.
+          if (!made || was?.version === made.version || one.version !== made.version) return [one];
+          return was ? [fresh(was)] : [];
+        });
+        const removed = [...before.values()].filter(({ id }) => !after.has(id)).map(fresh);
+        change([...left, ...removed] as ExcalidrawElement[]);
+      };
+    };
     const made: BoardHandle = {
-      async give() {
-        const elements = api.getSceneElements();
+      async give(only = false) {
+        const ids = api.getAppState().selectedElementIds;
+        const elements = api
+          .getSceneElements()
+          .filter(
+            (one) => !only || ids[one.id] || (one.type === 'text' && !!ids[one.containerId ?? '']),
+          );
         const files = api.getFiles();
         const picture = await exportToBlob({
           elements,
@@ -219,29 +234,31 @@ export function BoardCanvas({
           captureUpdate: CaptureUpdateAction.NEVER,
         });
       },
-      edit: (edit) => change(editScene(api.getSceneElements(), edit, handRef.current)),
-      replace(value) {
-        const board = parseBoard(value);
-        const now = readBoard(api.getSceneElements() as never);
-        const wanted = new Set(board.items.map(({ id }) => id));
-        const same = new Map(now.items.map((item) => [item.id, JSON.stringify(item)]));
-        change(
-          editScene(
-            api.getSceneElements(),
-            {
-              remove: now.items.flatMap(({ id }) => (wanted.has(id) ? [] : [id])),
-              // An item that came back as it went out stays as the person drew it.
-              put: board.items.filter((item) => same.get(item.id) !== JSON.stringify(item)),
-            },
-            handRef.current,
-          ),
-        );
-        api.scrollToContent(undefined, {
-          fitToViewport: true,
-          viewportZoomFactor: 0.8,
-          maxZoom: 1,
-        });
-      },
+      edit: (edit) =>
+        reversible(() => change(editScene(api.getSceneElements(), edit, handRef.current))),
+      replace: (value) =>
+        reversible(() => {
+          const board = parseBoard(value);
+          const now = readBoard(api.getSceneElements() as never);
+          const wanted = new Set(board.items.map(({ id }) => id));
+          const same = new Map(now.items.map((item) => [item.id, JSON.stringify(item)]));
+          change(
+            editScene(
+              api.getSceneElements(),
+              {
+                remove: now.items.flatMap(({ id }) => (wanted.has(id) ? [] : [id])),
+                // An item that came back as it went out stays as the person drew it.
+                put: board.items.filter((item) => same.get(item.id) !== JSON.stringify(item)),
+              },
+              handRef.current,
+            ),
+          );
+          api.scrollToContent(undefined, {
+            fitToViewport: true,
+            viewportZoomFactor: 0.8,
+            maxZoom: 1,
+          });
+        }),
       async picture(file, name, [width, height]) {
         const id = crypto.randomUUID() as string as FileId;
         names.current.set(id, name);
@@ -265,6 +282,50 @@ export function BoardCanvas({
         const added = api.getSceneElements().filter((one) => one.id === item.id);
         api.scrollToContent(added, { fitToViewport: true, viewportZoomFactor: 0.7, maxZoom: 1 });
         api.setActiveTool({ type: 'freedraw' });
+      },
+      area() {
+        const { right, top } = bounds(api.getSceneElements());
+        const { height, zoom } = api.getAppState();
+        api.updateScene({
+          appState: {
+            scrollX: -(right + GAP - 40),
+            scrollY: height / zoom.value / 4 - top,
+          } as never,
+        });
+        api.setActiveTool({ type: 'freedraw' });
+        focus();
+      },
+      show([x, y, width, height]) {
+        const state = api.getAppState();
+        const zoom = Math.min(1, (state.width - 80) / width, (state.height - 150) / height);
+        api.updateScene({
+          appState: {
+            zoom: { value: Math.max(0.1, zoom) as never },
+            scrollX: state.width / zoom / 2 - x - width / 2,
+            scrollY: (state.height - 60) / zoom / 2 - y - height / 2,
+          } as never,
+        });
+        focus();
+      },
+      selected: () => Object.keys(api.getAppState().selectedElementIds).length,
+      async areas() {
+        const elements = api.getSceneElements();
+        const { items } = readBoard(elements as never, (file) => names.current.get(file));
+        return Promise.all(
+          boardAreas(items).map(async (area) => {
+            const [x, , width] = area.at;
+            const canvas = await exportToCanvas({
+              elements: elements.filter(
+                (one) => one.x + Math.min(0, one.width) >= x - 1 && one.x <= x + width + 1,
+              ),
+              files: api.getFiles(),
+              exportPadding: 16,
+              maxWidthOrHeight: 520,
+              appState: { exportBackground: false, exportWithDarkMode: darkRef.current },
+            });
+            return { ...area, picture: canvas.toDataURL('image/png') };
+          }),
+        );
       },
       busy() {
         const state = api.getAppState();
@@ -301,7 +362,7 @@ export function BoardCanvas({
     surface.current?.querySelector<HTMLElement>('.excalidraw-container')?.focus({
       preventScroll: true,
     });
-  const pick = (next: Tool | 'hand') => {
+  const pick = (next: Tool) => {
     api?.setActiveTool({ type: next } as never);
     focus();
   };
@@ -351,18 +412,17 @@ export function BoardCanvas({
     else if (ours) note();
     else send({ key: now, code: event.code, shiftKey: event.shiftKey });
   };
-  const paint = (name: Color) => {
+  /** Change what is selected, and the words in it, as one step. */
+  const restyle = (change: (one: ExcalidrawElement) => object, next: object = {}) => {
     if (!api) return;
-    setColor(name);
-    const { selectedElementIds } = api.getAppState();
+    const { selectedElementIds: ids } = api.getAppState();
     api.updateScene({
-      appState: { currentItemStrokeColor: COLORS[name] } as never,
+      appState: next as never,
       elements: api.getSceneElements().map((one) =>
-        selectedElementIds[one.id] ||
-        (one.type === 'text' && selectedElementIds[one.containerId ?? ''])
+        ids[one.id] || (one.type === 'text' && ids[one.containerId ?? ''])
           ? {
               ...one,
-              strokeColor: COLORS[name],
+              ...change(one),
               version: one.version + 1,
               versionNonce: one.versionNonce + 1,
             }
@@ -372,104 +432,23 @@ export function BoardCanvas({
     });
     focus();
   };
+  const paint = (name: Color) =>
+    restyle((one) => (one.customData?.note ? {} : { strokeColor: COLORS[name] }), {
+      currentItemStrokeColor: COLORS[name],
+    });
+  const line = (byHand: boolean) => {
+    const { roughness, fontFamily } = lineStyle(byHand);
+    restyle((one) => ({ roughness, ...(one.type === 'text' && { fontFamily }) }));
+  };
   // The component keeps its history to itself; its keys are the only way in.
   const press = (redo: boolean) => {
     const mac = /Mac|iPhone|iPad/.test(navigator.platform);
     send({ key: redo ? 'Z' : 'z', code: 'KeyZ', shiftKey: redo, ctrlKey: !mac, metaKey: mac });
     focus();
   };
-  const area = () => {
-    if (!api) return;
-    const { right, top } = bounds(api.getSceneElements());
-    const { height, zoom } = api.getAppState();
-    api.updateScene({
-      appState: {
-        scrollX: -(right + GAP * 2),
-        scrollY: height / zoom.value / 4 - top,
-      } as never,
-    });
-    pick('freedraw');
-  };
   return (
-    <div className="colab-board" ref={surface} data-tool={tool} onKeyDownCapture={keyDown}>
-      {!readonly && (
-        <div className="colab-board-tools" role="toolbar" aria-label="Drawing tools">
-          <button
-            type="button"
-            aria-pressed={tool === 'hand'}
-            aria-label="Move the board"
-            aria-keyshortcuts="H"
-            title="Move the board · H, or hold Space"
-            onClick={() => pick('hand')}
-          >
-            <Hand aria-hidden="true" />
-          </button>
-          {TOOLS.map(([type, label, Icon], at) => {
-            const number = (at + 1) % 10;
-            return (
-              <button
-                key={type}
-                type="button"
-                aria-pressed={tool === type}
-                aria-label={label}
-                aria-keyshortcuts={`${number}`}
-                title={`${label} · ${number}`}
-                onClick={() => (type === 'image' ? chooser.current?.click() : pick(type))}
-              >
-                <Icon aria-hidden="true" />
-                <span className="colab-board-number" aria-hidden="true">
-                  {number}
-                </span>
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            aria-label="Note"
-            aria-keyshortcuts="N"
-            title="Note · N"
-            onClick={note}
-          >
-            <StickyNote aria-hidden="true" />
-          </button>
-          <input
-            ref={chooser}
-            type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif"
-            hidden
-            onChange={async (event) => {
-              const file = event.target.files?.[0];
-              event.target.value = '';
-              if (!file) return;
-              const { width, height } = await createImageBitmap(file);
-              await handle.current?.picture(file, file.name, [width, height]);
-            }}
-          />
-          <span className="colab-board-colors" role="group" aria-label="Color">
-            {(Object.keys(COLORS) as Color[]).map((name) => (
-              <button
-                key={name}
-                type="button"
-                aria-label={name}
-                title={name}
-                aria-pressed={color === name}
-                data-color={name}
-                onClick={() => paint(name)}
-              />
-            ))}
-          </span>
-          <button type="button" aria-label="Undo" title="Undo" onClick={() => press(false)}>
-            <Undo2 aria-hidden="true" />
-          </button>
-          <button type="button" aria-label="Redo" title="Redo" onClick={() => press(true)}>
-            <Redo2 aria-hidden="true" />
-          </button>
-          <button type="button" onClick={area}>
-            <SquareDashed aria-hidden="true" /> New area
-          </button>
-        </div>
-      )}
-      <div className="colab-board-surface">
+    <div className="board-canvas" ref={surface} data-tool={tool} onKeyDownCapture={keyDown}>
+      <div className="board-surface">
         <Excalidraw
           excalidrawAPI={setApi}
           initialData={initial}
@@ -495,6 +474,33 @@ export function BoardCanvas({
             if (state.isLoading) return;
             setFilled(true);
             setTool(state.activeTool.type);
+            onAreas(boardAreas(readBoard(elements as never).items).length);
+            const { scrollX: x, scrollY: y, zoom, width, height } = state;
+            // The dots move with the board.
+            const paper = surface.current?.style;
+            paper?.setProperty('--board-x', `${x * zoom.value}px`);
+            paper?.setProperty('--board-y', `${y * zoom.value}px`);
+            paper?.setProperty('--board-dot', `${20 * zoom.value}px`);
+            setRoom((was) => (was[0] === width && was[1] === height ? was : [width, height]));
+            const chosen = elements.filter(
+              (one) => !one.isDeleted && state.selectedElementIds[one.id],
+            );
+            // While something moves, a bar beside it would only be in the way.
+            const still = !state.selectedElementsAreBeingDragged && !state.editingTextElement;
+            const box = chosen.length && still ? bounds(chosen) : undefined;
+            const next = box && {
+              at: [
+                (box.left + x) * zoom.value,
+                (box.top + y) * zoom.value,
+                (box.right - box.left) * zoom.value,
+                (box.bottom - box.top) * zoom.value,
+              ] as Place,
+              color: (Object.keys(COLORS) as Color[]).find((name) =>
+                chosen.every(({ strokeColor }) => strokeColor === COLORS[name]),
+              ),
+              hand: chosen.every(({ roughness }) => roughness > 0),
+            };
+            setSelected((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
             onKeep({
               elements,
               files: Object.fromEntries(
@@ -507,6 +513,96 @@ export function BoardCanvas({
             });
           }}
         />
+        {!readonly && (
+          <>
+            {selected && tool === 'selection' && (
+              <StyleBar
+                selected={selected}
+                room={room}
+                paint={paint}
+                line={line}
+                copy={() => {
+                  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+                  send({ key: 'd', code: 'KeyD', ctrlKey: !mac, metaKey: mac });
+                  focus();
+                }}
+                remove={() => {
+                  send({ key: 'Delete', code: 'Delete' });
+                  focus();
+                }}
+              />
+            )}
+            <BoardTools
+              tool={tool}
+              pick={(next) => (next === 'image' ? chooser.current?.click() : pick(next))}
+              note={note}
+              undo={press}
+              more={(close) => (
+                <>
+                  {drawable().map(({ target, name }, at) => (
+                    <MenuRow
+                      key={at}
+                      icon={MENU_ICONS.mockup}
+                      label={`${name} from this page`}
+                      onPress={async () => {
+                        close();
+                        const drawing = await takeDrawing(target).catch(() => undefined);
+                        if (drawing)
+                          await handle.current?.picture(drawing.file, drawing.name, drawing.size);
+                      }}
+                    />
+                  ))}
+                  <hr />
+                  <MenuRow
+                    icon={MENU_ICONS.tidy}
+                    label="Tidy up"
+                    onPress={() => {
+                      close();
+                      const put = tidyItems(readBoard(api!.getSceneElements() as never).items);
+                      if (put.length)
+                        handle.current?.edit({
+                          change: put.map(({ id, at }) => ({ id, at })),
+                        });
+                      focus();
+                    }}
+                  />
+                  <MenuRow
+                    icon={MENU_ICONS.copy}
+                    label="Copy as picture"
+                    onPress={() => {
+                      close();
+                      // The picture is made while the browser waits: Safari allows no later write.
+                      const picture = handle.current!.give().then((given) => given.picture);
+                      void navigator.clipboard
+                        .write([new ClipboardItem({ 'image/png': picture })])
+                        .catch(() => undefined);
+                      focus();
+                    }}
+                  />
+                  <MenuRow
+                    icon={MENU_ICONS.hand}
+                    label="Draw everything by hand"
+                    pressed={hand}
+                    onPress={onHand}
+                  />
+                </>
+              )}
+            />
+            <input
+              ref={chooser}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              hidden
+              onChange={async (event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (!file) return;
+                const { width, height } = await createImageBitmap(file);
+                await handle.current?.picture(file, file.name, [width, height]);
+              }}
+            />
+          </>
+        )}
       </div>
     </div>
   );
