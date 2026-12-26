@@ -135,7 +135,7 @@ export interface ManagementPort {
   setDefaultTemplate(template: string | null): Promise<string>;
   /** The owner's templates and the serving machine's default (`GET /api/templates`). */
   readTemplates(signal?: AbortSignal): Promise<TemplateListing>;
-  /** The agents this machine's Remote lists, for a new page's creator; absent without Remote. */
+  /** The agents this machine's Remote lists, for a page's owner; absent without Remote. */
   agents?(): Promise<{ id: string; name: string }[]>;
 }
 /** A browser's new page: the template and nothing it brings. `operationId` names the page. */
@@ -156,7 +156,6 @@ export interface NewPageRequest {
   template?: string;
   /** The project the page starts in (#6707). */
   project?: string;
-  creator?: { agent: { id: string; name: string } };
 }
 /** The page a `page.new` operation names (contract: `page.new`): SHA-256 over the domain, the space
  * and the operation ID, its first 16 bytes as a version 4 UUID; the owner refuses any other. */
@@ -716,7 +715,6 @@ export class ManagementClient implements ManagementPort {
         ...(request.owner ? { owner: request.owner } : {}),
         ...(request.template === undefined ? {} : { template: request.template }),
         ...(request.project === undefined ? {} : { project: request.project }),
-        ...(request.creator ? { creator: request.creator } : {}),
       },
       request.operationId,
     );

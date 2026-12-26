@@ -577,8 +577,6 @@ test('one-row fitting retains full labels, stable content and compact action aut
     } else await expect(bar.locator('.page-bar-subpages')).toContainText('1 sub-page');
     await expect(actions.getByRole('menuitem', { name: 'Questions…', exact: true })).toBeFocused();
     await page.keyboard.press('ArrowDown');
-    await expect(actions.getByRole('menuitem', { name: 'Creator', exact: true })).toBeFocused();
-    await page.keyboard.press('ArrowDown');
     await expect(actions.getByRole('menuitem', { name: 'Source', exact: true })).toBeFocused();
     await expect(actions.getByRole('menuitem', { name: 'Export page', exact: true })).toBeEnabled();
     await page.keyboard.press('ArrowDown');

@@ -410,7 +410,7 @@ func (s *Server) workFacts(ctx context.Context, device colabstore.DeviceContext,
 	}
 	done, total := workCounts(parts, blocks)
 	var activity *observation
-	if owner, _ := meta["owner"].(object); owner != nil {
+	if owner := colabschema.PageOwner(meta); owner != nil {
 		if id, _ := owner["id"].(string); id != "" {
 			if s.activity.refresh.TryLock() {
 				s.refreshActivity(ctx, []string{id})

@@ -188,20 +188,19 @@ export function verifiedQuestionStates(
   return questionStates(view.questions, view.threads, forms);
 }
 
-/** The agent a question with no agent of its own goes to: the page's creator, else the agent the
- * page was created for (named by its original author, or `unknownName`). */
-export function questionCreator(
-  view: {
-    creator?: PageCreator;
-    creationRecipient?: { agentId: string };
-    originalAuthor?: string;
-  },
-  unknownName: string,
-): RegisteredAgent | undefined {
+/** The page's one agent (#9439), as `PageOwner` in `colabschema` reads it: its Owner, and who gets
+ * new questions, comments and Chat. A page from before may hold a creator or a creation recipient
+ * instead; both read as the owner until the first owner write removes them. */
+export function pageOwner(meta: {
+  owner?: RegisteredAgent;
+  creator?: PageCreator;
+  creationRecipient?: { agentId: string };
+  originalAuthor?: string;
+}): RegisteredAgent | undefined {
+  const id = meta.creationRecipient?.agentId;
   return (
-    view.creator?.agent ??
-    (view.creationRecipient
-      ? { id: view.creationRecipient.agentId, name: view.originalAuthor ?? unknownName }
-      : undefined)
+    meta.owner ??
+    meta.creator?.agent ??
+    (id === undefined ? undefined : { id, name: meta.originalAuthor ?? id })
   );
 }

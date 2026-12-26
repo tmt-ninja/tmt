@@ -32,7 +32,7 @@ export function QuestionRegistryView({
       </p>
       <ul className="metadata-questions">
         {states.map((question) => {
-          const assignee = question.agent?.name ?? view.creator?.agent.name;
+          const assignee = question.agent?.name ?? view.owner?.name;
           return (
             <li key={question.id}>
               <div className="metadata-question-title">

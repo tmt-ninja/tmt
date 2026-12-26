@@ -409,7 +409,7 @@ test('New page creates a page from the chosen template and opens it (#5076)', as
     title: 'Week 43',
     template: 'd0000002-1111-4111-8111-000000000001',
   });
-  expect(sent[1]!.creator).toBeUndefined();
+  expect(sent[1]!.owner).toBeUndefined();
   await expect
     .poll(() => new URL(page.url()).hash)
     .toContain(`/pages/e${sent[1]!.operationId.slice(1)}`);
@@ -465,57 +465,54 @@ test('the template cards move with the arrow keys and Enter creates (#5077)', as
   await expect(app(page).getByRole('button', { name: 'New page', exact: true })).toBeFocused();
 });
 
-test('New page names the chosen agent as creator and offers it next time (#5076)', async ({
-  page,
-}) => {
+test('New page belongs to the chosen agent and offers it next time (#5076)', async ({ page }) => {
   await mount(page, 1440, 'light');
   const opener = app(page).getByRole('button', { name: 'New page', exact: true });
   await opener.click();
   const dialog = page.getByRole('dialog', { name: 'New page' });
-  const creator = dialog.getByRole('combobox', { name: 'Creator' });
-  // This machine's agents through Remote, in the design system's Select; No agent until one is chosen.
-  await expect(creator).toBeEnabled();
-  await expect(creator).toHaveText('No agent');
+  const owner = dialog.getByRole('combobox', { name: 'Owner' });
+  await expect(dialog.getByText(/creator/i)).toHaveCount(0);
+  // This machine's agents through Remote, in the design system's Select; none until one is chosen.
+  await expect(owner).toBeEnabled();
+  await expect(owner).toHaveText('None');
   await expect(dialog).not.toContainText('Agents could not be listed');
   await dialog.getByRole('textbox', { name: 'Title' }).fill('Week 43');
-  await creator.click();
+  await owner.click();
   // The Select's list is the one listbox while it is open (the rest of the page is hidden).
   const agents = page
     .getByRole('listbox')
-    .filter({ has: page.getByRole('option', { name: 'No agent' }) });
-  await expect(agents.getByRole('option')).toHaveText([
-    'No agent',
-    'tmt-gui-lead · My machine',
-    'gui-4 · My machine',
-  ]);
-  await agents.getByRole('option', { name: 'gui-4 · My machine' }).click();
+    .filter({ has: page.getByRole('option', { name: 'None' }) });
+  await expect(agents.getByRole('option')).toHaveText(['None', 'tmt-gui-lead', 'gui-4']);
+  await agents.getByRole('option', { name: 'gui-4' }).click();
   await expect(agents).toHaveCount(0);
-  await expect(creator).toHaveText('gui-4 · My machine');
-  await expect(creator).toBeFocused();
+  await expect(owner).toHaveText('gui-4');
+  await expect(owner).toBeFocused();
   await dialog.getByRole('button', { name: 'Create page' }).click();
   await expect(dialog).toHaveCount(0);
-  expect((await page.evaluate(() => window.__newPages))[0]!.creator).toEqual({
-    agent: { id: 'agent-gui-4', name: 'gui-4' },
+  expect((await page.evaluate(() => window.__newPages))[0]!.owner).toEqual({
+    id: 'agent-gui-4',
+    name: 'gui-4',
   });
   // The agent used last is chosen the next time.
   await expect.poll(() => new URL(page.url()).hash).toContain('/pages/');
   await page.goBack();
   await opener.click();
-  await expect(creator).toHaveText('gui-4 · My machine');
+  await expect(owner).toHaveText('gui-4');
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  // Without Remote's list the creator stays No agent and says why; the page is still created.
+  // Without Remote's list the page has no Owner and says why; the page is still created.
   await page.evaluate(() => (window.__agentsUnavailable = true));
   await opener.click();
-  await expect(creator).toBeDisabled();
-  await expect(creator).toHaveText('No agent');
-  await expect(creator).toHaveAccessibleDescription(
+  await expect(owner).toBeDisabled();
+  await expect(owner).toHaveText('None');
+  await expect(dialog).toContainText(
     'Agents could not be listed; the page is created without one.',
   );
   await dialog.getByRole('textbox', { name: 'Title' }).fill('Week 44');
   await dialog.getByRole('button', { name: 'Create page' }).click();
   await expect(dialog).toHaveCount(0);
-  expect((await page.evaluate(() => window.__newPages))[1]!.creator).toBeUndefined(); // From a view of one project the page starts in it, and Blank page, the first card, makes a page
+  expect((await page.evaluate(() => window.__newPages))[1]!.owner).toBeUndefined();
+  // From a view of one project the page starts in it, and Blank page, the first card, makes a page
   // of blocks: no template (#6707).
   await page.evaluate(
     () => (location.hash = `/work/list?project=${encodeURIComponent('["blog"]')}`),

@@ -65,10 +65,10 @@ export function workBundleSource(
           ...(summary ? { summary: [summary.line1, summary.line2].filter(Boolean).join(' ') } : {}),
           ...(row?.projects ? { projects: row.projects } : {}),
           ...(state ? { stage: state } : {}),
-          ...((view?.creator?.agent.name ?? snapshot.creator?.agent.name ?? row?.summary?.author)
+          ...((view?.owner?.name ?? snapshot.owner?.name ?? row?.summary?.fields?.owner?.name)
             ? {
                 owner:
-                  view?.creator?.agent.name ?? snapshot.creator?.agent.name ?? row?.summary?.author,
+                  view?.owner?.name ?? snapshot.owner?.name ?? row?.summary?.fields?.owner?.name,
               }
             : {}),
           ...(row?.summary ? { needsYou: row.summary.needsYou > 0 } : {}),

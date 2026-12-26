@@ -235,7 +235,6 @@ export function ReaderApp({
   const hasStatus =
     !!view &&
     (view.pageState !== undefined ||
-      !!view.owner ||
       (!!view.priority && view.priority !== 'normal') ||
       !!view.next ||
       !!view.blocked ||
@@ -459,12 +458,6 @@ export function ReaderApp({
               key={metadata?.scope ?? state.pageId ?? 'reader'}
               view={state.view}
               metadata={canEdit ? metadata : undefined}
-              onOpen={() => {
-                setInformation(false);
-                setSourceOpen(false);
-                setFiles(false);
-              }}
-              focusFallback={moreButton}
             />
           )}
           <section>

@@ -4299,7 +4299,7 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
     presentation: ['Board agent'],
   });
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
-  await run(page, 'setCreatorActivity', 'idle');
+  await run(page, 'setOwnerActivity', 'idle');
   // The owner read runs at the Ask observation's floor while the page is visible.
   await page.clock.runFor(60_000);
   const pill = page.locator('.tmt-ui-topbar:visible .tmt-ui-shell-open');
@@ -4367,7 +4367,7 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
   await expect(send).toBeEnabled();
 
   // While the creator's agent works, Send waits with its reason, and the pill says so.
-  await run(page, 'setCreatorActivity', 'working');
+  await run(page, 'setOwnerActivity', 'working');
   await page.clock.runFor(60_000);
   await expect(send).toBeDisabled();
   await expect(send).toHaveAccessibleDescription(/is working on a request/);
@@ -4403,7 +4403,7 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
     ['unknown', 'is in an unknown state'],
     ['ended', 'is offline'],
   ] as const) {
-    await run(page, 'setCreatorActivity', state);
+    await run(page, 'setOwnerActivity', state);
     await page.clock.runFor(60_000);
     await expect(pill).toHaveAccessibleName(new RegExp(` · Board agent ${phrase}$`));
     await expect(agentMark.locator('.tmt-ui-busy-mark')).toBeHidden();
@@ -4411,12 +4411,12 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
     await expect(tell).toBeEnabled();
   }
   // No activity on the row holds nothing back and says nothing.
-  await run(page, 'setCreatorActivity', null);
+  await run(page, 'setOwnerActivity', null);
   await page.clock.runFor(60_000);
   await expect(send).toBeEnabled();
   await expect(tell).toBeEnabled();
   await expect(pill).not.toHaveAccessibleName(/Board agent/);
-  await run(page, 'setCreatorActivity', 'idle');
+  await run(page, 'setOwnerActivity', 'idle');
   await page.clock.runFor(60_000);
   await expect(send).toBeEnabled();
   await send.click();
@@ -4531,7 +4531,7 @@ for (const width of [1440, 390])
       expect(darkBody).toBe(theme === 'dark');
       const pill = page.locator('.tmt-ui-topbar:visible .tmt-ui-shell-open');
       const mark = pill.locator('.tmt-ui-shell-open-state');
-      await run(page, 'setCreatorActivity', 'idle');
+      await run(page, 'setOwnerActivity', 'idle');
       await page.clock.runFor(60_000);
       await expect(mark).toHaveAttribute('title', 'Board agent is idle');
       await pill.screenshot({ path: shot('pill-idle'), animations: 'disabled' });
@@ -4542,7 +4542,7 @@ for (const width of [1440, 390])
       const panel = page.locator('.tmt-side-panel[aria-label="Page panel"]');
       await expect(panel.getByRole('region', { name: 'Overview', exact: true })).toBeVisible();
       await page.screenshot({ path: shot('panel-idle'), animations: 'disabled' });
-      await run(page, 'setCreatorActivity', 'working');
+      await run(page, 'setOwnerActivity', 'working');
       await page.clock.runFor(60_000);
       await expect(panel.getByRole('button', { name: /^Send to / })).toBeDisabled();
       await expect(mark).toHaveAttribute('title', 'Board agent is working');
@@ -4558,7 +4558,7 @@ for (const width of [1440, 390])
         ['unknown', 'is in an unknown state'],
         ['ended', 'is offline'],
       ] as const) {
-        await run(page, 'setCreatorActivity', state);
+        await run(page, 'setOwnerActivity', state);
         await page.clock.runFor(60_000);
         await expect(mark).toHaveAttribute('title', `Board agent ${words}`);
         await pill.screenshot({ path: shot(`pill-${state}`), animations: 'disabled' });

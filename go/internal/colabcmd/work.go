@@ -237,10 +237,13 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, selector strin
 		if state == nil {
 			detail["progress"] = nil
 		}
-		for _, key := range []string{"owner", "priority", "next", "blocked", "team", "agent", "icon"} {
+		for _, key := range []string{"priority", "next", "blocked", "team", "agent", "icon"} {
 			if value, ok := meta[key]; ok {
 				detail[key] = value
 			}
+		}
+		if owner := colabschema.PageOwner(meta); owner != nil {
+			detail["owner"] = owner
 		}
 		out = v.ManagementDetail()
 		out["page"] = detail

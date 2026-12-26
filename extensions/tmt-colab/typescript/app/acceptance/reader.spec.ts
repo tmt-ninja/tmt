@@ -1009,7 +1009,7 @@ test('public transport is read-only and both narrowing paths revoke two-page lin
   });
 });
 
-test('editor metadata: owner applies creator and handled/reopen requests, refuses stale/unknown, and readers stay read-only', async () => {
+test('editor metadata: the owner applies handled/reopen requests, refuses a stale one, and nobody by link changes the Owner', async () => {
   await withWorld(async (world) => {
     const first = await world.startAgent('metadata-first');
     const next = await world.startAgent('metadata-next');
@@ -1044,22 +1044,14 @@ test('editor metadata: owner applies creator and handled/reopen requests, refuse
       await expect(status).toContainText(applied ? 'Change applied' : 'Not applied', {
         timeout: 30000,
       });
-      const dialog = editor.page.getByRole('dialog', { name: 'Change creator', exact: true });
-      if (await dialog.isVisible())
-        await dialog.getByRole('button', { name: 'Close', exact: true }).click();
       if (!(await editor.page.getByRole('dialog', { name: 'Info', exact: true }).isVisible()))
         await info();
     };
-    const changeCreator = async (selector: string, beforeSend?: () => void) => {
-      await panel.getByRole('button', { name: 'Change creator…', exact: true }).click();
-      const dialog = editor.page.getByRole('dialog', { name: 'Change creator', exact: true });
-      await dialog.getByLabel('Agent name or ID').fill(selector);
-      beforeSend?.();
-      await dialog.getByRole('button', { name: 'Change creator', exact: true }).click();
-    };
-    await changeCreator(next.name);
-    await settled(true);
-    await expect.poll(read).toMatchObject({ creator: { agent: { id: next.id } } });
+    // An editor by link reads who the page belongs to and has no way to change it (#9439).
+    const attribution = panel.locator('.page-attribution');
+    await expect(attribution.locator('dt').first()).toHaveText('Owner');
+    await expect(attribution.locator('dd').first()).toHaveText(first.name);
+    await expect(panel.getByRole('button', { name: /creator|owner/i })).toHaveCount(0);
     await panel.getByRole('button', { name: 'Mark handled', exact: true }).click();
     await settled(true);
     await expect
@@ -1070,16 +1062,17 @@ test('editor metadata: owner applies creator and handled/reopen requests, refuse
     await expect
       .poll(() => colab(world, ['question', 'ls', created.pageId]))
       .toMatchObject({ questions: [{ id: question, state: 'open' }] });
-    await changeCreator('definitely-missing-metadata-agent');
-    await settled(false);
-    await expect(status).toContainText('That identity was not found.');
-    await expect.poll(read).toMatchObject({ creator: { agent: { id: next.id } } });
-    await changeCreator(next.name, () => {
-      colab(world, ['page', 'creator', created.pageId, first.name]);
-    });
+    colab(world, ['page', 'creator', created.pageId, next.name]);
+    await expect(attribution.locator('dd').first()).toHaveText(next.name);
+    expect(read()).toMatchObject({ owner: { id: next.id }, source });
+    // The question changes between the look and the press: the request is refused as stale.
+    await editor.context.setOffline(true);
+    colab(world, ['question', 'handle', created.pageId, question]);
+    await panel.getByRole('button', { name: 'Mark handled', exact: true }).click();
+    await editor.context.setOffline(false);
     await settled(false);
     await expect(status).toContainText('Page changed since the editing base');
-    expect(read()).toMatchObject({ creator: { agent: { id: first.id } }, source });
+    expect(read()).toMatchObject({ owner: { id: next.id }, source });
     for (const role of ['viewer', 'commenter']) {
       const args = ['share', 'link', 'add', created.pageId, '--yes'];
       if (role !== 'viewer') args.push('--role', role);
@@ -1100,7 +1093,7 @@ test('editor metadata: owner applies creator and handled/reopen requests, refuse
       editor.page.getByRole('heading', { name: 'Access ended', exact: true, level: 2 }),
     ).toBeVisible({ timeout: 60000 });
     await expect(editor.page.locator('iframe')).toHaveCount(0);
-    expect(read()).toMatchObject({ creator: { agent: { id: first.id } }, source });
+    expect(read()).toMatchObject({ owner: { id: next.id }, source });
   });
 });
 

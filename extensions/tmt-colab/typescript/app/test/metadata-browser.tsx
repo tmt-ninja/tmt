@@ -46,7 +46,7 @@ let view: PageView = {
     ? { layout: 'column' as const, template: { name: 'weekly-plan', description: 'A plan' } }
     : {}),
   originalAuthor: 'Original author',
-  creator: { agent: { id: id(6), name: 'First creator' }, attribution },
+  owner: { id: id(6), name: 'First owner' },
   questions: registry,
   threads: [
     { ...vector.thread, ref: { writer: id(2), id: id(3) }, comments: [comment] } as ThreadView,
@@ -56,7 +56,7 @@ let view: PageView = {
 let revision = 'revision-1';
 let publish: ((value: PageView) => void) | undefined;
 // `?directory=unavailable` fails the page's first directory read: Chat's composer is mounted with
-// the page, so that read is the one every later composer, the creator dialog included, shares.
+// the page, so that read is the one every later composer, the owner's included, shares.
 let mode: 'ready' | 'unavailable' | 'stale' | 'pending' =
   new URLSearchParams(location.search).get('directory') === 'unavailable' ? 'unavailable' : 'ready';
 const owner = new URLSearchParams(location.search).get('role') !== 'editor';
@@ -68,7 +68,7 @@ const ask = {
     return [6, 7].map((n) => ({
       ...destination(),
       agent: id(n),
-      agentName: n === 6 ? 'First creator' : 'Next creator',
+      agentName: n === 6 ? 'First owner' : 'Next owner',
       presence: 'offline',
     }));
   },
@@ -103,11 +103,8 @@ const binding: PageBinding = {
     } else if (action === 'template.clear') {
       const { template: _template, ...rest } = view;
       view = rest;
-    } else if (action === 'creator.set')
-      view = {
-        ...view,
-        creator: { agent: body.agent as { id: string; name: string }, attribution },
-      };
+    } else if (action === 'page.set')
+      view = { ...view, owner: (body.owner as typeof view.owner | null) ?? undefined };
     else
       view = {
         ...view,
@@ -260,7 +257,7 @@ export function registryVector(input: Parameters<typeof registryFixture>[0]) {
 export function readingCollision() {
   view = {
     ...view,
-    source: `<h1>Metadata page</h1><tmt-read data-id="${q(1)}" data-agent="First creator" data-why="Read first"><h2 data-title>Same ID reading</h2><p>Read this passage.</p></tmt-read>`,
+    source: `<h1>Metadata page</h1><tmt-read data-id="${q(1)}" data-agent="First owner" data-why="Read first"><h2 data-title>Same ID reading</h2><p>Read this passage.</p></tmt-read>`,
   };
   publish?.(structuredClone(view));
 }
@@ -273,16 +270,6 @@ export function longLabels() {
       title:
         'A deliberately long question title that must wrap inside a short phone dialog without hiding its actions',
     })),
-  };
-  publish?.(structuredClone(view));
-}
-
-export function legacyCreator(originalAuthor?: string) {
-  view = {
-    ...view,
-    creator: undefined,
-    creationRecipient: { machineId: id(4), agentId: id(6) },
-    originalAuthor,
   };
   publish?.(structuredClone(view));
 }

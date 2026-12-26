@@ -13,7 +13,7 @@ import type {
   ComposerEdit,
   ComposerRecovery,
 } from './components/message-composer-edit.js';
-import type { CreatorTarget } from './creator-default.js';
+import type { RegisteredAgent } from './question-registry.js';
 import { CommentExchange, MessageEchoTurn, useMessageEcho } from './thread-panel.js';
 import {
   ChatReplySlots,
@@ -83,7 +83,7 @@ function ChatContents({
   binding,
   discussion,
   title,
-  creationRecipient,
+  owner,
   blocked,
   recoveryRequired = false,
   connectionPresentation,
@@ -117,7 +117,7 @@ function ChatContents({
   binding?: AskBinding;
   discussion?: ThreadBinding;
   title: string;
-  creationRecipient?: CreatorTarget;
+  owner?: RegisteredAgent;
   blocked: boolean;
   recoveryRequired?: boolean;
   connectionPresentation?: ComposerConnectionPresentation;
@@ -394,7 +394,7 @@ function ChatContents({
               thread={own}
               asks={asks}
               title={title}
-              creationRecipient={creationRecipient}
+              owner={owner}
               initialEdit={initialEdit}
               activation={activation}
               quickChatSend={quickChatSend}

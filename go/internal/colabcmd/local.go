@@ -293,10 +293,13 @@ func (c *command) local(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		for _, key := range []string{"title", "publisherAgent", "originalAuthor", "creationRecipient", "creator", "questions", "template", "fromTemplate"} {
+		for _, key := range []string{"title", "publisherAgent", "originalAuthor", "questions", "template", "fromTemplate"} {
 			if value, ok := meta[key]; ok {
 				out[key] = value
 			}
+		}
+		if owner := colabschema.PageOwner(meta); owner != nil {
+			out["owner"] = owner
 		}
 		if selection.active() {
 			return c.selectedSource(source, out, selection)
@@ -505,10 +508,7 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 			if err != nil {
 				return err
 			}
-			req.Creator = object{"agent": agent}
-			if door.Machine != "" {
-				req.Creator["machineId"] = door.Machine
-			}
+			req.Owner = agent
 		}
 		if named || (kind == "" && file == "") {
 			if err := c.startTemplate(ctx, &req, fields["--template"]); err != nil {

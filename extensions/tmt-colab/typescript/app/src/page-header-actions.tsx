@@ -43,7 +43,6 @@ export type PageHeaderAction =
   | 'manage'
   | 'about'
   | 'questions'
-  | 'creator'
   | 'archive'
   | 'put-under'
   | 'add-subpage'
@@ -89,7 +88,6 @@ export function PageHeaderActions({
   onRemovedBlocks,
   showSource = true,
   pin,
-  creatorLabel,
   access,
   template,
   onSelect,
@@ -120,7 +118,6 @@ export function PageHeaderActions({
   onRemovedBlocks?(): void;
   showSource?: boolean;
   pin?: PagePinState;
-  creatorLabel?: string;
   readOnly?: boolean;
   /** The page's sharing and connection words, the secondary text of the Share… item. */
   access: string;
@@ -153,7 +150,7 @@ export function PageHeaderActions({
           ]
         : [];
   const offered = (item: BrowserMenuItem) =>
-    !elsewhere || !['share', 'manage', 'agents', 'creator'].includes(item.key);
+    !elsewhere || !['share', 'manage', 'agents'].includes(item.key);
   const legacyItems: BrowserMenuItem[] = [
     ...waiting,
     {
@@ -181,7 +178,6 @@ export function PageHeaderActions({
     ...(canSetPageState ? [{ key: 'page-state', label: text.workBand.manualPageState }] : []),
     ...(subpageCount ? [{ key: 'subpages', label: text.pageBar.subpagesItem(subpageCount) }] : []),
     { key: 'questions', label: text.metadata.questionsItem },
-    { key: 'creator', label: text.metadata.creatorItem(creatorLabel) },
     ...(!readOnly ? [{ key: 'agents', label: text.agentStatus }] : []),
     // A page that cannot hold a file and holds none has nothing to open; a writer keeps the entry,
     // which is where files are added.
@@ -271,7 +267,6 @@ export function PageHeaderActions({
           : []),
         ...waiting,
         { key: 'questions', label: text.metadata.questionsItem, leadingIcon: <CircleHelp /> },
-        { key: 'creator', label: text.moreCreator, meta: creatorLabel, leadingIcon: <UserRound /> },
       ],
     },
     { heading: text.templates.title, items: templateItems },
@@ -342,7 +337,6 @@ export function PageHeaderActions({
       else if (key === 'pin') onSelect('pin');
       else if (
         key === 'questions' ||
-        key === 'creator' ||
         key === 'archive' ||
         key === 'put-under' ||
         key === 'add-subpage' ||

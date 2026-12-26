@@ -22,7 +22,7 @@ A question made before descriptions still works. `tmt colab question ls PAGE --j
 
 Copy the question in the [board example](blocks.md#make-a-board-from-blocks).
 
-A block batch registers each question automatically. Answers follow the registry assignee or the page creator.
+A block batch registers each question automatically. Answers follow the registry assignee or the page's Owner.
 Single- and multiple-choice questions provide **Other…** with a text field by default.
 List your authored choices in `props.choices` and leave the built-in choice to Colab.
 After an answer, open the answered question to read its conversation. Use **Follow up** in that

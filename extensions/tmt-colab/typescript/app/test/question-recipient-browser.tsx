@@ -58,7 +58,7 @@ function Fixture() {
       <h1>Which option?</h1>
       <QuestionRecipientPicker
         question={question}
-        creatorName="Page creator"
+        ownerName="Page owner"
         agents={directory.state === 'ready' ? recipientAgents(directory.agents) : []}
         directory={directory}
         hasDirectory={mode !== 'none'}

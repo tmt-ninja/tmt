@@ -286,7 +286,7 @@ func (o *Owner) Instantiate(ctx context.Context, template Template, page string,
 	if err != nil || current != template || rewrite == nil || meta == nil || meta["template"] != nil {
 		return ErrInvalid
 	}
-	source, err := rewrite(current.Source, object(meta["creator"]))
+	source, err := rewrite(current.Source, colabschema.PageOwner(meta))
 	if err != nil {
 		return err
 	}

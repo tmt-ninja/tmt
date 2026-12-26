@@ -672,7 +672,7 @@ declare global {
      * (the live page resolves a batch before it publishes the view that shows it, #6249). */
     delayViews(ms: number): void;
     /** What the owner device asked of the recipient seam, in order: the selector, or `null` when it
-     * asked for the page creator. */
+     * asked for the page owner. */
     recipientChosen: (string | null)[];
     /** The next recipient choice is refused (once). */
     refuseRecipient(): void;
@@ -1619,14 +1619,8 @@ export function mount(
                   questionPage: {
                     title: '區塊編輯器',
                     questions: registry,
-                    // A question with no agent of its own goes to the page's creator.
-                    creator: {
-                      agent: { id: '50000000-0000-4000-8000-000000000004', name: 'gui-2' },
-                      attribution: {
-                        writerId: '30000000-0000-4000-8000-000000000001',
-                        timeMs: 1_000,
-                      },
-                    },
+                    // A question with no agent of its own goes to the page's owner.
+                    owner: { id: '50000000-0000-4000-8000-000000000004', name: 'gui-2' },
                     threads: pendingDiscussion ? undefined : pageThreads,
                     discussionPending: pendingDiscussion,
                     discussion,

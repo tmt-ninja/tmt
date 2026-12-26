@@ -168,10 +168,10 @@ paired device. A second case drives `tmt colab stop` (#1594): the started door c
 stop is `not-running`, and the pairing stays listed. A third attaches to a door started outside
 Colab: stop and exit leave that door running.
 
-`mention-send.spec.ts` creates a page from a real agent pane and verifies its removable creator mention,
+`mention-send.spec.ts` creates a page from a real agent pane and verifies its removable Owner mention,
 one comment with three distinct Asks, live recipient bytes, durable offline inbox delivery,
 and reload without replay. `createPage` links the extensions onto the isolated world's PATH
-so native creator provenance resolves through the real core.
+so the native invoking identity resolves through the real core.
 
 `discussion.spec.ts` covers two paired writers and comment-origin Ask. Its module
 contracts and focused cases are described in [discussion.md](discussion.md).
