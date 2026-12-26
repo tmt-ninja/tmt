@@ -23,7 +23,8 @@ import {
 import { drawable, takeDrawing } from './draw-on.js';
 import { closedKey, isWriting, physicalKey } from './keys.js';
 import { pictureBlob, pictureSize, pictureUrl, smallPicture } from './pictures.js';
-import { drawBoard, editScene, followScene, lineStyle, toneNotes } from './scene.js';
+import { type Item } from './record.js';
+import { afterBoth, drawBoard, editScene, followScene, lineStyle, toneNotes } from './scene.js';
 import {
   boardAreas,
   keepBoard,
@@ -217,6 +218,9 @@ export function BoardCanvas({
   );
   const moving = useRef(new Set<string>());
   const ended = useRef(false);
+  /** What somebody else changed on the thing whose words a person writes just now: as it was when the
+   * writing hid the change, and as it is. */
+  const behind = useRef(new Map<string, { base: Item; theirs: Item }>());
   const itemsOf = (elements: readonly ExcalidrawElement[]) =>
     keepBoard(elements as never, (file) => names.current.get(file)).items.map((item) =>
       item.file ? { ...item, file: stored.current.get(item.file) ?? item.file } : item,
@@ -260,7 +264,7 @@ export function BoardCanvas({
     // A stroke that was in hand when the board closed goes out, too: the serve then takes it back.
     if (!elements) return;
     const now = elements.reduce((sum, one) => (sum * 31 + one.versionNonce) % 1e9, elements.length);
-    if (now === handed.current && !again) return;
+    if (now === handed.current && !again && !behind.current.size) return;
     const missing = elements.flatMap((one) =>
       one.type === 'image' && !one.isDeleted && one.fileId && !stored.current.has(one.fileId)
         ? [one.fileId]
@@ -269,7 +273,25 @@ export function BoardCanvas({
     for (const id of missing) keepPicture(api, id);
     if (missing.length && !last) return;
     handed.current = now;
-    onDraw(itemsOf(elements).filter(({ file }) => !file || !missing.includes(file as FileId)));
+    const items = itemsOf(elements).filter(
+      ({ file }) => !file || !missing.includes(file as FileId),
+    );
+    if (!behind.current.size) return onDraw(items);
+    const mine = new Map(items.map((item) => [item.id, item]));
+    const all = new Map(
+      items.map((item) => {
+        const both = behind.current.get(item.id);
+        return [item.id, both ? afterBoth(item, both.base, both.theirs) : item];
+      }),
+    );
+    onDraw([...all.values()]);
+    if (last || api.getAppState().editingTextElement) return;
+    behind.current.clear();
+    const next = followScene(elements, mine, all);
+    api.updateScene({
+      elements: toneNotes(next, darkRef.current) ?? next,
+      captureUpdate: CaptureUpdateAction.NEVER,
+    });
   };
   const loadPictures = (api: ExcalidrawImperativeAPI, wanted: Iterable<BoardItem>) => {
     for (const { file: id, name } of wanted) {
@@ -545,6 +567,12 @@ export function BoardCanvas({
         const busy = new Set(
           text ? [text.id, ('containerId' in text && text.containerId) || ''] : [],
         );
+        for (const id of new Set([...busy, ...behind.current.keys()])) {
+          const [was, theirs] = [before.get(id), after.get(id)] as unknown as (Item | undefined)[];
+          if (!theirs) behind.current.delete(id);
+          else if (was && was !== theirs)
+            behind.current.set(id, { base: behind.current.get(id)?.base ?? was, theirs });
+        }
         const next = followScene(api.getSceneElements(), before, after, busy);
         api.updateScene({
           elements: toneNotes(next, darkRef.current) ?? next,

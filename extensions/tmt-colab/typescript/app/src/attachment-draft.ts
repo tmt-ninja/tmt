@@ -35,6 +35,8 @@ export interface Chip {
   mediaType: string;
   size: number;
   state: ChipState;
+  /** Files that came in as one name the same: they also go together. */
+  together?: string;
 }
 export interface Notice {
   id: string;
@@ -167,6 +169,7 @@ export class AttachmentDraft {
     // read are the truth.
     const again = refused(read.map(({ length }) => length));
     if (again) return refuse(again);
+    const together = files.length > 1 ? crypto.randomUUID() : undefined;
     for (const [at, bytes] of read.entries())
       this.#chips.push({
         id: crypto.randomUUID(),
@@ -175,6 +178,7 @@ export class AttachmentDraft {
         size: bytes.length,
         bytes,
         state: { kind: 'ready' },
+        ...(together && { together }),
       });
     this.#emit();
   }

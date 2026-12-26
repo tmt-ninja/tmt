@@ -1,5 +1,6 @@
 import { binary, encodeBinary } from '@tmt/colab-client';
 import { describe, expect, it, vi } from 'vite-plus/test';
+import { boardsIn } from '../src/board/boards.js';
 import { BoardFiles } from '../src/board/files.js';
 
 // The tests run without a window. What asks before leaving is counted here.
@@ -156,4 +157,16 @@ describe('a board’s pictures', () => {
     await again;
     expect(serve.has.get(id)!.parts).toHaveLength(3);
   });
+});
+
+it('takes only a picture with its own structure for a board', () => {
+  const file = (filename: string, together?: string) => ({ filename, together });
+  const [png, json] = ['whiteboard-deadbeef.png', 'whiteboard-deadbeef.json'];
+  expect(boardsIn([file(json)]).size).toBe(0);
+  expect(boardsIn([file(png)]).size).toBe(0);
+  const [picture, structure, other] = [file(png, 'a'), file(json, 'a'), file(json)];
+  expect([...boardsIn([other, picture, structure])]).toEqual([[picture, structure]]);
+  expect(boardsIn([picture, other]).size).toBe(0);
+  // A sent message has the names only: one structure for each picture, and the rest are files.
+  expect(boardsIn([file(png), file(json), file(json)]).size).toBe(1);
 });

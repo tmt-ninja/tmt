@@ -10,7 +10,14 @@ const KEPT = /\/(?:Excalifont-Regular-a88b72a2|Nunito-Regular-\w+TQ3j6zb)/;
 const SUBSET = /\/subset-(?:shared|worker)\.chunk\.js$/;
 /** The component's way to open and save files, which splits itself too. */
 const FILES = /[\\/]node_modules[\\/]browser-fs-access[\\/]/;
+/** The component names older versions of these, which bring 32 packages without their license. The
+ * app's own version of both does the same. */
+const SHARED = /^@radix-ui\/react-(?:popover|tabs)$/;
 const NOT_HERE = 'virtual:colab-board-not-here';
+
+interface Resolver {
+  resolve(source: string, importer: string, options: { skipSelf: boolean }): Promise<unknown>;
+}
 
 export function boardAssets() {
   const root = path.join(
@@ -18,17 +25,25 @@ export function boardAssets() {
     '..',
     path.sep,
   );
+  const own = createRequire(import.meta.url).resolve('@tmt/browser-ui/react');
+  const radix = createRequire(own).resolve('radix-ui');
   let building = false;
   let fonts = 0;
   let languages = 0;
+  let kept = 0;
+  let shared = 0;
   return {
     name: 'colab-board-assets',
     enforce: 'pre' as const,
     configResolved(config: { command: string }) {
       building = config.command === 'build';
     },
-    resolveId(source: string, importer?: string) {
+    resolveId(this: Resolver, source: string, importer?: string) {
       if (!building || !importer?.startsWith(root)) return;
+      if (SHARED.test(source)) {
+        shared++;
+        return this.resolve(source, radix, { skipSelf: true });
+      }
       const language = /\/locales\/(?!en-)/.test(source);
       if (language) languages++;
       if (language || SUBSET.test(source) || source === '@excalidraw/mermaid-to-excalidraw')
@@ -61,6 +76,7 @@ export function boardAssets() {
             fonts++;
             // The component's own word for a font that the reader has or has not.
             if (!KEPT.test(file)) return '"local:"';
+            kept++;
             return take('', `${path.join(path.dirname(id), file)}?inline`);
           })
           .replace(/`https:\/\/esm\.sh\/(?:[^`]|`[^`]*`)*?\/dist\/prod\/`/, '"about:invalid"');
@@ -80,8 +96,11 @@ export function boardAssets() {
     // A new version of the component that moves these must not quietly bring them back.
     buildEnd(error?: Error) {
       if (error || (!fonts && !languages)) return;
-      if (fonts < 200 || languages < 40)
-        throw new Error(`The board's files changed: ${fonts} fonts, ${languages} languages`);
+      // Each font in the app has its license beside `src/board`.
+      if (fonts < 200 || languages < 40 || kept !== 2 || !shared)
+        throw new Error(
+          `The board's files changed: ${fonts} fonts, ${kept} kept, ${languages} languages, ${shared} shared`,
+        );
     },
   };
 }

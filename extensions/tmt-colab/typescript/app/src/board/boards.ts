@@ -221,10 +221,23 @@ function flush() {
 }
 
 const NAME = /^whiteboard-[0-9a-f]{8}\.png$/;
-export const isBoardPicture = (filename: string) => NAME.test(filename);
-/** The structure goes beside the picture, for the agent; a person sees the picture. */
-export const isBoardStructure = (filename: string) =>
-  /^whiteboard-[0-9a-f]{8}\.json$/.test(filename);
+/** The boards among files that belong to one message: each picture, with the structure that goes
+ * beside it for the agent. A person sees the picture only. A file that has the name of either and
+ * not the other beside it is a file like any other. */
+export function boardsIn<File extends { readonly filename: string; readonly together?: string }>(
+  files: readonly File[],
+): ReadonlyMap<File, File> {
+  const pairs = new Map<File, File>();
+  for (const picture of files) {
+    if (!NAME.test(picture.filename)) continue;
+    const name = picture.filename.replace(/png$/, 'json');
+    const structure = files.find(
+      (one) => one.filename === name && one.together === picture.together,
+    );
+    if (structure && ![...pairs.values()].includes(structure)) pairs.set(picture, structure);
+  }
+  return pairs;
+}
 const counts = new Map<string, number>();
 export const boardItems = (filename: string) => counts.get(filename);
 

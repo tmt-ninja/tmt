@@ -11,6 +11,7 @@ import {
 } from '../../scripts/bundled-license-policy.mjs';
 import {
   clarifyBundledLicenses,
+  licenseFile,
   licensePins,
 } from '../../scripts/bundled-license-clarification.mjs';
 
@@ -19,7 +20,11 @@ const scrollBarLicense = licensePins.find((pin) => pin.name === 'react-remove-sc
 /** A lock holding exactly the pinned resolutions given. */
 const lockOf = (pins: readonly { name: string; version: string; integrity: string }[]) =>
   `lockfileVersion: '9.0'\n\npackages:\n\n${pins
-    .map((pin) => `  ${pin.name}@${pin.version}:\n    resolution: {integrity: ${pin.integrity}}\n`)
+    .map(({ name, version, integrity }) => {
+      // pnpm quotes a name that begins with @.
+      const key = name.startsWith('@') ? `'${name}@${version}'` : `${name}@${version}`;
+      return `  ${key}:\n    resolution: {integrity: ${integrity}}\n`;
+    })
     .join('\n')}\nsnapshots:\n`;
 const accepted = acceptedLicenses(source);
 const entry = {
@@ -92,15 +97,10 @@ describe('redistributed npm license policy', () => {
       );
       for (const other of licensePins)
         writeFileSync(
-          join(root, `bundled-license-${other.name}-${other.version}.txt`),
+          join(root, licenseFile(other)),
           other === pin
             ? 'MIT License\nCopyright another author'
-            : readFileSync(
-                join(
-                  source,
-                  `typescript/scripts/bundled-license-${other.name}-${other.version}.txt`
-                )
-              )
+            : readFileSync(join(source, `typescript/scripts/${licenseFile(other)}`))
         );
       const { clarifyBundledLicenses: altered } = await import(pathToFileURL(module).href);
       expect(() =>

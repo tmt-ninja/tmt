@@ -1,6 +1,6 @@
 import { BrowserAction, BrowserIconAction } from '@tmt/browser-ui/react';
 import { FileText, Image as ImageIcon, Paperclip, X, Presentation } from 'lucide-react';
-import { boardItems, isBoardPicture, isBoardStructure } from './board/boards.js';
+import { boardItems, boardsIn } from './board/boards.js';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AttachmentDraft, Chip } from './attachment-draft.js';
 import { FAILED_MARK, text } from './strings.js';
@@ -185,6 +185,9 @@ export function PendingAttachments({
     />
   );
   if (!snapshot.chips.length && !snapshot.notices.length) return null;
+  // A file that a person picked is never part of a board, whatever its name is.
+  const boards = boardsIn(snapshot.chips.filter(({ together }) => together));
+  const structures = new Set(boards.values());
   return (
     <div className="attachment-pending" data-testid="attachment-tray">
       {snapshot.chips.length > 0 && (
@@ -196,12 +199,12 @@ export function PendingAttachments({
               data-testid="attachment-chip"
               data-state={chip.state.kind}
               data-kind={chip.mediaType.startsWith('image/') ? 'image' : 'file'}
-              data-board={isBoardPicture(chip.filename) || undefined}
-              hidden={isBoardStructure(chip.filename) && chip.state.kind !== 'refused'}
+              data-board={boards.has(chip) || undefined}
+              hidden={structures.has(chip) && chip.state.kind !== 'refused'}
               title={chip.filename}
             >
               <LocalPreview draft={draft} chip={chip} />
-              {isBoardPicture(chip.filename) && (
+              {boards.has(chip) && (
                 <span className="board-tag">
                   <Presentation aria-hidden="true" /> Board
                   {boardItems(chip.filename) !== undefined &&
@@ -240,10 +243,8 @@ export function PendingAttachments({
                     if (event.isTrusted) {
                       draft.remove(chip.id);
                       // Its structure goes with the picture.
-                      const beside = chip.filename.replace(/\.png$/, '.json');
-                      if (isBoardPicture(chip.filename))
-                        for (const one of snapshot.chips)
-                          if (one.filename === beside) draft.remove(one.id);
+                      const structure = boards.get(chip);
+                      if (structure) draft.remove(structure.id);
                       onRemoved();
                     }
                   }}

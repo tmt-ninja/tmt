@@ -76,3 +76,14 @@ export function changeOps(before: Items, after: Items, trash: Items = new Map())
 }
 const own = (item: Item) =>
   Object.entries(item).filter(([key, value]) => !served.has(key) && value !== undefined);
+
+/** One item after two people changed it at once: what `mine` changed since `base`, over `theirs`. */
+export function mergeItem(base: Item, mine: Item, theirs: Item): Item {
+  const merged: Record<string, unknown> = { ...theirs };
+  for (const key of new Set([...Object.keys(base), ...Object.keys(mine)])) {
+    if (served.has(key) || same(base[key], mine[key])) continue;
+    if (mine[key] === undefined) delete merged[key];
+    else merged[key] = mine[key];
+  }
+  return merged as Item;
+}

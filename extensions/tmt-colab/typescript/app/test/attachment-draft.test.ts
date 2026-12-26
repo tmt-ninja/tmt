@@ -512,6 +512,14 @@ it('adds files that belong together all or not at all', async () => {
   await Promise.all([draft.add([file('late.txt')]), both]);
   expect(names().filter((name) => name.startsWith('whiteboard-')).length % 2).toBe(0);
   expect(names().length).toBeLessThanOrEqual(16);
+  // The two name each other, and a file that was picked alone names none.
+  const free = new AttachmentDraft(() => binding().value);
+  await free.add([file('whiteboard-1.json')]);
+  await free.addTogether(board);
+  const [alone, picture, structure] = free.getSnapshot().chips;
+  expect(alone!.together).toBeUndefined();
+  expect(picture!.together).toBeDefined();
+  expect(structure!.together).toBe(picture!.together);
   // One file more than fits is the only one that stays out, as before.
   const other = new AttachmentDraft(() => binding().value);
   await other.add(Array.from({ length: 17 }, (_, at) => file(`${at}.txt`)));

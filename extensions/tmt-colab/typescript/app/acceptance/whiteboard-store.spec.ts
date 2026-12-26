@@ -132,6 +132,55 @@ test('two people draw on one board, and it survives a reload and a serve that is
   });
 });
 
+test('words that one writes in a box leave the color that the other gives it meanwhile', async () => {
+  test.setTimeout(180_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const link = boardPage(world, door.address);
+    const ann = await person(world, 'ann', link);
+    const bob = await person(world, 'bob', link);
+    await draws(ann, '2', 200, 160);
+    await expect.poll(() => kinds(bob)).toEqual(['box']);
+    const looks = async (page: Page) => {
+      const [{ text: words, color }] = (await items(page)) as unknown as [
+        { text?: string; color?: string },
+      ];
+      return { words, color };
+    };
+
+    // The box that Ann drew is still selected.
+    await ann.bringToFront();
+    await ann.locator('.excalidraw-container').focus();
+    await ann.keyboard.press('Enter');
+    const writing = ann.locator('.excalidraw-textEditorContainer textarea');
+    await writing.pressSequentially('Log in');
+
+    await bob.bringToFront();
+    const at = (await bob.locator('.board-surface').boundingBox())!;
+    await bob.keyboard.press('Escape');
+    await bob.locator('.excalidraw-container').focus();
+    await bob.keyboard.press('1');
+    await bob.mouse.click(at.x + 200, at.y + 190);
+    await button(bob, 'red').click();
+    await expect.poll(() => looks(bob)).toMatchObject({ color: 'red' });
+    await expect(waits(bob)).toBeHidden();
+    // A second mark tells when Ann's tab has the color, too.
+    await draws(bob, '7', 200, 320);
+    await expect.poll(() => kinds(ann)).toContain('mark');
+
+    await ann.bringToFront();
+    await expect(writing).toHaveValue('Log in');
+    await writing.press('Escape');
+    const both = { words: 'Log in', color: 'red' };
+    await expect.poll(() => looks(ann)).toEqual(both);
+    await expect.poll(() => looks(bob)).toEqual(both);
+    await same(ann, bob);
+    await ann.reload();
+    await openBoard(ann, 'opens by itself');
+    expect(await looks(ann)).toEqual(both);
+  });
+});
+
 test('a lost connection takes nothing off the board, and an Undo without it holds', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {

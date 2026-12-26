@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vite-plus/test';
-import { drawBoard, followScene } from '../src/board/scene.js';
+import { afterBoth, drawBoard, followScene } from '../src/board/scene.js';
+import { applyOps, changeOps, type Item, type Items } from '../src/board/record.js';
 import type { BoardItem } from '../src/board/structure.js';
 
 // The component itself draws only in a browser; what follows is the order and the sameness of what
@@ -44,4 +45,20 @@ it('puts two things of the same order one over the other alike in every tab', ()
   const bob = followScene(drawn([yours]), all(yours), all(yours, mine));
   expect(ids(ann)).toEqual(ids(bob));
   expect(ids(drawn([mine, yours]))).toEqual(ids(drawn([yours, mine])));
+});
+
+it('gives the written words and keeps what somebody else changed meanwhile, in both tabs', () => {
+  const base = box('a', 'a1', { text: 'Login', color: 'blue', later: 1 }) as unknown as Item;
+  const theirs = { ...base, color: 'red', at: [500, 0, 100, 60], thick: 40 } as Item;
+  // The drawing does not know the field of a later version.
+  const { later: _, ...known } = base;
+  const mine = { ...known, text: 'Log in here' } as unknown as BoardItem;
+  const board: Items = new Map([['a', theirs]]);
+  const ops = changeOps(board, new Map([['a', afterBoth(mine, base, theirs) as unknown as Item]]));
+  expect(ops).toEqual([{ id: 'a', set: { text: 'Log in here' } }]);
+  expect(applyOps(board, ops).get('a')).toEqual({ ...theirs, text: 'Log in here' });
+  // What the person took away stays away, and without a change the other's stands as it is.
+  const { color: _color, ...plain } = known as Record<string, unknown>;
+  expect(afterBoth(plain as unknown as BoardItem, base, theirs)).not.toHaveProperty('color');
+  expect(afterBoth(known as unknown as BoardItem, base, theirs)).toEqual(theirs);
 });

@@ -2,6 +2,7 @@
 import { convertToExcalidrawElements, FONT_FAMILY, restoreElements } from '@excalidraw/excalidraw';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import { edgePoint, focusOf, type End } from './hold.js';
+import { mergeItem, type Item } from './record.js';
 import {
   applyEdit,
   arrowBetween,
@@ -11,6 +12,7 @@ import {
   placeItems,
   unpackLine,
   usualThick,
+  withUnknown,
   type Board,
   type BoardEdit,
   type BoardItem,
@@ -204,6 +206,15 @@ function drawItem(
     ]),
   );
 }
+
+/** What a person wrote on a thing that somebody else changed meanwhile: only what the person changed
+ * goes over the other's. */
+export const afterBoth = (item: BoardItem, base: Item, theirs: Item): BoardItem =>
+  mergeItem(
+    base,
+    withUnknown([item], new Map([[item.id, base]]))[0] as unknown as Item,
+    theirs,
+  ) as unknown as BoardItem;
 
 /** From below to above. Two tabs can give the same order to what each adds, and all must put one of
  * them on top alike. */

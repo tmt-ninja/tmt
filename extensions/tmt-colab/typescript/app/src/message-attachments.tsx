@@ -1,4 +1,4 @@
-import { isBoardPicture, isBoardStructure, openPlace } from './board/boards.js';
+import { boardsIn, openPlace } from './board/boards.js';
 import { visibleElement } from './visible-element.js';
 import { BrowserAction, BrowserIconAction } from '@tmt/browser-ui/react';
 import { Download, ImageOff, Presentation } from 'lucide-react';
@@ -132,6 +132,7 @@ function ImageTile({
   open,
   retry,
   single,
+  board,
   handoff,
 }: {
   item: { filename: string; mediaType: string; size: number };
@@ -142,6 +143,8 @@ function ImageTile({
   /** Reads the image again after a failure, from inside its tile. */
   retry?(): void;
   single: boolean;
+  /** Whether it is a whiteboard's picture. */
+  board: boolean;
   handoff?: () => readonly string[];
 }) {
   const tile = useRef<HTMLButtonElement>(null);
@@ -193,7 +196,7 @@ function ImageTile({
           if (!event.isTrusted) return;
           const { currentTarget } = event;
           // A board's picture leads back to its place on the board (#9466).
-          if (!isBoardPicture(item.filename)) return open?.(currentTarget);
+          if (!board) return open?.(currentTarget);
           void openPlace(item.filename).then((found) => found || open?.(currentTarget));
         }}
       >
@@ -204,7 +207,7 @@ function ImageTile({
           handoff={handoff}
           fallback={error ? null : <span>{text.attachmentOpening}</span>}
         />
-        {isBoardPicture(item.filename) && (
+        {board && (
           <span className="board-tag">
             <Presentation aria-hidden="true" /> Open the board
           </span>
@@ -318,10 +321,12 @@ function FileTile({
 function EchoImage({
   item,
   single,
+  board,
   handoff,
 }: {
   item: EchoAttachment;
   single: boolean;
+  board: boolean;
   handoff: () => readonly string[];
 }) {
   const [url, setUrl] = useState<string>();
@@ -334,7 +339,7 @@ function EchoImage({
       current = false;
     };
   }, [item]);
-  return <ImageTile item={item} single={single} url={url} handoff={handoff} />;
+  return <ImageTile item={item} board={board} single={single} url={url} handoff={handoff} />;
 }
 
 /** Local display only, with no remote read or attachment actions. The failed row keeps
@@ -348,9 +353,10 @@ export function EchoAttachments({
   local: string;
 }) {
   const images = attachments.filter((item) => RASTER_TYPES.some((type) => type === item.mediaType));
+  const boards = boardsIn(attachments);
+  const structures = new Set(boards.values());
   const files = attachments.filter(
-    (item) =>
-      !RASTER_TYPES.some((type) => type === item.mediaType) && !isBoardStructure(item.filename),
+    (item) => !RASTER_TYPES.some((type) => type === item.mediaType) && !structures.has(item),
   );
   return (
     <AttachmentTiles
@@ -358,6 +364,7 @@ export function EchoAttachments({
         <EchoImage
           key={item.id}
           item={item}
+          board={boards.has(item)}
           single={images.length === 1}
           handoff={() => [handoffKey(local, index, item.filename)]}
         />
@@ -388,7 +395,9 @@ export function MessageAttachments({
   const referenceKey = JSON.stringify([reference, descriptors]);
   const opener = useAttachmentOpener(binding, reference, descriptors);
   const images = descriptors.filter(isRaster);
-  const files = descriptors.filter((d) => !isRaster(d) && !isBoardStructure(d.filename));
+  const boards = boardsIn(descriptors);
+  const structures = new Set(boards.values());
+  const files = descriptors.filter((d) => !isRaster(d) && !structures.has(d));
   const [viewer, setViewer] = useState<{ index: number; trigger: HTMLElement; lifetime: object }>();
   const active = viewer?.lifetime === opener.lifetime ? viewer : undefined;
   const show = (index: number, trigger: HTMLElement) => {
@@ -407,6 +416,7 @@ export function MessageAttachments({
         <ImageTile
           key={`${referenceKey}:${d.attachmentId}:${opener.lifetime.generation}`}
           item={{ filename: d.filename, mediaType: d.mediaType, size: Number(d.plaintextBytes) }}
+          board={boards.has(d)}
           single={images.length === 1}
           url={opener.shown[d.attachmentId]}
           error={error(d.attachmentId)}

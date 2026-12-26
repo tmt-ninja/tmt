@@ -8,7 +8,7 @@ import { resolve } from 'node:path';
  * comment says. A pin is not a fallback for arbitrary missing npm licenses: there are no name
  * patterns and no "any MIT". Each keeps the same checks: the exact name@version, its pnpm v9 lock
  * integrity, its SPDX identifier, and the sha256 of its vendored notice text
- * (`bundled-license-<name>-<version>.txt` beside this file).
+ * (`bundled-license-<name>-<version>.txt` beside this file, a scope written as `<scope>-<name>`).
  */
 export const licensePins = Object.freeze([
   // The 2.3.8 npm gitHead (b3b1287aad81def2e2ae707274b74531b61ddbaf) is unpublished.
@@ -54,7 +54,24 @@ export const licensePins = Object.freeze([
     source: 'README.md "## License" section, as shipped in the npm tarball of fastdom@1.0.12',
     sha256: '50c0de64f5cd5e39859b43f7eca7f5843fb3c3d5ac7e34a453e27419ad51e08c',
   }),
+  // @excalidraw/excalidraw 0.18.1 declares MIT but ships no LICENSE. This is the repository's own
+  // LICENSE at the tag v0.18.1. Requested on #9466 (pull request #9511).
+  Object.freeze({
+    name: '@excalidraw/excalidraw',
+    version: '0.18.1',
+    identifier: 'MIT',
+    integrity:
+      'sha512-6i5Gt7IDTOH//qa0Z315Ly5iVRhjWpu2whrlQFqkuwrkKUWgRsMk0P5qdE7bpyDpai7jeLeWYkyj1eVAfni1lw==',
+    commit: 'a2ec2889babf7d2295469c6d90ebe77fae57df84',
+    source:
+      'https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/LICENSE',
+    sha256: '1352d204fdb90d5e482c13139d848bc2c9300a9a7de358a0a558a23e72d0d8be',
+  }),
 ]);
+
+/** The vendored notice text of a pin, beside this file. */
+export const licenseFile = ({ name, version }) =>
+  `bundled-license-${name.replace(/^@/, '').replace('/', '-')}-${version}.txt`;
 
 /** The pnpm v9 lock integrity of exactly `identity` (`name@version`), or undefined. */
 function lockIntegrity(root, identity) {
@@ -65,7 +82,9 @@ function lockIntegrity(root, identity) {
   const start = lock.indexOf('\npackages:\n');
   const end = lock.indexOf('\nsnapshots:\n', start + 1);
   const packages = start >= 0 && end > start ? lock.slice(start + 11, end) : undefined;
-  const rows = packages?.split(/^  (?=\S)/m).filter((row) => row.startsWith(`${identity}:\n`));
+  // YAML quotes a name that begins with @.
+  const key = identity.startsWith('@') ? `'${identity}'` : identity;
+  const rows = packages?.split(/^  (?=\S)/m).filter((row) => row.startsWith(`${key}:\n`));
   return rows?.length === 1
     ? /^    resolution: \{integrity: ([A-Za-z0-9+/=-]+)\}$/m.exec(rows[0])?.[1]
     : undefined;
@@ -90,9 +109,7 @@ export function clarifyBundledLicenses(root, entries) {
       named ? entry.identifier === pin.identifier : pin.identifierWhenMissing === true,
       `Review license clarification SPDX: ${identity}`
     );
-    const bytes = readFileSync(
-      new URL(`./bundled-license-${pin.name}-${pin.version}.txt`, import.meta.url)
-    );
+    const bytes = readFileSync(new URL(`./${licenseFile(pin)}`, import.meta.url));
     assert(
       createHash('sha256').update(bytes).digest('hex') === pin.sha256,
       `License clarification checksum mismatch: ${identity}`
