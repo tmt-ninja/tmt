@@ -238,6 +238,7 @@ keeps one serve per volume, its owner socket and Remote's loopback binding.
 One writer commits the capacity-triggered cut, edit and bounded recovery receipt together.
 Go `internal/adapters/storage/colabstore` uses the extension's `space.db` and migrations. Under the serve lock,
 Colab checks each page before switching stores. The `pages.db` key stays outside the data folder. That file holds a guest's grant; a guest gets no page key.
+Whiteboards and their pictures live in `boards.db` with the same store and key; `internal/adapters/colab/boardowner` makes every change of a board in order.
 Go `internal/adapters/colab/page` verifies the signed fold, prepares page and discussion
 edits through the isolated decoder and rechecks the snapshot in the write transaction.
 Exports keep canonical content separate from renderer-supplied HTML.

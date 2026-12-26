@@ -448,7 +448,12 @@ func (s *Store) remove(ctx context.Context, removals []removal) error {
 	if err = s.db.QueryRowContext(ctx, "SELECT removed FROM store").Scan(&removed); err != nil || !removed {
 		return err
 	}
-	if _, err = s.db.ExecContext(ctx, "VACUUM"); err != nil {
+	if s.boards {
+		err = s.shrink(ctx)
+	} else {
+		_, err = s.db.ExecContext(ctx, "VACUUM")
+	}
+	if err != nil {
 		return err
 	}
 	var busy, frames, done int
@@ -509,6 +514,9 @@ func (s *Store) Delete(ctx context.Context, pages ...string) error {
 	for _, page := range pages {
 		for _, table := range tables {
 			all = append(all, removal{"DELETE FROM " + table + " WHERE page=?", page})
+		}
+		if s.boards {
+			all = append(all, removal{"DELETE FROM files WHERE page=?", page})
 		}
 		if s.addresses.Load() {
 			all = append(all, removal{"DELETE FROM addresses WHERE page=?", page})

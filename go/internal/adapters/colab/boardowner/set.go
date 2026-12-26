@@ -108,12 +108,16 @@ func (s *Set) Tend(ctx context.Context, now time.Time, list func() ([]string, er
 	}); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// Nobody waits for the cleaning: it holds no board and works in small steps.
 	at := uint64(now.UnixMilli())
-	if err := s.store.Expire(ctx, at); err != nil {
+	if err = s.store.Expire(ctx, at); err != nil {
 		return err
 	}
+	if err = s.dropLoose(ctx, at); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for id, b := range s.boards {
 		b.mu.Lock()
 		if len(b.subs) == 0 {
@@ -135,13 +139,38 @@ func (s *Set) Tend(ctx context.Context, now time.Time, list func() ([]string, er
 	return nil
 }
 
+// dropLoose removes the pictures that no board needs any longer.
+func (s *Set) dropLoose(ctx context.Context, at uint64) error {
+	ids, err := s.store.WithFiles(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		s.mu.Lock()
+		b, err := s.open(ctx, id)
+		s.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		b.mu.Lock()
+		loose, err := b.loose(ctx, at)
+		if err == nil {
+			err = s.store.DropFiles(ctx, b.page, loose...)
+		}
+		b.mu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Set) delete(ctx context.Context, which func(string) bool) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	stored, err := s.store.Pages(ctx)
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
 	for id, b := range s.boards {
 		if which(id) {
 			b.mu.Lock()
@@ -150,6 +179,7 @@ func (s *Set) delete(ctx context.Context, which func(string) bool) error {
 			delete(s.boards, id)
 		}
 	}
+	s.mu.Unlock()
 	stored = slices.DeleteFunc(stored, func(id string) bool { return !which(id) })
 	if len(stored) == 0 {
 		return nil
@@ -157,14 +187,17 @@ func (s *Set) delete(ctx context.Context, which func(string) bool) error {
 	return s.store.Delete(ctx, stored...)
 }
 
-// Check reads every board, and names them.
+// Check reads every board with its pictures, and names them.
 func (s *Set) Check(ctx context.Context) ([]string, error) {
 	ids, err := s.store.Pages(ctx)
 	for _, id := range ids {
 		if err != nil {
 			break
 		}
-		err = (&Board{store: s.store, id: id}).load(ctx)
+		b := &Board{store: s.store, id: id}
+		if err = b.load(ctx); err == nil {
+			err = b.checkFiles(ctx)
+		}
 	}
 	return ids, err
 }

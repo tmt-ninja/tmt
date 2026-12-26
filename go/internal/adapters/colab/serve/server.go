@@ -138,6 +138,8 @@ func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...open
 	}
 	if len(copy) == 0 {
 		s.knowShared(root)
+	}
+	if len(copy) == 0 || copy[0].move { // a move copies them into its backup
 		s.startBoards(ctx, root)
 	}
 	ok = true

@@ -276,6 +276,10 @@ func (b *Board) trash(ctx context.Context, ops []colabschema.BoardOp, at uint64)
 	if found, err := b.store.InTrash(ctx, b.page, ids); err != nil || !found {
 		return nil, err
 	}
+	return b.deleted(ctx, at)
+}
+
+func (b *Board) deleted(ctx context.Context, at uint64) (colabschema.Board, error) {
 	rows, err := b.store.Trash(ctx, b.page, at)
 	if err != nil {
 		return nil, err
