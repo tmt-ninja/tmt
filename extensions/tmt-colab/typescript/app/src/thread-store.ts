@@ -89,7 +89,7 @@ export interface AnswerBatchContext {
  * visitor does not attach a comment to other words. */
 export interface CommentBinding extends Pick<
   ThreadBinding,
-  'deviceId' | 'scope' | 'attachments' | 'create' | 'reply' | 'edit'
+  'deviceId' | 'inTopic' | 'scope' | 'attachments' | 'create' | 'reply' | 'edit'
 > {
   readonly createChat?: ThreadBinding['createChat'];
   readonly updateThread?: ThreadBinding['updateThread'];
