@@ -3,6 +3,7 @@ package serve
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/boardowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -147,7 +149,8 @@ func (s *Server) useBoard(ctx context.Context, c BoardCommand) (*BoardShown, err
 		name = "Local CLI" // as for a thread that a command resolves
 	}
 	// One writer for each agent on each board. It joins for this change alone.
-	sub := boardowner.Sub{Device: s.local.ID, Name: name, Writer: signerOf(s.local.ID, "board:"+c.Agent), Agent: c.Agent != ""}
+	writer := sha256.Sum256([]byte("tmt-colab-board-agent-v1:" + s.local.ID + ":" + c.Agent))
+	sub := boardowner.Sub{Device: s.local.ID, Name: name, Writer: pageowner.NamedID(writer[:]), Agent: c.Agent != ""}
 	board, joined, _, err := set.Join(ctx, c.Page, c.Board, sub, true, 0)
 	if err != nil {
 		return nil, err
