@@ -81,6 +81,21 @@ func TestAHeadingBecomesATopicAndBack(t *testing.T) {
 		}
 	}
 	// Undoing that names the last block, so a heading that was in the topic goes back in.
+	// What was deleted in between goes along, and comes back in the topic.
+	if obj(made[testID(4)])["parent"] != testID(2) || obj(must(made, fieldsMap{"op": "restore", "id": testID(4)})[testID(4)])["parent"] != testID(2) {
+		t.Fatal(made[testID(4)])
+	}
+	if got := held(must(page, fieldsMap{"op": "topic", "id": testID(2), "through": testID(4)}), 2); !slices.Equal(got, ids(3)) {
+		t.Fatal(got)
+	}
+	if got := held(must(page, fieldsMap{"op": "topic", "id": testID(2), "through": testID(2)}), 2); len(got) != 0 {
+		t.Fatal(got)
+	}
+	// A deleted topic stays on the page, and is no end of another one.
+	left := must(page, fieldsMap{"op": "topic", "id": testID(7)}, fieldsMap{"op": "delete", "id": testID(7)}, fieldsMap{"op": "topic", "id": testID(2)})
+	if obj(left[testID(7)])["parent"] != "root" || !slices.Equal(held(left, 2), ids(3, 5, 6)) {
+		t.Fatal(left[testID(7)], held(left, 2))
+	}
 	wide := must(page, fieldsMap{"op": "topic", "id": testID(2), "through": testID(8)})
 	if got := held(wide, 2); !slices.Equal(got, ids(3, 5, 6, 7, 8)) {
 		t.Fatal(got)
@@ -101,7 +116,6 @@ func TestAHeadingBecomesATopicAndBack(t *testing.T) {
 		"text":            {page, fieldsMap{"op": "topic", "id": testID(3)}},
 		"a topic again":   {made, fieldsMap{"op": "topic", "id": testID(2)}},
 		"before it":       {page, fieldsMap{"op": "topic", "id": testID(2), "through": testID(1)}},
-		"a deleted end":   {page, fieldsMap{"op": "topic", "id": testID(2), "through": testID(4)}},
 		"over a topic":    {both, fieldsMap{"op": "topic", "id": testID(2), "through": testID(8)}},
 		"no such end":     {page, fieldsMap{"op": "topic", "id": testID(2), "through": testID(80)}},
 		"another field":   {page, fieldsMap{"op": "topic", "id": testID(2), "props": fieldsMap{}}},

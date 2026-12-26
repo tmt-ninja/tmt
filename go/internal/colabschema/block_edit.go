@@ -573,7 +573,7 @@ func changeBlocks(base, body, attr fieldsMap, work *batchWork, receipt *BlockRec
 	return blocks, nil
 }
 
-const topicReadOnly = "this version of Colab does not make a topic or set its fields yet"
+const topicFromHeading = "a topic is made from a heading: insert the heading, then use the topic operation"
 
 // applyBlockOp applies one operation of a batch to blocks in place.
 // An inserted block takes its position from places when it is there.
@@ -630,7 +630,7 @@ func applyBlockOp(blocks, op fieldsMap, places map[string]string, attr fieldsMap
 			}
 			kind = stringOf(op["type"])
 			if kind == blockTopic {
-				return refuse(topicReadOnly)
+				return refuse(topicFromHeading)
 			}
 			props = fieldsMap{}
 			if has(op, "props") {
@@ -696,11 +696,11 @@ func applyBlockOp(blocks, op fieldsMap, places map[string]string, attr fieldsMap
 		if kind == blockRow {
 			return refuse("a table row has no props")
 		}
-		if kind == blockTopic {
-			return refuse(topicReadOnly)
-		}
 		set := obj(op["set"])
 		unset, ok := op["unset"].([]any)
+		if kind == blockTopic && (has(set, "archived") || slices.Contains(unset, any("archived"))) {
+			return refuse("a topic is not archived by setting its fields")
+		}
 		if has(op, "set") && set == nil || has(op, "unset") && !ok || len(set)+len(unset) == 0 || hasAny(set, "round", "rounds", "code") {
 			return ErrInvalid
 		}

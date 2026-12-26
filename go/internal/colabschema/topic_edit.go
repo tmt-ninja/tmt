@@ -26,16 +26,24 @@ func childrenOf(blocks fieldsMap, parent string, deleted bool) []sibling {
 
 // TopicHolds are the blocks that a heading of the page takes with it when it
 // becomes a topic: up to the next heading of level 2 or topic, or with through up
-// to that block. It is false when the heading cannot become one that way.
+// to that block, and none when that is the heading itself. Deleted blocks among
+// them go along, so that they come back where they were; a deleted topic stays on
+// the page. It is false when the heading cannot become one that way.
 func TopicHolds(blocks map[string]any, id, through string) ([]string, bool) {
 	b := obj(blocks[id])
 	if !topicHeading(b) || b["parent"] != blockRoot {
 		return nil, false
 	}
-	list := childrenOf(blocks, blockRoot, false)
 	ids := []string{}
+	if through == id {
+		return ids, true
+	}
+	list := childrenOf(blocks, blockRoot, true)
 	for _, s := range list[slices.IndexFunc(list, func(s sibling) bool { return s.id == id })+1:] {
 		next := obj(blocks[s.id])
+		if next["type"] == blockTopic && has(next, "deleted") {
+			continue
+		}
 		if next["type"] == blockTopic || through == "" && topicHeading(next) {
 			break
 		}
@@ -95,8 +103,9 @@ func unmakeTopic(blocks, op fieldsMap, id string) error {
 	}
 	held := childrenOf(blocks, id, true)
 	from, next := stringOf(b["pos"]), ""
-	for _, s := range childrenOf(blocks, blockRoot, false) {
-		if s.pos > from {
+	for _, s := range childrenOf(blocks, blockRoot, true) {
+		after := obj(blocks[s.id])
+		if s.pos > from && !(after["type"] == blockTopic && has(after, "deleted")) {
 			next = s.pos
 			break
 		}

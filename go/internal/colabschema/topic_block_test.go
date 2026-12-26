@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestATopicIsReadAndNotMadeYet(t *testing.T) {
+func TestATopicOnThePage(t *testing.T) {
 	text := func(s string) fieldsMap { return fieldsMap{"s": s, "marks": []any{}} }
 	base := fieldsMap{
 		testID(1): fieldsMap{"type": "topic", "parent": "root", "pos": "a1", "props": fieldsMap{}, "text": text("Launch")},
@@ -26,12 +26,13 @@ func TestATopicIsReadAndNotMadeYet(t *testing.T) {
 		return applyBlocks(from, fieldsMap{"ops": []any{op}}, meta, attr, nil)
 	}
 	for name, op := range map[string]fieldsMap{
-		"insert": {"op": "insert", "id": testID(9), "type": "topic", "text": "New"},
-		"props":  {"op": "props", "id": testID(1), "set": fieldsMap{"owner": fieldsMap{"id": testID(8), "name": "Ada"}}},
-		"unset":  {"op": "props", "id": testID(1), "unset": []any{"owner"}},
-		"retype": {"op": "retype", "id": testID(6), "type": "topic"},
-		"nested": {"op": "move", "id": testID(5), "parent": testID(1)},
-		"carded": {"op": "move", "id": testID(5), "parent": testID(2)},
+		"insert":    {"op": "insert", "id": testID(9), "type": "topic", "text": "New"},
+		"archive":   {"op": "props", "id": testID(1), "set": fieldsMap{"archived": fieldsMap{"at": json.Number("1"), "by": "Ada"}}},
+		"unarchive": {"op": "props", "id": testID(1), "unset": []any{"archived"}},
+		"no agent":  {"op": "props", "id": testID(1), "set": fieldsMap{"owner": "Ada"}},
+		"retype":    {"op": "retype", "id": testID(6), "type": "topic"},
+		"nested":    {"op": "move", "id": testID(5), "parent": testID(1)},
+		"carded":    {"op": "move", "id": testID(5), "parent": testID(2)},
 	} {
 		var refused *BlockRefused
 		if _, err := apply(base, op); !errors.As(err, &refused) || strings.TrimSpace(refused.Reason) == "" {
@@ -42,6 +43,8 @@ func TestATopicIsReadAndNotMadeYet(t *testing.T) {
 	page := base
 	for _, op := range []fieldsMap{
 		{"op": "text", "id": testID(1), "set": "Launch week", "base": "Launch"},
+		{"op": "props", "id": testID(1), "set": fieldsMap{"owner": fieldsMap{"id": "20000000-0000-4000-8000-000000000008", "name": "Ada"}}},
+		{"op": "props", "id": testID(1), "unset": []any{"owner"}},
 		{"op": "move", "id": testID(4), "parent": testID(1)},
 		{"op": "move", "id": testID(2), "parent": "root"},
 		{"op": "move", "id": testID(2), "parent": testID(1)},
