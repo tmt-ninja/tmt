@@ -50,6 +50,32 @@ it('keeps a paste in the view at each edge, and shows the start of a large one',
   expect(placeFor(box(-100, -400, 600, 1000), view, [])).toEqual([0, 0]);
 });
 
+it('covers nothing below or beside the view with what is larger than the view', () => {
+  const small = box(12, 12, 366, 648);
+  for (const [table, below] of [
+    [box(115, -150, 160, 900), words(145, 780, 100, 40)],
+    [box(-300, 300, 900, 160), words(700, 340, 100, 40)],
+  ] as const) {
+    const [x, y] = placeFor(table, small, [below]);
+    const [width, height] = [table.right - table.left, table.bottom - table.top];
+    expect(
+      x + width <= below.left || x >= below.right || y + height <= below.top || y >= below.bottom,
+    ).toBe(true);
+  }
+});
+
+it('leaves a gap beside the last paste where there is room for one', () => {
+  const lying: Lying[] = [];
+  for (let n = 0; n < 12; n += 1) {
+    const [x, y] = placeFor(box(100, 100, 80, 20), view, lying);
+    for (const one of lying)
+      expect(
+        Math.max(one.left - x - 80, x - one.right, one.top - y - 20, y - one.bottom),
+      ).toBeGreaterThan(11.9);
+    lying.push(words(x, y, 80, 20));
+  }
+});
+
 it('goes out of a full view and says how far the view has to follow', () => {
   const full = [words(0, 0, 400, 600)];
   const [x, y] = placeFor(box(100, 100, 80, 20), view, full);
