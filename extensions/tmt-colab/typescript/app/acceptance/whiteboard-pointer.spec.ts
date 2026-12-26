@@ -180,8 +180,7 @@ test('a stroke lands under the pointer after each way of opening the board', asy
 
     await page.reload();
     await expect(mockup).toBeVisible();
-    if (!(await button(page, 'Whiteboard').isVisible()))
-      await page.getByRole('button', { name: /^Chat/ }).first().click();
+    await page.getByRole('button', { name: /^Chat/ }).first().click();
     await button(page, 'Whiteboard').click();
     await settled(page, 2);
     await draws(page, 'After a reload', '2', BOX);
@@ -190,8 +189,7 @@ test('a stroke lands under the pointer after each way of opening the board', asy
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
     await expect(mockup).toBeVisible();
-    if (!(await button(page, 'Whiteboard').isVisible()))
-      await page.getByRole('button', { name: /^Chat/ }).first().click();
+    // Chat was opened by its button, so it is open again by itself.
     await button(page, 'Whiteboard').click();
     await settled(page, 2);
     await draws(page, 'At the width of a phone', '2', [
