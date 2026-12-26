@@ -515,10 +515,9 @@ func (s *Server) bringTopicBack(ctx context.Context, ask TopicAsk) (*TopicMoved,
 	meta, _ := own.Content["meta"].(object)
 	held, _ := own.Content["blocks"].(object)
 	out := &TopicMoved{Page: ask.Page, Topic: ask.Topic, Title: str(meta["title"]), Changed: true, Blocks: len(held)}
-	record, err := s.topicRecord(ctx, ask.Topic, own)
-	if err != nil {
-		return nil, err
-	}
+	// The record is only shown. A topic comes back also when it cannot be read
+	// now, and its page keeps it then.
+	record, unread := s.topicRecord(ctx, ask.Topic, own)
 	out.Threads = len(record.Threads)
 	files := []wantedFile{}
 	for _, c := range own.AttachmentCandidates() {
@@ -579,7 +578,7 @@ func (s *Server) bringTopicBack(ctx context.Context, ask TopicAsk) (*TopicMoved,
 	edit := object{"kind": "topic", "action": "topic.unarchive", "body": object{"id": ask.Topic, "line": line, "blocks": colabschema.RenameFiles(held, names)}}
 	rest := maps.Clone(meta)
 	keep := ""
-	if out.Record { // the only copy of those comments
+	if out.Record || unread != nil { // the only copy of those comments
 		keep = colabschema.TopicRecordOf(own.Content)
 	}
 	rest = keepFiles(rest, object{}, keep)

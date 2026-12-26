@@ -133,11 +133,14 @@ func hasQuestions(v *page.View) bool {
 }
 
 // openQuestions counts the verified question states still open for the
-// reader, as the page's summary details count them.
-func openQuestions(states []any) int {
+// reader, as the page's summary details count them. One that is not on the page
+// now, as in an archived topic, waits for nobody.
+func openQuestions(v *page.View, states []any) int {
+	blocks, structured := v.Content["blocks"].(object)
 	open := 0
 	for _, item := range states {
-		if q, _ := item.(object); q["state"] == "open" {
+		q, _ := item.(object)
+		if id := str(q["id"]); q["state"] == "open" && (!structured || blocks[id] != nil && !colabschema.BlockHidden(blocks, id)) {
 			open++
 		}
 	}
