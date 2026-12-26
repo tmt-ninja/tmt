@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
@@ -40,8 +41,8 @@ func TestRestartSaysThatAPlaceMayBeLost(t *testing.T) {
 		t.Errorf("an older launcher: %q", said)
 	}
 	view.binding.Server.Host = "pty"
-	if said := app.placeAtRisk(t.Context(), view); said != "" {
-		t.Errorf("the built-in terminal keeps its place: %q", said)
+	if said := app.placeAtRisk(t.Context(), view); !strings.Contains(said, "Show it there again with: "+flavor.Binary+" attach -- worker") || strings.Contains(said, "new pty pane") {
+		t.Errorf("a terminal that shows it may leave it: %q", said)
 	}
 	view.binding.Server.Host = "herdr"
 	changed("-30 days")
