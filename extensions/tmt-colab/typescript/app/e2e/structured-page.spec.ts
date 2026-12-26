@@ -1003,6 +1003,46 @@ test('Copy link to block copies one canonical URL by pointer and keyboard', asyn
   expect(await page.evaluate(() => window.sent)).toEqual([]);
 });
 
+test("the code in the head of a topic's menu copies the topic's link, on a phone too (#9479)", async ({
+  page,
+}) => {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(fixturePage);
+    await page.evaluate(async () => {
+      const copied: string[] = [];
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (value: string) => void copied.push(value),
+          readText: async () => copied.join('\n'),
+        },
+      });
+      const path = '/test/structured-page-browser.tsx';
+      (await import(path)).mount('topic-blocks', { copyBlockLink: true });
+    });
+    const topic = page.locator('[data-block-id="billing"]');
+    await topic.getByRole('heading', { name: 'Billing' }).hover();
+    await topic.getByRole('button', { name: 'Topic actions' }).click();
+    const menu = page.getByRole('menu', { name: 'Block actions', exact: true });
+    const code = menu.getByRole('menuitem', { name: 'Copy link to T-8F4A', exact: true });
+    // The code and the agent are on one line, and the link is the first action.
+    const middle = async (at: Locator) => {
+      const box = (await at.boundingBox())!;
+      return box.y + box.height / 2;
+    };
+    expect(
+      Math.abs((await middle(code)) - (await middle(menu.locator('.structured-topic-owner')))),
+    ).toBeLessThan(2);
+    await expect(menu.locator('[id^="block-action-"]').first()).toHaveText('Copy link to block');
+    await code.click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe('https://colab.example/p/page#anchor=block-billing');
+    await expect(menu).toHaveCount(0);
+  }
+});
+
 /** The colour the page paints at one point, read from a screenshot: what shows, not a token. */
 async function paintedAt(page: import('@playwright/test').Page, x: number, y: number) {
   const png = (
