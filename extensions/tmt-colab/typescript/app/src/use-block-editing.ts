@@ -147,6 +147,14 @@ const INSERT_ENTRIES: readonly InsertEntry[] = insertGroups.flatMap((group) =>
   group.items.map(({ id, label, shortcut }) => ({ id, label, shortcut, group: group.name })),
 );
 
+/** Whether `op` writes the text that the editor `at` holds: a block's, or a table cell's. */
+function writesText(op: BlockOp, { id, column }: { id: string; column?: string }): boolean {
+  if (op.op === 'table') return op.action === 'set-cell' && op.row === id && op.column === column;
+  return op.op === 'restore' || (op.op === 'text' && 'set' in op)
+    ? op.id === id && column === undefined
+    : false;
+}
+
 /** The text `current` edits as `tree` draws it: a block's text, or a cell's; none when the tree
  * does not draw it (deleted, or not on the page yet). */
 function drawnText(
@@ -762,19 +770,33 @@ export function useBlockEditing(
   }, [seq, pending]);
   const [editing, setEditing] = useState<Editing>();
   // Undo can reopen a paragraph before the preceding conversion lands. Until the restore is
-  // in the page's view, older snapshots may still show its original text or its tombstone.
+  // in the page's view, older snapshots may still show its tombstone.
   const restoringEditor =
     editing !== undefined &&
     drawing.some((batch) => batch.ops.some((op) => op.op === 'restore' && op.id === editing.id));
   const sync = useRef<BlockTextSync | undefined>(undefined);
+  // The editor can open on a text that this tab changed a moment ago: an undo from another block, a
+  // restored paragraph, typing left and come back to. Until that is in the page's view, the view
+  // still has the text from before, which is nobody's new change (#9445).
+  const ownOnWay =
+    editing !== undefined &&
+    drawing.some(
+      ({ ops }) =>
+        ops.some((op) => writesText(op, editing)) &&
+        !(sync.current && BlockTextSync.of(ops).has(sync.current)),
+    );
   /** The latest editor's text of each block, and the text that an Enter took a new one from. */
   const texted = useRef(new Map<string, BlockTextSync>());
   const cameFrom = useRef(new Map<BlockTextSync, BlockTextSync>());
   /** Blocks whose insert was refused: what waits behind it for them never goes out. */
   const absent = useRef(new Set<string>());
+  /** What this tab sent and the page does not have yet. */
+  const onWay = useRef(new Set<readonly BlockOp[]>());
   const edit = useCallback(
     (id: string, text: string, cell?: TableCell) => {
-      const next = new BlockTextSync(id, text, cell, texts);
+      const next = new BlockTextSync(id, text, cell, texts, () =>
+        [...onWay.current].some((ops) => ops.some((op) => writesText(op, { id }))),
+      );
       if (!cell) texted.current.set(id, next);
       return next;
     },
@@ -1169,6 +1191,9 @@ export function useBlockEditing(
         () => {},
         () => {},
       );
+      onWay.current.add(ops);
+      const arrived = () => void onWay.current.delete(ops);
+      sent.then(arrived, arrived);
       if (hasNoDraft(ops)) askBeforeLeaving(sent);
       let late = false;
       const slowTimer = setTimeout(() => {
@@ -1594,7 +1619,7 @@ export function useBlockEditing(
   // The page's text for the focused block moved: merge it into what the editor shows.
   useEffect(() => {
     const current = sync.current;
-    if (!current || restoringEditor) return;
+    if (!current || ownOnWay) return;
     // The serve's page, not the drawn one: the focused text merges with what others wrote, and this
     // tab's own batches settle through `BlockTextSync`.
     const text = drawnText(pageTree, current);
@@ -1610,7 +1635,7 @@ export function useBlockEditing(
     if (arriving.current === current.id) arriving.current = undefined;
     show(current, current.remote(text, caret.current, seq), true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageTree, restoringEditor]);
+  }, [pageTree, ownOnWay]);
 
   /** Start editing `id`, the caret at `at` (where a click landed on its text) or at its end. */
   const focus = useCallback(
