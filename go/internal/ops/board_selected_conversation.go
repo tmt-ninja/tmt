@@ -137,7 +137,8 @@ func (p conversationPlan) read(core *Core, texts *sentTexts) conversationProject
 	} else if p.heldTimeline != nil {
 		timeline = p.heldTimeline.timeline
 	}
-	if p.pane != nil && timeline != nil && projection.pane.kind == observationObserved {
+	// A chat that opens shows its page first; the watch reads these a moment later.
+	if p.pane != nil && p.heldTimeline != nil && timeline != nil && projection.pane.kind == observationObserved {
 		projection.closed = readClosedQuestions(core, p.key, p.heldClosed, timeline.since())
 	}
 	if p.finals {

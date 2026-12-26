@@ -1,6 +1,11 @@
 package ops
 
-import "slices"
+import (
+	"cmp"
+	"maps"
+	"slices"
+	"time"
+)
 
 // What an agent asked the person, once Core says that it is answered or
 // withdrawn: it stands in the chat at its own time (#9485). An open question
@@ -10,6 +15,10 @@ const (
 	closedPage = 50
 	// closedPages bounds what one read of the chat asks for.
 	closedPages = 4
+	// closedTexts bounds how many questions one look reads in full, and
+	// closedRetry is how long one that could not be read is left alone.
+	closedTexts = 20
+	closedRetry = 30 * time.Second
 )
 
 type closedQuestion struct {
@@ -27,11 +36,19 @@ type closedQuestion struct {
 // change, so each one is read once.
 type closedQuestions struct {
 	items []closedQuestion // newest first
+	// unread are those that Core listed and whose text is still to be read,
+	// newest first: the next looks at the chat take them.
+	unread []unreadQuestion
 	// others are requests that are read and are no closed question.
 	others map[string]bool
 	// newest and oldest bound the exchanges that were looked at.
 	newest, oldest uint64
-	next           any // Core's cursor to older ones, nil at the end
+}
+
+type unreadQuestion struct {
+	closedQuestion
+	// after is when it may be asked for again, once it could not be read.
+	after time.Time
 }
 
 func (c *closedQuestions) of(request string) *closedQuestion {
@@ -55,32 +72,67 @@ func readClosedQuestions(core *Core, key finalsKey, held *closedQuestions, since
 			input.Set("before", before)
 		}
 		page, err := core.API("requests.list", input)
-		if err != nil || !Equal(Path(page, "viewerId"), key.sender) {
-			return nil
-		}
 		items, ok := Arr(Path(page, "items"))
-		if !ok {
-			return nil
+		if err != nil || !ok || !Equal(Path(page, "viewerId"), key.sender) {
+			if before == nil {
+				return nil
+			}
+			break
 		}
 		for _, item := range items {
-			at, ok := U64(Path(item, "preparedAtMs"))
-			if !ok {
-				return nil
-			}
-			result.newest, result.oldest = max(result.newest, at), at
-			if !result.add(core, held, item, at) {
-				return nil
+			if at, ok := U64(Path(item, "preparedAtMs")); ok {
+				result.newest, result.oldest = max(result.newest, at), at
+				result.list(held, item, at)
 			}
 		}
-		result.next = Path(page, "nextBefore")
-		if held != nil && before == nil && result.next != nil && result.oldest <= held.newest {
-			result.keep(held)
+		more := Path(page, "nextBefore")
+		if held != nil && before == nil && more != nil && result.oldest <= held.newest {
+			result.oldest = min(result.oldest, held.oldest)
 		}
-		if before = result.next; before == nil || result.oldest <= since {
+		if before = more; before == nil || result.oldest <= since {
 			break
 		}
 	}
-	return result
+	result.keep(held)
+	return result.readTexts(core, time.Now())
+}
+
+// waits: a look at the chat has something to read, also when Core has no news.
+func (c *closedQuestions) waits(now time.Time) bool {
+	return c != nil && slices.ContainsFunc(c.unread, func(question unreadQuestion) bool { return !now.Before(question.after) })
+}
+
+// readTexts reads the newest ones that wait, a bounded number. One that
+// cannot be read waits longer and holds up no other.
+func (c *closedQuestions) readTexts(core *Core, now time.Time) *closedQuestions {
+	read := &closedQuestions{items: slices.Clone(c.items), others: maps.Clone(c.others), newest: c.newest, oldest: c.oldest}
+	left := closedTexts
+	for _, question := range c.unread {
+		if left == 0 || now.Before(question.after) {
+			read.unread = append(read.unread, question)
+			continue
+		}
+		left--
+		detail, err := showRequest(core, question.request)
+		if err != nil {
+			question.after = now.Add(closedRetry)
+			read.unread = append(read.unread, question)
+			continue
+		}
+		text, kept := Str(Path(detail, "prompt", "message"))
+		// A line for another terminal has its own card.
+		if !kept || Path(detail, "terminalSend") != nil {
+			read.others[question.request] = true
+			continue
+		}
+		question.text = text
+		if answer, ok := Str(Path(detail, "final", "response")); ok {
+			question.answer = &answer
+		}
+		read.items = append(read.items, question.closedQuestion)
+	}
+	slices.SortStableFunc(read.items, func(a, b closedQuestion) int { return cmp.Compare(b.atMS, a.atMS) })
+	return read
 }
 
 func (c *closedQuestions) equal(other *closedQuestions) bool {
@@ -100,26 +152,36 @@ func (a *boardApp) holdClosed(key finalsKey, read *closedQuestions) {
 	a.rowDetails.closed[key] = read
 }
 
-// keep takes over what an earlier read found further back.
+// keep takes over what an earlier read found and this one did not reach.
 func (c *closedQuestions) keep(held *closedQuestions) {
-	if held.oldest >= c.oldest {
+	if held == nil {
 		return
 	}
 	for _, item := range held.items {
-		if item.atMS <= c.oldest && c.of(item.request) == nil {
+		if c.of(item.request) == nil {
 			c.items = append(c.items, item)
+		}
+	}
+	for _, question := range held.unread {
+		if !c.lists(question.request) {
+			c.unread = append(c.unread, question)
 		}
 	}
 	for request := range held.others {
 		c.others[request] = true
 	}
-	c.oldest, c.next = held.oldest, held.next
 }
 
-func (c *closedQuestions) add(core *Core, held *closedQuestions, item any, at uint64) bool {
+func (c *closedQuestions) lists(request string) bool {
+	return slices.ContainsFunc(c.unread, func(question unreadQuestion) bool { return question.request == request })
+}
+
+// list takes one exchange of Core's list; the text of a question that is not
+// known yet is read later.
+func (c *closedQuestions) list(held *closedQuestions, item any, at uint64) {
 	request, ok := Str(Path(item, "requestId"))
 	if !ok || !Equal(Path(item, "direction"), "fromMember") || !Equal(Path(item, "kind"), "request") {
-		return ok
+		return
 	}
 	question := closedQuestion{request: request, atMS: at}
 	status, _ := Str(Path(item, "final", "status"))
@@ -130,32 +192,18 @@ func (c *closedQuestions) add(core *Core, held *closedQuestions, item any, at ui
 	case "retained", "expired", "unavailable":
 		question.closedMS, _ = U64(Path(item, "final", "submittedAtMs"))
 	default:
-		return true
+		return
 	}
-	if known := held.of(request); known != nil {
-		c.items = append(c.items, *known)
-		return true
+	if held != nil && (held.of(request) != nil || held.others[request]) || c.lists(request) {
+		return // keep has it
 	}
-	if held != nil && held.others[request] {
-		c.others[request] = true
-		return true
+	unread := unreadQuestion{closedQuestion: question}
+	if held != nil {
+		if at := slices.IndexFunc(held.unread, func(known unreadQuestion) bool { return known.request == request }); at >= 0 {
+			unread.after = held.unread[at].after
+		}
 	}
-	detail, err := showRequest(core, request)
-	if err != nil {
-		return false
-	}
-	text, kept := Str(Path(detail, "prompt", "message"))
-	// A line for another terminal has its own card.
-	if !kept || Path(detail, "terminalSend") != nil {
-		c.others[request] = true
-		return true
-	}
-	question.text = text
-	if answer, ok := Str(Path(detail, "final", "response")); ok {
-		question.answer = &answer
-	}
-	c.items = append(c.items, question)
-	return true
+	c.unread = append(c.unread, unread)
 }
 
 // since is when the oldest entry of the page that has a time was sent or said.

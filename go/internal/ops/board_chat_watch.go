@@ -113,6 +113,13 @@ func (a *boardApp) watchJob(now time.Time) (LaneJob, bool) {
 	return LaneJob{slot: watchSlot, result: func(core *Core) BoardEvent {
 		// The cursor is read first: a change during the read is seen next time.
 		cursor := changeCursor(core)
+		if cursor != nil && sameU64(cursor, known) && plan.heldClosed.waits(time.Now()) {
+			closed := plan.heldClosed.readTexts(core, time.Now())
+			return BoardEvent{unchanged: closed.equal(plan.heldClosed), apply: func(a *boardApp) {
+				a.watch.reading = false
+				a.holdClosed(plan.key, closed)
+			}}
+		}
 		if cursor == nil || sameU64(cursor, known) {
 			return BoardEvent{unchanged: true, apply: func(a *boardApp) { a.watch.reading = false }}
 		}

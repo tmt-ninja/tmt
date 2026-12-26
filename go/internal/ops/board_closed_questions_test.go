@@ -122,9 +122,9 @@ func TestClosedQuestionsAreReadOnceAndAsFarBackAsTheChat(t *testing.T) {
 		t.Errorf("a known question is read again: %+v", again)
 	}
 	older := &closedQuestions{newest: 60, oldest: 10, items: []closedQuestion{{request: "b", atMS: 50}, {request: "a", atMS: 20}}}
-	now := &closedQuestions{newest: 90, oldest: 50, others: map[string]bool{}, next: "more", items: []closedQuestion{{request: "c", atMS: 90}, {request: "b", atMS: 50}}}
+	now := &closedQuestions{newest: 90, oldest: 50, others: map[string]bool{}, items: []closedQuestion{{request: "c", atMS: 90}, {request: "b", atMS: 50}}}
 	now.keep(older)
-	if len(now.items) != 3 || now.items[2].request != "a" || now.oldest != 10 || now.next != nil {
+	if len(now.items) != 3 || now.items[2].request != "a" {
 		t.Errorf("what was read further back is lost: %+v", now)
 	}
 	other := key
@@ -158,5 +158,75 @@ func TestClosedQuestionLeavesThePlaceOfTheReader(t *testing.T) {
 	}
 	if session := f.app.conversation.sessions[*f.app.conversation.active]; session.follow {
 		t.Error("the reader is taken to the end")
+	}
+}
+
+// The page shows before any closed question is read. Then each look reads a
+// bounded number, newest first, and one that cannot be read costs the others
+// nothing and is left alone for a while.
+func TestClosedQuestionsNeverHoldUpTheChat(t *testing.T) {
+	const count = 45
+	f := newChatFilm(t, [2]uint16{160, 44}, false, 0)
+	f.tell()
+	f.draw()
+	w := watched(f)
+	var items []any
+	for n := count; n > 0; n-- {
+		id := fmt.Sprintf("ask-%02d", n)
+		final := Obj("status", "withdrawn", "withdrawnAtMs", Num(oracleNow+uint64(n)))
+		items = append(items, Obj("requestId", id, "direction", "fromMember", "kind", "request", "preparedAtMs", Num(oracleNow+uint64(n)), "final", final))
+		if n != 44 { // Core cannot read this one
+			detail := Obj("requestId", id, "prompt", Obj("status", "retained", "message", "text of "+id), "final", final)
+			if err := os.WriteFile(filepath.Join(w.dir, id), []byte(Encode(detail)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	list := Obj("viewerId", timelineViewer, "items", items, "nextBefore", nil)
+	if err := os.WriteFile(filepath.Join(w.dir, "closed"), []byte(Encode(list)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.core = &Core{executable: filepath.Join(w.dir, "many")}
+	writeRawExecutable(t, w.core.executable, `request=$(cat)
+case "$request" in
+*'"changes.cursor"'*) cat `+w.dir+`/cursor ;;
+*'"capabilities"'*) echo '{"operations":["responses.timeline"]}' ;;
+*'"conversation"'*) echo list >>`+w.dir+`/log; cat `+w.dir+`/closed ;;
+*'"requests.show"'*) id=$(printf '%s' "$request" | sed 's/.*\(ask-[0-9]*\).*/\1/'); echo "$id" >>`+w.dir+`/log; cat "`+w.dir+`/$id" ;;
+*'"responses.timeline"'*) cat `+w.dir+`/page ;;
+*) echo '{}' ;;
+esac
+`)
+
+	opening := conversationPlan{key: finalsKey{sender: timelineViewer, agent: sceneMember}, pane: f.app.watchedChat().pane}
+	if read := opening.read(w.core, &f.app.sentTexts); read.pane.kind != observationObserved || read.closed != nil {
+		t.Errorf("the first page waits for closed questions: %+v", read.closed)
+	}
+	if asked := w.log(); len(asked) != 0 {
+		t.Errorf("the opening asked for %v", asked)
+	}
+
+	held := func() *closedQuestions { return f.app.rowDetails.closed[opening.key] }
+	for look, want := range []struct{ asked, held int }{{21, 19}, {20, 39}, {5, 44}, {0, 44}} {
+		changed := w.look()
+		asked := w.log()
+		if len(asked) != want.asked || len(held().items) != want.held || changed != (want.asked > 0) {
+			t.Errorf("look %d: asked %v, holds %d, changed %t; want %+v", look, asked, len(held().items), changed, want)
+		}
+		if look == 0 && (asked[1] != "ask-45" || asked[20] != "ask-26") {
+			t.Errorf("not the newest first: %v", asked)
+		}
+	}
+	// News in the store lists again, and does not ask for the one that failed.
+	w.changes(2)
+	w.look()
+	if asked := w.log(); fmt.Sprint(asked) != "[list]" || len(held().items) != 44 {
+		t.Errorf("asked %v again", asked)
+	}
+	if held().waits(time.Now()) || !held().waits(time.Now().Add(closedRetry)) {
+		t.Error("the one that failed is asked for at every look, or never again")
+	}
+	if !slices.IsSortedFunc(held().items, func(a, b closedQuestion) int { return int(b.atMS) - int(a.atMS) }) {
+		t.Error("the questions are out of order")
 	}
 }
