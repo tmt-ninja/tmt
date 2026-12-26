@@ -118,16 +118,18 @@ test('an owner change on another device refuses the stale choice', async ({ page
   expect(await page.evaluate(() => window.__workPage!.calls)).toEqual([]);
 });
 
-/** The bar's status chip opens the page's details: a popover, or a sheet up to 900px (#6652). */
+/** The status button opens page details. The bar's read-only summary has no action. */
 async function openDetails(page: Page) {
   await page
-    .locator('.tmt-ui-topbar:visible .page-bar-status, .page-mobile-title:visible .page-meta-state')
+    .locator(
+      '.tmt-ui-topbar:visible button.page-bar-status, .page-mobile-title:visible button.page-meta-state',
+    )
     .click();
   const details = page.locator('.page-status-details:visible');
   await expect(details).toBeVisible();
   return details;
 }
-const field = (details: import('@playwright/test').Locator, name: string) =>
+const field = (details: Locator, name: string) =>
   details
     .locator('.page-status-fields dt')
     .filter({ hasText: new RegExp(`^${name}$`) })
