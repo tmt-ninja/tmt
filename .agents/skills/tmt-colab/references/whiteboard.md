@@ -34,6 +34,12 @@ with the drawing component, loads when somebody opens a board. Do not import
 - A picture is stored before the item that names it. It gives up quality before
   pixels, so that the words in a screen capture can be read. The component's own
   drop and paste are no step for Undo, so `canvas.tsx` takes both.
+- The board asks no host for anything. What is pasted off a page loses the
+  addresses of its pictures first (`withoutAddresses`), and a table comes as words.
+- Words that a person writes on a thing hide what somebody else changes on it
+  meanwhile. When they are done, only what the person changed goes out.
+- A new font or package of the component needs its license: the build refuses a
+  font that `verify-module-build.mjs` does not know.
 - A page has one board on its connection at a time. A closed one keeps it until
   all that was drawn is stored, without a limit in time; the page's next board
   waits for that.
