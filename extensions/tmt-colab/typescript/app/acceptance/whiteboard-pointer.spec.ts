@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { boardPage, plainPicture } from './harness/board-page.js';
+import { boardPage, openChat, plainPicture } from './harness/board-page.js';
 import type { Board } from '../src/board/structure.js';
 import { freePort } from './harness/ask.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
@@ -185,7 +185,7 @@ test('a stroke lands under the pointer after each way of opening the board', asy
 
     await page.reload();
     await expect(mockup).toBeVisible();
-    await page.getByRole('button', { name: /^Chat/ }).first().click();
+    await openChat(page);
     await button(page, 'Whiteboard').click();
     await settled(page, 2);
     await draws(page, 'After a reload', '2', BOX);
