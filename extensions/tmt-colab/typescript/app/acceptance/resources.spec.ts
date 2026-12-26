@@ -2,7 +2,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from '../e2e/captures.js';
 import { expectOutsideLinkPlacement, longOutsidePath } from '../e2e/outside-link.js';
 import { text } from '../src/strings.js';
-import { commentsRegion } from '../test/comments-region.js';
+import { moreAction, toolAction } from '../test/page-actions.js';
+import { chatRegion, commentsClose, commentsRegion } from '../test/comments-region.js';
 import {
   annotationInput,
   createPage,
@@ -24,23 +25,21 @@ const discussionThread = (page: Page) =>
     .locator('[data-testid="comments-panel"][data-view="discussion"]:not([hidden])')
     .getByTestId('comment-thread');
 
-const resourceButton = (page: Page) =>
-  page
-    .locator('.tmt-side-rail [data-id="resources"]')
-    .getByRole('button', { name: /^Resources(?: \(\d+\))?$/ });
+const resourceItem = (page: Page) => toolAction(page, /^Resources\b/);
+const resourcePanel = (page: Page) =>
+  page.getByRole('complementary', { name: text.resources.tab, exact: true });
 
 async function openResources(page: Page) {
   await expect(page.getByRole('tab', { name: text.resources.tab, exact: true })).toHaveCount(0);
-  await resourceButton(page).click();
-  return expectResourcesOpen(page);
-}
-
-async function expectResourcesOpen(page: Page) {
-  const button = resourceButton(page);
-  await expect(page.getByRole('tab', { name: text.resources.tab, exact: true })).toHaveCount(0);
-  await expect(button).toHaveAttribute('aria-expanded', 'true');
-  const panel = page.getByRole('complementary', { name: text.resources.tab, exact: true });
-  await expect(panel).toHaveAttribute('id', (await button.getAttribute('aria-controls'))!);
+  if ((await chatRegion(page).isVisible()) && (page.viewportSize()?.width ?? 0) <= 760)
+    await commentsClose(page, 'empty').click();
+  await (await resourceItem(page)).click();
+  const panel = resourcePanel(page);
+  await expect(panel).toBeVisible();
+  await expect(
+    panel.getByRole('button', { name: text.resources.close, exact: true }),
+  ).toBeVisible();
+  await expect(moreAction(page)).toHaveAttribute('aria-expanded', 'false');
   await expect(panel.getByRole('tab')).toHaveCount(0);
   return panel.getByRole('region', { name: text.resources.tab, exact: true });
 }
@@ -48,10 +47,12 @@ async function expectResourcesOpen(page: Page) {
 async function expectResourceCount(resources: ReturnType<Page['locator']>, count: number) {
   await expect(resources.locator('[data-resource-key]')).toHaveCount(count);
   const page = resources.page();
-  await expect(resourceButton(page)).toHaveAccessibleName(`${text.resources.tab} (${count})`);
-  const badge = page.locator('[data-id="resources"] .tmt-side-rail-count');
-  if (count) await expect(badge).toHaveText(String(count));
-  else await expect(badge).toHaveCount(0);
+  const item = await resourceItem(page);
+  await expect(item).toHaveAccessibleName(`${text.resources.tab} ${count}`);
+  await expect(item.locator('.tmt-ui-menu-meta')).toHaveText(String(count));
+  await page.keyboard.press('Escape');
+  await expect(item).toBeHidden();
+  await expect(resources).toBeVisible();
 }
 
 async function postChat(page: Page, body: string) {
@@ -211,8 +212,8 @@ test('Resources indexes admitted messages and retains owner removals across devi
         await confirm.press('Escape');
         await expect(confirm).toHaveCount(0);
         await page.getByRole('button', { name: text.resources.close, exact: true }).click();
-        await expect(resourceButton(page)).toHaveAttribute('aria-expanded', 'false');
-        await expect(resourceButton(page)).toBeFocused();
+        await expect(resourcePanel(page)).toBeHidden();
+        await expect(moreAction(page)).toBeFocused();
         await page.screenshot({ path: capturePath(`resources-rail-${width}-${theme}.png`) });
         await openResources(page);
       }
@@ -294,8 +295,10 @@ test('Resources indexes admitted messages and retains owner removals across devi
       run(world, world.binaries.colab, ['share', 'mode', created.pageId, mode, '--yes', '--json']);
     expect(epoch()).toBe(beforeRotation + 1n);
     await phone.reload();
-    // The explicit Resources choice follows this window across reload (#7572).
-    const reopened = await expectResourcesOpen(phone);
+    // Only Chat follows the window across reload. Reopen Resources in the new epoch.
+    await expect(moreAction(phone)).toBeVisible();
+    await expect(resourcePanel(phone)).toBeHidden();
+    const reopened = await openResources(phone);
     await expect(reopened.getByText(text.resources.empty, { exact: true })).toBeVisible();
     await expectResourceCount(reopened, 0);
     expect(list().resources).toEqual([]);
