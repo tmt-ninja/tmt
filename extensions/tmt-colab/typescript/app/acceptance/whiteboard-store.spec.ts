@@ -4,6 +4,7 @@ import { freePort, run } from './harness/ask.js';
 import { pairBrowser, restartColab, restartRemote, startDoor } from './harness/browser.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import type { AcceptanceWorld } from './harness/world.js';
+import { text } from '../src/strings.js';
 
 /** What people draw on a whiteboard is with its serve, in order, whatever ends in between (#9466). */
 test.afterEach(disposeActiveWorlds);
@@ -29,7 +30,8 @@ const waits = (page: Page) => page.getByText('Not stored yet: waiting for the co
 async function openBoard(page: Page, chat: 'closed' | 'opens by itself' = 'closed') {
   if (chat === 'closed') await page.getByRole('button', { name: /^Chat/ }).first().click();
   await button(page, 'Whiteboard').click();
-  await expect(button(page, 'Give to agent')).toBeEnabled({ timeout: 30_000 });
+  const hands = page.getByRole('button', { name: /^(Give to agent|Add to comment)$/ });
+  await expect(hands).toBeEnabled({ timeout: 30_000 });
   // It slides in, and a stroke lands where the board is.
   let last = '';
   await expect
@@ -203,27 +205,28 @@ const red = (page: Page) =>
     return count;
   });
 
-test('a picture on the board is there for the other person, and after the serve was killed', async () => {
-  test.setTimeout(240_000);
-  await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
-    const link = boardPage(world, door.address);
-    const ann = await person(world, 'ann', link);
-    const bob = await person(world, 'bob', link);
-    await ann.bringToFront();
-    await ann.evaluate(async () => {
+/** Drops a picture of one color with its middle at `x`. It can be made up to a size with bytes after its
+ * end, which are different each time and which a browser passes over. */
+async function drops(page: Page, color: string, x: number, size = 0) {
+  const before = (await items(page)).length;
+  await page.bringToFront();
+  await page.evaluate(
+    async ({ color, x, size }) => {
       const canvas = document.createElement('canvas');
       [canvas.width, canvas.height] = [400, 300];
       const pen = canvas.getContext('2d')!;
-      pen.fillStyle = '#ff0000';
+      pen.fillStyle = color;
       pen.fillRect(0, 0, 400, 300);
       const blob = await new Promise<Blob>((done) =>
         canvas.toBlob((made) => done(made!), 'image/png'),
       );
+      const more = new Uint8Array(Math.max(0, size - blob.size));
+      for (let at = 0; at < more.length; at += 65_536)
+        crypto.getRandomValues(more.subarray(at, at + 65_536));
       const dataTransfer = new DataTransfer();
-      dataTransfer.items.add(new File([blob], 'red.png', { type: 'image/png' }));
-      const at = document.querySelector('.board-surface')!.getBoundingClientRect();
-      const [clientX, clientY] = [at.left + 300, at.top + 300];
+      dataTransfer.items.add(new File([blob, more], 'one.png', { type: 'image/png' }));
+      const board = document.querySelector('.board-surface')!.getBoundingClientRect();
+      const [clientX, clientY] = [board.left + x, board.top + 300];
       document.elementFromPoint(clientX, clientY)!.dispatchEvent(
         new DragEvent('drop', {
           bubbles: true,
@@ -233,7 +236,33 @@ test('a picture on the board is there for the other person, and after the serve 
           clientY,
         }),
       );
-    });
+    },
+    { color, x, size },
+  );
+  await expect.poll(async () => (await items(page)).length).toBe(before + 1);
+}
+/** Deletes what lies on top at `x`. */
+async function deletes(page: Page, x: number) {
+  const before = (await items(page)).length;
+  await page.bringToFront();
+  await page.locator('.excalidraw-container').focus();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('1');
+  const at = (await page.locator('.board-surface').boundingBox())!;
+  await page.mouse.click(at.x + x, at.y + 300);
+  await page.keyboard.press('Delete');
+  await expect.poll(async () => (await items(page)).length).toBe(before - 1);
+}
+
+test('a picture on the board is there for the other person, and after the serve was killed', async () => {
+  test.setTimeout(240_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const link = boardPage(world, door.address);
+    const ann = await person(world, 'ann', link);
+    const bob = await person(world, 'bob', link);
+    await ann.bringToFront();
+    await drops(ann, '#ff0000', 300);
     await expect.poll(() => red(ann)).toBeGreaterThan(5_000);
     await bob.bringToFront();
     await expect.poll(() => kinds(bob)).toEqual(['picture']);
@@ -248,5 +277,97 @@ test('a picture on the board is there for the other person, and after the serve 
     await openBoard(late);
     expect(await kinds(late)).toEqual(['picture']);
     await expect.poll(() => red(late)).toBeGreaterThan(5_000);
+  });
+});
+
+test('a full board shows no empty picture: an Undo brings it back whole, or says why not', async () => {
+  test.setTimeout(300_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const link = boardPage(world, door.address);
+    const ann = await person(world, 'ann', link);
+    const MiB = 1024 * 1024;
+    for (let n = 0; n < 19; n++) await drops(ann, '#0000ff', 500, MiB);
+    await drops(ann, '#ff0000', 260, MiB);
+    await expect(waits(ann)).toBeHidden();
+    const bob = await person(world, 'bob', link);
+    await expect.poll(() => red(bob), { timeout: 30_000 }).toBeGreaterThan(5_000);
+    const all = (await items(ann)).map(({ id }) => id).sort();
+
+    await test.step('its room went to another picture, which has gone since', async () => {
+      await deletes(ann, 260);
+      await expect.poll(async () => (await items(bob)).length).toBe(19);
+      await drops(bob, '#00ff00', 260, MiB);
+      await deletes(bob, 260);
+      await expect.poll(async () => (await items(ann)).length).toBe(19);
+      await ann.bringToFront();
+      await ann.keyboard.press('ControlOrMeta+z');
+      await expect
+        .poll(async () => (await items(bob)).map(({ id }) => id).sort(), { timeout: 30_000 })
+        .toEqual(all);
+      // Not from what Bob's tab still had: a new one asks the serve.
+      const late = await bob.context().newPage();
+      await late.setViewportSize({ width: 1440, height: 900 });
+      await late.goto(link);
+      await openBoard(late);
+      await expect.poll(() => red(late), { timeout: 30_000 }).toBeGreaterThan(5_000);
+      await late.close();
+    });
+
+    await test.step('the other picture is still there', async () => {
+      await deletes(ann, 260);
+      await expect.poll(async () => (await items(bob)).length).toBe(19);
+      await drops(bob, '#00ff00', 260, MiB);
+      await expect.poll(async () => (await items(ann)).length).toBe(20);
+      await ann.bringToFront();
+      await ann.keyboard.press('ControlOrMeta+z');
+      await expect(ann.getByText(/pictures would be larger than 20 MiB/)).toBeVisible({
+        timeout: 30_000,
+      });
+      await same(ann, bob);
+      expect(await red(ann)).toBe(0);
+      expect(await items(ann)).toHaveLength(20);
+    });
+  });
+});
+
+test('the board of a resolved comment is seen and not drawn on, until it is reopened', async () => {
+  test.setTimeout(180_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const link = boardPage(world, door.address);
+    const { context } = await pairBrowser(world, 'ann', { talk: true });
+    const ann = await context.newPage();
+    await ann.setViewportSize({ width: 1440, height: 900 });
+    await ann.goto(link);
+    const heading = ann.locator('[data-block-id]', { hasText: 'Log in on a phone' }).first();
+    await heading.hover();
+    await heading.getByRole('button', { name: 'Comment on block', exact: true }).click();
+    const compose = ann.getByRole('dialog', { name: 'Annotate selection' });
+    await compose.getByRole('combobox', { name: 'Message', exact: true }).fill('Too close.');
+    await compose.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/ }).click();
+    await openBoard(ann, 'opens by itself');
+    await draws(ann, '2', 200, 300);
+    await expect(waits(ann)).toBeHidden();
+    const before = await items(ann);
+
+    await button(ann, text.threadResolve).click();
+    await expect(button(ann, text.threadReopen)).toBeEnabled();
+    const edit = (id: string) =>
+      ann.evaluate((id) => {
+        const { tmtBoard } = window as unknown as { tmtBoard: { edit(change: object): void } };
+        tmtBoard.edit({ put: [{ id, kind: 'box', at: [600, 100, 80, 50] }] });
+      }, id);
+    await edit('late');
+    await expect(
+      ann.getByText('This comment is resolved. Reopen it to draw on its board.'),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect.poll(() => items(ann)).toEqual(before);
+
+    await button(ann, text.threadReopen).click();
+    await expect(button(ann, text.threadResolve)).toBeEnabled();
+    await draws(ann, '2', 200, 420);
+    await expect(waits(ann)).toBeHidden();
+    await expect.poll(async () => (await items(ann)).length).toBe(before.length + 1);
   });
 });
