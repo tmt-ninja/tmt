@@ -179,6 +179,61 @@ func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, 
 		return nil, 0, err
 	}
 	defer tx.Rollback()
+	raw, accepted, err := s.publishIn(ctx, tx, ring, base, job, packet, as)
+	if err != nil || accepted == Replay {
+		return raw, accepted, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, 0, err
+	}
+	return raw, accepted, nil
+}
+
+// Joint is one of the publications that PublishTogether commits.
+type Joint struct {
+	Base   *PageSnapshot
+	Job    colabmodel.SignedJob
+	Packet []byte
+}
+
+// PublishTogether commits publications to several pages, all of them or none. Of
+// a request that was committed before it returns those outcomes again. Unlike
+// Publish it keeps no refusal: the first one comes back alone and nothing changed.
+func (s *Store) PublishTogether(ctx context.Context, ring *Keyring, all []Joint) ([][]byte, Accepted, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+	raws, before := make([][]byte, 0, len(all)), 0
+	for _, p := range all {
+		raw, accepted, err := s.publishIn(ctx, tx, ring, p.Base, p.Job, p.Packet, publication{})
+		if err != nil {
+			return nil, 0, err
+		}
+		var out Outcome
+		if err = json.Unmarshal(raw, &out); err != nil {
+			return nil, 0, err
+		}
+		if out.Status != "committed" {
+			return [][]byte{raw}, accepted, nil
+		}
+		if accepted == Replay {
+			before++
+		}
+		raws = append(raws, raw)
+	}
+	switch before {
+	case len(all):
+		return raws, Replay, nil
+	case 0:
+		return raws, New, tx.Commit()
+	}
+	return nil, 0, ErrConflict
+}
+
+// publishIn is publish in a transaction that the caller commits.
+func (s *Store) publishIn(ctx context.Context, tx *sql.Tx, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte, as publication) ([]byte, Accepted, error) {
 	m := job.Manifest
 	current, cert, key, saved, err := s.admitJob(ctx, tx, ring, m)
 	if err != nil {
@@ -275,9 +330,6 @@ func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, 
 	}
 	digest, _ := colabmodel.Binary(key.JobDigest, 32)
 	if _, err = tx.ExecContext(ctx, `INSERT INTO owner_operations(id,digest,outcome,publication_kind,space,page,original_epoch,original_stream) VALUES (?,?,?,'content',?,?,?,?)`, m.OperationID, digest, raw, m.SpaceID, m.PageID, m.Epoch, m.StreamID); err != nil {
-		return nil, 0, err
-	}
-	if err = tx.Commit(); err != nil {
 		return nil, 0, err
 	}
 	return bytes.Clone(raw), New, nil

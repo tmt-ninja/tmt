@@ -58,6 +58,7 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.WithoutTopics()
 	order := make([]int, 0, len(c.Pages))
 	for i, p := range c.Pages {
 		if !p.Archived {

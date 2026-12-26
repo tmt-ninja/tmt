@@ -75,7 +75,7 @@ func (s *Server) rulesOf(ctx context.Context, page string) (boardRules, error) {
 	if err != nil {
 		return boardRules{}, err
 	}
-	rules = boardRules{revision: v.Revision, archived: v.Archived(), threads: map[string]bool{}, deleted: map[string]uint64{}}
+	rules = boardRules{revision: v.Revision, archived: v.Archived() || topicOf(v) != nil, threads: map[string]bool{}, deleted: map[string]uint64{}}
 	for _, t := range v.Conversations().Threads {
 		switch at, _ := strconv.ParseUint(t.At, 10, 63); {
 		case t.Id == t.Writer && t.Anchor == nil: // the page's Chat is a thread too; its board has one name, "chat"
