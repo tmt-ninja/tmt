@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import type { BlockOp } from '../src/block-model.js';
 import { blockRecords } from '../src/block-projection.js';
 import { BlockTree } from '../src/block-tree.js';
