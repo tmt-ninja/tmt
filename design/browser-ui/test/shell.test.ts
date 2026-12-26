@@ -8,6 +8,7 @@ import {
   MAX_MENU_ROWS,
   mountShell,
   moduleMount,
+  pagePath,
   rememberedShellAnswer,
   shellAddress,
   shellCount,
@@ -19,7 +20,7 @@ import {
   type ShellModule,
 } from '../src/shell.js';
 import { moduleIcon } from '../src/shell-icons.js';
-import { rememberedMenu } from '../src/shell-host.js';
+import { appHref, rememberedMenu } from '../src/shell-host.js';
 
 const origin = 'http://127.0.0.1:50711';
 const colab: ShellModule = {
@@ -50,7 +51,7 @@ it('orders Home, Colab, Design, Remote, Digest, then TMT settings at the bottom'
   expect(rail.main.map((item) => [item.id, item.href, item.current])).toEqual([
     ['home', `${origin}/`, true],
     ['colab', `${origin}/r/abc/x/colab/`, false],
-    ['design', `${origin}/colab/design/`, false],
+    ['design', `${origin}/page/design/`, false],
     ['remote', `${origin}/remote/`, false],
     ['digest', `${origin}/digest/`, false],
   ]);
@@ -99,13 +100,13 @@ it('marks the longest matching module, or the host-named one, and settings on /s
       .map((item) => item.id);
   expect(at('/remote/settings')).toEqual(['remote']);
   expect(at('/r/abc/x/colab/pages/p1')).toEqual(['colab']);
-  expect(at('/colab/', colab)).toEqual(['colab']);
-  expect(at('/colab/design/', colab)).toEqual(['design']);
+  expect(at('/page/', colab)).toEqual(['colab']);
+  expect(at('/page/design/', colab)).toEqual(['design']);
   expect(at('/settings/')).toEqual(['settings']);
 });
 
 it('shows the same rail items on every route, with or without an answer, whatever the host', () => {
-  const routes = ['/', '/colab/', '/remote/', '/remote/settings', '/digest/', '/settings/'];
+  const routes = ['/', '/page/', '/remote/', '/remote/settings', '/digest/', '/settings/'];
   const hosts = [undefined, colab, remote];
   const shape = (rail: ReturnType<typeof shellRail>) =>
     [...rail.main, ...rail.bottom].map((item) => [item.id, item.label, item.icon]);
@@ -132,7 +133,7 @@ it('dims Colab with the reason until the answer describes Colab', () => {
     ['design', 'Pair this browser with Remote to open it'],
   ]);
   expect(unpaired[0]!.count).toBeUndefined();
-  const hosted = shellRail(undefined, { origin, href: `${origin}/colab/` }, colab).main;
+  const hosted = shellRail(undefined, { origin, href: `${origin}/page/` }, colab).main;
   expect(hosted.filter((item) => item.disabled)).toEqual([]);
   expect(hosted.find((item) => item.current)?.id).toBe('colab');
   const without = shellRail({ version: 1, modules: [remote] }, { origin, href: `${origin}/` });
@@ -251,7 +252,7 @@ afterEach(() => vi.unstubAllGlobals());
 it('reads one module mount shape for the mount and for pages under it', async () => {
   const prefix = '/r/abcdefghijklmnop';
   expect(moduleMount(`${prefix}/x/colab/`)).toBe('colab');
-  for (const path of [`${prefix}/x/colab/p/a`, `${prefix}/x/colab`, '/r/abc/x/colab/', '/colab/'])
+  for (const path of [`${prefix}/x/colab/p/a`, `${prefix}/x/colab`, '/r/abc/x/colab/', '/page/'])
     expect(moduleMount(path), path).toBeUndefined();
   // A page under a mount reads the shell at that mount's prefix, without asking the door.
   const fetch = vi.fn();
@@ -270,7 +271,7 @@ it('selects one visible row: a current child while its parent is open, else the 
     const entry = (id: string, extra: Partial<ShellMenuItem> = {}): ShellMenuItem => ({
       id,
       label: id,
-      href: `/colab/projects/${id}`,
+      href: `/page/projects/${id}`,
       current: id === current,
       ...extra,
     });
@@ -306,7 +307,7 @@ function deepMenu(current: string, open: readonly string[]): ShellMenu {
   const entry = (id: string, children?: ShellMenuItem[]): ShellMenuItem => ({
     id,
     label: id,
-    href: `/colab/pages/${id}`,
+    href: `/page/${id}`,
     current: id === current,
     ...(children ? { children, expanded: open.includes(id), toggle: () => {} } : {}),
   });
@@ -604,7 +605,7 @@ it('draws a remembered menu geometry only when every part of it is well formed (
 
 it('offers a browser on another machine only what its entry serves', () => {
   const away = 'https://desk.tail-example.ts.net';
-  const rail = shellRail(answer, { origin: away, href: `${away}/colab/` });
+  const rail = shellRail(answer, { origin: away, href: `${away}/page/` });
   expect(rail.elsewhere).toBe(true);
   expect(rail.bottom).toEqual([]);
   const ids = rail.main.map((item) => item.id);
@@ -731,7 +732,7 @@ it('shows on another machine that the pairing waits, and gives the machine name 
   const root = document.createElement('div');
   root.innerHTML = '<div class="tmt-ui-shell-content"><div class="tmt-ui-shell-bar"></div></div>';
   document.body.append(root);
-  const away = { origin: 'https://desk.tail-example.ts.net', href: '/colab/' };
+  const away = { origin: 'https://desk.tail-example.ts.net', href: '/page/' };
   const rail = shellRail({ ...answer, machineName: 'desk' }, away);
   const shell = mountShell(root, { rail });
   const open = root.querySelector<HTMLElement>('.tmt-ui-shell-open')!;
@@ -758,7 +759,7 @@ it('keeps the room of the machine name, not the name, until another machine answ
   const measured = vi
     .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
     .mockReturnValue(new DOMRect(0, 0, 44, 12));
-  const away = { origin: 'https://desk.tail-example.ts.net', href: '/colab/' };
+  const away = { origin: 'https://desk.tail-example.ts.net', href: '/page/' };
   const named = shellRail({ ...answer, machineName: 'desk' }, away);
   mountShell(root, { rail: named }).dispose();
   measured.mockRestore();
@@ -784,4 +785,27 @@ it('remembers the last answer on its own machine only', () => {
   expect(rememberedShellAnswer()).toBeUndefined();
   vi.unstubAllGlobals();
   sessionStorage.clear();
+});
+
+it('maps private page mounts to one selector without losing the query or fragment', () => {
+  const routes = [
+    {
+      id: 'colab',
+      rail: 'colab',
+      paths: ['/page', '/page/'],
+      load: async () => {
+        throw new Error('unexpected load');
+      },
+    },
+  ];
+  const mount = 'https://example.test/r/abcdefghijklmnop/x/colab/';
+  for (const prefix of ['p/', 'pages/', 'short/']) {
+    expect(appHref(routes, mount + prefix + '12345678?read=abc#t=xyz')).toBe(
+      'https://example.test/page/12345678?read=abc#t=xyz',
+    );
+  }
+  expect(appHref(routes, mount + 'settings')).toBe('https://example.test/page/settings');
+  expect(pagePath('W-116')).toBe('/page/W-116');
+  expect(pagePath('T-8F4A10')).toBe('/page/T-8F4A10');
+  expect(pagePath('a/b')).toBe('/page/a%2Fb');
 });

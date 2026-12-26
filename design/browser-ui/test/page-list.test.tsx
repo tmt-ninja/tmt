@@ -23,7 +23,7 @@ it('renders a pinned page with its supplied link, project chips and stage', () =
       pages={[
         {
           id: 'page-1',
-          title: <a href="/colab/pages/page-1">A long page title</a>,
+          title: <a href="/page/page-1">A long page title</a>,
           projects: ['design', 'spec'],
           stage: 'In progress',
         },
@@ -31,7 +31,7 @@ it('renders a pinned page with its supplied link, project chips and stage', () =
     />,
   );
   expect(html).toContain('aria-label="Pinned pages"');
-  expect(html).toContain('href="/colab/pages/page-1"');
+  expect(html).toContain('href="/page/page-1"');
   expect(html).toContain('A long page title');
   expect(html).toContain('design');
   expect(html).toContain('spec');
