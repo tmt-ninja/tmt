@@ -105,6 +105,10 @@ func fixture(t *testing.T) storetest.Fixture {
 			return func() { _, err := db.db.Exec(fmt.Sprintf("PRAGMA max_page_count=%d", max)); must(err) }
 		},
 		IsFull: colabstore.DiskRefuses,
+		Older: func() {
+			_, err := db.db.Exec("DROP TABLE standing")
+			must(err)
+		},
 		Invite: func(id string) (string, string) {
 			if id != "" {
 				must(s.MakeAddresses(t.Context(), [][32]byte{{1}}, []colabpage.Address{{ID: "visitor", Page: id, Kind: colabpage.BrowserAddress, Edit: true, Made: 1}}))

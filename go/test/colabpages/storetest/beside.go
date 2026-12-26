@@ -18,6 +18,7 @@ func RunBeside(t *testing.T, fresh func(*testing.T) Fixture) {
 	t.Run("Freeze", func(t *testing.T) { checkFreeze(t, fresh(t)) })
 	t.Run("Stage", func(t *testing.T) { checkStage(t, fresh(t)) })
 	t.Run("Retire", func(t *testing.T) { checkRetire(t, fresh(t)) })
+	t.Run("Older", func(t *testing.T) { checkOlder(t, fresh(t)) })
 	t.Run("CommentLimits", func(t *testing.T) { checkCommentLimits(t, fresh(t)) })
 }
 
@@ -352,4 +353,35 @@ func checkRetire(t *testing.T, f Fixture) {
 	list := []colabpage.Address{{ID: uuid(1), Page: page, Edit: true, Kind: colabpage.BrowserAddress, Made: now}}
 	want(t, s.Publish(ctx, must2(s.Fresh(page))(t), now, parts("One"), [][32]byte{{1}}, list, "receipt"), colabpage.ErrPageTaken)
 	absent(t, f)
+}
+
+// A page that was shared before a page had a state is live, and comes home.
+func checkOlder(t *testing.T, f Fixture) {
+	ctx, s := t.Context(), f.Store.(pageowner.Beside)
+	f.Invite("")
+	must2(s.Stage(ctx, page, "receipt"))(t)
+	list := []colabpage.Address{{ID: uuid(1), Page: page, Edit: true, Kind: colabpage.BrowserAddress, Made: now}}
+	must(t, s.Publish(ctx, must2(s.Fresh(page))(t), now, parts("One"), [][32]byte{{1}}, list, "receipt"))
+	f.Older()
+	p := load(t, f, page)
+	change := func() error {
+		return f.Save(ctx, p, []*colabpage.Step{{Change: colabpage.Change{Revision: p.Revision + 1, At: now}, Guest: uuid(1), Parts: map[string][]byte{"meta": []byte(`{"title":"Two"}`)}}})
+	}
+	must(t, change())
+	if at := must2(s.Standing(ctx, page))(t); at != (colabpage.Standing{State: colabpage.Live, Revision: 2}) {
+		t.Fatal(at)
+	}
+	_, err := s.Stage(ctx, page, "receipt")
+	want(t, err, colabpage.ErrPageTaken)
+	for range 2 {
+		if at := must2(s.Freeze(ctx, page))(t); at != 2 {
+			t.Fatal("frozen at", at)
+		}
+	}
+	p = load(t, f, page)
+	want(t, change(), colabpage.ErrFrozen)
+	must(t, f.Delete(ctx, page))
+	if at := must2(s.Standing(ctx, page))(t); at.State != colabpage.Retired {
+		t.Fatal(at)
+	}
 }

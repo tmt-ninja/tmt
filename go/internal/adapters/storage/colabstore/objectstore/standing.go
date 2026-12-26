@@ -63,7 +63,8 @@ func (s *Store) Freeze(ctx context.Context, page string) (revision uint64, err e
 		if page != s.id || !t.exists() || len(t.query("SELECT 1 FROM page WHERE id=?", page)) != 1 {
 			return colabpage.ErrNoPage
 		}
-		t.query("UPDATE standing SET frozen=coalesce(frozen,(SELECT revision FROM page))")
+		// A page from before it had a state has no row, and no receipt.
+		t.query("INSERT INTO standing SELECT id,'',revision FROM page WHERE true ON CONFLICT(id) DO UPDATE SET frozen=coalesce(frozen,excluded.frozen)")
 		for _, r := range t.query("SELECT frozen FROM standing") {
 			revision = t.number(r[0])
 		}

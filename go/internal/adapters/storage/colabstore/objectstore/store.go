@@ -103,8 +103,14 @@ func (t *tx) encode(v any) string {
 	return string(b)
 }
 
+// exists tells whether the page has its tables. One from before a page had a
+// state gets that table here.
 func (t *tx) exists() bool {
-	return len(t.query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='page'")) != 0
+	have := t.query("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('page','standing')")
+	if len(have) == 1 {
+		t.query(schema)
+	}
+	return len(have) != 0
 }
 
 func (s *Store) owner(ctx context.Context, p *colabpage.Page, fn func(*tx) error) error {
