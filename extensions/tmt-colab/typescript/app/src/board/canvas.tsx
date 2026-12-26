@@ -22,15 +22,16 @@ import {
 } from './bars.js';
 import { drawable, takeDrawing } from './draw-on.js';
 import { closedKey, isWriting, physicalKey } from './keys.js';
-import { editScene, lineStyle } from './scene.js';
+import { drawBoard, editScene, lineStyle } from './scene.js';
 import {
   boardAreas,
+  keepBoard,
   parseBoard,
   tidyItems,
   type Area,
+  type Board,
   readBoard,
   COLORS,
-  type Board,
   type BoardEdit,
   type BoardItem,
   type Color,
@@ -64,6 +65,9 @@ export interface BoardHandle {
   show(at: Place): void;
   /** How many items are selected, and the areas with a small picture of each. */
   selected(): number;
+  /** The board as it is kept, and a drawing made from such items alone. */
+  items(): Board;
+  draw(board: Board): void;
   areas(): Promise<(Area & { readonly picture: string })[]>;
   /** Whether Escape still has something to end on the board itself. */
   busy(): boolean;
@@ -146,6 +150,7 @@ export function BoardCanvas({
         currentItemStrokeColor: COLORS.ink,
         currentItemStrokeWidth: 1.6,
         currentItemFontSize: 16,
+        currentItemArrowType: 'round' as const,
         currentItemRoughness: lineStyle(hand).roughness,
         currentItemFontFamily: lineStyle(hand).fontFamily,
       },
@@ -155,8 +160,11 @@ export function BoardCanvas({
     [],
   );
 
+  // The switch changes the whole board. What was kept opens as each thing was drawn.
+  const drawnBy = useRef(hand);
   useEffect(() => {
-    if (!api || !filled) return;
+    if (!api || !filled || drawnBy.current === hand) return;
+    drawnBy.current = hand;
     const { roughness, fontFamily } = lineStyle(hand);
     const elements = api.getSceneElements().map((one) =>
       one.type === 'freedraw' || one.type === 'image'
@@ -288,7 +296,23 @@ export function BoardCanvas({
               {
                 remove: now.items.flatMap(({ id }) => (wanted.has(id) ? [] : [id])),
                 // An item that came back as it went out stays as the person drew it.
-                put: board.items.filter((item) => same.get(item.id) !== JSON.stringify(item)),
+                put: board.items.filter((item) => !same.has(item.id)),
+                change: board.items
+                  .filter(({ id }) => same.has(id))
+                  .filter((item) => same.get(item.id) !== JSON.stringify(item))
+                  // What an agent sees and has left out is gone; the rest of the drawing stays.
+                  .map((item) => {
+                    const was = now.items.find(({ id }) => id === item.id)!;
+                    const changed = Object.entries(item).filter(
+                      ([name, value]) => JSON.stringify(was[name]) !== JSON.stringify(value),
+                    );
+                    const left = Object.keys(was).filter((name) => !(name in item));
+                    return {
+                      ...Object.fromEntries(left.map((name) => [name, undefined])),
+                      ...Object.fromEntries(changed),
+                      id: item.id,
+                    };
+                  }),
               },
               handRef.current,
             ),
@@ -351,6 +375,12 @@ export function BoardCanvas({
         });
         focus();
       },
+      items: () => keepBoard(api.getSceneElements() as never, (file) => names.current.get(file)),
+      draw: (board) =>
+        api.updateScene({
+          elements: drawBoard(board),
+          captureUpdate: CaptureUpdateAction.NEVER,
+        }),
       selected: () => Object.keys(api.getAppState().selectedElementIds).length,
       async areas() {
         const elements = api.getSceneElements();
@@ -535,6 +565,12 @@ export function BoardCanvas({
           }}
           onChange={(elements, state, files) => {
             if (state.isLoading) return;
+            // Neither has a name in a kept item: a cropped picture, and an arrow with corners, which
+            // the component's own key 5 goes on to when it is pressed again.
+            if (state.croppingElementId || state.currentItemArrowType !== 'round')
+              api?.updateScene({
+                appState: { croppingElementId: null, currentItemArrowType: 'round' } as never,
+              });
             setFilled(true);
             setTool(state.activeTool.type);
             onAreas(boardAreas(readBoard(elements as never).items).length);
