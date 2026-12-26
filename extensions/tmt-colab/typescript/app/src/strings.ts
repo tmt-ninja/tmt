@@ -1244,6 +1244,7 @@ export const text = {
     mark: 'Mark as topic',
     unmark: 'Remove topic',
     toHeading: 'Turn into a heading',
+    archive: 'Archive…',
     marked: 'Marked as topic',
   },
   teamWorkPage: {
@@ -1997,6 +1998,12 @@ export const text = {
       'This page returns to your active list and can be edited again. Its expiry starts over from today.',
     confirmDeleteTitle: (title: string) => `Delete “${title}”?`,
     confirmDelete: 'The page, its comments and its attachments are deleted. This cannot be undone.',
+    topicsStay: (count: number | undefined) =>
+      count === undefined
+        ? 'Archived topics stay. You find them under Archived.'
+        : count === 1
+          ? '1 archived topic stays. You find it under Archived.'
+          : `${count} archived topics stay. You find them under Archived.`,
     archiveButton: 'Archive page',
     archiveButtonMany: 'Archive pages',
     restoreButton: 'Restore page',

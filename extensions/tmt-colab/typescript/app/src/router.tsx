@@ -25,11 +25,12 @@ import { askTodoProgress } from './ask-todo-line.js';
 import { usePageWorkflow } from './use-page-workflow.js';
 import { AddSubpageDialog } from './work-add-dialog.js';
 import { pageLocation, parentRefusal } from './work-tree.js';
-import { PageOperationDialog } from './page-operation-dialog.js';
 import {
+  PageOperationDialog,
   StructuredConversionDialog,
   StructuredRevertDialog,
-} from './structured-conversion-dialog.js';
+} from './late-dialogs.js';
+import './page-operation-dialog.css';
 import { pageDesignSystems, withoutDesignSystems } from './design-system-pages.js';
 import { mentionPages } from './mention-pages.js';
 import { usePageAttachmentDownload } from './page-attachment-download.js';
@@ -263,6 +264,7 @@ import {
   NewPageDialog,
   TeamWorkDialog,
   loadDialogs,
+  TopicArchiving,
   useIdleDialogs,
 } from './late-dialogs.js';
 import { verifiedQuestionStates } from './question-registry.js';
@@ -2996,6 +2998,21 @@ function OpenPage({
   // The editor's drawn page includes this tab's changes still on their way to the serve.
   const [drawnBlocks, setDrawnBlocks] = useState<readonly BlockRecord[]>();
   const [removedOpen, setRemovedOpen] = useState(false);
+  /** The topic that is being archived (#9479): the question, then the notice. */
+  const [archivingTopic, setArchivingTopic] = useState<{
+    page: string;
+    id: string;
+    title: string;
+  }>();
+  const archiveTopic = useCallback(
+    (id: string) =>
+      setArchivingTopic({
+        page: snapshot.id,
+        id,
+        title: latest.current.blocks?.[id]?.text?.s.trim() ?? '',
+      }),
+    [snapshot.id],
+  );
   // The page's own status (its bar chip, details and band): on a page of blocks, the outline marks
   // the waiting questions, so the status names the rest of the work (#6997).
   const ownFacts = useMemo(
@@ -3944,6 +3961,17 @@ function OpenPage({
         onCreated={(pageId) => routing.open(`/pages/${pageId}`)}
       />
       <Toast message={templateToast} />
+      {archivingTopic?.page === snapshot.id && transport.management?.topicArchive && (
+        <TopicArchiving
+          key={archivingTopic.id}
+          pageId={snapshot.id}
+          topicId={archivingTopic.id}
+          title={archivingTopic.title}
+          archive={transport.management.topicArchive}
+          settle={async () => settleBlocks.current?.()}
+          onClose={() => setArchivingTopic(undefined)}
+        />
+      )}
       {taskCheckbox.dialog}
       {questionsDialog && (
         <QuestionsDialog
@@ -4059,6 +4087,8 @@ function OpenPage({
       <PageOperationDialog
         operation={pageOperation}
         titles={[view.title || snapshot.title]}
+        pages={[snapshot.id]}
+        management={transport.management}
         busy={pageOperationBusy}
         onConfirm={() => void runLifecycle()}
         onCancel={() => setPageOperation(undefined)}
@@ -4460,6 +4490,9 @@ function OpenPage({
                       blockPageHref={blockPageHref}
                       onCopyBlockLink={embedded ? undefined : copyBlockLink}
                       onCopyTopicReference={embedded ? undefined : copyTopicReference}
+                      onArchiveTopic={
+                        embedded || !transport.management?.topicArchive ? undefined : archiveTopic
+                      }
                       mountMockup={mountMockup}
                       onDownloadFile={(id) => attachmentDownload.request(id)}
                       references={referenceLinks.references}
