@@ -73,7 +73,7 @@ func (a *boardApp) watchedChat() *conversationPlan {
 	if held == nil || !session.paneFresh || session.olderDemand || session.paneRebuild {
 		return nil
 	}
-	plan := &conversationPlan{key: *key, heldTimeline: held, pane: &answerRead{key: open.conversation(), held: held, messages: true, newest: true}}
+	plan := &conversationPlan{key: *key, heldTimeline: held, heldClosed: a.rowDetails.closed[*key], pane: &answerRead{key: open.conversation(), held: held, messages: true, newest: true}}
 	plan.squad, _ = a.messageSquad(*target)
 	for _, reply := range a.conversationDetail(*target).messages() {
 		if reply.key != nil {
@@ -129,12 +129,13 @@ func (a *boardApp) watchJob(now time.Time) (LaneJob, bool) {
 		}
 		projection := plan.read(core, texts)
 		page := projection.pane
-		same := questions == nil || Equal(asked, questions.items)
+		same := (questions == nil || Equal(asked, questions.items)) && (projection.closed == nil || projection.closed.equal(plan.heldClosed))
 		return BoardEvent{unchanged: same && (page.kind != observationObserved || page.page == plan.heldTimeline), apply: func(a *boardApp) {
 			a.watch.reading = false
 			if questions != nil {
 				a.showQuestions(plan.key, *questions)
 			}
+			a.holdClosed(plan.key, projection.closed)
 			session := a.conversation.sessions[key]
 			// A failed look says nothing: the refresh reads the chat too.
 			if page.kind != observationObserved || session == nil || a.heldConversationTimeline(key) != plan.heldTimeline {
