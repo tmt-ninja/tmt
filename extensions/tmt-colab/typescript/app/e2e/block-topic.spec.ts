@@ -221,7 +221,10 @@ for (const width of [1440, 390])
       const pasted = [...START.slice(0, 5), 'other', 'outside', ...topic, 'old'];
       await expect.poll(() => drawn(page)).toEqual(pasted);
       await settled(page);
-      expect(await page.evaluate(() => window.serveProps('billing'))).toEqual({ code: 'T-8F4A' });
+      expect(await page.evaluate(() => window.serveProps('billing'))).toEqual({
+        code: 'T-8F4A',
+        owner: { id: '50000000-0000-4000-8000-000000000001', name: 'design-agent' },
+      });
       await page.keyboard.press(undo);
       await page.keyboard.press(undo);
       await expect.poll(() => drawn(page)).toEqual(START);
