@@ -4460,8 +4460,11 @@ refuses every type that it does not know.
 - Text, `move`, `delete` and `restore` work as for a card. `restore` and `move` of one topic in one batch put a cut topic to
   another place with its ID.
 - A guest edits its title and what it holds, and moves it. They do not make, delete or archive one, nor set its code or owner.
+- Its Chat is a thread on the topic whose ID is made of the writer's ID and the topic's, one XOR the other as a version 4 UUID. No
+  program writes one yet; a guest never gets it, as no Chat.
 - The page draws its title as a level 2 heading and its blocks after it, without a frame. Its code, owner and menu show at the
-  title, for the pointer or the caret. An archived one is one line. Its section counts what it holds and nothing after it. The export writes `<section data-topic>` with `<h2 data-topic>` and its blocks.
+  title, for the pointer or the caret. An archived one is one line. Its section counts what it holds and nothing after it. The outline lists it with
+  the headings in it as one group, what follows it apart, and an archived one not at all. The export writes `<section data-topic>` with `<h2 data-topic>` and its blocks.
 - Sharing, taking a page home, the export and the check of a backup read it. A share service that is too old for it answers
   `COLAB_SHARE_SERVICE_OLD`, see [share-service-v1.md](share-service-v1.md).
 

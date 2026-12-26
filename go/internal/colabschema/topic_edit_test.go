@@ -183,7 +183,6 @@ func TestANewTopicHasALongerCode(t *testing.T) {
 	}
 }
 
-// The browser has the same example (thread-records.test.ts).
 func TestAWritersChatOfATopicHasItsOwnID(t *testing.T) {
 	writer, topic := "0f1e2d3c-4b5a-4968-b777-8695a4b3c2d1", "a1b2c3d4-e5f6-4a7b-8c9d-0123456789ab"
 	want := "aeaceee8-aeac-4313-bbea-87b6e1d44b7a"
