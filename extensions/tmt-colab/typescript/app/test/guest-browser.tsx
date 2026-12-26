@@ -10,6 +10,7 @@ import { blockRecords } from '../src/block-projection.js';
 import type { PageAsk } from '../src/ask-panel.js';
 import type { BlockEntry } from '../src/blocks.js';
 import { GuestApp, type GuestState } from '../src/guest-app.js';
+import { GuestHome } from '../src/guest-home.js';
 import type { CommentView, ThreadView } from '../src/thread-records.js';
 import type { PageBinding } from '../src/transport.js';
 
@@ -276,7 +277,7 @@ const ready = (): GuestState => ({
 const root = createRoot(document.getElementById('root')!);
 function draw(next = state.kind === 'ready' ? ready() : state) {
   state = next;
-  root.render(<GuestApp state={state} />);
+  root.render(params.has('home') ? <GuestHome /> : <GuestApp state={state} />);
 }
 const start = params.get('state');
 draw(

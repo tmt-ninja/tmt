@@ -302,6 +302,16 @@ func (s *Service) Address(ctx context.Context, page, secret, kind string) (colab
 	return a, ended(err)
 }
 
+// Person returns what lets the person who signed in use a page.
+func (s *Service) Person(ctx context.Context, page, hash string) (colabpage.Address, error) {
+	raw, err := hex.DecodeString(hash)
+	if err != nil || len(raw) != 32 || !colabmodel.ValidGeneratedID(page) {
+		return colabpage.Address{}, pageops.ErrEnded
+	}
+	a, err := s.store.FindAddress(ctx, page, [32]byte(raw), colabpage.PersonAddress)
+	return a, ended(err)
+}
+
 // StillOpen returns an address as it is now, or pageops.ErrEnded.
 func (s *Service) StillOpen(ctx context.Context, id string) (colabpage.Address, error) {
 	a, err := s.store.OpenAddress(ctx, id)

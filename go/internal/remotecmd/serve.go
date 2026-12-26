@@ -13,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/control"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/door"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/line"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/mount"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objecthub"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objects"
@@ -162,6 +163,9 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 			}
 			// The clock must come back also while nobody uses an agent or a board.
 			defer door.Every(ctx, time.Minute, func() { core.EnsureClock(stop.Load) })()
+			// Goes out only, and ends with the door: it lets nothing in.
+			sharing := line.New(func() (line.Target, error) { return sharingTarget(root) })
+			defer door.Beside(ctx, sharing.Run)()
 			site := door.NewSite(routes, cfg, door.NewPages(origin, machine.ID, window, prefix).WithPairing(pair))
 			site.Reads = door.NewReads(core.Executable())
 			site.Reads.Launch = launch
@@ -184,7 +188,7 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 				Origin: origin, Prefix: prefix, Invites: invites, Pairing: pair, Sessions: sessions,
 				Devices: devices, Approval: approval, Stop: stop, Objects: hub,
 				Diagnostics: site.Diagnostics.Snapshot, ValidTarget: door.ValidOpen,
-				Restart: restart,
+				Restart: restart, Sharing: sharing.State,
 			})
 			if err != nil {
 				return err

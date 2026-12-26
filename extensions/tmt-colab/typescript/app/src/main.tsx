@@ -17,8 +17,9 @@ document.body.classList.remove('guidance');
 const root = createRoot(document.getElementById('root')!);
 async function start() {
   // The serve marks the app for a person that a page is shared with (#8764).
-  if (document.querySelector('meta[name="tmt-colab-guest"]')) {
-    (await import('./guest-main.js')).startGuest(root);
+  const guest = document.querySelector<HTMLMetaElement>('meta[name="tmt-colab-guest"]');
+  if (guest) {
+    (await import('./guest-main.js')).startGuest(root, guest.content === 'person');
     return;
   }
   try {

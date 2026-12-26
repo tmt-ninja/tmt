@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -55,11 +56,13 @@ func Hosted(t *testing.T) *Carrier {
 		t.Helper()
 		line, err := lines.ReadString('\n')
 		must(t, err)
-		address, key, ok := strings.Cut(strings.TrimSpace(line), " ")
-		if !ok {
+		said := strings.Fields(line)
+		if len(said) != 4 {
 			t.Fatal("the runtime said", line)
 		}
-		return shares.Workspace{Name: "home", Address: address, Key: key, Hosted: true}
+		number, err := strconv.ParseUint(said[2], 10, 64)
+		must(t, err)
+		return shares.Workspace{Name: "home", Address: said[0], Key: said[1], Registration: number, Hosted: true, Access: &shares.Access{Person: said[3], Name: "Robin"}}
 	}
 	c := &Carrier{Workspace: started()}
 	c.Restart = func() shares.Workspace {

@@ -87,7 +87,10 @@ func discover(command string, projection control.Projection, asJSON bool, out *o
 			if err := clistyle.WriteSuccess(out, term, "Remote is running"); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintln(out, origin+path)
+			if _, err := fmt.Fprintln(out, origin+path); err != nil {
+				return err
+			}
+			_, err = fmt.Fprint(out, sharingSays(live))
 			return err
 		}
 	}
