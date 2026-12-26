@@ -1242,7 +1242,7 @@ export const text = {
     placeIn: 'Topic in',
     untitled: 'Untitled topic',
     /** An address that names more than one thing. */
-    choose: 'Choose a topic or a page',
+    choose: (pages: boolean) => (pages ? 'Choose a topic or a page' : 'Choose a topic'),
     chooseFrom: (code: string) => `More than one matches ${code}. Choose what you want to open.`,
     copyLink: (code: string) => `Copy link to ${code}`,
     copyReference: (code: string) => `Copy reference for ${code}`,
