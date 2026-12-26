@@ -1,5 +1,5 @@
 import { encodeBinary, text as bytes, textMerge } from '@tmt/colab-client';
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import type { BlockOp } from '../src/block-model.js';
 import { BlockTextSync, type Shown } from '../src/block-text-sync.js';
 import {
@@ -293,6 +293,37 @@ describe('a page of the page store in a tab', () => {
     a!.type(4, 0, '?');
     await settle([a!]);
     expect([owner.page.blocks[ID]!.text!.s, a!.drawn]).toEqual(['one!?', 'one!?']);
+  });
+
+  it('asks again whether a change may go when its connection was cut before it arrived', async () => {
+    const owner = new Owner('one');
+    const [a, b] = await open(owner, 2);
+    // As a topic on its own asks it: may this change go to the page as it is now?
+    const guard = vi.fn((blocks: Record<string, unknown>) => {
+      if (NEW in blocks) throw new SaveRefused('LEFT', '');
+    });
+    const text = (set: string): BlockOp => ({ op: 'text', id: OTHER, set, base: 'old' });
+    const lost = a!.channel.change([text('mine')], guard);
+    const refused = expect(lost).rejects.toMatchObject({ code: 'LEFT' });
+    const later = a!.channel.change([bold(ID, 0, 1)]);
+    a!.drop();
+    void b!.send([insert(NEW)]);
+    await settle([b!]);
+    const before = owner.page.blocks[OTHER];
+    await settle([a!, b!]);
+    await refused;
+    await later;
+    expect(guard).toHaveBeenCalledTimes(2);
+    expect(owner.page.blocks[OTHER]).toEqual(before);
+    expect(owner.page.blocks[ID]!.text!.marks).toHaveLength(1);
+    // One that arrived is not asked about again.
+    const asked = vi.fn();
+    const arrived = a!.channel.change([bold(ID, 1, 2)], asked);
+    expect(a!.step(true)).toBe(true);
+    a!.drop();
+    await settle([a!, b!]);
+    await arrived;
+    expect(asked).toHaveBeenCalledOnce();
   });
 
   it('keeps what was typed when the serve forgot the tab', async () => {
