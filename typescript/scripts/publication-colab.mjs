@@ -11,6 +11,7 @@ export const SPEC_HOLDS = {
   'acceptance/agent-attachments.spec.ts': withRemote,
   'acceptance/agent-pages.spec.ts': withRemote,
   'acceptance/agent-status.spec.ts': withRemote,
+  'acceptance/archived-topic.spec.ts': withRemote,
   'acceptance/archived-topics.spec.ts': withRemote,
   'acceptance/ask-again.spec.ts': withRemote,
   'acceptance/ask.spec.ts': withCore, // a question reaches the agent and tmt reply returns to the browser
@@ -83,6 +84,7 @@ export const SPEC_HOLDS = {
   'acceptance/thread-status.spec.ts': withRemote,
   'acceptance/titles.spec.ts': withRemote,
   'acceptance/topic-alone.spec.ts': withCore, // topic and page turns reach only their own agent
+  'acceptance/topic-archive.spec.ts': withRemote,
   'acceptance/topic-undo.spec.ts': withRemote,
   'acceptance/typing-busy.spec.ts': colabOnly,
   'acceptance/undo-slow-line.spec.ts': withRemote,
