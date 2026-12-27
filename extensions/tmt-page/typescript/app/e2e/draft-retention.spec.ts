@@ -122,12 +122,20 @@ test('a confirmed annotation waits for its admitted projection before opening th
   ).toHaveCount(0);
   await expect(discussionThread(page)).toHaveCount(0);
   const [record] = await call(page, 'discussionProof');
+  // What is typed meanwhile is the discussion's next message; Enter does not send it from here.
+  await input.fill('And one more thing.');
+  await input.press('Enter');
   await call(page, 'releaseQuestionView');
   const thread = discussionThread(page);
   await expect(thread.getByTestId('comment-entry')).toHaveCount(1);
   await expect(thread.getByTestId('comment-entry')).toContainText(body);
   await expect(annotation).toHaveCount(0);
   await expect(thread).toHaveAttribute('data-thread-id', record.threadId);
+  await expect(thread.getByRole('combobox', { name: 'Message', exact: true })).toHaveText(
+    'And one more thing.',
+    { useInnerText: true },
+  );
+  expect((await call(page, 'discussionProof'))[0].comments).toHaveLength(1);
   const words = await page.evaluate(() => {
     const seen = (window as any).sentWords as { shown: number; gone: number; stop: boolean };
     seen.stop = true;
