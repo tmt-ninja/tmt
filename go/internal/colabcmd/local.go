@@ -374,7 +374,7 @@ func (c *command) pageEdit(ctx context.Context, verb, selector string, args []st
 		if _, err := c.pageID(ctx, selector); err != nil {
 			return err
 		}
-		return fmt.Errorf("%w: Existing pages must use `tmt page patch`. Read `tmt page skill editing` for anchored edits; create a new page with `tmt page create --html --file`. Nothing was written.", errInputInvalid)
+		return fmt.Errorf("%w: Existing pages must use `tmt page patch`. Read `tmt page skill editing` for anchored edits; create a new page with `tmt page create --title TITLE --html --reason TEXT --file FILE`. Nothing was written.", errInputInvalid)
 	}
 	reason, given := flags["--reason"]
 	reason = strings.TrimSpace(reason)

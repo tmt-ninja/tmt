@@ -1351,7 +1351,7 @@ Question Send binds its ordinary answer comment to the registered ID before the 
 Ask cannot undo that answer; comment edits preserve the binding and last-answer deletion reopens an
 unhandled registration. No commenter writes an answered metadata state.
 
-`tmt page create --html --file` refuses live question blocks before commit and prints the empty-create,
+`tmt page create --title TITLE --html --reason TEXT --file FILE` refuses live question blocks before commit and prints the empty-create,
 per-question register and source-write sequence, using the file's IDs and admitted titles.
 There is no authored initial-registry input. Built-in `--template` creation instead fills
 question `data-agent` from the page's Owner and registers the template's questions in the
@@ -8614,7 +8614,7 @@ read-only. Deleted operands fail through the shared CLI resolver described above
 refuses an existing page with exit 1 and `COLAB_INPUT_INVALID`, naming
 `tmt page patch` and `tmt page skill editing`. It reads no source file or stdin,
 prepares no publication and changes nothing. `--replace` is unsupported. Create a new page with
-`tmt page create --html --file`; existing pages use anchored patches, even for large changes.
+`tmt page create --title TITLE --html --reason TEXT --file FILE`; existing pages use anchored patches, even for large changes.
 
 The shared source-publication owner used by `tmt page patch` and browser Save
 retains the title and prepares the replacement as an ordered batch of text deltas in the

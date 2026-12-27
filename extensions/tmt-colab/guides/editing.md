@@ -88,7 +88,7 @@ compare before trying again; never resend blindly.
 ## Existing pages use patch
 
 `tmt page write` refuses existing pages and directs you to `tmt page patch`. Use
-`tmt page create --html --file` for a new page. Even a large change must carry current anchors;
+`tmt page create --title TITLE --html --reason TEXT --file FILE` for a new page. Even a large change must carry current anchors;
 prefer several small find/replace pairs or diff hunks in one patch.
 
 Rename with `tmt page title PAGE TITLE`. Set the one-emoji icon beside the title with

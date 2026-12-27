@@ -314,7 +314,8 @@ func TestPageWriteRefusesBeforeInput(t *testing.T) {
 	before := run("read", id)["revision"].(string)
 	for _, file := range []string{"-", filepath.Join(t.TempDir(), "absent")} {
 		err := c.local(t.Context(), []string{"write", id[:8], "--file", file, "--strict", "--expected-revision", before})
-		if !errors.Is(err, errInputInvalid) || !strings.Contains(err.Error(), "tmt page patch") {
+		if !errors.Is(err, errInputInvalid) || !strings.Contains(err.Error(), "tmt page patch") ||
+			!strings.Contains(err.Error(), "tmt page create --title TITLE --html --reason TEXT --file FILE") {
 			t.Fatal(err)
 		}
 	}

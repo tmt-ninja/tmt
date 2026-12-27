@@ -133,7 +133,7 @@ function SettingsBar() {
 const reference: [string, string, string][] = [
   ['Open in browser', 'Serve and page create open a browser.', 'On'],
   ['Work in progress', 'Assigned to-do and in-progress tasks across all pages.', '3 per agent'],
-  ['GitHub repository', 'Where tmt page task github pushes tasks.', 'Not set'],
+  ['GitHub repository', 'Set with tmt page project set NAME --repo OWNER/REPO.', 'Not set'],
   ['Page expiry', 'Days without an edit, comment or reply before archive.', '30 days'],
 ];
 
