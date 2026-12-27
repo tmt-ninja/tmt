@@ -337,14 +337,14 @@ func templateQuestions(source string, meta object) error {
 		}
 		q := entries[block.ID]
 		if q == nil {
-			return errors.New("COLAB_QUESTION_UNREGISTERED")
+			return templateRefused("COLAB_QUESTION_UNREGISTERED")
 		}
 		target, _ := q["agent"].(object)
 		if target == nil {
 			target = agent
 		}
 		if who := strings.TrimSpace(block.Agent); who != "" && who != target["name"] && who != target["id"] {
-			return errors.New("COLAB_QUESTION_AGENT_MISMATCH")
+			return templateRefused("COLAB_QUESTION_AGENT_MISMATCH")
 		}
 	}
 	return nil
@@ -358,71 +358,98 @@ func SaveTemplate(ctx context.Context, root, exe, id, op, name string, desc *str
 		return nil, err
 	}
 	defer lock.Close()
-	var description, layout string
+	var mark object
+	var layout string
 	var rules int
 
 	out, err := Publish(ctx, root, exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
+		if mark, err = templateMark(v, name, desc); err != nil {
+			return nil, err
+		}
+		if err := templateNameFree(ctx, o, id, name); err != nil {
+			return nil, err
+		}
 		meta, _ := v.Content["meta"].(object)
-		if meta["pageType"] != nil {
-			return nil, errors.New("COLAB_TEMPLATE_UNSUPPORTED")
-		}
-		if !colabschema.TemplateSelector(name) {
-			return nil, errors.New("COLAB_TEMPLATE_NAME_INVALID")
-		}
-		for _, builtin := range colabschema.BuiltInTemplates() {
-			if name == builtin.Name {
-				return nil, errors.New("COLAB_TEMPLATE_NAME_RESERVED")
-			}
-		}
-		catalog, err := o.Store.Catalog(ctx, o.Key)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range catalog.Pages {
-			if row.ID == id {
-				continue
-			}
-			other, err := o.Read(ctx, row.ID)
-			if err != nil {
-				return nil, err
-			}
-			otherMeta, _ := other.Content["meta"].(object)
-			mark, _ := otherMeta["template"].(object)
-			if mark["name"] == name {
-				return nil, errors.New("COLAB_TEMPLATE_NAME_TAKEN")
-			}
-		}
-		src, _ := v.Content["html"].(string)
-		if err := templateQuestions(src, meta); err != nil {
-			return nil, err
-		}
 		layout, _ = meta["layout"].(string)
-		if layout == "" {
-			return nil, errors.New("COLAB_TEMPLATE_NEEDS_LAYOUT")
-		}
-		mark, _ := meta["template"].(object)
-		switch {
-		case desc != nil:
-			description = *desc
-		case mark != nil:
-			description, _ = mark["description"].(string)
-		default:
-			title, _ := meta["title"].(string)
-			description = templateDescription(title)
-		}
-		if !colabschema.ValidTemplateDescription(description) {
-			return nil, errors.New("COLAB_TEMPLATE_DESCRIPTION_INVALID")
-		}
+		src, _ := v.Content["html"].(string)
 		rules = len(TemplateRules(src))
-		if current, err := v.Template(); err == nil && current.Name == name && current.Description == description {
+		if current, err := v.Template(); err == nil && current.Name == name && current.Description == mark["description"] {
 			return nil, nil
 		}
-		edit := object{"kind": "template", "action": "template.set", "body": object{"name": name, "description": description}}
+		edit := object{"kind": "template", "action": "template.set", "body": mark}
 		attribute(edit, w.ID)
 		return o.PrepareContent(ctx, v, w, op, colabdecoder.ContentEdit{Structured: edit})
 	})
 	if err != nil {
 		return nil, err
 	}
-	return object{"pageId": id, "name": name, "description": description, "layout": layout, "rules": rules, "revision": out.Revision, "changed": out.Status == "committed"}, nil
+	return object{"pageId": id, "name": name, "description": mark["description"], "layout": layout, "rules": rules, "revision": out.Revision, "changed": out.Status == "committed"}, nil
+}
+
+// templateRefused is a reason that a page cannot be a template, by its code.
+type templateRefused string
+
+func (e templateRefused) Error() string { return string(e) }
+
+// templateNameFree refuses a name that another page has. The caller holds the
+// template lock until its own write commits.
+func templateNameFree(ctx context.Context, o *page.Owner, id, name string) error {
+	catalog, err := o.Store.Catalog(ctx, o.Key)
+	if err != nil {
+		return err
+	}
+	for _, row := range catalog.Pages {
+		if row.ID == id {
+			continue
+		}
+		other, err := o.Read(ctx, row.ID)
+		if err != nil {
+			return err
+		}
+		meta, _ := other.Content["meta"].(object)
+		mark, _ := meta["template"].(object)
+		if mark["name"] == name {
+			return templateRefused("COLAB_TEMPLATE_NAME_TAKEN")
+		}
+	}
+	return nil
+}
+
+// templateMark is what the page keeps as a template. Without a description it
+// keeps the one it has, else its title.
+func templateMark(v *page.View, name string, desc *string) (object, error) {
+	meta, _ := v.Content["meta"].(object)
+	if meta["pageType"] != nil {
+		return nil, templateRefused("COLAB_TEMPLATE_UNSUPPORTED")
+	}
+	if !colabschema.TemplateSelector(name) {
+		return nil, templateRefused("COLAB_TEMPLATE_NAME_INVALID")
+	}
+	for _, builtin := range colabschema.BuiltInTemplates() {
+		if name == builtin.Name {
+			return nil, templateRefused("COLAB_TEMPLATE_NAME_RESERVED")
+		}
+	}
+	src, _ := v.Content["html"].(string)
+	if err := templateQuestions(src, meta); err != nil {
+		return nil, err
+	}
+	if layout, _ := meta["layout"].(string); layout == "" {
+		return nil, templateRefused("COLAB_TEMPLATE_NEEDS_LAYOUT")
+	}
+	var description string
+	mark, _ := meta["template"].(object)
+	switch {
+	case desc != nil:
+		description = *desc
+	case mark != nil:
+		description, _ = mark["description"].(string)
+	default:
+		title, _ := meta["title"].(string)
+		description = templateDescription(title)
+	}
+	if !colabschema.ValidTemplateDescription(description) {
+		return nil, templateRefused("COLAB_TEMPLATE_DESCRIPTION_INVALID")
+	}
+	return object{"name": name, "description": description}, nil
 }

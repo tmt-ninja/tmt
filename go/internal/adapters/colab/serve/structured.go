@@ -96,6 +96,14 @@ func structuredEdit(f frame) (colabdecoder.ContentEdit, error) {
 				return invalid, colabstore.ErrInvalid
 			}
 			kind = "template"
+		case "template.set":
+			_, named := body["name"].(string)
+			description, described := body["description"]
+			_, words := description.(string)
+			if !named || described != words || described && len(body) != 2 || !described && len(body) != 1 {
+				return invalid, colabstore.ErrInvalid
+			}
+			kind = "template"
 		case "question.agent":
 			_, selected := body["selector"]
 			if body["id"] == nil || (selected && (!validSelector(body["selector"]) || len(body) != 2)) || (!selected && len(body) != 1) {

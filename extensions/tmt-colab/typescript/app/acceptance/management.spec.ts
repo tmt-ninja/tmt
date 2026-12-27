@@ -60,6 +60,51 @@ async function expectMountedManagementWrite(
 
 test.afterEach(disposeActiveWorlds);
 
+test('a page is saved as a template from its menu, changed and removed (#9694)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const browser = await pairBrowser(world, 'save-template');
+    const cli = (...args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const saved = () =>
+      (
+        cli('template', 'ls').templates as {
+          name: string;
+          summary: string;
+          source: string;
+          id?: string;
+        }[]
+      )
+        .filter((template) => template.source === 'space')
+        .map(({ name, summary, id }) => ({ name, summary, id }));
+    const created = createPage(world, 'Weekly plan', '<h2>Monday</h2><p>One action</p>');
+    const { pageId } = created;
+    const page = await openPage(door, browser, created);
+    await (await pageAction(page, 'Save as template…')).click();
+    const save = page.getByRole('dialog', { name: 'Save as template' });
+    await save.getByRole('textbox', { name: 'Name' }).fill('weekly');
+    await save.getByRole('textbox', { name: 'Description' }).fill('A plan for each week');
+    await save.getByRole('button', { name: 'Save as template', exact: true }).click();
+    await expect(save).toHaveCount(0);
+    expect(saved()).toEqual([{ name: 'weekly', summary: 'A plan for each week', id: pageId }]);
+
+    await (await pageAction(page, 'Template settings…')).click();
+    const settings = page.getByRole('dialog', { name: 'Template settings' });
+    await expect(settings.getByRole('textbox', { name: 'Name' })).toHaveValue('weekly');
+    await settings.getByRole('textbox', { name: 'Name' }).fill('monday');
+    await settings.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(settings).toHaveCount(0);
+    expect(saved()).toEqual([{ name: 'monday', summary: 'A plan for each week', id: pageId }]);
+
+    await (await pageAction(page, 'Remove template')).click();
+    const remove = page.getByRole('dialog', { name: 'Remove template' });
+    await remove.getByRole('button', { name: 'Remove template', exact: true }).click();
+    await expect(remove).toHaveCount(0);
+    expect(saved()).toEqual([]);
+    expect(cli('read', pageId).source).toContain('One action');
+  });
+});
+
 for (const template of ['report', 'weekly'] as const) {
   test(`Work creates a durable HTML page from the ${template} template (#8439)`, async () => {
     await withWorld(async (world) => {

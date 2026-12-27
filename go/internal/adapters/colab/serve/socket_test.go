@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -975,6 +976,101 @@ func TestTemplateClearResetsDefaultOnlyAfterCommit(t *testing.T) {
 	if result := clear(74, after.Revision); result["code"] != "COLAB_TEMPLATE_UNKNOWN" {
 		t.Fatal(result)
 	}
+}
+
+func TestABrowserSavesAPageAsATemplate(t *testing.T) {
+	f := start(t)
+	create := func(page int, content object) {
+		t.Helper()
+		f.writer.Lock()
+		defer f.writer.Unlock()
+		must(t, f.owner.Create(t.Context(), id(page), f.local, content))
+	}
+	layout := func(title string) object { return object{"title": title, "layout": "column"} }
+	taken := layout("Other")
+	taken["template"] = object{"name": "weekly", "description": "Brief"}
+	create(1, object{"html": "<p>keep this</p>", "meta": layout("Planning")})
+	create(2, object{"html": "<p>other</p>", "meta": taken})
+	read := func() *page.View {
+		t.Helper()
+		f.writer.Lock()
+		defer f.writer.Unlock()
+		v, err := f.owner.Read(t.Context(), id(1))
+		must(t, err)
+		return v
+	}
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	op := 70
+	set := func(body object) object {
+		t.Helper()
+		op++
+		f.send(t, c, "metadata", object{"operationId": id(op), "expectedRevision": read().Revision, "action": "template.set", "body": body})
+		return receive(t, c, "metadataresult")
+	}
+	for _, tc := range []struct{ name, description, code string }{
+		{"weekly", "", "NAME_TAKEN"},
+		{"board", "", "NAME_RESERVED"},
+		{"New", "", "NAME_INVALID"},
+		{"plan", " blank", "DESCRIPTION_INVALID"},
+	} {
+		if got := set(object{"name": tc.name, "description": tc.description}); got["state"] != "rejected" || got["code"] != "COLAB_TEMPLATE_"+tc.code {
+			t.Fatal(tc, got)
+		}
+	}
+	mark := func() object {
+		t.Helper()
+		v, _ := read().Content["meta"].(object)["template"].(object)
+		return v
+	}
+	if mark() != nil {
+		t.Fatal(mark())
+	}
+	for _, tc := range []struct {
+		body, want object
+		state      string
+	}{
+		{object{"name": "plan"}, object{"name": "plan", "description": "Planning"}, "committed"},
+		{object{"name": "plan", "description": "Planning"}, object{"name": "plan", "description": "Planning"}, "unchanged"},
+		{object{"name": "monthly", "description": "Each month"}, object{"name": "monthly", "description": "Each month"}, "committed"},
+		{object{"name": "monthly", "description": ""}, object{"name": "monthly", "description": ""}, "committed"},
+	} {
+		if got := set(tc.body); got["state"] != tc.state || !reflect.DeepEqual(mark(), tc.want) {
+			t.Fatal(tc, got, mark())
+		}
+	}
+	if read().Content["html"] != "<p>keep this</p>" {
+		t.Fatal(read().Content)
+	}
+	row, err := FindTemplate(t.Context(), f.root, f.exe, "monthly")
+	if err != nil || row.ID != id(1) {
+		t.Fatal(row, err)
+	}
+	// An edit sent again keeps its outcome when another page has the name by then.
+	first := object{"operationId": id(80), "expectedRevision": read().Revision, "action": "template.set", "body": object{"name": "plan"}}
+	f.send(t, c, "metadata", first)
+	if got := receive(t, c, "metadataresult"); got["state"] != "committed" {
+		t.Fatal(got)
+	}
+	if got := set(object{"name": "monday"}); got["state"] != "committed" {
+		t.Fatal(got)
+	}
+	_, err = SaveTemplate(t.Context(), f.root, f.exe, id(2), id(91), "plan", nil)
+	must(t, err)
+	f.send(t, c, "metadata", first)
+	if got := receive(t, c, "metadataresult"); got["state"] != "committed" || mark()["name"] != "monday" {
+		t.Fatal(got, mark())
+	}
+	// The command line and the browser take the same two locks in the same order.
+	saved := make(chan error, 1)
+	go func() {
+		_, err := SaveTemplate(context.Background(), f.root, f.exe, id(2), id(90), "yearly", nil)
+		saved <- err
+	}()
+	if got := set(object{"name": "quarterly"}); got["state"] != "committed" {
+		t.Fatal(got)
+	}
+	must(t, <-saved)
 }
 
 func TestSubpageCreationAndReplay(t *testing.T) {
