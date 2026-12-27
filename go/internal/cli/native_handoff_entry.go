@@ -35,7 +35,7 @@ func registerNativeHandoffEntryGrammar() {
 		},
 		values: map[string][]string{
 			"handoff-version": {"1", "2", "3", "4"},
-			"product":         {"cli", "ops", "remote", "colab", "digest"},
+			"product":         {"cli", "ops", "remote", "page", "digest"},
 		},
 	}
 	schema := grammar.child("__native-schema")

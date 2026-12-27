@@ -25,7 +25,6 @@ test('a comment that asks an agent becomes a to-do the agent checks', async () =
         world,
         colab,
         [
-          'page',
           'create',
           '--title',
           'Toolbar',
@@ -42,7 +41,7 @@ test('a comment that asks an agent becomes a to-do the agent checks', async () =
         '<p>Draft.</p>',
       ),
     ) as { pageId: string; path: string };
-    run(world, colab, ['page', 'convert', created.pageId, '--yes', '--json']);
+    run(world, colab, ['convert', created.pageId, '--yes', '--json']);
     const paragraph = (
       JSON.parse(
         run(world, colab, [
@@ -82,7 +81,7 @@ test('a comment that asks an agent becomes a to-do the agent checks', async () =
     await until(() => agent.received().length === 1, 'one delivery to the agent');
     const message = String(agent.received()[0]!.message);
     expect(message).toContain(`Block ${paragraph}: The mockup sits against the switcher.`);
-    const check = /tmt colab block props ([0-9a-f-]{36}) ([0-9a-f-]{36}) --set checked=true/.exec(
+    const check = /tmt page block props ([0-9a-f-]{36}) ([0-9a-f-]{36}) --set checked=true/.exec(
       message,
     );
     expect(check?.[1]).toBe(created.pageId);
@@ -154,7 +153,7 @@ for (const task of ['heading actions', 'annotation'] as const)
       world.linkExtensions();
       const cli = (args: string[]) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-      const created = cli(['page', 'create', '--title', 'Keyboard review', '--no-open']);
+      const created = cli(['create', '--title', 'Keyboard review', '--no-open']);
       for (const title of ['Overview', 'Details', 'Decisions'])
         cli(['block', 'insert', created.pageId, '--type', 'heading', '--text', title]);
       const paragraph = cli([
@@ -329,7 +328,6 @@ async function remoteEditPage(world: AcceptanceWorld, width: number) {
   await page.setViewportSize({ width, height: 844 });
   const { pageId, path } = JSON.parse(
     run(world, world.binaries.colab, [
-      'page',
       'create',
       '--title',
       'Concurrent review',
@@ -456,7 +454,7 @@ test('remote deletion preserves typing until the person keeps or discards the dr
     const { page } = await pairBrowser(world, 'concurrent-editor');
     const cli = (...args: string[]) => run(world, world.binaries.colab, [...args, '--json']);
     const created = JSON.parse(
-      cli('page', 'create', '--title', 'Release checklist', '--structured', '--no-open'),
+      cli('create', '--title', 'Release checklist', '--structured', '--no-open'),
     );
     const insert = (text: string): string =>
       JSON.parse(cli('block', 'insert', created.pageId, '--type', 'paragraph', '--text', text))
@@ -538,7 +536,7 @@ test('past a combine every batch lands at once', async () => {
     const { page } = await pairBrowser(world, 'combine-author');
     const colab = world.binaries.colab;
     const cli = (...args: string[]) => JSON.parse(run(world, colab, [...args, '--json']));
-    const created = cli('page', 'create', '--title', 'Combined', '--structured', '--no-open') as {
+    const created = cli('create', '--title', 'Combined', '--structured', '--no-open') as {
       pageId: string;
       path: string;
     };
@@ -581,7 +579,7 @@ test('typing at a block or cell byte limit keeps the last allowed key after relo
     world.linkExtensions();
     const cli = (args: string[], input?: string) => run(world, world.binaries.colab, args, input);
     const { pageId, path } = JSON.parse(
-      cli(['page', 'create', '--title', 'Full fields', '--no-open', '--json']),
+      cli(['create', '--title', 'Full fields', '--no-open', '--json']),
     );
     const paragraph = crypto.randomUUID(),
       table = crypto.randomUUID(),
@@ -621,7 +619,7 @@ test('typing at a block or cell byte limit keeps the last allowed key after relo
       [
         page.locator(`[data-block-id="${paragraph}"]`),
         blockText,
-        'This edit is too large to save. Try removing a large selection, or use the block menu to delete the block or change its type. To edit its text from the CLI, use tmt colab block text.',
+        'This edit is too large to save. Try removing a large selection, or use the block menu to delete the block or change its type. To edit its text from the CLI, use tmt page block text.',
       ],
       [
         page.locator(`[data-cell-row="${row}"]`),
@@ -663,7 +661,7 @@ test('typing at a block or cell byte limit keeps the last allowed key after relo
     await field.pressSequentially('Z');
     await expect(
       page.getByText(
-        'This edit is too large to save. Try removing a large selection, or use the block menu to delete the block or change its type. To edit its text from the CLI, use tmt colab block text.',
+        'This edit is too large to save. Try removing a large selection, or use the block menu to delete the block or change its type. To edit its text from the CLI, use tmt page block text.',
         {
           exact: true,
         },
@@ -738,7 +736,7 @@ test('a page icon reaches the page, the bar and the list, and the owner changes 
     const browser = await pairBrowser(world, 'icon-owner');
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const created = cli(['page', 'create', '--title', 'Icon page', '--no-open']);
+    const created = cli(['create', '--title', 'Icon page', '--no-open']);
     for (const [label, props] of [
       ['First', { checked: true }],
       ['Second', {}],
@@ -763,7 +761,7 @@ test('a page icon reaches the page, the bar and the list, and the owner changes 
       '--text',
       Array.from({ length: 40 }, (_, index) => `Release note ${index + 1}`).join('\n'),
     ]);
-    cli(['page', 'icon', created.pageId, '🚀']);
+    cli(['icon', created.pageId, '🚀']);
     const summary = () =>
       cli(['ls', '--work']).pages.find((row: { pageId: string }) => row.pageId === created.pageId)
         ?.summary;
@@ -792,7 +790,7 @@ test('a page icon reaches the page, the bar and the list, and the owner changes 
     await expect(page.locator('.page-list-icon').first()).toHaveText('🧭');
     // The CLI clears it; the page follows.
     await page.goto(new URL(created.path, door.origin).href);
-    cli(['page', 'icon', created.pageId, '--clear']);
+    cli(['icon', created.pageId, '--clear']);
     await expect(tile).toHaveAccessibleName('Add page icon');
     await expect(tile).toHaveCSS('border-top-style', 'dashed');
     expect(summary()?.icon).toBeUndefined();

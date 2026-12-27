@@ -107,6 +107,14 @@ func (s *shell) snapshot(parent context.Context) []module {
 	}
 	return compose(s.origin, s.base, valid)
 }
+func (s *shell) pageRoot(ctx context.Context) string {
+	if s.source.SocketIdentity("colab") != nil && !slices.ContainsFunc(s.snapshot(ctx), func(m module) bool {
+		return m.Extension == "colab" && m.pageRoute
+	}) {
+		return "/colab"
+	}
+	return mount.PageRoot
+}
 func compose(origin, base string, valid map[string]*declaration) []module {
 	remote := origin + "/remote/"
 	modules := []module{{Extension: "remote", display: display{NeedsYou: new(uint16(0)), navigation: navigation{
@@ -124,7 +132,7 @@ func compose(origin, base string, valid map[string]*declaration) []module {
 	}
 	for name, d := range valid {
 		root := base + name + "/"
-		modules = append(modules, module{display: d.display, Extension: name}.resolve(origin, root))
+		modules = append(modules, module{display: d.display, Extension: name, pageRoute: d.PageRoute}.resolve(origin, root))
 		for _, extra := range d.Modules {
 			m := module{Extension: name, Module: extra.ID, display: display{navigation: extra.navigation}}
 			if f := extra.RootAppFamily; f != nil && claims[*f] == 1 {

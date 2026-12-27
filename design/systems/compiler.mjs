@@ -189,7 +189,7 @@ export function validateCapabilities(bundle, prefixed = true) {
 
 /**
  * The release bundle: the system's tokens and every component, named by its own SHA-256. It also
- * carries what an agent reads to use the release (`tmt colab design show`): the principles and
+ * carries what an agent reads to use the release (`tmt page design show`): the principles and
  * each component's examples, with the system's own tags.
  */
 export async function buildBundle(system, config, components, sha256Hex, userLibraries = []) {

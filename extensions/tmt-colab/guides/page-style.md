@@ -1,6 +1,6 @@
 ## Block page look
 
-Use heading, paragraph, table and callout blocks for the document. Put product markup in a mockup block. Add the blocks together with `tmt colab block batch`.
+Use heading, paragraph, table and callout blocks for the document. Put product markup in a mockup block. Add the blocks together with `tmt page block batch`.
 
 ## Legacy HTML styling
 
@@ -11,7 +11,7 @@ editorial look. Set both a body background and a text colour, or neither. The
 [HTML walkthrough](legacy-html.md) for layouts and [components](components.md) for samples.
 ## Tailwind utilities
 
-Utilities compile with Colab's roles, such as `text-secondary bg-sheet border-rule flex gap-2`.
+Utilities compile with the design system's roles, such as `text-secondary bg-sheet border-rule flex gap-2`.
 Use them around and between design-system components, never to restyle a component's inside
 (its own classes and parts stay as published). Use an inline `style` only for a one-off value the
 theme cannot express. Do not use a colour Tailwind's default palette names (`bg-blue-500`): it does not exist
@@ -22,11 +22,11 @@ here. Write each class name in full (a lookup of complete names, never `text-${s
 React pages use the frame's paper colour. Code scrolls inside its block.
 Use the focus colour for rings or outlines.
 
-Colab already shows the brand, page title and actions. Do not add a site header,
+The app already shows the brand, page title and actions. Do not add a site header,
 navigation, product mark or wordmark, or any sticky or fixed bar. Begin with the
-content; the user sees one Colab header.
+content; the user sees one page header.
 
-Colab sets root data-theme (light or dark) before scripts and on live changes,
+The app sets root data-theme (light or dark) before scripts and on live changes,
 overwriting any author-pinned value, and the design tokens follow it: colour with the `--tmt-ui-*`
 variables. CSS keyed only on prefers-color-scheme follows the OS.
 
@@ -35,10 +35,10 @@ the scheme you paint (a page painted light stays light under a dark viewer). Aut
 backgrounds. A downloaded `page.standalone.html` carries the design system and follows the OS.
 
 Use [answer-block markup](questions.md) for questions: one topic/section per
-`tmt-questions` group, with long explanatory prose outside the group. Colab draws
+`tmt-questions` group, with long explanatory prose outside the group. The app draws
 the tabs, state, choice tiles and Send controls; do not hand-build forms or import
 the React browser leaf into authored HTML. The group heading inherits page ink;
-its muted `Q:` prefix and the pinned light answer card are supplied by Colab.
+its muted `Q:` prefix and the pinned light answer card are supplied by Pages.
 
 <!-- BEGIN generated page style -->
 
@@ -57,7 +57,7 @@ its muted `Q:` prefix and the pinned light answer card are supplied by Colab.
   .waiting { color: var(--tmt-ui-color-waiting); }
 }
 </style>
-<!-- Examples to copy with fresh UUIDs (this comment is inert); see tmt colab skill legacy-html
+<!-- Examples to copy with fresh UUIDs (this comment is inert); see tmt page skill legacy-html
 <tmt-questions data-id="20000000-0000-4000-8000-000000000001">
   <p data-title>One decision</p>
   <tmt-question data-id="10000000-0000-4000-8000-000000000001" data-kind="single" data-agent="Your agent name">

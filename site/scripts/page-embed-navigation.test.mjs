@@ -7,8 +7,8 @@ import ts from "typescript";
 // Execute the component's actual activation callbacks with controlled state.
 // This covers the synchronous pending-ref window before React renders busy.
 const file = ts.createSourceFile(
-  "ColabEmbed.tsx",
-  readFileSync(new URL("../src/components/colab-embed/ColabEmbed.tsx", import.meta.url), "utf8"),
+  "PagesEmbed.tsx",
+  readFileSync(new URL("../src/components/page-embed/PagesEmbed.tsx", import.meta.url), "utf8"),
   ts.ScriptTarget.Latest,
   true,
   ts.ScriptKind.TSX,
@@ -46,7 +46,7 @@ function clickHandler(attribute, value) {
   return handlers[0];
 }
 for (const [name, attribute, value, destination] of [
-  ["Details", "aria-label", "Colab details", null],
+  ["Details", "aria-label", "Pages details", null],
   ["annotation marker", "className", "ce-marker", "next-thread"],
   ["Details thread link", "className", "ce-thread-link", "next-thread"],
 ]) {

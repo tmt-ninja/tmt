@@ -22,13 +22,13 @@ import (
 func TestPageCheckAndPatchReportUnresolvedReferences(t *testing.T) {
 	c, run := testLocalCommand(t)
 	c.stdin = strings.NewReader("<h1>References</h1>")
-	id := run("page", "create", "--html", "--reason", "Refs", "--layout", "column", "--title", "Refs", "--file", "-", "--no-open")["pageId"].(string)
+	id := run("create", "--html", "--reason", "Refs", "--layout", "column", "--title", "Refs", "--file", "-", "--no-open")["pageId"].(string)
 	source := "<p>intro</p>\n<img src=\"colab-attachment:0123abcd\" alt=\"prefix\">\n<img src=\"colab-attachment:10000000-0000-4000-8000-000000000999\" alt=\"full\">\n"
 	file := filepath.Join(t.TempDir(), "refs.html")
 	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if out := run("page", "check", file); out["ok"] != true || out["format"] != "tmt-colab-page-check" {
+	if out := run("check", file); out["ok"] != true || out["format"] != "tmt-colab-page-check" {
 		t.Fatal(out)
 	}
 	lines := func(err error) [][2]any {
@@ -49,7 +49,7 @@ func TestPageCheckAndPatchReportUnresolvedReferences(t *testing.T) {
 	}
 	// A new page has no attachments: create --strict refuses the same two.
 	c.stdin = strings.NewReader(source)
-	if got := lines(c.local(t.Context(), []string{"page", "create", "--html", "--reason", "Refs", "--layout", "column", "--title", "Strict", "--file", "-", "--no-open", "--strict"})); fmt.Sprint(got) != want {
+	if got := lines(c.local(t.Context(), []string{"create", "--html", "--reason", "Refs", "--layout", "column", "--title", "Strict", "--file", "-", "--no-open", "--strict"})); fmt.Sprint(got) != want {
 		t.Fatal(got)
 	}
 	base := "<h1>References</h1>"
@@ -61,11 +61,11 @@ func TestPageCheckAndPatchReportUnresolvedReferences(t *testing.T) {
 		c.stdin = strings.NewReader(source)
 		return args
 	}
-	before := run("page", "read", id)
+	before := run("read", id)
 	if got := lines(c.local(t.Context(), patch(true))); fmt.Sprint(got) != want {
 		t.Fatal(got)
 	}
-	if after := run("page", "read", id); after["revision"] != before["revision"] {
+	if after := run("read", id); after["revision"] != before["revision"] {
 		t.Fatal("a strict refusal wrote", after["revision"])
 	}
 	written := run(patch(false)...)
@@ -82,16 +82,16 @@ func TestPageCheckAndPatchReportUnresolvedReferences(t *testing.T) {
 func TestPageCreatorSetsTheOwner(t *testing.T) {
 	c, run := testLocalCommand(t)
 	c.stdin = strings.NewReader("<p>Creator</p>")
-	id := run("page", "create", "--html", "--reason", "Creator", "--layout", "column", "--title", "Creator", "--file", "-", "--no-open")["pageId"].(string)
+	id := run("create", "--html", "--reason", "Creator", "--layout", "column", "--title", "Creator", "--file", "-", "--no-open")["pageId"].(string)
 	const agent = "10000000-0000-4000-8000-000000000777"
-	if out := run("page", "creator", id, agent); out["changed"] != true {
+	if out := run("creator", id, agent); out["changed"] != true {
 		t.Fatal(out)
 	}
 	owner := object{"id": agent, "name": agent}
-	if read := run("page", "read", id); fmt.Sprint(read["owner"]) != fmt.Sprint(owner) || read["meta"].(object)["creator"] != nil {
+	if read := run("read", id); fmt.Sprint(read["owner"]) != fmt.Sprint(owner) || read["meta"].(object)["creator"] != nil {
 		t.Fatal(read["meta"])
 	}
-	if out := run("page", "set", id, "--owner", agent); out["changed"] != false {
+	if out := run("set", id, "--owner", agent); out["changed"] != false {
 		t.Fatal(out)
 	}
 }
@@ -139,11 +139,11 @@ func TestUnifiedDiffPublication(t *testing.T) {
 	c, run := testLocalCommand(t)
 	const source = "<h1>Plan</h1>\n<p>Keep</p>\n<p>Old</p>"
 	c.stdin = strings.NewReader(source)
-	id := run("page", "create", "--html", "--layout", "column", "--reason", "Patch", "--title", "Plan", "--file", "-", "--no-open")["pageId"].(string)
-	read := func() object { return run("page", "read", id) }
+	id := run("create", "--html", "--layout", "column", "--reason", "Patch", "--title", "Plan", "--file", "-", "--no-open")["pageId"].(string)
+	read := func() object { return run("read", id) }
 	before := read()["revision"].(string)
 	patch := func(flags ...string) error {
-		return c.local(t.Context(), append([]string{"page", "patch", id}, flags...))
+		return c.local(t.Context(), append([]string{"patch", id}, flags...))
 	}
 	const first = "@@ -1 +1 @@\n-<h1>Plan</h1>\n+<h1>Next</h1>\n"
 	c.stdin = strings.NewReader(first + "@@ -3 +3 @@\n-stale\n+new\n")
@@ -169,13 +169,13 @@ func TestUnifiedDiffPublication(t *testing.T) {
 	if err := os.WriteFile(file, []byte(first+"@@ -3 +3 @@\n-<p>Old</p>\n\\ No newline at end of file\n+<p>New</p>\n\\ No newline at end of file\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	result := run("page", "patch", id, "--diff="+file, "--expected-revision", before)
+	result := run("patch", id, "--diff="+file, "--expected-revision", before)
 	now := read()
 	if result["changed"] != true || now["revision"] != result["revision"] || now["revision"] == before || now["source"] != "<h1>Next</h1>\n<p>Keep</p>\n<p>New</p>" {
 		t.Fatal(now, result)
 	}
 	c.stdin = strings.NewReader("@@ -2 +2 @@\n <p>Keep</p>\n")
-	if noop := run("page", "patch", id, "--diff", "-"); noop["changed"] != false || noop["revision"] != now["revision"] {
+	if noop := run("patch", id, "--diff", "-"); noop["changed"] != false || noop["revision"] != now["revision"] {
 		t.Fatal(noop)
 	}
 }
@@ -217,7 +217,7 @@ func TestPatchReevaluatesAfterConcurrentPublication(t *testing.T) {
 			c, run := testLocalCommand(t)
 			ctx := t.Context()
 			c.stdin = strings.NewReader("<p>Draft</p>")
-			id := run("page", "create", "--html", "--reason", "Review", "--layout", "column", "--file", "-", "--title", "Race", "--no-open")["pageId"].(string)
+			id := run("create", "--html", "--reason", "Review", "--layout", "column", "--file", "-", "--title", "Race", "--no-open")["pageId"].(string)
 			s, err := serve.Bind(ctx, c.root, c.exe, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -242,7 +242,7 @@ func TestPatchReevaluatesAfterConcurrentPublication(t *testing.T) {
 					if err == nil && attempts == 1 {
 						// A second CLI commits after this snapshot was signed, before
 						// the socket receives it. No scheduler or timing assumptions.
-						run("page", "patch", id, "--find", tc.find, "--replace", tc.replace)
+						run("patch", id, "--find", tc.find, "--replace", tc.replace)
 					}
 					return prepared, err
 				})
@@ -254,7 +254,7 @@ func TestPatchReevaluatesAfterConcurrentPublication(t *testing.T) {
 			if !errors.Is(err, tc.err) || attempts != wantAttempts {
 				t.Fatal(attempts, out, err)
 			}
-			got := run("page", "read", id)
+			got := run("read", id)
 			if got["source"] != tc.want {
 				t.Fatal(got)
 			}

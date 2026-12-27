@@ -98,7 +98,7 @@ func (c *command) attachment(ctx context.Context, args []string) error {
 			return err
 		}
 		slot = staged.Slot
-		fmt.Fprintf(os.Stderr, "slot %s (if this is interrupted: tmt colab attachment attach %s --resume %s)\n", slot, id, slot)
+		fmt.Fprintf(os.Stderr, "slot %s (if this is interrupted: tmt page attachment attach %s --resume %s)\n", slot, id, slot)
 		request["sha256"] = hex.EncodeToString(digest[:])
 	}
 	request["slot"] = slot
@@ -111,13 +111,13 @@ func (c *command) attachment(ctx context.Context, args []string) error {
 			return err
 		}
 		if refused.code == pageowner.ErrShared.Error() {
-			fmt.Fprintf(os.Stderr, "Nothing was attached. The file waits here. When the page is no longer shared, run: tmt colab attachment attach %s --resume %s\n", id, slot)
+			fmt.Fprintf(os.Stderr, "Nothing was attached. The file waits here. When the page is no longer shared, run: tmt page attachment attach %s --resume %s\n", id, slot)
 			return err
 		}
 		if refused.code == "COLAB_STATE_MISSING" {
-			return says(err, "This page has no unfinished upload %q, so nothing was attached. tmt colab attachment pending lists them. To add a file, run tmt colab attachment attach PAGE FILE.", slot)
+			return says(err, "This page has no unfinished upload %q, so nothing was attached. tmt page attachment pending lists them. To add a file, run tmt page attachment attach PAGE FILE.", slot)
 		}
-		fmt.Fprintf(os.Stderr, "The outcome is uncertain. Rerun to finish without a second upload: tmt colab attachment attach %s --resume %s\n", id, slot)
+		fmt.Fprintf(os.Stderr, "The outcome is uncertain. Rerun to finish without a second upload: tmt page attachment attach %s --resume %s\n", id, slot)
 		return err
 	}
 	if !c.json {

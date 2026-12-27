@@ -1,16 +1,16 @@
 {
   "id": "QA-157",
   "title": "The files of a page go with it when it is shared",
-  "area": "colab",
+  "area": "page",
   "severity": "high",
   "origin": [
     8980
   ],
   "start": [
-    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Pages app, and two browser profiles. No provider account is used.",
     "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
     "The case knows the service by SHARE alone and never looks into its process, folder or computer. So it runs in the same way against a service on this computer and a deployed one.",
-    "The page shows three pictures and two other files, one of them at the present size limit of Colab. It also has a file that no block shows any more, one in its Chat and one in a comment, and older versions."
+    "The page shows three pictures and two other files, one of them at the current file size limit. It also has a file that no block shows any more, one in its Chat and one in a comment, and older versions."
   ],
   "steps": [
     "Read what the Share panel and the command say before the address exists. Share the page.",

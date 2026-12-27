@@ -15,29 +15,30 @@ import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
 
-test('Colab help lists one form per command and shows how to edit HTML', async () => {
+test('Pages help lists each command once and shows how to edit HTML', async () => {
   await withWorld(async (world) => {
     world.linkExtensions();
-    const cli = (...args: string[]) => run(world, world.binaries.tmt, ['colab', ...args]);
-    const page = cli('page', '--help');
-    const commands = [...page.matchAll(/^(?:Usage: | +)tmt colab page (\S+)/gm)].map((m) => m[1]);
+    const cli = (...args: string[]) => run(world, world.binaries.tmt, ['page', ...args]);
+    const page = cli('--help');
+    const commands = page.match(/^Commands: (.+)$/m)?.[1].split(', ') ?? [];
+    expect(commands).not.toContain('page');
     expect(commands).toEqual(expect.arrayContaining(['read', 'patch', 'write', 'create', 'check']));
     expect(new Set(commands).size).toBe(commands.length);
     expect(page).not.toContain('colab serve');
-    expect(cli('page', 'write', '-h')).toContain('Use tmt colab page patch');
-    expect(cli('page', 'create', '--help')).toContain('--html');
-    expect(cli('page', 'check', '--help')).toContain('check FILE [--page PAGE]');
-    const read = cli('page', 'read', '--help');
-    const patch = cli('page', 'patch', '--help');
+    expect(cli('write', '-h')).toContain('Use tmt page patch');
+    expect(cli('create', '--help')).toContain('--html');
+    expect(cli('check', '--help')).toContain('check FILE [--page PAGE]');
+    const read = cli('read', '--help');
+    const patch = cli('patch', '--help');
     expect(read).toContain('--grep TEXT');
-    expect(read).toContain("Example: tmt colab page read PAGE --grep '09:00'");
+    expect(read).toContain("Example: tmt page read PAGE --grep '09:00'");
     expect(patch).toContain('--range-sha256 HASH');
-    expect(patch).toContain("Example: tmt colab page patch PAGE --find '09:00' --replace '10:00'");
-    for (const flags of [[], ['--help']]) {
-      expect(() => cli('page', 'export', ...flags)).toThrow(
-        /Unknown page command "export".*one of: .*read, patch.*tmt colab export PAGE/,
-      );
-    }
+    expect(patch).toContain("Example: tmt page patch PAGE --find '09:00' --replace '10:00'");
+    expect(cli('export', '--help')).toContain('tmt page export PAGE');
+    expect(() => cli('page', 'create', '--help')).toThrow(
+      /Unknown page command "page".*tmt page --help/,
+    );
+    expect(() => cli('page', 'export')).toThrow(/tmt page --help/);
     expect(cli('block', '--help')).toContain('block retype PAGE');
     expect(cli('question', '--help')).toContain('question reask PAGE');
     expect(cli('threads', '--help')).toContain('threads resolve PAGE THREAD');
@@ -52,19 +53,19 @@ test('Colab help lists one form per command and shows how to edit HTML', async (
 test('an installed Colab upgrade restarts its owned door on the same link and admits the new CLI', async () => {
   await withWorld(async (world) => {
     world.linkExtensions();
-    const lib = path.join(world.root, 'lib/tmt-colab');
+    const lib = path.join(world.root, 'lib/tmt-page');
     const old = path.join(lib, 'releases/old');
     const next = path.join(lib, 'releases/next');
     fs.mkdirSync(old, { recursive: true });
     fs.mkdirSync(next);
-    fs.copyFileSync(world.binaries.colab, path.join(old, 'tmt-colab'));
-    fs.chmodSync(path.join(old, 'tmt-colab'), 0o755);
+    fs.copyFileSync(world.binaries.colab, path.join(old, 'tmt-page'));
+    fs.chmodSync(path.join(old, 'tmt-page'), 0o755);
     fs.writeFileSync(
       path.join(old, 'receipt.json'),
       JSON.stringify({ version: 'running-fixture' }),
     );
     fs.symlinkSync('releases/old', path.join(lib, 'current'));
-    const colab = world.spawn('installed-colab', path.join(old, 'tmt-colab'), [
+    const colab = world.spawn('installed-colab', path.join(old, 'tmt-page'), [
       'serve',
       '--json',
       '--no-open',
@@ -87,12 +88,12 @@ test('an installed Colab upgrade restarts its owned door on the same link and ad
 if [ "$2" = '--upgrade-check' ]; then printf '%s\\n' ${word(JSON.stringify(prepared))}; exit 0; fi
 exec ${word(world.binaries.colab)} "$@"
 `;
-    fs.writeFileSync(path.join(next, 'tmt-colab'), program, { mode: 0o755 });
+    fs.writeFileSync(path.join(next, 'tmt-page'), program, { mode: 0o755 });
     fs.writeFileSync(
       path.join(next, 'receipt.json'),
       JSON.stringify({
         version: prepared.version,
-        file_sha256: { 'tmt-colab': createHash('sha256').update(program).digest('hex') },
+        file_sha256: { 'tmt-page': createHash('sha256').update(program).digest('hex') },
       }),
     );
     fs.unlinkSync(path.join(lib, 'current'));
@@ -123,13 +124,12 @@ exec ${word(world.binaries.colab)} "$@"
       '<p id="body">After upgrade</p>',
     );
     expect(
-      JSON.parse(run(world, world.binaries.colab, ['page', 'read', created.pageId, '--json']))
-        .source,
+      JSON.parse(run(world, world.binaries.colab, ['read', created.pageId, '--json'])).source,
     ).toBe('<p id="body">After upgrade</p>');
     const reopened = await openPage({ address }, device, created);
     await expect(reopened.frameLocator('iframe').locator('#body')).toHaveText('After upgrade');
     expect(await doorAnswers(origin)).toBe(true);
-    const stopped = await world.tmt(['colab', 'stop', '--json']);
+    const stopped = await world.tmt(['page', 'stop', '--json']);
     expect(stopped.code, stopped.stdout + stopped.stderr).toBe(0);
     expect(JSON.parse(stopped.stdout)).toEqual({ state: 'stopped', door: 'started' });
     await colab.exited;
@@ -144,14 +144,14 @@ test('one command starts the door; pairing opens a page; stopping it closes both
   await withWorld(async (world) => {
     const door = await startServe(world);
     expect(door.state).toBe('started');
-    expect(door.url).toBe(`${door.origin}/colab/`);
+    expect(door.url).toBe(`${door.origin}/page/`);
     // A clean state: nothing paired and no page yet, and the status says what to do next.
     expect(door.status).toMatchObject({
       origin: door.origin,
       paired: false,
       pages: 0,
       page: null,
-      next: ['tmt remote pair', 'tmt colab page create --title <title>'],
+      next: ['tmt remote pair', 'tmt page create --title <title>'],
     });
     const device = await pairBrowser(world, 'one-command');
     // The printed link itself opens as the paired device.
@@ -162,7 +162,6 @@ test('one command starts the door; pairing opens a page; stopping it closes both
     // through the real Remote door as the paired device without a hand-built URL.
     const printed2 = await world.tmt(
       [
-        'colab',
         'page',
         'create',
         '--html',
@@ -190,7 +189,7 @@ test('one command starts the door; pairing opens a page; stopping it closes both
     };
     expect(linked.link).toBe(new URL(linked.path, door.origin).href);
     expect(linked.paired).toBe(true);
-    expect(linked.shortLink).toBe(`${door.origin}/colab/p/${linked.pageId.slice(0, 8)}`);
+    expect(linked.shortLink).toBe(`${door.origin}/page/${linked.workNumber}`);
     const linkedPage = await device.context.newPage();
     expect((await linkedPage.goto(linked.link))?.status()).toBe(200);
     // The link renders the page, not just an HTTP 200: the sandboxed frame shows its body.
@@ -220,22 +219,22 @@ test('one command starts the door; pairing opens a page; stopping it closes both
   });
 });
 
-// #1594: `tmt colab stop` asks the serving Colab over its owner-only socket; the door it started
+// #1594: `tmt page stop` asks the serving Colab over its owner-only socket; the door it started
 // closes with it, pairings stay, and a second stop is a clear success.
-test('tmt colab stop ends Colab and the door it started, and is idempotent', async () => {
+test('tmt page stop ends Colab and the door it started, and is idempotent', async () => {
   await withWorld(async (world) => {
     const door = await startServe(world);
     expect(door.state).toBe('started');
     const device = await pairBrowser(world, 'stop-device');
     expect(await doorAnswers(door.origin)).toBe(true);
 
-    const stopped = await world.tmt(['colab', 'stop', '--json']);
+    const stopped = await world.tmt(['page', 'stop', '--json']);
     expect(stopped.code, stopped.stdout + stopped.stderr).toBe(0);
     expect(JSON.parse(stopped.stdout)).toEqual({ state: 'stopped', door: 'started' });
     await door.colab.exited;
     expect(await doorAnswers(door.origin)).toBe(false);
 
-    const again = await world.tmt(['colab', 'stop', '--json']);
+    const again = await world.tmt(['page', 'stop', '--json']);
     expect(again.code).toBe(0);
     expect(JSON.parse(again.stdout)).toEqual({ state: 'not-running', door: null });
 
@@ -267,7 +266,7 @@ test('Colab attaches to a running door; stop and exit leave that door running', 
     const door = await startServe(world);
     expect(door.state).toBe('attached');
     expect(door.address).toBe(remote.address);
-    const stopped = await world.tmt(['colab', 'stop', '--json']);
+    const stopped = await world.tmt(['page', 'stop', '--json']);
     expect(stopped.code, stopped.stdout + stopped.stderr).toBe(0);
     expect(JSON.parse(stopped.stdout)).toEqual({ state: 'stopped', door: 'attached' });
     await door.colab.exited;

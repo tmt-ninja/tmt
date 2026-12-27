@@ -113,7 +113,6 @@ test('an @agent comment on a design-system example becomes a live patch of that 
     const card = page.getByRole('link', { name: 'Card brio-card', exact: true });
     const cardId = (await card.getAttribute('href'))!.split('/').pop()!;
     run(world, world.binaries.colab, [
-      'page',
       'patch',
       cardId,
       '--find',
@@ -144,7 +143,6 @@ test('an @agent comment on a design-system example becomes a live patch of that 
     createPage(world, 'sample-lead elsewhere', '<h1>Elsewhere</h1>');
     await expect.poll(() => heldAnswers, { timeout: 30_000 }).toBeGreaterThan(answered);
     run(world, world.binaries.colab, [
-      'page',
       'patch',
       cardId,
       '--find',
@@ -191,7 +189,6 @@ test('an @agent comment on a design-system example becomes a live patch of that 
     // The agent finds the example by its root and patches its live markup and snippet together.
     const read = JSON.parse(
       run(world, world.binaries.colab, [
-        'page',
         'read',
         pageId,
         '--grep',
@@ -209,7 +206,6 @@ test('an @agent comment on a design-system example becomes a live patch of that 
           : [];
     expect(strings(read).join('\n')).toContain('variant="secondary">Draft</brio-button>');
     run(world, world.binaries.colab, [
-      'page',
       'patch',
       pageId,
       '--find',
@@ -291,7 +287,6 @@ test('an @agent comment on a design-system example becomes a live patch of that 
     // A CLI edit to an unopened component page reaches every tab through that one read.
     measuringEdit = true;
     run(world, world.binaries.colab, [
-      'page',
       'patch',
       cardId,
       '--find',

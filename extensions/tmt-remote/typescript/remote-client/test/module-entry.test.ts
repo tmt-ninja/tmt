@@ -7,7 +7,7 @@ import {
   moduleLoad,
 } from '../src/module-entry.js';
 
-const HERE = 'http://127.0.0.1:4000/colab/';
+const HERE = 'http://127.0.0.1:4000/page/';
 const MOUNT = '/r/abcdefghijklmnop/x/colab/';
 const ENTRY = `http://127.0.0.1:4000${MOUNT}assets/colab-module.js`;
 const DEFAULT = 'assets/colab-module.js';
@@ -204,6 +204,7 @@ it('refuses undeclared, reserved and malformed root families', () => {
     '/remote',
     '/digest',
     '/settings',
+    '/page',
     '/colab',
     '/' + 'a'.repeat(33),
   ])

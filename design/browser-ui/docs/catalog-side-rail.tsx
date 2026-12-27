@@ -42,7 +42,7 @@ function SideRailExample({
           <div className="tmt-ui-shell-content">
             <div className="tmt-ui-shell-main">
               <div className="tmt-ui-page">
-                <h1 className="tmt-ui-page-title">Colab header and navigation</h1>
+                <h1 className="tmt-ui-page-title">Pages header and navigation</h1>
                 <p>
                   Header D3 with the page icon; progress counts only the checklist; the side menu
                   stays collapsed.

@@ -833,7 +833,7 @@ describe('browser slot', () => {
   });
 
   it('leaves a door that ran before the run alone, but not one the run started', async () => {
-    const file = path.join(root, 'go', 'bin', 'tmt-colab');
+    const file = path.join(root, 'go', 'bin', 'tmt-page');
     const standing = spawn('sleep', ['600'], { argv0: file, cwd: root, stdio: 'ignore' });
     await once(standing, 'spawn');
     strays.push(standing.pid!);
@@ -847,9 +847,9 @@ describe('browser slot', () => {
 
   it('takes an installed door for a leftover only when the run started it', async () => {
     env.HOME = path.join(root, 'home');
-    const release = path.join(env.HOME, '.local', 'lib', 'tmt-colab', 'releases', 'r1');
+    const release = path.join(env.HOME, '.local', 'lib', 'tmt-page', 'releases', 'r1');
     mkdirSync(release, { recursive: true });
-    const file = path.join(release, 'tmt-colab');
+    const file = path.join(release, 'tmt-page');
     writeExecutable(file, '', 0o755);
     const fifo = path.join(root, 'hold');
     expect(spawnSync('mkfifo', [fifo]).status).toBe(0);

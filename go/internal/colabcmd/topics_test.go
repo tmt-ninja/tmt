@@ -15,10 +15,10 @@ func TestADeleteSaysWhichTopicsStay(t *testing.T) {
 		want           string
 	}{
 		{0, 0, ""},
-		{1, 0, " 1 archived topic stays: tmt colab topic ls."},
-		{3, 0, " 3 archived topics stay: tmt colab topic ls."},
-		{0, 1, " Archived topics stay: tmt colab topic ls."},
-		{2, 1, " Archived topics stay: tmt colab topic ls."},
+		{1, 0, " 1 archived topic stays: tmt page topic ls."},
+		{3, 0, " 3 archived topics stay: tmt page topic ls."},
+		{0, 1, " Archived topics stay: tmt page topic ls."},
+		{2, 1, " Archived topics stay: tmt page topic ls."},
 	} {
 		if got := topicsStay(&serve.Topics{Topics: make([]serve.ArchivedTopic, c.topics), Unread: c.unread}); got != c.want {
 			t.Error(c, got)
@@ -28,7 +28,7 @@ func TestADeleteSaysWhichTopicsStay(t *testing.T) {
 
 func TestTopicLsNamesTheWayBack(t *testing.T) {
 	_, run := testLocalCommand(t)
-	run("page", "create", "--title", "Plan", "--no-open")
+	run("create", "--title", "Plan", "--no-open")
 	if got := run("topic", "ls"); len(got["topics"].([]any)) != 0 || got["unread"] != 0.0 {
 		t.Fatal(got)
 	}

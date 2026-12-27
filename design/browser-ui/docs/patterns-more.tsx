@@ -419,7 +419,7 @@ function SendingRows() {
   return (
     <div className="pattern-turns">
       <BrowserMessageRow author="You" detail="Delivered to @sample-lead · 10:15">
-        Ship B as the default once the Colab pages are swept.
+        Ship B as the default once the pages are reviewed.
       </BrowserMessageRow>
       <BrowserMessageRow author="You" state="sending" detail="Sending to @sample-lead…">
         And the TUI docs go in with it.
@@ -566,7 +566,7 @@ export const morePatterns: PatternDoc[] = [
   {
     slug: 'dense-table',
     title: 'Dense list table',
-    lead: 'The Colab page list on the Data table: sixty pages with long and CJK titles, several projects, every stage and sub-page progress. Actions appear in their own column, every row keeps the menu on its first line, and under 760px each row is a two-line card.',
+    lead: 'The page list on the Data table: sixty pages with long and CJK titles, several projects, every stage and sub-page progress. Actions appear in their own column, every row keeps the menu on its first line, and under 760px each row is a two-line card.',
     states: [
       ['default', 'Default'],
       ['hover', 'Hover actions'],

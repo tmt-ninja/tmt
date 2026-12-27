@@ -52,7 +52,7 @@ importers, so a green result is not merge evidence.
 
 The `typescript` pnpm workspace owns private Node tooling/tests and one lockfile,
 with parent-relative packages for the parked browser-addon shell, Remote client SDK,
-and Colab browser/client packages. Packages resolve declared dependencies, never
+and Pages browser/client packages. Packages resolve declared dependencies, never
 root-hoisted tooling; browser specs reach the tooling SQLite oracle through
 `typescript/test/support`. Go Core, extension and driver sources, root launchers, contracts and canonical
 skills stay outside this boundary; extension contracts stay with their product.
@@ -100,12 +100,12 @@ CI scope, ownership, binary consumption and version inheritance are separate con
   Go board and architecture checks, Unit tests, the runtime
   build, native process tests and scoped E2E. Shared, CLI-owned or unknown
   native inputs require full scope.
-- Colab browser source/test/spec trees select Code quality, browser lanes and the gating
+- Pages browser source/test/spec trees select Code quality, browser lanes and the gating
   `colab-chrome` job without the full native gate.
   Native chrome CSS, release-build inputs, entry/build/config, public assets,
   vectors, native skills and unknown inputs retain full verification. Unconditional
   app quality/build checks the renderer-style generator; browser selectors are independent.
-- Colab `contracts/colab-v1.md` prose selects Code quality, whose app unit tests
+- Pages `contracts/colab-v1.md` prose selects Code quality, whose app unit tests
   check shipped-skill error codes; native jobs do not read it. Contract vectors
   and unknown contract paths retain full scope.
 - Remote pairing requires explicit passes for both interop directions.
@@ -128,7 +128,7 @@ with `nativecompat,releaseproof` without running them. Release proofs still run
 them against real archives. PRs and merge groups test the shipped
 nativecompat flavour. Main also tests standalone. For each flavour,
 [`race-shards.py`](../../../../go/scripts/race-shards.py) assigns the full
-goroutine owners from `concurrentPackages` and targeted CLI, storage, Remote and Colab
+goroutine owners from `concurrentPackages` and targeted CLI, storage, Remote and Pages
 tests to one `Go race` job with CGO enabled. Four CLI and two remaining-package
 shards run the complement with CGO disabled, including `internal/archtest`. The last shard
 isolates the workspace budget tests at `-p 1`. For nativecompat the first
@@ -137,7 +137,7 @@ gate checks both modes on full scope and on any change under `go/`, including
 Ops and TUI changes that keep the narrow native inventory. Narrow non-Go changes
 skip both modes.
 
-For nativecompat, selection resolves the newest published, unheld Colab alpha
+For nativecompat, selection resolves the newest published, unheld Pages alpha (its predecessor until the first publication)
 once per run (up to ten REST pages of 100). Both Linux x64 `ordinary-rest-*` shards
 use that tag for `TMT_COLAB_RELEASED_BINARY`. The pinned fetch action checks
 `dist-manifest.json` against its release digest, then the musl archive against
@@ -150,7 +150,7 @@ nightly race matrix from a pushed fix branch, run
 `gh workflow run go.yml --ref "$(git branch --show-current)" -f race=full`.
 This keeps ordinary dispatch checks and never files a scheduled failure report.
 At 02:37 UTC on main, the full race matrix includes the workspace budget pass
-and two shards each for Colab page and colabcmd, three for serve. Each selected Colab
+and two shards each for the page and colabcmd packages, three for serve. Each selected Pages
 test in these packages runs with the page store both off and on. The collector
 verifies the exact shard union and nativecompat complement. One round of
 `BenchmarkPageStore` shows that it still runs, with no limit on its times; no
@@ -199,8 +199,8 @@ a scoped component that names native tests requires the build and shard 1 with t
 skipped, and anything else fails (`ci-scope.mjs gate-process`).
 
 The process build also runs seconds-scale source runtime contracts for changed Remote
-and Colab paths (#6052). Remote checks the built debug executable's help with the
-archive proof's command expectations; Colab checks source skills with the same
+and Pages paths (#6052). Remote checks the built debug executable's help with the
+archive proof's command expectations; Pages checks source skills with the same
 reference collector and name validation as the archive proof. These checks do not
 select additional packaging rehearsals or replace matching-host archive verification.
 
@@ -215,7 +215,7 @@ The `developer-tooling` rule names member tools outside every product build. A d
 only selected paths are its own gets native scope `tooling`: the Linux runtime builds, the
 retained tooling and shell/release tests, and the Go architecture guard in the latter job,
 which walks `scripts`, `typescript/scripts` and `.github`. No Go suite, E2E, process, packed
-or Colab browser job runs. Beside a full-scope or unmapped path the scope stays full. A path
+or Pages browser job runs. Beside a full-scope or unmapped path the scope stays full. A path
 joins the rule only while `ci-scope.test.ts` finds no reader of it outside those jobs.
 
 A component scope applies only when every native path it changes matches a map rule; an
@@ -245,7 +245,7 @@ entry. The component rule keeps full native scope; this is not product adoption
 or broader advisory browser coverage. E2E and archive checks verify the CSS inputs at their expected Docker destinations.
 
 `colab-power-cut` runs `go/scripts/power-cut.sh` on hosted Ubuntu 24.04 for changes to
-the Colab store (`storage/colabstore`), `colab/page`, `colab/pageowner`, the script,
+the Pages store (`storage/colabstore`), `colab/page`, `colab/pageowner`, the script,
 `go/go.mod`, `go/go.sum`, `.github/workflows/ci.yml` or `.github/actions/setup-go-toolchain/`.
 Selection failure keeps the proof. Every admitted main push
 runs it again. Native package matrix requires success when selected. Missing sudo or
@@ -254,7 +254,7 @@ and confirmation marks without sampling.
 
 `colab-worker` builds the hosted share Worker and runs
 [`go/scripts/colab-worker-suite.sh`](../../../../go/scripts/colab-worker-suite.sh) against it on
-a `workerd` pinned by digest. `colab_worker` selects the Worker, the Colab Go packages, the suite
+a `workerd` pinned by digest. `colab_worker` selects the Worker, the Pages Go packages, the suite
 and their build inputs. A skipped or missing case fails the script; selection failure keeps the
 job. Every admitted main push runs it again, and Native package matrix requires success when
 selected. The ordinary Go shards run only the local half of the same suite.
@@ -262,14 +262,14 @@ selected. The ordinary Go shards run only the local half of the same suite.
 `colab-container` runs the [single-user container recovery proof](../../../../extensions/tmt-colab/contracts/colab-v1.md#single-user-container)
 on hosted Linux x64. `colab_container` selects the Dockerfile, build and recovery scripts,
 the embedded app and skills, workspace and setup inputs, and the Go imports and embedded
-files of tmt, Remote and Colab. An unreadable merge-group diff selects recovery.
+files of tmt, Remote and Pages. An unreadable merge-group diff selects recovery.
 Every admitted main push runs it again. Native package matrix requires success when
 selected and a skip otherwise. The job uses pinned images and a disposable local
 volume without publishing images.
 
 `colab-chrome` runs `e2e/chrome.spec.ts` against the native fallback chrome. `colab_chrome`
 selects app-suite inputs, `ci.yml`, and the Go chrome build, asset and IPC inputs.
-The job checks out an independent pinned reference for the `tmt-colab`
+The job checks out an independent pinned reference for the historical `tmt-colab`
 `socket` test fixture, sets `COLAB_CHROME_REQUIRED=1` (a missing fixture fails, never skips)
 and applies the complete-listed-case guard (`colab-native-spec-report.mjs`) with one worker
 and no retries. `Native package matrix` requires it: selected means success, unselected
@@ -280,7 +280,7 @@ archive cache keyed by Ubuntu version, runner image version, architecture and pa
 list, or uses bounded apt on a miss. Both save and restore limit archives to 32 MiB each
 and 48 MiB combined.
 Browser downloads stay separate.
-The Colab three-engine safety net installs the pinned Playwright package union through
+The Pages three-engine safety net installs the pinned Playwright package union through
 `apt-install` with Ubuntu-specific library names. Playwright downloads the three binaries separately.
 
 `browser-ui` runs the design gallery's six computed-style audits and overlay motion checks
@@ -357,7 +357,7 @@ The selector checks for one successful
 ambiguous or incomplete evidence runs the work again. Only successful matching
 jobs qualify; `mergeGroupReuse` in `ci-scope.mjs` owns the groups. Jobs that do the
 same work in any scope qualify after a scoped merge group too: notices, Code quality,
-the Colab chrome spec, every design gallery entry, all six nativecompat `Go tests`
+the Pages chrome spec, every design gallery entry, all six nativecompat `Go tests`
 shards, nativecompat `Go race` and the unit consumers. Code quality also needs the
 merge group's wire step skipped: its selector names every wire input, so they match
 a main that verified them, and main runs the step when they changed. Work that depends
@@ -380,7 +380,7 @@ Cancelled jobs without an acquired runner remain reportable. Uncertain
 writes never retry; malformed/incomplete inventories and capacity/API failures stay visible.
 Seeds cannot supply complete-verification evidence.
 
-The Colab chrome job always records root-disk availability before Playwright. When
+The Pages chrome job always records root-disk availability before Playwright. When
 less than 20 GiB is available, it removes only unused preinstalled Android, .NET
 and Haskell toolchains; at or above that threshold it skips cleanup. The bounded
 cleanup has a 60 s limit plus 5 s kill grace inside a 2-minute step. Before/after
@@ -402,7 +402,7 @@ seconds within a bounded step; a second failure fails the job (#5743).
 CI disables dev debug info/incremental compilation; release profiles follow manifests.
 [Native release verification](native-release.md#cli-upgrade-proof) owns release/adapter caches.
 
-Colab chrome restores only the frozen socket fixture’s Cargo target directory, keyed
+Pages chrome restores only the frozen socket fixture’s Cargo target directory, keyed
 by platform, compiler, fixture commit and build settings. Only main pushes save it
 after the browser proof. Every selected job runs the locked build and reads the
 executable from Cargo’s current output, including on a cache hit.
@@ -423,9 +423,9 @@ dispatches restore only.
 
 ## Advisory browser selection
 
-[Colab browser verification](../../../../.github/workflows/colab-browser.yml) is
+[Pages browser verification](../../../../.github/workflows/page-browser.yml) is
 advisory on PRs and outside required aggregates. Its Linux release dispatch supplies the
-[Colab publication gate](main-cuts.md#publication-gates-and-recovery). There is no push or merge-group trigger.
+[Pages publication gate](main-cuts.md#publication-gates-and-recovery). There is no push or merge-group trigger.
 `colab_harness` selects client/model/contract vectors, its workflow, Go module
 manifest/checksums and pnpm lockfile; empty/unknown PR diffs select nothing. PRs run
 Chromium; weekly/manual runs require strict Chromium/Firefox and Linux WebKitGTK
@@ -442,7 +442,7 @@ selector skips an otherwise unrelated lockfile change only when the merge base,
 PR base and head prove the same app importer and resolved package closure.
 Unknown references, parser failures and resolution configuration changes keep
 the suite selected. Standalone TUI docs tests stay in their gallery lane.
-A change to a spec, test helper, acceptance or stress file, Colab skill text or contract vector
+A change to a spec, test helper, acceptance or stress file, Pages skill text or contract vector
 runs only the component specs whose import graph loads it (`colabSpecGraph`, #8089), and no other
 browser job unless its own rule matches. A `test/` helper that neither a spec nor the acceptance
 suite loads runs none, a vector the app imports runs all, and the harness and acceptance rules
@@ -466,8 +466,8 @@ and always install system dependencies. Dot/JSON reporters share the results art
 per-test durations); refits record source runs/method/variance and verify full
 test-ID equality before changing the split.
 
-`colab-binaries` builds the app, Core, Remote, Colab and the provider fixture
-once, using Colab’s own VERSION. Served and acceptance jobs download the same artifact.
+`colab-binaries` builds the app, Core, Remote, Pages and the provider fixture
+once, using Pages’ own VERSION. Served and acceptance jobs download the same artifact.
 
 `colab-served` runs `e2e/served.spec.ts` and the native suite of every spec importing
 `e2e/isolated-door.ts`. The CI scope test checks the importer inventory and the
@@ -488,16 +488,16 @@ acceptance roots in `ci-scope.mjs`. The closure comes from an offline `go list`;
 resolve every package of this repository keeps acceptance selected. Extension contract Markdown
 under `contracts/` and the Design leaf's two READMEs do not select it: no executable embeds them
 and no acceptance spec reads them; skill Markdown is embedded and does. Go module files, the workspace manifest and unknown paths
-select every Colab browser job. Inside `.github/`, `contracts/`, `scripts/`, `typescript/scripts/` and
+select every Pages browser job. Inside `.github/`, `contracts/`, `scripts/`, `typescript/scripts/` and
 `typescript/test/`, only `colabSharedInputs` paths do that (#8028): the workflow, the local
-actions and workflows it uses, the scripts they run with their relative imports, and files Colab
+actions and workflows it uses, the scripts they run with their relative imports, and files Pages
 sources read outside the extension. The selector's own `changes` job is not counted.
 A Core-only PR runs one smoke job instead of the eight shards (`colab_smoke`): existing cases for
-pair and open, edit and save, comment, Ask with its answer, and the page again after Colab restarts
+pair and open, edit and save, comment, Ask with its answer, and the page again after Pages restarts
 (`SMOKE_CASES`, no retry). Core-only means it has a Go file under `COLAB_CORE_ONLY_GO` in
 `ci-scope.mjs`, every other path could not select acceptance on its own, and nothing under
-`design/`, the Colab, Remote or Digest extensions, the local actions or the Colab workflow changed;
-no other Colab job is selected. Anything else runs all eight, as do release cuts, schedules and
+`design/`, the Pages, Remote or Digest extensions, the local actions or the Pages workflow changed;
+no other Pages job is selected. Anything else runs all eight, as do release cuts, schedules and
 dispatches. If a release cut fails because of a Core-only PR, its author fixes it and the package
 leaves the list.
 If the diff selects all eight, adding the label does not duplicate them. Otherwise
@@ -523,8 +523,8 @@ too.
 
 ### Batch runs on main
 
-[Colab batch run](../../../../.github/workflows/colab-batch.yml) starts one `release_cut` dispatch
-of the newest main per batch of merges that select a Colab browser suite. Main's CI is the quiet
+[Pages batch run](../../../../.github/workflows/page-batch.yml) starts one `release_cut` dispatch
+of the newest main per batch of merges that select a Pages browser suite. Main's CI is the quiet
 signal: main is quiet when the newest push run has finished (passed or failed) and is the head's, so
 no merge came while it waited and ran. A finished run behind the head is not quiet. Otherwise the
 batch waits, up to 60 minutes after the first untested such merge landed. It decides again when a
@@ -569,7 +569,7 @@ Monday hygiene compares budgets: two consecutive over-budget weeks require an
 issue to the dominating suite's squad for sharding/consumers/trimming. A PR expected
 to add more than about 20 s to a required job must say so in its body and update
 weights or assignment (`typescript/test/e2e/shard-weights.json`,
-`typescript/scripts/native-shard-weights.json` or Colab `acceptance/shard-weights.json`) there.
+`typescript/scripts/native-shard-weights.json` or Pages `acceptance/shard-weights.json`) there.
 
 ## Verification
 

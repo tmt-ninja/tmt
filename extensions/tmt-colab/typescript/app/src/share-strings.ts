@@ -6,8 +6,9 @@ export const shareText = {
     'Makes a copy of this page that others open by link, in a browser or with an agent. They can edit its text and blocks and comment, or only read. This page is read-only until you stop sharing.',
   where: 'Workspace',
   choose: 'Choose a workspace',
-  noWorkspace: 'There is no workspace to share in. Add one with: tmt colab share workspace add',
+  noWorkspace: 'There is no workspace to share in. Add one with: tmt page share workspace add',
   blocksOnly: 'Only a page of blocks can be shared.',
+  board: 'This page is a whiteboard, and a whiteboard cannot be shared yet.',
   goes: (pictures: number, files: number, size: string, text = '') =>
     `Goes out: 1 page${pictures ? `, ${pictures} ${pictures === 1 ? 'picture' : 'pictures'}` : ''}${files ? `, ${files} ${files === 1 ? 'file' : 'files'}` : ''}, ${size}${text}. Comments, chat and history stay here.`,
   missing: (names: readonly string[]) =>
@@ -20,7 +21,7 @@ export const shareText = {
   sharedIn: (workspace: string) =>
     `Shared in ${workspace}. Whoever has a link can open the shared page, so give it only to people you trust.`,
   unreachable: (workspace: string) =>
-    `${workspace} does not answer. More links may be open than are shown here. Links cannot be opened, made or ended until it runs again. If it is gone for good, tmt colab share stop PAGE --keep-local opens this page without the shared text.`,
+    `${workspace} does not answer. More links may be open than are shown here. Links cannot be opened, made or ended until it runs again. If it is gone for good, tmt page share stop PAGE --keep-local opens this page without the shared text.`,
   closed: (workspace: string) =>
     `No link is open. The shared page is still in ${workspace}. Stop sharing to take it home, or make a new link.`,
   links: 'Links',
@@ -52,9 +53,9 @@ export const shareText = {
   stopping: 'Stopping…',
   stopped: 'Sharing has stopped. The shared text is in this page again.',
   earlierOpen:
-    'An earlier link of this page may still open. When its service runs, end it with tmt colab share stop PAGE.',
+    'An earlier link of this page may still open. When its service runs, end it with tmt page share stop PAGE.',
   undeleted:
-    'The online copy is not deleted yet. Nobody can open it any more. To delete it, run tmt colab share stop PAGE.',
+    'The online copy is not deleted yet. Nobody can open it any more. To delete it, run tmt page share stop PAGE.',
   stoppedNew:
     'Sharing has stopped. The shared text could not go into this page, so it is in a new one.',
   openSaved: 'Open that page',
@@ -66,17 +67,17 @@ export const shareText = {
   long: 'This page has a lot to copy, so it takes a while. You can close this dialog; it goes on.',
   unfinished:
     'This takes much longer than usual. Nothing is lost. Look here again later, and stop or share again if it did not end.',
-  lost: 'The service at this address does not have the page, or is another service. Nothing was changed. If the right one is gone for good, tmt colab share stop PAGE --keep-local opens this page without the shared text.',
+  lost: 'The service at this address does not have the page, or is another service. Nothing was changed. If the right one is gone for good, tmt page share stop PAGE --keep-local opens this page without the shared text.',
   serviceOld:
     'This page has topics, and the program on the computer that shares pages is too old to read them. Nothing was shared. Update that program, then share the page again.',
   shutDown:
     'The share service is shut down, so nothing new was shared. You can still stop sharing, which brings the shared text back.',
   replaced:
-    'Nothing changed: the hosted service does not take this Mac. Another Mac took its place, or a change of the service was cut off here. In a terminal, tmt colab share hosted deploy finishes such a change, or asks whether this Mac takes the service back.',
+    'Nothing changed: the hosted service does not take this Mac. Another Mac took its place, or a change of the service was cut off here. In a terminal, tmt page share hosted deploy finishes such a change, or asks whether this Mac takes the service back.',
   noPerson:
-    'This workspace does not know yet who may sign in. Nothing was shared. Run `tmt colab share hosted access WORKSPACE` in a terminal on this computer.',
+    'This workspace does not know yet who may sign in. Nothing was shared. Run `tmt page share hosted access WORKSPACE` in a terminal on this computer.',
   unfinishedWorkspace:
-    'This workspace was not finished, and nothing was changed. Run its tmt colab share hosted deploy command again.',
+    'This workspace was not finished, and nothing was changed. Run its tmt page share hosted deploy command again.',
   daily:
     'The share service has reached its limit for today, so this was not done. Try again after midnight UTC. You can still stop sharing.',
   disk: 'The disk of the computer that shares pages is full or read-only, so this was not finished. Free some space there, then try again.',
@@ -158,7 +159,7 @@ export const guestText = {
   closeKeep: 'Keep open',
   closed: 'Everything here is closed',
   closedBody:
-    'No page can be opened. The pages are kept. To open them again, run tmt colab share hosted open NAME on the Mac that shares them.',
+    'No page can be opened. The pages are kept. To open them again, run tmt page share hosted open NAME on the Mac that shares them.',
   closing: (count: number) =>
     count === 1
       ? 'One page did not confirm that it is closed, and may still be open. Ask it again.'

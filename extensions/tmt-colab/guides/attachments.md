@@ -1,6 +1,6 @@
 # Document images
 
-Attach an image with `tmt colab attachment attach PAGE FILE --json`. Use
+Attach an image with `tmt page attachment attach PAGE FILE --json`. Use
 `colab-attachment:FULL-ID` in an [image block](blocks.md#images-and-files) or HTML
 `<img src="colab-attachment:FULL-ID" alt="Description">`. Add width/height and useful alt text.
 Byte-derived PNG, JPEG and WebP display; other files remain downloads.
@@ -16,21 +16,21 @@ for limits and re-sealing. Future blobs must follow page membership and epoch ad
 ## Files sent with a message
 
 A request with files ends in an `Attachments sent with this comment` list (short
-ID, quoted untrusted name, type, size; never bytes). Fetch one with `tmt colab attachment read PAGE ID
+ID, quoted untrusted name, type, size; never bytes). Fetch one with `tmt page attachment read PAGE ID
 --json` (older messages: `threads`). It writes an unencrypted copy to a
 private temp directory, never your working directory, and prints its `path`, named by its
 verified type (bounded PNG/JPEG/WebP, PDF magic or strict UTF-8 text; other bytes `.bin`;
 names and stored labels never choose it). Read that file, delete its directory when done, keep it
-private and never run it. Add a page file with `tmt colab attachment attach PAGE FILE --json`;
+private and never run it. Add a page file with `tmt page attachment attach PAGE FILE --json`;
 there is no `--type` option.
 
 ## Recover a full attachment staging pool
 
 `COLAB_ATTACHMENT_SLOTS_FULL` counts unfinished uploads and pending rekey repairs
-across pages in this data root. Inspect with `tmt colab attachment pending --json`.
-For an intended sealed upload, run `tmt colab attachment attach PAGE --resume SLOT
+across pages in this data root. Inspect with `tmt page attachment pending --json`.
+For an intended sealed upload, run `tmt page attachment attach PAGE --resume SLOT
 --json` with the corresponding page and slot. Keep the same slot if the outcome
-is uncertain. For an unwanted slot, run `tmt colab attachment cancel SLOT --json`.
+is uncertain. For an unwanted slot, run `tmt page attachment cancel SLOT --json`.
 Cancellation preserves published attachments and rekey repair mappings. A response
 of `retainedObject` means the local slot was freed and stored bytes follow normal
 retention. An uncertain cancellation leaves the slot available to retry.

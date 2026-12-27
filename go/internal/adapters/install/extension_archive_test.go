@@ -36,7 +36,7 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 	if !ok {
 		t.Fatal("unsupported archive fixture target")
 	}
-	const product, binary, version = "colab", "tmt-colab", "1.2.3-alpha.4"
+	const product, binary, version = "page", "tmt-page", "1.2.3-alpha.4"
 	root := binary + "-" + target
 	manifestAssets := append(extensionRequiredFiles(binary), "skills", "dist-hosted", extensionUsesFile)
 	healthy := []extensionArchiveTestEntry{

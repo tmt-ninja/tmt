@@ -30,7 +30,7 @@ func (s *Server) bringHome(ctx context.Context, remote, workspace string) (objec
 	p := shares.Page{ID: id, Workspace: w.Name, Remote: remote, State: shares.AtHome}
 	mine := func(x shares.Page) bool { return x.Remote == remote && x.ID != p.ID }
 	if slices.ContainsFunc(slices.Concat(list.Pages, list.Unconfirmed), mine) {
-		return nil, shares.ErrShared // tmt colab share stop takes that one home
+		return nil, shares.ErrShared // tmt page share stop takes that one home
 	}
 	if len(list.Earlier(p.ID)) == 0 {
 		last, err := endForGood(ctx, w, p)

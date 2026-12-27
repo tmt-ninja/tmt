@@ -697,3 +697,111 @@ func removeOwnedLink(target, assets, owner string, owners map[string]skills.Owne
 	}
 	return directory.Remove(leaf)
 }
+
+// movePageSkills follows only previously recorded, still managed links. Publish
+// each replacement before dropping its old name so a retry can finish either step.
+func movePageSkills(root home.Root, bundle []OwnedSkill) error {
+	global, err := resolveExistingAncestors(root.Dir)
+	if err != nil {
+		return err
+	}
+	return withSkillInstallLock(global, func(state *os.Root, _ *os.File) error {
+		owners, err := skills.ReadOwners(global)
+		if err != nil {
+			return err
+		}
+		assets, err := resolveExistingAncestors(filepath.Join(global, skillAssetDir))
+		if err != nil {
+			return err
+		}
+		if assets != filepath.Join(global, skillAssetDir) {
+			return errors.New("managed skill store is not a directory: skill-assets")
+		}
+		for _, name := range []string{"tmt-colab", "tmt-design-system"} {
+			old := owners[name]
+			if old.Owner != "colab" {
+				continue
+			}
+			next := name
+			if name == "tmt-colab" {
+				next = "tmt-page"
+			}
+			index := slices.IndexFunc(bundle, func(skill OwnedSkill) bool { return skill.Name == next })
+			if index < 0 {
+				return fmt.Errorf("The page release lacks %s.", next)
+			}
+			skill := bundle[index]
+			if err := validateOwnedSkills("page", []OwnedSkill{skill}); err != nil {
+				return err
+			}
+			record := owners[next]
+			if name != next && record.Owner != "" && record.Owner != "page" {
+				return claimedOwnedSkill(next, record.Owner)
+			}
+			record.Owner, record.Digest = "page", ownedSkillDigest(next, skill.Files)
+			if record.Targets == nil {
+				record.Targets = []string{}
+			}
+			if err := materializeOwnedSkill(state, "page", record.Digest, skill); err != nil {
+				return err
+			}
+			source := ownedSkillPath(assets, "page", record.Digest, next)
+			var retire []string
+			for _, target := range old.Targets {
+				if filepath.Base(target) != name {
+					return errors.New("Invalid recorded skill target.")
+				}
+				actual, err := checkedOwnedTarget(assets, target)
+				if err != nil {
+					return err
+				}
+				holder, _, err := ownedTargetHolder(assets, actual, owners)
+				if err != nil {
+					return err
+				}
+				if holder != "colab" {
+					continue
+				}
+				dest := filepath.Join(filepath.Dir(actual), next)
+				prior, err := ownedTargetInfo(dest)
+				if err != nil {
+					return err
+				}
+				owner, exists, err := ownedTargetHolder(assets, dest, owners)
+				if err != nil {
+					return err
+				}
+				if exists && owner != "page" && !(next == name && owner == "colab") {
+					return fmt.Errorf("Leave the existing skill at %s untouched. Resolve the conflict and run tmt upgrade again.", dest)
+				}
+				link := filepath.Join(filepath.Dir(target), next)
+				item := ownedTarget{OwnedPublication: OwnedPublication{Name: next, Target: link}, actual: dest, prior: prior}
+				if _, err := publishOwnedSkill(item, source, assets, ownedSkillRelease); err != nil {
+					return err
+				}
+				if !slices.Contains(record.Targets, link) {
+					record.Targets = append(record.Targets, link)
+				}
+				if name != next && !slices.Contains(retire, actual) {
+					retire = append(retire, actual)
+				}
+			}
+			owners[next] = record
+			if err := writeSkillOwners(state, global, owners); err != nil {
+				return err
+			}
+			if name != next {
+				for _, target := range retire {
+					if err := removeOwnedLink(target, assets, "colab", owners); err != nil {
+						return err
+					}
+				}
+				delete(owners, name)
+				if err := writeSkillOwners(state, global, owners); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}

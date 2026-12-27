@@ -13,7 +13,7 @@ on:
           - cli
           - ops
           - remote
-          - colab
+          - page
           - driver-herdr
       channel:
         description: Published channel to backfill
@@ -83,7 +83,7 @@ jobs:
           import { releasePolicy } from './typescript/scripts/native-release-policy.mjs';
           const { PRODUCT, CHANNEL, RELEASE_TAG, RELEASE_ID, SOURCE_SHA, RUNNER_TEMP, GITHUB_OUTPUT } = process.env;
           const fail = () => { throw new Error('Reviewed release inventory is invalid or changed.'); };
-          if (!['cli', 'ops', 'remote', 'colab', 'driver-herdr'].includes(PRODUCT) ||
+          if (!['cli', 'ops', 'remote', 'page', 'driver-herdr'].includes(PRODUCT) ||
               !['alpha', 'stable'].includes(CHANNEL) || !/^[1-9][0-9]*$/.test(RELEASE_ID) ||
               !Number.isSafeInteger(Number(RELEASE_ID)) || !/^[0-9a-f]{40}$/.test(SOURCE_SHA)) fail();
           const prefix = releasePolicy(PRODUCT).tagPrefix;

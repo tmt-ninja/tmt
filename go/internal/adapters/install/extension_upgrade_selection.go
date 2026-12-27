@@ -5,12 +5,14 @@ package install
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -40,6 +42,102 @@ func InspectExtensionUpgradePresence(prefix, product string) (bool, error) {
 	default:
 		return false, errors.New(sys.NativeFileErrorText(err))
 	}
+}
+
+// PreviousPageExtension reads the former installation without making it a selectable product.
+// A missing command with a current link can be an interrupted removal.
+func PreviousPageExtension(prefix string) (ExtensionInstallation, error) {
+	present, err := InspectExtensionUpgradePresence(prefix, "colab")
+	if !present && !errors.Is(err, ErrExtensionCommandMissing) {
+		return ExtensionInstallation{Missing: err == nil}, err
+	}
+	old, err := inspectExtensionReceipt(prefix, "colab")
+	if err != nil {
+		return ExtensionInstallation{}, fmt.Errorf("Cannot verify the former colab installation: %w", err)
+	}
+	return ExtensionInstallation{Version: &old.versionText, Channel: &old.channel, Pinned: old.pinned}, nil
+}
+
+// PageReplacement binds consent to the former installation and the target
+// pin policy. An empty version selects the channel head for --unpin.
+type PageReplacement struct {
+	Previous    string
+	PreviousPin *string
+	Channel     release.NativeChannel
+	Version     string
+	Pin, Resume bool
+}
+
+func sameExtensionPin(a, b *string) bool {
+	return a == b || a != nil && b != nil && *a == *b
+}
+
+// Apply installs first. Both product locks protect skill transfer and
+// ordinary deactivation. The shared data directory and serving lease never move.
+func (p PageReplacement) Apply(ctx context.Context, root home.Root, prefix, running string,
+	acquire release.ExtensionArchiveAcquirer, observe func(release.NativeProgress)) (PublishedExtensionUpgrade, error) {
+	var result PublishedExtensionUpgrade
+	if flavor.Trial {
+		return result, ErrTrialInstallation
+	}
+	check := func() error {
+		old, err := PreviousPageExtension(prefix)
+		if err != nil {
+			return err
+		}
+		if old.Missing || !sameExtensionPin(old.Pinned, p.PreviousPin) || *old.Version != p.Previous || *old.Channel != string(p.Channel) {
+			return ErrExtensionUpgradePlanChanged
+		}
+		return nil
+	}
+	if err := check(); err != nil {
+		return result, err
+	}
+	if p.Channel != release.NativeAlpha && p.Channel != release.NativeStable {
+		return result, ErrExtensionUpgradePlanChanged
+	}
+	if p.Version != "" || p.Pin {
+		if err := admitExtensionChannel(p.Version, p.Channel); err != nil {
+			return result, err
+		}
+	}
+	if !p.Resume {
+		approval := freshExtensionApproval{pin: p.Pin, recheck: check}
+		installed, err := installPublishedExtension(ctx, "page", prefix, optionalExact(p.Version), p.Channel, running, acquire, nil, &approval, observe)
+		if err != nil {
+			return result, err
+		}
+		p.Version = installed.Version
+	}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	page := ReadExtensionInstallation(prefix, "page", running)
+	// A resumed --unpin finishes the already active channel release.
+	// A pinned target must match the requested version and pin exactly.
+	var pin *string
+	if p.Pin {
+		pin = &p.Version
+	}
+	if page.Version == nil || p.Version != "" && *page.Version != p.Version || *page.Channel != string(p.Channel) ||
+		!sameExtensionPin(page.Pinned, pin) || page.CLI != nil && !page.CLI.Compatible {
+		return result, ErrExtensionUpgradePlanChanged
+	}
+	var finishErr error
+	err := page.WithActiveSkills(prefix, "page", func(bundle []OwnedSkill) {
+		_, finishErr = deactivateExtension(ctx, "colab", prefix, func(live installedExtensionReceipt) error {
+			if !sameExtensionPin(live.pinned, p.PreviousPin) || live.versionText != p.Previous || live.channel != string(p.Channel) {
+				return ErrExtensionUpgradePlanChanged
+			}
+			return movePageSkills(root, bundle)
+		})
+	})
+	if err := errors.Join(err, finishErr); err != nil {
+		return result, err
+	}
+	result.LocalExtensionInstallation = page.SelectedRelease()
+	result.Changed = true
+	return result, nil
 }
 
 type ExtensionPinAction uint8
@@ -226,7 +324,7 @@ func upgradePublishedExtension(ctx context.Context, product, prefix string, exac
 			if receipt.target != candidate.target || receipt.versionText == candidate.version && !sameLocalExtensionArtifact(receipt, candidate) {
 				return false, errors.New("Installed target or equal-version artifact integrity does not match.")
 			}
-			samePin := receipt.pinned == nil && pin == nil || receipt.pinned != nil && pin != nil && *receipt.pinned == *pin
+			samePin := sameExtensionPin(receipt.pinned, pin)
 			return receipt.versionText != candidate.version || receipt.channel != string(selection.Channel) || !samePin, nil
 		})
 	if observe != nil && err == nil {

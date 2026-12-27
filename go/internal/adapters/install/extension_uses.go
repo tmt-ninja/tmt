@@ -50,7 +50,7 @@ func ValidExtensionUse(extension, feature string) bool {
 
 func officialExtension(name string) bool {
 	switch name {
-	case "ops", "remote", "colab", "digest":
+	case "ops", "remote", "page", "digest":
 		return true
 	default:
 		return false

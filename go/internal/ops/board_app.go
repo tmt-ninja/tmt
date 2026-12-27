@@ -255,7 +255,7 @@ type boardApp struct {
 	coreDrafts      map[string]string
 	// settings is the open Settings overlay.
 	settings *settingsOverlay
-	// work is the Colab owner-list read behind ticket chips and # references.
+	// work is the page owner-list read behind ticket chips and # references.
 	work workState
 	// themePicker is the open theme preview.
 	themePicker *themePicker

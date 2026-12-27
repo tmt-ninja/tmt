@@ -31,7 +31,7 @@ test("the owner browser combines its own stream's changes into one checkpoint an
     const owner = await pairBrowser(world, 'own-compact-owner', { talk: true });
     const colab = world.binaries.colab;
     const usage = (id: string) =>
-      (JSON.parse(run(world, colab, ['page', 'read', id, '--json'])) as Record<string, any>).usage;
+      (JSON.parse(run(world, colab, ['read', id, '--json'])) as Record<string, any>).usage;
     const created = createPage(world, 'Own compaction', '<p>start</p>', agent.pane);
     const page = await openPage(door, owner, created);
     const questions = ['first', 'second', 'third'];

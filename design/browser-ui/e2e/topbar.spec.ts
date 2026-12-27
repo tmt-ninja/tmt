@@ -70,9 +70,7 @@ for (const renderer of ['react', 'native', 'hosted'])
         // The root reports its dialog's state, and the field mirrors it (#5253). The menu closes as
         // the dialog takes focus, so focus comes back to the pill.
         await expect(search).toHaveAttribute('aria-expanded', 'true');
-        await expect(
-          dialog.getByRole('button', { name: 'Colab pages', exact: true }),
-        ).toBeVisible();
+        await expect(dialog.getByRole('button', { name: 'Pages', exact: true })).toBeVisible();
         await page.keyboard.press('Escape');
         await expect(opener).toBeFocused();
         await expect(opener).toHaveAttribute('aria-expanded', 'false');

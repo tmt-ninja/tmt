@@ -31,7 +31,7 @@ import (
 )
 
 // Sharing a page of this Colab: its text and files go to a share service, and
-// come back when the sharing stops. The panel in the browser and tmt colab share
+// come back when the sharing stops. The panel in the browser and tmt page share
 // ask for the same operations.
 
 // sharingBuilt: this build can share pages.
@@ -253,6 +253,9 @@ func leaving(v *page.View) (*outgoing, error) {
 	if meta["pageType"] != "blocks" || v.Archived() {
 		return nil, errBlocksOnly
 	}
+	if meta["board"] != nil {
+		return nil, errBoardPage
+	}
 	all, _ := v.Content["blocks"].(object)
 	o := &outgoing{text: shares.Text{Title: str(meta["title"]), Icon: meta["icon"], Blocks: object{}}}
 	for id, block := range all {
@@ -342,6 +345,8 @@ func (s *Server) sharingView(ctx context.Context, id string) (object, error) {
 	switch o, err := leaving(v); {
 	case errors.Is(err, errBlocksOnly):
 		view["unavailable"] = "blocks-only"
+	case errors.Is(err, errBoardPage):
+		view["unavailable"] = "board"
 	case err != nil:
 		return nil, err
 	default:

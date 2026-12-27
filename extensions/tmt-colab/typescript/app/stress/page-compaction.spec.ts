@@ -233,7 +233,7 @@ test('260 CLI changes with a browser edit in the middle read back exact in the C
     const a = await pairBrowser(world, 'compact-author');
     const colab = world.binaries.colab;
     const read = (id: string) =>
-      JSON.parse(run(world, colab, ['page', 'read', id, '--json'])) as { source: string };
+      JSON.parse(run(world, colab, ['read', id, '--json'])) as { source: string };
     const created = createPage(world, 'Many changes', '<p>start</p>');
     const page = await openPage(door, a, created);
 

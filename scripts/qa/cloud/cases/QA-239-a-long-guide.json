@@ -2,7 +2,7 @@
   "id": "QA-239",
   "title": "A long guide has a part for every subject",
   "group": "understanding",
-  "area": "colab",
+  "area": "page",
   "severity": "medium",
   "origin": [
     8858

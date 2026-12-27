@@ -44,7 +44,7 @@ const login = `<div style="padding:40px 28px 60px;font:15px/1.5 system-ui;color:
 export function boardPage(world: AcceptanceWorld, address: string): string {
   const colab = (args: string[]) =>
     JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as Record<string, unknown>;
-  const made = colab(['page', 'create', '--title', 'Two screens']) as {
+  const made = colab(['create', '--title', 'Two screens']) as {
     pageId: string;
     path: string;
   };

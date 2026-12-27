@@ -107,7 +107,7 @@ func AppRoute(path string) bool {
 // AppExtension is the mounted extension an app route belongs to; the
 // primary app keeps its existing mount.
 func AppExtension(path string) string {
-	if mount.AppFamily(path, "/colab") {
+	if mount.PageRoute(path) {
 		return "colab"
 	}
 	return ""
@@ -126,7 +126,7 @@ func RootAppFamily(family string) bool {
 		}
 	}
 	switch name {
-	case "colab", "remote", "digest", "settings", "sdk", "x", "r", "read", "pair", "p", "join":
+	case "page", "colab", "remote", "digest", "settings", "sdk", "x", "r", "read", "pair", "p", "join":
 		return false
 	}
 	return true

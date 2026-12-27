@@ -21,7 +21,6 @@ test('document tabs share recent presence and Recheck sees agent changes', async
     );
     const notes = JSON.parse(
       run(world, world.binaries.colab, [
-        'page',
         'create',
         '--title',
         'Notes',

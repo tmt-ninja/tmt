@@ -22,7 +22,7 @@ const { runPackedCommand } = await import(
 const repository = fileURLToPath(new URL('../../../', import.meta.url));
 const acceptance = 'extensions/tmt-colab/typescript/app/acceptance';
 
-describe('Colab acceptance shards', () => {
+describe('Pages acceptance shards', () => {
   const files = listAcceptanceFiles();
   const weights = loadShardWeights();
   const sorted = (list: readonly string[]) => [...list].sort();
@@ -132,7 +132,7 @@ describe('Colab acceptance shards', () => {
 
   it('is what the workflow runs, and its command line carries no unquoted path', () => {
     const workflow = readFileSync(
-      path.join(repository, '.github/workflows/colab-browser.yml'),
+      path.join(repository, '.github/workflows/page-browser.yml'),
       'utf8'
     );
     // The listing is assigned first under `set -e`, so a failing script fails the step, and an empty

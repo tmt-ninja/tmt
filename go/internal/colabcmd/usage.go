@@ -20,30 +20,28 @@ open [PAGE] [--block BLOCK] [--open | --no-open]
 ls [--project NAME] [--state todo|in-progress|done] [--expiring] [--archived] [--work --json]
 ls --deleted --json [--after <revision>]
 show PAGE [--json]
-page ls [--project NAME] [--state todo|in-progress|done] [--expiring] [--archived] [--work --json]
-page show PAGE [--json]
-page create --title TITLE [--project NAME] [--open] [--json]
-page create --html --reason TEXT --title TITLE [--layout column|full|canvas] [--file FILE | --template NAME] [--creator NAME] [--project NAME] [--strict] [--open] [--json]
-page read PAGE [--legacy] [--lines FIRST:LAST | --grep TEXT [--context LINES]] [--out FILE] [--json]
-page patch PAGE --find TEXT --replace TEXT [--expected-revision TOKEN] [--strict] [--json]
-page patch PAGE --find-file FILE --replace-file FILE [--expected-revision TOKEN] [--strict] [--json]
-page patch PAGE --lines FIRST:LAST --range-sha256 HASH --file FILE [--expected-revision TOKEN] [--strict] [--json]
-page patch PAGE --diff FILE [--expected-revision TOKEN] [--strict] [--json]
-page write PAGE --file FILE [--expected-revision TOKEN] [--strict] [--json]
-page check FILE [--page PAGE] [--json]
-page lock PAGE (--find TEXT | --whole) [--json]
-page unlock PAGE [LOCK] [--stale] [--json]
-page layout PAGE column|full
-page layout PAGE canvas --reason TEXT
-page title PAGE TITLE
-page icon PAGE EMOJI|--clear
-page state PAGE todo|in-progress|done
-page creator PAGE NAME
-page set PAGE [--priority VALUE] [--next TEXT] [--blocked TEXT] [--team NAME] [--owner NAME] [--agent NAME] [--clear-FIELD]
-page convert PAGE --yes [--revert]
-page compact PAGE
-page reclaim PAGE [--dry-run]
-page reclaim PAGE --discard-content-history --yes
+create --title TITLE [--project NAME] [--open] [--json]
+create --html --reason TEXT --title TITLE [--layout column|full|canvas] [--file FILE | --template NAME] [--creator NAME] [--project NAME] [--strict] [--open] [--json]
+read PAGE [--legacy] [--lines FIRST:LAST | --grep TEXT [--context LINES]] [--out FILE] [--json]
+patch PAGE --find TEXT --replace TEXT [--expected-revision TOKEN] [--strict] [--json]
+patch PAGE --find-file FILE --replace-file FILE [--expected-revision TOKEN] [--strict] [--json]
+patch PAGE --lines FIRST:LAST --range-sha256 HASH --file FILE [--expected-revision TOKEN] [--strict] [--json]
+patch PAGE --diff FILE [--expected-revision TOKEN] [--strict] [--json]
+write PAGE --file FILE [--expected-revision TOKEN] [--strict] [--json]
+check FILE [--page PAGE] [--json]
+lock PAGE (--find TEXT | --whole) [--json]
+unlock PAGE [LOCK] [--stale] [--json]
+layout PAGE column|full
+layout PAGE canvas --reason TEXT
+title PAGE TITLE
+icon PAGE EMOJI|--clear
+state PAGE todo|in-progress|done
+creator PAGE NAME
+set PAGE [--priority VALUE] [--next TEXT] [--blocked TEXT] [--team NAME] [--owner NAME] [--agent NAME] [--clear-FIELD]
+convert PAGE --yes [--revert]
+compact PAGE
+reclaim PAGE [--dry-run]
+reclaim PAGE --discard-content-history --yes
 threads PAGE [--thread THREAD] [--json]
 threads resolve PAGE THREAD [--json]
 threads reopen PAGE THREAD [--json]
@@ -185,7 +183,7 @@ func usageOf(args []string) (lines []string, words int) {
 }
 
 // elsewhere names the command for a word that was tried in the wrong group,
-// as in page delete PAGE.
+// as in block archive PAGE.
 func elsewhere(args []string) string {
 	if len(args) == 0 {
 		return ""
@@ -194,7 +192,7 @@ func elsewhere(args []string) string {
 	if words == 0 || len(commandWords(lines[0])) != words {
 		return ""
 	}
-	return " Or use tmt colab " + lines[0]
+	return " Or use tmt page " + lines[0]
 }
 
 // helpText uses the same forms as refusals. A group shows one form per
@@ -202,11 +200,11 @@ func elsewhere(args []string) string {
 func helpText(args []string) (string, bool) {
 	if len(args) == 0 {
 		names := commandNames(usages, 0)
-		return "Usage: tmt colab <COMMAND>\n\nCommands: " + strings.Join(names, ", ") + "\n\nRun tmt colab <COMMAND> --help for its form.\n\n" + usageText([]string{"serve"}), true
+		return "Usage: tmt page <COMMAND>\n\nCommands: " + strings.Join(names, ", ") + "\n\nRun tmt page <COMMAND> --help for its form.\n\n" + usageText([]string{"serve"}), true
 	}
 	lines, words := usageOf(args)
 	if words == 0 {
-		return fmt.Sprintf("Unknown Colab command %q. %s", args[0], usageText(args)), false
+		return fmt.Sprintf("Unknown page command %q. %s", args[0], usageText(args)), false
 	}
 	name := strings.Join(commandWords(lines[0])[:words], " ")
 	if len(args) > words && !hasForm(lines, words) {
@@ -222,33 +220,30 @@ func helpText(args []string) (string, bool) {
 		}
 		seen[command] = true
 		group = group || command != name
-		if command == "page write" {
-			line = command + " — " + writeHelp
-		}
-		forms = append(forms, "tmt colab "+line)
+		forms = append(forms, "tmt page "+line)
 	}
 	if group {
-		text := "Usage: " + strings.Join(forms, "\n       ") + "\n\nRun tmt colab " + name + " <COMMAND> --help for all forms."
+		text := "Usage: " + strings.Join(forms, "\n       ") + "\n\nRun tmt page " + name + " <COMMAND> --help for all forms."
 		if name == "block" {
-			text += fmt.Sprintf("\n\nAn agent locks the blocks it changes: tmt colab block lock PAGE BLOCK... [--as NAME]. The change releases the lock; block unlock PAGE [--as NAME] gives it up. For an insert, lock the block it goes after.\n\nTypes: %s. Run tmt colab block types for props and insert examples.", strings.Join(blockTypeNames(), ", "))
+			text += fmt.Sprintf("\n\nAn agent locks the blocks it changes: tmt page block lock PAGE BLOCK... [--as NAME]. The change releases the lock; block unlock PAGE [--as NAME] gives it up. For an insert, lock the block it goes after.\n\nTypes: %s. Run tmt page block types for props and insert examples.", strings.Join(blockTypeNames(), ", "))
 		}
 		return text, true
 	}
 	text := usageText(args)
 	switch name {
-	case "page read":
-		text += "\nExample: tmt colab page read PAGE --grep '09:00' --context 2"
-	case "page patch":
-		text += "\nExample: tmt colab page patch PAGE --find '09:00' --replace '10:00'"
-	case "page write":
+	case "read":
+		text += "\nExample: tmt page read PAGE --grep '09:00' --context 2"
+	case "patch":
+		text += "\nExample: tmt page patch PAGE --find '09:00' --replace '10:00'"
+	case "write":
 		text += "\n" + writeHelp
-	case "page lock", "page unlock":
+	case "lock", "unlock":
 		text += "\nAn agent patch respects active and unknown locks. A successful patch releases the agent’s lock. A failed patch keeps an explicit lock."
 	}
 	return text, true
 }
 
-const writeHelp = "This command refuses existing pages. Use tmt colab page patch instead."
+const writeHelp = "This command refuses existing pages. Use tmt page patch instead."
 
 func commandNames(lines []string, at int) []string {
 	var names []string
@@ -273,14 +268,14 @@ func unknownCommand(args []string, words int) string {
 func usageText(args []string) string {
 	lines, words := usageOf(args)
 	if words == 0 {
-		return "Run tmt colab --help to see the commands."
+		return "Run tmt page --help to see the commands."
 	}
 	if !hasForm(lines, words) {
 		names := commandNames(lines, words)
-		return "Use tmt colab " + strings.Join(commandWords(lines[0])[:words], " ") + " with one of: " + strings.Join(names, ", ") + "." + elsewhere(args[words:])
+		return "Use tmt page " + strings.Join(commandWords(lines[0])[:words], " ") + " with one of: " + strings.Join(names, ", ") + "." + elsewhere(args[words:])
 	}
 	for i, line := range lines {
-		lines[i] = "tmt colab " + line
+		lines[i] = "tmt page " + line
 	}
 	return "Usage: " + strings.Join(lines, "\n       ")
 }

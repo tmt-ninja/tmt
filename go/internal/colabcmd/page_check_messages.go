@@ -76,21 +76,21 @@ var checkMessages = map[string]string{
 	"attachment-ref-invalid":              "A colab-attachment: reference is the scheme plus 8 lowercase hex digits or a full attachment ID.",
 	"attachment-ref-too-many":             "More than 128 distinct colab-attachment: references; one render resolves at most 128.",
 	"attachment-ref-unresolved":           "No current document attachment of this page matches this reference, so a placeholder shows.",
-	"unknown-ui-class":                    "A tmt-ui-* class the page frame does not know, so it styles nothing; see tmt colab skill components for the classes the design system documents.",
+	"unknown-ui-class":                    "A tmt-ui-* class the page frame does not know, so it styles nothing; see tmt page skill components for the classes the design system documents.",
 	"unknown-icon":                        "A tmt-icon whose name the page frame does not have, so it draws nothing; name an icon in lowercase kebab-case from the documented set.",
 	"attachment-ref-ambiguous":            "This reference matches more than one current document attachment; use the full attachment ID.",
 }
 
 // hintMessages is the sentence for each page check hint code.
 var hintMessages = map[string]string{
-	"block-ops-input":                    "This command checks HTML. Apply block operations with tmt colab block batch PAGE --file FILE.",
-	"list-marker-paragraph":              "A paragraph begins with a list marker. Use a list block with style bullet or number; see tmt colab skill blocks.",
+	"block-ops-input":                    "This command checks HTML. Apply block operations with tmt page block batch PAGE --file FILE.",
+	"list-marker-paragraph":              "A paragraph begins with a list marker. Use a list block with style bullet or number; see tmt page skill blocks.",
 	"quote-marker-paragraph":             "Use a quote block for a quoted passage.",
 	"divider-marker-paragraph":           "Use a divider block for a horizontal break.",
-	"space-design-unchecked":             "Component checks were skipped. Run tmt colab serve and make sure the pinned draft or release is readable.",
-	"question-description-missing":       "A question on this page has no description. Keep its title to the decision in one line and put the background in one <p data-question-description> child. New questions belong in question blocks (tmt colab skill questions).",
-	"block-question-description-missing": "A question this write touched has no description. Add one with tmt colab block props PAGE BLOCK --set description=TEXT: the title is the decision in one line, the description is the background and what each choice means.",
-	"prose-question":                     "A paragraph or list item on this page ends in a question mark. If it asks the reader to decide, ask it with a tmt-question so the answer reaches you (tmt colab skill questions).",
-	"block-prose-question":               "An inserted paragraph or list item ends in a question mark. If it asks the reader to decide, make it a question block so the answer reaches you (tmt colab skill questions).",
-	"own-style-only":                     "This page styles itself and carries neither the starter nor the design system. Start from a template (tmt colab template ls) or the starter (tmt colab skill page-style), and ask the reader to decide with tmt-question, not in prose (tmt colab skill questions).",
+	"space-design-unchecked":             "Component checks were skipped. Run tmt page serve and make sure the pinned draft or release is readable.",
+	"question-description-missing":       "A question on this page has no description. Keep its title to the decision in one line and put the background in one <p data-question-description> child. New questions belong in question blocks (tmt page skill questions).",
+	"block-question-description-missing": "A question this write touched has no description. Add one with tmt page block props PAGE BLOCK --set description=TEXT: the title is the decision in one line, the description is the background and what each choice means.",
+	"prose-question":                     "A paragraph or list item on this page ends in a question mark. If it asks the reader to decide, ask it with a tmt-question so the answer reaches you (tmt page skill questions).",
+	"block-prose-question":               "An inserted paragraph or list item ends in a question mark. If it asks the reader to decide, make it a question block so the answer reaches you (tmt page skill questions).",
+	"own-style-only":                     "This page styles itself and carries neither the starter nor the design system. Start from a template (tmt page template ls) or the starter (tmt page skill page-style), and ask the reader to decide with tmt-question, not in prose (tmt page skill questions).",
 }

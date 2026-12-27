@@ -5,6 +5,7 @@ import {
   annotationInput,
   composeChat,
   composerText,
+  createPage,
   freePort,
   openChat,
   run,
@@ -44,11 +45,11 @@ for (const pageStore of [false, true])
         const { context } = await pairBrowser(world, 'topic', { talk: true });
         const cli = (...args: string[]) =>
           JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-        const made = cli('page', 'create', '--title', 'The page', '--structured', '--no-open') as {
+        const made = cli('create', '--title', 'The page', '--structured', '--no-open') as {
           pageId: string;
           path: string;
         };
-        run(world, world.binaries.colab, ['page', 'set', made.pageId, '--owner', pageAgent.name]);
+        run(world, world.binaries.colab, ['set', made.pageId, '--owner', pageAgent.name]);
         const add = (type: string, words: string): string =>
           cli('block', 'insert', made.pageId, '--type', type, '--text', words).blockIds[0];
         add('paragraph', 'Before the topic');
@@ -70,13 +71,34 @@ for (const pageStore of [false, true])
           await expect(page.locator('h1')).toContainText('Billing');
           await expect(page.getByText('Before the topic')).toHaveCount(0);
           await expect(page.getByText('Another section')).toHaveCount(0);
-          expect(new URL(page.url()).pathname).toBe(`/colab/p/${code}`);
+          expect(new URL(page.url()).pathname).toBe(`/page/${code}`);
         };
         // Any letter case; the address keeps the code, also when it is read again.
-        await page.goto(at(`/colab/p/${code.toLowerCase()}`));
+        await page.goto(at(`/page/${code.toLowerCase()}`));
         await alone();
         await page.reload();
         await alone();
+        // Links from before lead there.
+        for (const old of ['/colab/p/', '/p/']) {
+          await page.goto(at(old + code));
+          await alone();
+        }
+
+        // A link on another page opens it in place, in any letter case and in its older forms.
+        const links = [`/page/${code}`, `/page/${code.toLowerCase()}`, `/colab/p/${code}`];
+        const other = createPage(
+          world,
+          'Links to a topic',
+          links.map((href, at) => `<p><a href="${href}">Link ${at}</a></p>`).join(''),
+        );
+        for (const [index] of links.entries()) {
+          await page.goto(at(other.path));
+          await page
+            .frameLocator('.frame-host iframe')
+            .getByRole('link', { name: `Link ${index}` })
+            .click();
+          await alone();
+        }
 
         // Its Chat asks its own agent without a word about it, and the page's knows nothing of it.
         await openChat(page);
@@ -160,7 +182,7 @@ for (const pageStore of [false, true])
         await menu('Copy link');
         await expect
           .poll(() => whole.evaluate(() => navigator.clipboard.readText()))
-          .toBe(at(`/colab/p/${code}`));
+          .toBe(at(`/page/${code}`));
         await expect(whole.getByText('Topic link copied.')).toBeVisible();
         await whole
           .locator('.tmt-side-panel')
@@ -174,7 +196,7 @@ for (const pageStore of [false, true])
         await menu('Open on its own');
         await expect(whole.getByText('Before the topic')).toHaveCount(0);
         await expect(whole.locator(`[data-block-id="${last}"]`)).toBeVisible();
-        expect(new URL(whole.url()).pathname).toBe(`/colab/p/${code}`);
+        expect(new URL(whole.url()).pathname).toBe(`/page/${code}`);
         await whole.goBack();
         await expect(whole.getByText('Before the topic')).toBeVisible();
 
@@ -213,7 +235,6 @@ for (const pageStore of [false, true])
         const cli = (...args: string[]) =>
           JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
         const { pageId, path: address } = cli(
-          'page',
           'create',
           '--title',
           'The page',
@@ -243,7 +264,7 @@ for (const pageStore of [false, true])
         };
         const kept = (): Kept[] => cli('block', 'ls', pageId, '--all').blocks;
         const at = (to: string) => new URL(to, `${door.address}/`).href;
-        const alone = at(`/colab/p/T-${topic.replaceAll('-', '').slice(0, 6).toUpperCase()}`);
+        const alone = at(`/page/T-${topic.replaceAll('-', '').slice(0, 6).toUpperCase()}`);
         const undo = 'ControlOrMeta+z';
         const page = await context.newPage();
         await page.goto(alone);
@@ -417,14 +438,7 @@ test('a topic code that names more than one thing asks which, and one that names
     const cli = (...args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
     const topics = ['First', 'Second'].map((title) => {
-      const { pageId } = cli(
-        'page',
-        'create',
-        '--title',
-        `${title} page`,
-        '--structured',
-        '--no-open',
-      );
+      const { pageId } = cli('create', '--title', `${title} page`, '--structured', '--no-open');
       const topic: string = cli(
         'block',
         'insert',
@@ -449,7 +463,7 @@ test('a topic code that names more than one thing asks which, and one that names
     await page.route('**/api/topics/named/T-ABCDEF', (route) =>
       route.fulfill({ json: { topics, more: false } }),
     );
-    await page.goto(new URL('/colab/p/T-ABCDEF', `${door.address}/`).href);
+    await page.goto(new URL('/page/T-ABCDEF', `${door.address}/`).href);
     const choice = page.getByTestId('short-page-choice');
     await expect(choice.getByRole('link')).toHaveCount(2);
     await expect(choice.getByText('Choose a topic', { exact: true })).toBeVisible();
@@ -461,9 +475,7 @@ test('a topic code that names more than one thing asks which, and one that names
     await page.goBack();
     await expect(choice).toBeVisible();
 
-    await page.goto(
-      new URL('/colab/p/T-00000000000000000000000000000000', `${door.address}/`).href,
-    );
+    await page.goto(new URL('/page/T-00000000000000000000000000000000', `${door.address}/`).href);
     await expect(page.getByText('Page unavailable').first()).toBeVisible();
   });
 });
@@ -474,7 +486,7 @@ test('a topic whose code is gone reloads the tab once, and then only when a pers
     const { context } = await pairBrowser(world, 'here', { talk: true });
     const cli = (...args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const { pageId } = cli('page', 'create', '--title', 'A page', '--structured', '--no-open');
+    const { pageId } = cli('create', '--title', 'A page', '--structured', '--no-open');
     const add = (type: string, words: string): string =>
       cli('block', 'insert', pageId, '--type', type, '--text', words).blockIds[0];
     const topic = add('heading', 'Billing');
@@ -494,7 +506,7 @@ test('a topic whose code is gone reloads the tab once, and then only when a pers
       return route.fulfill({ status: 404, body: '' });
     });
     const code = `T-${topic.replaceAll('-', '').slice(0, 6).toUpperCase()}`;
-    const address = new URL(`/colab/p/${code}`, `${door.address}/`).href;
+    const address = new URL(`/page/${code}`, `${door.address}/`).href;
     await page.goto(address);
     await expect.poll(() => missed, { timeout: 30_000 }).toBe(2);
     const again = page.getByRole('button', { name: 'Retry', exact: true });

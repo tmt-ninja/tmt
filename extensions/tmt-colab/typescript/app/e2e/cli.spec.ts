@@ -253,11 +253,10 @@ async function native() {
       execute(binary, args, { cwd: root, env, timeout: 10000, maxBuffer: 4 * 1024 * 1024 });
     const write = async (source: string, revision?: string) => {
       await writeFile(root + '/source.html', source);
-      const read = await cli(['page', 'read', fixture.pageId, '--json']);
+      const read = await cli(['read', fixture.pageId, '--json']);
       const base = (JSON.parse(read.stdout) as { source: string }).source;
       const lines = Math.max(1, base.split('\n').length - Number(base.endsWith('\n')));
       return cli([
-        'page',
         'patch',
         fixture.pageId,
         '--lines',
@@ -290,12 +289,12 @@ test('a public short URL opens the native owner page with mounted assets', async
   const server = await native();
   try {
     await keys(context, server.fixture);
-    await page.goto(`${server.origin}/p/${server.fixture.pageId.slice(0, 8)}`);
+    await page.goto(`${server.origin}/page/${server.fixture.pageId.slice(0, 8)}`);
     await expect(page.getByRole('heading', { name: 'CLI page', exact: true })).toBeVisible();
     await expect(
       page.frameLocator('iframe').getByRole('heading', { name: 'Before CLI' }),
     ).toBeVisible();
-    await expect(page).toHaveURL(new RegExp(`/p/${server.fixture.pageId.slice(0, 8)}$`));
+    await expect(page).toHaveURL(new RegExp(`/page/${server.fixture.pageId.slice(0, 8)}$`));
     await page.reload();
     await expect(
       page.frameLocator('iframe').getByRole('heading', { name: 'Before CLI' }),
@@ -321,7 +320,7 @@ test('a public short URL opens the native owner page with mounted assets', async
         }
       }
     }
-    await page.goto(`${server.origin}/p/99999999`);
+    await page.goto(`${server.origin}/page/99999999`);
     await expect(page.getByRole('alert')).toContainText('Page unavailable');
   } finally {
     await page.goto('about:blank');
@@ -343,7 +342,7 @@ test('CLI writes reach a live native browser, preserve title and refuse a stale 
     ).toBeVisible();
     await (await pageAction(page, 'Source')).click();
     const initial = JSON.parse(
-      (await server.cli(['page', 'read', server.fixture.pageId, '--json'])).stdout,
+      (await server.cli(['read', server.fixture.pageId, '--json'])).stdout,
     ) as { revision: string };
     const first = JSON.parse(
       (await server.write('<h1>After CLI 🐈</h1>', initial.revision)).stdout,
@@ -365,7 +364,7 @@ test('CLI writes reach a live native browser, preserve title and refuse a stale 
       chunked,
     );
     const old = JSON.parse(
-      (await server.cli(['page', 'read', server.fixture.pageId, '--json'])).stdout,
+      (await server.cli(['read', server.fixture.pageId, '--json'])).stdout,
     ) as { revision: string };
     await page
       .getByRole('textbox', { name: 'Page source', exact: true })
@@ -379,15 +378,14 @@ test('CLI writes reach a live native browser, preserve title and refuse a stale 
       stdout: expect.stringContaining('COLAB_STALE_BASE'),
     });
     const actual = JSON.parse(
-      (await server.cli(['page', 'read', server.fixture.pageId, '--json'])).stdout,
+      (await server.cli(['read', server.fixture.pageId, '--json'])).stdout,
     ) as { source: string; title: string };
     expect(actual).toMatchObject({ source: '<h1>Browser edit</h1>', title: 'CLI page' });
     await page.goto('about:blank');
     await server.stop();
     await server.write('<h1>Offline again</h1>');
     expect(
-      JSON.parse((await server.cli(['page', 'read', server.fixture.pageId, '--json'])).stdout)
-        .source,
+      JSON.parse((await server.cli(['read', server.fixture.pageId, '--json'])).stdout).source,
     ).toBe('<h1>Offline again</h1>');
   } finally {
     await page.goto('about:blank');

@@ -306,7 +306,7 @@ func (c *command) question(ctx context.Context, verb, selector string, args []st
 		if verb == "add" {
 			return says(errInputInvalid, "The question was not added: --id takes a new UUID. uuidgen | tr A-Z a-z makes one.")
 		}
-		return says(errInputInvalid, "The question was not changed: %q is not a question ID. tmt colab question ls PAGE lists them.", key)
+		return says(errInputInvalid, "The question was not changed: %q is not a question ID. tmt page question ls PAGE lists them.", key)
 	}
 	var id string
 	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {

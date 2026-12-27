@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { blogBuild } from "./src/blog/build.mjs";
-import { colabEmbedDev } from "./scripts/colab-embed-dev.ts";
+import { pageEmbedDev } from "./scripts/page-embed-dev.ts";
 import mdx from "@mdx-js/rollup";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -37,7 +37,7 @@ export default defineConfig(async ({ command }) => {
     resolve: { dedupe: ["react", "react-dom"] },
     server: {
       fs: { allow: [".", fileURLToPath(new URL("../design", import.meta.url))] },
-      watch: process.env.VITE_COLAB_EMBED === "1" ? { usePolling: true, interval: 250 } : undefined,
+      watch: process.env.VITE_PAGE_EMBED === "1" ? { usePolling: true, interval: 250 } : undefined,
     },
     plugins: lazyPlugins(() => [
       {
@@ -51,7 +51,7 @@ export default defineConfig(async ({ command }) => {
       },
       react({ include: /\.(mdx|tsx|ts)$/ }),
       designTokens(),
-      ...(process.env.VITE_COLAB_EMBED === "1" ? [colabEmbedDev()] : []),
+      ...(process.env.VITE_PAGE_EMBED === "1" ? [pageEmbedDev()] : []),
       tailwindcss(),
       ...(blog ? [blog.plugin] : []),
     ]),

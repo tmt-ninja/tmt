@@ -45,7 +45,7 @@ const workspace = {
   goSources: {
     cli: { packages: ['go/cmd/tmt', 'go/cmd/tmt-driver-herdr'], embedded: [] },
     'driver-herdr': { packages: ['go/cmd/tmt-driver-herdr'], embedded: [] },
-    'tmt-colab': {
+    'tmt-page': {
       packages: [
         'go/cmd/tmt-colab',
         'go/internal/colabcmd',
@@ -299,8 +299,8 @@ describe('full repository-state release sweep', () => {
       expect(p.items.get('issue-1812')!.status!.name).toBe('Done');
       expect(p.items.get('issue-1812')!.released!.text).toBe('');
       expect(reconcile(input).changed).toEqual([]);
-      git(['tag', 'tmt-colab-v0.1.0-alpha.1']);
-      releases.push(release('tmt-colab-v0.1.0-alpha.1'));
+      git(['tag', 'tmt-page-v0.1.0-alpha.1']);
+      releases.push(release('tmt-page-v0.1.0-alpha.1'));
       reconcile({ ...input, dryRun: false });
       expect(p.items.get('issue-2')!.status!.name).toBe('Merged');
       git(['tag', 'v5.0.0-alpha.1']);
@@ -500,10 +500,10 @@ describe('full repository-state release sweep', () => {
   );
 
   it.each(['go/internal/extobjects/frame.go', 'go/internal/adapters/extserve/serve.go'])(
-    'attributes %s to both Colab and Remote',
+    'attributes %s to both Pages and Remote',
     (path) => {
       expect(affectedProducts([path], actualMap, workspace)).toEqual({
-        products: ['colab', 'remote'],
+        products: ['page', 'remote'],
         unpublished: [],
       });
     }
@@ -531,7 +531,7 @@ describe('full repository-state release sweep', () => {
   });
 
   it.each(['go/cmd/tmt-colab/main.go', 'go/internal/colabcmd/run.go'])(
-    'requires the published Colab tag for a %s change',
+    'requires the published Pages tag for a %s change',
     (file) =>
       history(({ directory, git, commit }) => {
         const sha = commit([file]);
@@ -550,14 +550,14 @@ describe('full repository-state release sweep', () => {
         expect(reconcile(input).rows[0]).toMatchObject({
           status: 'Merged',
           text: '',
-          waiting: ['Awaiting colab'],
+          waiting: ['Awaiting page'],
         });
         releases.push(release('v5.0.0-alpha.2', 1));
         expect(reconcile(input).rows[0]).toMatchObject({
           status: 'Merged',
-          waiting: ['Awaiting colab'],
+          waiting: ['Awaiting page'],
         });
-        for (const product of ['colab']) {
+        for (const product of ['page']) {
           const tag = `tmt-${product}-v0.1.0-alpha.1`;
           git(['tag', tag]);
           releases.push(release(tag, 2));
@@ -586,7 +586,7 @@ describe('full repository-state release sweep', () => {
           map,
           workspace
         )
-      ).toEqual({ products: ['colab', 'remote'], unpublished: [] });
+      ).toEqual({ products: ['page', 'remote'], unpublished: [] });
       const releases: Release[] = [];
       const api = stateApi(project(), releases, new Map([['issue-1', [closingPr(1, sha)]]]));
       const input = {
@@ -599,20 +599,20 @@ describe('full repository-state release sweep', () => {
       };
       expect(reconcile(input).rows[0]).toMatchObject({
         status: 'Merged',
-        waiting: ['Awaiting colab', 'Awaiting remote'],
+        waiting: ['Awaiting page', 'Awaiting remote'],
       });
       git(['tag', 'tmt-remote-v0.1.0-alpha.1']);
       releases.push(release('tmt-remote-v0.1.0-alpha.1'));
       expect(reconcile(input).rows[0]).toMatchObject({
         status: 'Merged',
-        waiting: ['Awaiting colab'],
+        waiting: ['Awaiting page'],
       });
-      git(['tag', 'tmt-colab-v0.1.0-alpha.1']);
-      releases.push(release('tmt-colab-v0.1.0-alpha.1', 1));
+      git(['tag', 'tmt-page-v0.1.0-alpha.1']);
+      releases.push(release('tmt-page-v0.1.0-alpha.1', 1));
       expect(reconcile(input).rows[0]).toMatchObject({
         status: 'Released',
         waiting: [],
-        text: 'tmt-colab 0.1.0-alpha.1\ntmt-remote 0.1.0-alpha.1',
+        text: 'tmt-page 0.1.0-alpha.1\ntmt-remote 0.1.0-alpha.1',
       });
       expect(writes(api)).toHaveLength(0);
     }));
@@ -640,7 +640,7 @@ describe('full repository-state release sweep', () => {
       'remote',
     ]);
     expect(affectedProducts(['extensions/tmt-colab/rust/a.rs'], map)).toEqual({
-      products: ['colab'],
+      products: ['page'],
       unpublished: [],
     });
     expect(releaseIdentity('tmt-ops-v0.1.0-alpha.9')?.product).toBe('ops');

@@ -122,7 +122,7 @@ function SettingsBar() {
     <BrowserTopBar
       title={
         <h1>
-          <span className="tmt-ui-topbar-title-prefix">Colab / </span>
+          <span className="tmt-ui-topbar-title-prefix">Pages / </span>
           <span className="tmt-ui-topbar-title-current">Settings</span>
         </h1>
       }
@@ -133,7 +133,7 @@ function SettingsBar() {
 const reference: [string, string, string][] = [
   ['Open in browser', 'Serve and page create open a browser.', 'On'],
   ['Work in progress', 'Assigned to-do and in-progress tasks across all pages.', '3 per agent'],
-  ['GitHub repository', 'Where tmt colab task github pushes tasks.', 'Not set'],
+  ['GitHub repository', 'Set with tmt page project set NAME --repo OWNER/REPO.', 'Not set'],
   ['Page expiry', 'Days without an edit, comment or reply before archive.', '30 days'],
 ];
 
@@ -144,7 +144,7 @@ export function SettingsScreen({ globals }: { globals: ReactNode }) {
       <SettingsBar />
       <div className="menu-settings">
         <header>
-          <h2 className="menu-h2">Colab settings</h2>
+          <h2 className="menu-h2">Pages settings</h2>
           <p className="menu-quiet">Reference defaults and a clear path to your terminal.</p>
         </header>
         <Card>
@@ -169,7 +169,7 @@ export function SettingsScreen({ globals }: { globals: ReactNode }) {
             <CardTitle>
               Current settings <Badge variant="secondary">CLI managed</Badge>
             </CardTitle>
-            <CardDescription>Read-only here. Change these with tmt colab settings.</CardDescription>
+            <CardDescription>Read-only here. Change these with tmt page settings.</CardDescription>
           </CardHeader>
           <CardContent>
             <dl className="menu-defs">
@@ -184,7 +184,7 @@ export function SettingsScreen({ globals }: { globals: ReactNode }) {
               ))}
             </dl>
             <div className="menu-command">
-              <code>tmt colab settings</code>
+              <code>tmt page settings</code>
               <Button type="button" variant="ghost" size="icon" aria-label="Copy the command">
                 <Copy aria-hidden="true" />
               </Button>

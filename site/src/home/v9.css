@@ -913,7 +913,7 @@
     }
   }
 
-  /* #1874 addition only: Squad and Colab concept sections. */
+  /* #1874 addition only: Squad and Pages concept sections. */
   .study-extensions {
     display: grid;
     grid-template-columns: 1fr 1fr;

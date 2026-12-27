@@ -43,10 +43,10 @@ const blocks: Record<string, BlockEntry> = {
   'long-list': entry('list', 'H', `Path ${'abcdefgh'.repeat(18)} end`),
   'long-callout': entry('callout', 'I', `Link ${'abcdefgh'.repeat(18)} end`, { tone: 'working' }),
   // A code block reads as code, in the design system's code box (#6749).
-  code: entry('code', 'J', 'tmt colab ls --json'),
+  code: entry('code', 'J', 'tmt page ls --json'),
 };
 
-export async function mountBlockShell(url = `/colab/pages/${PAGE}`, hash = '') {
+export async function mountBlockShell(url = `/page/${PAGE}`, hash = '') {
   // The batches the editor sent: what a click on Insert block does, as the page answers later.
   const batches: { op: string; after?: string | null }[][] = [];
   (window as unknown as { blockShell: unknown }).blockShell = { batches };
@@ -116,7 +116,7 @@ export async function mountBlockShell(url = `/colab/pages/${PAGE}`, hash = '') {
     },
   });
   const host = startShellHost(element, [
-    { id: 'colab', paths: ['/colab', '/colab/'], rail: 'colab', load },
+    { id: 'colab', paths: ['/page', '/page/'], rail: 'colab', load },
   ]);
   host.setCommonControls({
     openSearch: () => {},

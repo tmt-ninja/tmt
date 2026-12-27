@@ -18,7 +18,7 @@ const app = process.env.COLAB_SERVE_APP_DIR ?? checkout;
 const embedded = process.env.COLAB_SERVE_EMBEDDED === '1';
 const binary =
   process.env.COLAB_SERVE_EXECUTABLE ??
-  fileURLToPath(new URL('../../../../../go/bin/tmt-colab', import.meta.url));
+  fileURLToPath(new URL('../../../../../go/bin/tmt-page', import.meta.url));
 const mount = '/r/abcd/x/colab/';
 // Component-only hosts may skip; the PR-selected native lane must fail if its binary is missing.
 test.beforeEach(() => {
@@ -151,7 +151,7 @@ console.log(JSON.stringify({dataRoot: ${JSON.stringify(root)}}));`,
     if (embedded) {
       // The existing isolated publisher closes all writable handles before exec.
       await mkdir(`${root}/install`);
-      executable = `${root}/install/tmt-colab`;
+      executable = `${root}/install/tmt-page`;
       writeExecutable(executable, await readFile(binary));
       await expect(access(`${root}/install/colab-app`)).rejects.toThrow();
       if (!explicit) await expect(access(checkout)).rejects.toThrow();

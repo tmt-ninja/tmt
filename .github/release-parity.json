@@ -116,7 +116,7 @@
           "name:Restore dependency cache for locked source acquisition",
           "id:gates"
         ],
-        "sha256": "309ca198b04b051439ce517e70599d81f0bbe7115fbaf069f54619c08e19957f",
+        "sha256": "1b1ee1cb3e536b1661fe4721912fa7e0d004d623136fd003faaf13bcb0e7ef18",
         "releaseOnly": "Live checks read the allocated draft, its merged-main commit, the PR check suite and published releases, and the hold marker is a write to the real draft. The same gates run in the main-push and nightly rehearsals on the candidate (publication-gates.mjs dry, native-release-prepare.yml gates-dry); only the draft-bound evidence stays release-only."
       },
       "upgrade": {
@@ -128,11 +128,11 @@
         "steps": [
           "uses:actions/checkout@v4",
           "uses:./.github/actions/setup-node-toolchain",
-          "id:colab",
+          "id:page",
           "id:finish"
         ],
-        "sha256": "d7119e2a78f6ca6c627f7fc8417966cd4b10c433977312b35eded3bbea8f291c",
-        "releaseOnly": "Decide reads the release-dispatched Colab verdict for the early draft SHA after upgrade. The deadline bounds pending waits only. Recording the live hold on a real draft requires authorized mutations unavailable before merge; a cleared draft is signed and published by native-release.yml's top-level publish job."
+        "sha256": "03fc8b336258ee0850f88a2b499cee2d8021006b1bd28f7bf1dcd7cbc8b03d44",
+        "releaseOnly": "Decide reads the release-dispatched Pages verdict for the early draft SHA after upgrade. The deadline bounds pending waits only. Recording the live hold on a real draft requires authorized mutations unavailable before merge; a cleared draft is signed and published by native-release.yml's top-level publish job."
       }
     },
     "native-release-prepare.yml": {
@@ -145,7 +145,7 @@
           "id:capture",
           "name:Set up Go for Go archives",
           "id:build-version",
-          "name:Build the Colab app for the Go archive",
+          "name:Build the Pages app for the Go archive",
           "name:Build every target archive and its target manifest",
           "name:Capture compiled CLI schema from the linux x64 archive",
           "name:Recheck version-only source after the build",
@@ -161,7 +161,7 @@
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4#2"
         ],
-        "sha256": "c64797f5f778b6cca7be7d19a81e95f7300ba626f6a3d244cc9bbb2e7e94e0d3",
+        "sha256": "14fae5c686423feab504cead4d3d0257b0882e4ff04b5780cfca6d98ec94dc6b",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -191,7 +191,7 @@
           "name:Check the executables' format, architecture and signature",
           "name:Verify the target binary version against the injected tag",
           "name:Capture compiled CLI schema on the matching host",
-          "name:Build independent expected Colab app bytes",
+          "name:Build independent expected Pages app bytes",
           "name:Set up Go for the rehearsal candidate",
           "name:Build the rehearsal candidate that the installer check uses (never published)",
           "name:Execute final archive and bootstrap with the matching target process",
@@ -199,7 +199,7 @@
           "name:Capture the final CLI preparation report",
           "name:Retain the matching-host verification report"
         ],
-        "sha256": "2ba1e6214db38a6d1710c96aac436e932014127037eb9e8568db0bdc09bf2f05",
+        "sha256": "6cdfadce29714858e33b932861ddbe61071843be114db5578bb399474ff586bf",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -428,7 +428,7 @@
           "id:index-app",
           "name:Backfill the verified historical release"
         ],
-        "sha256": "3a10523ae4f06b4b6961964ca762f8eac368a7aa5343f98d0c76570a883082e7",
+        "sha256": "90cde63bf97d15074bfc878f4b2195ecd8f0b183a917db0a89d54ea3628da0c0",
         "preMerge": [
           {
             "workflow": "ci.yml",
@@ -659,7 +659,7 @@
         }
       ]
     },
-    "colab": {
+    "page": {
       "preMerge": [
         {
           "workflow": "ci.yml",
@@ -750,7 +750,7 @@
       "release": {
         "workflow": "native-release-prepare.yml",
         "job": "verify",
-        "step": "name:Build independent expected Colab app bytes"
+        "step": "name:Build independent expected Pages app bytes"
       },
       "mainPush": [
         {

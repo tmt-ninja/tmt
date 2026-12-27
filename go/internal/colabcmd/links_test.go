@@ -21,7 +21,7 @@ import (
 func TestShareLinkAddResetAndRemove(t *testing.T) {
 	c, run := testLocalCommand(t)
 	buf := c.out.(*bytes.Buffer)
-	id := run("page", "create", "--title", "Shared", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Shared", "--no-open")["pageId"].(string)
 	run("share", "mode", id, "link", "--yes")
 	buf.Reset()
 	if err := c.local(t.Context(), []string{"share", "link", "add", id}); err == nil || err.Error() != "COLAB_CONFIRMATION_REQUIRED" || buf.Len() != 0 {
@@ -116,7 +116,7 @@ func TestShareLinkAddResetAndRemove(t *testing.T) {
 			t.Fatal("listing lost replacement or revocation")
 		}
 	}
-	run("page", "title", id, "After the reset")
+	run("title", id, "After the reset")
 	if a = snapshot(); a.Policy.Epoch != epoch+1 {
 		t.Fatal("the write kept the old key", a.Policy.Epoch)
 	}
@@ -131,7 +131,7 @@ func TestShareLinkAddResetAndRemove(t *testing.T) {
 	if _, _, err := a.LinkReader(second, now); err == nil {
 		t.Fatal("a removed link was admitted")
 	}
-	run("page", "title", id, "After the removal")
+	run("title", id, "After the removal")
 	a = snapshot()
 	if _, _, err := a.LinkReader(second, now); err == nil || a.Policy.Epoch != epoch+2 {
 		t.Fatal("removed link still reads", err)
@@ -207,7 +207,7 @@ func TestFrozenShareLink(t *testing.T) {
 	for _, served := range []bool{false, true} {
 		t.Run(fmt.Sprint(served), func(t *testing.T) {
 			c, run := testLocalCommand(t)
-			id := run("page", "create", "--title", "Shared", "--no-open")["pageId"].(string)
+			id := run("create", "--title", "Shared", "--no-open")["pageId"].(string)
 			run("share", "mode", id, "link", "--yes")
 			if served {
 				serveLocalCommand(t, c)
@@ -254,7 +254,7 @@ func TestFrozenShareLink(t *testing.T) {
 
 func TestFrozenSharePolicy(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Policy", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Policy", "--no-open")["pageId"].(string)
 	head := func() string { return run("share", "link", "ls", id)["membershipHead"].(object)["revision"].(string) }
 	history := []string{"share", "--operation-id", newID(), "history", id, "current", "--expected-revision", head()}
 	h := run(history...)

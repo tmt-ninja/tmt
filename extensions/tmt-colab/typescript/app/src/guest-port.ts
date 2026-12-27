@@ -13,7 +13,7 @@ export interface GuestView {
   /** Someone lost access, and Remote has not confirmed yet that their sign-in is gone. */
   readonly cleaning: boolean;
   /** Why nobody can be invited here. */
-  readonly unavailable?: 'not-a-hub' | 'other-page' | 'blocks-only';
+  readonly unavailable?: 'not-a-hub' | 'other-page' | 'blocks-only' | 'board';
 }
 /** Each change answers the state after it, as the serve stored it. */
 export interface GuestPort {
@@ -34,7 +34,7 @@ export function guestView(value: unknown): GuestView {
   requireValue(
     typeof view.cleaning === 'boolean' &&
       (!('unavailable' in view) ||
-        ['not-a-hub', 'other-page', 'blocks-only'].includes(view.unavailable as string)),
+        ['not-a-hub', 'other-page', 'blocks-only', 'board'].includes(view.unavailable as string)),
   );
   if (view.person !== null) {
     const person = view.person as Record<string, unknown>;

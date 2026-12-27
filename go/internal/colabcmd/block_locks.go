@@ -116,7 +116,7 @@ func requireBlockLock(v *page.View, id string, who blockCaller, ops []any, attac
 		return release, nil
 	}
 	// A new lock replaces the old one, so the command names every block.
-	return nil, fmt.Errorf("%w: Lock the blocks first, so people see where you work: tmt colab block lock %s %s%s", errLockRequired, id, strings.Join(needed, " "), who.as)
+	return nil, fmt.Errorf("%w: Lock the blocks first, so people see where you work: tmt page block lock %s %s%s", errLockRequired, id, strings.Join(needed, " "), who.as)
 }
 
 func (c *command) blockLock(ctx context.Context, id string, args []string) error {
@@ -125,7 +125,7 @@ func (c *command) blockLock(ctx context.Context, id string, args []string) error
 		return err
 	}
 	if len(args) == 0 || len(args) > lockBlocks || slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "--") }) {
-		return fmt.Errorf("%w: Name the blocks to lock: tmt colab block lock PAGE BLOCK...", errInputInvalid)
+		return fmt.Errorf("%w: Name the blocks to lock: tmt page block lock PAGE BLOCK...", errInputInvalid)
 	}
 	if who.id == "" {
 		// A person may lock too, under the identity of their pane.
@@ -186,7 +186,7 @@ func (c *command) blockLock(ctx context.Context, id string, args []string) error
 	if c.json {
 		return c.print(object{"pageId": id, "lockId": lockID, "blocks": count, "places": frames, "holder": who.name, "revision": result.Revision})
 	}
-	_, err = fmt.Fprintf(c.out, "BLOCKS LOCKED\npage: %s\nlock: %s · %s · %d blocks\nYour next change on this page releases it. To give it up: tmt colab block unlock %s%s\n", id, lockID, who.name, count, id, who.as)
+	_, err = fmt.Fprintf(c.out, "BLOCKS LOCKED\npage: %s\nlock: %s · %s · %d blocks\nYour next change on this page releases it. To give it up: tmt page block unlock %s%s\n", id, lockID, who.name, count, id, who.as)
 	return err
 }
 
@@ -243,7 +243,7 @@ func (c *command) othersHold(ctx context.Context, v *page.View, local, id, calle
 			continue
 		}
 		if pageops.Clash(blocks, lock, ids) {
-			return fmt.Errorf("%w: %s is changing these blocks. Wait for it to finish or change other blocks; if it is gone, run tmt colab block unlock %s %s --stale.", errRegionLocked, lock["holder"].(object)["name"], id, lock["lockId"])
+			return fmt.Errorf("%w: %s is changing these blocks. Wait for it to finish or change other blocks; if it is gone, run tmt page block unlock %s %s --stale.", errRegionLocked, lock["holder"].(object)["name"], id, lock["lockId"])
 		}
 	}
 	return nil

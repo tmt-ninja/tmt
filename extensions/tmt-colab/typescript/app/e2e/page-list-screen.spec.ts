@@ -341,9 +341,7 @@ test('New page creates a page from the chosen template and opens it (#5076)', as
   await expect(cards.getByRole('option', { selected: true })).toContainText('starter');
   // The terminal command follows the choice: a template is an HTML page, the CLI's default is not.
   await dialog.getByText('Or create from a terminal').click();
-  await expect(dialog).toContainText(
-    'tmt colab page create --title "Notes" --html --template starter',
-  );
+  await expect(dialog).toContainText('tmt page create --title "Notes" --html --template starter');
   // The CLI refuses HTML without a reason, so Copy waits for one (#8392).
   const reason = dialog.getByRole('textbox', { name: 'Why does this page need HTML?' });
   const copy = dialog.getByRole('button', { name: 'Copy', exact: true });
@@ -370,17 +368,17 @@ test('New page creates a page from the chosen template and opens it (#5076)', as
     });
   });
   await copy.press('Enter');
-  const starter = `tmt colab page create --title "Notes" --html --template starter --reason 'It'\\''s a wide grid'`;
+  const starter = `tmt page create --title "Notes" --html --template starter --reason 'It'\\''s a wide grid'`;
   await expect(command).toHaveText(starter);
   await expect.poll(() => page.evaluate(() => document.body.dataset.copied)).toBe(starter);
   // Blocks need no reason; a blank HTML page does, and keeps the one typed.
   await dialog.getByRole('radio', { name: 'Blocks', exact: true }).check();
   await expect(reason).toHaveCount(0);
-  await expect(command).toHaveText('tmt colab page create --title "Notes"');
+  await expect(command).toHaveText('tmt page create --title "Notes"');
   await expect(copy).toBeEnabled();
   await dialog.getByRole('radio', { name: 'HTML page', exact: true }).check();
   await expect(command).toHaveText(
-    `tmt colab page create --title "Notes" --html --layout column --reason 'It'\\''s a wide grid'`,
+    `tmt page create --title "Notes" --html --layout column --reason 'It'\\''s a wide grid'`,
   );
   await reason.fill('');
   await expect(copy).toBeDisabled();
@@ -393,7 +391,7 @@ test('New page creates a page from the chosen template and opens it (#5076)', as
   await cards.getByRole('option', { name: /weekly-review/ }).click();
   await expect(cards).toBeFocused();
   await expect(dialog).toContainText(
-    'tmt colab page create --title "Week 43" --html --template weekly-review',
+    'tmt page create --title "Week 43" --html --template weekly-review',
   );
   // A refusal stays in the dialog with its reason; the dialog is not closed.
   await page.evaluate(() => (window.__newPageRefusal = 'TEMPLATE_CHANGED'));
@@ -531,7 +529,7 @@ test('New page belongs to the chosen agent and offers it next time (#5076)', asy
   await cards.first().click();
   await expect(cards.first()).toHaveAttribute('aria-selected', 'true');
   await expect(dialog.locator('code, .copy-command').first()).toContainText(
-    'tmt colab page create --title "Notes" --project "blog"',
+    'tmt page create --title "Notes" --project "blog"',
   );
   await dialog.getByRole('textbox', { name: 'Title' }).fill('Blog notes');
   await dialog.getByRole('button', { name: 'Create page' }).click();

@@ -31,7 +31,7 @@ const completePlanMissingOps = `{"product":"ops","action":"install","channel":"a
 const completePlanMissingDigest = `{"product":"digest","action":"skills","version":"1.2.3-alpha.4","status":"pending","selected":false,"hint":"fixture"}`
 const completePlanClaude = `{"provider":"claude","status":"pending","selected":true,"hint":"fixture","skills":[{"b":true,"a":2}],"hooks":[{"n":9007199254740993,"rate":1.0},false]}`
 const completePlanNext = `{"provider":"unknown","status":"needsApproval","selected":false,"hint":"fixture","message":"approval"}`
-const completePlanInstalled = `{"products":[{"product":"colab","status":"failed","version":{"a":1.0,"b":2},"error":{"code":"fixture","message":"failed"}}],"pending":[{"product":"remote","version":"1.2.3","selected":"1.2.4"}]}`
+const completePlanInstalled = `{"products":[{"product":"page","status":"failed","version":{"a":1.0,"b":2},"error":{"code":"fixture","message":"failed"}}],"pending":[{"product":"remote","version":"1.2.3","selected":"1.2.4"}]}`
 
 func completePlanFixture(installed, missing, providers string) string {
 	return fmt.Sprintf(`{"version":2,"installed":%s,"missing":[%s],"providers":[%s]}`, installed, missing, providers)
@@ -95,6 +95,349 @@ func TestDecodeCompleteExtensionUpgradePlanNativeBounds(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := decodeCompleteExtensionUpgradePlan([]byte(tc.input)); (got != nil) != tc.valid {
 				t.Fatalf("native admission = %t, got %t", tc.valid, got != nil)
+			}
+		})
+	}
+}
+
+func TestPageReplacementScope(t *testing.T) {
+	old := install.ExtensionInstallation{Channel: new("stable"), Version: new("1.0.0")}
+	offer := pageReplacementOffer(t.Context(), old, install.ExtensionInstallation{Missing: true}, func(_ context.Context, product string, ch release.NativeChannel) (string, error) {
+		if product != "page" || ch != release.NativeStable {
+			t.Fatalf("discovery %s %s", product, ch)
+		}
+		return "2.0.0", nil
+	})
+	if !validCompleteMissingRow(offer) || offer["channel"] != "stable" || offer["version"] != "2.0.0" {
+		t.Fatalf("stable offer %+v", offer)
+	}
+	for _, cause := range []error{context.DeadlineExceeded, errors.New(release.ErrNativePointerMissing.Error())} {
+		failed := pageReplacementOffer(t.Context(), old, install.ExtensionInstallation{Missing: true}, func(context.Context, string, release.NativeChannel) (string, error) { return "", cause })
+		if failed["status"] != "failed" || failed["message"] != cause.Error() {
+			t.Errorf("masked lookup failure: %v", failed)
+		}
+	}
+	waiting := pageReplacementOffer(t.Context(), old, install.ExtensionInstallation{Missing: true}, func(context.Context, string, release.NativeChannel) (string, error) {
+		return "", release.ErrNativePointerMissing
+	})
+	if waiting["channel"] != "stable" || !validCompleteMissingRow(waiting) {
+		t.Fatalf("stable channel lost: %v", waiting)
+	}
+	waiting["selected"] = true
+	if validCompleteMissingRow(waiting) {
+		t.Fatal("unpublished release selected")
+	}
+	p := &completeExtensionUpgradePlan{installed: &extensionUpgradePlan{}, missing: []map[string]any{offer}}
+	for key, value := range map[string]string{"previous": "1.0.1", "channel": "alpha", "action": "resume"} {
+		changed := p.withDefaults(true)
+		changed.missing[0][key] = value
+		if p.sameScope(changed) {
+			t.Fatalf("approval survived changed %s", key)
+		}
+	}
+	if p.withDefaults(false).missing[0]["selected"] != false {
+		t.Fatal("replacement without consent")
+	}
+}
+
+func TestPageReplacement(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("requires ordinary installation")
+	}
+	// Feed the archive the actual package names. Inventing the destination
+	// names here would hide a release that movePageSkills cannot use.
+	const skillRoot = "../../../extensions/tmt-colab/skills"
+	entries, err := os.ReadDir(skillRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := make(map[string]string)
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		body, err := os.ReadFile(filepath.Join(skillRoot, entry.Name(), "SKILL.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundle["skills/"+entry.Name()+"/SKILL.md"] = string(body)
+	}
+
+	const current, next = "1.2.3-alpha.4", "1.2.3-alpha.5"
+	for _, scenario := range []string{"ordinary", "interrupted", "pinned", "exact", "exact unpinned", "unpin", "resume exact", "changed pin", "edited", "foreign", "download failure", "damaged page", "occupied destination"} {
+		t.Run(scenario, func(t *testing.T) {
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := installProviderFixture(t, world)
+			env["TMT_GO_HOME"] = env["TMT_HOME"]
+			if !flavor.NativeCompatible {
+				env["TMT_HOME"] = filepath.Join(world, "native")
+			}
+			for k, v := range env {
+				t.Setenv(k, v)
+			}
+			root, prefix := home.Root{Dir: env["TMT_GO_HOME"]}, env["PREFIX"]
+			pin := ""
+			explicit := slices.Contains([]string{"exact", "exact unpinned", "unpin", "resume exact", "changed pin"}, scenario)
+			if scenario == "pinned" || explicit && scenario != "exact unpinned" {
+				pin = current
+			}
+			writeExtensionPlanRelease(t, prefix, "colab", "tmt-colab", pin, []byte("former command"))
+			writeExtensionPlanRelease(t, prefix, "remote", "tmt-remote", current, []byte("remote"))
+			if err := os.WriteFile(filepath.Join(prefix, "lib", "tmt-colab", "install.lock"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			input := []install.OwnedSkill{}
+			for _, name := range []string{"tmt-colab", "tmt-design-system"} {
+				input = append(input, install.OwnedSkill{Name: name, Files: []install.SkillFile{{Path: "SKILL.md", Content: "previous"}}})
+			}
+			links, err := install.InstallOwnedSkills(root, "colab", input, false)
+			if err != nil || len(links) != 2 {
+				t.Fatalf("skill fixture %v %v", links, err)
+			}
+			paths := map[string]string{}
+			for _, link := range links {
+				paths[link.Name] = link.Target
+			}
+			old := paths["tmt-colab"]
+			data := filepath.Join(root.Dir, "colab")
+			if err := os.MkdirAll(data, 0700); err != nil {
+				t.Fatal(err)
+			}
+			for _, file := range []string{"pages", "draft", "settings", "pairing"} {
+				if err := os.WriteFile(filepath.Join(data, file), []byte(file), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := snapshotInstallFixture(t, data)
+			switch scenario {
+			case "occupied destination", "resume exact":
+				if err := os.Symlink(data, filepath.Join(filepath.Dir(old), "tmt-page")); err != nil {
+					t.Fatal(err)
+				}
+			case "edited":
+				if err := os.WriteFile(filepath.Join(old, "SKILL.md"), []byte("edited"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "foreign":
+				if err := os.Remove(old); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(data, old); err != nil {
+					t.Fatal(err)
+				}
+			}
+			plan := func(action string) *completeExtensionUpgradePlan {
+				t.Helper()
+				p := prepareCompleteExtensionProducts(t.Context(), root, prefix, false, nil, func(_ context.Context, product string, ch release.NativeChannel) (string, error) {
+					if product == "page" && (action != "replace" || ch != release.NativeAlpha) {
+						t.Errorf("unexpected discovery %s %s", action, ch)
+					}
+					return next, nil
+				})
+				wire, err := encodeCompleteExtensionUpgradePlan(p)
+				approved := decodeCompleteExtensionUpgradePlan(wire)
+				if err != nil || approved == nil || !approved.sameScope(prepareCompleteExtensionProducts(t.Context(), root, prefix, false, approved, nil)) {
+					t.Fatalf("invalid frozen plan %s %v", wire, err)
+				}
+				if action == "pinned" {
+					for _, v := range approved.orderedInstalledRows() {
+						row := v.(orderedDocument)
+						if row.get("product") == "page" && row.get("status") == "skippedPinned" && strings.Contains(row.get("message").(string), "colab "+current) && strings.Contains(row.get("message").(string), flavor.Binary+" extension upgrade page --to") {
+							return approved
+						}
+					}
+					t.Fatalf("missing pin %s", wire)
+				}
+				for _, row := range approved.missing {
+					if row["product"] == "page" && row["action"] == action && row["previous"] == current && row["version"] == next {
+						approved.missing = []map[string]any{row}
+						return approved
+					}
+				}
+				t.Fatalf("missing offer %s", wire)
+				return nil
+			}
+			if scenario == "pinned" {
+				approved := plan("pinned")
+				r := upgradeReport{launcher: flavor.Binary}
+				r.recordCompleteUpgrade(completeUpgradeWithoutConsent(approved))
+				for _, asJSON := range []bool{false, true} {
+					var out bytes.Buffer
+					if code := r.publish(&out, &out, asJSON); code != 0 || !strings.Contains(out.String(), flavor.Binary+" extension upgrade page --to") || !strings.Contains(out.String(), "--unpin") {
+						t.Errorf("pinned upgrade %d %s", code, &out)
+					}
+				}
+				app := application{}
+				for _, args := range [][]string{{"ls"}, {"ls", "--json"}, {"install", "page", "--to", next, "--yes"}, {"upgrade", "page", "--yes"}} {
+					var out bytes.Buffer
+					status := app.run(t.Context(), append(append([]string{"extension"}, args...), "--prefix", prefix), &out, &out)
+					if (status == 0) != (args[0] == "ls") || !strings.Contains(out.String(), flavor.Binary+" extension upgrade page --to") || !strings.Contains(out.String(), "--unpin") || !install.ReadExtensionInstallation(prefix, "page", Version).Missing {
+						t.Fatalf("%v: %d %s", args, status, &out)
+					}
+				}
+				return
+			}
+			if scenario == "ordinary" {
+				saved := snapshotInstallFixture(t, world)
+				waiting := prepareCompleteExtensionProducts(t.Context(), root, prefix, false, nil, func(_ context.Context, product string, _ release.NativeChannel) (string, error) {
+					if product == "page" {
+						return "", release.ErrNativePointerMissing
+					}
+					return next, nil
+				})
+				if waiting.missing[0]["status"] != "unpublished" || !reflect.DeepEqual(snapshotInstallFixture(t, world), saved) {
+					t.Fatal("publication gap changed the predecessor or skills")
+				}
+			}
+			var p *completeExtensionUpgradePlan
+			if !explicit {
+				p = plan("replace")
+			}
+			calls := 0
+			app := application{extensionAcquire: func(_ context.Context, product string, channel release.NativeChannel, exact, target string, _ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+				calls++
+				if scenario == "download failure" {
+					return release.NativeReleaseEvidence{}, errors.New("fixture unavailable")
+				}
+				if scenario == "unpin" {
+					if exact != "" {
+						t.Fatalf("expected channel lookup, got %q", exact)
+					}
+					exact = next
+				}
+				if scenario == "changed pin" {
+					file := filepath.Join(prefix, "lib", "tmt-colab", "current", "receipt.json")
+					body, err := os.ReadFile(file)
+					if err != nil {
+						t.Fatal(err)
+					}
+					body = bytes.Replace(body, []byte(`"pinned_version":"`+current+`"`), []byte(`"pinned_version":null`), 1)
+					if err := os.WriteFile(file, body, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if product != "page" || channel != release.NativeAlpha || exact != next {
+					t.Fatalf("unexpected request %s %s %s", product, channel, exact)
+				}
+				name := "tmt-page-" + target + ".tar.gz"
+				manifest, archive := privateExtensionArchive(t, product, name, target, exact, "", bundle)
+				evidence := release.NativeReleaseEvidence{Version: exact, Channel: channel, Target: target, ReleaseID: 42, ArchiveName: name, ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(archive)), ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(manifest))}
+				return evidence, checks.Verify(evidence, manifest, archive)
+			}}
+			if scenario == "interrupted" || scenario == "damaged page" {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				replacement := install.PageReplacement{Previous: current, Version: next, Channel: release.NativeAlpha}
+				_, err := replacement.Apply(ctx, root, prefix, Version, app.extensionAcquire, func(event release.NativeProgress) {
+					if event.Kind == "activated" {
+						cancel()
+					}
+				})
+				former, readErr := install.PreviousPageExtension(prefix)
+				if !errors.Is(err, context.Canceled) || readErr != nil || former.Missing || install.ReadExtensionInstallation(prefix, "page", Version).Version == nil {
+					t.Fatalf("interruption %v %v %+v", err, readErr, former)
+				}
+				p = plan("resume")
+				if scenario == "damaged page" {
+					if err := os.WriteFile(filepath.Join(prefix, "bin", "tmt-page"), []byte("changed"), 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			var status int
+			if explicit {
+				args := []string{"extension", "upgrade", "page", "--yes", "--prefix", prefix, "--json"}
+				if scenario == "unpin" {
+					args = append(args, "--unpin")
+				} else {
+					args = append(args, "--to", next)
+				}
+				var out bytes.Buffer
+				if scenario == "resume exact" {
+					if app.run(t.Context(), args, &out, &out) == 0 || install.ReadExtensionInstallation(prefix, "page", Version).Version == nil {
+						t.Fatalf("interruption %s", &out)
+					}
+					if err := os.Remove(filepath.Join(filepath.Dir(old), "tmt-page")); err != nil {
+						t.Fatal(err)
+					}
+					out.Reset()
+				}
+				status = app.run(t.Context(), args, &out, &out)
+				page := install.ReadExtensionInstallation(prefix, "page", Version)
+				if scenario == "changed pin" {
+					former, err := install.PreviousPageExtension(prefix)
+					if err != nil || former.Missing || former.Pinned != nil || status == 0 || !page.Missing || calls != 1 {
+						t.Fatalf("pin change %v %+v %+v %s", err, former, page, &out)
+					}
+					return
+				}
+				if status != 0 || page.Version == nil || *page.Version != next || (scenario == "unpin") != (page.Pinned == nil) || page.Pinned != nil && *page.Pinned != next {
+					t.Fatalf("replacement %+v %s", page, &out)
+				}
+			} else {
+				result, applyErr := app.applyCompleteExtensionUpgradePlan(t.Context(), root, env["HOME"], prefix, p, nil)
+				status, err = result.exitStatus(), applyErr
+				if status != 0 {
+					t.Logf("apply %+v", result)
+				}
+			}
+			former, readErr := install.PreviousPageExtension(prefix)
+			if err != nil || readErr != nil || calls != 1 || !reflect.DeepEqual(before, snapshotInstallFixture(t, data)) {
+				t.Fatalf("apply %v %v calls %d %+v", err, readErr, calls, status)
+			}
+			if scenario == "download failure" {
+				if former.Missing || status == 0 || !install.ReadExtensionInstallation(prefix, "page", Version).Missing {
+					t.Fatalf("failed download %+v", status)
+				}
+				return
+			}
+			if scenario == "damaged page" {
+				if former.Missing || status == 0 {
+					t.Fatalf("removed old command despite damage %+v", status)
+				}
+				return
+			}
+			if scenario == "occupied destination" {
+				dest, err := os.Readlink(filepath.Join(filepath.Dir(old), "tmt-page"))
+				if err != nil || dest != data || former.Missing || status == 0 {
+					t.Fatalf("foreign destination %q %v %+v", dest, err, status)
+				}
+				return
+			}
+			if status != 0 || !former.Missing {
+				t.Fatalf("replacement %+v %+v", status, former)
+			}
+			owners, err := skills.ReadOwners(root.Dir)
+			if err != nil || owners["tmt-page"].Owner != "page" || owners["tmt-design-system"].Owner != "page" || owners["tmt-colab"].Owner != "" {
+				t.Fatalf("owners %+v %v", owners, err)
+			}
+			read := func(dir string) string {
+				t.Helper()
+				b, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(b)
+			}
+			if read(paths["tmt-design-system"]) != bundle["skills/tmt-design-system/SKILL.md"] {
+				t.Fatal("design skill was not transferred")
+			}
+			switch scenario {
+			case "edited":
+				if read(old) != "edited" {
+					t.Fatal("edited skill changed")
+				}
+			case "foreign":
+				if dest, err := os.Readlink(old); err != nil || dest != data {
+					t.Fatal("foreign link changed")
+				}
+			default:
+				if _, err := os.Lstat(old); !os.IsNotExist(err) || read(filepath.Join(filepath.Dir(old), "tmt-page")) != bundle["skills/tmt-page/SKILL.md"] {
+					t.Fatal("skill was not renamed")
+				}
 			}
 		})
 	}
@@ -196,7 +539,7 @@ func TestPrepareCompleteExtensionProductsUsesInventoryAndNativeSkillDecisions(t 
 		t.Fatal(err)
 	}
 	writeExtensionPlanRelease(t, prefix, "remote", "tmt-remote", current, []byte("private pinned"))
-	partial := writeExtensionPlanRelease(t, prefix, "colab", "tmt-colab", "", []byte("private partially removed"))
+	partial := writeExtensionPlanRelease(t, prefix, "page", "tmt-page", "", []byte("private partially removed"))
 	if err := os.Remove(partial); err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +573,7 @@ func TestPrepareCompleteExtensionProductsUsesInventoryAndNativeSkillDecisions(t 
 	}
 	fresh := prepare(false, nil, latest)
 	targets := extensionUpgradePlanTargets(fresh.installed)
-	if targets["ops"].status != "unchanged" || targets["remote"].status != "skippedPinned" || targets["colab"].status != "failed" ||
+	if targets["ops"].status != "unchanged" || targets["remote"].status != "skippedPinned" || targets["page"].status != "failed" ||
 		!reflect.DeepEqual(fresh.missing, []map[string]any{opsOffer, digestOffer}) ||
 		!reflect.DeepEqual(discoveries, map[string][]release.NativeChannel{"ops": {release.NativeAlpha}, "digest": {release.NativeAlpha}}) {
 		t.Fatalf("fresh installed=%+v missing=%+v discovery=%+v", targets, fresh.missing, discoveries)
@@ -533,7 +876,7 @@ func TestCompleteExtensionUpgradePlanDefaultsAndConsentProjection(t *testing.T) 
 		}
 	}
 	encoded, err := jsonv2.Marshal(plan.withoutConsent())
-	want := `{"products":[{"product":"colab","status":"failed","version":{"a":1.0,"b":2},"error":{"code":"fixture","message":"failed"}},{"product":"remote","status":"consentRequired","version":"1.2.3","availableVersion":"1.2.4","hint":"tmt upgrade --yes"},` +
+	want := `{"products":[{"product":"page","status":"failed","version":{"a":1.0,"b":2},"error":{"code":"fixture","message":"failed"}},{"product":"remote","status":"consentRequired","version":"1.2.3","availableVersion":"1.2.4","hint":"tmt upgrade --yes"},` +
 		strings.Replace(completePlanMissingDigest, "pending", "consentRequired", 1) + "," +
 		strings.Replace(completePlanMissingOps, "pending", "consentRequired", 1) + `],"providers":[` +
 		strings.Replace(completePlanClaude, "pending", "consentRequired", 1) + "," + completePlanNext + "]}"
@@ -548,17 +891,17 @@ func TestCompleteExtensionUpgradePlanDefaultsAndConsentProjection(t *testing.T) 
 
 func TestCompleteExtensionUpgradePlanSelectionDependencies(t *testing.T) {
 	remote := strings.Replace(completePlanMissingOps, "ops", "remote", 1)
-	colab := strings.Replace(completePlanMissingOps, "ops", "colab", 1)
-	plan := decodeCompleteExtensionUpgradePlan([]byte(completePlanFixture(emptyExtensionPlan, remote+","+colab, completePlanClaude)))
+	page := strings.Replace(completePlanMissingOps, "ops", "page", 1)
+	plan := decodeCompleteExtensionUpgradePlan([]byte(completePlanFixture(emptyExtensionPlan, remote+","+page, completePlanClaude)))
 	if plan == nil {
 		t.Fatal("fixture refused")
 	}
 	selected := plan.withDefaults(false)
-	if hint := selected.toggleSelection(1); hint != "Remote was checked because Colab needs it." ||
+	if hint := selected.toggleSelection(1); hint != "Remote was checked because the page extension needs it." ||
 		selected.missing[0]["selected"] != true || selected.missing[1]["selected"] != true {
-		t.Fatalf("Colab selection: %s %+v", hint, selected.missing)
+		t.Fatalf("Page selection: %s %+v", hint, selected.missing)
 	}
-	if hint := selected.toggleSelection(0); hint != "Colab was unchecked because it needs Remote." ||
+	if hint := selected.toggleSelection(0); hint != "The page extension was unchecked because it needs Remote." ||
 		selected.missing[0]["selected"] != false || selected.missing[1]["selected"] != false {
 		t.Fatalf("Remote deselection: %s %+v", hint, selected.missing)
 	}
@@ -570,22 +913,22 @@ func TestCompleteExtensionUpgradePlanSelectionDependencies(t *testing.T) {
 	}
 
 	failedRemote := `{"product":"remote","action":"install","status":"failed","selected":false,"message":"failure","hint":"recovery"}`
-	plan = decodeCompleteExtensionUpgradePlan([]byte(completePlanFixture(emptyExtensionPlan, failedRemote+","+colab, "")))
+	plan = decodeCompleteExtensionUpgradePlan([]byte(completePlanFixture(emptyExtensionPlan, failedRemote+","+page, "")))
 	selected = plan.withDefaults(false)
 	if hint := selected.toggleSelection(0); hint != "This item needs the displayed recovery command." ||
 		selected.missing[0]["selected"] != false {
 		t.Fatalf("failed Remote selection: %s %+v", hint, selected.missing)
 	}
-	if hint := selected.toggleSelection(1); hint != "Remote needs attention before Colab can be installed." ||
+	if hint := selected.toggleSelection(1); hint != "Remote needs attention before the page extension can be installed." ||
 		selected.missing[1]["selected"] != false {
-		t.Fatalf("Colab without eligible Remote: %s %+v", hint, selected.missing)
+		t.Fatalf("Page without eligible Remote: %s %+v", hint, selected.missing)
 	}
 }
 
 func TestApplyCompleteProductOffersPrivate(t *testing.T) {
 	const previous, selected = "1.2.3-alpha.4", "1.2.3-alpha.5"
 	ops := strings.Replace(completePlanMissingOps, previous, selected, 1)
-	colab := strings.Replace(ops, "ops", "colab", 1)
+	page := strings.Replace(ops, "ops", "page", 1)
 	digest := strings.Replace(ops, "ops", "digest", 1)
 	skillsOps := strings.Replace(strings.Replace(completePlanMissingDigest, "digest", "ops", 1), `"selected":false`, `"selected":true`, 1)
 	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
@@ -604,8 +947,8 @@ func TestApplyCompleteProductOffersPrivate(t *testing.T) {
 		{name: "occupied before apply", offers: ops, first: "failed", message: "Installation changed after approval; run tmt upgrade again."},
 		{name: "concurrent activation", offers: ops, first: "failed", acquisitions: 1},
 		// Every selected install downloads ahead (complete.rs Item::prefetch),
-		// so Colab's archive is fetched before its Remote check refuses it.
-		{name: "colab requires remote", offers: colab, first: "failed", message: "Remote is not ready; Colab needs Remote.", acquisitions: 1},
+		// so Page's archive is fetched before its Remote check refuses it.
+		{name: "page requires remote", offers: page, first: "failed", message: "The page extension requires Remote. Remote is not ready.", acquisitions: 1},
 		{name: "already interrupted", offers: ops + "," + digest, first: "failed", message: "Upgrade interrupted; no later item was changed.", second: "failed"},
 		// Both selected installs download at once (complete.rs:596-611); the
 		// fake lets both start before the interrupt, so exactly two are asked.
@@ -1169,5 +1512,126 @@ func (b *downloadBarrier) arrive() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		b.t.Errorf("only %d of %d downloads started", b.arrived, b.want)
+	}
+}
+
+func TestPagePublicationGap(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("requires ordinary installation")
+	}
+	for _, predecessor := range []bool{true, false} {
+		t.Run(fmt.Sprintf("colab=%t", predecessor), func(t *testing.T) {
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := installProviderFixture(t, world)
+			env["TMT_HOME"] = filepath.Join(env["HOME"], "core")
+			env["TMT_GO_HOME"] = env["TMT_HOME"]
+			for k, v := range env {
+				t.Setenv(k, v)
+			}
+			root, prefix := home.Root{Dir: env["TMT_HOME"]}, env["PREFIX"]
+			const current = "1.2.3-alpha.4"
+			for _, product := range []string{"remote", "ops", "digest"} {
+				writeExtensionPlanRelease(t, prefix, product, "tmt-"+product, current, []byte(product))
+			}
+			if predecessor {
+				writeExtensionPlanRelease(t, prefix, "colab", "tmt-colab", "", []byte("old"))
+			}
+			before := snapshotInstallFixture(t, prefix)
+			missing := func(context.Context, string, release.NativeChannel) (string, error) {
+				return "", fmt.Errorf("lookup: %w", release.ErrNativePointerMissing)
+			}
+			check := func(text string) bool {
+				return strings.Count(text, "Pages is not available yet") == 1 && strings.Contains(text, "Colab stays") == predecessor
+			}
+			checked := readExtensionListing(t.Context(), prefix, "", filepath.Join(prefix, "bin"), "", func(ctx context.Context, product string, ch release.NativeChannel) (string, error) {
+				if product == "page" {
+					return missing(ctx, product, ch)
+				}
+				return current, nil
+			}, nil)
+			if !slices.ContainsFunc(checked.Extensions, func(row extensionListRow) bool {
+				return row.Update == "unpublished" && (row.Name == "colab" && predecessor || row.Name == "page" && !predecessor)
+			}) {
+				t.Errorf("checked listing: %+v", checked.Extensions)
+			}
+			if predecessor {
+				list := readExtensionListing(t.Context(), prefix, "", filepath.Join(prefix, "bin"), "", nil, nil)
+				var out bytes.Buffer
+				if err := list.Human(&out); err != nil || !strings.Contains(out.String(), "colab") || !slices.ContainsFunc(list.Extensions, func(row extensionListRow) bool {
+					return row.Name == "colab" && row.Installed && row.Status == "" && row.onPath && *row.Version == current
+				}) {
+					t.Errorf("listing: %v %s", err, out.String())
+				}
+			}
+			t.Run("upgrade", func(t *testing.T) {
+				p := prepareCompleteExtensionProducts(t.Context(), root, prefix, false, nil, missing)
+				wire, err := encodeCompleteExtensionUpgradePlan(p)
+				approved := decodeCompleteExtensionUpgradePlan(wire)
+				if err != nil || approved == nil || !approved.sameScope(prepareCompleteExtensionProducts(t.Context(), root, prefix, false, approved, nil)) || completeUpgradeHasActions(approved.withDefaults(true)) {
+					t.Fatalf("invalid wait plan %s %v", wire, err)
+				}
+				var out bytes.Buffer
+				if ok, err := reviewUpgradeOffers(upgradeTerminal{}, &out, approved, true); !ok || err != nil || out.Len() != 0 {
+					t.Errorf("offered unavailable page: %q", out.String())
+				}
+				r := upgradeReport{launcher: "tmt"}
+				r.recordCompleteUpgrade(completeUpgradeWithoutConsent(approved))
+				r.readGuidance(t.Context(), prefix)
+				for _, asJSON := range []bool{false, true} {
+					out.Reset()
+					if code := r.publish(&out, &out, asJSON); code != 0 || !check(out.String()) || strings.Contains(out.String(), "install-page") || strings.Contains(out.String(), "failed") || asJSON && !json.Valid(out.Bytes()) {
+						t.Errorf("upgrade exit %d: %s", code, out.String())
+					}
+				}
+				applied, err := (application{}).applyCompleteExtensionUpgradePlan(t.Context(), root, env["HOME"], prefix, approved, nil)
+				data, _ := json.Marshal(applied)
+				if _, ok := parseCompleteExtensionChildResult(data, 0, approved); err != nil || !ok || applied.exitStatus() != 0 || !check(string(data)) {
+					t.Errorf("apply %s %v", data, err)
+				}
+			})
+			t.Run("setup", func(t *testing.T) {
+				app := application{extensionLatest: missing, extensionAcquire: func(context.Context, string, release.NativeChannel, string, string, func(release.NativeProgress), release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+					return release.NativeReleaseEvidence{}, release.ErrNativePointerMissing
+				}}
+				if !predecessor {
+					var output bytes.Buffer
+					ui := missingExtensionOfferUI{stdout: &output}
+					offer, failure := ui.prepareMissingExtensionOffer(t.Context(), "page", []string{"page"}, "fixture", func(context.Context, string, string) (release.NativeExtensionPreview, error) {
+						return release.NativeExtensionPreview{}, release.ErrNativePointerMissing
+					}, nil)
+					if failure != nil || offer.accepted || !check(output.String()) {
+						t.Errorf("missing command %v %s", failure, output.String())
+					}
+					for _, asJSON := range []bool{false, true} {
+						var direct bytes.Buffer
+						inv := invocation{operands: []string{"page"}, options: map[string]string{"prefix": prefix, "yes": ""}, json: asJSON}
+						if code := app.runExtensionInstall(t.Context(), inv, &direct, &direct); code != 0 || !check(direct.String()) || asJSON && !json.Valid(direct.Bytes()) {
+							t.Errorf("direct install %d: %s", code, direct.String())
+						}
+					}
+				}
+				outcome := app.applyGuidedExtensionProduct(t.Context(), root, env["HOME"], prefix, "page", nil)
+				plan := guidedExtensionPlan{{product: "remote", selected: true}, {product: "page", selected: true}}
+				var out bytes.Buffer
+				report, code, err := collectGuidedSetupApplied(install.GuidedSetupHooks{}, plan, guidedSetupAgentOutcome{}, nil, func(product string) guidedSetupProductOutcome {
+					if product == "remote" {
+						return guidedSetupProductOutcome{payload: guidedSetupOutcomePayload(product, false, "current")}
+					}
+					return outcome
+				}, func(product, status, reason string, o guidedSetupProductOutcome) error {
+					return writeGuidedProductResult(&out, outputTerminal(&out), product, status, reason, o)
+				})
+				data, _ := json.Marshal(report)
+				if err != nil || code != 0 || report.Error != nil || report.ready != 1 || !check(string(data)) || !check(out.String()) {
+					t.Errorf("setup %d %s %s %v", code, out.String(), data, err)
+				}
+			})
+			if after := snapshotInstallFixture(t, prefix); !reflect.DeepEqual(before, after) {
+				t.Error("installation changed before publication")
+			}
+		})
 	}
 }

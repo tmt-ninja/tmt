@@ -38,7 +38,7 @@ test('a person sees where an agent works, from the lock to the change', async ({
     const claude = world.env(agent.pane);
     const codex = world.env(second.pane);
 
-    const created = await colab(person, 'page', 'create', '--title', 'Document tabs', '--no-open');
+    const created = await colab(person, 'create', '--title', 'Document tabs', '--no-open');
     const id: string = created.pageId;
     const add = async (type: string, ...rest: string[]): Promise<string> =>
       (await colab(person, 'block', 'insert', id, '--type', type, ...rest)).blockIds[0];
@@ -132,7 +132,7 @@ test('a person sees where an agent works, from the lock to the change', async ({
     const change = ['block', 'text', id, kept, '--find', 'a reload keeps them'];
     const refusal = await refused(claude, ...change, '--replace', 'Back keeps them too');
     expect(refusal).toContain(`COLAB_LOCK_REQUIRED`);
-    expect(refusal).toContain(`tmt colab block lock ${id} ${kept}`);
+    expect(refusal).toContain(`tmt page block lock ${id} ${kept}`);
     await info.attach('refusal', { body: refusal, contentType: 'text/plain' });
 
     // 1: the lock is on the page before the change. Neighbours share a frame.
@@ -238,7 +238,7 @@ test('ten quick commands read as one calm change', async () => {
           })
         ).stdout,
       );
-    const created = await colab('page', 'create', '--title', 'Quick edits', '--no-open');
+    const created = await colab('create', '--title', 'Quick edits', '--no-open');
     const id: string = created.pageId;
     const blocks: string[] = [];
     for (let n = 0; n < 5; n++) {
@@ -317,9 +317,7 @@ test("an agent's name never meets the document tabs", async ({ browserName }, in
       );
     const pages: { pageId: string; path: string }[] = [];
     for (let n = 1; n <= 8; n++)
-      pages.push(
-        await colab(person, 'page', 'create', '--title', `Plan ${n} for the tabs`, '--no-open'),
-      );
+      pages.push(await colab(person, 'create', '--title', `Plan ${n} for the tabs`, '--no-open'));
     const id = pages[0]!.pageId;
     const blocks: string[] = [];
     for (let n = 0; n < 9; n++)

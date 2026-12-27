@@ -1477,7 +1477,7 @@
    "examples": [
     {
      "title": "## and ###",
-     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Heading\" kind=\"heading\"><tmt-ui-heading-block>First block set: Colab and the design system own the look, authors fill in content</tmt-ui-heading-block></tmt-ui-block><tmt-ui-block label=\"Heading\" kind=\"heading\"><tmt-ui-heading-block level=\"3\">One level smaller</tmt-ui-heading-block></tmt-ui-block></tmt-ui-block-document>",
+     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Heading\" kind=\"heading\"><tmt-ui-heading-block>First block set: Pages and the design system own the look, authors fill in content</tmt-ui-heading-block></tmt-ui-block><tmt-ui-block label=\"Heading\" kind=\"heading\"><tmt-ui-heading-block level=\"3\">One level smaller</tmt-ui-heading-block></tmt-ui-block></tmt-ui-block-document>",
      "widths": [
       1440,
       390
@@ -1846,7 +1846,7 @@
     },
     {
      "title": "Language only, copied; and a command",
-     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Code\" kind=\"code\"><tmt-ui-code-block language=\"Shell\" copied>pnpm --filter @tmt/browser-ui test</tmt-ui-code-block></tmt-ui-block><tmt-ui-block label=\"Code\" kind=\"code\"><tmt-ui-code-block variant=\"command\">tmt colab block ls 838644c2 --json</tmt-ui-code-block></tmt-ui-block></tmt-ui-block-document>",
+     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Code\" kind=\"code\"><tmt-ui-code-block language=\"Shell\" copied>pnpm --filter @tmt/browser-ui test</tmt-ui-code-block></tmt-ui-block><tmt-ui-block label=\"Code\" kind=\"code\"><tmt-ui-code-block variant=\"command\">tmt page block ls 838644c2 --json</tmt-ui-code-block></tmt-ui-block></tmt-ui-block-document>",
      "widths": [
       1440,
       390
@@ -3042,7 +3042,7 @@
    "examples": [
     {
      "title": "Page header",
-     "markup": "<tmt-ui-header heading=\"Pages\" product=\"Colab\" caption=\"Find and organize your pages\"></tmt-ui-header>",
+     "markup": "<tmt-ui-header heading=\"All pages\" product=\"Pages\" caption=\"Find and organize your pages\"></tmt-ui-header>",
      "widths": [
       1440,
       390
@@ -3573,7 +3573,7 @@
     },
     {
      "title": "List pages",
-     "markup": "<tmt-ui-browser-command text=\"tmt colab page list\"></tmt-ui-browser-command>",
+     "markup": "<tmt-ui-browser-command text=\"tmt page list\"></tmt-ui-browser-command>",
      "widths": [
       1440,
       390
@@ -3875,7 +3875,7 @@
     },
     {
      "title": "Projects",
-     "markup": "<tmt-ui-data-table label=\"Projects\" columns=\"Name,Status\" rows=\"Colab,Active;Remote,Ready\"></tmt-ui-data-table>",
+     "markup": "<tmt-ui-data-table label=\"Projects\" columns=\"Name,Status\" rows=\"Pages,Active;Remote,Ready\"></tmt-ui-data-table>",
      "widths": [
       1440,
       390
@@ -4120,7 +4120,7 @@
    "examples": [
     {
      "title": "Shell",
-     "markup": "<tmt-ui-shell items=\"Colab,Design,Remote\">Content</tmt-ui-shell>",
+     "markup": "<tmt-ui-shell items=\"Pages,Design,Remote\">Content</tmt-ui-shell>",
      "widths": [
       1440,
       390
@@ -4128,7 +4128,7 @@
     },
     {
      "title": "Modules",
-     "markup": "<tmt-ui-shell items=\"Home,Colab,Design,Remote\">Your workspace</tmt-ui-shell>",
+     "markup": "<tmt-ui-shell items=\"Home,Pages,Design,Remote\">Your workspace</tmt-ui-shell>",
      "widths": [
       1440,
       390
@@ -4136,14 +4136,14 @@
     },
     {
      "title": "Menu open",
-     "markup": "<tmt-ui-shell items=\"Home,Colab,Design,Remote\" open>Your workspace</tmt-ui-shell>",
+     "markup": "<tmt-ui-shell items=\"Home,Pages,Design,Remote\" open>Your workspace</tmt-ui-shell>",
      "widths": [
       1440,
       390
      ]
     }
    ],
-   "source": "// The real shell renders the page-authored rail inside its originating stage. It carries the\n// product's common controls, so its pill opens the whole menu: Search, the modules, the theme and\n// the pairing line (#7026). `open` shows that menu as the page draws it.\nexport default ({ React, ui }) => {\n  const common = { openSearch() {}, remote: { kind: 'unconfirmed', href: '#' } };\n  return function Shell({ items = 'Colab,Design', open = false, children }) {\n    // One view per item list: a new view redraws the shell, which closes an open menu.\n    const view = React.useMemo(() => ({\n      rail: {\n        main: items.split(',').map((item) => item.trim()).filter(Boolean).map((label, index) => ({\n          id: String(index), label, icon: 'box', href: '#', current: index === 0,\n        })),\n        bottom: [],\n      },\n    }), [items]);\n    // The page mounts once the shell has drawn its controls; the menu opens after this commit's\n    // effects, when the shared bar holds the pill.\n    const opened = React.useCallback((node) => {\n      if (!open || !node) return;\n      requestAnimationFrame(() => {\n        const pill = node.closest('.tmt-ui-shell')?.querySelector('.tmt-ui-shell-open');\n        // Open, not toggle: a development ref runs twice.\n        if (pill?.getAttribute('aria-expanded') !== 'true') pill?.click();\n      });\n    }, [open]);\n    return React.createElement(ui.UiTheme, null, React.createElement(ui.BrowserShell,\n      { view, select: () => true, commonControls: common },\n      React.createElement('div', { ref: opened, style: { display: 'contents' } }, children)));\n  };\n};\n",
+   "source": "// The real shell renders the page-authored rail inside its originating stage. It carries the\n// product's common controls, so its pill opens the whole menu: Search, the modules, the theme and\n// the pairing line (#7026). `open` shows that menu as the page draws it.\nexport default ({ React, ui }) => {\n  const common = { openSearch() {}, remote: { kind: 'unconfirmed', href: '#' } };\n  return function Shell({ items = 'Pages,Design', open = false, children }) {\n    // One view per item list: a new view redraws the shell, which closes an open menu.\n    const view = React.useMemo(() => ({\n      rail: {\n        main: items.split(',').map((item) => item.trim()).filter(Boolean).map((label, index) => ({\n          id: String(index), label, icon: 'box', href: '#', current: index === 0,\n        })),\n        bottom: [],\n      },\n    }), [items]);\n    // The page mounts once the shell has drawn its controls; the menu opens after this commit's\n    // effects, when the shared bar holds the pill.\n    const opened = React.useCallback((node) => {\n      if (!open || !node) return;\n      requestAnimationFrame(() => {\n        const pill = node.closest('.tmt-ui-shell')?.querySelector('.tmt-ui-shell-open');\n        // Open, not toggle: a development ref runs twice.\n        if (pill?.getAttribute('aria-expanded') !== 'true') pill?.click();\n      });\n    }, [open]);\n    return React.createElement(ui.UiTheme, null, React.createElement(ui.BrowserShell,\n      { view, select: () => true, commonControls: common },\n      React.createElement('div', { ref: opened, style: { display: 'contents' } }, children)));\n  };\n};\n",
    "css": ""
   },
   {
@@ -4513,7 +4513,7 @@
    "examples": [
     {
      "title": "Work row",
-     "markup": "<tmt-ui-work-row words=\"High\" state=\"working\" number=\"COLAB-143\" label=\"Review the toolbar\" owner=\"gui-3\" time=\"3 min\"></tmt-ui-work-row>",
+     "markup": "<tmt-ui-work-row words=\"High\" state=\"working\" number=\"WEB-143\" label=\"Review the toolbar\" owner=\"gui-3\" time=\"3 min\"></tmt-ui-work-row>",
      "widths": [
       1440,
       390
@@ -4685,7 +4685,7 @@
    "examples": [
     {
      "title": "Work field chips",
-     "markup": "<tmt-ui-work-field-chips words=\"Priority,High,Next,Blocked,PR,Parent,Subpages\" owner=\"gui-3\" priority=\"high\" state=\"working\" status-label=\"Working\" pull=\"#6457 merged\" parent=\"Colab stability\" next=\"Review the toolbar\"></tmt-ui-work-field-chips>",
+     "markup": "<tmt-ui-work-field-chips words=\"Priority,High,Next,Blocked,PR,Parent,Subpages\" owner=\"gui-3\" priority=\"high\" state=\"working\" status-label=\"Working\" pull=\"#6457 merged\" parent=\"Pages stability\" next=\"Review the toolbar\"></tmt-ui-work-field-chips>",
      "widths": [
       1440,
       390

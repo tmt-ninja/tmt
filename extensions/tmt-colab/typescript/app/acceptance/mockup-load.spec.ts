@@ -67,7 +67,7 @@ for (const count of [1, 5])
       const browser = await pairBrowser(world, `mockup-load-${count}`);
       const cli = (args: string[]) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-      const created = cli(['page', 'create', '--title', `Mockups ${count}`, '--no-open']);
+      const created = cli(['create', '--title', `Mockups ${count}`, '--no-open']);
       for (let n = 1; n <= count; n++)
         cli([
           'block',

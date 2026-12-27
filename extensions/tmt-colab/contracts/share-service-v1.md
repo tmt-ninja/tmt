@@ -10,7 +10,7 @@ A shared page has one home, the service. The page it was copied from stays where
 
 ## Start and data folder
 
-`tmt colab share-service DIR [--port 7444]` runs in the foreground until it is stopped. It makes `DIR` with mode 0700, or
+`tmt page share-service DIR [--port 7444]` runs in the foreground until it is stopped. It makes `DIR` with mode 0700, or
 refuses one that others can read. It writes nowhere else, temporary files too. A second process for the
 same folder does not start, nor does one that cannot write there, and each says why.
 
@@ -27,11 +27,11 @@ same folder does not start, nor does one that cannot write there, and each says 
 - **After a stop or a kill** everything confirmed is there, and an ended address stays ended.
 - **A start from a backup or a copy** brings everything back as it was then. An address that was ended later is open again. The start says how
   many addresses are open. The list of a shared page shows each address that the service holds open, also one that is no longer known at home; it can be ended, but not copied. While the service does not answer, the list says that it may not be whole.
-- **Backup:** `tmt colab backup TO --service DIR`, also while the service runs, or a copy of the whole `DIR` while it is stopped.
+- **Backup:** `tmt page backup TO --service DIR`, also while the service runs, or a copy of the whole `DIR` while it is stopped.
   Both hold keys, addresses and files. The first is checked as [a backup](colab-v1.md#backups-8101) is.
 - **Without `pages.db`** the service does not start where a key or a file is left, and changes nothing there. Files that no page has
   are removed at a start, but not while the page store never had a page.
-- `tmt colab serve` refuses the folder. The service refuses the folder of a Colab, and one with a `space.db` from an unreleased build. It
+- `tmt page serve` refuses the folder. The service refuses the folder of a Colab, and one with a `space.db` from an unreleased build. It
   changes nothing in it, and names the commands that end those shares with the build that made them, or begin with a new folder.
 
 ## Addresses
@@ -154,7 +154,7 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
 - A file that does not match its `sha256` is not taken home. If the page at home has another file with the same ID, the one from here gets a new ID there.
 - Limits are those of [blocks](colab-v1.md#limits), with 8 MiB for a file and 256 MiB for one request.
 - **A Colab that shares** keeps the workspaces with their keys, and its shared pages with their addresses, in `colab/shares.json` (0600). Its
-  panel asks with signed [management requests](colab-v1.md) that name the local page and no revision; `tmt colab share` asks the same operations
+  panel asks with signed [management requests](colab-v1.md) that name the local page and no revision; `tmt page share` asks the same operations
   over the local socket. An agent gets `share ls` and `share workspace ls` only; neither shows a secret or a key. Each answers `{operationId, share}`:
 
   | Operation       | Payload                   | More in the answer                                                                                                                                   |
@@ -222,7 +222,7 @@ holds except for the following. [Its guide](../worker/README.md) has the Worker'
   publication. `GET /owner/pages` does the same, with only `page` for such a one, which says nothing about its addresses.
 - **The person can close everything without the computer that shares:** `POST /api/close`, answered with `{pending}` as above. From then on, also after a restart, a new deployment or another
   number, no page is opened, listed or published, with 503 `SHARE_CLOSED`. Whoever shares can still read and remove. Only `POST /owner/apply` with `{open:true}` ends it, which
-  `tmt colab share hosted open` sends.
+  `tmt page share hosted open` sends.
 - A browser asks with `X-Requested-With: XMLHttpRequest`, so that Access answers 401 instead of sending it on. Only
   `SHARE_ENDED` ends a page there. After any other 401 and after `SIGN_IN` the tab keeps the page and unsent text, and has a link to `/signed-in`.
 - **An end** holds here too: the address is checked right before each frame and each 512 KiB of a file is handed to Cloudflare, so nothing follows
@@ -273,7 +273,7 @@ Questions at the same time share one. The answer proves that Remote runs there a
 
 ### Making, shutting down and deleting it
 
-`tmt colab share hosted` is for a person only and runs Cloudflare's tool Wrangler in one fixed version, which npx fetches after a yes.
+`tmt page share hosted` is for a person only and runs Cloudflare's tool Wrangler in one fixed version, which npx fetches after a yes.
 
 **What a person makes by hand, once and in this order:** a service token, the Access application for exactly this name, an empty Worker `tmt-<host with dashes>` with the name as its
 custom domain, and an account API token with the role [Workers Editor for this Worker alone](https://developers.cloudflare.com/workers/authorization/workers/). `deploy` prints the steps until
@@ -307,8 +307,8 @@ they are done. TMT changes no domain, DNS record or rule, and its configuration 
   After a yes, `access` proves that strangers are turned away and then gives the service the new computer's key and a higher number. The program, the pages and their addresses stay, also a
   service that is shut down. The computer before can change nothing there; its shared pages stay read-only until a person opens them there without the shared text, or takes the service back
   with the same question. `remove` on it forgets the workspace only there.
-- **What the other computer left online comes home with `tmt colab share hosted home NAME`,** as new pages here. It lists every page of the service that this computer did not share, and asks once.
-  Each page goes the way of `tmt colab share stop`: closed there, read, stored and read back here, then deleted there. The new page's ID comes from the service's page, so another try makes no second
+- **What the other computer left online comes home with `tmt page share hosted home NAME`,** as new pages here. It lists every page of the service that this computer did not share, and asks once.
+  Each page goes the way of `tmt page share stop`: closed there, read, stored and read back here, then deleted there. The new page's ID comes from the service's page, so another try makes no second
   one. Once a page is home, another try only deletes the copy there, and leaves alone what was written here since. One page that does not come keeps no other.
 
 ## Errors

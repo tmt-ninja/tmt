@@ -32,7 +32,7 @@ SHARDS = (*SHARD_PACKAGE, "remainder", "workspace")
 ORDINARY_CLI_SHARDS = tuple(f"ordinary-cli-{index}" for index in range(4))
 ORDINARY_REST_SHARDS = ("ordinary-rest-0", "ordinary-rest-1")
 # What the later steps of each rest job in ci.yml cost, in hundredths of a second as the
-# weights: the Colab sharing tests, and the workspace budget tests. A shard runs about two
+# weights: the Pages sharing tests, and the workspace budget tests. A shard runs about two
 # packages at a time and a step one, so a step counts twice.
 ORDINARY_REST_STEPS = (2 * 215_00, 2 * 85_00)
 ORDINARY_SHARDS = (*ORDINARY_CLI_SHARDS, *ORDINARY_REST_SHARDS)

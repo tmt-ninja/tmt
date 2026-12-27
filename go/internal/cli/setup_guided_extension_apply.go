@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
@@ -25,6 +26,11 @@ func (app application) applyGuidedExtensionProduct(ctx context.Context, root hom
 	}
 	installed := observed.SelectedRelease()
 	if observed.Missing {
+		if product == "page" {
+			if outcome := app.guidedPageReplacement(ctx, prefix); outcome.failure != nil || outcome.notice != nil {
+				return outcome
+			}
+		}
 		if err := install.EnsureSkillPublicationRoots(root.Dir, userHome); err != nil {
 			return guidedSetupProductOutcome{failure: bindingFailure("EXTENSION_SKILLS_FAILED", err.Error(), 1)}
 		}
@@ -38,6 +44,9 @@ func (app application) applyGuidedExtensionProduct(ctx context.Context, root hom
 		installed, err = install.InstallPublishedExtensionObserved(installing, product, prefix, "", release.NativeAlpha, Version,
 			app.publishedExtensionAcquirer(), app.remoteUpgradeHooks(), observe)
 		stop()
+		if product == "page" && errors.Is(err, release.ErrNativePointerMissing) {
+			return guidedPageNotice("unpublished", pagesUnpublished)
+		}
 		if err != nil {
 			return guidedSetupProductOutcome{failure: extensionInstallFailure("EXTENSION_INSTALL_FAILED", installed, err, false)}
 		}
@@ -75,4 +84,35 @@ func finishGuidedExtensionProduct(root home.Root, userHome, prefix, product stri
 		payload = payload.set("restartHint", installed.RestartHint)
 	}
 	return guidedSetupProductOutcome{payload: payload}
+}
+
+func guidedPageNotice(status, reason string) guidedSetupProductOutcome {
+	return guidedSetupProductOutcome{notice: &guidedSetupAppliedExtensionNotice{Extension: "page", Selected: true, Status: status, Reason: reason}}
+}
+
+func (app application) guidedPageReplacement(ctx context.Context, prefix string) guidedSetupProductOutcome {
+	// Only upgrade can approve a replacement and transfer managed skills.
+	old, err := install.PreviousPageExtension(prefix)
+	if err != nil {
+		return guidedSetupProductOutcome{failure: bindingFailure("EXTENSION_INSTALLATION_INVALID", err.Error(), 1)}
+	}
+	if old.Missing {
+		return guidedSetupProductOutcome{}
+	}
+	if old.Pinned != nil {
+		return guidedPageNotice("deferred", "Colab is pinned. "+pageReplacementHint(prefix))
+	}
+	latest := app.extensionLatest
+	if latest == nil {
+		latest = defaultPublishedExtensionSource().LatestExtensionVersion
+	}
+	offer := pageReplacementOffer(ctx, old, install.ExtensionInstallation{Missing: true}, latest)
+	switch offer["status"] {
+	case "failed":
+		return guidedSetupProductOutcome{failure: bindingFailure("EXTENSION_INSTALL_FAILED", offer["message"].(string), 1)}
+	case "unpublished":
+		return guidedPageNotice("unpublished", colabContinues)
+	default:
+		return guidedPageNotice("deferred", "Run tmt upgrade to replace Colab with Pages.")
+	}
 }

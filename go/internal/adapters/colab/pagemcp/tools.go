@@ -150,7 +150,7 @@ func (t tool) result(ctx context.Context, v pageops.Visit, raw json.RawMessage) 
 func (t tool) refusal(err error) (code, text string) {
 	var block *colabschema.BlockRefused
 	if errors.As(err, &block) {
-		return block.Code, strings.ReplaceAll(block.Error(), "tmt colab block types", "block_types")
+		return block.Code, strings.ReplaceAll(block.Error(), "tmt page block types", "block_types")
 	}
 	var diagram *colabschema.DiagramRefused
 	if errors.As(err, &diagram) {

@@ -90,14 +90,14 @@ for (const theme of ['light', 'dark'] as const)
       }
       const example = pair('BrowserNotice tinted with command');
       const command = example.locator('.tmt-ui-command');
-      await expect(command.locator('code')).toHaveText('tmt colab settings');
+      await expect(command.locator('code')).toHaveText('tmt page settings');
       await expect(example.getByRole('status')).toHaveCount(0);
       const copy = example.getByRole('button', { name: 'Copy command', exact: true });
       await copy.focus();
       await page.keyboard.press('Enter');
       await expect(example.getByRole('status')).toHaveText('Copied');
       await expect(copy).toBeFocused();
-      await expect(command.locator('code')).toHaveText('tmt colab settings');
+      await expect(command.locator('code')).toHaveText('tmt page settings');
       for (const qualifier of [
         ".gallery-pair:has(.tmt-ui-notice[data-tone='review']:not([data-tinted]))",
         ".gallery-pair:has(.tmt-ui-notice[data-tone='review'][data-tinted])",

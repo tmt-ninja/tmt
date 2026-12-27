@@ -37,6 +37,10 @@ export interface UpgradePlan {
   previous: string | null;
   floor: string | null;
   driver: string | null;
+  previousDriver?: string;
+  previousDriverSha?: string;
+  driverSha?: string;
+  requiresCliSha?: string;
   files: Record<string, string>;
 }
 export interface LocalCandidate {
@@ -58,6 +62,7 @@ export function fetchUpgrade(input: {
   directory: string;
   /** A rehearsal's verified local bundle replaces the candidate release. */
   local?: LocalCandidate;
+  observeCli?: ReturnType<typeof ghCliAncestry>;
 }): UpgradePlan;
 export function proveStaged(input: {
   directory: string;
@@ -112,6 +117,7 @@ export function ghAssetDownloader(input: {
     options: object
   ) => { error?: Error; status: number | null; stdout: Buffer; stderr: Buffer };
 }): (asset: DraftAsset, file: string) => void;
+export function boundedCliAncestry(input: { repository: string }): ReturnType<typeof ghCliAncestry>;
 export function ghCliAncestry(input: {
   repository: string;
   env?: NodeJS.ProcessEnv;

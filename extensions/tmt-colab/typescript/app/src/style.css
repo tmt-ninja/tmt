@@ -714,7 +714,7 @@ footer {
 .frame-host {
   --colab-page-height: calc(
     100dvh - max(var(--page-bar-size), var(--tmt-ui-shell-head-top, 0px)) -
-      var(--tmt-ui-shell-lead, 0px)
+      var(--tmt-ui-shell-lead, 0px) - var(--page-foot, 0px)
   );
 }
 .page {

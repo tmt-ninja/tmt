@@ -43,7 +43,7 @@ export function mount(mountPath: string) {
     {
       registry,
       navigate: async (pageId) => void navigated.push(pageId),
-      pageHref: (pageId) => `/colab/p/${pageId}`,
+      pageHref: (pageId) => `/page/${pageId}`,
       go: async () => undefined,
       placeholder: 'Search TMT…',
     },

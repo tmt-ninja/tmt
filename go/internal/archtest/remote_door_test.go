@@ -12,7 +12,7 @@ import (
 
 const doorPackage = "internal/adapters/remote/door"
 
-// Only tmt-remote can open a door: a clock, the board, Digest and Colab do not
+// Only tmt-remote can open a door: a clock, the board, Digest and Pages do not
 // even contain the code.
 func TestOnlyRemoteContainsTheDoor(t *testing.T) {
 	imports := map[string][]string{}

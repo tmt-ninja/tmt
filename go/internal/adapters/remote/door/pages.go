@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/mount"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/pairing"
 )
 
@@ -165,9 +166,27 @@ func sdkAsset(path string) bool {
 	return false
 }
 
+// pageRedirect maps only admitted public paths. A fragment stays with the browser.
+func (s *shell) pageRedirect(r *http.Request, path string) string {
+	if id, ok := ShortPage(path); ok {
+		if s.pageRoot(r.Context()) == "/colab" {
+			return "/colab/p/" + id
+		}
+		return mount.PageRoot + "/" + id
+	}
+	if !mount.AppFamily(path, "/colab") || s.pageRoot(r.Context()) == "/colab" {
+		return ""
+	}
+	_, rest, _ := strings.Cut(path, "/colab/")
+	if kind, id, ok := strings.Cut(rest, "/"); ok && (kind == "p" || kind == "pages" || kind == "short") && !strings.Contains(id, "/") {
+		rest = id
+	}
+	return mount.PageRoot + "/" + rest
+}
+
 // serve answers an admitted page request. extension maps a page path to its
 // mounted extension and mount.
-func (p *Pages) serve(r *http.Request, body []byte, extension func(string) (string, string, bool)) *Reply {
+func (p *Pages) serve(r *http.Request, body []byte, extension func(string) (string, string, bool), shell *shell) *Reply {
 	if legacyPair(r.RequestURI) {
 		if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 			return PageRefusal(r.RequestURI, 403)
@@ -178,20 +197,20 @@ func (p *Pages) serve(r *http.Request, body []byte, extension func(string) (stri
 		return reply
 	}
 	path, query, _ := strings.Cut(r.RequestURI, "?")
-	if AppRoute(path) {
-		return page("text/html; charset=utf-8", shellPage, ShellPolicy)
-	}
-	if id, ok := ShortPage(path); ok {
-		// The fragment (a reading, anchor or thread) is the browser's and
-		// follows the redirect.
+	if location := shell.pageRedirect(r, path); location != "" {
 		reply := page("text/html; charset=utf-8", "", PagePolicy)
 		reply.Status = 308
-		location := "/colab/p/" + id
 		if query != "" {
 			location += "?" + query
 		}
 		reply.Header = append(reply.Header, [2]string{"location", location})
 		return reply
+	}
+	if AppRoute(path) {
+		if r.Method == "HEAD" {
+			return page("text/html; charset=utf-8", "", ShellPolicy)
+		}
+		return page("text/html; charset=utf-8", shellPage, ShellPolicy)
 	}
 	switch r.RequestURI {
 	case "/sdk/remote-v1.js":

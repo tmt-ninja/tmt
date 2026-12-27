@@ -108,7 +108,7 @@ function requestAsset(socket, route, owner = true) {
         let size = 0;
         response.on('data', (chunk) => {
           size += chunk.length;
-          if (size > APP_BYTES) request.destroy(new Error('Colab asset exceeds its bound'));
+          if (size > APP_BYTES) request.destroy(new Error('Pages asset exceeds its bound'));
           else chunks.push(chunk);
         });
         response.on('error', reject);
@@ -123,12 +123,12 @@ function requestAsset(socket, route, owner = true) {
     );
     // A total deadline also bounds a peer that sends one byte before each idle timeout.
     const timeout = setTimeout(
-      () => request.destroy(new Error('Colab asset deadline exceeded')),
+      () => request.destroy(new Error('Pages asset deadline exceeded')),
       3_000
     );
     request.once('close', () => clearTimeout(timeout));
     request.on('error', (error) =>
-      reject(new Error(`Colab asset request failed (${route}): ${error.message}`, { cause: error }))
+      reject(new Error(`Pages asset request failed (${route}): ${error.message}`, { cause: error }))
     );
     request.end();
   });
@@ -136,8 +136,8 @@ function requestAsset(socket, route, owner = true) {
 
 async function verifiedAsset(socket, route, expected) {
   const response = await requestAsset(socket, route);
-  assert.equal(response.status, 200, `Colab asset unavailable: ${route}`);
-  if (expected) assert(response.bytes.equals(expected), `Colab embedded bytes differ: ${route}`);
+  assert.equal(response.status, 200, `Pages asset unavailable: ${route}`);
+  if (expected) assert(response.bytes.equals(expected), `Pages embedded bytes differ: ${route}`);
   if (route.endsWith('.js'))
     assert.match(response.headers['content-type'] ?? '', /^text\/javascript/);
   if (route.endsWith('.css')) assert.match(response.headers['content-type'] ?? '', /^text\/css/);
@@ -156,11 +156,11 @@ function waitReady(child) {
       if (error) reject(error);
       else resolve(value);
     };
-    const timeout = setTimeout(() => finish(new Error('Colab readiness timed out')), 5_000);
+    const timeout = setTimeout(() => finish(new Error('Pages readiness timed out')), 5_000);
     child.stdout.on('data', (chunk) => {
       if (done) return;
       stdout += chunk;
-      if (stdout.length > 4096) return finish(new Error('Colab readiness exceeds its bound'));
+      if (stdout.length > 4096) return finish(new Error('Pages readiness exceeds its bound'));
       if (stdout.includes('\n')) {
         try {
           finish(null, JSON.parse(stdout));
@@ -172,19 +172,19 @@ function waitReady(child) {
     child.stderr.on('data', (chunk) => {
       if (done) return;
       stderr += chunk;
-      if (stderr.length > 4096) finish(new Error('Colab diagnostics exceed their bound'));
+      if (stderr.length > 4096) finish(new Error('Pages diagnostics exceed their bound'));
     });
     child.once('error', (error) => finish(error));
     // 'close' follows the stdio streams' end, so a fast startup failure's stderr is complete.
     child.once('close', (code, signal) =>
-      finish(new Error(`Colab exited before readiness: ${code}/${signal}: ${stderr}`))
+      finish(new Error(`Pages exited before readiness: ${code}/${signal}: ${stderr}`))
     );
   });
 }
 
 function exited(child) {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Colab shutdown timed out')), 5_000);
+    const timer = setTimeout(() => reject(new Error('Pages shutdown timed out')), 5_000);
     const finish = (code, signal) => {
       clearTimeout(timer);
       resolve({ code, signal });
@@ -222,7 +222,7 @@ async function cleanupChild(child) {
       signalError ??= error;
     }
     if (performance.now() >= deadline)
-      throw new Error('Colab process group absence was not confirmed', { cause: signalError });
+      throw new Error('Pages process group absence was not confirmed', { cause: signalError });
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
@@ -236,8 +236,8 @@ export async function verifyColabApp({
   notices,
   tmtExecutable,
 }) {
-  assert.equal(typeof notices, 'string', 'Colab proof requires combined archive notices');
-  assert(notices.length > 0, 'Colab combined notices are empty');
+  assert.equal(typeof notices, 'string', 'Pages proof requires combined archive notices');
+  assert(notices.length > 0, 'Pages combined notices are empty');
   const expected = expectedApp ? expectedFiles(expectedApp) : null;
   const digest = expected && assetVersion(expected);
   if (expected) {
@@ -247,7 +247,7 @@ export async function verifyColabApp({
     expected.set('/index.html', Buffer.from(raw.replaceAll('"./assets/', `"./assets/${digest}/`)));
   }
   // Short paths stay below the Unix socket bound on macOS, even with a long TMPDIR.
-  const root = fs.mkdtempSync(path.join(fs.realpathSync('/tmp'), 'tmt-colab-proof-'));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync('/tmp'), 'tmt-page-proof-'));
   let child;
   try {
     const runtime = path.join(root, 'runtime');
@@ -257,7 +257,7 @@ export async function verifyColabApp({
     const emptyPath = path.join(root, 'empty-path');
     for (const directory of [runtime, home, state, cwd, emptyPath])
       fs.mkdirSync(directory, { mode: 0o700 });
-    const binary = path.join(runtime, 'tmt-colab');
+    const binary = path.join(runtime, 'tmt-page');
     writeExecutable(binary, fs.readFileSync(executable), 0o700);
     if (!tmtExecutable) {
       // Archive proof injects only storage-root discovery; public smoke uses its real installed CLI.
@@ -278,8 +278,8 @@ export async function verifyColabApp({
     };
     assert.equal(
       runPackedCommand(binary, [...args, '--version'], { cwd, env }),
-      `colab ${version}\n`,
-      'Colab version mismatch'
+      `page ${version}\n`,
+      'Pages version mismatch'
     );
     const socket = path.join(state, 'colab', 'door.sock');
     child = spawn(binary, [...args, 'serve', '--json'], {
@@ -289,10 +289,10 @@ export async function verifyColabApp({
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const ready = await waitReady(child);
-    assert.equal(ready.socket, socket, 'Colab reported a socket outside isolated state');
-    assert.equal(ready.state, 'mounted', 'Colab did not mount');
+    assert.equal(ready.socket, socket, 'Pages reported a socket outside isolated state');
+    assert.equal(ready.state, 'mounted', 'Pages did not mount');
     const index = await requestAsset(socket, '/');
-    assert.equal(index.status, 200, 'Colab index did not serve');
+    assert.equal(index.status, 200, 'Pages index did not serve');
     assert.match(index.headers['content-type'] ?? '', /^text\/html/);
     const html = index.bytes.toString('utf8');
     const assets = new Map(
@@ -306,43 +306,43 @@ export async function verifyColabApp({
     assert(
       assetRoutes.some((route) => route.endsWith('.js')) &&
         assetRoutes.some((route) => route.endsWith('.css')),
-      'Colab served a placeholder or incomplete app'
+      'Pages served a placeholder or incomplete app'
     );
     if (expected)
       assert(
         index.bytes.equals(expected.get('/index.html')),
-        'Colab embedded index differs from the digest-versioned build'
+        'Pages embedded index differs from the digest-versioned build'
       );
     const routes = expected ? [...expected.keys()] : [...assetRoutes, '/THIRD-PARTY-NOTICES.txt'];
-    assert(routes.length <= APP_FILES, 'Colab app inventory exceeds its bound');
+    assert(routes.length <= APP_FILES, 'Pages app inventory exceeds its bound');
     let total = 0;
     for (const route of routes) {
       let target = route;
       if (expected && route === '/assets/colab-module.js') {
         const redirect = await requestAsset(socket, route);
-        assert.equal(redirect.status, 307, 'Colab module did not redirect');
+        assert.equal(redirect.status, 307, 'Pages module did not redirect');
         assert.equal(
           redirect.headers.location,
           `./${digest}/colab-module.js`,
-          'Colab module redirected outside the expected asset version'
+          'Pages module redirected outside the expected asset version'
         );
         target = `/assets/${digest}/colab-module.js`;
       }
       const bytes = await verifiedAsset(socket, target, expected?.get(route));
       total += bytes.length;
-      assert(bytes.length > 0 && total <= APP_BYTES, 'Colab app bytes are empty or oversized');
+      assert(bytes.length > 0 && total <= APP_BYTES, 'Pages app bytes are empty or oversized');
       if (route === '/THIRD-PARTY-NOTICES.txt') {
         const frontend = bytes.toString('utf8');
         assert(
           notices.endsWith(frontend) && notices.length > frontend.length,
-          'Colab combined notices omit Go or frontend attribution'
+          'Pages combined notices omit Go or frontend attribution'
         );
       }
     }
     if (expected) {
-      assert(assets.size <= APP_FILES, 'Colab app references exceed their bound');
+      assert(assets.size <= APP_FILES, 'Pages app references exceed their bound');
       for (const [route, source] of assets) {
-        assert(expected.has(source), `Colab index references an unknown asset: ${route}`);
+        assert(expected.has(source), `Pages index references an unknown asset: ${route}`);
         if (route !== source) await verifiedAsset(socket, route, expected.get(source));
       }
     }
@@ -351,26 +351,26 @@ export async function verifyColabApp({
       assert.equal(
         (await requestAsset(socket, route, false)).status,
         403,
-        'Colab assets must remain owner-only'
+        'Pages assets must remain owner-only'
       );
     }
     assert.equal(
       (await requestAsset(socket, '/assets/missing-packaging-proof.js')).status,
       404,
-      'Colab must reject absent assets'
+      'Pages must reject absent assets'
     );
     const stopped = exited(child);
     process.kill(-child.pid, 'SIGTERM');
     const result = await stopped;
-    assert.equal(result.code, 0, 'Colab shutdown failed');
-    assert.equal(result.signal, null, 'Colab shutdown was not graceful');
-    assert(!fs.existsSync(socket), 'Colab did not clean up its socket');
+    assert.equal(result.code, 0, 'Pages shutdown failed');
+    assert.equal(result.signal, null, 'Pages shutdown was not graceful');
+    assert(!fs.existsSync(socket), 'Pages did not clean up its socket');
     assert.deepEqual(
       fs.readdirSync(runtime),
-      ['tmt-colab'],
-      'Colab runtime must not require sibling app files'
+      ['tmt-page'],
+      'Pages runtime must not require sibling app files'
     );
-    assert.deepEqual(fs.readdirSync(cwd), [], 'Colab must not create checkout files');
+    assert.deepEqual(fs.readdirSync(cwd), [], 'Pages must not create checkout files');
   } finally {
     await cleanupChild(child);
     fs.rmSync(root, { recursive: true, force: true });

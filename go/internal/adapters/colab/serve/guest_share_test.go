@@ -39,10 +39,15 @@ esac
 
 func (f *fixture) guestAction(t *testing.T, n int, operation string, payload object, want int) object {
 	t.Helper()
+	return f.guestActionOn(t, id(1), n, operation, payload, want)
+}
+
+func (f *fixture) guestActionOn(t *testing.T, page string, n int, operation string, payload object, want int) object {
+	t.Helper()
 	seed := [32]byte{4}
 	raw := wire(t, payload)
 	now := uint64(time.Now().UnixMilli())
-	r := colabmodel.ManagementRequest{Space: f.Space(), Page: id(1), OperationID: id(n), Operation: operation, Payload: raw, SenderDevice: id(4), IssuedAt: now, ExpiresAt: now + 60_000}
+	r := colabmodel.ManagementRequest{Space: f.Space(), Page: page, OperationID: id(n), Operation: operation, Payload: raw, SenderDevice: id(4), IssuedAt: now, ExpiresAt: now + 60_000}
 	input, err := r.Encode()
 	must(t, err)
 	body := wire(t, object{"request": encode(input), "payload": encode(raw), "signature": encode(ed25519.Sign(ed25519.NewKeyFromSeed(seed[:]), input))})
@@ -60,6 +65,11 @@ func TestTheOwnerInvitesOnePersonAndRemovesThem(t *testing.T) {
 	}
 	f.guestAction(t, 101, "guest.invite", object{"name": "Sam"}, 403)
 	must(t, f.allowGuests(t.Context()))
+
+	f.keepsBoard(t, 9, id(1))
+	if refused := f.guestActionOn(t, id(9), 99, "guest.invite", object{"name": "Sam"}, 409); refused["code"] != "COLAB_SHARE_BOARD" {
+		t.Fatal(refused)
+	}
 
 	f.guestAction(t, 102, "guest.invite", object{"name": "--owner"}, 400)
 	invited := f.guestAction(t, 103, "guest.invite", object{"name": " Sam "}, 200)

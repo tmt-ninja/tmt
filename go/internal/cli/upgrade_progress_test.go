@@ -157,8 +157,8 @@ func TestExtensionUpgradeProgressKeepsThePlanOrderAndReadsTheRows(t *testing.T) 
 	}
 	// An unplanned product goes below the planned ones.
 	out.Reset()
-	verifying("colab")
-	if frame := out.String(); strings.Index(frame, "Upgrading colab") < strings.Index(frame, "Upgrading digest") {
+	verifying("page")
+	if frame := out.String(); strings.Index(frame, "Upgrading page") < strings.Index(frame, "Upgrading digest") {
 		t.Fatalf("an unplanned product moved above a planned one: %q", frame)
 	}
 	// The terminal shrinks below what is drawn: no more cursor movement.

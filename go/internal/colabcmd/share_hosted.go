@@ -266,7 +266,7 @@ func (c *command) deployHosted(ctx context.Context, in hostedAsk, w shares.Works
 	}
 	// Our program goes only where a stranger is turned away before it.
 	if err = c.until(ctx, func() error { return cloudflare.fenced(ctx, w) }); err != nil {
-		return says(errors.Join(errInputInvalid, err), "Nothing was put there: it was not confirmed that Cloudflare Access turns strangers away at https://%s. Look at the application in Cloudflare's dashboard, under Zero Trust, Access controls. Then run tmt colab share hosted access %s. (%v)", site.Host, w.Name, err)
+		return says(errors.Join(errInputInvalid, err), "Nothing was put there: it was not confirmed that Cloudflare Access turns strangers away at https://%s. Look at the application in Cloudflare's dashboard, under Zero Trust, Access controls. Then run tmt page share hosted access %s. (%v)", site.Host, w.Name, err)
 	}
 	// The key is kept before Cloudflare knows it: cut off here, the next run goes
 	// on with the same one.
@@ -309,7 +309,7 @@ func (c *command) deployHosted(ctx context.Context, in hostedAsk, w shares.Works
 		return err
 	}
 	return c.say(object{"workspace": w.Name, "host": site.Host, "state": hostedState(shares.Workspace{Closed: w.Closed})},
-		"The share service runs at https://%s and took its key, which is kept on this computer only. Share a page there with tmt colab share start PAGE --workspace %s. In an emergency, tmt colab share hosted close %s shuts it down.", site.Host, w.Name, w.Name)
+		"The share service runs at https://%s and took its key, which is kept on this computer only. Share a page there with tmt page share start PAGE --workspace %s. In an emergency, tmt page share hosted close %s shuts it down.", site.Host, w.Name, w.Name)
 }
 
 // holds tells that the service listens to w, or that there is none. A change that
@@ -322,8 +322,8 @@ func holds(w shares.Workspace, now sharehost.Standing) bool {
 // changes there before the service is given this one's key; see accessHosted.
 func (c *command) takeOver(ctx context.Context, w shares.Workspace, now sharehost.Standing, fresh bool) error {
 	next := func() error {
-		return c.say(object{"workspace": w.Name, "host": w.Host(), "state": hostedState(shares.Workspace{Takes: true}), "next": "tmt colab share hosted access " + w.Name},
-			"Nothing changed at https://%[1]s yet: the other computer still shares there.\nMake a service token for this computer in Cloudflare's dashboard, under Zero Trust, Access controls, Service credentials. Add it to the application's policy with the action Service Auth, and take the other computer's out.\nThen run tmt colab share hosted access %[2]s. It asks who may enter, and gives the service to this computer.", w.Host(), w.Name)
+		return c.say(object{"workspace": w.Name, "host": w.Host(), "state": hostedState(shares.Workspace{Takes: true}), "next": "tmt page share hosted access " + w.Name},
+			"Nothing changed at https://%[1]s yet: the other computer still shares there.\nMake a service token for this computer in Cloudflare's dashboard, under Zero Trust, Access controls, Service credentials. Add it to the application's policy with the action Service Auth, and take the other computer's out.\nThen run tmt page share hosted access %[2]s. It asks who may enter, and gives the service to this computer.", w.Host(), w.Name)
 	}
 	if w.Takes {
 		return next()
@@ -353,7 +353,7 @@ func (c *command) takeOver(ctx context.Context, w shares.Workspace, now sharehos
 
 // replaced is the refusal of whatever another computer decides now.
 func replaced(w shares.Workspace) error {
-	return says(errInputInvalid, "Nothing was changed: another computer shares at https://%s now. Do it there, or run the tmt colab share hosted deploy command of %s here, which asks whether this computer takes its place. To shut it down without either, sign in at https://%[1]s and choose Close everything.", w.Host(), w.Name)
+	return says(errInputInvalid, "Nothing was changed: another computer shares at https://%s now. Do it there, or run the tmt page share hosted deploy command of %s here, which asks whether this computer takes its place. To shut it down without either, sign in at https://%[1]s and choose Close everything.", w.Host(), w.Name)
 }
 
 const spendingLimits = "On a paid Workers plan, nothing stops the cost at the end of what the plan includes. Set two spending limits first, one for Workers and one for Durable Objects: in Cloudflare's dashboard under Billing, Spend Management. Each counts for the whole account. The service keeps its own daily limits on any plan."
@@ -384,18 +384,18 @@ func (c *command) doorHosted(ctx context.Context, tool sharehost.Wrangler, w sha
 	if err := tool.Deploy(ctx, dir, siteOf(w), nil); err != nil {
 		return hostedRefusal(err)
 	}
-	return c.say(object{"workspace": w.Name, "host": w.Host(), "state": "empty", "next": "tmt colab share hosted access " + w.Name},
-		"Step 1 of 2 is done: the Worker for https://%[1]s is empty. It has no page and answers nobody.\nNow run tmt colab share hosted access %[2]s. It asks who may enter, and proves that the name leads to this Worker, that strangers are turned away and that a live connection gets through. Nothing else is put there before that.", w.Host(), w.Name)
+	return c.say(object{"workspace": w.Name, "host": w.Host(), "state": "empty", "next": "tmt page share hosted access " + w.Name},
+		"Step 1 of 2 is done: the Worker for https://%[1]s is empty. It has no page and answers nobody.\nNow run tmt page share hosted access %[2]s. It asks who may enter, and proves that the name leads to this Worker, that strangers are turned away and that a live connection gets through. Nothing else is put there before that.", w.Host(), w.Name)
 }
 
 // accessHosted takes in who may enter, puts it there and proves it. Before the
 // first proof it is the empty Worker that is asked.
 func (c *command) accessHosted(ctx context.Context, w shares.Workspace, dir string) error {
 	if proven(w) && w.Ready() != nil {
-		return says(errInputInvalid, "Nothing was changed: the deployment of %s is not finished. Run its tmt colab share hosted deploy command again first.", w.Name)
+		return says(errInputInvalid, "Nothing was changed: the deployment of %s is not finished. Run its tmt page share hosted deploy command again first.", w.Name)
 	}
 	if !sharehost.Bundled(dir) {
-		return says(errInputInvalid, "Nothing was changed: the program of %s is not on this computer. Run its tmt colab share hosted deploy command first.", w.Name)
+		return says(errInputInvalid, "Nothing was changed: the program of %s is not on this computer. Run its tmt page share hosted deploy command first.", w.Name)
 	}
 	if c.reads == nil || c.hidden == nil {
 		return says(errConfirm, "Nothing was changed: this asks for a service token, which nobody but you may see. Run it in a terminal, without --json.")
@@ -505,17 +505,17 @@ func (c *command) accessHosted(ctx context.Context, w shares.Workspace, dir stri
 			return err
 		}
 		if w.Takes {
-			return c.say(object{"workspace": w.Name, "host": w.Host(), "state": hostedState(shares.Workspace{Closed: w.Closed}), "next": "tmt colab share hosted home " + w.Name},
-				"This computer shares at https://%[1]s now, and the other one cannot any more. The pages that were online there stay as they are. Now delete the other computer's service token in Cloudflare's dashboard. Then tmt colab share hosted home %[2]s takes those pages home, as new pages here.", w.Host(), w.Name)
+			return c.say(object{"workspace": w.Name, "host": w.Host(), "state": hostedState(shares.Workspace{Closed: w.Closed}), "next": "tmt page share hosted home " + w.Name},
+				"This computer shares at https://%[1]s now, and the other one cannot any more. The pages that were online there stay as they are. Now delete the other computer's service token in Cloudflare's dashboard. Then tmt page share hosted home %[2]s takes those pages home, as new pages here.", w.Host(), w.Name)
 		}
 		return c.say(object{"workspace": w.Name, "host": w.Host(), "state": "closed to others"}, "Changed at https://%s: strangers are turned away, and this computer gets in with its new token.", w.Host())
 	}
-	return c.say(object{"workspace": w.Name, "host": w.Host(), "state": "proven", "next": "tmt colab share hosted deploy " + w.Name}, `Proven at https://%[1]s: the name leads to your empty Worker, a stranger, a wrong token and a stranger's live connection are turned away, and this computer gets through, also with a live connection.
+	return c.say(object{"workspace": w.Name, "host": w.Host(), "state": "proven", "next": "tmt page share hosted deploy " + w.Name}, `Proven at https://%[1]s: the name leads to your empty Worker, a stranger, a wrong token and a stranger's live connection are turned away, and this computer gets through, also with a live connection.
 Check these yourself before you go on:
 - In a private window, https://%[1]s asks for a sign-in, and another account of yours is refused.
 - In the dashboard, under the Worker's Domains & Routes, only this address is on: no workers.dev, version or preview address.
 - In the Worker's metrics, see whether the refused requests are counted.
-Then run its tmt colab share hosted deploy command again, which puts the share service there.`, w.Host())
+Then run its tmt page share hosted deploy command again, which puts the share service there.`, w.Host())
 }
 
 // raise keeps the number of a change before Cloudflare hears of it. From here on
@@ -572,7 +572,7 @@ func (c *command) closeHosted(ctx context.Context, in hostedAsk, w shares.Worksp
 		return says(errInputInvalid, "Nothing was changed: only the empty Worker is at %s, which answers nobody and has no page.", w.Host())
 	}
 	if !sharehost.Bundled(dir) {
-		return says(errInputInvalid, "Nothing was changed: the program of %s is not on this computer. Run its tmt colab share hosted deploy command first. "+dashboard, w.Name, sharehost.Site{Host: w.Host()}.Worker())
+		return says(errInputInvalid, "Nothing was changed: the program of %s is not on this computer. Run its tmt page share hosted deploy command first. "+dashboard, w.Name, sharehost.Site{Host: w.Host()}.Worker())
 	}
 	site := siteOf(w)
 	site.Closed = shut
@@ -642,7 +642,7 @@ func (c *command) closeHosted(ctx context.Context, in hostedAsk, w shares.Worksp
 	if !shut {
 		return c.say(object{"workspace": w.Name, "state": "open"}, "Open again: the addresses at https://%s work as before.", site.Host)
 	}
-	return c.say(object{"workspace": w.Name, "state": "shut down"}, "Shut down: https://%s refuses every guest now, and takes no page. Its pages are still there. tmt colab share stop PAGE takes one home, and tmt colab share hosted open %s opens it again.", site.Host, w.Name)
+	return c.say(object{"workspace": w.Name, "state": "shut down"}, "Shut down: https://%s refuses every guest now, and takes no page. Its pages are still there. tmt page share stop PAGE takes one home, and tmt page share hosted open %s opens it again.", site.Host, w.Name)
 }
 
 func unconfirmedClose(shut bool, site sharehost.Site, err error) error {
@@ -656,7 +656,7 @@ func unconfirmedClose(shut bool, site sharehost.Site, err error) error {
 // and cannot delete it. It always asks.
 func (c *command) removeHosted(ctx context.Context, w shares.Workspace, uses []string, dir string) error {
 	if len(uses) > 0 {
-		return says(errInputInvalid, "Nothing was removed: these pages are shared there, or may still be: %s. Take each home first with tmt colab share stop PAGE.", strings.Join(uses, ", "))
+		return says(errInputInvalid, "Nothing was removed: these pages are shared there, or may still be: %s. Take each home first with tmt page share stop PAGE.", strings.Join(uses, ", "))
 	}
 	if c.reads == nil {
 		return says(errConfirm, "Nothing was removed. This cannot be undone, so it asks for the name of the workspace: run it in a terminal, without --json.")

@@ -334,7 +334,7 @@ func (s *Server) Run(ctx context.Context, door string) error {
 	s.objects.Close()
 	s.tunnels.Wait()
 	if err != nil {
-		s.diagnostic.Failure("serve", "COLAB_SERVE_FAILED", "Colab serving failed. Run tmt colab serve --foreground to see why.")
+		s.diagnostic.Failure("serve", "COLAB_SERVE_FAILED", "Colab serving failed. Run tmt page serve --foreground to see why.")
 	}
 	err = errors.Join(err, s.cleanup())
 	if err == nil {

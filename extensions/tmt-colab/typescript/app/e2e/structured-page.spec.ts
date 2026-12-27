@@ -985,7 +985,7 @@ test('Copy link to block copies one canonical URL by pointer and keyboard', asyn
   const block = page.locator('[data-block-id="p"]');
   const menu = page.getByRole('menu', { name: 'Block actions', exact: true });
   const copy = menu.getByRole('menuitem', { name: 'Copy link to block', exact: true });
-  const href = 'https://colab.example/p/page#anchor=block-p';
+  const href = 'https://colab.example/page/page#anchor=block-p';
   const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
   await block.hover();
   await block.getByRole('button', { name: 'Block actions', exact: true }).click();
@@ -1044,7 +1044,7 @@ test("the code in the head of a topic's menu copies the topic's link, on a phone
     await code.click();
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-      .toBe('https://colab.example/p/page#anchor=block-billing');
+      .toBe('https://colab.example/page/page#anchor=block-billing');
     await expect(menu).toHaveCount(0);
   }
 });
@@ -1665,7 +1665,7 @@ test('Turn into changes a block in place, keeping its ID and text, and one ⌘Z 
   await menu.getByRole('menuitem', { name: 'Paragraph' }).click();
   await expect.poll(() => page.evaluate(() => window.serveType('agent'))).toBe('paragraph');
   expect(await page.evaluate(() => window.serveProps('agent'))).toEqual({});
-  await expect(callout).toHaveText('tmt colab block insert PAGE --type table --after b-12 --json');
+  await expect(callout).toHaveText('tmt page block insert PAGE --type table --after b-12 --json');
   await page.keyboard.press('ControlOrMeta+z');
   await expect.poll(() => page.evaluate(() => window.serveType('agent'))).toBe('callout');
   expect(await page.evaluate(() => window.serveProps('agent'))).toEqual({
@@ -2315,7 +2315,7 @@ test.describe('on a phone', () => {
           type: 'code',
           parent: 'root',
           after: 'kinds',
-          text: 'tmt colab ls --json\ntmt colab show PAGE --json\ntmt colab block ls PAGE',
+          text: 'tmt page ls --json\ntmt page show PAGE --json\ntmt page block ls PAGE',
         },
       ]);
       // Room to bring any block to the bottom of the window.

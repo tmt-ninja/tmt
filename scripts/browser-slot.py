@@ -103,7 +103,7 @@ BROWSER = re.compile(
 # The profiles of the live windows that people keep open (extensions/tmt-colab/scripts/live-ui.mjs, #9611).
 LIVE_PROFILES = os.path.expanduser("~/.tmt-live-ui")
 RUNNER = re.compile(r"((playwright(-core)?|@playwright/test)/cli\.js|(^|/)playwright) test( |$)")
-DOORS = ("tmt-remote", "tmt-colab")
+DOORS = ("tmt-remote", "tmt-page")
 BENCHMARK = re.compile(r"/bb\d+-")
 HIGHEST_PLACE = 4
 BASE_PLACES = ("1", "2")
@@ -386,7 +386,7 @@ def working_directory(pid):
 
 
 def is_door(pid, command, tree):
-    """A tmt-remote or tmt-colab started from this worktree."""
+    """A tmt-remote or tmt-page started from this worktree."""
     program = command.split(" ", 1)[0]
     inside = tree + os.sep
     return os.path.basename(program) in DOORS and (

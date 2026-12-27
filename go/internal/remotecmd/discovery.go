@@ -150,7 +150,7 @@ func sharingSays(live map[string]jsontext.Value) string {
 	case line.Trying:
 		return "Online sharing: not connected now; Remote tries again\n"
 	case line.Refused:
-		return "Online sharing: the service does not take this computer; see tmt colab share workspace ls\n"
+		return "Online sharing: the service does not take this computer; see tmt page share workspace ls\n"
 	}
 	return ""
 }

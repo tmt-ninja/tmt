@@ -74,7 +74,7 @@ func (f *localFixture) check() error {
 }
 
 func TestLocalReleaseAcceptsASignedRecordForTheCLIAndExtensions(t *testing.T) {
-	for _, product := range []string{"cli", "ops", "colab"} {
+	for _, product := range []string{"cli", "ops", "page"} {
 		if err := newLocalFixture(t, product).check(); err != nil {
 			t.Errorf("%s: %v", product, err)
 		}

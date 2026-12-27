@@ -268,7 +268,7 @@ func TestLatestExtensionVersionUsesOnlyFixtureMetadata(t *testing.T) {
 	for _, target := range nativeTargets {
 		record.Archives[target] = asset("tmt-ops-" + target + ".tar.gz")
 	}
-	for _, state := range []string{"valid", "wrong product", "changed bytes", "wrong archive", "missing pointer"} {
+	for _, state := range []string{"valid", "wrong product", "changed bytes", "wrong archive", "missing pointer", "missing record", "missing signature"} {
 		t.Run(state, func(t *testing.T) {
 			recordBytes := marshal(record)
 			if state == "wrong archive" {
@@ -302,8 +302,14 @@ func TestLatestExtensionVersionUsesOnlyFixtureMetadata(t *testing.T) {
 					}
 					return marshal(pointer), nil
 				case pointerURL + ".sig":
+					if state == "missing signature" {
+						return nil, errNativeReleaseNotFound
+					}
 					return sign(indexPointer, marshal(pointer)), nil
 				case recordURL:
+					if state == "missing record" {
+						return nil, errNativeReleaseNotFound
+					}
 					if limit != len(recordBytes) || accept != "application/octet-stream" {
 						t.Fatal("record read did not use the declared bound")
 					}
@@ -317,9 +323,12 @@ func TestLatestExtensionVersionUsesOnlyFixtureMetadata(t *testing.T) {
 			if state == "valid" && (err != nil || got != version) || state != "valid" && (err == nil || got != "") {
 				t.Fatalf("version=%q error=%v", got, err)
 			}
+			if errors.Is(err, ErrNativePointerMissing) != (state == "missing pointer") {
+				t.Fatalf("wrong pointer classification %v", err)
+			}
 			want := []string{pointerURL, pointerURL + ".sig", recordURL}
 			switch state {
-			case "wrong product":
+			case "wrong product", "missing signature":
 				want = want[:2]
 			case "missing pointer":
 				want = want[:1]
@@ -332,9 +341,9 @@ func TestLatestExtensionVersionUsesOnlyFixtureMetadata(t *testing.T) {
 }
 
 func TestAcquireExtensionUsesOnlyFixtureTransport(t *testing.T) {
-	const product = "colab"
+	const product = "page"
 	const target = "aarch64-apple-darwin"
-	const name = "tmt-colab-" + target + ".tar.gz"
+	const name = "tmt-page-" + target + ".tar.gz"
 	for _, tc := range []struct {
 		name          string
 		channel       NativeChannel
@@ -405,22 +414,22 @@ func TestAcquireExtensionUsesOnlyFixtureTransport(t *testing.T) {
 				archiveNames = append(archiveNames, "alternate.tar.gz")
 			}
 			manifest := marshal(map[string]any{"artifacts": artifacts,
-				"releases": []map[string]any{{"app_name": "tmt-colab", "app_version": publishedVersion, "artifacts": archiveNames}}})
+				"releases": []map[string]any{{"app_name": "tmt-page", "app_version": publishedVersion, "artifacts": archiveNames}}})
 			identity := nativeIdentity{SchemaVersion: 1, Product: product, Tag: tag, Version: version}
 			record := nativeRecord{nativeIdentity: identity, ReleaseID: 19, SourceSHA: strings.Repeat("a", 40),
 				Manifest: asset(nativeManifestName, manifest), Archives: make(map[string]nativeAsset)}
 			for _, nativeTarget := range nativeTargets {
-				record.Archives[nativeTarget] = asset("tmt-colab-"+nativeTarget+".tar.gz", compressed)
+				record.Archives[nativeTarget] = asset("tmt-page-"+nativeTarget+".tar.gz", compressed)
 			}
 			switch tc.defect {
 			case "missing target":
 				delete(record.Archives, nativeTargets[1])
 			case "retired target":
-				record.Archives[RetiredTarget] = asset("tmt-colab-"+RetiredTarget+".tar.gz", compressed)
+				record.Archives[RetiredTarget] = asset("tmt-page-"+RetiredTarget+".tar.gz", compressed)
 			case "retired target malformed":
 				record.Archives[RetiredTarget] = asset("other.tar.gz", compressed)
 			case "unknown target":
-				record.Archives["riscv64gc-unknown-linux-musl"] = asset("tmt-colab-riscv64gc-unknown-linux-musl.tar.gz", compressed)
+				record.Archives["riscv64gc-unknown-linux-musl"] = asset("tmt-page-riscv64gc-unknown-linux-musl.tar.gz", compressed)
 			}
 			recordBody := marshal(record)
 			pointer := marshal(nativePointer{nativeIdentity: identity, Channel: tc.channel, Sequence: 1,
@@ -1045,6 +1054,42 @@ func TestPreviewExtensionReadsOnlyAlphaMetadata(t *testing.T) {
 			} else if err != nil || got != (NativeExtensionPreview{Version: version, ArchiveBytes: uint64(record.Archives[target].Size)}) {
 				t.Fatalf("preview = %+v, %v", got, err)
 			}
+		})
+	}
+}
+
+func TestPageChannelPublication(t *testing.T) {
+	for _, channel := range []NativeChannel{NativeAlpha, NativeStable} {
+		t.Run(string(channel), func(t *testing.T) {
+			source := &NativeSource{sequences: indexSequences{t.TempDir()}}
+			failure := errNativeReleaseNotFound
+			source.get = func(_ context.Context, address, _ string, _ int, _ nativeDownloadObserver) ([]byte, error) {
+				if !strings.HasSuffix(address, "/channels/page/"+string(channel)+".json") {
+					t.Fatalf("unexpected fetch %s", address)
+				}
+				return nil, failure
+			}
+			check := func(want bool) {
+				t.Helper()
+				_, err := source.LatestExtensionVersion(t.Context(), "page", channel)
+				if err == nil || errors.Is(err, ErrNativePointerMissing) != want {
+					t.Fatalf("discovery %v want unpublished=%v", err, want)
+				}
+				_, err = source.AcquireExtension(t.Context(), "page", channel, "", nativeTargets[0], nil, ExtensionArchiveChecks{Verify: func(NativeReleaseEvidence, []byte, []byte) error { t.Fatal("unexpected archive"); return nil }})
+				if err == nil || errors.Is(err, ErrNativePointerMissing) != want {
+					t.Fatalf("acquisition %v want unpublished=%v", err, want)
+				}
+			}
+			check(true)
+			failure = context.DeadlineExceeded
+			check(false)
+			failure = errors.New(ErrNativePointerMissing.Error())
+			check(false)
+			failure = errNativeReleaseNotFound
+			if err := source.sequences.accept("page", channel, 1); err != nil {
+				t.Fatal(err)
+			}
+			check(false)
 		})
 	}
 }

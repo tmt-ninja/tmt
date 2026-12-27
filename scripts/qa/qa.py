@@ -12,9 +12,9 @@ import argparse, concurrent.futures, glob, hashlib, json, os, platform, re, sign
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 CASES = HERE + '/cases'
-COLAB = os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', '..', 'extensions', 'tmt-colab', 'qa', 'cases.md')
+PAGE_CASES = os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', '..', 'extensions', 'tmt-colab', 'qa', 'cases.md')
 RESULTS = os.environ.get('TMT_QA_RESULTS') or os.path.expanduser('~/.local/state/tmt-qa/results.jsonl')
-AREAS = ('restore', 'host', 'board', 'commands', 'messages', 'jobs', 'install', 'remote', 'colab')
+AREAS = ('restore', 'host', 'board', 'commands', 'messages', 'jobs', 'install', 'remote', 'page')
 SEVERITIES = ('high', 'medium', 'low')
 VERDICT = {0: 'pass', 1: 'fail'}
 LINES = ('start', 'steps', 'expect')
@@ -95,7 +95,7 @@ def check(_):
         if number in seen:
             print(f'cloud/cases: {number} is already used by {seen[number]}')
             bad += 1
-    with open(COLAB) as page:  # Colab's list keeps its own file until it moves here; no number may be in both.
+    with open(PAGE_CASES) as page:  # The Pages case list keeps its own file until it moves here; no number may be in both.
         for number in sorted(set(re.findall(r'^### (QA-\d+)', page.read(), re.M)) & set(seen)):
             print(f'cases.md: {number} is already used by {seen[number]}')
             bad += 1

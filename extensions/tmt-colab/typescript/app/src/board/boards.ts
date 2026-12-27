@@ -2,6 +2,7 @@
 // drawing component. The serve keeps the boards (`sync.ts`); this browser keeps where it looked.
 import { useSyncExternalStore } from 'react';
 import type { BoardView } from './canvas.js';
+import type { BoardCopy } from '../export.js';
 import { onDrawn } from './line.js';
 import type { Board } from './structure.js';
 
@@ -21,6 +22,8 @@ interface Open {
   readonly conversation: Conversation;
   /** On a phone the board or its conversation is on the screen; the other one is kept. */
   readonly aside: boolean;
+  /** The page is this board, which stands in the page's own place and does not close. */
+  readonly kept?: boolean;
 }
 
 export const chatOf = (page: string): Conversation => ({ key: `chat:${page}`, label: 'Chat' });
@@ -94,7 +97,7 @@ export const useDrawnByAgent = (key: string | undefined) =>
   );
 
 /** What an open board still has to do: go to a place, or take a picture. */
-let waiting: { view?: BoardView; drawing?: Drawing } = {};
+let waiting: { view?: BoardView; drawing?: Drawing; focus?: boolean } = {};
 export const takeWaiting = () => {
   const now = waiting;
   waiting = {};
@@ -105,13 +108,49 @@ export function openBoard(
   conversation: Conversation,
   next: { view?: BoardView; drawing?: Drawing } = {},
 ) {
-  waiting = next;
   marked.delete(nameOf(conversation.key));
-  set({ conversation, aside: false });
+  if (kept?.conversation.key !== conversation.key) {
+    waiting = next;
+    return set({ conversation, aside: false });
+  }
+  // Its Chat has no other board, so the button there leads to the one on the page. On a phone Chat
+  // lies over that.
+  waiting = { ...next, focus: true };
+  if (phone()) hide?.();
+  set({ ...kept });
 }
-export const closeBoard = () => set(undefined);
+let kept: Open | undefined;
+/** The board that the page keeps is what is left then, so what an agent drew there is in sight. */
+export const closeBoard = () => {
+  if (kept) marked.delete(nameOf(kept.conversation.key));
+  set(kept);
+};
+/** The page keeps a whiteboard: its Chat's board, under the name that this page has for it. */
+export function keepOpen(page: string) {
+  kept = { conversation: chatOf(page), aside: false, kept: true };
+  set(kept);
+  return () => {
+    kept = undefined;
+    closeBoard();
+  };
+}
+/** What an export of the page has of its board. The board that is open on it says so: this
+ * connection reads one board at a time. */
+let copies: { page: string; copy: () => Promise<BoardCopy> } | undefined;
+export function boardCopies(page: string, copy: () => Promise<BoardCopy>) {
+  const mine = { page, copy };
+  copies = mine;
+  return () => {
+    if (copies === mine) copies = undefined;
+  };
+}
+/** Fails while the board is not here, so that no export leaves it out. */
+export async function copyOfBoard(page: string) {
+  if (copies?.page !== page) throw new Error('The whiteboard is not open yet.');
+  return copies.copy();
+}
 export function putAside(aside: boolean) {
-  if (!open) return;
+  if (!open || open.kept) return;
   // The board may have come without its Chat, or the comment was left for the list.
   if (aside) showConversation(open.conversation.key);
   else marked.delete(nameOf(open.conversation.key));
@@ -123,6 +162,8 @@ export const phone = () => matchMedia('(max-width: 760px)').matches;
 /** Opens a thread, or the page's Chat. Its message box then says which conversation it is. */
 export type Show = (thread?: { readonly writer: string; readonly id: string }) => void;
 let show: Show | undefined;
+/** Closes the panel that Chat is in. */
+let hide: (() => void) | undefined;
 function showConversation(key: string) {
   const [kind, writer, id] = key.split(':');
   show?.(kind === 'thread' ? { writer: writer!, id: id! } : undefined);
@@ -133,8 +174,9 @@ let chat: Conversation | undefined;
 export const setChat = (key: string | undefined) => {
   chat = key ? { key, label: 'Chat' } : undefined;
 };
-export function onPage(page: string, opens: Show) {
+export function onPage(page: string, opens: Show, closes: () => void) {
   show = opens;
+  hide = closes;
   pageOpen = page;
   const deaf = onDrawn((of, board) => {
     const name = `${of}/${board}`;
@@ -148,6 +190,7 @@ export function onPage(page: string, opens: Show) {
     deaf();
     marked.clear();
     show = undefined;
+    hide = undefined;
     pageOpen = undefined;
     arriving = undefined;
     closeBoard();

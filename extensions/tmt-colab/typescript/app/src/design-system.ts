@@ -392,7 +392,7 @@ export async function loadDesignSystem(
     return noticeFrame(
       'unknown-release',
       undefined,
-      'This page’s components could not load. Reload Colab to show them.',
+      'This page’s components could not load. Reload Pages to show them.',
     );
   const tags = new Set(elements.map((element) => element.tag));
   const subset = isScriptedPage(source)

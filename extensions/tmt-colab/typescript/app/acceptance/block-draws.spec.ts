@@ -132,7 +132,7 @@ test('a tab switch draws each block once', async () => {
     await drawing.screenshot({ path: picture });
     await drawing.close();
     const make = async (title: string) => {
-      const { pageId, path } = await colab('page', 'create', '--title', title, '--no-open');
+      const { pageId, path } = await colab('create', '--title', title, '--no-open');
       const blocks: string[] = [];
       const add = async (type: string, ...more: string[]) =>
         blocks.push(
@@ -209,7 +209,7 @@ test('typing in a block, and an agent writing in one, draw that block alone', as
         (await promisify(execFile)(world.binaries.colab, [...args, '--json'], { env: person }))
           .stdout,
       );
-    const { pageId, path } = await colab('page', 'create', '--title', 'Long', '--no-open');
+    const { pageId, path } = await colab('create', '--title', 'Long', '--no-open');
     const add = async (type: string, ...more: string[]) =>
       (await colab('block', 'insert', pageId, '--type', type, ...more)).blockIds[0] as string;
     const typed = await add('paragraph', '--text', 'Typed here');
@@ -258,7 +258,7 @@ test('typing in a block, and an agent writing in one, draw that block alone', as
           await page.keyboard.type(letter);
           // Long enough for each letter to go out and come back on its own.
           await expect
-            .poll(async () => JSON.stringify(await colab('page', 'read', pageId)))
+            .poll(async () => JSON.stringify(await colab('read', pageId)))
             .toContain(((await block.textContent()) ?? '').trim());
         }
       }),

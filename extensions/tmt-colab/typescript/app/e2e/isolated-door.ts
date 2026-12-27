@@ -7,14 +7,14 @@ import { alive, OwnedProcess } from '../acceptance/harness/process.js';
 
 /**
  * A private door for the one-TMT-app conditions: the real `tmt-remote serve` and the real
- * `tmt-colab serve` in a throwaway HOME, with Remote's public-core fixture as the only core. It
+ * `tmt-page serve` in a throwaway HOME, with Remote's public-core fixture as the only core. It
  * never reads the owner's TMT data, serve, session or config, and starts no tmux. The processes
  * are the ones this object spawned and `stop` ends exactly those.
  */
 const binary = (variable: string, name: string) =>
   process.env[variable] ?? fileURLToPath(new URL(`../../../../../go/bin/${name}`, import.meta.url));
 export const remoteBinary = binary('TMT_REMOTE_BINARY', 'tmt-remote');
-export const colabBinary = binary('TMT_COLAB_BINARY', 'tmt-colab');
+export const colabBinary = binary('TMT_COLAB_BINARY', 'tmt-page');
 const coreFixture = fileURLToPath(
   new URL('../../../../tmt-remote/typescript/remote-client/e2e/core-fixture.mjs', import.meta.url),
 );
@@ -131,7 +131,6 @@ export function startIsolatedDoor() {
         const file = `${root}/${title.replaceAll(/\W+/g, '-')}.html`;
         await writeFile(file, html);
         const created = start('create', colabBinary, [
-          'page',
           'create',
           '--html',
           '--reason',
@@ -157,11 +156,10 @@ export function startIsolatedDoor() {
       pagePath(id) {
         const number = numbers.get(id);
         if (!number) throw new Error(`Page ${id} was created without a work number`);
-        return `/colab/p/${number}`;
+        return `/page/${number}`;
       },
       async patchPage(id, find, replace) {
         const patched = start('patch', colabBinary, [
-          'page',
           'patch',
           id,
           '--find',

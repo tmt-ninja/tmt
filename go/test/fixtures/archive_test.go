@@ -110,8 +110,8 @@ func TestColabArchiveCommands(t *testing.T) {
 	decl := `{"hosting":` + manifest + `}`
 	hosted := strings.Replace(metadata, "/index.html", filepath.Join(dir, "dist-hosted/index.html"), 1)
 	for args, want := range map[string]string{
-		"skill":                     "Colab fixture skill",
-		"--version":                 "colab 0.1.0-alpha.1",
+		"skill":                     "Pages fixture skill",
+		"--version":                 "page 0.1.0-alpha.1",
 		"hosting-bundle --json":     fmt.Sprintf(`{"version":1,"manifestDigest":"%x","files":[%s]}`, sha256.Sum256([]byte(manifest)), hosted),
 		"deploy-declaration --json": fmt.Sprintf(`{"version":1,"declarationDigest":"%x","declaration":%q}`, sha256.Sum256([]byte(decl)), decl),
 	} {

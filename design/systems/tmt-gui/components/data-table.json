@@ -41,7 +41,7 @@
     },
     {
       "title": "Projects",
-      "markup": "<tmt-ui-data-table label=\"Projects\" columns=\"Name,Status\" rows=\"Colab,Active;Remote,Ready\"></tmt-ui-data-table>",
+      "markup": "<tmt-ui-data-table label=\"Projects\" columns=\"Name,Status\" rows=\"Pages,Active;Remote,Ready\"></tmt-ui-data-table>",
       "widths": [
         1440,
         390

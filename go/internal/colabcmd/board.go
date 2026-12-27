@@ -45,7 +45,7 @@ func (c *command) board(ctx context.Context, args []string) error {
 	ask := serve.BoardCommand{Board: boardowner.Chat, Agent: who.id, Name: who.name}
 	if thread := options["--thread"]; thread != "" {
 		if !colabmodel.ValidGeneratedID(thread) {
-			return fmt.Errorf("%w: --thread takes the full ID of a conversation; tmt colab threads PAGE lists them", errInputInvalid)
+			return fmt.Errorf("%w: --thread takes the full ID of a conversation; tmt page threads PAGE lists them", errInputInvalid)
 		}
 		ask.Board = thread
 	}

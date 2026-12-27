@@ -41,6 +41,8 @@ export function ExportPanel({
   // standalone copy of a page that opts in to the runtime.
   const [attachments, setAttachments] = useState<readonly ListedAttachment[]>([]);
   const [standalone, setStandalone] = useState<StandaloneOutcome | undefined>();
+  /** The files of a page that keeps a whiteboard, which has no `page.html`. */
+  const [board, setBoard] = useState<readonly ExportFile[]>();
   const current = useRef<Downloads | null>(null);
   useEffect(() => {
     if (!open || !binding || blocked) return;
@@ -49,12 +51,16 @@ export function ExportPanel({
     setRequested([]);
     setAttachments([]);
     setStandalone(undefined);
+    setBoard(undefined);
     void binding.export(designSystems).then(
       (bundle) => {
         if (!active) return;
         current.current = new Downloads(bundle);
         setAttachments(bundle.attachments);
         setStandalone(bundle.standalone);
+        const names = bundle.files.map(({ name }) => name);
+        if (names.includes('board.json'))
+          setBoard(names.filter((name) => !name.startsWith('attachments/')));
         setState('ready');
       },
       (error: unknown) => {
@@ -79,9 +85,9 @@ export function ExportPanel({
       setState('failed');
     }
   }
-  const pageFiles = standalone?.included
-    ? [PAGE_FILES[0]!, STANDALONE_FILE, ...PAGE_FILES.slice(1)]
-    : PAGE_FILES;
+  const pageFiles =
+    board ??
+    (standalone?.included ? [PAGE_FILES[0]!, STANDALONE_FILE, ...PAGE_FILES.slice(1)] : PAGE_FILES);
   const downloadable = pageFiles.length + attachments.filter((a) => a.file).length;
   const content = (
     <section className="export-panel" aria-label={text.export}>

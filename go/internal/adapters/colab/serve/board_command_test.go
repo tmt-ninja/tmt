@@ -141,3 +141,49 @@ func TestWhatVisitorsDrewIsApart(t *testing.T) {
 		t.Fatal(shown)
 	}
 }
+
+func TestTheCommandsUseTheBoardThatAPageKeeps(t *testing.T) {
+	f := boardFixture(t)
+	sol := id(31)
+	ann := f.boardTab(t, 4)
+	ann.joinBoard("chat", id(41), "0")
+	ann.draws("chat", 1, boxNamed("a"))
+	ann.sees()
+	f.comment(t, otherDevice, 60)
+	f.asksAgent(t, otherDevice, 82, otherDevice.ID, sol)
+	f.keepAs(t, 9, id(1), "chat")
+	f.register(t, 5)
+	bob := f.boardTabOn(t, 5, id(9))
+	command := func(n int, agent, item string) (*BoardShown, error) {
+		ask := BoardCommand{Page: id(n), Board: "chat", Agent: agent}
+		if agent != "" {
+			ask.Name = "sol"
+		}
+		if item != "" {
+			ask.Draw = []boardowner.DrawOp{{ID: item, Put: map[string]any{"kind": "box"}}}
+		}
+		return AskBoard(t.Context(), f.root, ask)
+	}
+	// It was asked in the old conversation, and the tabs of the page hear of it, too.
+	_, err := command(1, sol, "b")
+	must(t, err)
+	if told := bob.next("board-drawn"); told["board"] != "chat" || told["agent"] != "sol" {
+		t.Fatal(told)
+	}
+	_, err = command(9, sol, "c")
+	refusedWith(t, err, "COLAB_NOT_ASKED")
+	_, err = command(9, "", "c")
+	must(t, err)
+	for _, n := range []int{1, 9} {
+		if shown, err := command(n, "", ""); err != nil || len(shown.Items) != 3 {
+			t.Fatal(n, shown, err)
+		}
+	}
+	f.managePage(t, id(9), "page.archive", object{"pageId": id(9)})
+	_, err = command(1, sol, "d")
+	refusedWith(t, err, "COLAB_PAGE_ARCHIVED")
+	// A page that only says that it keeps the board has none.
+	f.keepsBoard(t, 8, id(1))
+	_, err = command(8, "", "")
+	refusedWith(t, err, "COLAB_STATE_MISSING")
+}

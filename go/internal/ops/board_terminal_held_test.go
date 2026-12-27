@@ -55,13 +55,14 @@ func TestEveryChoiceOfTheMemberFrameActs(t *testing.T) {
 
 func TestAChoiceOnARunningMemberShowsItsResultUntilTheNextKey(t *testing.T) {
 	h := newHostedTerminal(t, "old")
-	h.b.app.frameAct(frameHit{kind: hitColab})
-	runJobs(t, h.b.app, fakeTMT(t, `printf '%s\n' '{"error":{"code":"COLAB_DOWN","message":"Colab is not running."}}'; exit 1`))
-	if text := h.text(); !strings.Contains(text, "Colab is not running.") {
+	h.b.app.frameAct(frameHit{kind: hitPages})
+	runJobs(t, h.b.app, fakeTMT(t, `[ "$*" = "page open --json" ] || exit 8
+printf '%s\n' '{"error":{"code":"COLAB_DOWN","message":"Pages is not running."}}'; exit 1`))
+	if text := h.text(); !strings.Contains(text, "Pages is not running.") {
 		t.Fatalf("no reason in\n%s", text)
 	}
 	h.input("x")
-	if text := h.text(); strings.Contains(text, "Colab is not running.") || h.sent() != "x" {
+	if text := h.text(); strings.Contains(text, "Pages is not running.") || h.sent() != "x" {
 		t.Fatalf("the next key:\n%s", text)
 	}
 }

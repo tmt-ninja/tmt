@@ -309,7 +309,7 @@ it('keeps bounded line-specific question repairs alongside a short Save refusal'
     {
       code: 'COLAB_QUESTION_UNREGISTERED',
       line: 7,
-      fix: 'tmt colab question add PAGE --id UUID --agent NAME',
+      fix: 'tmt page question add PAGE --id UUID --agent NAME',
     },
   ];
   const result = saveResult(

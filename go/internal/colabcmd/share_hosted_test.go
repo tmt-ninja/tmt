@@ -656,7 +656,7 @@ func TestAnotherComputerTakesAServiceOverOnlyAfterAYes(t *testing.T) {
 	if text, err := run("close", "trial"); err == nil || !strings.Contains(text, "another computer") || s.put != put {
 		t.Fatalf("closed for the other one: %v %s", err, text)
 	}
-	if text, err := run("home", "trial"); err == nil || !strings.Contains(text, "hosted access trial") {
+	if text, err := run("home", "trial"); err == nil || !strings.Contains(text, "tmt page share hosted access trial") {
 		t.Fatalf("pages of the other one, which still shares: %v %s", err, text)
 	}
 	s.fenced = shares.ErrOpen
@@ -671,7 +671,7 @@ func TestAnotherComputerTakesAServiceOverOnlyAfterAYes(t *testing.T) {
 	}
 	s.breaks = ""
 	types(t, c, signIn...)
-	if text, err := run("access", "trial"); err != nil || !strings.Contains(text, "shares at") || s.door {
+	if text, err := run("access", "trial"); err != nil || !strings.Contains(text, "shares at") || !strings.Contains(text, "tmt page share hosted home trial") || s.door {
 		t.Fatalf("the takeover: %v %s", err, text)
 	}
 	second := workspaceNow(t, c)
@@ -729,16 +729,16 @@ func takesPagesHome(t *testing.T, c *command, s *standIn, run func(...string) (s
 		t.Fatalf("asked: %q", question)
 	}
 	c.ask = nil
-	if text, err := run("home", "trial"); err == nil || !strings.Contains(text, "in a terminal") || len(asked) != 0 {
+	if text, err := run("home", "trial"); err == nil || !strings.Contains(text, "tmt page share hosted home trial in a terminal") || len(asked) != 0 {
 		t.Fatalf("without a terminal: %v %s", err, text)
 	}
 	c.ask = func(string) (bool, error) { return true, nil }
-	if text, err := run("home", "trial"); err == nil || !strings.HasPrefix(text, "1 page is not home") || !slices.Equal(asked, []string{"first", "second"}) {
+	if text, err := run("home", "trial"); err == nil || !strings.HasPrefix(text, "1 page is not home") || !strings.Contains(text, "tmt page share hosted home trial") || !slices.Equal(asked, []string{"first", "second"}) {
 		t.Fatalf("one does not answer: %v %s %v", err, text, asked)
 	}
 	silent, s.online = false, s.online[:1]
 	text, err := run("home", "trial")
-	if err != nil || !strings.Contains(text, "as the page here-first") || !strings.Contains(text, "All are home") {
+	if err != nil || !strings.Contains(text, "as the page here-first") || !strings.Contains(text, "All are home") || !strings.Contains(text, "tmt page share stop PAGE --keep-local") {
 		t.Fatalf("again: %v %s", err, text)
 	}
 	s.online = nil

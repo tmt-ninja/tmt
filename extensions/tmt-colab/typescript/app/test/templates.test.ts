@@ -83,24 +83,24 @@ describe('templates (#5077)', () => {
   it('gives the terminal command for the chosen card: a template is HTML, Blank page is blocks (#6707)', () => {
     // The CLI's default page is a page of blocks, so a template, the default one too, is named.
     expect(createCommand('Week 43', entry('starter', { default: true }))).toBe(
-      'tmt colab page create --title "Week 43" --html --template starter --reason',
+      'tmt page create --title "Week 43" --html --template starter --reason',
     );
     expect(createCommand('Say "hi" $x', space('weekly-review', 1), 'Web Ops')).toBe(
-      'tmt colab page create --title "Say \\"hi\\" \\$x" --html --template weekly-review --project "Web Ops" --reason',
+      'tmt page create --title "Say \\"hi\\" \\$x" --html --template weekly-review --project "Web Ops" --reason',
     );
-    expect(createCommand('  ', undefined)).toBe('tmt colab page create --title "Notes"');
+    expect(createCommand('  ', undefined)).toBe('tmt page create --title "Notes"');
   });
 
   it('gives an HTML command its reason as one quoted argument, last (#8392)', () => {
     expect(createCommand('A', entry('board'), 'Web Ops', false, 'A wide grid')).toBe(
-      `tmt colab page create --title "A" --html --template board --project "Web Ops" --reason 'A wide grid'`,
+      `tmt page create --title "A" --html --template board --project "Web Ops" --reason 'A wide grid'`,
     );
     expect(createCommand('A', undefined, undefined, true, 'A wide grid')).toBe(
-      `tmt colab page create --title "A" --html --layout column --reason 'A wide grid'`,
+      `tmt page create --title "A" --html --layout column --reason 'A wide grid'`,
     );
     // A page of blocks takes no reason, also when one was typed before.
     expect(createCommand('A', undefined, 'blog', false, 'A wide grid')).toBe(
-      'tmt colab page create --title "A" --project "blog"',
+      'tmt page create --title "A" --project "blog"',
     );
   });
 
@@ -111,7 +111,6 @@ describe('templates (#5077)', () => {
       encoding: 'utf8',
     });
     expect(read.split('\n').slice(0, -1)).toEqual([
-      'colab',
       'page',
       'create',
       '--title',

@@ -1,3 +1,4 @@
+import { pagePath } from '@tmt/browser-ui/shell';
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { PageMenu } from './page-menu.js';
 import {
@@ -17,8 +18,7 @@ type Kind = (typeof KINDS)[number];
 const kindOf = ({ client, right }: Omit<ShareAddress, 'id'>) =>
   `${client} ${right}` as Kind | 'person edit';
 
-const pageHref = (id: string) =>
-  new URL(`/colab/pages/${encodeURIComponent(id)}`, location.href).href;
+const pageHref = (id: string) => new URL(pagePath(id), location.href).href;
 
 /** The refusals that a person can do something about. */
 const REASONS: Record<string, string> = {
@@ -215,7 +215,9 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
           {stopped.unconfirmed && ` ${shareText.earlierOpen}`}
         </p>
       )}
-      {!working && view && !shared && view.unavailable && <p>{shareText.blocksOnly}</p>}
+      {!working && view && !shared && view.unavailable && (
+        <p>{view.unavailable === 'board' ? shareText.board : shareText.blocksOnly}</p>
+      )}
       {!working && view && !shared && !view.unavailable && !view.workspaces.length && (
         <p>{shareText.noWorkspace}</p>
       )}

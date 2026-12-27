@@ -2,7 +2,7 @@
   "id": "QA-235",
   "title": "Two facts stay two sentences",
   "group": "understanding",
-  "area": "colab",
+  "area": "page",
   "severity": "medium",
   "origin": [
     8858

@@ -50,7 +50,6 @@ test('confirmed history recovery keeps a dirty source draft on the old connectio
       await expect(page.locator('.status')).toContainText('Reconnecting…', { timeout: 60_000 });
       const report = JSON.parse(
         run(world, colab, [
-          'page',
           'reclaim',
           created.pageId,
           '--discard-content-history',
@@ -66,8 +65,7 @@ test('confirmed history recovery keeps a dirty source draft on the old connectio
     await expect(editor).toHaveValue(draft);
     await expect(page.frameLocator('iframe').getByText('Keep the current page.')).toBeVisible();
     await save(page);
-    const read = () =>
-      JSON.parse(run(world, colab, ['page', 'read', created.pageId, '--json'])).source;
+    const read = () => JSON.parse(run(world, colab, ['read', created.pageId, '--json'])).source;
     await expect.poll(read).toBe(draft);
     await page.reload();
     await expect(
@@ -179,8 +177,7 @@ test('capacity recovery shows the owner its dated audit and the page remains edi
     const next = `${source}<p>The next browser save works.</p>`;
     await editor.fill(next);
     await save(page);
-    const read = () =>
-      JSON.parse(run(world, colab, ['page', 'read', created.pageId, '--json'])).source;
+    const read = () => JSON.parse(run(world, colab, ['read', created.pageId, '--json'])).source;
     await expect.poll(read).toBe(next);
   });
 });
@@ -191,7 +188,7 @@ test('block capacity recovery preserves the document and the next browser edit',
     const door = await startDoor(world, await freePort());
     const cli = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
-    const created = cli(['page', 'create', '--title', 'Block recovery audit', '--no-open']);
+    const created = cli(['create', '--title', 'Block recovery audit', '--no-open']);
     const pageId: string = created.pageId;
     const marked = randomUUID();
     const editable = randomUUID();
@@ -274,16 +271,16 @@ interface Upgrade {
 async function attachedUpgrade(world: AcceptanceWorld): Promise<Upgrade> {
   world.linkExtensions();
   await startRemoteOnly(world);
-  const lib = path.join(world.root, 'lib/tmt-colab');
+  const lib = path.join(world.root, 'lib/tmt-page');
   const old = path.join(lib, 'releases/old');
   const next = path.join(lib, 'releases/next');
   fs.mkdirSync(old, { recursive: true });
   fs.mkdirSync(next);
-  fs.copyFileSync(world.binaries.colab, path.join(old, 'tmt-colab'));
-  fs.chmodSync(path.join(old, 'tmt-colab'), 0o755);
+  fs.copyFileSync(world.binaries.colab, path.join(old, 'tmt-page'));
+  fs.chmodSync(path.join(old, 'tmt-page'), 0o755);
   fs.writeFileSync(path.join(old, 'receipt.json'), JSON.stringify({ version: 'running-fixture' }));
   fs.symlinkSync('releases/old', path.join(lib, 'current'));
-  const colab = world.spawn('installed-colab', path.join(old, 'tmt-colab'), [
+  const colab = world.spawn('installed-colab', path.join(old, 'tmt-page'), [
     'serve',
     '--json',
     '--no-open',
@@ -313,12 +310,12 @@ if [ "$2" = '--upgrade-check' ]; then printf '%s\\n' ${word(JSON.stringify(prepa
 while [ ! -e ${word(gate)} ]; do sleep 0.2; done
 exec ${word(world.binaries.colab)} "$@"
 `;
-      fs.writeFileSync(path.join(next, 'tmt-colab'), program, { mode: 0o755 });
+      fs.writeFileSync(path.join(next, 'tmt-page'), program, { mode: 0o755 });
       fs.writeFileSync(
         path.join(next, 'receipt.json'),
         JSON.stringify({
           version: prepared.version,
-          file_sha256: { 'tmt-colab': createHash('sha256').update(program).digest('hex') },
+          file_sha256: { 'tmt-page': createHash('sha256').update(program).digest('hex') },
         }),
       );
       fs.unlinkSync(path.join(lib, 'current'));
@@ -381,9 +378,7 @@ test('an open owner page waits out a serve upgrade that outlasts the readmission
     await save(page);
     const read = () =>
       (
-        JSON.parse(
-          run(world, world.binaries.colab, ['page', 'read', created.pageId, '--json']),
-        ) as {
+        JSON.parse(run(world, world.binaries.colab, ['read', created.pageId, '--json'])) as {
           source: string;
         }
       ).source;

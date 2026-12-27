@@ -389,7 +389,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
     const offset = await first.evaluate(() => window.scrollY);
     const replaceSource = async (source: string) => {
       const read = JSON.parse(
-        run(world, world.binaries.colab, ['page', 'read', created.pageId, '--json']),
+        run(world, world.binaries.colab, ['read', created.pageId, '--json']),
       ) as { revision: string; source: string };
       // The shown source's digest changes whether the frame is replaced or updated in place (#5022).
       const digest = await first.locator('iframe').getAttribute('data-source-digest');
@@ -996,7 +996,7 @@ test('answer blocks publish verified normal annotations and keep changes and age
     expect(initial[0].anchor.exact).toBe('Which heading should we use?');
     expect(initial[0].comments[0].questionId).toBe('10000000-0000-4000-8000-000000000090');
     const metadata = () =>
-      JSON.parse(run(world, world.binaries.colab, ['page', 'read', created.pageId, '--json']));
+      JSON.parse(run(world, world.binaries.colab, ['read', created.pageId, '--json']));
     expect(metadata().questionStates[0].state).toBe('answered');
     await card.getByRole('button', { name: 'Change answer', exact: true }).click();
     await card.getByLabel('Change it', { exact: true }).check();
@@ -1133,7 +1133,7 @@ test('changing a block answer records a second comment and updates the registry'
     const { page } = await pairBrowser(world, 'question-owner', { talk: true });
     const cli = (...args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], '', agent.pane));
-    const created = cli('page', 'create', '--title', 'Release date', '--no-open');
+    const created = cli('create', '--title', 'Release date', '--no-open');
     const { blockIds } = cli(
       'block',
       'insert',
@@ -1449,9 +1449,7 @@ test('served non-compact slots hide through nested details without losing drafts
     await expect(review.getByLabel('Note (optional)', { exact: true })).toHaveValue(
       'An unsent review',
     );
-    const after = JSON.parse(
-      run(world, world.binaries.colab, ['page', 'read', created.pageId, '--json']),
-    );
+    const after = JSON.parse(run(world, world.binaries.colab, ['read', created.pageId, '--json']));
     expect(after.source).toBe(source);
     expect(agent.received()).toHaveLength(0);
     expect(world.coreCalls().filter((call) => call.operation === 'dispatch.create')).toHaveLength(

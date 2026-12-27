@@ -158,11 +158,11 @@ test.describe('share by link', () => {
     await section.getByRole('button', { name: 'Stop sharing', exact: true }).click();
     await expect(section.getByRole('link', { name: 'Open that page' })).toHaveAttribute(
       'href',
-      /\/colab\/pages\/5{8}-/,
+      /\/page\/5{8}-/,
     );
     await expect(section.getByRole('link', { name: 'Open comments' })).toHaveAttribute(
       'href',
-      /\/colab\/pages\/6{8}-/,
+      /\/page\/6{8}-/,
     );
     await expect(section.getByRole('button', { name: 'Share page' })).toBeVisible();
     await expect(section).toBeFocused();
@@ -289,7 +289,7 @@ test.describe('share by link', () => {
       await links(page).getByRole('button', { name: 'Stop sharing', exact: true }).click();
       const said = links(page).getByRole('status');
       await expect(said).toContainText('The online copy is not deleted yet.');
-      await expect(said).toContainText('tmt colab share stop PAGE');
+      await expect(said).toContainText('tmt page share stop PAGE');
       await expect(links(page).getByRole('alert')).toHaveCount(0);
       await expect(links(page).getByRole('button', { name: 'Share page' })).toBeVisible();
       expect(await fits(page)).toBe(true);

@@ -78,7 +78,7 @@ function ran(sandbox: Sandbox): string[] {
   return readdirSync(sandbox.home).filter((name) => name.startsWith('ran-'));
 }
 
-const SETUP_PRODUCTS = ['ops', 'digest', 'remote', 'colab'] as const;
+const SETUP_PRODUCTS = ['ops', 'digest', 'remote', 'page'] as const;
 type SetupArtifacts = Record<(typeof SETUP_PRODUCTS)[number], ArtifactFixture>;
 
 async function installSetupFromFixtures(
@@ -420,7 +420,7 @@ describe('guided tmt setup', { timeout: 60_000 }, () => {
       expect(tree(sandbox.root)).toEqual(before);
       const plain = await runCli(sandbox, ['setup']);
       expect(plain.status).toBe(1);
-      for (const product of ['ops', 'digest', 'remote', 'colab'])
+      for (const product of ['ops', 'digest', 'remote', 'page'])
         expect(plain.stdout).toContain(product);
       expect(plain.stdout).toContain('needs remote');
       expect(tree(sandbox.root)).toEqual(before);
@@ -432,7 +432,7 @@ describe('guided tmt setup', { timeout: 60_000 }, () => {
       launcher(sandbox);
       await installSetupFromFixtures(sandbox, skillArtifacts, true);
       const prefix = path.join(sandbox.home, '.local');
-      const before = ['ops', 'digest', 'remote', 'colab'].map((product) => ({
+      const before = ['ops', 'digest', 'remote', 'page'].map((product) => ({
         product,
         receipt: readFileSync(
           path.join(prefix, 'lib', `tmt-${product}`, 'current', 'receipt.json')
@@ -465,7 +465,7 @@ describe('guided tmt setup', { timeout: 60_000 }, () => {
     });
   });
 
-  it('reports partial failure in one JSON document, skips Colab and preserves completed products', async () => {
+  it('reports partial failure in one JSON document, skips Pages and preserves completed products', async () => {
     await withSandbox(async (sandbox) => {
       launcher(sandbox);
       await installSetupFromFixtures(sandbox, plainArtifacts);
@@ -485,7 +485,7 @@ describe('guided tmt setup', { timeout: 60_000 }, () => {
       ).toEqual([
         ['ops', 'current'],
         ['remote', 'failed'],
-        ['colab', 'skipped'],
+        ['page', 'skipped'],
         ['digest', 'current'],
       ]);
       expect(readFileSync(remote, 'utf8')).toBe('foreign executable; never overwrite\n');

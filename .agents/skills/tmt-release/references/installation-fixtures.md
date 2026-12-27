@@ -19,8 +19,8 @@ publish its version.
 
 Build the Go CLI and Herdr independently. The process job may receive these as
 verified same-run artifacts. Extension archive cases also need `tmt-ops`,
-`tmt-remote`, `tmt-colab` and `tmt-digest` for the selected scenarios.
-Build the Colab verifier peer on the host before the tooling tests:
+`tmt-remote`, `tmt-page` and `tmt-digest` for the selected scenarios.
+Build the Pages verifier peer on the host before the tooling tests:
 
 ```sh
 (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/colab-runtime-fixture ./test/fixtures/colab-runtime-fixture)

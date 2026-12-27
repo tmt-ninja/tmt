@@ -20,7 +20,7 @@ on:
         required: false
         default: all
         type: choice
-        options: [all, cli, ops, driver-herdr, remote, colab, digest]
+        options: [all, cli, ops, driver-herdr, remote, page, digest]
 
 permissions:
   contents: read

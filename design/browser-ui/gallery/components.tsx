@@ -74,9 +74,9 @@ export function HeaderSection() {
       <Pair title="BrowserHeader" stacked>
         {(theme) => (
           <div className="gallery-stack">
-            <BrowserHeader productLabel="Colab" title="Pages" headingLevel="none" />
+            <BrowserHeader productLabel="Pages" title="All pages" headingLevel="none" />
             <BrowserHeader
-              productLabel="Colab"
+              productLabel="Pages"
               headingLevel="none"
               title="Release plan"
               caption="Updated 2 minutes ago"
@@ -109,7 +109,7 @@ export function HeaderSection() {
             {[true, false].map((titleVisible) => (
               <BrowserHeader
                 key={String(titleVisible)}
-                productLabel="Colab"
+                productLabel="Pages"
                 title="Pages"
                 titleVisible={titleVisible}
                 inShell
@@ -137,7 +137,7 @@ export function HeaderSection() {
         {(theme) => (
           <DsScope style={{ width: '100%', maxWidth: 560, height: 80 }}>
             <BrowserHeader
-              productLabel="Colab"
+              productLabel="Pages"
               headingLevel="none"
               title="Release plan for the remote channel and the digest rollout"
               captionId={`header-long-${theme}`}
@@ -815,7 +815,7 @@ export function CommandSection() {
         {() => (
           <div className="gallery-stack">
             <CommandDemo />
-            <BrowserCommand text="tmt colab open" feedback="Copied" />
+            <BrowserCommand text="tmt page open" feedback="Copied" />
           </div>
         )}
       </Pair>
@@ -843,7 +843,7 @@ function NoticeTones({ variant }: { variant?: BrowserNoticeProps['variant'] }) {
           announcement="none"
           mark={mark}
           stateLabel={word}
-          eyebrow="Colab"
+          eyebrow="Pages"
           title={`${word}: this page`}
           body="The owner's browser shows this notice with the explicit words for its state."
           actions={
@@ -873,11 +873,11 @@ export function NoticeSection() {
             announcement="none"
             mark={<TriangleAlert />}
             stateLabel="CLI managed"
-            title="Colab settings are not in the browser yet."
+            title="Pages settings are not in the browser yet."
             body="Use the command below on your machine to view or change them."
             actions={
               <div style={{ width: '100%' }}>
-                <CommandDemo text="tmt colab settings" />
+                <CommandDemo text="tmt page settings" />
               </div>
             }
           />

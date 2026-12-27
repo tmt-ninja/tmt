@@ -97,14 +97,7 @@ test('switching between 20 document tabs', async () => {
           ),
         };
       const created = JSON.parse(
-        run(world, world.binaries.colab, [
-          'page',
-          'create',
-          '--title',
-          title,
-          '--no-open',
-          '--json',
-        ]),
+        run(world, world.binaries.colab, ['create', '--title', title, '--no-open', '--json']),
       ) as { pageId: string; path: string };
       run(
         world,

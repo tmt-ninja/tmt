@@ -331,6 +331,10 @@ func parseCompleteExtensionChildResult(body []byte, status int, approved *comple
 			if version == "" || extensionPlanString(row["version"]) != version {
 				return completeExtensionChildOutcome{}, false
 			}
+		case "unpublished":
+			if name != "page" || !slices.ContainsFunc(approved.missing, func(offer map[string]any) bool { return offer["product"] == name && offer["status"] == "unpublished" }) {
+				return completeExtensionChildOutcome{}, false
+			}
 		case "unchanged", "skippedPinned", "consentRequired":
 		case "failed":
 			failed = true

@@ -238,7 +238,7 @@ const SPEC_PAGE: BlockRecord[] = (() => {
       tone: 'working',
       label: '做的順序',
     }),
-    block('agent', 'callout', 'tmt colab block insert PAGE --type table --after b-12 --json', {
+    block('agent', 'callout', 'tmt page block insert PAGE --type table --after b-12 --json', {
       tone: 'waiting',
       label: '等你',
       heading: 'agent 怎麼改',
@@ -642,7 +642,7 @@ declare global {
     agentReplace(id: string, find: string, replacement: string): void;
     /** The serve's text for a block now. */
     serveText(id: string): string | undefined;
-    /** The scripted agent: one batch of block ops, as `tmt colab block batch`. */
+    /** The scripted agent: one batch of block ops, as `tmt page block batch`. */
     agentBatch(ops: BlockOp[]): void;
     /** The committed order of the page's top-level blocks. */
     serveOrder(): string[];
@@ -1634,7 +1634,9 @@ export function mount(
       undefined,
       options.copyBlockLink
         ? (id) => {
-            void navigator.clipboard.writeText(`https://colab.example/p/page#anchor=block-${id}`);
+            void navigator.clipboard.writeText(
+              `https://colab.example/page/page#anchor=block-${id}`,
+            );
           }
         : undefined,
       undefined,

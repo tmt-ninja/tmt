@@ -35,7 +35,7 @@ source mappings across paints.
 fills the opener argv in `openArgv`. `board_link_hits.go` tracks visible
 fragments. `board_link_popover.go` shows the origin, Open, Copy and Show full.
 Open is disabled without an opener. Conversation links can also offer Add to
-checklist. A local Colab page address is an ordinary link.
+checklist. A local page address is an ordinary link.
 
 `BoardTerminalFeatures` in `effects.go` checks hyperlink support at startup,
 including `FORCE_HYPERLINK` and tmux 3.4+ with the client `hyperlinks` feature.
@@ -547,8 +547,8 @@ and source UUID match. Quote metadata does not retain a second payload or choose
 a new recipient. UUID draft and submitted-revision fences also cover quote folds.
 Alt-Backspace deletes the previous word in the draft.
 Native terminal selection remains available with the
-terminal's mouse-reporting override. Colab URLs use existing link effects;
-native Colab page/thread writes are not implemented.
+terminal's mouse-reporting override. Page URLs use existing link effects;
+native page/thread writes are not implemented.
 
 Relevant tests are `notes` (sanitizer and response anchors), `markdown`, `links`,
 `response`, `conversation` and workspace App tests (source authority, composer and

@@ -49,7 +49,7 @@ func TestALocalRequestWithNoServeIsUnavailable(t *testing.T) {
 // Asking again for an upload that is not there cannot help, so the command does not say to.
 func TestAResumeOfNoUploadNamesTheList(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Files", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Files", "--no-open")["pageId"].(string)
 	socket := filepath.Join(c.root, "colab", "door.sock")
 	l, err := net.Listen("unix", socket)
 	if err != nil {
@@ -70,7 +70,7 @@ func TestAResumeOfNoUploadNamesTheList(t *testing.T) {
 	args := []string{"attachment", "attach", id, "--resume", "gone"}
 	err = c.local(t.Context(), args)
 	code, text := c.refusal(args, err)
-	if code != "COLAB_STATE_MISSING" || !strings.Contains(text, `no unfinished upload "gone"`) || !strings.Contains(text, "tmt colab attachment pending") || !strings.Contains(text, "attach "+id+" FILE") {
+	if code != "COLAB_STATE_MISSING" || !strings.Contains(text, `no unfinished upload "gone"`) || !strings.Contains(text, "tmt page attachment pending") || !strings.Contains(text, "attach "+id+" FILE") {
 		t.Fatal(code, text)
 	}
 }

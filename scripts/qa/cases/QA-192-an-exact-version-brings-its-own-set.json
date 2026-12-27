@@ -7,17 +7,17 @@
     9215
   ],
   "start": [
-    "A hosted CI runner with an older public release: Core, Ops, Remote, Colab and Digest, all from one set.",
+    "A hosted CI runner with an older public release: Core, Ops, Remote, Pages and Digest, all from one set.",
     "At least two newer sets are public. The set of a Core is the newest release of each extension at its tag."
   ],
   "steps": [
     "Run `tmt upgrade --to VERSION --yes` with a Core that is newer than the installed one and older than the newest.",
-    "With the newest set installed, run `tmt extension upgrade colab --to VERSION --yes` with the version of an older set."
+    "With the newest set installed, run `tmt extension upgrade page --to VERSION --yes` with the version of an older set."
   ],
   "expect": [
     "The named Core is installed. Each extension stays as it was, or is the one that was released with that Core.",
     "An extension goes down to the named version, or the refusal changes nothing and names the command that leads there.",
-    "The board, Remote, Digest and Colab answer with the set that is installed."
+    "The board, Remote, Digest and Pages answer with the set that is installed."
   ],
   "symptom": [
     "The person asked for a known version and gets its Core with extensions of a later one, a mix that nobody tested.",

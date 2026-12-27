@@ -7,7 +7,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..
 from first_start import hosted
 from world import PRODUCTS, NotTested, main
 
-EXTENSIONS = ('ops', 'remote', 'colab', 'digest')
+EXTENSIONS = ('ops', 'remote', 'page', 'digest')
 RELEASES = 'https://github.com/tmt-ninja/tmt/releases/download'
 VERSION = r'\d+\.\d+\.\d+-alpha\.\d+'
 
@@ -83,7 +83,7 @@ def start(w, core, own):
 
 
 def works(w):
-    for argv in (('ls',), ('ops', 'squad', 'ls'), ('remote', 'status'), ('digest', 'status'), ('colab', 'page', 'ls')):
+    for argv in (('ls',), ('ops', 'squad', 'ls'), ('remote', 'status'), ('digest', 'status'), ('page', 'ls')):
         code, said = w.tmt(*argv)
         w.check(code == 0 or not re.search(r'newer|incompatible|panic', said), f'`tmt {" ".join(argv)}` works with that set', said)
 
@@ -108,18 +108,18 @@ def down(w):
         raise NotTested('it runs the real installer and upgrade: only on a hosted CI runner')
     newest, older = sets(w, 2)
     start(w, *newest)
-    code, said = w.tmt('extension', 'upgrade', 'colab', '--to', older[1]['colab'], '--yes', timeout=120)
+    code, said = w.tmt('extension', 'upgrade', 'page', '--to', older[1]['page'], '--yes', timeout=120)
     now = installed(w)
     print(f'     exit {code}, now {now}\n{said}')
     if code:
         w.check(now == {'core': newest[0], **newest[1]}, 'a refusal changes nothing', now)
-        named = re.search(rf'\b(tmt [^\n`]*{re.escape(older[1]["colab"])}[^\n`]*)', said)
+        named = re.search(rf'\b(tmt [^\n`]*{re.escape(older[1]["page"])}[^\n`]*)', said)
         if not w.check(named, 'a refusal names the command that leads to the older version', said):
             return works(w)
         code, said = w.run('sh', '-c', named[1] + ('' if '--yes' in named[1] else ' --yes'), timeout=300)
         now = installed(w)
         print(f'     {named[1]}: exit {code}, now {now}\n{said}')
-    w.check(now['colab'] == older[1]['colab'], 'the older version is installed', f'{now}\n{said}')
+    w.check(now['page'] == older[1]['page'], 'the older version is installed', f'{now}\n{said}')
     works(w)
 
 

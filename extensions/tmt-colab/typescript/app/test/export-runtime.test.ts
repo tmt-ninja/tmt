@@ -132,19 +132,19 @@ async function exportIn(
 }
 afterEach(() => vi.unstubAllGlobals());
 
-it('exports inside the TMT app with the runtime from /colab/, the base the renderer frame uses', async () => {
+it('exports inside the TMT app with the runtime from /page/, the base the renderer frame uses', async () => {
   const { fetched, base, bundle, copy } = await exportIn(
-    `${door}/colab/p/12345678?x=1`,
-    `${door}/colab/p/`,
+    `${door}/page/12345678?x=1`,
+    `${door}/page/`,
     null,
   );
-  expect(base).toBe(`${door}/colab/`);
+  expect(base).toBe(`${door}/page/`);
   expect(fetched).toEqual([
-    `${door}/colab/assets/colab-runtime.css`,
-    `${door}/colab/assets/${BASE}`,
-    `${door}/colab/assets/${TAILWIND}`,
-    `${door}/colab/assets/${REACT}`,
-    `${door}/colab/assets/${UI}`,
+    `${door}/page/assets/colab-runtime.css`,
+    `${door}/page/assets/${BASE}`,
+    `${door}/page/assets/${TAILWIND}`,
+    `${door}/page/assets/${REACT}`,
+    `${door}/page/assets/${UI}`,
   ]);
   expect(bundle.files.slice(0, 2).map(({ name }) => name)).toEqual([
     'page.html',
@@ -158,8 +158,8 @@ it('exports inside the TMT app with the runtime from /colab/, the base the rende
 
 it('exports from the paired mount when the TMT app reads through one', async () => {
   const { fetched, base, bundle, copy } = await exportIn(
-    `${door}/colab/p/12345678`,
-    `${door}/colab/p/`,
+    `${door}/page/12345678`,
+    `${door}/page/`,
     new URL(mount),
   );
   expect(base).toBe(mount);
@@ -192,8 +192,8 @@ it('still exports the page, and says why it has no copy, when the TMT app cannot
   // a base nothing has loaded from.
   const down = 'https://down.test';
   const { request, bundle, copy } = await exportIn(
-    `${down}/colab/p/12345678`,
-    `${down}/colab/p/`,
+    `${down}/page/12345678`,
+    `${down}/page/`,
     null,
     false,
   );
@@ -208,18 +208,18 @@ it('exports a design-system page with the design files from the base the rendere
   // Its own origin: what a page loaded is kept for the session, so each case needs a base nothing has loaded from.
   const own = 'https://design.test';
   const { request, fetched, bundle, copy } = await exportIn(
-    `${own}/colab/p/12345678?x=1`,
-    `${own}/colab/p/`,
+    `${own}/page/12345678?x=1`,
+    `${own}/page/`,
     null,
     true,
     design,
   );
   expect([...fetched].sort()).toEqual(
     [
-      `${own}/colab/assets/colab-page-ui.json`,
-      `${own}/colab/assets/colab-runtime.css`,
-      `${own}/colab/assets/${BASE}`,
-      `${own}/colab/assets/${TAILWIND}`,
+      `${own}/page/assets/colab-page-ui.json`,
+      `${own}/page/assets/colab-runtime.css`,
+      `${own}/page/assets/${BASE}`,
+      `${own}/page/assets/${TAILWIND}`,
     ].sort(),
   );
   expect(request).toEqual({
@@ -239,25 +239,19 @@ it('exports a design-system page with the design files from the base the rendere
 it('loads the runtime and the design files for a page that asks for both, and the base alone for a plain page', async () => {
   const own = 'https://both.test';
   const both = `${source}${design}`;
-  const first = await exportIn(`${own}/colab/p/12345678`, `${own}/colab/p/`, null, true, both);
+  const first = await exportIn(`${own}/page/12345678`, `${own}/page/`, null, true, both);
   expect([...first.fetched].sort()).toEqual(
     [
-      `${own}/colab/assets/colab-page-ui.json`,
-      `${own}/colab/assets/colab-runtime.css`,
-      `${own}/colab/assets/${BASE}`,
-      `${own}/colab/assets/${TAILWIND}`,
-      `${own}/colab/assets/${REACT}`,
-      `${own}/colab/assets/${UI}`,
+      `${own}/page/assets/colab-page-ui.json`,
+      `${own}/page/assets/colab-runtime.css`,
+      `${own}/page/assets/${BASE}`,
+      `${own}/page/assets/${TAILWIND}`,
+      `${own}/page/assets/${REACT}`,
+      `${own}/page/assets/${UI}`,
     ].sort(),
   );
   expect(first.bundle.standalone).toEqual({ included: true });
-  const plain = await exportIn(
-    `${own}/colab/p/12345678`,
-    `${own}/colab/p/`,
-    null,
-    true,
-    '<p>plain</p>',
-  );
+  const plain = await exportIn(`${own}/page/12345678`, `${own}/page/`, null, true, '<p>plain</p>');
   // Every page compiles Tailwind's utilities (#6077): a plain page's copy carries the base and Tailwind.
   expect(plain.request).toEqual({
     runtime: {
@@ -274,8 +268,8 @@ it('loads the runtime and the design files for a page that asks for both, and th
 it('says the design system could not be loaded, whatever else loaded', async () => {
   const down = 'https://down-design.test';
   const { request, bundle, copy } = await exportIn(
-    `${down}/colab/p/12345678`,
-    `${down}/colab/p/`,
+    `${down}/page/12345678`,
+    `${down}/page/`,
     null,
     (target) => !target.includes('colab-page-ui'),
     design,
@@ -288,13 +282,13 @@ it('says the design system could not be loaded, whatever else loaded', async () 
 it('hands the renderer frame the same base the export uses', async () => {
   vi.resetModules();
   vi.stubGlobal('location', {
-    href: `${door}/colab/p/12345678`,
+    href: `${door}/page/12345678`,
     origin: door,
-    pathname: '/colab/p/12345678',
+    pathname: '/page/12345678',
   });
-  vi.stubGlobal('document', { baseURI: `${door}/colab/p/`, querySelector: () => null });
+  vi.stubGlobal('document', { baseURI: `${door}/page/`, querySelector: () => null });
   const entry = await import('../src/entry.js');
   entry.hostInShell(null);
   const { rendererUrl } = await import('../src/renderer.js');
-  expect(rendererUrl(entry.rendererBase())).toBe(`${door}/colab/renderer.html`);
+  expect(rendererUrl(entry.rendererBase())).toBe(`${door}/page/renderer.html`);
 });

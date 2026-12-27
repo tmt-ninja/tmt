@@ -1311,7 +1311,7 @@ test('the module menu opens Work settings read-only and selects only its row', a
   const settings = page.getByRole('region', { name: 'Work settings' }).first();
   // Only the CLI can supply current machine values.
   await expect(settings).toContainText('View current settings in the terminal');
-  await expect(settings.locator('.tmt-ui-command code')).toHaveText('tmt colab settings');
+  await expect(settings.locator('.tmt-ui-command code')).toHaveText('tmt page settings');
   const machine = settings.getByRole('region', { name: 'Machine settings', exact: true });
   await expect(machine).toContainText('CLI managed');
   await expect(machine.locator('dt')).toHaveText([

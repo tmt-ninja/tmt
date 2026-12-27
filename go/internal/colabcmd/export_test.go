@@ -10,7 +10,7 @@ import (
 
 func TestExportWritesBlocksSourceRenderingAndManifest(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Board", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Board", "--no-open")["pageId"].(string)
 	run("block", "insert", id, "--type", "paragraph", "--text", "Ship <Friday>")
 	parent := t.TempDir()
 	out := run("export", id, "--dir", parent)

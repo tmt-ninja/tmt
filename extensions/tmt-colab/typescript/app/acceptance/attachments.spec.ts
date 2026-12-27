@@ -528,14 +528,14 @@ for (const width of [1440, 390])
       world.linkExtensions();
       const cli = (...args: string[]) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-      const created = cli('page', 'create', '--title', 'Notes', '--structured', '--no-open');
+      const created = cli('create', '--title', 'Notes', '--structured', '--no-open');
       const paragraph = (text: string) =>
         cli('block', 'insert', created.pageId, '--type', 'paragraph', '--text', text);
       for (let line = 1; line <= 30; line++) paragraph(`Line ${line}.`);
       const listed = () =>
         (
           (
-            cli('page', 'read', created.pageId) as {
+            cli('read', created.pageId) as {
               meta: { attachments?: { filename: string }[] };
             }
           ).meta.attachments ?? []
@@ -619,7 +619,7 @@ for (const width of [1440, 390])
       await expect.poll(listed, { timeout: 30_000 }).toEqual(['sketch.png']);
 
       // A picture that a mockup shows too is not taken from under it.
-      const [{ attachmentId }] = cli('page', 'read', created.pageId).meta.attachments;
+      const [{ attachmentId }] = cli('read', created.pageId).meta.attachments;
       const markup = `<p>Plan</p><img src="colab-attachment:${attachmentId}" alt="">`;
       const props = JSON.stringify({ markup });
       cli('block', 'insert', created.pageId, '--type', 'mockup', '--props', props);
@@ -692,7 +692,7 @@ test('one Add saves every file through a connection that is lost on the way (#83
         expect(opened).toBeGreaterThan(before);
       });
     const { meta } = JSON.parse(
-      run(world, world.binaries.colab, ['page', 'read', created.pageId, '--json']),
+      run(world, world.binaries.colab, ['read', created.pageId, '--json']),
     ) as { meta: { attachments: { filename: string }[] } };
     expect(meta.attachments.map(({ filename }) => filename).sort()).toEqual([...names].sort());
   });
@@ -883,7 +883,7 @@ test('files added to the page reach another device and a read-only link byte-ide
     await expect(await pageAction(second, 'Files')).toHaveAccessibleName('Files 0');
 
     const savedFiles = () => {
-      const { meta } = colab(['page', 'read', created.pageId]) as {
+      const { meta } = colab(['read', created.pageId]) as {
         meta: { attachments?: { filename: string }[] };
       };
       return (meta.attachments ?? []).map((item) => item.filename).sort();
@@ -1334,7 +1334,7 @@ test('revoking a device rekeys a native document attachment with one complete sw
       // sharing-mode toggle. The page's next write brings its new epoch, and then the serve
       // rekeys the file. Compaction is a write that adds no content update.
       revokeMachine(world, author);
-      run(world, world.binaries.colab, ['page', 'compact', created.pageId, '--json']);
+      run(world, world.binaries.colab, ['compact', created.pageId, '--json']);
 
       // Wait on the published reference, not on a staging record or a fixed delay. Every
       // sampled snapshot must contain one complete old or new reference, never neither/both.

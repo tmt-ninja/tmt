@@ -92,7 +92,7 @@ export function RailFrame({ params }: { params: URLSearchParams }) {
           },
           {
             id: 'colab',
-            label: 'Colab',
+            label: 'Pages',
             href: '/colab/',
             icon: 'file-text',
             current: true,
@@ -119,7 +119,7 @@ export function RailFrame({ params }: { params: URLSearchParams }) {
         ],
       },
       menu: {
-        title: 'Colab sample pages',
+        title: 'Sample pages',
         groups: [
           {
             items: [
@@ -174,7 +174,7 @@ export function RailFrame({ params }: { params: URLSearchParams }) {
         ],
         settings: {
           id: 'colab-settings',
-          label: 'Colab settings',
+          label: 'Pages settings',
           href: '/colab/settings',
           current: selected === 'colab-settings',
         },
@@ -203,7 +203,7 @@ export function RailFrame({ params }: { params: URLSearchParams }) {
           ...extra,
         });
       result.menu = {
-        title: 'Colab',
+        title: 'Pages',
         groups: [
           {
             label: 'This machine',
@@ -225,7 +225,7 @@ export function RailFrame({ params }: { params: URLSearchParams }) {
             ],
           },
         ],
-        settings: entry('colab-settings', 'Colab settings'),
+        settings: entry('colab-settings', 'Pages settings'),
       };
       if (deep) {
         const agent = (id: string, extra: Partial<ShellMenuItem> = {}) =>
@@ -269,7 +269,7 @@ export function RailFrame({ params }: { params: URLSearchParams }) {
       const group = result.menu!.groups[1]!;
       group.label = 'Shortcuts';
       const entries = new Map(group.items.map((item) => [item.id, item]));
-      entries.get('project')!.label = 'Colab v1 · In progress';
+      entries.get('project')!.label = 'Pages v1 · In progress';
       entries.get('empty')!.label = 'Remote';
       entries.get('empty')!.total = 4;
       entries.set('notes', {

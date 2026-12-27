@@ -77,7 +77,7 @@ func (c *command) settings(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		doc, err := extstate.New(c.root, filepath.Join(layout.Directory, "settings.json"), 4096, "tmt colab settings "+strings.Join(args, " "))
+		doc, err := extstate.New(c.root, filepath.Join(layout.Directory, "settings.json"), 4096, "tmt page settings "+strings.Join(args, " "))
 		if err != nil {
 			return err
 		}
@@ -123,7 +123,7 @@ func (c *command) settings(ctx context.Context, args []string) error {
 		return err
 	}
 	if len(args) == 2 && args[0] == "page-store" {
-		out["next"] = "Start Colab with tmt colab serve."
+		out["next"] = "Start Colab with tmt page serve."
 		if rollback != nil {
 			warning := "Some pages failed verification in space.db."
 			if len(rollback.RecoveryPages) > 0 {
@@ -206,7 +206,7 @@ func readSettings(root string) []byte {
 	if err != nil || layout == nil {
 		return nil
 	}
-	doc, err := extstate.New(root, filepath.Join(layout.Directory, "settings.json"), 4096, "tmt colab settings")
+	doc, err := extstate.New(root, filepath.Join(layout.Directory, "settings.json"), 4096, "tmt page settings")
 	if err != nil {
 		return nil
 	}

@@ -92,10 +92,10 @@ def colleague(answer):
 def snapshot(path):
     """What TMT holds now, in few words."""
     people, squads, pages = data('tmt', 'ls', '--json'), data('tmt', 'ops', 'squad', 'ls', '--json'), {}
-    listed, put_away = data('tmt', 'colab', 'ls', '--json'), data('tmt', 'colab', 'ls', '--archived', '--json')
+    listed, put_away = data('tmt', 'page', 'ls', '--json'), data('tmt', 'page', 'ls', '--archived', '--json')
     for page in {page['pageId']: page for page in listed.get('pages', []) + put_away.get('pages', [])}.values():
-        read = data('tmt', 'colab', 'page', 'read', page['pageId'], '--json')
-        below = data('tmt', 'colab', 'subpage', 'ls', page['pageId'], '--json')
+        read = data('tmt', 'page', 'read', page['pageId'], '--json')
+        below = data('tmt', 'page', 'subpage', 'ls', page['pageId'], '--json')
         blocks = [{'id': key, 'type': block['type'], 'parent': block.get('parent'), 'pos': block.get('pos'),
                    'props': block.get('props'), 'text': (block.get('text') or {}).get('s', ''),
                    'marks': (block.get('text') or {}).get('marks', []),
@@ -166,7 +166,7 @@ def one(run, options):
     lines += ['set -e'] + [f'{{ {line}; }} >>../prepare.txt 2>&1' for line in run['prepare']] + ['set +e', 'touch ../prepared']
     lines += [f'{again} snapshot ../before.json 2>>../prepare.txt', f'claude -p "$(cat ../need.txt)" --model {shlex.quote(options.model)} --output-format stream-json --verbose '
               '--allowedTools Bash Read Write Edit Glob Grep Skill </dev/null >../claude.jsonl 2>../claude.err; echo $? >../exit',
-              f'{again} snapshot ../after.json 2>>../claude.err', 'find . -type f -size -200k | head -40 >../files.txt', 'tmt colab stop >/dev/null 2>&1', 'for name in Tobi Ada; do tmt stop $name --close; done >/dev/null 2>&1']
+              f'{again} snapshot ../after.json 2>>../claude.err', 'find . -type f -size -200k | head -40 >../files.txt', 'tmt page stop >/dev/null 2>&1', 'for name in Tobi Ada; do tmt stop $name --close; done >/dev/null 2>&1']
     with open(folder + '/run.sh', 'w') as file:
         file.write('\n'.join(lines) + '\ntouch ../done\n')
     tmux = ['sh', OUT + '/private-tmux.sh', folder + '/t']  # A server of its own for each need.

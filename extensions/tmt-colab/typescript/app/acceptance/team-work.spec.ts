@@ -25,16 +25,16 @@ const colabJson = (world: AcceptanceWorld, args: string[]) =>
 function teamPages(world: AcceptanceWorld) {
   world.linkExtensions();
   const colab = (args: string[]) => colabJson(world, args);
-  const lead = colab(['page', 'create', '--title', 'GUI squad', '--no-open']);
-  colab(['page', 'set', lead.pageId, '--team', 'tmt-gui']);
+  const lead = colab(['create', '--title', 'GUI squad', '--no-open']);
+  colab(['set', lead.pageId, '--team', 'tmt-gui']);
   const sub = colab(['subpage', 'create', lead.pageId, '--title', 'Side panel and Chat']);
   const subId = (sub.childPage?.pageId ?? sub.childPage ?? sub.pageId) as string;
-  colab(['page', 'set', subId, '--team', 'gui-4']);
+  colab(['set', subId, '--team', 'gui-4']);
   const note = colab(['subpage', 'create', subId, '--title', 'Composer notes']);
   const noteId = (note.childPage?.pageId ?? note.childPage ?? note.pageId) as string;
   colab(['block', 'insert', lead.pageId, '--type', 'todo', '--text', 'Review the team tree']);
   // A second Work page for the same team is refused by name.
-  expect(() => colab(['page', 'set', noteId, '--team', 'gui-4'])).toThrow(/COLAB_TEAM_TAKEN/);
+  expect(() => colab(['set', noteId, '--team', 'gui-4'])).toThrow(/COLAB_TEAM_TAKEN/);
   return { lead, subId, noteId };
 }
 
@@ -124,7 +124,7 @@ test('Related links a team Work page and its sub-lead in both directions (#7314 
     await expect(related.getByRole('link')).toHaveAccessibleName('Side panel and Chat Sub-page');
     // The team tree follows the shared Work header: 24 px below the pill on desktop
     // and flush with the bottom of the bar on a phone.
-    await page.goto(new URL('/colab/?view=team', page.url()).href);
+    await page.goto(new URL('/page/?view=team', page.url()).href);
     const tree = page.locator('[data-team-tree]');
     await expect(tree.locator('.team-work-name > a')).toHaveText(['tmt-gui']);
     for (const width of [1440, 390])
@@ -222,14 +222,13 @@ test('Related keeps the page rhythm above a plain first block and a first topic 
     fs.mkdirSync(captures, { recursive: true });
     const { lead } = teamPages(world);
     const colab = (args: string[]) => colabJson(world, args);
-    const heading = colab(['page', 'create', '--title', 'Heading first', '--no-open']);
+    const heading = colab(['create', '--title', 'Heading first', '--no-open']);
     colab(['subpage', 'create', heading.pageId, '--title', 'Details']);
     colab(['block', 'insert', heading.pageId, '--type', 'heading', '--text', 'First heading']);
-    const core = colab(['page', 'create', '--title', 'Core squad', '--no-open']);
-    colab(['page', 'set', core.pageId, '--team', 'tmt-core']);
+    const core = colab(['create', '--title', 'Core squad', '--no-open']);
+    colab(['set', core.pageId, '--team', 'tmt-core']);
     const review = colab(['subpage', 'create', core.pageId, '--title', 'Core review']);
     colab([
-      'page',
       'set',
       review.childPage?.pageId ?? review.childPage ?? review.pageId,
       '--team',
@@ -309,7 +308,7 @@ test('#7570 Back from a Related page restores the exact scroll position through 
     const origin = createPage(
       world,
       'Reading list',
-      `<a href="/p/${target.pageId}">Notes</a>${'<p>Reading list entry</p>'.repeat(100)}`,
+      `<a href="/page/${target.pageId}">Notes</a>${'<p>Reading list entry</p>'.repeat(100)}`,
     );
     const door = await startDoor(world);
     const browser = await pairBrowser(world, 'related-owner');

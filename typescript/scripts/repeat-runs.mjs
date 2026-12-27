@@ -18,7 +18,7 @@ export const QUEUE_LIMIT = 60;
 const STALE_MS = 24 * 60 * 60 * 1000;
 const RUNS_READ = 80;
 const RUN_TIMEOUT_MS = 10 * 60 * 1000;
-/** The build with Colab page sharing, which no release has yet (#8980). */
+/** The build with Pages page sharing, which no release has yet (#8980). */
 const SHARING = 'nativecompat,colabshare';
 
 /** Queued jobs of queued and running workflow runs, counted only up to the limit. */

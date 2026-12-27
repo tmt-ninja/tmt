@@ -62,7 +62,7 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 	}
 	name := inv.operands[0]
 	if !slices.ContainsFunc(officialExtensions, func(product extensionProduct) bool { return product.name == name }) {
-		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, colab, digest.", name), 1)
+		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, page, digest.", name), 1)
 	}
 	// Native installs its interrupt for every extension install
 	// (extension_install_command.rs :248-250): Ctrl-C is noticed at the
@@ -86,6 +86,15 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 	prefix, failure := standaloneExtensionPrefix(inv, defaultInstallPrefix)
 	if failure != nil {
 		return publish(stdout, stderr, failure, inv.json)
+	}
+	if name == "page" && !repair {
+		old, err := install.PreviousPageExtension(prefix)
+		if err != nil {
+			return fail("EXTENSION_INSTALLATION_INVALID", err.Error(), 1)
+		}
+		if !old.Missing {
+			return fail("EXTENSION_INSTALL_FAILED", "Colab is already installed. "+pageReplacementHint(prefix), 1)
+		}
 	}
 	var skillRoot home.Root
 	var userHome string
@@ -148,6 +157,17 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 		result, err = install.InstallPublishedExtension(ctx, name, prefix, selected, channel, Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
 	}
 	if err != nil {
+		if name == "page" && !repair && !local && !inv.has("to") && errors.Is(err, release.ErrNativePointerMissing) && install.ReadExtensionInstallation(prefix, name, Version).Missing {
+			if inv.json {
+				err = output.EncodeJSON(stdout, orderedDocument{{"extension", "page"}, {"installed", false}, {"changed", false}, {"status", "unpublished"}, {"message", pagesUnpublished}}, "")
+			} else {
+				err = clistyle.WriteHint(stdout, outputTerminal(stdout), pagesUnpublished)
+			}
+			if err != nil {
+				return fail("EXTENSION_INSTALL_FAILED", err.Error(), 1)
+			}
+			return 0
+		}
 		return publish(stdout, stderr, extensionInstallFailure(code, result, err, repair), inv.json)
 	}
 	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version,
@@ -454,7 +474,7 @@ func (app application) runExtensionRemove(ctx context.Context, inv invocation, s
 	}
 	name := inv.operands[0]
 	if !slices.ContainsFunc(officialExtensions, func(product extensionProduct) bool { return product.name == name }) {
-		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, colab, digest.", name))
+		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, page, digest.", name))
 	}
 	var prefix string
 	if !flavor.NativeCompatible {
@@ -612,6 +632,17 @@ func (r extensionRemoveReport) Human(w io.Writer) error {
 	return err
 }
 
+const pageRestartHint = "If the previous service is running, run tmt page stop, then tmt page serve --background."
+
+func pageReplacementHint(prefix string) string {
+	command := flavor.Binary + " extension upgrade page "
+	suffix := " --yes"
+	if custom := nonDefaultExtensionPrefix(prefix); custom != "" {
+		suffix += " --prefix " + core.CommandWord(custom)
+	}
+	return "To pin Pages, run " + command + "--to VERSION" + suffix + ". To follow the channel, run " + command + "--unpin" + suffix + "."
+}
+
 func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
 	fail := func(code, message string, status int) int {
 		return publish(stdout, stderr, bindingFailure(code, message, status), inv.json)
@@ -621,7 +652,7 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 	}
 	name := inv.operands[0]
 	if !slices.ContainsFunc(officialExtensions, func(product extensionProduct) bool { return product.name == name }) {
-		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, colab, digest.", name), 1)
+		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, page, digest.", name), 1)
 	}
 	unpin := inv.has("unpin")
 	// Native takes any --to, the empty one included, and refuses it in the
@@ -635,6 +666,20 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 	if failure != nil {
 		return publish(stdout, stderr, failure, inv.json)
 	}
+	var replacement *install.PageReplacement
+	if name == "page" {
+		old, err := install.PreviousPageExtension(prefix)
+		if err != nil {
+			return fail("EXTENSION_INSTALLATION_INVALID", err.Error(), 1)
+		}
+		if !old.Missing {
+			if unpin && selected != nil || !unpin && exact == "" {
+				return fail("USAGE_ERROR", pageReplacementHint(prefix), 1)
+			}
+			replacement = &install.PageReplacement{Previous: *old.Version, PreviousPin: old.Pinned, Channel: release.NativeChannel(*old.Channel),
+				Version: exact, Pin: selected != nil}
+		}
+	}
 	installed, err := install.InspectExtensionUpgradePresence(prefix, name)
 	switch {
 	case errors.Is(err, install.ErrExtensionCommandMissing):
@@ -642,15 +687,18 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 			"%s has an activation but no command link. Finish removal with: %s extension rm %s --yes", name, flavor.Binary, name), 1)
 	case err != nil:
 		return fail("EXTENSION_INSTALLATION_INVALID", err.Error()+" Inspect with: "+flavor.Binary+" extension ls", 1)
-	case !installed:
+	case !installed && replacement == nil:
 		return fail("EXTENSION_NOT_INSTALLED", fmt.Sprintf("%s is not installed. Install it with: %s extension install %s", name, flavor.Binary, name), 1)
 	}
 	var affects []install.ExtensionAffectedUse
 	if exact != "" {
 		affects = extensionAffects(prefix, name, exact)
 	}
-	question := "Update the " + name + " extension" + extensionAffectsWarning(affects)
-	accepted, failure := app.extensionWriteConsent(inv, stderr, question)
+	question := "Update the " + name + " extension"
+	if replacement != nil {
+		question = "Replace Colab with Pages"
+	}
+	accepted, failure := app.extensionWriteConsent(inv, stderr, question+extensionAffectsWarning(affects))
 	if failure != nil {
 		return publish(stdout, stderr, failure, inv.json)
 	}
@@ -664,7 +712,26 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 	if inv.has("channel") && channel != release.NativeAlpha && channel != release.NativeStable {
 		return fail("USAGE_ERROR", "Published release channel required.", 1)
 	}
-	result, err := install.UpgradePublishedExtension(ctx, name, prefix, selected, channel, unpin, Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
+	var result install.PublishedExtensionUpgrade
+	if replacement != nil {
+		if channel != "" && channel != replacement.Channel {
+			return fail("USAGE_ERROR", "Replace Colab on its installed channel.", 1)
+		}
+		if install.ReadExtensionInstallation(prefix, "remote", Version).Version == nil {
+			return fail("EXTENSION_UPGRADE_FAILED", "The page extension requires Remote. Remote is not ready.", 1)
+		}
+		root, failure := app.activatedWorkerRoot(true, "EXTENSION_UPGRADE_FAILED")
+		if failure != nil {
+			return publish(stdout, stderr, failure, inv.json)
+		}
+		replacement.Resume = installed
+		result, err = replacement.Apply(ctx, root, prefix, Version, app.publishedExtensionAcquirer(), nil)
+		if err == nil {
+			result.RestartHint = pageRestartHint
+		}
+	} else {
+		result, err = install.UpgradePublishedExtension(ctx, name, prefix, selected, channel, unpin, Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
+	}
 	if err != nil {
 		if errors.Is(err, install.ErrExtensionNotInstalled) {
 			return fail("EXTENSION_NOT_INSTALLED", fmt.Sprintf("%s is not installed. Install it with: %s extension install %s", name, flavor.Binary, name), 1)
@@ -691,7 +758,7 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 	}
 	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version,
 		upgrade: true, changed: result.Changed, pinnedUpgrade: result.SkippedPinned, affects: affects, restartHint: result.RestartHint}
-	if flavor.NativeCompatible && !result.SkippedPinned {
+	if replacement == nil && flavor.NativeCompatible && !result.SkippedPinned {
 		report.publication = app.refreshExtensionSkills(prefix, name, result.LocalExtensionInstallation)
 	}
 	if !result.SkippedPinned {

@@ -91,9 +91,7 @@ test('checkbox confirmation names only a unique preceding heading shown in the o
       await dialog.getByRole('button', { name: 'Close checkbox confirmation' }).click();
       await expect(checkbox).not.toBeChecked();
     }
-    const saved = JSON.parse(
-      run(world, world.binaries.colab, ['page', 'read', created.pageId, '--json']),
-    );
+    const saved = JSON.parse(run(world, world.binaries.colab, ['read', created.pageId, '--json']));
     expect(saved.source).toBe(source);
   });
 });
@@ -121,7 +119,7 @@ test('HTML checklists supply saved section progress to Work and the outline', as
     });
     const cli = (...args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const read = () => cli('page', 'read', created.pageId).source as string;
+    const read = () => cli('read', created.pageId).source as string;
     const sent: { type: string; operationId: string }[] = [];
     let race = false;
     let dropReply = false;
@@ -133,15 +131,7 @@ test('HTML checklists supply saved section progress to Work and the outline', as
           sent.push({ type: frame.type, operationId: frame.operationId });
           if (race) {
             race = false;
-            cli(
-              'page',
-              'patch',
-              created.pageId,
-              '--find',
-              'Example markup',
-              '--replace',
-              'Latest markup',
-            );
+            cli('patch', created.pageId, '--find', 'Example markup', '--replace', 'Latest markup');
           }
         } else if (frame.type === 'savestatus') {
           sent.push({ type: frame.type, operationId: frame.operationId });
@@ -267,8 +257,8 @@ test('HTML checklists supply saved section progress to Work and the outline', as
     assertWorkCounts(2, 0);
     await page.setViewportSize(compactViewport);
     await assertCompactProgress('Done');
-    await page.goto(new URL('/colab/?view=pages', door.origin).href);
-    await expect(page).toHaveURL(/\/colab\/\?view=pages$/);
+    await page.goto(new URL('/page/?view=pages', door.origin).href);
+    await expect(page).toHaveURL(/\/page\/\?view=pages$/);
     await expect(
       page
         .locator('.work-home-row')
@@ -334,15 +324,7 @@ test('an owner can ignore and restore a title-bound PR', async () => {
     world.linkExtensions();
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const created = cli([
-      'page',
-      'create',
-      '--title',
-      'Release review',
-      '--project',
-      'Atlas',
-      '--no-open',
-    ]);
+    const created = cli(['create', '--title', 'Release review', '--project', 'Atlas', '--no-open']);
     cli(['project', 'set', 'Atlas', '--repo', 'example/project']);
     const rows = JSON.stringify([
       { number: 42, title: 'Ship [atlas-1]' },
@@ -436,14 +418,7 @@ test('new empty parent and sub-page show discussing with page activity', async (
     world.linkExtensions();
     const colab = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const parent = colab([
-      'page',
-      'create',
-      '--structured',
-      '--title',
-      'Empty parent',
-      '--no-open',
-    ]);
+    const parent = colab(['create', '--structured', '--title', 'Empty parent', '--no-open']);
     colab(['subpage', 'create', parent.pageId, '--title', 'Empty child']);
     const door = await startDoor(world);
     const browser = await pairBrowser(world, 'empty-work-owner');
@@ -467,12 +442,12 @@ test('the owner can confirm, move, and clear a team Work page', async () => {
     world.linkExtensions();
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const create = (title: string) => cli(['page', 'create', '--title', title, '--no-open']);
+    const create = (title: string) => cli(['create', '--title', title, '--no-open']);
     const child = create('Team page draft');
     const parent = create('Parent Work page');
     const descendant = create('Cycle candidate');
-    cli(['page', 'set', parent.pageId, '--team', 'parent-team']);
-    cli(['page', 'set', descendant.pageId, '--team', 'descendant-team']);
+    cli(['set', parent.pageId, '--team', 'parent-team']);
+    cli(['set', descendant.pageId, '--team', 'descendant-team']);
     cli(['subpage', 'attach', child.pageId, descendant.pageId]);
     const door = await startDoor(world);
     const owner = await pairBrowser(world, 'team-settings-owner');
@@ -526,7 +501,6 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
     const colab = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
     const created = colab([
-      'page',
       'create',
       '--title',
       'Release readiness and cross-team delivery plan',
@@ -535,7 +509,6 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
       '--no-open',
     ]);
     colab([
-      'page',
       'set',
       created.pageId,
       '--owner',
@@ -548,7 +521,7 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
     colab(['block', 'insert', created.pageId, '--type', 'todo', '--text', 'Ship the fix']);
     colab(['block', 'insert', created.pageId, '--type', 'todo', '--text', 'Review the change']);
     colab(['block', 'insert', created.pageId, '--type', 'todo', '--text', 'Publish the release']);
-    const parent = colab(['page', 'create', '--title', 'Release coordination', '--no-open']);
+    const parent = colab(['create', '--title', 'Release coordination', '--no-open']);
     colab(['subpage', 'attach', parent.pageId, created.pageId]);
     for (const title of ['Investigate', 'Implement', 'Verify'])
       colab(['subpage', 'create', created.pageId, '--title', title]);
@@ -689,7 +662,7 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
         }
       await page.setViewportSize(size);
     }
-    colab(['page', 'set', created.pageId, '--clear-owner', '--priority', 'low']);
+    colab(['set', created.pageId, '--clear-owner', '--priority', 'low']);
     await test.step('the status line is in its column from its first frame', async () => {
       // A page of blocks lays out its title's column before its blocks are read, so the status
       // button never slides into place as the page opens (#7519, #7408).
@@ -889,15 +862,7 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
           });
         }
     }
-    colab([
-      'page',
-      'set',
-      created.pageId,
-      '--owner',
-      'release-coordination-agent',
-      '--priority',
-      'high',
-    ]);
+    colab(['set', created.pageId, '--owner', 'release-coordination-agent', '--priority', 'high']);
     colab(['share', 'mode', created.pageId, 'link', '--yes']);
     const link = colab(['share', 'link', 'add', created.pageId, '--yes']);
     const reader = await openReaderLink(world, door, link.readerPath, 'work-fields-reader');

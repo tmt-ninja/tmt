@@ -101,7 +101,7 @@ func (f *applyOrderFixture) statuses() []string {
 const applyOrderUpgrades = `{"products":[],"pending":[` +
 	`{"product":"ops","version":"0.1.0-alpha.1","selected":"0.1.0-alpha.2"},` +
 	`{"product":"remote","version":"0.1.0-alpha.1","selected":"0.1.0-alpha.2"},` +
-	`{"product":"colab","version":"0.1.0-alpha.1","selected":"0.1.0-alpha.2"},` +
+	`{"product":"page","version":"0.1.0-alpha.1","selected":"0.1.0-alpha.2"},` +
 	`{"product":"digest","version":"0.1.0-alpha.1","selected":"0.1.0-alpha.2"}]}`
 
 func applyOrderMissing(products ...string) string {
@@ -122,11 +122,11 @@ func TestCompleteApplyRestartsRemoteOnceAfterEveryItem(t *testing.T) {
 			if failing != "" {
 				f.fail[failing] = errors.New("fixture refused")
 			}
-			// Every item downloads, as in native's row (Staggered): Colab's
+			// Every item downloads, as in native's row (Staggered): Page's
 			// download ends first and it still waits for Remote.
-			progress := f.stagger(t, []string{"colab", "remote", "digest", "ops"})
+			progress := f.stagger(t, []string{"page", "remote", "digest", "ops"})
 			f.run.settle()
-			want := []string{"remote", "colab", "digest", "ops", "remote restart", "remote settled"}
+			want := []string{"remote", "page", "digest", "ops", "remote restart", "remote settled"}
 			if failing == "remote" {
 				// A failed row sent its final line when it failed.
 				want = want[:5]
@@ -134,9 +134,9 @@ func TestCompleteApplyRestartsRemoteOnceAfterEveryItem(t *testing.T) {
 			if !slices.Equal(f.log, want) {
 				t.Fatalf("order = %v, want %v", f.log, want)
 			}
-			wantStatus := []string{"ops changed", "remote changed", "colab changed", "digest changed"}
+			wantStatus := []string{"ops changed", "remote changed", "page changed", "digest changed"}
 			if failing != "" {
-				wantStatus[slices.Index([]string{"ops", "remote", "colab", "digest"}, failing)] = failing + " failed"
+				wantStatus[slices.Index([]string{"ops", "remote", "page", "digest"}, failing)] = failing + " failed"
 			}
 			if got := f.statuses(); !slices.Equal(got, wantStatus) {
 				t.Fatalf("rows = %v, want %v (plan order)", got, wantStatus)
@@ -156,7 +156,7 @@ func TestCompleteApplyRestartsRemoteOnceAfterEveryItem(t *testing.T) {
 			// failed for the refused one, and Remote's success line is held
 			// until the restart, so it is the last line of all.
 			lines := applyOrderLines(t, progress)
-			for _, product := range []string{"ops", "remote", "colab", "digest"} {
+			for _, product := range []string{"ops", "remote", "page", "digest"} {
 				var final []string
 				for _, line := range lines {
 					if line[0] == product && (line[1] == "settled" || line[1] == "failed") {
@@ -178,57 +178,57 @@ func TestCompleteApplyRestartsRemoteOnceAfterEveryItem(t *testing.T) {
 	}
 }
 
-// complete.rs waits (:661-668): Colab is held behind a Remote item of the
+// complete.rs waits (:661-668): Page is held behind a Remote item of the
 // same plan that may change, and the rows keep their plan positions.
-func TestCompleteApplyHoldsColabBehindRemote(t *testing.T) {
+func TestCompleteApplyHoldsPageBehindRemote(t *testing.T) {
 	f := newApplyOrderFixture(t,
-		`{"products":[],"pending":[{"product":"colab","version":"0.1.0-alpha.1","selected":"0.1.0-alpha.2"}]}`,
+		`{"products":[],"pending":[{"product":"page","version":"0.1.0-alpha.1","selected":"0.1.0-alpha.2"}]}`,
 		applyOrderMissing("remote"))
 	f.run.settle()
-	if want := []string{"remote", "colab"}; !slices.Equal(f.log, want) {
+	if want := []string{"remote", "page"}; !slices.Equal(f.log, want) {
 		t.Fatalf("order = %v, want %v", f.log, want)
 	}
-	if got, want := f.statuses(), []string{"colab changed", "remote changed"}; !slices.Equal(got, want) {
+	if got, want := f.statuses(), []string{"page changed", "remote changed"}; !slices.Equal(got, want) {
 		t.Fatalf("rows = %v, want %v (plan order)", got, want)
 	}
 
-	// An unselected Remote offer changes nothing, so Colab does not wait.
+	// An unselected Remote offer changes nothing, so Page does not wait.
 	f = newApplyOrderFixture(t,
-		`{"products":[],"pending":[{"product":"colab","version":"0.1.0-alpha.1","selected":"0.1.0-alpha.2"}]}`,
+		`{"products":[],"pending":[{"product":"page","version":"0.1.0-alpha.1","selected":"0.1.0-alpha.2"}]}`,
 		strings.Replace(applyOrderMissing("remote"), `"selected":true`, `"selected":false`, 1))
 	f.run.settle()
-	if got, want := f.statuses(), []string{"colab changed", "remote consentRequired"}; !slices.Equal(f.log, []string{"colab"}) || !slices.Equal(got, want) {
+	if got, want := f.statuses(), []string{"page changed", "remote consentRequired"}; !slices.Equal(f.log, []string{"page"}) || !slices.Equal(got, want) {
 		t.Fatalf("order = %v rows = %v", f.log, got)
 	}
 }
 
-// complete/tests.rs:153-194: a failed Remote install skips Colab, which needs
+// complete/tests.rs:153-194: a failed Remote install skips Page, which needs
 // it, and an independent product is still installed.
-func TestCompleteApplyRemoteFailureSkipsColabOnly(t *testing.T) {
-	f := newApplyOrderFixture(t, `{"products":[],"pending":[]}`, applyOrderMissing("ops", "remote", "colab", "digest"))
+func TestCompleteApplyRemoteFailureSkipsPageOnly(t *testing.T) {
+	f := newApplyOrderFixture(t, `{"products":[],"pending":[]}`, applyOrderMissing("ops", "remote", "page", "digest"))
 	f.fail["remote"] = errors.New("fixture verification refused")
 	f.run.settle()
 	if want := []string{"ops", "remote", "digest"}; !slices.Equal(f.log, want) {
 		t.Fatalf("called = %v, want %v", f.log, want)
 	}
-	if got, want := f.statuses(), []string{"ops changed", "remote failed", "colab failed", "digest changed"}; !slices.Equal(got, want) {
+	if got, want := f.statuses(), []string{"ops changed", "remote failed", "page failed", "digest changed"}; !slices.Equal(got, want) {
 		t.Fatalf("rows = %v, want %v", got, want)
 	}
-	if message, _ := f.run.rows[2].get("message").(string); message != "Remote is not ready; Colab needs Remote." {
-		t.Fatalf("Colab row = %v", f.run.rows[2])
+	if message, _ := f.run.rows[2].get("message").(string); message != "The page extension requires Remote. Remote is not ready." {
+		t.Fatalf("Page row = %v", f.run.rows[2])
 	}
 }
 
 // complete/tests.rs:196-215: an interrupt inside an installer keeps the
 // completed work and stops every later item.
 func TestCompleteApplyInstallerInterruptStopsLaterItems(t *testing.T) {
-	f := newApplyOrderFixture(t, `{"products":[],"pending":[]}`, applyOrderMissing("ops", "remote", "colab", "digest"))
+	f := newApplyOrderFixture(t, `{"products":[],"pending":[]}`, applyOrderMissing("ops", "remote", "page", "digest"))
 	f.fail["remote"] = context.Canceled
 	f.run.settle()
 	if want := []string{"ops", "remote"}; !slices.Equal(f.log, want) {
 		t.Fatalf("called = %v, want %v", f.log, want)
 	}
-	if got, want := f.statuses(), []string{"ops changed", "remote failed", "colab failed", "digest failed"}; !f.run.interrupted || !slices.Equal(got, want) {
+	if got, want := f.statuses(), []string{"ops changed", "remote failed", "page failed", "digest failed"}; !f.run.interrupted || !slices.Equal(got, want) {
 		t.Fatalf("interrupted=%t rows = %v", f.run.interrupted, got)
 	}
 	// Stopped by the interrupt, not refused for a missing Remote.
@@ -240,39 +240,39 @@ func TestCompleteApplyInstallerInterruptStopsLaterItems(t *testing.T) {
 }
 
 // complete.rs Run::apply :693-695: an interrupt inside an earlier installer
-// stops a later upgrade item too, here the Colab upgrade that was held
+// stops a later upgrade item too, here the Page upgrade that was held
 // behind the Remote install (tests.rs:196-215 has the install-only plan).
 func TestCompleteApplyInstallerInterruptStopsALaterUpgrade(t *testing.T) {
 	f := newApplyOrderFixture(t,
-		`{"products":[],"pending":[{"product":"colab","version":"0.1.0-alpha.1","selected":"0.1.0-alpha.2"}]}`,
+		`{"products":[],"pending":[{"product":"page","version":"0.1.0-alpha.1","selected":"0.1.0-alpha.2"}]}`,
 		applyOrderMissing("remote"))
 	f.fail["remote"] = context.Canceled
 	f.run.settle()
 	if want := []string{"remote"}; !slices.Equal(f.log, want) {
 		t.Fatalf("called = %v, want %v", f.log, want)
 	}
-	if got, want := f.statuses(), []string{"colab failed", "remote failed"}; !f.run.interrupted || !slices.Equal(got, want) {
+	if got, want := f.statuses(), []string{"page failed", "remote failed"}; !f.run.interrupted || !slices.Equal(got, want) {
 		t.Fatalf("interrupted=%t rows = %v", f.run.interrupted, got)
 	}
 	if message, _ := f.run.rows[0].get("message").(string); message != "Upgrade interrupted; no later item was changed." {
-		t.Fatalf("Colab row = %v", f.run.rows[0])
+		t.Fatalf("Page row = %v", f.run.rows[0])
 	}
 }
 
 // complete/tests.rs:544-597 (Staggered): every item downloads at once and
-// each activates when its own download is ready. Ops downloads last; Colab
+// each activates when its own download is ready. Ops downloads last; Page
 // finishes before Remote and still waits for it. The fake releases the
 // downloads in a fixed order through channels, as native's gates do: one
 // after the one before it, and the last only after every other activation.
 func TestCompleteApplyActivatesEachItemWhenItsDownloadIsReady(t *testing.T) {
 	f := newApplyOrderFixture(t, applyOrderUpgrades, "")
-	order := []string{"colab", "remote", "digest", "ops"}
+	order := []string{"page", "remote", "digest", "ops"}
 	progress := f.stagger(t, order)
 	f.run.settle()
-	if want := []string{"remote", "colab", "digest", "ops", "remote restart", "remote settled"}; !slices.Equal(f.log, want) {
+	if want := []string{"remote", "page", "digest", "ops", "remote restart", "remote settled"}; !slices.Equal(f.log, want) {
 		t.Fatalf("activations = %v, want %v", f.log, want)
 	}
-	if got, want := f.statuses(), []string{"ops changed", "remote changed", "colab changed", "digest changed"}; !slices.Equal(got, want) {
+	if got, want := f.statuses(), []string{"ops changed", "remote changed", "page changed", "digest changed"}; !slices.Equal(got, want) {
 		t.Fatalf("rows = %v, want %v (plan order)", got, want)
 	}
 	if f.run.interrupted {

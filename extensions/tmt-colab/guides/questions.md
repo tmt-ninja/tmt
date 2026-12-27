@@ -1,7 +1,7 @@
 # Questions on block pages
 
 Use a question block for a decision that needs an answer: a question asked in a paragraph has no
-answer path, and a write or `page check` that sees prose ending in `?` says so
+answer path, and a write or `tmt page check` that sees prose ending in `?` says so
 (`block-prose-question`, `prose-question`). Put it in the ticket section beside
 the passage it concerns, or inside the region that holds the related evidence. Use `single` for
 one option, `multiple` when several options may apply, and `short` or `long` for a written answer.
@@ -17,14 +17,14 @@ one.
 {"op":"insert","id":"10000000-0000-4000-8000-000000000006","type":"question","text":"Which layout should ship?","props":{"kind":"single","choices":["List","Grid"],"description":"Both layouts pass review.\nList: ships this week.\nGrid: needs one more sprint for the empty state."}}
 ```
 
-A question made before descriptions still works. `tmt colab question ls PAGE --json` marks it
-`"description":"missing"`; add one with `tmt colab block props PAGE BLOCK --set description=TEXT`.
+A question made before descriptions still works. `tmt page question ls PAGE --json` marks it
+`"description":"missing"`; add one with `tmt page block props PAGE BLOCK --set description=TEXT`.
 
 Copy the question in the [board example](blocks.md#make-a-board-from-blocks).
 
 A block batch registers each question automatically. Answers follow the registry assignee or the page's Owner.
 Single- and multiple-choice questions provide **Other…** with a text field by default.
-List your authored choices in `props.choices` and leave the built-in choice to Colab.
+List your authored choices in `props.choices` and leave the built-in choice to Pages.
 After an answer, open the answered question to read its conversation. Use **Follow up** in that
 thread for clarification about the same decision. Use a new question block for a separate
 decision. Read the thread before acting on an earlier answer that has since changed.
@@ -34,11 +34,11 @@ block once it is answered or handled; the earlier rounds stay folded under it wi
 
 ```sh
 echo '{"choices":["List now, Grid next sprint","Grid only"],"description":"You chose Grid. Pick the rollout."}' > round.json
-tmt colab question reask PAGE BLOCK --file round.json --json
+tmt page question reask PAGE BLOCK --file round.json --json
 ```
 
 The file may also set `title`, `kind` and `other`; the rest stays. An open question is edited in
 place instead. Answers to round 2 on read `Answer to “<question>” (round 2): …`, and
 `question ls` lists each earlier round with its answer. At most 10 rounds.
 
-Use [blocks](blocks.md) for edits, or open **Edit question** from the block actions in the browser. Grouped questions require [legacy HTML pages](legacy-html.md) (`tmt colab skill legacy-html`).
+Use [blocks](blocks.md) for edits, or open **Edit question** from the block actions in the browser. Grouped questions require [legacy HTML pages](legacy-html.md) (`tmt page skill legacy-html`).

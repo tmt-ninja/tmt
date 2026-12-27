@@ -53,7 +53,20 @@ type nativeVersion struct {
 	alpha      *uint64
 }
 
-var errNativePointerMissing = errors.New("native release channel pointer not found")
+// ErrNativePointerMissing identifies a 404 on the channel pointer alone.
+// Missing signatures, records and archives are index or acquisition failures.
+var ErrNativePointerMissing = errors.New("native release channel pointer not found")
+
+type unpublishedRelease struct {
+	product string
+	channel NativeChannel
+}
+
+func (e unpublishedRelease) Error() string {
+	return fmt.Sprintf("No published %s release in the %s channel yet. Nothing was changed.", e.product, e.channel)
+}
+
+func (unpublishedRelease) Unwrap() error { return ErrNativePointerMissing }
 
 var invalidNativeVersion = errors.New("Release index requires a canonical stable or alpha version.")
 
@@ -300,8 +313,8 @@ func (s *NativeSource) productRecord(ctx context.Context, product string, channe
 		return parseNativeRecord(record, product, channel, exact)
 	}
 	record, err := s.latestRecord(ctx, product, channel)
-	if errors.Is(err, errNativePointerMissing) {
-		return nativeRecord{}, fmt.Errorf("No published %s release in the %s channel yet. Nothing was changed.", product, channel)
+	if errors.Is(err, ErrNativePointerMissing) {
+		return nativeRecord{}, unpublishedRelease{product, channel}
 	}
 	if _, refused := IndexRefusalCode(err); refused {
 		return nativeRecord{}, err
@@ -357,7 +370,7 @@ func (s *NativeSource) PreviewExtension(ctx context.Context, product, target str
 
 func nativeExtensionProduct(product string) bool {
 	switch product {
-	case "ops", "remote", "colab", "digest":
+	case "ops", "remote", "page", "digest":
 		return true
 	}
 	return false
@@ -374,7 +387,17 @@ func (s *NativeSource) latestRecord(ctx context.Context, product string, channel
 	pointerURL := nativeIndexURL(repository, "channels/"+product+"/"+string(channel)+".json")
 	raw, err := s.get(ctx, pointerURL, "application/json", nativePointerLimit, nil)
 	if errors.Is(err, errNativeReleaseNotFound) {
-		return nativeRecord{}, errNativePointerMissing
+		if product == "page" {
+			// A previously verified channel disappearing is an index failure.
+			last, readErr := s.sequences.last(product, channel)
+			if readErr != nil {
+				return nativeRecord{}, readErr
+			}
+			if last != 0 {
+				return nativeRecord{}, errors.New("The previously published page release channel is missing.")
+			}
+		}
+		return nativeRecord{}, ErrNativePointerMissing
 	}
 	if err != nil {
 		return nativeRecord{}, err

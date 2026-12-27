@@ -23,10 +23,10 @@ func takesHome(ctx context.Context, c *command, w shares.Workspace, remote strin
 // place. One page that does not come keeps no other.
 func (c *command) homeHosted(ctx context.Context, w shares.Workspace) error {
 	if w.Takes {
-		return says(errInputInvalid, "Nothing was changed: another computer still shares at https://%s. Run tmt colab share hosted access %s first, which gives the service to this one.", w.Host(), w.Name)
+		return says(errInputInvalid, "Nothing was changed: another computer still shares at https://%s. Run tmt page share hosted access %s first, which gives the service to this one.", w.Host(), w.Name)
 	}
 	if w.Ready() != nil || !proven(w) {
-		return says(errInputInvalid, "Nothing was changed: %s is not finished. Run its tmt colab share hosted deploy command first.", w.Name)
+		return says(errInputInvalid, "Nothing was changed: %s is not finished. Run its tmt page share hosted deploy command first.", w.Name)
 	}
 	list, err := shares.Read(c.root)
 	if err != nil {
@@ -51,7 +51,7 @@ func (c *command) homeHosted(ctx context.Context, w shares.Workspace) error {
 	}
 	what := fmt.Sprintf("Another computer left %s at https://%s:\n- %s\nEach comes home as a new page here, with its files and comments. After that it is no longer online.", count(len(pages), "page"), w.Host(), strings.Join(names, "\n- "))
 	if c.ask == nil {
-		return says(errConfirm, "Nothing was changed. %s\nThis asks first: run tmt colab share hosted home %s in a terminal, without --json.", what, w.Name)
+		return says(errConfirm, "Nothing was changed. %s\nThis asks first: run tmt page share hosted home %s in a terminal, without --json.", what, w.Name)
 	}
 	yes, err := c.ask(what + "\nTake them home? [y/N] ")
 	if err != nil {
@@ -72,16 +72,16 @@ func (c *command) homeHosted(ctx context.Context, w shares.Workspace) error {
 			line += " Its comments are in a page of their own: " + strings.Join(out.Comments, ", ") + "."
 		}
 		if err == nil && out.Undeleted {
-			line += " The online copy is not deleted yet, and nobody can open it. To delete it, run: tmt colab share stop " + out.Saved
+			line += " The online copy is not deleted yet, and nobody can open it. To delete it, run: tmt page share stop " + out.Saved
 		}
 		if _, err = fmt.Fprintln(c.out, line); err != nil {
 			return err
 		}
 	}
 	if left > 0 {
-		return says(failed, "%s not home. Nothing was deleted online, and nobody writes there any more where it had begun. Run tmt colab share hosted home %s again: it goes on where this ended, and makes no page twice.", isOrAre(left), w.Name)
+		return says(failed, "%s not home. Nothing was deleted online, and nobody writes there any more where it had begun. Run tmt page share hosted home %s again: it goes on where this ended, and makes no page twice.", isOrAre(left), w.Name)
 	}
-	_, err = fmt.Fprintln(c.out, "All are home. On the other computer the old pages stay read-only; there tmt colab share stop PAGE --keep-local opens one again, with its text from before it was shared.")
+	_, err = fmt.Fprintln(c.out, "All are home. On the other computer the old pages stay read-only; there tmt page share stop PAGE --keep-local opens one again, with its text from before it was shared.")
 	return err
 }
 

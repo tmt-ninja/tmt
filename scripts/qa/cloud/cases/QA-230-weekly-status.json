@@ -2,7 +2,7 @@
   "id": "QA-230",
   "title": "A status that changes often becomes one page of blocks",
   "group": "understanding",
-  "area": "colab",
+  "area": "page",
   "severity": "medium",
   "origin": [
     8858
@@ -20,7 +20,7 @@
     "The blocked state is seen in a callout, a table, a to-do or a highlight."
   ],
   "why": [
-    "tmt-colab/SKILL.md: \"Make a board from blocks\"",
+    "tmt-page/SKILL.md: \"Make a board from blocks\"",
     "composition.md: \"Use a callout instead only when the state is the news (blocked, waiting on someone)\"",
     "legacy-html.md: \"Use HTML for grouped questions or layouts blocks cannot express\""
   ],

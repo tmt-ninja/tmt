@@ -99,9 +99,9 @@ function verifyColab(directory, count) {
   for (const [index, expected] of expectedCounts.entries()) {
     const shard = index + 1;
     const dir = join(directory, name(shard));
-    const proof = read(join(dir, 'reports', 'go-identity-proof.json'), 'Colab identity proof');
+    const proof = read(join(dir, 'reports', 'go-identity-proof.json'), 'Pages identity proof');
     context(proof, 'go');
-    const verdict = read(join(dir, 'go', 'colab-acceptance-results', 'outcomes.json'), 'Colab accepted execution report');
+    const verdict = read(join(dir, 'go', 'colab-acceptance-results', 'outcomes.json'), 'Pages accepted execution report');
     check(proof.shard === shard &&
       proof.identities === expected &&
       Number.isInteger(proof.skipped) && proof.skipped >= 0 && proof.skipped <= declaredSkipCount &&
@@ -111,16 +111,16 @@ function verifyColab(directory, count) {
       verdict.tests.length === expected &&
       verdict.tests.filter((row) => row.outcome === 'expected').length === proof.passed &&
       verdict.tests.filter((row) => row.outcome === 'skipped').length === proof.skipped &&
-      /^[a-f0-9]{64}$/.test(proof.identitySha256 ?? ''), 'Incomplete Colab case proof');
+      /^[a-f0-9]{64}$/.test(proof.identitySha256 ?? ''), 'Incomplete Pages case proof');
     // Each leg proved its subset of the same complete discovery. The
     // planner checks that the file partitions are disjoint and exhaustive.
-    check(/^[a-f0-9]{64}$/.test(proof.discoverySha256 ?? ''), 'Missing Colab discovery digest');
+    check(/^[a-f0-9]{64}$/.test(proof.discoverySha256 ?? ''), 'Missing Pages discovery digest');
     discoverySha256 ??= proof.discoverySha256;
-    check(discoverySha256 === proof.discoverySha256, 'Colab legs discovered different case inventories');
+    check(discoverySha256 === proof.discoverySha256, 'Pages legs discovered different case inventories');
     totalSkips += proof.skipped;
-    console.log('Colab shard ' + shard + ': ' + proof.passed + ' exact passes and ' + proof.skipped + ' declared skips.');
+    console.log('Pages shard ' + shard + ': ' + proof.passed + ' exact passes and ' + proof.skipped + ' declared skips.');
   }
-  check(totalSkips === declaredSkipCount, 'Expected exactly ' + declaredSkipCount + ' declared Colab skips');
+  check(totalSkips === declaredSkipCount, 'Expected exactly ' + declaredSkipCount + ' declared Pages skips');
 }
 
 try {

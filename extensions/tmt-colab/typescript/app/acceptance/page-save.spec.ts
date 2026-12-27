@@ -70,7 +70,7 @@ test('wide CLI and browser batches keep the original live socket and exact sourc
       expect(live.errors).toEqual([]);
     };
     const read = () =>
-      JSON.parse(run(world, colab, ['page', 'read', created.pageId, '--json'])) as {
+      JSON.parse(run(world, colab, ['read', created.pageId, '--json'])) as {
         source: string;
       };
     const cliSource = distinct(1.5 * 1024 * 1024, '1998-cli');
@@ -132,7 +132,7 @@ test('a source over the page limit is refused with both sizes and changes nothin
     await expect(page.getByRole('alert')).toContainText(text.saveNotSaved);
     await expect(page.getByRole('alert')).toContainText('2,097,153 bytes');
     await expect(page.getByRole('alert')).toContainText('2,097,152 bytes');
-    const after = JSON.parse(run(world, colab, ['page', 'read', created.pageId, '--json'])) as {
+    const after = JSON.parse(run(world, colab, ['read', created.pageId, '--json'])) as {
       source: string;
     };
     expect(after.source).toBe(original);
@@ -144,7 +144,7 @@ test('a source over the page limit is refused with both sizes and changes nothin
       .poll(
         () =>
           (
-            JSON.parse(run(world, colab, ['page', 'read', created.pageId, '--json'])) as {
+            JSON.parse(run(world, colab, ['read', created.pageId, '--json'])) as {
               source: string;
             }
           ).source.length,
@@ -200,7 +200,7 @@ test('a lost reply is settled by one status request and the save lands exactly o
       'aria-busy',
       'true',
     );
-    const page2 = JSON.parse(run(world, colab, ['page', 'read', created.pageId, '--json'])) as {
+    const page2 = JSON.parse(run(world, colab, ['read', created.pageId, '--json'])) as {
       source: string;
     };
     expect(page2.source).toBe(next);
@@ -242,7 +242,7 @@ test('a save that overlaps a newer change is refused naming it and the newer ver
     await expect(box).toHaveValue('<p>v1 edited in the browser</p>');
     await expect(page.getByRole('alert')).not.toBeFocused();
     await capture(page, 'save-stale');
-    const after = JSON.parse(run(world, colab, ['page', 'read', created.pageId, '--json'])) as {
+    const after = JSON.parse(run(world, colab, ['read', created.pageId, '--json'])) as {
       source: string;
     };
     expect(after.source).toBe('<p>v2 by CLI</p>');
@@ -289,7 +289,7 @@ test('an unconfirmed save names its operation, keeps the typed text and never re
     await expect(alert).not.toBeFocused();
     expect(sent).toEqual(['save', 'savestatus']);
     await capture(page, 'save-unknown');
-    const after = JSON.parse(run(world, colab, ['page', 'read', created.pageId, '--json'])) as {
+    const after = JSON.parse(run(world, colab, ['read', created.pageId, '--json'])) as {
       source: string;
     };
     // The page really took the save; only its confirmation was lost twice.
@@ -304,11 +304,10 @@ test('near-cap CLI and browser whole replacements keep taking edits and refuse o
     world.linkExtensions();
     console.log(`FINAL_CAP world ${world.root}`);
     const cli = (args: string[], input?: string) =>
-      run(world, world.binaries.tmt, ['colab', ...args], input);
+      run(world, world.binaries.tmt, ['page', ...args], input);
     const created = JSON.parse(
       cli(
         [
-          'page',
           'create',
           '--html',
           '--reason',
@@ -325,7 +324,7 @@ test('near-cap CLI and browser whole replacements keep taking edits and refuse o
       ),
     ) as { pageId: string; path: string };
     const read = () =>
-      JSON.parse(cli(['page', 'read', created.pageId, '--json'])) as {
+      JSON.parse(cli(['read', created.pageId, '--json'])) as {
         source: string;
         revision: string;
       };
@@ -431,7 +430,7 @@ test('a browser Save merges with a concurrent CLI patch and refuses an overlappi
     await expect(box).toHaveValue(rows());
     const read = () =>
       (
-        JSON.parse(run(world, colab, ['page', 'read', created.pageId, '--json'])) as {
+        JSON.parse(run(world, colab, ['read', created.pageId, '--json'])) as {
           source: string;
         }
       ).source;
@@ -439,7 +438,6 @@ test('a browser Save merges with a concurrent CLI patch and refuses an overlappi
     const mine = rows({ 3: '<p>mine</p>' });
     await box.fill(mine);
     run(world, colab, [
-      'page',
       'patch',
       created.pageId,
       '--find',
@@ -460,7 +458,6 @@ test('a browser Save merges with a concurrent CLI patch and refuses an overlappi
     const clash = rows({ 3: '<p>mine</p>', 10: '<p>my ten</p>', 25: '<p>theirs</p>' });
     await box.fill(clash);
     run(world, colab, [
-      'page',
       'patch',
       created.pageId,
       '--find',

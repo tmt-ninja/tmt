@@ -145,9 +145,9 @@ export function mount(
     transport,
     registry,
     navigate: async (pageId) => void navigated.push(pageId),
-    pageHref: (pageId) => `/colab/p/${pageId}`,
+    pageHref: (pageId) => `/page/${pageId}`,
     go: async (href) => void went.push(href),
-    projectHref: (name) => `/colab/?scope=${encodeURIComponent(name)}`,
+    projectHref: (name) => `/page/?scope=${encodeURIComponent(name)}`,
     ...(placeholder === undefined ? {} : { placeholder }),
   });
   // As the shared top bar does: the opener says it is expanded until the entry's opening settles.

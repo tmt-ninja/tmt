@@ -1,5 +1,13 @@
+import { pageHome } from '@tmt/browser-ui/shell';
 import { inShell } from './entry.js';
-import { pageSelector, shortLocationPrefix, validPagePrefix, workNumber } from './short-links.js';
+import {
+  addressSelector,
+  pageSelector,
+  shortLocationPrefix,
+  topicSelector,
+  validPagePrefix,
+  workNumber,
+} from './short-links.js';
 import { validShellAnchor } from './shell.js';
 
 export const PAGE_LINK_BYTES = 8 * 1024;
@@ -25,8 +33,9 @@ export function pageLinkRequest(value: unknown, renderId: string): value is Page
   );
 }
 
-/** The app route of a `/p/<prefix>[#anchor]` link (`/colab/p/` too inside the app): undefined for
- * any other path, `refused` for a link of that form whose anchor cannot be read. */
+/** The app route of a `/page/<prefix>[#anchor]` link and of its older forms, `/p/` and inside the app
+ * `/colab/p/`. A topic's code goes to the topic, which asks about a page of the same number too
+ * (#9479); only the app opens one. Undefined for any other path, `refused` for a link of that form whose anchor cannot be read. */
 export function shortLinkRoute(
   pathname: string,
   hash: string,
@@ -34,8 +43,9 @@ export function shortLinkRoute(
 ): { prefix: string; route: string; anchor?: string } | 'refused' | undefined {
   // An ID prefix in lower case, or a work number in any case, routed in its canonical form.
   const written = shortLocationPrefix(pathname, shell);
-  const prefix = written && (workNumber(written) ?? written);
-  if (!prefix || pageSelector(prefix) !== prefix) return undefined;
+  const topic = shell && written ? topicSelector(written) : undefined;
+  const prefix = topic ?? (written && (workNumber(written) ?? written));
+  if (!prefix || (!topic && pageSelector(prefix) !== prefix)) return undefined;
   let anchor: string | undefined;
   try {
     anchor = hash ? decodeURIComponent(hash.slice(1)) : undefined;
@@ -44,7 +54,11 @@ export function shortLinkRoute(
   }
   if (anchor?.startsWith('anchor=')) anchor = anchor.slice(7);
   if (anchor !== undefined && !validShellAnchor(anchor)) return 'refused';
-  return { prefix, route: `/short/${prefix}`, ...(anchor ? { anchor } : {}) };
+  return {
+    prefix,
+    route: `/${topic ? 'topics' : 'short'}/${prefix}`,
+    ...(anchor ? { anchor } : {}),
+  };
 }
 
 export type PageLinkTarget =
@@ -54,8 +68,8 @@ export type PageLinkTarget =
 
 const PAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-/** The Colab page link forms remote-channel-v1 names (#7353): `/p/<id>`, `/colab/p/<id>` and the
- * reader entry `/read/<linkId>`, each 4 to 64 of [A-Za-z0-9_-], with no query or credentials. */
+/** The page link forms remote-channel-v1 names (#7353): `/page/<id>`, `/p/<id>`, `/colab/p/<id>` and the
+ * reader entry `/read/<linkId>`, with a page selector or a legacy ID of 4 to 64 characters, with no query or credentials. */
 const COLAB_PATH = /^\/(?:(read)|(?:colab\/)?p)\/([A-Za-z0-9_-]{4,64})$/u;
 
 export interface ColabLink {
@@ -75,8 +89,11 @@ export function colabLink(value: string): ColabLink | undefined {
   } catch {
     return;
   }
+  if (url.username || url.password || url.search) return;
+  const id = addressSelector(url.pathname);
+  if (id) return { origin: url.origin, kind: 'page', id, hash: url.hash };
   const match = COLAB_PATH.exec(url.pathname);
-  if (!match || url.username || url.password || url.search) return;
+  if (!match) return;
   return { origin: url.origin, kind: match[1] ? 'reader' : 'page', id: match[2]!, hash: url.hash };
 }
 
@@ -160,7 +177,7 @@ export function classifyPageLink(
       href: url.href,
       route,
       ...(anchor ? { anchor } : {}),
-      label: `/p/${prefix}${anchor ? `#${anchor}` : ''}`,
+      label: `${pageHome}${prefix}${anchor ? `#${anchor}` : ''}`,
     };
   }
   // URL canonicalization accepts legacy numeric IPv4 and expanded IPv6 spellings. The HTTP

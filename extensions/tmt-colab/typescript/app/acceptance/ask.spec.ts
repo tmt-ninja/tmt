@@ -36,7 +36,7 @@ import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import type { AcceptanceWorld } from './harness/world.js';
 
 // #1110 Ask agent real-binary acceptance. The Ask UI, Remote operations, the page
-// (`tmt colab page create`), the recipient and `tmt reply` are all real; the page exists
+// (`tmt page create`), the recipient and `tmt reply` are all real; the page exists
 // before the paired browsers register. The held case waits for a Remote-provided hold
 // fixture; held behavior is also covered by unit tests.
 //
@@ -254,7 +254,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
       expect(draft.delivered().startsWith(`[remote: ${askerName}]\n`)).toBe(true);
       // The link names the page by the work number the CLI reported for it (#7677).
       expect(s.page.workNumber).toMatch(/^W-[1-9][0-9]*$/);
-      expect(draft.delivered()).toContain(`\nLink: ${s.door.origin}/p/${s.page.workNumber}\n`);
+      expect(draft.delivered()).toContain(`\nLink: ${s.door.origin}/page/${s.page.workNumber}\n`);
       expect(dispatches(world)).toHaveLength(1);
       // The real `tmt reply` shows up on the asker's page, attributed to the agent,
       // and in a second paired viewer.

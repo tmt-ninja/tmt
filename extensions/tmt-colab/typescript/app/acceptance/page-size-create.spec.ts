@@ -24,7 +24,7 @@ test('a 1.5 MiB page creates, opens in the browser and takes edits from both sid
     const a = await pairBrowser(world, 'size-author');
     const colab = world.binaries.colab;
     const read = (id: string) =>
-      JSON.parse(run(world, colab, ['page', 'read', id, '--json'])) as { source: string };
+      JSON.parse(run(world, colab, ['read', id, '--json'])) as { source: string };
 
     const source = text(1.5 * MIB);
     const created = createPage(world, 'Large page', source);
@@ -79,7 +79,7 @@ test('creating past the 2 MiB source limit refuses by name and creates nothing',
       replacement,
     );
     const read = (id: string) =>
-      JSON.parse(run(world, world.binaries.colab, ['page', 'read', id, '--json'])) as {
+      JSON.parse(run(world, world.binaries.colab, ['read', id, '--json'])) as {
         source: string;
         revision: string;
       };

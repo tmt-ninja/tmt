@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -26,7 +27,7 @@ type extensionProduct struct {
 var officialExtensions = []extensionProduct{
 	{name: "ops", description: "Add the terminal workspace", explore: "Explore the terminal workspace"},
 	{name: "remote", description: "Add browser connections and cloud setup", explore: "Explore browser connections and cloud setup"},
-	{name: "colab", description: "Add browser spaces; needs remote", explore: "Explore browser spaces", dependencies: []string{"remote"}},
+	{name: "page", description: "Add browser spaces; needs remote", explore: "Explore browser spaces", dependencies: []string{"remote"}},
 	{name: "digest", description: "Add batched agent attention", explore: "Explore batched agent attention"},
 }
 
@@ -67,6 +68,9 @@ func (row extensionListRow) MarshalJSON() ([]byte, error) {
 		put("onPath", row.onPath).put("shadowedBy", row.ShadowedBy)
 	if row.Update != "" {
 		document.put("update", row.Update)
+	}
+	if row.Status == "" && row.Hint != "" {
+		document.put("hint", row.Hint)
 	}
 	partial := row.Status == "partiallyRemoved"
 	if partial {
@@ -186,13 +190,25 @@ func readExtensionListing(ctx context.Context, prefix, prefixArg, searchPath, ag
 	var recovery []extensionAction
 	for _, product := range officialExtensions {
 		installation := install.ReadExtensionInstallation(prefix, product.name, Version)
-		command := "tmt-" + product.name
+		name := product.name
+		if name == "page" && installation.Missing {
+			if old, err := install.PreviousPageExtension(prefix); err == nil && !old.Missing {
+				if _, err := os.Stat(filepath.Join(prefix, "bin", "tmt-colab")); err == nil {
+					name, installation = "colab", old
+				}
+			}
+		}
+		command := "tmt-" + name
 		path := filepath.Join(prefix, "bin", command)
 		row := extensionListRow{
-			Name: product.name, Official: true, Installed: installation.Version != nil,
+			Name: name, Official: true, Installed: installation.Version != nil,
 			Missing: installation.Missing, Version: installation.Version, Channel: installation.Channel, Pinned: installation.Pinned,
 			Dependencies: append([]string{}, product.dependencies...), Commands: []string{command},
 			ShadowedBy: extensionShadows(command, path, searchPath), Status: installation.Status, Detail: installation.Detail, CLI: installation.CLI,
+		}
+		if name == "colab" && row.Pinned != nil {
+			row.Hint = pageReplacementHint(prefix)
+			row.notes = append(row.notes, row.Hint)
 		}
 		for _, use := range installation.Uses {
 			row.Uses = append(row.Uses, use.ExtensionUseFacts)
@@ -235,8 +251,12 @@ func readExtensionListing(ctx context.Context, prefix, prefixArg, searchPath, ag
 			}
 			version, err := latest(ctx, product.name, channel)
 			switch {
+			case product.name == "page" && (row.Missing || name == "colab") && errors.Is(err, release.ErrNativePointerMissing):
+				row.Update = "unpublished"
 			case err != nil:
 				row.Update = "unknown"
+			case name == "colab":
+				row.Update = "available"
 			case row.Version == nil || install.ExtensionVersionNewer(version, *row.Version):
 				row.Update = "available"
 			default:
@@ -259,6 +279,10 @@ func readExtensionListing(ctx context.Context, prefix, prefixArg, searchPath, ag
 	return report
 }
 
+func withoutPageInstall(actions []extensionAction) []extensionAction {
+	return slices.DeleteFunc(actions, func(action extensionAction) bool { return action.ID == "install-page" })
+}
+
 func extensionListActions(rows []extensionListRow, recovery []extensionAction, prefixArg, agent string) []extensionAction {
 	var uses, installs []extensionAction
 	if agent != "" {
@@ -271,10 +295,17 @@ func extensionListActions(rows []extensionListRow, recovery []extensionAction, p
 		return row.Installed && row.onPath && row.Update == "current" && row.Status == "" && len(row.ShadowedBy) == 0 &&
 			(row.CLI == nil || row.CLI.Compatible)
 	}
-	readyColab := slices.ContainsFunc(rows, func(row extensionListRow) bool { return row.Name == "colab" && ready(row) }) &&
+	readyPage := slices.ContainsFunc(rows, func(row extensionListRow) bool { return row.Name == "page" && ready(row) }) &&
 		slices.ContainsFunc(rows, func(row extensionListRow) bool { return row.Name == "remote" && ready(row) })
 	for i, row := range rows {
 		product := officialExtensions[i]
+		if row.Name == "colab" {
+			uses = appendExtensionAction(uses, extensionAction{"upgrade", "use", []string{flavor.Binary, "upgrade"}, "Review available updates"})
+			continue
+		}
+		if row.Update == "unpublished" {
+			continue
+		}
 		if row.Missing && len(row.ShadowedBy) == 0 {
 			args := []string{flavor.Binary, "extension", "install", product.name, "--yes"}
 			if prefixArg != "" {
@@ -282,7 +313,7 @@ func extensionListActions(rows []extensionListRow, recovery []extensionAction, p
 			}
 			installs = append(installs, extensionAction{"install-" + product.name, "install", args, product.description})
 		} else if ready(row) {
-			uses = currentExtensionActions(uses, product, readyColab)
+			uses = currentExtensionActions(uses, product, readyPage)
 		} else if row.Status == "" || row.Status == "unmanaged" {
 			uses = appendExtensionAction(uses, extensionAction{"upgrade", "use", []string{flavor.Binary, "upgrade"}, "Review available updates"})
 			uses = append(uses, extensionAction{"help-" + product.name, "use", []string{flavor.Binary, product.name, "--help"}, product.explore})
@@ -291,20 +322,20 @@ func extensionListActions(rows []extensionListRow, recovery []extensionAction, p
 	return append(append(recovery, uses[:min(len(uses), 5)]...), installs...)
 }
 
-func currentExtensionActions(actions []extensionAction, product extensionProduct, readyColab bool) []extensionAction {
+func currentExtensionActions(actions []extensionAction, product extensionProduct, readyPage bool) []extensionAction {
 	add := func(id string, argv []string, description string) {
 		actions = appendExtensionAction(actions, extensionAction{id, "use", append([]string{flavor.Binary}, argv...), description})
 	}
 	switch product.name {
 	case "ops":
 		add("ops-ui", []string{"ops", "ui"}, "Open the terminal workspace")
-	case "colab":
-		if !readyColab {
-			add("help-colab", []string{"colab", "--help"}, product.explore)
+	case "page":
+		if !readyPage {
+			add("help-page", []string{"page", "--help"}, product.explore)
 		}
 	case "remote":
-		if readyColab {
-			add("colab-serve", []string{"colab", "serve"}, "Start the browser space and its Remote door")
+		if readyPage {
+			add("page-serve", []string{"page", "serve"}, "Start the browser space and its Remote door")
 		} else {
 			add("remote-serve", []string{"remote", "serve"}, "Start the browser door")
 		}

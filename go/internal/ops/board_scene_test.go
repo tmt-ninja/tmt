@@ -58,7 +58,7 @@ func sceneBoard(t *testing.T, look Look) *boardApp {
 		follow:    true,
 		driver:    "tmux",
 		nowMS:     1_791_600_000_000,
-		// Colab was just read: board tests drive their own lane jobs.
+		// Pages was just read: board tests drive their own lane jobs.
 		work: workState{nextRead: time.Now().Add(time.Hour)},
 	}
 }
@@ -374,7 +374,7 @@ func sceneCaseAt(t *testing.T, scene string, look Look, size [2]uint16) *boardAp
 	case "mention-picker":
 		return mentionPickerCase(t, look)
 	case "colab-page-picker", "colab-todo-picker":
-		return colabPickerCase(t, scene, look)
+		return pagePickerCase(t, scene, look)
 	case "markdown-reported-quote":
 		return reportedMarkdownCase(t, scene, look)
 	case "answer-older-page", "answer-truncated", "answer-dropped", "answer-capture-disabled", "answer-capture-disabled-empty", "answer-page-failed":

@@ -96,7 +96,7 @@
     "title": "Block menus",
     "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/block-menu\"></tmt-ui-component-docs></div>",
     "path": "components/block-menu",
-    "description": "BlockMenu is the insert menu (a listbox opened by / or the handle’s +, filtered as the person types) and, with kind=\"actions\", the block menu (Move to…, Move up, Move down, Duplicate, Copy link to block, @ this block in a comment, Delete). Turn into is not in the catalog: an editor that can change a block’s type adds it, with its list in the same menu (Colab). Focus stays in the editor: the host drives the active item with nextBlockMenuItem and names it with activeId. On a phone it is a bottom sheet with 44px rows. insertGroups is the one catalog of insert types (icon, description, shortcut, group); items draws catalog rows by label, which is how the block-menu tag shows the same rows.",
+    "description": "BlockMenu is the insert menu (a listbox opened by / or the handle’s +, filtered as the person types) and, with kind=\"actions\", the block menu (Move to…, Move up, Move down, Duplicate, Copy link to block, @ this block in a comment, Delete). Turn into is not in the catalog: an editor that can change a block’s type adds it, with its list in the same menu (Pages). Focus stays in the editor: the host drives the active item with nextBlockMenuItem and names it with activeId. On a phone it is a bottom sheet with 44px rows. insertGroups is the one catalog of insert types (icon, description, shortcut, group); items draws catalog rows by label, which is how the block-menu tag shows the same rows.",
     "usage": "import { BlockMenu, BlockMenuGroup, BlockMenuItem, BlockMenuSeparator, BlockMenuEmpty, BlockMenuFooter, BlockKbd, blockActions, insertGroups, nextBlockMenuItem } from '@tmt/browser-ui/blocks';\n\n<BlockMenu label=\"Insert block\" activeId={`insert-${active}`} placement={phone ? 'sheet' : 'below'}>\n  <BlockMenuGroup>Basic</BlockMenuGroup>\n  <BlockMenuItem id=\"insert-table\" icon={<Table2 />} description=\"Columns and rows\" shortcut=\"/table\" active>Table</BlockMenuItem>\n  {!matches.length && <BlockMenuEmpty>No block matches.</BlockMenuEmpty>}\n  <BlockMenuFooter><span><BlockKbd>↑↓</BlockKbd> choose</span></BlockMenuFooter>\n</BlockMenu>\n<BlockMenu kind=\"actions\" label=\"Block actions\">\n  {blockActions.map((action) => <BlockMenuItem key={action.id} shortcut={action.shortcut} danger={action.danger}>{action.label}</BlockMenuItem>)}\n</BlockMenu>  // BlockMenuSeparator goes before Delete\n<BlockMenu label=\"Insert block\" placement=\"sheet\" items={['Paragraph', 'Heading', 'Table']} activeItem=\"Table\" />  // rows from insertGroups"
    },
    {
@@ -218,7 +218,7 @@
     "title": "Data table",
     "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/data-table\"></tmt-ui-component-docs></div>",
     "path": "components/data-table",
-    "description": "The dense table for lists such as the Colab page list: declared columns with a role and widths, a reserved actions column so hover actions never cover a cell, every cell on the first line so a sub-line never moves the menu, a sticky sortable header, selection with a bulk bar, loading, empty and error rows, and two-line cards under 760px (dataTablePhoneWidth). It ships in its own entry with its stylesheet.",
+    "description": "The dense table for lists such as the page list: declared columns with a role and widths, a reserved actions column so hover actions never cover a cell, every cell on the first line so a sub-line never moves the menu, a sticky sortable header, selection with a bulk bar, loading, empty and error rows, and two-line cards under 760px (dataTablePhoneWidth). It ships in its own entry with its stylesheet.",
     "usage": "import { DataTable } from '@tmt/browser-ui/data-table';\n\n<DataTable label=\"Pages\" rows={pages} rowKey={(page) => page.id} rowLabel={(page) => page.title}\n  columns={[{ id: 'title', header: 'Title', role: 'primary', min: 220, text: (page) => page.title, sub: progress },\n    { id: 'updated', header: 'Updated', role: 'time', min: 88, max: 104, sortable: true, text: (page) => page.updated }]}\n  sort={sort} onSortChange={setSort} selected={selected} onSelectedChange={setSelected}\n  actions={(page) => [{ id: 'pin', label: `Pin ${page.title}`, icon: <Pin />, onSelect: pin }]} menu={rowMenu} onOpen={openPage} />"
    },
    {
@@ -336,7 +336,7 @@
     "title": "Page list",
     "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/page-list\"></tmt-ui-component-docs></div>",
     "path": "components/page-list",
-    "description": "Pinned page cards and project and stage chips for the Colab page list. The host owns links, data and actions.",
+    "description": "Pinned page cards and project and stage chips for the page list. The host owns links, data and actions.",
     "usage": "import { PageListPins, PageListProjectChip, PageListStageChip, PageListTabs, PageListControls, PageListBulkActions, PageListRowMenu, PageListProjectPicker, PageListLoading, PageListError, PageListTable } from '@tmt/browser-ui/data-table';\n\n<PageListPins label=\"Pinned pages\" pages={pages} />"
    },
    {
@@ -368,7 +368,7 @@
     "title": "Question block",
     "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/question-block\"></tmt-ui-component-docs></div>",
     "path": "components/question-block",
-    "description": "A presentational question: a one-line title, a description with the background, then choices or a short answer; Other provides a text answer. QuestionBlockEditor edits the title, description, kind and choices in the same box, with Other as the fixed last choice, and its Done asks for a missing description. In Colab, use a question block for persistent questions and answers.",
+    "description": "A presentational question: a one-line title, a description with the background, then choices or a short answer; Other provides a text answer. QuestionBlockEditor edits the title, description, kind and choices in the same box, with Other as the fixed last choice, and its Done asks for a missing description. In Pages, use a question block for persistent questions and answers.",
     "usage": "import { QuestionBlock } from '@tmt/browser-ui/blocks';\nimport '@tmt/browser-ui/blocks.css';\n\n<QuestionBlock title=\"Which screen first?\" description=\"Both are specified; pick the one to build this week.\" agent=\"gui-lead\" choices={['Insert', 'Handle']} onSend={sendAnswer} />"
    },
    {

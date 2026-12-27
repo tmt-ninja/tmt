@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isColabShortcut, isImeConfirmation } from "../src/components/colab-embed/keyboard.ts";
+import { isPagesShortcut, isImeConfirmation } from "../src/components/page-embed/keyboard.ts";
 
 test("IME Enter confirms text without submitting, including Safari's ending keydown", () => {
   assert.equal(isImeConfirmation({ isComposing: false, keyCode: 13 }, false), false);
@@ -9,7 +9,7 @@ test("IME Enter confirms text without submitting, including Safari's ending keyd
   assert.equal(isImeConfirmation({ isComposing: false, keyCode: 229 }, false), true);
 });
 
-test("Colab shortcut ignores editable targets, composition, repeats and other modifiers", () => {
+test("Pages shortcut ignores editable targets, composition, repeats and other modifiers", () => {
   const key = {
     code: "KeyC",
     altKey: false,
@@ -18,8 +18,8 @@ test("Colab shortcut ignores editable targets, composition, repeats and other mo
     metaKey: false,
     repeat: false,
   };
-  assert.equal(isColabShortcut(key, false), true);
-  assert.equal(isColabShortcut(key, true), false);
+  assert.equal(isPagesShortcut(key, false), true);
+  assert.equal(isPagesShortcut(key, true), false);
   for (const change of [
     { repeat: true },
     { isComposing: true },
@@ -30,6 +30,6 @@ test("Colab shortcut ignores editable targets, composition, repeats and other mo
     { altKey: true },
     { code: "KeyV" },
   ]) {
-    assert.equal(isColabShortcut({ ...key, ...change }, false), false);
+    assert.equal(isPagesShortcut({ ...key, ...change }, false), false);
   }
 });

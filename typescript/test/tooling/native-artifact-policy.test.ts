@@ -19,7 +19,7 @@ const { selectNativeArtifact, withNativeArtifact } = (await import(
     manifestFile: string,
     archiveFile: string,
     target: string,
-    product?: 'cli' | 'ops' | 'squad' | 'remote' | 'colab' | 'digest' | 'driver-herdr',
+    product?: 'cli' | 'ops' | 'squad' | 'remote' | 'colab' | 'page' | 'digest' | 'driver-herdr',
     options?: { readonly release?: boolean }
   ) => NativeArtifact;
   withNativeArtifact: <T>(
@@ -36,7 +36,7 @@ const { shipsSkills } = (await import(
 const REQUIRED_FILES = ['tmt', 'LICENSE', 'NATIVE-INSTALL.md', 'THIRD-PARTY-NOTICES.txt'];
 /** Product::companions(): executables a product's archive carries beside its own. */
 const COMPANIONS: Record<
-  'cli' | 'ops' | 'squad' | 'remote' | 'colab' | 'digest' | 'driver-herdr',
+  'cli' | 'ops' | 'squad' | 'remote' | 'colab' | 'page' | 'digest' | 'driver-herdr',
   readonly string[]
 > = {
   cli: ['tmt-driver-herdr'],
@@ -44,6 +44,7 @@ const COMPANIONS: Record<
   squad: [],
   remote: [],
   colab: [],
+  page: [],
   digest: [],
   'driver-herdr': [],
 };
@@ -58,7 +59,15 @@ interface NativeArtifact {
 }
 
 interface ArchiveOptions {
-  readonly product?: 'cli' | 'ops' | 'squad' | 'remote' | 'colab' | 'digest' | 'driver-herdr';
+  readonly product?:
+    | 'cli'
+    | 'ops'
+    | 'squad'
+    | 'remote'
+    | 'colab'
+    | 'page'
+    | 'digest'
+    | 'driver-herdr';
   /** Files under `skills/`, by path relative to it. */
   readonly skills?: Record<string, string>;
   /** Whether the manifest declares the `skills` asset (default: component skills declaration). */
@@ -114,6 +123,7 @@ async function createArchiveFixture(
     squad: 'tmt-squad',
     remote: 'tmt-remote',
     colab: 'tmt-colab',
+    page: 'tmt-page',
     digest: 'tmt-digest',
     'driver-herdr': 'tmt-driver-herdr',
   }[options.product ?? 'cli'];
@@ -129,7 +139,7 @@ async function createArchiveFixture(
   const product = options.product ?? 'cli';
   const skills =
     options.skills ??
-    (product === 'squad' || shipsSkills(product)
+    (product === 'squad' || product === 'colab' || shipsSkills(product)
       ? { [`tmt-${product}/SKILL.md`]: 'agent skill\n' }
       : {});
   for (const [file, content] of Object.entries(skills)) {
@@ -201,7 +211,8 @@ async function createArchiveFixture(
           ...files.filter(
             (file) => options.declareCompanions !== false || !companions.includes(file)
           ),
-          ...((options.declareSkills ?? (product === 'squad' || shipsSkills(product)))
+          ...((options.declareSkills ??
+          (product === 'squad' || product === 'colab' || shipsSkills(product)))
             ? ['skills']
             : []),
         ].map((file) => ({ path: file })),
@@ -302,7 +313,7 @@ describe('native artifact policy', () => {
             `tmt-${product}`,
           ]);
         });
-        for (const other of ['cli', 'ops', 'remote', 'colab', 'digest'] as const) {
+        for (const other of ['cli', 'ops', 'remote', 'colab', 'page', 'digest'] as const) {
           if (other === product) continue;
           expect(() =>
             selectNativeArtifact(artifact.manifestFile, artifact.archiveFile, TARGET, other)
@@ -354,7 +365,7 @@ describe('native artifact policy', () => {
       expect(predating.metadata).not.toHaveProperty('skills');
     });
   });
-  it.each(['ops', 'colab', 'digest'] as const)(
+  it.each(['ops', 'page', 'digest'] as const)(
     'verifies a %s archive with its declared skills tree and rejects missing or malformed trees',
     async (product) => {
       await withSandbox(async (sandbox) => {
@@ -415,7 +426,7 @@ describe('native artifact policy', () => {
       });
     }
   );
-  it('admits current Colab releases without the hosted tree and verifies historical declarations', async () => {
+  it('admits current Pages releases without the hosted tree and verifies historical declarations', async () => {
     await withSandbox(async (sandbox) => {
       const hosted = {
         'index.html': '<h1>Hosted fixture</h1>',
@@ -423,37 +434,49 @@ describe('native artifact policy', () => {
         'assets/empty.js': '',
         'assets/app-0123456789abcdef.js': 'export{}',
       };
-      const current = await createArchiveFixture(sandbox, { product: 'colab' });
+      const current = await createArchiveFixture(sandbox, { product: 'page' });
       const released = selectNativeArtifact(
         current.manifestFile,
         current.archiveFile,
         TARGET,
-        'colab',
+        'page',
         { release: true }
       );
       expect(released).not.toHaveProperty('hosted');
       await withNativeArtifact(current.archiveFile, released, (root) => {
         expect(fs.existsSync(path.join(root, 'dist-hosted'))).toBe(false);
       });
-      const historical = await createArchiveFixture(sandbox, { product: 'colab', hosted });
-      expect(historical.metadata).toHaveProperty('hosted', true);
-      await withNativeArtifact(historical.archiveFile, historical.metadata, (root) => {
-        for (const [name, content] of Object.entries(hosted))
-          expect(fs.readFileSync(path.join(root, 'dist-hosted', name), 'utf8')).toBe(content);
-      });
-      const invalidCases: ArchiveOptions[] = [
-        { hosted: { 'index.html': 'entry' } },
-        { hosted: { 'THIRD-PARTY-NOTICES.txt': 'attribution' } },
-        { hosted, hostedLink: true },
-        { hosted, hostedExecutable: true },
-        { hosted, declareHosted: false },
-      ];
-      for (const options of invalidCases) {
-        const invalid = await createArchiveFixture(sandbox, { product: 'colab', ...options });
-        await expect(
-          withNativeArtifact(invalid.archiveFile, invalid.metadata, () => undefined)
-        ).rejects.toThrow();
+      for (const product of ['colab', 'page'] as const) {
+        const archive = await createArchiveFixture(sandbox, { product, hosted });
+        const metadata = selectNativeArtifact(
+          archive.manifestFile,
+          archive.archiveFile,
+          TARGET,
+          product,
+          { release: product === 'page' }
+        );
+        expect(metadata).toHaveProperty('hosted', true);
+        await withNativeArtifact(archive.archiveFile, metadata, (root) => {
+          for (const [name, content] of Object.entries(hosted))
+            expect(fs.readFileSync(path.join(root, 'dist-hosted', name), 'utf8')).toBe(content);
+        });
+        const invalidCases: ArchiveOptions[] = [
+          { hosted: { 'index.html': 'entry' } },
+          { hosted: { 'THIRD-PARTY-NOTICES.txt': 'attribution' } },
+          { hosted, hostedLink: true },
+          { hosted, hostedExecutable: true },
+          { hosted, declareHosted: false },
+        ];
+        for (const options of invalidCases) {
+          const invalid = await createArchiveFixture(sandbox, { product, ...options });
+          await expect(
+            withNativeArtifact(invalid.archiveFile, invalid.metadata, () => undefined)
+          ).rejects.toThrow();
+        }
       }
+      await expect(createArchiveFixture(sandbox, { product: 'remote', hosted })).rejects.toThrow(
+        'Manifest must describe exactly the native runtime files'
+      );
       const other = await createArchiveFixture(sandbox, {
         product: 'remote',
         hosted,

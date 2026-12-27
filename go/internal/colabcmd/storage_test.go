@@ -21,12 +21,12 @@ func TestStorageReportReadsExistingSpace(t *testing.T) {
 	if entries, err := os.ReadDir(c.root); err != nil || len(entries) != 0 {
 		t.Fatal(entries, err)
 	}
-	id := run("page", "create", "--title", "Local", "--no-open")["pageId"].(string)
-	archived := run("page", "create", "--title", "Archived", "--no-open")["pageId"].(string)
-	deleted := run("page", "create", "--title", "Deleted", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Local", "--no-open")["pageId"].(string)
+	archived := run("create", "--title", "Archived", "--no-open")["pageId"].(string)
+	deleted := run("create", "--title", "Deleted", "--no-open")["pageId"].(string)
 	run("archive", archived)
 	run("delete", deleted, "--yes")
-	before := run("page", "read", id)
+	before := run("read", id)
 	check := func() {
 		t.Helper()
 		report := run("storage")
@@ -60,7 +60,7 @@ func TestStorageReportReadsExistingSpace(t *testing.T) {
 	check()
 	serveLocalCommand(t, c)
 	check()
-	after := run("page", "read", id)
+	after := run("read", id)
 	if !reflect.DeepEqual(before["membershipHead"], after["membershipHead"]) || before["revision"] != after["revision"] {
 		t.Fatal("storage changed page")
 	}
@@ -76,20 +76,20 @@ func TestStorageCleanup(t *testing.T) {
 	for _, mode := range []string{"offline", "served"} {
 		t.Run(mode, func(t *testing.T) {
 			c, run := testLocalCommand(t)
-			shared := run("page", "create", "--title", "Shared", "--no-open")["pageId"].(string)
-			id := run("page", "create", "--title", "Before", "--no-open")["pageId"].(string)
+			shared := run("create", "--title", "Shared", "--no-open")["pageId"].(string)
+			id := run("create", "--title", "Before", "--no-open")["pageId"].(string)
 			run("share", "history", id, "current")
-			run("page", "title", id, "After")
+			run("title", id, "After")
 			if mode == "served" {
 				serveLocalCommand(t, c)
 			}
 			before := run("storage")["pages"]
-			read := run("page", "read", id)
+			read := run("read", id)
 			preview := run("storage", "reclaim", "--dry-run")
 			if preview["dryRun"] != true || preview["freed"].(object)["history"] != float64(0) || len(preview["pages"].([]any)) != 2 || !reflect.DeepEqual(before, run("storage")["pages"]) {
 				t.Fatal(preview)
 			}
-			if got := run("page", "reclaim", shared); got["skipped"] != "shared-history" || got["skipDetail"] != sharedHistoryNote {
+			if got := run("reclaim", shared); got["skipped"] != "shared-history" || got["skipDetail"] != sharedHistoryNote {
 				t.Fatal(got)
 			}
 			report := run("storage", "reclaim")
@@ -110,10 +110,10 @@ func TestStorageCleanup(t *testing.T) {
 			if freed <= 0 || report["freed"].(object)["history"] != freed {
 				t.Fatal(freed, report)
 			}
-			if got := run("page", "reclaim", id); got["skipped"] != "no-tail" {
+			if got := run("reclaim", id); got["skipped"] != "no-tail" {
 				t.Fatal(got)
 			}
-			after := run("page", "read", id)
+			after := run("read", id)
 			for _, key := range []string{"membershipHead", "source", "title"} {
 				if read[key] == nil || !reflect.DeepEqual(read[key], after[key]) {
 					t.Fatalf("%s: %v -> %v", key, read[key], after[key])
@@ -160,23 +160,23 @@ func TestStorageCleanupPartialResults(t *testing.T) {
 func TestPageReclaimPreview(t *testing.T) {
 	c, run := testLocalCommand(t)
 	c.stdin = strings.NewReader("<p>Keep this.</p>")
-	id := run("page", "create", "--html", "--reason", "Preview", "--layout", "column", "--title", "Preview", "--file", "-", "--no-open")["pageId"].(string)
-	run("page", "title", id, "Retained")
+	id := run("create", "--html", "--reason", "Preview", "--layout", "column", "--title", "Preview", "--file", "-", "--no-open")["pageId"].(string)
+	run("title", id, "Retained")
 	run("share", "mode", id, "link", "--yes")
-	before := run("page", "read", id)
+	before := run("read", id)
 	usage := run("storage")["pages"]
 	db := filepath.Join(c.root, "colab", "space.db")
 	original, err := os.ReadFile(db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	preview := run("page", "reclaim", id, "--dry-run")
+	preview := run("reclaim", id, "--dry-run")
 	p := preview["historyPreview"].(object)
 	if preview["dryRun"] != true || p["blocked"] != nil || p["writeFits"] != nil || p["changesHistoryPolicy"] != false || p["affectedRecipients"] != float64(0) || p["estimatedWholeRewrites"] == nil || p["discard"].(object)["updates"].(float64) < 1 {
 		t.Fatal(preview)
 	}
 	c.stdin = strings.NewReader("<p>Proposed rewrite.</p>")
-	proposed := run("page", "reclaim", id, "--source", "-", "--dry-run")["historyPreview"].(object)
+	proposed := run("reclaim", id, "--source", "-", "--dry-run")["historyPreview"].(object)
 	if proposed["writeFits"] != true || proposed["afterGzipBytes"] != p["afterGzipBytes"] {
 		t.Fatal(proposed, p)
 	}
@@ -186,16 +186,16 @@ func TestPageReclaimPreview(t *testing.T) {
 	}
 	var human bytes.Buffer
 	cmd := command{root: c.root, exe: c.exe, core: c.core, out: &human}
-	if err := cmd.local(t.Context(), []string{"page", "reclaim", id, "--dry-run", "--source=" + file}); err != nil || !strings.Contains(human.String(), "The supplied source fits the candidate.") || !strings.Contains(human.String(), "Would discard") {
+	if err := cmd.local(t.Context(), []string{"reclaim", id, "--dry-run", "--source=" + file}); err != nil || !strings.Contains(human.String(), "The supplied source fits the candidate.") || !strings.Contains(human.String(), "Would discard") {
 		t.Fatal(err, human.String())
 	}
-	if !reflect.DeepEqual(usage, run("storage")["pages"]) || !reflect.DeepEqual(before, run("page", "read", id)) {
+	if !reflect.DeepEqual(usage, run("storage")["pages"]) || !reflect.DeepEqual(before, run("read", id)) {
 		t.Fatal("preview changed stored page")
 	}
 	if data, err := os.ReadFile(db); err != nil || !bytes.Equal(original, data) {
 		t.Fatal("preview changed database", err)
 	}
-	actual := run("page", "reclaim", id, "--discard-content-history", "--yes")
+	actual := run("reclaim", id, "--discard-content-history", "--yes")
 	if actual["beforeGzipBytes"] != p["beforeGzipBytes"] || actual["afterGzipBytes"] != p["afterGzipBytes"] {
 		t.Fatal(actual, p)
 	}
@@ -203,16 +203,16 @@ func TestPageReclaimPreview(t *testing.T) {
 
 func TestPreviewBlockedAndInvalidInputs(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Blocks", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Blocks", "--no-open")["pageId"].(string)
 	serveLocalCommand(t, c)
 	for _, args := range [][]string{{"--source", "-"}, {"--dry-run", "--yes"}, {"--dry-run", "--discard-content-history", "--yes"}, {"--source", "--dry-run"}, {"--dry-run", "--dry-run"}} {
-		if err := c.local(t.Context(), append([]string{"page", "reclaim", id}, args...)); err == nil {
+		if err := c.local(t.Context(), append([]string{"reclaim", id}, args...)); err == nil {
 			t.Fatal(args)
 		}
 	}
 	check := func(reason string) {
 		t.Helper()
-		p := run("page", "reclaim", id, "--dry-run")["historyPreview"].(object)
+		p := run("reclaim", id, "--dry-run")["historyPreview"].(object)
 		if p["blocked"] != reason || p["discard"] != nil || p["afterGzipBytes"] != nil || p["writeFits"] != nil {
 			t.Fatal(p)
 		}

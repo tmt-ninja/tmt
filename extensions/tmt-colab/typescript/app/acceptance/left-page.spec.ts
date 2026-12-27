@@ -48,7 +48,7 @@ async function threeTabs(world: AcceptanceWorld) {
         })),
       ),
     );
-    const page = await colab('page', 'create', '--title', title, '--no-open', '--structured');
+    const page = await colab('create', '--title', title, '--no-open', '--structured');
     await colab('block', 'batch', page.pageId, '--file', file);
     return { id: page.pageId as string, path: page.path as string, title, ids };
   };
@@ -60,7 +60,6 @@ async function threeTabs(world: AcceptanceWorld) {
     `<h1>Article</h1>${Array.from({ length: 50 }, (_, n) => `<p id="p${n}">Passage ${n}. ${WORDS}</p>`).join('')}`,
   );
   const made = await colab(
-    'page',
     'create',
     '--title',
     'Article',

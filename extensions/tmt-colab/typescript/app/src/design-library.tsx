@@ -1,3 +1,4 @@
+import { pagePath } from '@tmt/browser-ui/shell';
 import {
   lazy,
   Suspense,
@@ -440,7 +441,7 @@ export function DesignLibrary({
             <a
               className={browserUiClasses.action}
               data-variant="text"
-              href={new URL(`/colab/pages/${encodeURIComponent(page.id)}`, location.href).href}
+              href={new URL(pagePath(page.id), location.href).href}
             >
               Open in Work
             </a>

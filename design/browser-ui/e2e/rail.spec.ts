@@ -353,7 +353,7 @@ for (const renderer of ['native', 'react'])
         await link.hover();
         await expect(icon).toHaveCSS('opacity', '0');
         await expect(grip).toHaveCSS('opacity', '1');
-        await expect(grip).toHaveAccessibleName('Reorder Colab v1 · In progress');
+        await expect(grip).toHaveAccessibleName('Reorder Pages v1 · In progress');
         const hit = (await grip.boundingBox())!;
         expect(hit.width).toBe(24);
         expect(hit.height).toBe(24);

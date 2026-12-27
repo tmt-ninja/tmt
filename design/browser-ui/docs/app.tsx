@@ -111,7 +111,7 @@ const gui: DesignSystem = {
         })),
       ],
     },
-    { title: 'Mocks', pages: [mock(colabMockBase, 'Colab')] },
+    { title: 'Mocks', pages: [mock(colabMockBase, 'Pages')] },
   ],
 };
 
@@ -279,7 +279,7 @@ function Introduction() {
   return (
     <Article
       title="TMT design system"
-      lead="One family of components and tokens for Colab, Remote, Ops and the blog. What you see here is the code: every preview is the real component, skinned only by tokens."
+      lead="One family of components and tokens for Pages, Remote, Ops and the blog. What you see here is the code: every preview is the real component, skinned only by tokens."
     >
       <h2>How it is built</h2>
       <p>
@@ -295,7 +295,7 @@ function Introduction() {
       </p>
       <h2>Theme</h2>
       <p>
-        Every page and the Colab mock follow the GUI theme: the shell&apos;s light and dark toggle
+        Every page and the Pages mock follow the GUI theme: the shell&apos;s light and dark toggle
         in Design, and this browser&apos;s stored choice or the device on this site.
       </p>
       <div className="docs-cards">
@@ -312,7 +312,7 @@ function Introduction() {
           <span>{components.length} parts, each with variants, states and usage.</span>
         </a>
         <a className="docs-card" href={colabMockBase} onClick={follow}>
-          <b>Colab mock</b>
+          <b>Pages mock</b>
           <span>The side menu, page list and page view rebuilt from these parts.</span>
         </a>
       </div>
@@ -340,7 +340,7 @@ function Principles() {
     ],
     [
       'One family',
-      'One set of components and tokens serves Colab, Remote, Ops and the blog. Product code adds no colours, radii or local copies.',
+      'One set of components and tokens serves Pages, Remote, Ops and the blog. Product code adds no colours, radii or local copies.',
     ],
   ];
   return (

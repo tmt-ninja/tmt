@@ -195,7 +195,7 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 				if hub != nil {
 					hub.Startup(ctx, func(_ string, err error) {
 						if !objecthub.ListenerAbsent(err) {
-							warn("attachments are unavailable: Colab couldn't connect to Remote's file transfer")
+							warn("attachments are unavailable: Pages couldn't connect to Remote's file transfer")
 						}
 					})
 				}

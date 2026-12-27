@@ -1,12 +1,12 @@
 #!/bin/sh
-# Build the Go CLI, Ops, Digest, Remote, Colab or Herdr release archive for one target. The native
+# Build the Go CLI, Ops, Digest, Remote, Pages or Herdr release archive for one target. The native
 # CLI archive contains tmt-cli-<target>.tar.gz holding the top directory
 # tmt-cli-<target>/ with tmt (go build -tags nativecompat ./cmd/tmt), LICENSE,
 # NATIVE-INSTALL.md, THIRD-PARTY-NOTICES.txt and the Go tmt-driver-herdr.
 # Non-publishing: it writes only under <out-dir>. The isolated tmt-go build is
 # for development only and has no archive (Ben, 2026-12-11, #6938).
 #
-# Usage: go/scripts/go-native-artifact.sh [--ops|--digest|--remote|--colab|--driver-herdr] [--notices-only] [--rehearsal-index-key <key>] <target> <version> <out-dir>
+# Usage: go/scripts/go-native-artifact.sh [--ops|--digest|--remote|--page|--driver-herdr] [--notices-only] [--rehearsal-index-key <key>] <target> <version> <out-dir>
 #
 # --rehearsal-index-key builds the CLI as a rehearsal build (#8127): the one
 # release-index public key (base64url) it pins is the throwaway key of a
@@ -21,7 +21,7 @@ set -eu
 
 product=cli
 case "${1:-}" in
-  --colab) product=colab; package=colabcmd; shift ;;
+  --page) product=page; package=colabcmd; shift ;;
   --remote) product=remote; package=remotecmd; shift ;;
   --ops) product=ops; package=ops; shift ;;
   --digest) product=digest; package=digestcmd; shift ;;
@@ -44,7 +44,7 @@ if [ "${1:-}" = --rehearsal-index-key ]; then
   shift 2
 fi
 if [ "$#" -ne 3 ]; then
-  echo 'Usage: go/scripts/go-native-artifact.sh [--ops|--digest|--remote|--colab|--driver-herdr] [--notices-only] [--rehearsal-index-key <key>] <target> <version> <out-dir>' >&2
+  echo 'Usage: go/scripts/go-native-artifact.sh [--ops|--digest|--remote|--page|--driver-herdr] [--notices-only] [--rehearsal-index-key <key>] <target> <version> <out-dir>' >&2
   exit 2
 fi
 target=$1
@@ -72,6 +72,7 @@ fi
 if [ "$product" != cli ]; then
   name="tmt-$product-$target" binary="tmt-$product"
   set -- "./cmd/$binary"
+  if [ "$product" = page ]; then set -- ./cmd/tmt-colab; fi
   if [ "$product" = driver-herdr ]; then
     test "$(cat "$repo/go/cmd/tmt-driver-herdr/VERSION")" = "$version" || {
       echo "Herdr VERSION differs from the requested driver version." >&2
@@ -143,10 +144,10 @@ fi
   export CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch
   if [ "$product" = driver-herdr ]; then
     go build -trimpath -tags "$tags" -ldflags '-s -w' -o "$stage/$binary" ./cmd/tmt-driver-herdr
-  elif [ "$product" = colab ]; then
+  elif [ "$product" = page ]; then
     app="$repo/extensions/tmt-colab/typescript/app/dist"
     test -s "$app/index.html" && test -d "$app/assets" && test -s "$app/THIRD-PARTY-NOTICES.txt" || {
-      echo "Colab needs the complete app build and its notices." >&2
+      echo "Pages needs the complete app build and its notices." >&2
       exit 1
     }
     cat "$app/THIRD-PARTY-NOTICES.txt" >> "$notices"
@@ -174,8 +175,10 @@ archive="$out/$name.tar.gz"
 set -- "$name" "$name/LICENSE" "$name/$binary" "$name/$doc" "$name/THIRD-PARTY-NOTICES.txt"
 if [ "$product" != cli ] && [ "$product" != driver-herdr ]; then
   cp "$repo/rust/target/native-declaration/TMT-USES.json" "$stage/TMT-USES.json"
-  if [ "$product" = ops ] || [ "$product" = digest ] || [ "$product" = colab ]; then
-    cp -R "$repo/extensions/$binary/skills" "$stage/skills"
+  if [ "$product" = ops ] || [ "$product" = digest ] || [ "$product" = page ]; then
+    source_dir=$binary
+    if [ "$product" = page ]; then source_dir=tmt-colab; fi
+    cp -R "$repo/extensions/$source_dir/skills" "$stage/skills"
   fi
   chmod 0644 "$stage/TMT-USES.json"
   set -- "$name"

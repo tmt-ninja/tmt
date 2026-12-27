@@ -1128,7 +1128,7 @@ export async function mountPageList(
     },
   };
   // Set before the router reads its history, so a redirect in the first load is not overwritten.
-  if (hash.startsWith('/colab/')) {
+  if (hash.startsWith('/page/')) {
     hostInShell(null);
     history.replaceState(history.state, '', hash);
   } else location.hash = hash;
@@ -1277,7 +1277,7 @@ export async function mountPageList(
   shell = startShellHost(host, [
     {
       id: 'colab',
-      paths: ['/colab', '/colab/'],
+      paths: ['/page', '/page/'],
       rail: 'colab',
       quiet: true,
       load: async () => ({

@@ -14,7 +14,7 @@ function takeLaunches(file: string): string[] {
 }
 
 test.afterEach(disposeActiveWorlds);
-test('tmt colab open connects an unpaired browser through Remote and prints only the short link', async () => {
+test('tmt page open connects an unpaired browser through Remote and prints only the short link', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
     const created = createPage(world, 'Launch proof', '<h1 id="proof">Launch route content</h1>');
@@ -60,7 +60,6 @@ test('page create opens the committed page through Remote with the same short-on
         world,
         world.binaries.colab,
         [
-          'page',
           'create',
           '--html',
           '--reason',
@@ -79,7 +78,7 @@ test('page create opens the committed page through Remote with the same short-on
     ) as { opened: boolean; shortLink: string; pageId: string; workNumber: string };
     const launches = takeLaunches(world.openerLog);
     expect(created.opened).toBe(true);
-    expect(created.shortLink).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/colab\/p\//);
+    expect(created.shortLink).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/page\//);
     expect(launches).toHaveLength(1);
     expect(JSON.stringify(created)).not.toMatch(/auto=|\/pair/);
     const launch = launches[0].replace(/^\S+ /, '');

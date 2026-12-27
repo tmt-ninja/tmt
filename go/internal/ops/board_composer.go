@@ -168,7 +168,7 @@ func inputMutedStyle(look Look, focused bool) tui.Style {
 
 // paintComposerBox paints the box, and its placeholder while it has no
 // draft rows; it returns the editor area (input_field.rs paint).
-func paintComposerBox(buffer *tui.Buffer, area tui.Rect, recipient string, colab bool, start string, focused bool, draftRows *uint16, padded bool, look Look) tui.Rect {
+func paintComposerBox(buffer *tui.Buffer, area tui.Rect, recipient string, hasPages bool, start string, focused bool, draftRows *uint16, padded bool, look Look) tui.Rect {
 	infoRows := uint16(0)
 	if area.Height >= 2 {
 		infoRows = 1
@@ -208,8 +208,8 @@ func paintComposerBox(buffer *tui.Buffer, area tui.Rect, recipient string, colab
 	for _, entry := range []struct {
 		symbol       string
 		descriptions []string
-	}{{"@", []string{" mention an agent"}}, {"#", []string{" Colab pages and sections · ## to-dos", " Colab pages/sections · ## to-dos", " Colab · ## to-dos"}}} {
-		if entry.symbol == "#" && !colab {
+	}{{"@", []string{" mention an agent"}}, {"#", []string{" pages and sections · ## to-dos", " pages/sections · ## to-dos", " pages · ## to-dos"}}} {
+		if entry.symbol == "#" && !hasPages {
 			break
 		}
 		found := ""
@@ -288,7 +288,7 @@ func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
 		rows := composerBoxRows(projection.text, band.Width, padded)
 		draftRows = &rows
 	}
-	// # completes Colab pages only once work references are known (#7500).
+	// # completes pages only once work references are known (#7500).
 	content := paintComposerBox(buffer, band, projection.recipient, a.work.references() != nil, start, projection.focused, draftRows, padded, a.look)
 	editor, overflow, label := content, tui.Rect{}, ""
 	if projection.text != nil {

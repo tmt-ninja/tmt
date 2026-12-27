@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { createServer, request } from "node:http";
 import { test } from "node:test";
-import { allowedRequest, colabEmbedDev, loopbackPeer } from "./colab-embed-dev.ts";
+import { allowedRequest, pageEmbedDev, loopbackPeer } from "./page-embed-dev.ts";
 import {
   definitelyNotSent,
   operationStorageKey,
   restoreSendOperation,
   retainSendOperation,
-} from "../src/components/colab-embed/send-operation.ts";
+} from "../src/components/page-embed/send-operation.ts";
 
 test("send recovery rejects invalid storage and refuses a write failure", () => {
   for (const value of ["broken", "null", "{}", '{"operationId":"invalid"}'])
@@ -49,7 +49,7 @@ test("loopback peers include IPv4-mapped sockets but exclude network addresses",
 test("a network peer cannot execute CLI work with a spoofed loopback Host", async () => {
   let calls = 0;
   let middleware;
-  colabEmbedDev(async () => {
+  pageEmbedDev(async () => {
     calls++;
   }).configureServer({
     middlewares: {
@@ -88,7 +88,7 @@ test("embed rejects non-loopback hosts and foreign origins", () => {
 
 test("development bridge fences explicit sends and owned reply receipts", async () => {
   const calls = [];
-  const plugin = colabEmbedDev(async (args) => {
+  const plugin = pageEmbedDev(async (args) => {
     calls.push(args);
     if (args[0] === "ls")
       return { identities: [{ id: "00000000-0000-4000-8000-000000000001", name: "test-agent" }] };

@@ -55,13 +55,12 @@ export function patchArgs(
   const source =
     held ??
     (
-      JSON.parse(run(world, world.binaries.colab, ['page', 'read', page, '--json'])) as {
+      JSON.parse(run(world, world.binaries.colab, ['read', page, '--json'])) as {
         source: string;
       }
     ).source;
   const lines = Math.max(1, source.split('\n').length - Number(source.endsWith('\n')));
   return [
-    'page',
     'patch',
     page,
     '--lines',
@@ -140,7 +139,7 @@ export function revokeMachine(world: AcceptanceWorld, browser: PairedBrowser): v
 
 export interface CreatedPage {
   pageId: string;
-  /** Root-relative public page path: `/p/<short-id>`. */
+  /** Root-relative public page path: `/page/<short-id>`. */
   path: string;
   /** The work number `page create` reports (#7677), when the owner issued one. */
   workNumber?: string;
@@ -149,7 +148,7 @@ export interface CreatedPage {
 /** The path the app shows for a created page: its work number's (#8075). */
 export function pageAddress(page: { pageId: string; workNumber?: string }): string {
   if (!page.workNumber) throw new Error(`Page ${page.pageId} was created without a work number`);
-  return `/colab/p/${page.workNumber}`;
+  return `/page/${page.workNumber}`;
 }
 
 /** Create/register/write through the real CLI; fixture registration is explicit, never parsed here. */
@@ -159,6 +158,8 @@ export function createPage(
   html: string,
   callerPane?: string,
   registrations: readonly { id: string; agent?: string }[] = [],
+  /** A published program from before `tmt page` has its own words for it. */
+  create: readonly ['create'] | readonly ['page', 'create'] = ['create'],
 ): CreatedPage {
   // Creation captures optional provenance through the real public Remote status command.
   world.linkExtensions();
@@ -167,8 +168,7 @@ export function createPage(
       world,
       world.binaries.colab,
       [
-        'page',
-        'create',
+        ...create,
         '--html',
         '--reason',
         'Exercise the HTML source path',

@@ -52,7 +52,7 @@ function artifactFixture(product: string, omitted = '') {
   tool(
     bin,
     'corepack',
-    `if [ '${product}' = colab ]; then
+    `if [ '${product}' = page ]; then
  test "$1" = pnpm@10.33.0
  if [ "$2" = install ]; then test "$3" = --frozen-lockfile; test "$4" = --ignore-scripts; exit 0; fi
  test "$2" = --filter; test "$4" = --fail-if-no-match
@@ -76,7 +76,7 @@ describe('native artifact stdout', () => {
   it.each(
     ['--notices-only', '--rust-notices-only'].flatMap((mode) => [
       [mode, 'ops', 'go/internal/ops', './cmd/tmt-ops'],
-      [mode, 'colab', 'go/internal/colabcmd', './cmd/tmt-colab'],
+      [mode, 'page', 'go/internal/colabcmd', './cmd/tmt-colab'],
       [mode, 'remote', 'go/internal/remotecmd', './cmd/tmt-remote'],
       [mode, 'digest', 'go/internal/digestcmd', './cmd/tmt-digest'],
       [mode, 'driver-herdr', 'go/cmd/tmt-driver-herdr', './cmd/tmt-driver-herdr'],
@@ -127,19 +127,19 @@ describe('native artifact stdout', () => {
       expect(notices).toContain('Runtime license');
       expect(notices).toContain('Module license');
       expect(notices.endsWith('SPA license notice\n')).toBe(
-        product === 'colab' && mode === '--notices-only'
+        product === 'page' && mode === '--notices-only'
       );
     }
   );
   it.each(['index', 'notices', 'build'])(
-    'refuses incomplete Colab frontend output (%s)',
+    'refuses incomplete Pages frontend output (%s)',
     (omitted) => {
-      const { script, bin, root } = artifactFixture('colab', omitted);
+      const { script, bin, root } = artifactFixture('page', omitted);
       mkdirSync(path.join(root, 'go/internal/colabcmd'), { recursive: true });
       writeFileSync(path.join(root, 'go/internal/colabcmd/VERSION'), '0.1.0-dev\n');
       mkdirSync(path.join(root, 'go/scripts'));
       tool(path.join(root, 'go/scripts'), 'go-native-artifact.sh', 'echo unexpected; exit 0');
-      const result = spawnSync(script, ['--notices-only', 'aarch64-apple-darwin', 'colab'], {
+      const result = spawnSync(script, ['--notices-only', 'aarch64-apple-darwin', 'page'], {
         encoding: 'utf8',
         env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
       });
@@ -147,10 +147,10 @@ describe('native artifact stdout', () => {
       expect(result.stdout).toBe('');
     }
   );
-  it('fails closed without the Go Colab version even if Cargo is installed', () => {
-    const { script, bin } = artifactFixture('colab');
+  it('fails closed without the Go Pages version even if Cargo is installed', () => {
+    const { script, bin } = artifactFixture('page');
     tool(bin, 'cargo', 'echo unexpected; exit 0');
-    const result = spawnSync(script, ['--rust-notices-only', 'aarch64-apple-darwin', 'colab'], {
+    const result = spawnSync(script, ['--rust-notices-only', 'aarch64-apple-darwin', 'page'], {
       encoding: 'utf8',
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
     });
@@ -159,10 +159,10 @@ describe('native artifact stdout', () => {
   });
 });
 
-it('builds Colab before the CLI with the release tags and version flags', () => {
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'colab fresh output ')));
+it('builds Pages before the CLI with the release tags and version flags', () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'page fresh output ')));
   roots.push(root);
-  const output = path.join(root, 'go/bin/tmt-colab');
+  const output = path.join(root, 'go/bin/tmt-page');
   const app = path.join(root, 'app');
   mkdirSync(app);
   tool(
@@ -182,7 +182,7 @@ it('builds Colab before the CLI with the release tags and version flags', () => 
   );
   const result = spawnSync(
     'sh',
-    [path.resolve('../go/scripts/build-colab.sh'), app, 'go/bin/tmt-colab', '1.0.0'],
+    [path.resolve('../go/scripts/build-colab.sh'), app, 'go/bin/tmt-page', '1.0.0'],
     {
       cwd: root,
       env: {

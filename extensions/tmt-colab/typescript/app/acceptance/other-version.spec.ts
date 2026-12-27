@@ -17,12 +17,15 @@ for (const older of ['tmt-remote', 'tmt-colab'] as const)
       async (world) => {
         const door = await startDoor(world, await freePort());
         const agent = await world.startAgent('works', { driver: 'codex', gated: true });
+        // The published one is from before `tmt page`.
+        const create =
+          older === 'tmt-colab' ? (['page', 'create'] as const) : (['create'] as const);
         const text = 'The body of a page of blocks';
         const blocks = JSON.parse(
           run(
             world,
             world.binaries.colab,
-            ['page', 'create', '--title', 'Blocks', '--no-open', '--json'],
+            [...create, '--title', 'Blocks', '--no-open', '--json'],
             undefined,
             agent.pane,
           ),
@@ -37,7 +40,7 @@ for (const older of ['tmt-remote', 'tmt-colab'] as const)
           text,
           '--json',
         ]);
-        const html = createPage(world, 'Written', '<h1>An HTML page</h1>', agent.pane);
+        const html = createPage(world, 'Written', '<h1>An HTML page</h1>', agent.pane, [], create);
         // The agent takes a request and stays on it.
         run(world, world.binaries.tmt, ['talk', 'works', 'Take your time', '--detach']);
         await expect.poll(() => agent.received().length).toBe(1);

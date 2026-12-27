@@ -459,7 +459,7 @@ func TestExtensionListingUsesPrivatePrefixReceipts(t *testing.T) {
 	link(filepath.Join(bin, "tmt-ops"), filepath.Join(alias, "tmt-ops"))
 	link(filepath.Join("releases", id), filepath.Join(remoteRoot, "current"))
 	write(filepath.Join(foreign, "tmt-ops"), script, 0700)
-	write(filepath.Join(bin, "tmt-colab"), script, 0700)
+	write(filepath.Join(bin, "tmt-page"), script, 0700)
 	search := strings.Join([]string{bin, alias, foreign, foreign}, string(os.PathListSeparator))
 	t.Setenv("HOME", world)
 	t.Setenv(flavor.EnvHome, coreRoot)
@@ -474,7 +474,7 @@ func TestExtensionListingUsesPrivatePrefixReceipts(t *testing.T) {
 			return opsLatest, nil
 		case "remote":
 			return "", errors.New("fixture publisher unavailable")
-		case "colab", "digest":
+		case "page", "digest":
 			return "1.9.0-alpha.1", nil
 		default:
 			t.Fatalf("unexpected publisher product %q", product)
@@ -496,13 +496,13 @@ func TestExtensionListingUsesPrivatePrefixReceipts(t *testing.T) {
 	if err := json.Unmarshal(goJSON, &report); err != nil || len(report.Extensions) != 4 {
 		t.Fatalf("listing = %s (%v)", goJSON, err)
 	}
-	ops, remote, colab, digest := report.Extensions[0], report.Extensions[1], report.Extensions[2], report.Extensions[3]
+	ops, remote, page, digest := report.Extensions[0], report.Extensions[1], report.Extensions[2], report.Extensions[3]
 	if !ops.Installed || ops.Missing || ops.Version == nil || *ops.Version != version || ops.Channel == nil || *ops.Channel != "alpha" ||
 		ops.Pinned == nil || *ops.Pinned != version || !slices.Equal(ops.ShadowedBy, []string{filepath.Join(foreign, "tmt-ops")}) ||
 		len(ops.Uses) != 1 || ops.Uses[0].Available {
 		t.Fatalf("managed row = %+v", ops)
 	}
-	if remote.Status != "partiallyRemoved" || remote.Missing || colab.Status != "unmanaged" || colab.Missing ||
+	if remote.Status != "partiallyRemoved" || remote.Missing || page.Status != "unmanaged" || page.Missing ||
 		!digest.Missing || digest.Installed {
 		t.Fatalf("unexpected prefix inventory: %s", goJSON)
 	}
@@ -518,7 +518,7 @@ func TestExtensionListingUsesPrivatePrefixReceipts(t *testing.T) {
 	check := append(slices.Clone(args), "--check")
 	checked := runGo(append(slices.Clone(check), "--json"))
 	if err := json.Unmarshal(checked, &report); err != nil ||
-		!slices.Equal(publisherCalls, []string{"ops/alpha", "remote/alpha", "colab/alpha", "digest/alpha"}) {
+		!slices.Equal(publisherCalls, []string{"ops/alpha", "remote/alpha", "page/alpha", "digest/alpha"}) {
 		t.Fatalf("checked inventory requests %q: %s (%v)", publisherCalls, checked, err)
 	}
 	var updates []string
