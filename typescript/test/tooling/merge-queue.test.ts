@@ -96,7 +96,7 @@ it('accepts a recent green run and names every reason to refuse one', () => {
   ])
     expect(reason([run(1, changed)]), JSON.stringify(changed)).toBe('its head has no green CI run');
   expect(reason([run(1)], gitWith(2).git)).toBe(
-    'main has a new migration (Colab pages) since its last green CI run'
+    'main has a new migration (Pages) since its last green CI run'
   );
   expect(() => reason([run(1)], () => '')).toThrow('Main has no commit before');
 });

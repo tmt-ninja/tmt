@@ -1,5 +1,5 @@
 #!/bin/sh
-# Proves that what Colab's page store confirmed survives a power cut (#8101).
+# Proves that what Pages’ page store confirmed survives a power cut (#8101).
 # It runs the writing test on an ext4 file system whose every write and flush
 # Linux's dm-log-writes keeps, then opens the disk as it was at each flush.
 # At the end it types until a small ext4 file system is full, and goes on.

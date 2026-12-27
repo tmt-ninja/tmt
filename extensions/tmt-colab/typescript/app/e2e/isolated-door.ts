@@ -14,7 +14,7 @@ import { alive, OwnedProcess } from '../acceptance/harness/process.js';
 const binary = (variable: string, name: string) =>
   process.env[variable] ?? fileURLToPath(new URL(`../../../../../go/bin/${name}`, import.meta.url));
 export const remoteBinary = binary('TMT_REMOTE_BINARY', 'tmt-remote');
-export const colabBinary = binary('TMT_COLAB_BINARY', 'tmt-colab');
+export const colabBinary = binary('TMT_COLAB_BINARY', 'tmt-page');
 const coreFixture = fileURLToPath(
   new URL('../../../../tmt-remote/typescript/remote-client/e2e/core-fixture.mjs', import.meta.url),
 );

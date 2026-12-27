@@ -135,7 +135,7 @@ describe('required contexts and gate order', () => {
       'immutability',
       'monotonic',
       'migration',
-      'colab',
+      'page',
       'upgrade',
     ]);
     expect(EARLY_GATES).toEqual(GATES.slice(0, 5));
@@ -606,15 +606,15 @@ describe('renderGateSummary', () => {
   });
 });
 
-describe('the Colab alpha gate (#6938 CI step 1)', () => {
+describe('the Pages alpha gate (#6938 CI step 1)', () => {
   const sha = 'a'.repeat(40);
   const run = (fields: Record<string, unknown> = {}) => ({
     id: 1,
     head_sha: sha,
     head_branch: 'main',
     event: 'workflow_dispatch',
-    display_title: `Colab pinned release cut ${sha}`,
-    path: '.github/workflows/colab-browser.yml',
+    display_title: `Pages pinned release cut ${sha}`,
+    path: '.github/workflows/page-browser.yml',
     status: 'completed',
     conclusion: 'success',
     run_attempt: 1,
@@ -633,12 +633,12 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
     expect(judge(green()).ok).toBe(true);
     // An alpha cut skips the component specs; a cut started under the old rule ran them.
     expect(
-      judge([...green(), { name: 'Colab app component specs', conclusion: 'skipped' }]).ok
+      judge([...green(), { name: 'Pages app component specs', conclusion: 'skipped' }]).ok
     ).toBe(true);
     expect(
       judge([
         ...green(),
-        { name: 'Colab app component specs (Chromium, shard 1/14)', conclusion: 'success' },
+        { name: 'Pages app component specs (Chromium, shard 1/14)', conclusion: 'success' },
       ]).ok
     ).toBe(true);
     for (const name of COLAB_CUT_JOBS) {
@@ -653,30 +653,30 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
     }
   });
 
-  it('names the jobs as colab-browser.yml does', () => {
+  it('names the jobs as page-browser.yml does', () => {
     const workflow = readFileSync(
-      new URL('../../../.github/workflows/colab-browser.yml', import.meta.url),
+      new URL('../../../.github/workflows/page-browser.yml', import.meta.url),
       'utf8'
     );
     const [interop, ...rest] = COLAB_CUT_JOBS.filter((name) => !name.includes('acceptance'));
-    expect(interop).toBe('Select affected Colab browser checks');
+    expect(interop).toBe('Select affected Pages browser checks');
     expect(workflow).toContain(`name: ${interop}\n`);
-    for (const name of rest.filter((name) => !name.startsWith('Colab browser (')))
+    for (const name of rest.filter((name) => !name.startsWith('Pages browser (')))
       expect(workflow).toContain(`name: ${name}\n`);
     // A dispatch takes the non-PR side of this expression.
     expect(workflow).toContain(
-      "name: Colab browser (${{ github.event_name == 'pull_request' && 'Chromium' || 'Chromium, Firefox; WebKitGTK refusal' }})"
+      "name: Pages browser (${{ github.event_name == 'pull_request' && 'Chromium' || 'Chromium, Firefox; WebKitGTK refusal' }})"
     );
-    expect(COLAB_CUT_JOBS).toContain('Colab browser (Chromium, Firefox; WebKitGTK refusal)');
+    expect(COLAB_CUT_JOBS).toContain('Pages browser (Chromium, Firefox; WebKitGTK refusal)');
     // A dispatch never selects the smoke group, so a cut's matrix is the eight shards.
     expect(workflow).toContain(
-      "name: Colab real-binary ${{ matrix.shard == 'smoke' && 'smoke (Chromium)' || format('acceptance (Chromium, shard {0}/8)', matrix.shard) }}"
+      "name: Pages real-binary ${{ matrix.shard == 'smoke' && 'smoke (Chromium)' || format('acceptance (Chromium, shard {0}/8)', matrix.shard) }}"
     );
     expect(workflow).toContain("colab_smoke: ${{ steps.scope.outputs.colab_smoke || 'false' }}");
     expect(workflow).toContain("|| '[1, 2, 3, 4, 5, 6, 7, 8]') }}");
   });
 
-  it('passes only a release-dispatched colab-browser.yml run of the release commit on attempt 1 or 2', () => {
+  it('passes only a release-dispatched page-browser.yml run of the release commit on attempt 1 or 2', () => {
     expect(COLAB_MAX_ATTEMPT).toBe(2);
     expect(checkColabRun({ readJobs, runs: [run({ head_sha: 'b'.repeat(40) })], sha }).ok).toBe(
       true
@@ -688,18 +688,18 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
     });
     for (const other of [
       { head_sha: '' },
-      { display_title: `Colab release cut ${sha}` },
+      { display_title: `Pages release cut ${sha}` },
       { event: 'pull_request' },
       { event: 'push' },
       { display_title: 'Manual browser verification' },
-      { display_title: `Colab pinned release cut ${'b'.repeat(40)}` },
+      { display_title: `Pages pinned release cut ${'b'.repeat(40)}` },
       { id: 0 },
       { head_branch: 'feature' },
       { path: '.github/workflows/ci.yml' },
     ]) {
       expect(checkColabRun({ readJobs, runs: [run(other)], sha }), JSON.stringify(other)).toEqual({
         ok: false,
-        reason: `no release-dispatched Colab browser run exists for ${sha.slice(0, 8)}`,
+        reason: `no release-dispatched Pages browser run exists for ${sha.slice(0, 8)}`,
       });
     }
     for (const conclusion of ['failure', 'cancelled', 'timed_out', 'skipped', null]) {
@@ -723,7 +723,7 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
     const other = (id: number, fields: Record<string, unknown> = {}) =>
       run({
         id,
-        display_title: `Colab pinned release cut ${'b'.repeat(40)}`,
+        display_title: `Pages pinned release cut ${'b'.repeat(40)}`,
         html_url: `https://github.test/runs/${id}`,
         ...fields,
       });
@@ -805,12 +805,12 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
     [[run()], true, 'attempt 1) passed'],
     [[run({ conclusion: 'failure' })], false, 'concluded failure'],
     [[run({ status: 'in_progress', conclusion: null })], false, '30-minute deadline'],
-    [[], false, 'no release-dispatched Colab browser run'],
+    [[], false, 'no release-dispatched Pages browser run'],
     [[run({ head_sha: 'b'.repeat(40) })], true, 'attempt 1) passed'],
     [
-      [run({ display_title: `Colab pinned release cut ${'b'.repeat(40)}` })],
+      [run({ display_title: `Pages pinned release cut ${'b'.repeat(40)}` })],
       false,
-      'no release-dispatched Colab browser run',
+      'no release-dispatched Pages browser run',
     ],
   ] as const)('after a 40-minute upgrade, reads %j once without waiting', (runs, ok, reason) => {
     let reads = 0;
@@ -842,16 +842,16 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
     });
     expect(checkColab({ result: '' })).toEqual({
       ok: false,
-      reason: 'the Colab browser gate did not run',
+      reason: 'the Pages browser gate did not run',
     });
   });
 
-  it('checks Colab after upgrade within the remaining early-gate window', () => {
+  it('checks Pages after upgrade within the remaining early-gate window', () => {
     const bundle = read('.github/workflows/native-release-bundle.yml');
     const gates = bundle.slice(bundle.indexOf('\n  gates:\n'), bundle.indexOf('\n  upgrade:\n'));
-    expect(gates).not.toContain('id: colab');
-    expect(gates).toContain('colab_started: ${{ steps.gates.outputs.colab_started }}');
-    expect(gates).toContain('colab_sha: ${{ steps.gates.outputs.colab_sha }}');
+    expect(gates).not.toContain('id: page');
+    expect(gates).toContain('page_started: ${{ steps.gates.outputs.page_started }}');
+    expect(gates).toContain('page_sha: ${{ steps.gates.outputs.page_sha }}');
     // `decide` is the bundle's last job; signing and publication follow in the caller.
     const finish = bundle.slice(bundle.indexOf('\n  decide:\n'));
     const timeout = Number(/^ {4}timeout-minutes: (\d+)$/m.exec(finish)?.[1]);
@@ -863,14 +863,14 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
     expect(finish).toContain("needs.gates.outputs.held == ''");
     expect(finish).toContain('      actions: read\n');
     expect(finish).not.toContain('actions: write');
-    expect(finish).toContain("if: needs.gates.outputs.skip != 'colab'");
-    expect(finish).toContain('STARTED: ${{ needs.gates.outputs.colab_started }}');
-    expect(finish.match(/CUT: \$\{\{ needs.gates.outputs.colab_sha \}\}/g)).toHaveLength(2);
+    expect(finish).toContain("if: needs.gates.outputs.skip != 'page'");
+    expect(finish).toContain('STARTED: ${{ needs.gates.outputs.page_started }}');
+    expect(finish.match(/CUT: \$\{\{ needs.gates.outputs.page_sha \}\}/g)).toHaveLength(2);
     expect(finish).toContain(
-      'publication-gates.mjs colab --product "$PRODUCT" --tag "$RELEASE_TAG" --sha "$CUT" --started "$STARTED"'
+      'publication-gates.mjs page --product "$PRODUCT" --tag "$RELEASE_TAG" --sha "$CUT" --started "$STARTED"'
     );
-    expect(finish).toContain('COLAB_RESULT: ${{ steps.colab.outputs.colab_result }}');
-    expect(finish).toContain('COLAB_REASON: ${{ steps.colab.outputs.colab_reason }}');
-    expect(finish).toContain('--colab-result "$COLAB_RESULT" --colab-reason "$COLAB_REASON"');
+    expect(finish).toContain('COLAB_RESULT: ${{ steps.page.outputs.page_result }}');
+    expect(finish).toContain('COLAB_REASON: ${{ steps.page.outputs.page_reason }}');
+    expect(finish).toContain('--page-result "$COLAB_RESULT" --page-reason "$COLAB_REASON"');
   });
 });

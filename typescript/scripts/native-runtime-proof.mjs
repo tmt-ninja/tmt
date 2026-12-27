@@ -146,7 +146,7 @@ export async function verifyNativeRuntime({
 
     const run = (args) => runPackedCommand(executable, args, { cwd, env, timeoutMs: 60_000 });
     assert(
-      ['cli', 'ops', 'squad', 'digest', 'driver-herdr', 'remote', 'colab'].includes(product),
+      ['cli', 'ops', 'squad', 'digest', 'driver-herdr', 'remote', 'page'].includes(product),
       'Unknown native runtime product'
     );
     const proveHerdr = (driver, expectedVersion) => {
@@ -202,8 +202,8 @@ export async function verifyNativeRuntime({
       assert.deepEqual(fs.readdirSync(cwd), [], 'Remote probes must not create workspace state');
       return;
     }
-    if (product === 'colab') {
-      assert.equal(typeof colabSkill, 'string', 'Colab runtime proof requires its skill');
+    if (product === 'page') {
+      assert.equal(typeof colabSkill, 'string', 'Pages runtime proof requires its skill');
       assert.equal(run(['skill']), colabSkill, `${subject} embedded skill mismatch`);
       assertColabReferences(colabSkill, colabReferences, subject);
       for (const [name, bytes] of Object.entries(colabReferences)) {
@@ -213,14 +213,14 @@ export async function verifyNativeRuntime({
           `${subject} embedded skill reference mismatch: ${name}`
         );
       }
-      assert(!fs.existsSync(xdg), 'Colab skill probe must not initialize config state');
-      assert.deepEqual(fs.readdirSync(home), [], 'Colab skill probe must not create home state');
+      assert(!fs.existsSync(xdg), 'Pages skill probe must not initialize config state');
+      assert.deepEqual(fs.readdirSync(home), [], 'Pages skill probe must not create home state');
       assert.deepEqual(
         fs.readdirSync(cwd),
         [],
-        'Colab skill probe must not create workspace state'
+        'Pages skill probe must not create workspace state'
       );
-      assert(colabApp, 'Colab archive proof requires independent expected app bytes');
+      assert(colabApp, 'Pages archive proof requires independent expected app bytes');
       // Other products retain the minimal verifier image's existing dependency closure.
       const { verifyColabApp } = await import('./colab-runtime-proof.mjs');
       await verifyColabApp({ executable, version, expectedApp: colabApp, notices });
@@ -346,21 +346,18 @@ export async function verifyNativeRuntime({
  * What `tmt page skill <name>` prints and the archive also carries: a companion skill beside
  * the root one (#5961), and in earlier archives a reference under skills/tmt-colab/references.
  */
-export function readColabReferences(artifactRoot) {
+export function readColabReferences(artifactRoot, rootSkill = 'tmt-page') {
   const skills = path.join(artifactRoot, 'skills');
   const references = {};
   const add = (name, file) => {
-    assert(/^[a-z][a-z0-9-]*$/.test(name), `Invalid Colab archive reference name: ${name}`);
-    assert(!Object.hasOwn(references, name), `Duplicate Colab archive reference: ${name}`);
+    assert(/^[a-z][a-z0-9-]*$/.test(name), `Invalid Pages archive reference name: ${name}`);
+    assert(!Object.hasOwn(references, name), `Duplicate Pages archive reference: ${name}`);
     references[name] = fs.readFileSync(file, 'utf8');
   };
-  const rootSkill = fs.existsSync(path.join(skills, 'tmt-page', 'SKILL.md'))
-    ? 'tmt-page'
-    : 'tmt-colab';
   const referenceRoot = path.join(skills, rootSkill, 'references');
   if (fs.existsSync(referenceRoot))
     for (const name of fs.readdirSync(referenceRoot)) {
-      assert(name.endsWith('.md'), `Invalid Colab archive reference name: ${name}`);
+      assert(name.endsWith('.md'), `Invalid Pages archive reference name: ${name}`);
       add(name.slice(0, -3), path.join(referenceRoot, name));
     }
   if (fs.existsSync(skills))
@@ -398,8 +395,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   assert(
     mode === 'source-contracts' &&
       products.length &&
-      products.every((p) => ['remote', 'colab'].includes(p)),
-    'Expected source-contracts remote|colab'
+      products.every((p) => ['remote', 'page'].includes(p)),
+    'Expected source-contracts remote|page'
   );
   const root = process.cwd();
   const started = performance.now();
@@ -424,13 +421,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       fs.rmSync(privateRoot, { recursive: true, force: true });
     }
   }
-  if (products.includes('colab')) {
+  if (products.includes('page')) {
     const source = path.join(root, 'extensions/tmt-colab');
     const references = readColabReferences(source);
     assertColabReferences(
       fs.readFileSync(path.join(source, 'skills/tmt-page/SKILL.md'), 'utf8'),
       references,
-      'Source Colab'
+      'Source Pages'
     );
   }
   console.log(

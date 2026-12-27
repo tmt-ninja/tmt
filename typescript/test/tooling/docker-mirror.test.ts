@@ -116,7 +116,7 @@ docker() {
     expect(result.calls).toBe('');
   });
 
-  it('retries only the pull of the exact image used by Colab offline recovery', () => {
+  it('retries only the pull of the exact image used by Pages offline recovery', () => {
     const ci = readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');
     const job = ci.split('\n  colab-container:\n')[1].split(/\n  [a-z0-9-]+:\n/)[0];
     const file = 'extensions/tmt-colab/scripts/container-recovery.mjs';
@@ -131,7 +131,7 @@ docker() {
     expect(job).not.toMatch(/@sha256:[a-f0-9]{64}/);
     expect(job.match(/retry-command\.sh/g)).toHaveLength(1);
     expect(job.split(pull)[1].split('\n\n')[0].trim()).toBe(
-      `- name: Recover Colab after replacing its container\n        run: node ${file}`
+      `- name: Recover Pages after replacing its container\n        run: node ${file}`
     );
     const cwd = mkdtempSync(path.join(tmpdir(), 'tmt-recovery-pull-'));
     try {

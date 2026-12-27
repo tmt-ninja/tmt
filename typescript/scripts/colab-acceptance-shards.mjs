@@ -30,7 +30,7 @@ export const COMPONENT_SHARDS = 15;
 
 /**
  * The smoke group of a Core-only PR (#8829): existing cases for pair and open, edit and save,
- * comment, Ask with its answer, and the page again after Colab restarts.
+ * comment, Ask with its answer, and the page again after Pages restarts.
  */
 export const SMOKE_CASES = [
   [

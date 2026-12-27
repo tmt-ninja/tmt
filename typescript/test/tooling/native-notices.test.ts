@@ -11,7 +11,7 @@ const { assertDependencyNotices } = (await import(
 
 const roots: string[] = [];
 const targets = ['aarch64-apple-darwin', 'aarch64-unknown-linux-musl', 'x86_64-unknown-linux-musl'];
-const products = ['cli', 'digest', 'ops', 'colab', 'remote', 'driver-herdr'];
+const products = ['cli', 'digest', 'ops', 'page', 'remote', 'driver-herdr'];
 
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -119,7 +119,7 @@ describe('native dependency notice verification', () => {
     expect([...new Set(results.map(({ product }) => product))]).toEqual([
       'cli',
       'digest',
-      'colab',
+      'page',
       'remote',
     ]);
   });

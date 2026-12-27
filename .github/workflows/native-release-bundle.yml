@@ -193,8 +193,8 @@ jobs:
       held: ${{ steps.gates.outputs.held }}
       skip: ${{ steps.gates.outputs.skip }}
       rerun_gate: ${{ steps.gates.outputs.rerun_gate }}
-      colab_sha: ${{ steps.gates.outputs.colab_sha }}
-      colab_started: ${{ steps.gates.outputs.colab_started }}
+      page_sha: ${{ steps.gates.outputs.page_sha }}
+      page_started: ${{ steps.gates.outputs.page_started }}
     steps:
       # This repository's own ref with its whole history: the gates read the release commit's
       # data through git and the API and never run its code.
@@ -271,7 +271,7 @@ jobs:
     needs: [gates, upgrade]
     if: ${{ !cancelled() && needs.gates.result == 'success' && needs.gates.outputs.held == '' }}
     runs-on: ubuntu-24.04
-    # Only the remainder of the early gates' 30-minute Colab window is available.
+    # Only the remainder of the early gates' 30-minute Pages window is available.
     timeout-minutes: 40
     permissions:
       contents: write
@@ -284,22 +284,22 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
-      # Colab and finish use only Node built-ins and checked-in modules.
+      # Pages and finish use only Node built-ins and checked-in modules.
       - uses: ./.github/actions/setup-node-toolchain
         with:
           node-version: 26.15.1
-      # The alpha gate (#6938 CI step 1): the Colab dispatch for this cut passed,
+      # The alpha gate (#6938 CI step 1): the Pages dispatch for this cut passed,
       # on its first attempt or the one rerun a tracked flake gets. `finish` holds on its verdict.
-      - name: Read the Colab browser dispatch for the release commit
-        id: colab
-        if: needs.gates.outputs.skip != 'colab'
+      - name: Read the Pages browser dispatch for the release commit
+        id: page
+        if: needs.gates.outputs.skip != 'page'
         env:
           GH_TOKEN: ${{ github.token }}
-          CUT: ${{ needs.gates.outputs.colab_sha }}
-          STARTED: ${{ needs.gates.outputs.colab_started }}
+          CUT: ${{ needs.gates.outputs.page_sha }}
+          STARTED: ${{ needs.gates.outputs.page_started }}
           PRODUCT: ${{ inputs.product }}
           RELEASE_TAG: ${{ inputs.tag }}
-        run: node typescript/scripts/publication-gates.mjs colab --product "$PRODUCT" --tag "$RELEASE_TAG" --sha "$CUT" --started "$STARTED"
+        run: node typescript/scripts/publication-gates.mjs page --product "$PRODUCT" --tag "$RELEASE_TAG" --sha "$CUT" --started "$STARTED"
       - name: Hold the draft, or report that every gate passed
         id: finish
         timeout-minutes: 5
@@ -307,9 +307,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PRODUCT: ${{ inputs.product }}
           RELEASE_TAG: ${{ inputs.tag }}
-          CUT: ${{ needs.gates.outputs.colab_sha }}
-          COLAB_RESULT: ${{ steps.colab.outputs.colab_result }}
-          COLAB_REASON: ${{ steps.colab.outputs.colab_reason }}
+          CUT: ${{ needs.gates.outputs.page_sha }}
+          COLAB_RESULT: ${{ steps.page.outputs.page_result }}
+          COLAB_REASON: ${{ steps.page.outputs.page_reason }}
           UPGRADE_RESULT: ${{ needs.upgrade.result }}
           UPGRADE_OUTCOME: ${{ needs.upgrade.outputs.outcome }}
           UPGRADE_REASON: ${{ needs.upgrade.outputs.reason }}
@@ -317,6 +317,6 @@ jobs:
           RERUN_GATE: ${{ needs.gates.outputs.rerun_gate }}
         run: |
           node typescript/scripts/publication-gates.mjs finish --product "$PRODUCT" --tag "$RELEASE_TAG" \
-            --sha "$CUT" --colab-result "$COLAB_RESULT" --colab-reason "$COLAB_REASON" \
+            --sha "$CUT" --page-result "$COLAB_RESULT" --page-reason "$COLAB_REASON" \
             --upgrade-result "$UPGRADE_RESULT" --upgrade-outcome "$UPGRADE_OUTCOME" \
             --upgrade-reason "$UPGRADE_REASON" --skip "$SKIP" --rerun-gate "$RERUN_GATE"

@@ -133,9 +133,9 @@ it('reads both CLI commands without Cargo but retains locked acquisition for a h
   expect(remote.workspace.goSources).toEqual({
     'tmt-remote': { packages: ['go/cmd/tmt-remote'], embedded: [] },
   });
-  const colab = readReleaseSourceAtRef(cut, { ...options, product: 'colab' });
-  expect(colab.workspace.goSources).toEqual({
-    'tmt-colab': { packages: ['go/cmd/tmt-colab'], embedded: [] },
+  const page = readReleaseSourceAtRef(cut, { ...options, product: 'page' });
+  expect(page.workspace.goSources).toEqual({
+    'tmt-page': { packages: ['go/cmd/tmt-colab'], embedded: [] },
   });
   f.git('rm', '-r', 'rust');
   const current = readReleaseSourceAtRef(f.commit('No Rust workspace'), {
@@ -148,7 +148,7 @@ it('reads both CLI commands without Cargo but retains locked acquisition for a h
     'digest',
     'driver-herdr',
     'ops',
-    'tmt-colab',
+    'tmt-page',
     'tmt-remote',
   ]);
   expect(calls).not.toContain('cargo');

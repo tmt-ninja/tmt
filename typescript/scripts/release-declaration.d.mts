@@ -31,4 +31,12 @@ export function writeDeclaration(root: string, snapshot: { declaration?: Declara
 export function verifyDeclarationBytes(file: string, snapshot: { declaration?: DeclarationRecord | null; product: string; cut: string }, map: ComponentMap): void;
 
 export function readDeclarationReleases(input: { record: DeclarationRecord | null; map: ComponentMap; product: string; cut: string; readRelease: (tag: string) => DeclarationRelease | null }): DeclarationRelease[];
+export function captureInjectionDeclarations(input: {
+  products: readonly string[];
+  map: ComponentMap;
+  cut: string;
+  git: (args: string[]) => string;
+  readRelease: (tag: string) => DeclarationRelease | null;
+  observeCli: ObserveCli;
+}): Record<string, DeclarationRecord | { error: 'minimum-cli-unpublished' } | null>;
 export function captureDeclaration(input: { map: ComponentMap; product: string; cut: string; git: (args: string[]) => string; readRelease: (tag: string) => DeclarationRelease | null }): DeclarationRecord | null;

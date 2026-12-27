@@ -50,7 +50,7 @@ const workspace = {
     throw new Error('Go release consulted Cargo');
   },
   goSources: {
-    'tmt-colab': {
+    'tmt-page': {
       packages: ['go/cmd/tmt-colab', 'go/internal/colabmodel', 'go/internal/colabcmd'],
       embedded: [],
     },
@@ -71,7 +71,7 @@ describe('Project-only never-shipped declarations', () => {
     }
     const base = parseComponentMap(JSON.stringify(original));
     const files = runGitFiles();
-    const paths = [...files, 'unmapped/input', 'extensions/tmt-colab/rust/tmt-colab/new-input'];
+    const paths = [...files, 'unmapped/input', 'extensions/tmt-colab/rust/tmt-page/new-input'];
     for (const path of paths) {
       expect(ownerOf(path, map), path).toBe(ownerOf(path, base));
       expect(selectCiAreas([path], map), path).toEqual(selectCiAreas([path], base));
@@ -114,10 +114,10 @@ describe('Project-only never-shipped declarations', () => {
       'extensions/tmt-colab/typescript/colab-client/src/index.ts',
       'go/internal/colabmodel/object.go',
     ])
-      expect(affectedProducts([path], map, workspace).products, path).toContain('colab');
+      expect(affectedProducts([path], map, workspace).products, path).toContain('page');
     expect(
       affectedProducts(['rust/crates/tmt-invoke/src/lib.rs'], map, workspace).products
-    ).not.toContain('colab');
+    ).not.toContain('page');
   });
 });
 
@@ -127,19 +127,19 @@ function runGitFiles(): string[] {
   return result.stdout.split('\0').filter(Boolean);
 }
 const sha = 'a'.repeat(40);
-const colab = 'go/cmd/tmt-colab/main.go';
+const page = 'go/cmd/tmt-colab/main.go';
 const cli = 'go/cmd/tmt/main.go';
 // Cuts before retirement used closure-only roots to exclude deleted source trees.
 const snapshot = JSON.parse(source);
 snapshot.components.cli.go.closureOnly.push('rust/crates');
-snapshot.components['tmt-colab'].go.closureOnly.push('extensions/tmt-colab/rust');
+snapshot.components['tmt-page'].go.closureOnly.push('extensions/tmt-colab/rust');
 const transitionMap = parseComponentMap(JSON.stringify(snapshot));
-it('keeps the frozen Rust baseline out of the historical Go Colab release closure', () => {
+it('keeps the frozen Rust baseline out of the historical Go Pages release closure', () => {
   const map = transitionMap;
   for (const path of [
-    'extensions/tmt-colab/rust/tmt-colab/build.rs',
-    'extensions/tmt-colab/rust/tmt-colab/Cargo.toml',
-    'extensions/tmt-colab/rust/tmt-colab/src/main.rs',
+    'extensions/tmt-colab/rust/tmt-page/build.rs',
+    'extensions/tmt-colab/rust/tmt-page/Cargo.toml',
+    'extensions/tmt-colab/rust/tmt-page/src/main.rs',
     'extensions/tmt-colab/rust/tmt-colab-model/src/lib.rs',
   ]) {
     expect(releasedComponentsForPath(path, map, workspace), path).toEqual([]);
@@ -147,20 +147,20 @@ it('keeps the frozen Rust baseline out of the historical Go Colab release closur
       attributeCutCommits(
         [{ sha, message: 'test: baseline', files: [path] }],
         map,
-        'colab',
+        'page',
         workspace
       )
     ).toEqual([]);
   }
 });
-it('adds Colab to the design bundle consumers without changing CLI ownership', () => {
+it('adds Pages to the design bundle consumers without changing CLI ownership', () => {
   const path = 'design/systems/tmt-gui/generated/bundle.json';
   expect(releasedComponentsForPath(path, map, workspace).map((c) => c.name)).toEqual([
     'cli',
-    'tmt-colab',
+    'tmt-page',
   ]);
-  expect(affectedProducts([path], map, workspace).products).toEqual(['cli', 'colab']);
-  for (const product of ['cli', 'colab'])
+  expect(affectedProducts([path], map, workspace).products).toEqual(['cli', 'page']);
+  for (const product of ['cli', 'page'])
     expect(
       attributeCutCommits(
         [{ sha, message: 'fix: design bundle', files: [path] }],
@@ -175,20 +175,20 @@ it.each([
   ...readdirSync(join(root, 'go/internal/colabcmd/templates')).map(
     (name) => 'go/internal/colabcmd/templates/' + name
   ),
-])('attributes the Go Colab input %s to Colab alone', (path) => {
-  expect(releasedComponentsForPath(path, map, workspace).map((c) => c.name)).toEqual(['tmt-colab']);
-  expect(affectedProducts([path], map, workspace).products).toEqual(['colab']);
+])('attributes the Go Pages input %s to Pages alone', (path) => {
+  expect(releasedComponentsForPath(path, map, workspace).map((c) => c.name)).toEqual(['tmt-page']);
+  expect(affectedProducts([path], map, workspace).products).toEqual(['page']);
   expect(
     attributeCutCommits(
-      [{ sha, message: 'fix: Colab input', files: [path] }],
+      [{ sha, message: 'fix: Pages input', files: [path] }],
       map,
-      'colab',
+      'page',
       workspace
     )
   ).toHaveLength(1);
   expect(
     attributeCutCommits(
-      [{ sha, message: 'fix: Colab input', files: [path] }],
+      [{ sha, message: 'fix: Pages input', files: [path] }],
       map,
       'cli',
       workspace
@@ -218,17 +218,17 @@ it('preserves Herdr attribution and CI selection', () => {
   delete before.components['colab-app'].releaseConsumers;
   delete before.components['colab-client'].releaseConsumers;
   // Release ownership must not change CI selection, including the pre-activation map.
-  before.components['tmt-colab'].release = false;
+  before.components['tmt-page'].release = false;
   before.components['tmt-remote'].release = false;
-  const paths = [cli, colab, 'extensions/tmt-colab/typescript/app/src/main.ts'];
+  const paths = [cli, page, 'extensions/tmt-colab/typescript/app/src/main.ts'];
   expect(selectCiAreas(paths, map)).toEqual(
     selectCiAreas(paths, parseComponentMap(JSON.stringify(before)))
   );
 });
-it('attributes embedded app changes to Colab, rejecting invalid marker combinations', () => {
+it('attributes embedded app changes to Pages, rejecting invalid marker combinations', () => {
   expect(
     affectedProducts(['extensions/tmt-colab/typescript/app/src/main.ts'], map, workspace)
-  ).toEqual({ products: ['colab'], unpublished: [] });
+  ).toEqual({ products: ['page'], unpublished: [] });
   for (const patch of [
     { releaseStatus: 'unknown' },
     { release: true, releaseStatus: 'never' },
@@ -240,13 +240,13 @@ it('attributes embedded app changes to Colab, rejecting invalid marker combinati
   }
 });
 
-it('attributes shared token changes to CLI and embedded Colab and Remote consumers', () => {
+it('attributes shared token changes to CLI and embedded Pages and Remote consumers', () => {
   const path = 'design/tokens/tokens.json';
   expect(affectedProducts([path], map, workspace)).toEqual({
-    products: ['cli', 'colab', 'remote'],
+    products: ['cli', 'page', 'remote'],
     unpublished: [],
   });
-  for (const product of ['cli', 'colab', 'remote']) {
+  for (const product of ['cli', 'page', 'remote']) {
     expect(
       attributeCutCommits(
         [{ sha, message: 'fix: shared tokens', files: [path] }],
@@ -269,8 +269,8 @@ describe('explicit private delivery status', () => {
   };
   const parked = JSON.parse(source);
   parked.components['browser-addon'].releaseStatus = 'never';
-  parked.components['tmt-colab'].release = false;
-  parked.components['tmt-colab'].releaseStatus = 'parked';
+  parked.components['tmt-page'].release = false;
+  parked.components['tmt-page'].releaseStatus = 'parked';
   const parkedColab = parseComponentMap(JSON.stringify(parked));
   const evidence = (paths: string[], componentMap = parkedColab) =>
     deriveEvidence(
@@ -288,11 +288,11 @@ describe('explicit private delivery status', () => {
       waiting: [],
     });
   });
-  it('marks Colab-only waits Done with the agreed note', () => {
-    expect(evidence([colab])).toMatchObject({
+  it('marks Pages-only waits Done with the agreed note', () => {
+    expect(evidence([page])).toMatchObject({
       status: 'Done',
-      text: 'ships with the first Colab release',
-      waiting: ['Awaiting colab'],
+      text: 'ships with the first Page release',
+      waiting: ['Awaiting page'],
     });
   });
   it('names each parked product actually waited on without adding unrelated parked products', () => {
@@ -306,24 +306,24 @@ describe('explicit private delivery status', () => {
       text: 'ships with the first Remote release',
       waiting: ['Awaiting remote'],
     });
-    expect(evidence([colab], parkedMap)?.text).toBe('ships with the first Colab release');
-    expect(evidence([remote, colab], parkedMap)).toMatchObject({
+    expect(evidence([page], parkedMap)?.text).toBe('ships with the first Page release');
+    expect(evidence([remote, page], parkedMap)).toMatchObject({
       status: 'Done',
-      text: 'ships with the first Colab release\nships with the first Remote release',
-      waiting: ['Awaiting colab', 'Awaiting remote'],
+      text: 'ships with the first Page release\nships with the first Remote release',
+      waiting: ['Awaiting page', 'Awaiting remote'],
     });
     expect(evidence([remote, cli], parkedMap)).toMatchObject({
       status: 'Merged',
       text: '',
     });
   });
-  it('retains published CLI evidence when Colab is the sole remaining wait', () => {
+  it('retains published CLI evidence when Pages is the sole remaining wait', () => {
     const row = deriveEvidence(
       [item],
       closing,
       () => [Date.parse('2026-10-03T00:00:00Z')],
       {
-        paths: () => [cli, colab],
+        paths: () => [cli, page],
         containingTags: () => new Set(['v5.0.0-alpha.1']),
       },
       parkedColab,
@@ -331,15 +331,15 @@ describe('explicit private delivery status', () => {
     ).get('issue');
     expect(row).toMatchObject({
       status: 'Done',
-      text: 'tmt-cli 5.0.0-alpha.1\nships with the first Colab release',
-      waiting: ['Awaiting colab'],
+      text: 'tmt-cli 5.0.0-alpha.1\nships with the first Page release',
+      waiting: ['Awaiting page'],
     });
   });
-  it('keeps Colab plus CLI awaiting Merged', () => {
-    expect(evidence([cli, colab])).toMatchObject({
+  it('keeps Pages plus CLI awaiting Merged', () => {
+    expect(evidence([cli, page])).toMatchObject({
       status: 'Merged',
       text: '',
-      waiting: ['Awaiting cli', 'Awaiting colab'],
+      waiting: ['Awaiting cli', 'Awaiting page'],
     });
   });
   it.each(['go/cmd/tmt-colab/main.go', 'go/cmd/tmt-remote/main.go'])(
@@ -513,14 +513,14 @@ describe('historical Cargo extension objects leaf attribution', () => {
   historical.components.cli.excludes.push('rust/crates/tmt-extension-objects');
   historical.components['tmt-remote'].selectedBy.push('rust/crates/tmt-extension-objects/**');
   delete historical.components['tmt-remote'].go;
-  delete historical.components['tmt-colab'].go;
+  delete historical.components['tmt-page'].go;
   const map = parseComponentMap(JSON.stringify(historical));
   const leaf = 'rust/crates/tmt-extension-objects';
   const sources = `${leaf}/src/lib.rs`;
   const members = {
     'tmt-cli': 'rust/crates/tmt-cli',
     'tmt-remote': 'extensions/tmt-remote/rust/tmt-remote',
-    'tmt-colab': 'extensions/tmt-colab/rust/tmt-colab',
+    'tmt-page': 'extensions/tmt-colab/rust/tmt-page',
     'tmt-digest': 'stubs/tmt-digest',
     'tmt-office': 'extensions/tmt-office/rust/tmt-office',
     'tmt-ops': 'stubs/tmt-ops',
@@ -568,25 +568,25 @@ describe('historical Cargo extension objects leaf attribution', () => {
     ).length;
 
   const rows: [string, Edge[], string[], Record<string, number>][] = [
-    ['no consumer', [], ['remote'], { remote: 0, colab: 0, cli: 0 }],
-    ['Remote normal', [['tmt-remote', 'normal']], ['remote'], { remote: 1, colab: 0, cli: 0 }],
-    ['Remote build', [['tmt-remote', 'build']], ['remote'], { remote: 1, colab: 0, cli: 0 }],
+    ['no consumer', [], ['remote'], { remote: 0, page: 0, cli: 0 }],
+    ['Remote normal', [['tmt-remote', 'normal']], ['remote'], { remote: 1, page: 0, cli: 0 }],
+    ['Remote build', [['tmt-remote', 'build']], ['remote'], { remote: 1, page: 0, cli: 0 }],
     [
-      'Remote and Colab',
+      'Remote and Pages',
       [
         ['tmt-remote', 'normal'],
-        ['tmt-colab', 'normal'],
+        ['tmt-page', 'normal'],
       ],
-      ['colab', 'remote'],
-      { remote: 1, colab: 1, cli: 0 },
+      ['page', 'remote'],
+      { remote: 1, page: 1, cli: 0 },
     ],
     [
-      'Colab build only',
-      [['tmt-colab', 'build']],
-      ['colab', 'remote'],
-      { remote: 0, colab: 1, cli: 0 },
+      'Pages build only',
+      [['tmt-page', 'build']],
+      ['page', 'remote'],
+      { remote: 0, page: 1, cli: 0 },
     ],
-    ['dev-only Colab', [['tmt-colab', 'dev']], ['remote'], { remote: 0, colab: 0, cli: 0 }],
+    ['dev-only Pages', [['tmt-page', 'dev']], ['remote'], { remote: 0, page: 0, cli: 0 }],
   ];
   it.each(rows)('attributes the leaf with %s', (_name, edges, products, cuts) => {
     expect(productsOf(sources, edges)).toEqual(products);
@@ -595,15 +595,15 @@ describe('historical Cargo extension objects leaf attribution', () => {
   });
 
   it('keeps a prefix-sharing path with CLI and releases the historical leaf with both consumers', () => {
-    expect(productsOf(`${leaf}-other/src/lib.rs`, [['tmt-colab', 'normal']])).toEqual(['cli']);
+    expect(productsOf(`${leaf}-other/src/lib.rs`, [['tmt-page', 'normal']])).toEqual(['cli']);
     const workspace = worldOf([
-      ['tmt-colab', 'normal'],
+      ['tmt-page', 'normal'],
       ['tmt-remote', 'normal'],
     ]);
-    expect(affectedProducts([sources], map, workspace).products).toEqual(['colab', 'remote']);
+    expect(affectedProducts([sources], map, workspace).products).toEqual(['page', 'remote']);
     // Both normal consumers release when their shared object-channel leaf changes.
     expect(
       releasedComponentsForPath(sources, map, workspace).map((component) => component.name)
-    ).toEqual(['tmt-colab', 'tmt-remote']);
+    ).toEqual(['tmt-page', 'tmt-remote']);
   });
 });

@@ -99,11 +99,12 @@ const named =
     return steps;
   };
 
-/** The tag pattern names the product whose releases carry the store. */
+// Both names cover the same stores. Git chooses the nearest ancestor across the rename.
+const pageTags = ['tmt-colab-v*', 'tmt-page-v*'];
 export const SCHEMA_STORES = [
   { name: 'Core', tags: 'v[0-9]*', read: coreSteps },
-  { name: 'Colab spaces', tags: 'tmt-colab-v*', read: colabSteps },
-  { name: 'Colab pages', tags: 'tmt-colab-v*', read: pageSteps },
+  { name: 'Spaces', tags: pageTags, read: colabSteps },
+  { name: 'Pages', tags: pageTags, read: pageSteps },
   {
     name: 'Remote',
     tags: 'tmt-remote-v*',
@@ -151,7 +152,8 @@ function steps(store, git, rev) {
 export function checkSchemaNumbers(git, rev = 'HEAD') {
   return SCHEMA_STORES.map((store) => {
     const now = steps(store, git, rev);
-    const tag = git(['describe', '--tags', '--abbrev=0', '--match', store.tags, rev]).trim();
+    const matches = [store.tags].flat().flatMap((pattern) => ['--match', pattern]);
+    const tag = git(['describe', '--tags', '--abbrev=0', ...matches, rev]).trim();
     const released = steps(store, git, `refs/tags/${tag}`);
     const changed = released.findIndex((step, index) => step !== now[index]);
     if (changed >= 0)
