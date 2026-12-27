@@ -36,6 +36,19 @@ async function source(page: Page): Promise<Locator> {
 }
 const section = (drawer: Locator) => drawer.locator('.page-size');
 const captureStates = process.env.COLAB_PAGE_SIZE_CAPTURE_STATES?.split(',');
+type Shot = (name: string) => Promise<void>;
+/** The page's size and theme, and how to take a state's picture for review. */
+async function prepare(page: Page, width: number, theme: 'light' | 'dark'): Promise<Shot> {
+  await page.setViewportSize({ width, height: 844 });
+  await page.emulateMedia({ colorScheme: theme });
+  await page.addInitScript((value) => {
+    document.documentElement.dataset.theme = value;
+  }, theme);
+  return async (name) => {
+    if (captureStates ? captureStates.includes(name) : captureForReview)
+      await page.screenshot({ path: capturePath(`2846-${name}-${width}-${theme}.png`) });
+  };
+}
 
 test('the About drawer combines on request and updates its usage', async ({ page }) => {
   await mount(page);
@@ -229,15 +242,7 @@ for (const [width, theme] of [
   [390, 'dark'],
 ] as const)
   test(`captures: page size states ${width} ${theme}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 844 });
-    await page.emulateMedia({ colorScheme: theme });
-    await page.addInitScript((value) => {
-      document.documentElement.dataset.theme = value;
-    }, theme);
-    const shot = async (name: string) => {
-      if (captureStates ? captureStates.includes(name) : captureForReview)
-        await page.screenshot({ path: capturePath(`2846-${name}-${width}-${theme}.png`) });
-    };
+    const shot = await prepare(page, width, theme);
     await mount(page);
     let drawer = await about(page);
     await expect(section(drawer)).toBeVisible();
@@ -261,84 +266,61 @@ for (const [width, theme] of [
     ).toBe(true);
   });
 
-for (const [width, theme] of [
-  [1440, 'light'],
-  [390, 'dark'],
-] as const)
-  test(`captures: results and refusals ${width} ${theme}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 844 });
-    await page.emulateMedia({ colorScheme: theme });
-    await page.addInitScript((value) => {
-      document.documentElement.dataset.theme = value;
-    }, theme);
-    const shot = async (name: string) => {
-      if (captureStates ? captureStates.includes(name) : captureForReview)
-        await page.screenshot({ path: capturePath(`2846-${name}-${width}-${theme}.png`) });
-    };
-    const result = async (name: string, extra: Extra) => {
-      await mount(page, extra);
-      const drawer = await about(page);
-      await section(drawer).getByRole('button', { name: 'Compact page' }).click();
-      await expect(section(drawer).getByRole('status').first()).toBeVisible();
-      await shot(name);
-    };
-    await result('result-combined', {});
-    // What a page full of text it keeps looks like: combining empties the tail, the stored size stays.
-    const stored = { limiting: 'stored-size', gzipBytes: 4_400_000, stateBytes: 9_000_000 };
-    await result('result-still-high', {
-      usage: { updates: 180, percent: 90, limiting: 'changes' },
-      report: { after: { ...stored, updates: 0, tailBytes: 0, percent: 88 } },
-    });
-    const nothing = {
-      compacted: false,
-      skipped: 'nothing-to-combine',
-      mergedObjects: 0,
-    };
-    await result('result-nothing', {
-      usage: { updates: 5 },
-      report: { ...nothing, after: { updates: 5, percent: 2 } },
-    });
-    await result('result-nothing-other-devices', {
-      usage: { otherDeviceUpdates: 2, updates: 5 },
-      report: { ...nothing, after: { otherDeviceUpdates: 2, updates: 5, percent: 2 } },
-    });
-    await result('result-failed', { report: null });
-    // The Save refusal: tail cause, budget cause, a device that cannot compact, then Compacted.
-    const refused = async (name: string, extra: Extra, draft: string) => {
-      await mount(page, { refuseSave: true, ...extra });
-      const editor = await source(page);
-      await editor.locator('textarea').fill(draft);
-      await editor.getByRole('button', { name: 'Save' }).click();
-      await expect(editor).toContainText('Not saved');
-      await shot(name);
-      return editor;
-    };
-    const tail = await refused(
-      'refusal-tail',
-      { usage: { updates: 200, percent: 100 } },
-      '<h1>My unsaved edit</h1>',
-    );
+const result = (extra: Extra) => async (page: Page, shot: () => Promise<void>) => {
+  await mount(page, extra);
+  const drawer = await about(page);
+  await section(drawer).getByRole('button', { name: 'Compact page' }).click();
+  await expect(section(drawer).getByRole('status').first()).toBeVisible();
+  await shot();
+};
+const refused = (extra: Extra) => async (page: Page, shot: () => Promise<void>) => {
+  await mount(page, { refuseSave: true, ...extra });
+  const editor = await source(page);
+  await editor.locator('textarea').fill('<h1>My unsaved edit</h1>');
+  await editor.getByRole('button', { name: 'Save' }).click();
+  await expect(editor).toContainText('Not saved');
+  await shot();
+  return editor;
+};
+const nothing = { compacted: false, skipped: 'nothing-to-combine', mergedObjects: 0 };
+// What a page full of text it keeps looks like: combining empties the tail, the stored size stays.
+const stored = { limiting: 'stored-size', gzipBytes: 4_400_000, stateBytes: 9_000_000 };
+// Each has its own test: together their page loads do not fit one time limit on a slow machine.
+const states: Record<
+  string,
+  (page: Page, shot: () => Promise<void>, also: Shot) => Promise<unknown>
+> = {
+  'result-combined': result({}),
+  'result-still-high': result({
+    usage: { updates: 180, percent: 90, limiting: 'changes' },
+    report: { after: { ...stored, updates: 0, tailBytes: 0, percent: 88 } },
+  }),
+  'result-nothing': result({
+    usage: { updates: 5 },
+    report: { ...nothing, after: { updates: 5, percent: 2 } },
+  }),
+  'result-nothing-other-devices': result({
+    usage: { otherDeviceUpdates: 2, updates: 5 },
+    report: { ...nothing, after: { otherDeviceUpdates: 2, updates: 5, percent: 2 } },
+  }),
+  'result-failed': result({ report: null }),
+  // The Save refusal: tail cause, budget cause, a device that cannot compact, then Compacted.
+  'refusal-tail': async (page, shot, also) => {
+    const tail = await refused({ usage: { updates: 200, percent: 100 } })(page, shot);
     await tail.getByRole('button', { name: 'Compact page' }).last().click();
     await expect(tail.locator('.source-notice')).toContainText('Save again to keep your edit.');
     await expect(
       tail.locator('.source-notice').getByText('Compacted', { exact: true }),
     ).toHaveCount(1);
     await expect(tail.locator('textarea')).toHaveValue('<h1>My unsaved edit</h1>');
-    await shot('refusal-compacted');
-    await refused(
-      'refusal-budget',
-      {
-        usage: {
-          limiting: 'stored-size',
-          percent: 100,
-          gzipBytes: 5_000_000,
-          stateBytes: 9_000_000,
-        },
-      },
-      '<h1>My unsaved edit</h1>',
-    );
-    await refused('refusal-reader', { reader: true }, '<h1>My unsaved edit</h1>');
-    // The Source notice when combining cannot help.
+    await also('refusal-compacted');
+  },
+  'refusal-budget': refused({
+    usage: { limiting: 'stored-size', percent: 100, gzipBytes: 5_000_000, stateBytes: 9_000_000 },
+  }),
+  'refusal-reader': refused({ reader: true }),
+  // The Source notice when combining cannot help.
+  'notice-cannot-free': async (page, shot) => {
     await mount(page, {
       usage: { limiting: 'stored-size', percent: 91, gzipBytes: 4_500_000, stateBytes: 9_000_000 },
     });
@@ -346,8 +328,18 @@ for (const [width, theme] of [
     await expect(editor.locator('.source-notice')).toContainText(
       'Combining cannot free more room.',
     );
-    await shot('notice-cannot-free');
+    await shot();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true);
-  });
+  },
+};
+for (const [width, theme] of [
+  [1440, 'light'],
+  [390, 'dark'],
+] as const)
+  for (const [state, show] of Object.entries(states))
+    test(`captures: ${state} ${width} ${theme}`, async ({ page }) => {
+      const shot = await prepare(page, width, theme);
+      await show(page, () => shot(state), shot);
+    });
