@@ -466,7 +466,11 @@ export function ShareDialog({
         )}
         {phase === 'ready' && view && (
           <>
-            <p>{view.page.archived ? 'Archived: readable, but no one can edit it' : 'Active'}</p>
+            <p>
+              {view.page.archived || deleteOnly
+                ? 'Archived: readable, but no one can edit it'
+                : 'Active'}
+            </p>
             <details>
               <summary>Details</summary>
               <p className="management-id">Page ID: {pageId}</p>

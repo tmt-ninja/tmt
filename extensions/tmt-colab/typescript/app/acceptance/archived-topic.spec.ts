@@ -117,6 +117,7 @@ for (const [width, height] of [
       await (await pageAction(page, 'Manage page')).click();
       await expect(lifecycle.getByRole('button')).toHaveText(['Delete page…']);
       await expect(dialog.getByRole('region')).toHaveCount(1);
+      await expect(dialog).toContainText('Archived: readable, but no one can edit it');
       await erase();
       await expect(dialog.locator('.management-dialog-body').getByRole('status')).toContainText(
         'Done.',
