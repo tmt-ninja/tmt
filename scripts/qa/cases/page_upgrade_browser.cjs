@@ -8,8 +8,9 @@ const composer = (page) => page.getByTestId('chat-panel').getByRole('combobox', 
 const written = async (page) => ((await composer(page).textContent()) ?? '').replaceAll('\u200b', '');
 
 async function chat(page) {
-  if (!(await composer(page).isVisible()))
-    await page.getByRole('button', { name: /^(Open chat|Chat)/i }).first().click();
+  const button = page.getByRole('button', { name: /^(Open chat|Chat)/i }).first();
+  await composer(page).filter({visible:true}).or(button).first().waitFor({state:'visible'});
+  if (!(await composer(page).isVisible())) await button.click();
   await composer(page).waitFor({ state: 'visible', timeout: 20_000 });
 }
 

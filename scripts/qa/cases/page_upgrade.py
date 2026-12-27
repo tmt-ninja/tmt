@@ -396,9 +396,15 @@ def page820(w):
     if not hosted():
         raise NotTested('Disposable hosted runner only')
     core, remote, page = '5.0.0-alpha.1002', '0.1.0-alpha.503', '0.1.0-alpha.820'
-    start(w, '5.0.0-alpha.985', INITIAL, pinned=True, pin_all=True)
-    require_mix(w, INITIAL)
-    if w.must('--version').strip() != '5.0.0-alpha.985':
+    initial = {**INITIAL, 'ops':'0.1.0-alpha.501'}
+    def verify_start():
+        installed = extensions(w)
+        if {k:r['version'] for k,r in installed.items()} != initial or {k:r.get('pinned') for k,r in installed.items() if r.get('pinned')} != {'colab':initial['colab']}:
+            raise Failed('Wrong starting versions or pins: '+str(installed))
+    start(w, '5.0.0-alpha.999', initial, pinned=True)
+    verify_start()
+    print('Starting Core .999, only Colab pinned', initial, flush=True)
+    if w.must('--version').strip() != '5.0.0-alpha.999':
         raise NotTested('Unexpected starting Core')
     retained = os.path.realpath(w.home + '/.local/bin/tmt-colab')
     made, before = fill(w)
@@ -425,9 +431,9 @@ def page820(w):
         if code: raise NotTested(out[-500:])
         code,out = w.run('sh',installer,'--no-setup','--no-skill',timeout=180)
         if code or w.must('--version').strip()!=core: raise Failed(out[-500:])
-        require_mix(w,INITIAL)
+        verify_start()
         w.must('extension','upgrade','remote','--to',remote,'--yes',timeout=180)
-        expected = {**INITIAL,'remote':remote}
+        expected = {**initial,'remote':remote}
         for product, version in [('ops','0.1.0-alpha.503'),('digest','0.1.0-alpha.186')]:
             w.must('extension','upgrade',product,'--to',version,'--yes',timeout=180)
             expected[product] = version
