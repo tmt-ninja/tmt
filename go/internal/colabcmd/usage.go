@@ -42,7 +42,6 @@ convert PAGE --yes [--revert]
 compact PAGE
 reclaim PAGE [--dry-run]
 reclaim PAGE --discard-content-history --yes
-links [--dry-run] [--json]
 threads PAGE [--thread THREAD] [--json]
 threads resolve PAGE THREAD [--json]
 threads reopen PAGE THREAD [--json]
@@ -232,8 +231,6 @@ func helpText(args []string) (string, bool) {
 	}
 	text := usageText(args)
 	switch name {
-	case "links":
-		text += "\nUse --dry-run first to count old links to listed pages in this space. Check the reported origin. unresolvedByPage counts foreign or ambiguous address tokens left unchanged on each page. Without a running door only relative paths match. Omit --dry-run to back up the space before editing block text and link targets. Keep that backup private and any key file separate. Archived, locked and legacy HTML pages are listed and skipped. Old HTML links still work through redirects. Run again to check for zero remaining changes."
 	case "read":
 		text += "\nExample: tmt page read PAGE --grep '09:00' --context 2"
 	case "patch":
