@@ -260,7 +260,9 @@ for (const pageStore of [false, true])
                 .map((name) => name.trim())
                 .filter((name) => !name.startsWith('Remote') && name !== 'Removed blocks…'),
             )
-            .toEqual(['Open the page', 'Rename…']);
+            // With how many the topic has of each: its page's are not counted.
+            .toEqual(['Comments0', 'To-dos0', 'Resources0', 'Open the page', 'Rename…']);
+          await expect(page.getByRole('button', { name: 'Share', exact: true })).toHaveCount(0);
           await capture(page, 'more');
           await items.filter({ hasText: 'Open the page' }).click();
           await expect(page.getByText('Outside')).toBeVisible();
