@@ -87,7 +87,8 @@ export function useTicketLinks({
       // Deep links, including cross-page block mentions, use the existing anchor navigation.
       if (link.kind !== 'internal' || link.anchor) return false;
       const [, kind, id] = link.route.split('/');
-      if (!id) return false;
+      // A topic's code has no preview: the link opens it, or asks which one is meant (#9479).
+      if (!id || kind === 'topics') return false;
       const page = kind === 'pages' ? id : home && ticketPageByPrefix(home, id);
       open({ kind: 'colab', page, prefix: page ? undefined : id, href: link.href }, newTab);
       return true;
