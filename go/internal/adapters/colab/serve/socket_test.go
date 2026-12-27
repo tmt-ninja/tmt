@@ -1047,7 +1047,7 @@ func TestABrowserSavesAPageAsATemplate(t *testing.T) {
 		t.Fatal(row, err)
 	}
 	// An edit sent again keeps its outcome when another page has the name by then.
-	first := object{"operationId": id(80), "expectedRevision": read().Revision, "action": "template.set", "body": object{"name": "plan"}}
+	first := object{"operationId": id(88), "expectedRevision": read().Revision, "action": "template.set", "body": object{"name": "plan"}}
 	f.send(t, c, "metadata", first)
 	if got := receive(t, c, "metadataresult"); got["state"] != "committed" {
 		t.Fatal(got)
@@ -1067,10 +1067,14 @@ func TestABrowserSavesAPageAsATemplate(t *testing.T) {
 		_, err := SaveTemplate(context.Background(), f.root, f.exe, id(2), id(90), "yearly", nil)
 		saved <- err
 	}()
-	if got := set(object{"name": "quarterly"}); got["state"] != "committed" {
-		t.Fatal(got)
+	if got := set(object{"name": "quarterly"}); got["state"] != "committed" || mark()["name"] != "quarterly" {
+		t.Fatal(got, mark())
 	}
 	must(t, <-saved)
+	row, err = FindTemplate(t.Context(), f.root, f.exe, "yearly")
+	if err != nil || row.ID != id(2) {
+		t.Fatal(row, err)
+	}
 }
 
 func TestSubpageCreationAndReplay(t *testing.T) {
