@@ -2182,6 +2182,12 @@
             CSS.highlights.set('colab-selected', selected);
           }
           function clear() {
+            clearMarks();
+            markers?.remove();
+            markers = undefined;
+          }
+          // Everything but the lane markers, which the next drawing keeps where it can.
+          function clearMarks() {
             try {
               CSS.highlights?.delete('colab-comments');
               CSS.highlights?.delete('colab-selected');
@@ -2196,8 +2202,6 @@
             quietLayer?.remove();
             quietLayer = undefined;
             quietEntry = null;
-            markers?.remove();
-            markers = undefined;
             anchorRanges.clear();
           }
           // The column a framed page's top-level blocks stand on, in the box they sit in (the frame
@@ -3008,14 +3012,27 @@
             });
             if (!ended) stopPass = stop;
           }
+          /** A lane marker. It opens the threads it stands for when it is pressed. */
+          function markerButton() {
+            const marker = document.createElement('button');
+            marker.type = 'button';
+            marker.addEventListener('click', (event) => {
+              if (!event.isTrusted) return;
+              focusRestoredId = null;
+              const ids = markerThreads.get(marker);
+              port.postMessage({
+                type: ids.length === 1 ? 'colab.render.open-thread' : 'colab.render.open-list',
+                renderId,
+                requestId,
+                id: ids[0],
+              });
+            });
+            return marker;
+          }
           // Until a pass has ended, the page keeps the marks of the one before it. The first range
           // measurement can lay out the whole page (#7744), so every quote is matched before this.
           function drawMarks(ranges, limited) {
-            // Rebuilding markers must not drop an opener that currently owns keyboard focus.
-            const focusedMarkerIds = document.hasFocus()
-              ? markerThreads.get(document.activeElement)
-              : undefined;
-            clear();
+            clearMarks();
             const resolved = [],
               positions = [],
               commented = [];
@@ -3125,12 +3142,14 @@
                   }
               }
               if (positions.length && (!asSheet || innerScroll)) {
-                markers = frameNode('div');
-                markers.dataset.colabHighlight = '';
-                markers.dataset.colabMarkers = '';
-                markers.style.cssText =
-                  'position:absolute;top:0;left:0;width:100%;pointer-events:none;z-index:2147483647';
-                document.body.append(markers);
+                if (!markers?.isConnected) {
+                  markers = frameNode('div');
+                  markers.dataset.colabHighlight = '';
+                  markers.dataset.colabMarkers = '';
+                  markers.style.cssText =
+                    'position:absolute;top:0;left:0;width:100%;pointer-events:none;z-index:2147483647';
+                  document.body.append(markers);
+                }
                 const origin = markers.getBoundingClientRect();
                 // The marker lane is a column at the right edge of the frame, which page-frame.css reserves
                 // on every page from its first paint: a marker never stands on text, and the first thread
@@ -3157,10 +3176,27 @@
                   if (group && middle - group.middle < size + 4) group.items.push(item);
                   else groups.push({ middle, items: [item] });
                 }
-                for (const { middle, items } of groups) {
+                // The marker of the same threads stays the same button: a press that began on it
+                // still ends as its click, and it keeps the keyboard focus (#9672).
+                const markerKey = (ids) => [...ids].sort().join(' ');
+                const drawn = new Map(
+                  [...markers.children].map((node) => [
+                    markerKey(markerThreads.get(node) ?? []),
+                    node,
+                  ]),
+                );
+                const placed = groups.map(({ middle, items }) => {
+                  const ids = items.map((item) => item.id);
+                  const key = markerKey(ids);
+                  const marker = drawn.get(key) ?? markerButton();
+                  drawn.delete(key);
+                  markerThreads.set(marker, ids);
+                  return { marker, middle, items };
+                });
+                for (const node of drawn.values()) node.remove();
+                const focused = [...markers.children].find((node) => node.matches(':focus'));
+                for (const [index, { marker, middle, items }] of placed.entries()) {
                   const top = Math.max(4 - scrollY, middle - size / 2);
-                  const marker = document.createElement('button');
-                  marker.type = 'button';
                   marker.className = 'annotation-number';
                   const [only] = items;
                   const label = items.length === 1 ? String(only.ordinal) : `+${items.length}`;
@@ -3177,28 +3213,20 @@
                     marker.setAttribute('aria-label', 'Open the thread list: ' + marker.title);
                   }
                   marker.style.cssText = `position:absolute;top:${top - origin.top}px;pointer-events:auto;cursor:pointer`;
-                  marker.addEventListener('click', (event) => {
-                    if (event.isTrusted) {
-                      focusRestoredId = null;
-                      port.postMessage(
-                        items.length === 1
-                          ? { type: 'colab.render.open-thread', renderId, requestId, id: only.id }
-                          : { type: 'colab.render.open-list', renderId, requestId, id: only.id },
-                      );
-                    }
-                  });
-                  markers.append(marker);
-                  markerThreads.set(
-                    marker,
-                    items.map((item) => item.id),
-                  );
+                  if (markers.children[index] !== marker)
+                    markers.insertBefore(marker, markers.children[index] ?? null);
                 }
+                // A button that changed its place among the others lost the focus.
+                focused?.focus({ preventScroll: true });
                 // Measure all labels together before positioning any of them.
                 const pills = [...markers.children];
                 const widths = pills.map((marker) => marker.offsetWidth);
                 for (const [index, marker] of pills.entries()) {
                   marker.style.left = `${Math.min(left, viewport - 2 - widths[index]) - origin.left}px`;
                 }
+              } else {
+                markers?.remove();
+                markers = undefined;
               }
               // Unsent first comments are paint only: never add them to anchorRanges, marker
               // hit tests, selected passages, resolved IDs or position feedback.
@@ -3232,16 +3260,6 @@
                 if (pending[state].length)
                   CSS.highlights.set(`colab-unsent-${state}`, new Highlight(...pending[state]));
               paintSelected();
-              if (focusedMarkerIds) {
-                const replacement = [...(markers?.children ?? [])].find((node) => {
-                  const ids = markerThreads.get(node) ?? [];
-                  return (
-                    ids.length === focusedMarkerIds.length &&
-                    ids.every((id) => focusedMarkerIds.includes(id))
-                  );
-                });
-                replacement?.focus({ preventScroll: true });
-              }
             } catch {
               positions.length = 0;
               resolved.length = 0;
