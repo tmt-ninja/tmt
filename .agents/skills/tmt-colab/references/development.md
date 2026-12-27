@@ -164,8 +164,10 @@ embedded assets; restart serve to adopt disk builds.
   fixture requirements in the selected spec and record named skips separately.
   Design-review screenshots go to `COLAB_CAPTURE_DIR` (default
   `<tmpdir>/colab-app-captures`); never hard-code a host path in a spec.
-- `ci.yml`'s gating `colab-chrome` job runs `e2e/chrome.spec.ts` with the built socket fixture
-  and `COLAB_CHROME_REQUIRED=1`, so there a missing fixture fails instead of skipping.
+- `ci.yml`'s gating `colab-chrome` job runs `e2e/chrome.spec.ts` with `COLAB_CHROME_REQUIRED=1`, so there
+  a missing fixture fails instead of skipping. The fixture is the executable from `go/scripts/build-colab.sh`,
+  with the app's production build. Set `COLAB_CHROME_FIXTURE_EXECUTABLE` to its absolute path. Rebuild it after a
+  change to the guidance HTML, its CSS or its recovery script.
 - The `colab-served` job runs `e2e/served.spec.ts` and the native “the door serving
   the TMT app” suite from `e2e/spa-links.spec.ts`. The embedded proof uses a
   task-owned expected-byte copy. `COLAB_SERVE_REQUIRED=1`

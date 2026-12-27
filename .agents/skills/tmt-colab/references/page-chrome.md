@@ -545,8 +545,8 @@ binding replacement; this presentation has no message or recovery capability.
 The read owner and typed failure boundary are defined in [Ask agent](ask-agent.md).
 
 `e2e/chrome.spec.ts` compares header and state-card dimensions, font metrics, state words/colors and window-scroll
-containment across every screen (including the compact one-row page header) at 1440/390/320 in light/dark, including responses
-from the native no-app socket fixture. Short-screen midpoint checks add an inert
+containment across every screen (including the compact one-row page header) at 1440/390/320 in light/dark, including the private
+guidance that the current Pages executable serves. Short-screen midpoint checks add an inert
 scroll probe; their top captures show the natural notice layout.
 `e2e/layout.spec.ts` covers window-scrolled 1440/390 light/dark short/long captures,
 five icons and visible metadata, menus, overlays that preserve page geometry, and focus/Escape.

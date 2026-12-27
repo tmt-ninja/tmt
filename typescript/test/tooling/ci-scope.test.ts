@@ -1329,32 +1329,40 @@ describe('native dependency notices selection', () => {
     );
     expect(chrome).toContain('permissions:\n      contents: read');
     expect(chrome).toContain('persist-credentials: false');
-    const restore = chrome.indexOf('id: socket-cache');
-    const build = chrome.indexOf('      - name: Build the native chrome fixture');
-    const proof = chrome.indexOf('node scripts/colab-native-spec-report.mjs');
-    const save = chrome.indexOf('      - name: Save frozen socket build outputs on main');
-    expect(restore).toBeGreaterThan(0);
-    expect(build).toBeGreaterThan(restore);
-    expect(proof).toBeGreaterThan(build);
-    expect(save).toBeGreaterThan(proof);
+    // Every run builds the shipped executable from this commit, in the order of these steps.
+    const steps = [
+      '      - name: Set up Go for the shipped executable\n        uses: ./.github/actions/setup-go-toolchain\n        with:\n          go-mod: go/go.mod\n',
+      '      - name: Restore Go modules and trimpath build cache\n',
+      '      - name: Build the native chrome fixture\n        id: fixture\n        shell: bash\n        run: |\n          set -euo pipefail\n',
+      '      - name: Reserve root disk headroom for chrome artifacts\n',
+      'node scripts/colab-native-spec-report.mjs',
+    ].map((step) => chrome.indexOf(step));
+    expect(steps[0]).toBeGreaterThan(0);
+    expect(steps).toEqual([...steps].sort((left, right) => left - right));
+    const [, restore, build, built] = steps;
+    // The writer's cache, read only: the job never saves it.
     const cache = chrome.slice(restore, build);
     expect(cache).toContain(
-      "uses: actions/cache/restore@v4\n        continue-on-error: true\n        env:\n          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'"
+      "uses: actions/cache/restore@v4\n        continue-on-error: true\n        env:\n          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'\n        with:\n"
     );
-    expect(cache).toContain('path: chrome-reference/rust/target');
-    expect(cache).toContain(
-      'key: colab-socket-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ steps.reference.outputs.commit }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_INCREMENTAL }}'
-    );
+    const shared = job('native-process-build')
+      .split(' - &go-native-cache-restore\n')[1]
+      .split('        with:\n')[1]
+      .split('\n      - ')[0];
+    expect(shared).toContain('key: go-native-ci-v1-');
+    expect(cache).toContain(`        with:\n${shared}\n`);
     expect(cache).not.toContain('restore-keys');
-    expect(chrome.slice(build, proof)).not.toContain('socket-cache');
-    expect(chrome.slice(save)).toContain(
-      "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.socket-cache.outputs.cache-primary-key != '' && steps.socket-cache.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4\n        continue-on-error: true"
-    );
-    expect(chrome.slice(save)).toContain(
-      'path: chrome-reference/rust/target\n          key: ${{ steps.socket-cache.outputs.cache-primary-key }}'
-    );
-    expect(chrome).toContain('--manifest-path chrome-reference/rust/Cargo.toml');
-    expect(chrome).toContain('-p tmt-colab --test socket --no-run --message-format=json');
+    expect(chrome.match(/actions\/cache\/save@/g)).toHaveLength(1);
+    const fixture = chrome.slice(build, built);
+    const producers = [
+      '(cd typescript && pnpm --filter @tmt/colab-app --fail-if-no-match build:bundles)\n',
+      'executable="$RUNNER_TEMP/colab-chrome-native/tmt-page"\n',
+      'sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist "$executable" "$(cat go/internal/colabcmd/VERSION)"\n',
+      'test -x "$executable"\n',
+      'echo "executable=$executable" >> "$GITHUB_OUTPUT"\n',
+    ].map((line) => fixture.indexOf(line));
+    expect(producers[0]).toBeGreaterThan(0);
+    expect(producers).toEqual([...producers].sort((left, right) => left - right));
     expect(chrome).toContain(
       'key: colab-chrome-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}'
     );
@@ -1381,12 +1389,9 @@ describe('native dependency notices selection', () => {
     );
     expect(chrome).toContain('e2e/chrome.spec.ts --list --reporter=json');
     expect(chrome).toContain('e2e/chrome.spec.ts --workers=1 --reporter=list,json');
-    // Only the socket cache restore and save can fail without failing the job.
-    expect(chrome.match(/continue-on-error/g)).toHaveLength(2);
+    // Only the Go cache restore can fail without failing the job.
+    expect(chrome.match(/continue-on-error/g)).toHaveLength(1);
     expect(chrome).not.toMatch(/--retries|sleep /);
-    expect(chrome.indexOf('sh scripts/install-ci-rust.sh ')).toBeLessThan(
-      chrome.indexOf('cargo test --locked --manifest-path chrome-reference/rust/Cargo.toml')
-    );
     expect(ci).toContain(
       "      colab_chrome: ${{ steps.mainfull.outputs.colab_chrome || steps.scope.outputs.colab_chrome || steps.queue.outputs.colab_chrome || 'false' }}"
     );
@@ -4290,7 +4295,7 @@ describe('CI diff and command integration', () => {
   });
 
   // The chrome fixture mounts the real router and pages, so any app input selects the gating job,
-  // alongside the four native files that render or capture the fallback chrome.
+  // alongside the four native files that build, serve and check the fallback chrome.
   it.each([
     'go/scripts/build-colab.sh',
     'go/internal/adapters/colab/serve/ipc.go',
@@ -5907,13 +5912,27 @@ describe('required CI gate', () => {
       expect(body).toContain("!cancelled() && needs.changes.outputs.verify != 'false'");
     }
   });
-  it('keeps the independently pinned socket fixture outside the product tree', () => {
+  it('feeds the Pages chrome spec from the current source, never a pinned or stored copy', () => {
     const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
-    expect(ci).toContain(
-      'ref: 1e9574057bc952de5a39f7993209a4660060f6b6\n          path: chrome-reference\n          persist-credentials: false'
-    );
-    expect(ci).toContain('--manifest-path chrome-reference/rust/Cargo.toml');
+    const chrome = ci.split('\n  colab-chrome:\n')[1].split(/\n {2}[a-z0-9-]+:\n/)[0];
+    // One checkout, of the commit under test: no reference, other path or artifact.
+    expect(chrome.match(/uses: actions\/checkout@/g)).toHaveLength(1);
+    expect(chrome).not.toMatch(/^ +(?:ref|repository): |chrome-reference|download-artifact/m);
+    expect(chrome).not.toMatch(/cargo|rustc|rustup|install-ci-rust|CARGO_/);
     expect(ci).not.toMatch(/cargo (?:fetch|clippy)|workspace-partitions/);
+    const spec = readFileSync(
+      new URL('../../../extensions/tmt-colab/typescript/app/e2e/chrome.spec.ts', import.meta.url),
+      'utf8'
+    );
+    // The HTML, stylesheet and recovery script are the executable's own answers.
+    expect(spec).toContain("spawn(executable, ['serve', '--json']");
+    for (const answer of [
+      "private: await nativeGet(socket, '/')",
+      "public: await nativeGet(socket, '/p/00000000', { 'tmt-mount': nativeMount })",
+      "css: await nativeGet(socket, '/assets/chrome.css')",
+      "script: await nativeGet(socket, '/assets/recovery.js')",
+    ])
+      expect(spec).toContain(answer);
   });
   it('retains failure traces without enabling video recording', () => {
     const source = readFileSync(
@@ -7245,7 +7264,7 @@ describe('browser UI gallery gate', () => {
     const chromiumSteps = (text: string) =>
       text.slice(
         text.indexOf('      - name: Point Playwright'),
-        text.indexOf('      - name: Install pinned Rust toolchain')
+        text.indexOf('      - name: Set up Go for the shipped executable')
       );
     expect(browser).toContain(
       "if: needs.changes.outputs.browser_ui == 'true' && !contains(needs.changes.outputs.reused, '|browser-ui|')"

@@ -427,8 +427,8 @@ jobs:
       - name: Recover Pages after replacing its container
         run: node extensions/tmt-colab/scripts/container-recovery.mjs
 
-  # The cross-screen chrome spec needs the native socket test executable that renders the fallback
-  # chrome. It gates through `Native package matrix`: selected means success, a missing fixture fails.
+  # The cross-screen chrome spec needs the current Pages executable, which serves the private
+  # guidance. It gates through `Native package matrix`: selected means success, a missing fixture fails.
   colab-chrome:
     name: Pages chrome spec (Chromium)
     needs: changes
@@ -438,9 +438,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-    env:
-      CARGO_PROFILE_DEV_DEBUG: 0
-      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
         with:
@@ -471,38 +468,33 @@ jobs:
         with:
           path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
           key: ${{ steps.browsers.outputs.cache-primary-key }}
-      - name: Install pinned Rust toolchain
-        id: rust
-        run: |
-          sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
-          version=$(rustc --version)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Check out the frozen socket fixture alongside the current browser tests
-        id: reference
-        uses: actions/checkout@v4
+      - name: Set up Go for the shipped executable
+        uses: ./.github/actions/setup-go-toolchain
         with:
-          ref: 1e9574057bc952de5a39f7993209a4660060f6b6
-          path: chrome-reference
-          persist-credentials: false
-      - name: Restore frozen socket build outputs
-        id: socket-cache
+          go-mod: go/go.mod
+      # Native process build writes this cache; a miss only makes the build below slower.
+      - name: Restore Go modules and trimpath build cache
         uses: actions/cache/restore@v4
         continue-on-error: true
         env:
           SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
         with:
-          path: chrome-reference/rust/target
-          key: colab-socket-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ steps.reference.outputs.commit }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_INCREMENTAL }}
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-native-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
       - name: Build the native chrome fixture
         id: fixture
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked --manifest-path chrome-reference/rust/Cargo.toml -j 2 -p tmt-colab --test socket --no-run --message-format=json > "$RUNNER_TEMP/chrome-fixture-build.json"
-          executable="$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "socket" and .executable != null) | .executable' "$RUNNER_TEMP/chrome-fixture-build.json")"
+          # The bundles only: Code quality runs the app's generator and type checks on every commit.
+          (cd typescript && pnpm --filter @tmt/colab-app --fail-if-no-match build:bundles)
+          executable="$RUNNER_TEMP/colab-chrome-native/tmt-page"
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist "$executable" "$(cat go/internal/colabcmd/VERSION)"
           test -x "$executable"
           echo "executable=$executable" >> "$GITHUB_OUTPUT"
-      # #4742: this job uses Node/Rust, never the preinstalled mobile/.NET/Haskell SDKs.
+      # #4742: this job uses Node/Go, never the preinstalled mobile/.NET/Haskell SDKs.
       - name: Reserve root disk headroom for chrome artifacts
         timeout-minutes: 2
         shell: bash
@@ -553,13 +545,6 @@ jobs:
             pnpm --filter @tmt/colab-app --fail-if-no-match test:browser e2e/chrome.spec.ts --list --reporter=json
           pnpm --filter @tmt/colab-app --fail-if-no-match test:browser e2e/chrome.spec.ts --workers=1 --reporter=list,json,../../../../design/browser-ui/e2e/web-server-reporter.ts --output "$RUNNER_TEMP/colab-chrome-results/traces"
           node scripts/colab-native-spec-report.mjs "$RUNNER_TEMP/colab-chrome-results/list.json" "$PLAYWRIGHT_JSON_OUTPUT_FILE"
-      - name: Save frozen socket build outputs on main
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.socket-cache.outputs.cache-primary-key != '' && steps.socket-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        continue-on-error: true
-        with:
-          path: chrome-reference/rust/target
-          key: ${{ steps.socket-cache.outputs.cache-primary-key }}
       - name: Record browser disk usage after failure
         if: failure()
         run: |

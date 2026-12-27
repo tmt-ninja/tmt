@@ -1,10 +1,9 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { request } from 'node:http';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync } from 'node:fs';
-import { access, mkdir, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { fittingCharacters } from './header-title.js';
 import { expect, test, type Page } from '@playwright/test';
 import tokens from '../../../../../design/tokens/tokens.json' with { type: 'json' };
@@ -29,13 +28,36 @@ const screens: Screen[] = [
 const captureDirectory =
   process.env.COLAB_CHROME_CAPTURE_DIR ??
   fileURLToPath(new URL('../test-results/chrome-captures/', import.meta.url));
-const run = promisify(execFile);
-const nativeResponses = ['private', 'recovery', 'public-recovery', 'owner', 'css'];
+const nativeMount = '/r/abcdefghijklmnop/x/colab/';
+type NativeResponse = { status: number; headers: Record<string, string>; body: Buffer };
 // One setup serves every test of this file: they run in order on one worker (#8192).
 test.describe.configure({ mode: 'default' });
 
-let nativeDirectory: string;
-let nativeFixture: ReturnType<typeof run> | undefined;
+let nativeRoot: string | undefined;
+let nativeServer: ChildProcess | undefined;
+/** What the current Pages executable answers a browser it does not know, with its own files. */
+let native: Record<'private' | 'public' | 'css' | 'script', NativeResponse>;
+
+function nativeGet(socketPath: string, path: string, headers: Record<string, string> = {}) {
+  return new Promise<NativeResponse>((resolve, reject) => {
+    request({ socketPath, path, headers }, (reply) => {
+      const parts: Buffer[] = [];
+      reply.on('data', (part: Buffer) => parts.push(part));
+      reply.on('error', reject);
+      reply.on('end', () =>
+        resolve({
+          status: reply.statusCode!,
+          headers: Object.fromEntries(
+            Object.entries(reply.headers).map(([name, value]) => [name, String(value)]),
+          ),
+          body: Buffer.concat(parts),
+        }),
+      );
+    })
+      .on('error', reject)
+      .end();
+  });
+}
 
 test.beforeAll(async () => {
   const executable = process.env.COLAB_CHROME_FIXTURE_EXECUTABLE;
@@ -44,60 +66,79 @@ test.beforeAll(async () => {
     expect(executable, 'COLAB_CHROME_REQUIRED needs the native chrome fixture').toBeTruthy();
   test.skip(
     !executable,
-    'Needs the native chrome fixture: build the socket test and set COLAB_CHROME_FIXTURE_EXECUTABLE',
+    'Needs the native chrome fixture: run go/scripts/build-colab.sh and set COLAB_CHROME_FIXTURE_EXECUTABLE',
   );
   if (!executable) return;
-  nativeDirectory = mkdtempSync(join(tmpdir(), 'colab-chrome-'));
-  const fixture = run(executable, ['--exact', 'chrome_browser_responses', '--ignored'], {
-    env: { ...process.env, COLAB_CHROME_FIXTURE_DIR: nativeDirectory },
-    maxBuffer: 65536,
-  });
-  nativeFixture = fixture;
-  // The native test supplies the responses and verifies its own socket teardown before exiting.
+  // A short root: the server refuses a socket path that is too long.
+  const root = (nativeRoot = await mkdtemp('/tmp/colab-chrome-'));
+  // Only core's storage-root answer is simulated: `node api` stands in for `tmt api`.
+  await writeFile(
+    `${root}/api`,
+    `console.log(${JSON.stringify(JSON.stringify({ dataRoot: root }))})`,
+  );
+  const server = (nativeServer = spawn(executable, ['serve', '--json'], {
+    cwd: root,
+    env: { ...process.env, TMT_EXECUTABLE: process.execPath },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }));
+  let stderr = '';
+  server.stderr!.on('data', (bytes: Buffer) => (stderr = (stderr + bytes).slice(-8192)));
+  const exited = once(server, 'exit') as Promise<[number | null, string | null]>;
   // Playwright bounds this hook, and afterAll reaps the child if the hook is interrupted.
-  try {
-    await fixture;
-  } catch (error) {
-    const { signalCode, exitCode } = fixture.child;
-    const outcome = signalCode ? `signal ${signalCode}` : `exit code ${exitCode ?? 'unavailable'}`;
-    throw new Error(`Native chrome fixture failed (${outcome})`, { cause: error });
-  }
-  await Promise.all(nativeResponses.map((name) => access(join(nativeDirectory, `${name}.json`))));
+  const [line] = await Promise.race([
+    once(createInterface({ input: server.stdout! }), 'line'),
+    exited.then(([code, signal]) => {
+      throw new Error(
+        `Native chrome fixture ended before it served (${signal ?? code}): ${stderr}`,
+      );
+    }),
+  ]);
+  const { socket } = JSON.parse(String(line)) as { socket: string };
+  native = {
+    private: await nativeGet(socket, '/'),
+    public: await nativeGet(socket, '/p/00000000', { 'tmt-mount': nativeMount }),
+    css: await nativeGet(socket, '/assets/chrome.css'),
+    script: await nativeGet(socket, '/assets/recovery.js'),
+  };
+  for (const [name, response] of Object.entries(native)) expect(response.status, name).toBe(200);
+  server.kill('SIGTERM');
+  expect(await exited, stderr).toEqual([0, null]);
+  await expect(access(socket)).rejects.toThrow();
   await mkdir(captureDirectory, { recursive: true });
 });
 test.afterAll(async () => {
-  if (nativeFixture) {
-    const { child } = nativeFixture;
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-    await nativeFixture.catch(() => undefined);
+  if (nativeServer?.pid && nativeServer.exitCode === null && nativeServer.signalCode === null) {
+    const exited = once(nativeServer, 'exit');
+    nativeServer.kill('SIGKILL');
+    await exited;
   }
-  if (nativeDirectory) await rm(nativeDirectory, { recursive: true, force: true });
+  if (nativeRoot) await rm(nativeRoot, { recursive: true, force: true });
 });
 
-async function nativeScreen(page: Page, name: 'private' | 'owner') {
-  const response = JSON.parse(await readFile(`${nativeDirectory}/${name}.json`, 'utf8')) as {
-    headers: Record<string, string>;
-    body: string;
-  };
-  const css = JSON.parse(await readFile(`${nativeDirectory}/css.json`, 'utf8')) as typeof response;
-  expect(response.headers['content-security-policy']).not.toContain('unsafe-inline');
-  expect(css.headers['content-security-policy']).toBe(response.headers['content-security-policy']);
-  await page.route('**/native-chrome/assets/chrome.css', (route) => route.fulfill(css));
-  await page.route('**/native-chrome/', (route) => route.fulfill(response));
+/** The served guidance at `path`, with the stylesheet and recovery script of the same executable. */
+async function serveNative(page: Page, path: string, response: NativeResponse) {
+  const policy = response.headers['content-security-policy'];
+  expect(policy).toContain("script-src 'self'; style-src 'self'");
+  expect(policy).not.toContain('unsafe-inline');
+  for (const file of [native.css, native.script])
+    expect(file.headers['content-security-policy']).toBe(policy);
+  await page.route('**/assets/chrome.css', (route) => route.fulfill(native.css));
+  await page.route('**/assets/recovery.js', (route) => route.fulfill(native.script));
+  await page.route(`**${path}`, (route) => route.fulfill(response));
+}
+
+/** Private guidance away from a mount: its script has nothing to reopen and shows the guidance. */
+async function nativeScreen(page: Page) {
+  await serveNative(page, '/native-chrome/', native.private);
   await page.goto('/native-chrome/');
-  await expect(page.locator('.guidance-card')).toBeVisible();
-  if (name === 'owner') {
-    await expect(page.locator('.guidance-mark')).toHaveAttribute('fill', 'none');
-    await expect(page.locator('.tmt-ui-notice-mark')).toContainText('Update needed');
-    await expect(page.locator('.tmt-ui-notice-heading')).toHaveText(
-      'Update Work to open this page',
-    );
-    await expect(page.locator('.guidance-detail')).toContainText('You are signed in as Laptop.');
-    await expect(page.locator('.guidance-detail')).toContainText('tmt extension upgrade colab');
-    await expect(page.locator('.guidance-detail')).not.toContainText('Build the app:');
-  } else {
-    await expect(page.locator('.guidance-mark circle')).toBeVisible();
-  }
+  await expect(page.locator('#colab-guidance')).toBeVisible();
+  await expect(page.locator('#colab-guidance')).toHaveText('Reopen the page to try again.');
+  await expect(page.locator('#colab-recovery-status')).toBeHidden();
+  await expect(page.locator('.guidance-card .tmt-ui-notice-heading')).toHaveText(
+    'Could not reconnect',
+  );
+  await expect(page.locator('.guidance-mark circle')).toBeVisible();
+  await expect(page.locator('.tmt-ui-header .tmt-ui-brand svg.tmt-brand-mark')).toBeVisible();
 }
 
 async function metrics(page: Page) {
@@ -189,10 +230,10 @@ for (const width of [1440, 390, 320])
       const references = new Map<boolean, { background?: unknown }>();
       let cardReference: unknown;
       let actionReference: unknown;
-      for (const screen of [...screens, 'rust-private', 'rust-owner'] as const) {
+      for (const screen of [...screens, 'private'] as const) {
         await test.step(screen, async () => {
-          if (screen === 'rust-private' || screen === 'rust-owner') {
-            await nativeScreen(page, screen === 'rust-private' ? 'private' : 'owner');
+          if (screen === 'private') {
+            await nativeScreen(page);
           } else {
             await page.goto('/');
             await page.evaluate(async (screen) => {
@@ -200,7 +241,16 @@ for (const width of [1440, 390, 320])
               await (await import(path)).mount(screen);
             }, screen);
             if (screen === 'archived') {
-              await page.getByRole('tab', { name: /^Archived/ }).click();
+              const archived = page
+                .locator('#chrome-fixture')
+                .getByRole('tab', { name: /^Archived/ });
+              await expect(archived).toBeVisible();
+              await archived.click();
+              // The tab shows its pages: a row, and not the empty message.
+              await expect(
+                page.locator('#chrome-fixture .page-list-table [data-page-id]:visible').first(),
+              ).toContainText('Release notes');
+              await expect(page.getByText('No archived pages.', { exact: true })).toHaveCount(0);
             }
             if (screen === 'page' || screen === 'reader') {
               await expect(page.locator('iframe')).toHaveAttribute('data-scroll-mode', 'window');
@@ -291,14 +341,11 @@ for (const width of [1440, 390, 320])
             });
             cardReference ??= geometry;
             expect(geometry, `${screen} state card`).toEqual(cardReference);
-            const role =
-              screen === 'rust-owner'
-                ? 'waiting'
-                : screen.includes('opening')
-                  ? 'waiting'
-                  : screen === 'reader-ended' || screen === 'rust-private'
-                    ? 'muted'
-                    : 'blocked';
+            const role = screen.includes('opening')
+              ? 'waiting'
+              : screen === 'reader-ended' || screen === 'private'
+                ? 'muted'
+                : 'blocked';
             const color = await page.evaluate((role) => {
               const probe = document.createElement('span');
               probe.style.color =
@@ -316,15 +363,13 @@ for (const width of [1440, 390, 320])
             await expect(card).toHaveCSS('border-top-width', '1px');
             await expect(card).toHaveCSS('border-radius', tokens.browser.metric['radius-card']);
             const stateWord =
-              screen === 'rust-owner'
-                ? 'Update needed'
-                : screen === 'rust-private'
-                  ? 'not connected'
-                  : screen.includes('opening')
-                    ? 'opening'
-                    : screen === 'reader-ended'
-                      ? 'ended'
-                      : 'failed';
+              screen === 'private'
+                ? 'not connected'
+                : screen.includes('opening')
+                  ? 'opening'
+                  : screen === 'reader-ended'
+                    ? 'ended'
+                    : 'failed';
             await expect(card.locator('.tmt-ui-notice-mark')).toContainText(stateWord);
             await expect(card.locator('h2')).not.toBeEmpty();
             await expect(card.locator('.tmt-ui-notice-eyebrow')).not.toBeEmpty();
@@ -436,27 +481,6 @@ test('the Archived tab filters archived pages with a tab, not a native checkbox'
   await expect(rows.first()).toContainText('Release notes');
   await expect(all).toBeFocused();
 });
-
-for (const width of [1440, 390, 320])
-  for (const theme of ['light', 'dark'] as const)
-    test(`archived tab captures: ${width}px ${theme}`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 700 });
-      await page.emulateMedia({ colorScheme: theme });
-      await page.addInitScript((theme) => {
-        document.documentElement.dataset.theme = theme;
-      }, theme);
-      await page.goto('/');
-      await page.evaluate(async () => {
-        const path = '/test/chrome-browser.tsx';
-        await (await import(path)).mount('archived');
-      });
-      const archived = page.locator('#chrome-fixture').getByRole('tab', { name: /^Archived/ });
-      await expect(archived).toBeVisible();
-      await page.screenshot({ path: `/tmp/1716-${width}-${theme}-off.png` });
-      await archived.click();
-      await expect(page.getByText('No archived pages.', { exact: true })).toHaveCount(0);
-      await page.screenshot({ path: `/tmp/1716-${width}-${theme}-on.png` });
-    });
 
 for (const width of [1440, 390, 320])
   for (const theme of ['light', 'dark'] as const)
@@ -642,7 +666,7 @@ for (const width of [1440, 390, 320])
       }
     });
 
-// Use actual socket-produced HTML with the production recovery entry, never a React stand-in.
+// Use the executable's own HTML, headers and recovery script, never a React stand-in.
 for (const entry of ['restart', 'public'] as const) {
   for (const [cause, sentence, pairing] of [
     ['unpaired', 'This browser is not paired with Remote for this page.', true],
@@ -663,17 +687,8 @@ for (const entry of ['restart', 'public'] as const) {
     test(`native ${entry} recovery ${cause} offers only evidence-based guidance`, async ({
       page,
     }) => {
-      const mount = '/r/abcdefghijklmnop/x/colab/';
-      const path = entry === 'restart' ? mount : '/page';
-      const response = JSON.parse(
-        await readFile(
-          `${nativeDirectory}/${entry === 'restart' ? 'recovery' : 'public-recovery'}.json`,
-          'utf8',
-        ),
-      );
-      const css = JSON.parse(await readFile(`${nativeDirectory}/css.json`, 'utf8'));
-      await page.route('**/assets/chrome.css', (route) => route.fulfill(css));
-      await page.route(`**${path}`, (route) => route.fulfill(response));
+      const path = entry === 'restart' ? nativeMount : '/page';
+      await serveNative(page, path, entry === 'restart' ? native.private : native.public);
       await page.route('**/sdk/remote-v1.js*', (route) =>
         route.fulfill({
           contentType: 'text/javascript',
@@ -691,13 +706,13 @@ for (const entry of ['restart', 'public'] as const) {
         }),
       );
       if (entry === 'public' && cause === 'capacity') {
-        await page.route(`**${mount}index.html`, (route) =>
+        await page.route(`**${nativeMount}index.html`, (route) =>
           route.fulfill({
             contentType: 'text/html',
             body: '<script type="module" src="./assets/fixture-capacity.js"></script>',
           }),
         );
-        await page.route(`**${mount}assets/fixture-capacity.js`, (route) =>
+        await page.route(`**${nativeMount}assets/fixture-capacity.js`, (route) =>
           route.fulfill({
             contentType: 'text/javascript',
             body: 'document.body.dataset.appLoaded = "true";',
