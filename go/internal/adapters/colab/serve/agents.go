@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -37,7 +39,9 @@ var errIdentities = errors.New("COLAB_IDENTITIES_UNAVAILABLE")
 
 // Read both Core answers before making any change. Missing observations
 // must never be interpreted as an empty roster or a person who is an agent.
-func savedAgents(ctx context.Context, core string) ([]savedAgent, error) {
+// listed has every row of the answer: an agent is gone only if none is about it.
+// A list with an ID twice, in rows of any kind, contradicts itself.
+func savedAgents(ctx context.Context, core string) (agents []savedAgent, listed map[string]string, err error) {
 	var list struct {
 		Identities []struct {
 			ID, Name, Lifetime string
@@ -45,32 +49,39 @@ func savedAgents(ctx context.Context, core string) ([]savedAgent, error) {
 		}
 	}
 	if err := readIdentities(ctx, core, &list); err != nil || list.Identities == nil {
-		return nil, errIdentities
+		return nil, nil, errIdentities
 	}
 	var person struct{ Person *struct{ IdentityID string } }
 	if ok, _ := callCore(ctx, core, "user.person", object{}, &person, 1<<20); !ok || person.Person != nil && !colabmodel.ValidCoreID(person.Person.IdentityID) {
-		return nil, errIdentities
+		return nil, nil, errIdentities
 	}
-	var agents []savedAgent
-	seen := map[string]bool{}
+	listed = map[string]string{}
 	for _, row := range list.Identities {
-		if !colabmodel.ValidCoreID(row.ID) || row.Lifetime == "" {
-			return nil, errIdentities
+		if _, twice := listed[row.ID]; twice || !colabmodel.ValidCoreID(row.ID) || row.Lifetime == "" {
+			return nil, nil, errIdentities
 		}
+		listed[row.ID] = row.Name
 		if row.Lifetime != "saved" || row.Retired || person.Person != nil && person.Person.IdentityID == row.ID {
 			continue
 		}
 		a := savedAgent{row.ID, row.Name}
-		if !a.valid() || seen[a.ID] {
-			return nil, errIdentities
+		if !a.valid() {
+			return nil, nil, errIdentities
 		}
-		seen[a.ID] = true
 		agents = append(agents, a)
 	}
-	return agents, nil
+	return agents, listed, nil
 }
 
 type agentPage struct{ id, name, title, revision string }
+
+// holdPage notes the first unarchived page that is bound to an agent.
+func holdPage(held map[string]agentPage, id string, v *page.View) {
+	m, _ := v.Content["meta"].(object)
+	if a := boundAgent(v); a.ID != "" && held[a.ID].id == "" {
+		held[a.ID] = agentPage{id, a.Name, str(m["title"]), v.Revision}
+	}
+}
 
 func agentParents(ctx context.Context, core string, teams map[string]string) (map[string]string, error) {
 	parents := map[string]string{}
@@ -99,11 +110,12 @@ func agentParents(ctx context.Context, core string, teams map[string]string) (ma
 }
 
 // SyncAgents uses the same signed local writes and live owner IPC as the CLI.
-// A cleared, archived or deleted deterministic page is never recreated.
+// A cleared, archived or deleted deterministic page is never recreated. Pages
+// that it archives or brings back have a row only when there are any.
 func SyncAgents(ctx context.Context, root, exe, core string) (object, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	agents, err := savedAgents(ctx, core)
+	agents, listed, err := savedAgents(ctx, core)
 	if err != nil {
 		return nil, err
 	}
@@ -115,12 +127,15 @@ func SyncAgents(ctx context.Context, root, exe, core string) (object, error) {
 	held := map[string]agentPage{}
 	existing := map[string]string{}
 	teams := map[string]string{}
+	var gone, back []savedAgent
 	err = ReadLocal(ctx, root, exe, func(o *page.Owner) error {
 		c, err := o.Store.Catalog(ctx, o.Key)
 		if err != nil {
 			return err
 		}
 		space = c.Space
+		var w page.Writer
+		w.ID, w.Seed, _ = o.Store.LocalWriter(ctx, o.Key) // without it no page counts as empty
 		for _, p := range c.Pages {
 			if p.Topic {
 				continue
@@ -134,16 +149,30 @@ func SyncAgents(ctx context.Context, root, exe, core string) (object, error) {
 			if err != nil {
 				return err
 			}
-			m, _ := v.Content["meta"].(object)
-			if a := boundAgent(v); a.ID != "" && held[a.ID].id == "" {
-				held[a.ID] = agentPage{p.ID, a.Name, str(m["title"]), v.Revision}
+			holdPage(held, p.ID, v)
+			if a := boundAgent(v); a.ID != "" && p.ID == ownAgentPage(space, a.ID) {
+				if _, here := listed[a.ID]; !here {
+					// In doubt it stays, and the owner looks at it again.
+					if empty, err := o.AgentPageEmpty(ctx, v, w); err == nil && empty {
+						gone = append(gone, a)
+					}
+				}
 			}
+			m, _ := v.Content["meta"].(object)
 			if team := str(m["team"]); team != "" && teams[team] == "" {
 				teams[team] = p.ID
 			}
 		}
+		for _, agent := range slices.Sorted(maps.Keys(listed)) {
+			if id := ownAgentPage(space, agent); existing[id] == "archived" && held[agent].id == "" {
+				// Without an answer the page stays archived.
+				if ours, err := o.Store.AgentArchived(ctx, id); err == nil && ours {
+					back = append(back, savedAgent{agent, listed[agent]})
+				}
+			}
+		}
 		for _, a := range agents {
-			id := newPageID(space, workID("agent-page", space, a.ID))
+			id := ownAgentPage(space, a.ID)
 			if existing[id] != "" {
 				continue
 			}
@@ -163,11 +192,39 @@ func SyncAgents(ctx context.Context, root, exe, core string) (object, error) {
 	if err != nil {
 		return nil, err
 	}
+	pages := goneAgents{root, exe, space, report}
+	failed := map[string]bool{}
+	for _, a := range back {
+		if ctx.Err() != nil {
+			return report, nil // the next run goes on
+		}
+		moved, err := pages.move(ctx, "agent.restore", "restored", a)
+		if moved {
+			// From here on it is a page like any other of an agent in the list.
+			id := ownAgentPage(space, a.ID)
+			err = ReadLocal(ctx, root, exe, func(o *page.Owner) error {
+				v, err := o.Read(ctx, id)
+				if err != nil || v.Archived() {
+					return err
+				}
+				existing[id] = "unbound"
+				holdPage(held, id, v)
+				return nil
+			})
+		}
+		if err != nil {
+			failed[a.ID] = true
+			pages.fail(a, err)
+		}
+	}
 	var parents map[string]string
 	var rosterErr error
 	for _, a := range agents {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if failed[a.ID] {
+			continue
 		}
 		op := workID("agent-page", space, a.ID)
 		id := newPageID(space, op)
@@ -210,6 +267,14 @@ func SyncAgents(ctx context.Context, root, exe, core string) (object, error) {
 		}
 		row["pageId"] = id
 		report[group] = append(report[group].([]object), row)
+	}
+	for _, a := range gone {
+		if ctx.Err() != nil {
+			break // the next run goes on
+		}
+		if _, err := pages.move(ctx, "agent.archive", "archived", a); err != nil {
+			pages.fail(a, err)
+		}
 	}
 	return report, nil
 }

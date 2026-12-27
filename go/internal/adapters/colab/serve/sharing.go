@@ -371,13 +371,6 @@ func (s *Server) sharingView(ctx context.Context, id string) (object, error) {
 	return view, nil
 }
 
-// held reports whether anything holds the page or waits for it.
-func (l *pageLocks) held(page string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.pages[page] != nil
-}
-
 func (s *Server) sharedPage(id string) (p shares.Page, w shares.Workspace, err error) {
 	list, err := shares.Read(s.root)
 	if err != nil {

@@ -99,3 +99,10 @@ func (l *pageLocks) lock(page string) func() {
 		l.rank.release()
 	}
 }
+
+// held reports whether anything holds the page or waits for it.
+func (l *pageLocks) held(page string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.pages[page] != nil
+}

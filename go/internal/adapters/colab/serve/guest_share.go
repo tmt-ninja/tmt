@@ -129,7 +129,9 @@ func (s *Server) inviteGuest(ctx context.Context, page, name string) (string, er
 	if !colabmodel.ValidGeneratedID(invite.MemberID) || !strings.HasPrefix(invite.URL, "https://") {
 		return "", errors.New("Remote's invitation could not be read")
 	}
+	s.writer.Lock() // nobody archives the page as an empty one meanwhile
 	err = s.owner.Pages.Local.InviteGuest(ctx, pagestore.Guest{Member: invite.MemberID, Page: page, Name: name, Invite: invite.InviteID, Expires: invite.ExpiresAtMs, Invited: uint64(time.Now().UnixMilli())})
+	s.writer.Unlock()
 	if err != nil {
 		// Without the grant the invitation opens nothing. Leave none behind.
 		s.revokeMember(context.WithoutCancel(ctx), invite.MemberID)

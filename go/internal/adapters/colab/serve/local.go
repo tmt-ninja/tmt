@@ -254,6 +254,8 @@ func ManageWithAssets(ctx context.Context, root, exe string, m Management, tree 
 				return "", nil, errTopicLocked
 			case spaceFull:
 				return "", nil, colabstore.ErrSpaceFull
+			case agentPageKept.code:
+				return "", nil, colabstore.ErrAgentPageKept
 			case "STOPPED":
 				return "", nil, colabstore.ErrUnsigned
 			case "CAPACITY":

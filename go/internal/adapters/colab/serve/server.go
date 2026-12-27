@@ -104,7 +104,7 @@ func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...open
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{lock: lock, owner: &page.Owner{}, peers: map[*peer]bool{}, pending: map[string]pendingSave{}, closed: make(chan struct{}), door: "unavailable", edits: pageLocks{rank: pageRank}, sharing: pageLocks{rank: sharingRank}, filesWithin: 30 * time.Second, shareAnswer: 10 * time.Second}
+	s := &Server{root: root, lock: lock, owner: &page.Owner{}, peers: map[*peer]bool{}, pending: map[string]pendingSave{}, closed: make(chan struct{}), door: "unavailable", edits: pageLocks{rank: pageRank}, sharing: pageLocks{rank: sharingRank}, filesWithin: 30 * time.Second, shareAnswer: 10 * time.Second}
 	ok := false
 	defer func() {
 		if !ok {

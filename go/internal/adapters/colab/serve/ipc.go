@@ -284,12 +284,13 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device, home 
 				return nil, page.ErrAgentTaken
 			}
 		}
-		who := agent.identity()
-		content := object{"meta": object{"title": agent.Name, "pageType": "blocks", "owner": who, "agent": who}, "html": "", "blocks": object{}}
-		if err := s.owner.Create(ctx, m.Page, s.local, content); err != nil {
+		if err := s.owner.Create(ctx, m.Page, s.local, page.AgentContent(agent.ID, agent.Name)); err != nil {
 			return nil, err
 		}
 		return object{"pageId": m.Page}, nil
+	}
+	if m.Operation == "agent.archive" || m.Operation == "agent.restore" {
+		return s.moveAgentPage(ctx, m, payload, catalog)
 	}
 	if m.Operation == "page.create" {
 		var create Create

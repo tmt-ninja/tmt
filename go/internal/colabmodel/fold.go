@@ -194,6 +194,11 @@ func (v *VerifiedLog) Fold(page string) (*Authority, error) {
 	return a, nil
 }
 
+// WasArchived reports whether the page was archived at any time.
+func (a *Authority) WasArchived() bool {
+	return slices.ContainsFunc(a.policies, func(p policyFrom) bool { return p.Archived })
+}
+
 // policyAt is the page's policy once the statement at a revision has applied.
 func (a *Authority) policyAt(revision uint64) PagePolicy {
 	i := len(a.policies) - 1

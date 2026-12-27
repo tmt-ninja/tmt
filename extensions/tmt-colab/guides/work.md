@@ -79,7 +79,9 @@ agent page goes under its squad's Work page when exactly one squad room lists th
 otherwise it starts at the top. A renamed agent's page follows the new name. An archived or deleted
 agent page is not made again: bind another page with `tmt page set PAGE --agent NAME`
 (`COLAB_AGENT_TAKEN` while another page holds it), or remove the binding with `--clear-agent`.
-`tmt page settings agent-pages off` stops the serve from making them.
+When an agent is gone, its page is archived if nobody used it, and comes back with the same agent;
+a page that you archive or bring back yourself stays as you left it.
+`tmt page settings agent-pages off` stops the serve from doing any of this.
 
 ## Link rules
 

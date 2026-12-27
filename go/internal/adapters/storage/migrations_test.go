@@ -1158,15 +1158,16 @@ func TestApplicationSchemaSnapshotSurvivesWALAdvance(t *testing.T) {
 // whose schema Go sources define, by exact source path: each names its
 // database and the test that checks that schema. No pattern exemptions.
 var separateSQLiteStores = map[string]string{
-	"go/internal/adapters/storage/colabstore/schema.go":     "Colab space.db; colabstore.TestColabSchemaMatchesNativeMigrationHistory",
-	"go/internal/adapters/storage/colabstore/schema.sql":    "Colab space.db; colabstore.TestColabSchemaMatchesNativeMigrationHistory",
-	"go/internal/adapters/storage/colabstore/page_view.go":  "Colab space.db, optional derived table; colabstore.TestPageViewsTakeNoSchemaStep",
-	"go/internal/adapters/storage/colabstore/page_view.sql": "Colab space.db, optional derived table; colabstore.TestPageViewsTakeNoSchemaStep",
-	"go/internal/adapters/storage/digesthistory/history.go": "Digest's digest/history/history.sqlite; digesthistory.TestCompiledHistorySchemaMatchesNative",
-	"go/internal/adapters/storage/digesthistory/schema.sql": "Digest's digest/history/history.sqlite; digesthistory.TestCompiledHistorySchemaMatchesNative",
-	"go/internal/adapters/storage/digesthistory/timers.go":  "Digest's digest/history/history.sqlite, timer claims; digesthistory.TestTimerClaimKey",
-	"go/internal/extstate/store.go":                         "an extension state store's own tables; extstate.TestStoreMigratesWritesAndReadsLikeTheNativeStore",
-	"go/internal/ops/state.go":                              "tmt-ops ops.db; ops.TestStateMigrationSQLMatchesNative",
+	"go/internal/adapters/storage/colabstore/agent_pages.go": "Colab space.db, optional marks of the agent sync; colabstore.TestAgentPagesTakeNoSchemaStep",
+	"go/internal/adapters/storage/colabstore/schema.go":      "Colab space.db; colabstore.TestColabSchemaMatchesNativeMigrationHistory",
+	"go/internal/adapters/storage/colabstore/schema.sql":     "Colab space.db; colabstore.TestColabSchemaMatchesNativeMigrationHistory",
+	"go/internal/adapters/storage/colabstore/page_view.go":   "Colab space.db, optional derived table; colabstore.TestPageViewsTakeNoSchemaStep",
+	"go/internal/adapters/storage/colabstore/page_view.sql":  "Colab space.db, optional derived table; colabstore.TestPageViewsTakeNoSchemaStep",
+	"go/internal/adapters/storage/digesthistory/history.go":  "Digest's digest/history/history.sqlite; digesthistory.TestCompiledHistorySchemaMatchesNative",
+	"go/internal/adapters/storage/digesthistory/schema.sql":  "Digest's digest/history/history.sqlite; digesthistory.TestCompiledHistorySchemaMatchesNative",
+	"go/internal/adapters/storage/digesthistory/timers.go":   "Digest's digest/history/history.sqlite, timer claims; digesthistory.TestTimerClaimKey",
+	"go/internal/extstate/store.go":                          "an extension state store's own tables; extstate.TestStoreMigratesWritesAndReadsLikeTheNativeStore",
+	"go/internal/ops/state.go":                               "tmt-ops ops.db; ops.TestStateMigrationSQLMatchesNative",
 
 	"go/internal/adapters/storage/colabstore/pagestore/guests.go":    "Colab pages.db, only on a hub; pagestore.TestOnlyAHubHasGrants",
 	"go/internal/adapters/storage/colabstore/pagestore/addresses.go": "Colab pages.db, only in a share service; pagestore.TestOnlyAShareServiceHasAddresses",

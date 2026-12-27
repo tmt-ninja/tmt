@@ -4769,7 +4769,8 @@ identities from Core's public `tmt ls --json` rows, only their `id`, `name`, `li
 `retired` (5 seconds, 4 MiB), and the configured person from `user.person`; temporary and retired
 identities and the person get no page. Any failed, slow, oversized or malformed Core read changes
 nothing, and is never taken as agents that are gone: the command fails with
-`COLAB_IDENTITIES_UNAVAILABLE`, and a serve skips that run without a warning. For each agent:
+`COLAB_IDENTITIES_UNAVAILABLE`, and a serve skips that run without a warning. A list that has an ID
+twice, in rows of any kind, is malformed. For each agent:
 
 - An unarchived page bound to it by `meta.agent` keeps it. When the agent was renamed, sync reads
   the page once, writes the new name to the title while the title is still the name the page
@@ -4787,6 +4788,30 @@ nothing, and is never taken as agents that are gone: the command fails with
   when the page is made, so a failed room or deletion read leaves the new pages to the next sync;
   renames still run.
 
+An agent is gone when a page is bound to its ID and no row of a complete list has that ID, be it
+saved, retired, temporary or the person's. A list without a saved agent changes nothing. For each
+agent that is gone (#9613):
+
+- Its own page is archived if it holds only what sync wrote: the content of a new page with the
+  bound name (after a rename the owner may still have an earlier one), written by this computer's
+  own writer, in its first epoch. A comment, message, file, project, topic, board, pin, share,
+  link, guest, held lock, removed block, kept version or waiting change keeps the page, and so
+  does anything that cannot be read or is not known. A place under another page and a released lock
+  do not count.
+- The owner decides this and archives in one step under its writer lock (`agent.archive`; only a
+  local caller may ask), so what was written after sync read the page keeps it. A page that stays
+  has no row in the reply.
+- When the same ID is in the list again, `agent.restore` brings the page back, unless another
+  unarchived page is bound to the ID. The same run then treats it as any other page of that agent,
+  so an agent that has a new name by then has a row in `restored` and one in `renamed`, or in
+  `skipped` if the rename failed; the page stays restored. Names are never compared: a new agent
+  with an old name gets a page of its own.
+- What a person did wins. `agent_pages` in `space.db`, an optional table, has only pages that sync
+  archived: `archived`, then `restored` once sync brought the page back, or `kept` once anybody
+  else archived it or brought it back. The mark is written in the transaction of the statement.
+  Sync brings back only an `archived` page, and archives only a `restored` one or one that the
+  signed log never saw archived. It deletes nothing.
+
 The owner serve runs sync in its own process, bounded to 2 minutes, through its socket as any local
 caller does: once it is up, every 10 minutes, and within 10 seconds of the lifecycle hook marking a
 change (a later mark never delays it), so a new agent and the room write right after it land in
@@ -4797,7 +4822,8 @@ tries again. The JSON reply is `{created, renamed, skipped}`: rows of `agentId`,
 `pageId`, with `parentPageId` (null at the top) on a made page, `previous` and `retitled` on a
 renamed one, and `reason` on a kept one: `archived`, `deleted` or `unbound`; `unavailable` when a
 room or deletion read failed; or `failed`, with `error: {code, message}`, when that agent's write
-failed. One agent's failure never stops the others, and the serve warns with its message.
+failed. `archived` and `restored`, with the same three fields, are there only when they have rows.
+One agent's failure never stops the others, and the serve warns with its message.
 
 After `tmt extension hooks enable colab`, Core delivers its lifecycle observations to
 `tmt-colab __tmt-hooks 1 observe` (capability `lifecycle_observations_v1`). A batch with an

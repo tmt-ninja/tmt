@@ -350,3 +350,29 @@ func (s *Slots) PageOf(id string) (string, bool) {
 	}
 	return x.Page, true
 }
+
+// Staged reports whether a file for this page was staged under a Colab
+// directory, in any state. It makes no directory. A copy that is just being
+// made, or that cannot be read, may be one.
+func Staged(colab, page string) (bool, error) {
+	s := &Slots{dir: filepath.Join(colab, "attach-slots")}
+	entries, err := s.entries()
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return true, err
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), stagePrefix) {
+			return true, nil
+		}
+		if !validID(e.Name()) {
+			continue
+		}
+		if x, err := s.load(e.Name()); err != nil || x.Page == page {
+			return true, err
+		}
+	}
+	return false, nil
+}

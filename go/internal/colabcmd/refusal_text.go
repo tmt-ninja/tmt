@@ -42,6 +42,7 @@ const keepLocal = "If the service is gone for good, tmt page share stop PAGE --k
 // refusals says, for each code that is returned without a text of its own, what
 // did not happen, why, and the next step. PAGE becomes the page the command named.
 var refusals = map[string]string{
+	"COLAB_AGENT_PAGE_KEPT":              "The sync leaves this agent page as it is, because somebody used it or decided about it. Archive it with tmt page archive PAGE, or bring it back with tmt page unarchive PAGE.",
 	"COLAB_AGENT_TAKEN":                  "Another page is already the Work page of this agent. Find it with tmt page ls --work --json, and take the agent off it with tmt page set ID --clear-agent.",
 	"COLAB_ATTACHMENT_NOT_FOUND":         "The page has no such file now. tmt page show PAGE --json lists its attachments.",
 	"COLAB_ATTACHMENT_SLOTS_FULL":        "Too many file uploads are unfinished, so this file was not added. See them with tmt page attachment pending, and give one up with tmt page attachment cancel SLOT.",
