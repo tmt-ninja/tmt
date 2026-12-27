@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Proves an extension release (Ops, Remote, Colab or Digest) upgrades from its previous published release with
+// Proves an extension release (Ops, Remote, Pages or Digest) upgrades from its previous published release with
 // their real archives, driven by the newest published CLI. Install through
 // `tmt extension install <extension>`, then the candidate over it, in an isolated home, state and
 // prefix. The extension archives carry no installer of their own, so the CLI is the driver, and
@@ -32,15 +32,22 @@ export function extensionUpgradeOptions(args) {
     args,
     options: {
       ...Object.fromEntries(OPTIONS.map((name) => [name, { type: 'string' }])),
-      'colab-store': { type: 'boolean' },
+      'page-store': { type: 'boolean' },
+      'predecessor-cli': { type: 'string' },
+      'predecessor-manifest': { type: 'string' },
     },
   });
   for (const name of OPTIONS) assert(values[name], `--${name} is required`);
   assert(
-    ['ops', 'remote', 'colab', 'digest'].includes(values.product),
+    ['ops', 'remote', 'page', 'digest'].includes(values.product),
     'Only extension products have this proof'
   );
-  assert(!values['colab-store'] || values.product === 'colab', '--colab-store requires Colab');
+  assert(!values['page-store'] || values.product === 'page', '--page-store requires Pages');
+  if (values['predecessor-cli'] !== undefined || values['predecessor-manifest'] !== undefined)
+    assert(
+      values['page-store'] && values['predecessor-cli'] && values['predecessor-manifest'],
+      'The Pages predecessor needs its CLI archive and manifest'
+    );
   return values;
 }
 
@@ -79,16 +86,16 @@ function seedRemote(link, version, run) {
 
 // Exercise both installed versions against one private store. Use the retained
 // executable directly for rollback so the installer never selects an older version.
-export function seedColab(link, version, run) {
-  const retained = fs.realpathSync(link);
+export function seedColab(initialLink, version, run, previousProduct = 'page', link = initialLink) {
+  const retained = fs.realpathSync(initialLink);
   const json = (binary, ...args) => JSON.parse(run(binary, [...args, '--json']));
-  const checkVersion = (binary, expected) =>
-    assert.equal(run(binary, ['--version']).trim(), `colab ${expected}`);
-  checkVersion(retained, version);
-  const title = 'Colab upgrade proof';
+  const checkVersion = (binary, expected, product) =>
+    assert.equal(run(binary, ['--version']).trim(), `${product} ${expected}`);
+  checkVersion(retained, version, previousProduct);
+  const title = 'Pages upgrade proof';
   const { pageId } = json(
     retained,
-    'page',
+    ...(previousProduct === 'colab' ? ['page'] : []),
     'create',
     '--structured',
     '--no-open',
@@ -112,7 +119,7 @@ export function seedColab(link, version, run) {
     const page = json(binary, 'block', 'ls', pageId);
     assert.equal(page.pageId, pageId);
     assert.equal(page.title, title);
-    assert.equal(page.revision, revision, 'Colab revision changed on reopen');
+    assert.equal(page.revision, revision, 'Pages revision changed on reopen');
     assert.deepEqual(
       page.blocks.map(({ id, text }) => ({ id, text: text.s })),
       expected
@@ -122,10 +129,10 @@ export function seedColab(link, version, run) {
   return (candidateVersion) => {
     const candidate = fs.realpathSync(link);
     assert.notEqual(candidate, retained);
-    checkVersion(link, candidateVersion);
+    checkVersion(link, candidateVersion, 'page');
     read(link);
     insert(link, 'After upgrade');
-    checkVersion(retained, version);
+    checkVersion(retained, version, previousProduct);
     read(retained);
     insert(retained, 'After rollback');
     read(link);
@@ -135,6 +142,8 @@ export function seedColab(link, version, run) {
 
 export async function verifyExtensionUpgrade(values, runCommand = runPackedCommand) {
   const { product, target } = values;
+  const replacing = Boolean(values['predecessor-cli']);
+  const previousProduct = replacing ? 'colab' : product;
   // The archive under release is strict; the previous release and the CLI driver are published
   // archives, read against their own manifests.
   const current = selectNativeArtifact(values.manifest, values.archive, target, product, {
@@ -144,7 +153,7 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
     values['previous-manifest'],
     values['previous-archive'],
     target,
-    product
+    previousProduct
   );
   const driverArtifact = selectNativeArtifact(
     values['driver-manifest'],
@@ -169,14 +178,14 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
     });
   });
   await withNativeArtifact(values['previous-archive'], previous, async (source) => {
-    assertMacOsArchitecture(path.join(source, `tmt-${product}`), target, {
+    assertMacOsArchitecture(path.join(source, `tmt-${previousProduct}`), target, {
       cwd: source,
       env: process.env,
     });
   });
   await withNativeArtifact(values['driver-archive'], driverArtifact, async (driverSource) => {
     const remoteTransition = product === 'remote' && process.env.TMT_REMOTE_CANDIDATE === 'true';
-    const seed = values['colab-store'] ? seedColab : remoteTransition ? seedRemote : undefined;
+    const seed = values['page-store'] ? seedColab : remoteTransition ? seedRemote : undefined;
     // Leave room for local extension sockets on Darwin.
     const root = fs.realpathSync(
       fs.mkdtempSync(
@@ -195,14 +204,14 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
       };
       const driver = path.join(driverSource, 'tmt');
       assertMacOsArchitecture(driver, target, { cwd: root, env });
-      const run = (args, expectedStatus = 0) =>
-        JSON.parse(runCommand(driver, args, { cwd: root, env, expectedStatus, timeoutMs: 60_000 }));
-      const install = (archive, manifest, expectedStatus = 0) =>
+      const run = (args, expectedStatus = 0, cli = driver) =>
+        JSON.parse(runCommand(cli, args, { cwd: root, env, expectedStatus, timeoutMs: 60_000 }));
+      const install = (archive, manifest, expectedStatus = 0, name = product, cli = driver) =>
         run(
           [
             'extension',
             'install',
-            product,
+            name,
             '--yes',
             '--json',
             '--archive',
@@ -214,36 +223,65 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
             '--channel',
             channel,
           ],
-          expectedStatus
+          expectedStatus,
+          cli
         );
-      const installedVersion = () =>
-        run(['extension', 'list', '--json', '--prefix', prefix]).extensions.find(
-          ({ name }) => name === product
+      const installedVersion = (name = product, cli = driver) =>
+        run(['extension', 'list', '--json', '--prefix', prefix], 0, cli).extensions.find(
+          (entry) => entry.name === name
         )?.version;
-      const releases = () =>
-        fs.readdirSync(path.join(prefix, 'lib', `tmt-${product}`, 'releases')).length;
+      const releases = (name = product) =>
+        fs.readdirSync(path.join(prefix, 'lib', `tmt-${name}`, 'releases')).length;
 
-      const initial = install(values['previous-archive'], values['previous-manifest']);
-      assertMacOsArchitecture(path.join(prefix, 'bin', `tmt-${product}`), target, {
-        cwd: root,
-        env,
-      });
-      assert.equal(initial.extension, product);
-      assert.equal(initial.installed, true);
-      assert.equal(initial.changed, true);
-      assert.equal(initial.version, previous.version);
-      assert.equal(installedVersion(), previous.version);
-      assert.equal(releases(), 1);
-
+      const initialLink = path.join(prefix, 'bin', `tmt-${previousProduct}`);
+      const candidateLink = path.join(prefix, 'bin', `tmt-${product}`);
+      const installPrevious = (cli) => {
+        assertMacOsArchitecture(cli, target, { cwd: root, env });
+        const initial = install(
+          values['previous-archive'],
+          values['previous-manifest'],
+          0,
+          previousProduct,
+          cli
+        );
+        assertMacOsArchitecture(initialLink, target, { cwd: root, env });
+        assert.equal(initial.extension, previousProduct);
+        assert.equal(initial.installed, true);
+        assert.equal(initial.changed, true);
+        assert.equal(initial.version, previous.version);
+        assert.equal(installedVersion(previousProduct, cli), previous.version);
+        assert.equal(releases(previousProduct), 1);
+      };
+      if (replacing) {
+        const oldCli = selectNativeArtifact(
+          values['predecessor-manifest'],
+          values['predecessor-cli'],
+          target
+        );
+        assert(
+          compareVersions(oldCli.version, driverArtifact.version) < 0,
+          'Predecessor needs an older CLI'
+        );
+        assert(previous.skills && current.skills, 'Both releases must carry skills');
+        await withNativeArtifact(values['predecessor-cli'], oldCli, async (source) =>
+          installPrevious(path.join(source, 'tmt'))
+        );
+      } else installPrevious(driver);
       const rollback = seed
-        ? seed(path.join(prefix, 'bin', `tmt-${product}`), previous.version, (binary, args) =>
-            runCommand(binary, args, {
-              cwd: root,
-              env: { ...env, TMT_EXECUTABLE: driver },
-              timeoutMs: 60_000,
-            })
+        ? seed(
+            initialLink,
+            previous.version,
+            (binary, args) =>
+              runCommand(binary, args, {
+                cwd: root,
+                env: { ...env, TMT_EXECUTABLE: driver },
+                timeoutMs: 60_000,
+              }),
+            previousProduct,
+            candidateLink
           )
         : undefined;
+      const installedReleases = () => releases() + (replacing ? releases(previousProduct) : 0);
       const upgraded = install(values.archive, values.manifest);
       assertMacOsArchitecture(path.join(prefix, 'bin', `tmt-${product}`), target, {
         cwd: root,
@@ -252,7 +290,11 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
       assert.equal(upgraded.changed, true);
       assert.equal(upgraded.version, current.version);
       assert.equal(installedVersion(), current.version);
-      assert.equal(releases(), 2, 'The previous release must stay on disk after the upgrade');
+      assert.equal(
+        installedReleases(),
+        2,
+        'The previous release must stay on disk after the upgrade'
+      );
       assert(
         !fs.existsSync(path.join(prefix, 'bin', 'tmt')),
         'An extension install must not create the CLI link'
@@ -261,11 +303,21 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
       rollback?.(current.version);
       assert.equal(install(values.archive, values.manifest).changed, false);
       const downgrade = install(values['previous-archive'], values['previous-manifest'], 1);
-      assert.match(downgrade.error.message, /downgrade/);
+      if (replacing) {
+        // Across identities the old manifest cannot be installed as page or reactivated by name.
+        assert.match(downgrade.error.message, /archive|manifest|release record/i);
+        const retired = install(
+          values['previous-archive'],
+          values['previous-manifest'],
+          1,
+          previousProduct
+        );
+        assert.equal(retired.error.code, 'EXTENSION_UNKNOWN');
+      } else assert.match(downgrade.error.message, /downgrade/);
       assert.equal(installedVersion(), current.version);
-      assert.equal(releases(), 2);
+      assert.equal(installedReleases(), 2);
       if (remoteTransition) console.log(`Remote rollback verified (${target})`);
-      if (values['colab-store']) console.log(`Colab rollback verified (${target})`);
+      if (values['page-store']) console.log(`Pages rollback verified (${target})`);
       console.log(
         `Extension upgrade verified: ${product} ${previous.version} -> ${current.version} (${target})`
       );

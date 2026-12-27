@@ -32,7 +32,7 @@ const { assertMacOsArchitecture, nativeHostTarget, verifyNativeRuntime } = (awai
   ) => void;
   verifyNativeRuntime: (options: {
     executable: string;
-    product?: 'colab' | 'digest';
+    product?: 'page' | 'digest';
     digestSkill?: string;
     colabSkill?: string;
     colabReferences?: Record<string, string>;
@@ -170,7 +170,7 @@ describe('native runtime proof boundary', () => {
     ).toThrow('lipo failed');
   });
 
-  it('loads the CLI verifier from exactly the minimal image inputs without Colab tooling', async () => {
+  it('loads the CLI verifier from exactly the minimal image inputs without Pages tooling', async () => {
     await withSandbox(async (sandbox) => {
       const root = path.join(repositoryRoot, '..');
       const dockerfile = readFileSync(
@@ -220,7 +220,7 @@ describe('native runtime proof boundary', () => {
     await withSandbox(async (sandbox) => {
       const executable = path.join(sandbox.root, 'colab-archive');
       writeExecutable(executable, '#!/bin/sh\nexit 99\n', 0o755);
-      const skill = 'Read `tmt colab skill page-style`.\n';
+      const skill = 'Read `tmt page skill page-style`.\n';
       const embedded = 'Exact shipped reference bytes\n';
       const calls: string[][] = [];
       const inspect = vi.spyOn(childProcess, 'spawnSync').mockImplementation(((command, args) => {
@@ -246,7 +246,7 @@ describe('native runtime proof boundary', () => {
           executable,
           target: nativeHostTarget(),
           version: '0.1.0',
-          product: 'colab',
+          product: 'page',
           colabSkill: skill,
           colabReferences: references,
           colabApp: sandbox.root,
@@ -254,7 +254,7 @@ describe('native runtime proof boundary', () => {
           skill: '',
           inboxSkill: '',
           profileContent: '',
-          subject: 'Colab archive fixture',
+          subject: 'Pages archive fixture',
         });
       try {
         await prove({ 'page-style': embedded });

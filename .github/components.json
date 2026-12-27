@@ -1,9 +1,9 @@
 {
   "$comment": [
-    "The Colab app’s tuiOracle() embeds TUI board frames from the Ops oracle at go/internal/ops/testdata/board/home/tests/oracle.json.",
+    "The Pages app’s tuiOracle() embeds TUI board frames from the Ops oracle at go/internal/ops/testdata/board/home/tests/oracle.json.",
     "The one component map. typescript/scripts/ci-scope.mjs reads it to decide which CI consumers a changed path selects; release-cut.mjs reads it for released-root membership at the exact main cut.",
     "components: who owns which paths. `owns` roots minus `excludes` decide ownership, a `selectedBy` glob wins over the root, and `package` is the Cargo package, or for a component with `go` its release app name.",
-    "go: the CLI, standalone Herdr, Ops, Digest, Remote and Colab each declare their own nativecompat build (#6938). Release attribution (release-cut, publication gates, Project) counts a path under a `closureOnly` root only when `go build -tags nativecompat` of one of the archive's `commands` reads it on one of `platforms` (readGoTmtSources in typescript/scripts/ci-scope.mjs), or it is a listed build input in `files`. A historical snapshot without `commands` shipped ./cmd/tmt and the Cargo normal/build closure of its `cargoCompanions`, which only snapshots may name. Ownership and CI selection are unchanged, and callers without the closure keep the owned roots.",
+    "go: the CLI, standalone Herdr, Ops, Digest, Remote and Pages each declare their own nativecompat build (#6938). Release attribution (release-cut, publication gates, Project) counts a path under a `closureOnly` root only when `go build -tags nativecompat` of one of the archive's `commands` reads it on one of `platforms` (readGoTmtSources in typescript/scripts/ci-scope.mjs), or it is a listed build input in `files`. A historical snapshot without `commands` shipped ./cmd/tmt and the Cargo normal/build closure of its `cargoCompanions`, which only snapshots may name. Ownership and CI selection are unchanged, and callers without the closure keep the owned roots.",
     "rules: ordered, the first rule whose `paths` match a changed path decides native verification (Rust, tooling and E2E jobs). No match retains full native verification.",
     "migrations: the source files that list a component's SQLite migrations; outside the alpha channel a release that has more entries in one than the last published release of that component is held for the owner, while an alpha only reports them (typescript/scripts/publication-gates.mjs).",
     "skills: true when the component's native archive carries the agent-skills tree extensions/<name>/skills (Go archive producer); typescript/scripts/component-skills.mjs reads it for the archive policy and verifier, and component-skills.test.ts checks the tree and the include.",
@@ -129,32 +129,32 @@
       "releaseStatus": "parked"
     },
     "colab-app": {
-      "releaseConsumers": ["tmt-colab"],
+      "releaseConsumers": ["tmt-page"],
       "owns": ["extensions/tmt-colab/typescript/app"],
       "release": false
     },
     "browser-ui": {
       "owns": ["design/browser-ui"],
       "release": false,
-      "releaseConsumers": ["tmt-colab", "tmt-remote"]
+      "releaseConsumers": ["tmt-page", "tmt-remote"]
     },
     "design-tokens": {
       "owns": ["design/tokens"],
       "release": false,
-      "releaseConsumers": ["tmt-colab", "tmt-remote"]
+      "releaseConsumers": ["tmt-page", "tmt-remote"]
     },
     "colab-client": {
       "owns": ["extensions/tmt-colab/typescript/colab-client"],
       "release": false,
-      "releaseConsumers": ["tmt-colab"]
+      "releaseConsumers": ["tmt-page"]
     },
     "remote-client": {
       "owns": ["extensions/tmt-remote/typescript/remote-client"],
       "release": false,
-      "releaseConsumers": ["tmt-colab", "tmt-remote"]
+      "releaseConsumers": ["tmt-page", "tmt-remote"]
     },
-    "tmt-colab": {
-      "package": "tmt-colab",
+    "tmt-page": {
+      "package": "tmt-page",
       "skills": true,
       "owns": [
         "extensions/tmt-colab",
@@ -191,10 +191,9 @@
         "closureOnly": ["go"]
       },
       "release": true,
-      "bootstrapSha": "b9ea8cdfe477a596934a59a5b7eb066fbe755ebb",
-      "initialVersion": "0.1.0-alpha.1",
+      "predecessor": "colab",
       "uses": [],
-      "requiresCliSha": "5e430bc8b5598066619fe556e8dfee2db9226691"
+      "requiresCliSha": "0000000000000000000000000000000000000000"
     },
     "tmt-remote": {
       "go": {
@@ -264,19 +263,19 @@
     {
       "id": "browser-ui",
       "consumers": ["native"],
-      "why": "The private presentation leaf retains conservative full native verification. Colab guidance and Remote pages embed the checked CSS.",
+      "why": "The private presentation leaf retains conservative full native verification. Pages guidance and Remote pages embed the checked CSS.",
       "paths": ["design/browser-ui/**"]
     },
     {
       "id": "design-tokens",
       "consumers": ["native"],
-      "why": "Shared tokens project checked CSS embedded by native Colab guidance and Remote pages, and are read by Rust CLI palette and contrast tests; Site has its own workflow watching this path.",
+      "why": "Shared tokens project checked CSS embedded by native Pages guidance and Remote pages, and are read by Rust CLI palette and contrast tests; Site has its own workflow watching this path.",
       "paths": ["design/tokens/**"]
     },
     {
       "id": "colab-native-chrome",
       "consumers": ["native"],
-      "why": "Native Colab embeds these app stylesheets in its public guidance asset, so CSS-only changes require Rust compilation and socket tests.",
+      "why": "Native Pages embeds these app stylesheets in its public guidance asset, so CSS-only changes require Rust compilation and socket tests.",
       "paths": [
         "extensions/tmt-colab/typescript/app/src/colab-header.css",
         "extensions/tmt-colab/typescript/app/src/reader-style.css",
@@ -296,7 +295,7 @@
     {
       "id": "release-config",
       "consumers": ["native"],
-      "why": "Release distribution configuration read by go/scripts/go-dist-plan.py, the release rehearsal, native notices and ci.yml; it retains full native verification. No Colab browser workflow input reads it (guarded by ci-scope.test.ts).",
+      "why": "Release distribution configuration read by go/scripts/go-dist-plan.py, the release rehearsal, native notices and ci.yml; it retains full native verification. No Pages browser workflow input reads it (guarded by ci-scope.test.ts).",
       "paths": ["dist-workspace.toml"]
     },
     {
@@ -315,7 +314,7 @@
     {
       "id": "site",
       "consumers": [],
-      "why": "The public Home, Colab landing and blog (site/src/blog code, site/src/posts content) share one site workflow and Pages artifact; no native job reads these inputs.",
+      "why": "The public Home, Pages landing and blog (site/src/blog code, site/src/posts content) share one site workflow and Pages artifact; no native job reads these inputs.",
       "paths": ["site/**", ".github/workflows/site.yml"]
     },
     {
@@ -415,9 +414,9 @@
     {
       "id": "colab-native-app-inputs",
       "consumers": ["native"],
-      "why": "Colab embedded app build and entry/config inputs retain full native verification ahead of browser-only rules.",
+      "why": "Pages embedded app build and entry/config inputs retain full native verification ahead of browser-only rules.",
       "paths": [
-        ".github/workflows/colab-browser.yml",
+        ".github/workflows/page-browser.yml",
         "extensions/tmt-colab/typescript/app/package.json",
         "extensions/tmt-colab/typescript/app/vite.config.ts",
         "extensions/tmt-colab/typescript/app/src/**-build.*",
@@ -430,7 +429,7 @@
     {
       "id": "colab-browser-only",
       "consumers": [],
-      "why": "Code quality always checks, tests and builds the app; the Colab component and native served selectors retain their independent coverage. Required native jobs do not read these browser sources.",
+      "why": "Code quality always checks, tests and builds the app; the Pages component and native served selectors retain their independent coverage. Required native jobs do not read these browser sources.",
       "paths": [
         "extensions/tmt-colab/typescript/app/src/**.ts",
         "extensions/tmt-colab/typescript/app/src/**.tsx",
@@ -451,13 +450,13 @@
     {
       "id": "colab-contract-prose",
       "consumers": [],
-      "why": "The Colab app unit tests in unconditional Code quality check shipped-skill error codes against this contract; no native job reads it. Contract vectors retain native verification.",
+      "why": "The Pages app unit tests in unconditional Code quality check shipped-skill error codes against this contract; no native job reads it. Contract vectors retain native verification.",
       "paths": ["extensions/tmt-colab/contracts/colab-v1.md"]
     },
     {
       "id": "colab-qa-docs",
       "consumers": [],
-      "why": "Markdown outlines for manual Colab QA; no build, native or browser job reads them, and Code quality checks their case numbers on every change (guarded by ci-scope.test.ts). Other files under qa/ stay unmapped.",
+      "why": "Markdown outlines for manual Pages QA; no build, native or browser job reads them, and Code quality checks their case numbers on every change (guarded by ci-scope.test.ts). Other files under qa/ stay unmapped.",
       "paths": ["extensions/tmt-colab/qa/**.md"]
     }
   ],

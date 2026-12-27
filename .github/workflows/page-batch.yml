@@ -1,10 +1,10 @@
-name: Colab batch run
+name: Pages batch run
 
-# Main runs the full Colab suite once per batch of merges (#8829). main's CI is the debounce: main is
+# Main runs the full Pages suite once per batch of merges (#8829). main's CI is the debounce: main is
 # quiet when the newest push run has finished and is the head's. Runs trusted main code only.
 on:
   workflow_run:
-    workflows: [CI, Colab browser verification]
+    workflows: [CI, Pages browser verification]
     types: [completed]
     branches: [main]
   # The last catch-up for lost events.
@@ -20,7 +20,7 @@ jobs:
       github.event_name == 'schedule' || (
       github.event.workflow_run.head_repository.full_name == github.repository && (
       (github.event.workflow_run.path == '.github/workflows/ci.yml' && github.event.workflow_run.event == 'push') ||
-      (github.event.workflow_run.path == '.github/workflows/colab-browser.yml' && github.event.workflow_run.event == 'workflow_dispatch')))
+      (github.event.workflow_run.path == '.github/workflows/page-browser.yml' && github.event.workflow_run.event == 'workflow_dispatch')))
     # One decision at a time, so one dispatch per batch. Each decision reads everything again.
     concurrency:
       group: colab-batch

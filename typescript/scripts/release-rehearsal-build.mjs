@@ -22,7 +22,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { generateNativeBootstrap } from './native-bootstrap.mjs';
-import { archivePrefix } from './native-release-policy.mjs';
+import { archivePrefix, productOfTag } from './native-release-policy.mjs';
 import {
   RELEASE_RECORD,
   RELEASE_TARGETS,
@@ -254,7 +254,10 @@ export async function rehearseStaged({
     target,
     key,
     releases: {
-      ...(previousTag ? { previous: { product, tag: previousTag } } : {}),
+      // The retired predecessor must keep its published record and signature.
+      ...(previousTag && productOfTag(previousTag) === product
+        ? { previous: { product, tag: previousTag } }
+        : {}),
       ...(floorTag ? { floor: { product, tag: floorTag } } : {}),
       ...(driverTag ? { driver: { product: 'cli', tag: driverTag } } : {}),
     },

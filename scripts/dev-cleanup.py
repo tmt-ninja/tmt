@@ -174,9 +174,9 @@ def leftover(path, kind, cutoff):
     top = directory(path, private=False)
     size = 0
     for base, dirs, files in os.walk(path, onerror=fail):
-        # Nobody deletes a Colab store, also not one of a test.
+        # Nobody deletes a Pages store, also not one of a test.
         if {"pages.db", "space.db"} & set(files):
-            raise ValueError("Colab store")
+            raise ValueError("Pages store")
         if kind == "vitest cache":
             root = Path(base) == path
             if (root and (files or not dirs or not set(dirs) <= {"ssr", "client", "web"})

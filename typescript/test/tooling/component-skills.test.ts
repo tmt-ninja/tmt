@@ -140,7 +140,7 @@ describe('components that ship agent skills', () => {
     ${workflow.slice(start, end)}`;
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tmt-skills-prepare-'));
     try {
-      for (const product of ['ops', 'remote', 'colab', 'digest']) {
+      for (const product of ['ops', 'remote', 'page', 'digest']) {
         const args = runPackedCommand(
           '/bin/bash',
           ['--noprofile', '--norc', '-euo', 'pipefail', '-c', script],
@@ -159,12 +159,15 @@ describe('components that ship agent skills', () => {
           .split('\n');
         expect(args[0]).toBe('typescript/scripts/verify-native-artifact.mjs');
         const skills = args.indexOf('--skills');
-        if (shipsSkills(product)) expect(args[skills + 1]).toBe(`extensions/tmt-${product}/skills`);
+        if (shipsSkills(product))
+          expect(args[skills + 1]).toBe(
+            `extensions/tmt-${product === 'page' ? 'colab' : product}/skills`
+          );
         else expect(skills).toBe(-1);
         expect(args[args.indexOf('--archive') + 1]).toBe(
           `target/distrib/tmt-${product}-fixture-target.tar.gz`
         );
-        if (product === 'colab')
+        if (product === 'page')
           expect(args[args.indexOf('--app-dir') + 1]).toBe(path.join(root, 'colab-app'));
         else expect(args).not.toContain('--app-dir');
       }
@@ -198,10 +201,17 @@ describe('components that ship agent skills', () => {
         .readFileSync(path.join(repositoryRoot, 'go/scripts/go-native-artifact.sh'), 'utf8')
         .split('\n');
       const copy = producer.findIndex(
-        (line) => line.trim() === 'cp -R "$repo/extensions/$binary/skills" "$stage/skills"'
+        (line) => line.trim() === 'cp -R "$repo/extensions/$source_dir/skills" "$stage/skills"'
       );
       expect(copy).toBeGreaterThan(0);
-      expect(producer[copy - 1]).toContain(
+      expect(producer[copy - 1].trim()).toBe(
+        'if [ "$product" = page ]; then source_dir=tmt-colab; fi'
+      );
+      expect(producer[copy - 2].trim()).toBe('source_dir=$binary');
+      expect(root).toBe(
+        component.name === 'tmt-page' ? 'extensions/tmt-colab' : `extensions/${component.package}`
+      );
+      expect(producer[copy - 3]).toContain(
         `[ "$product" = ${productOfComponent(component.name)} ]`
       );
     }

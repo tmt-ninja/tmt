@@ -9,6 +9,7 @@ import {
   MESSAGE_PROTOCOLS_SUPPORT,
   declarationBytes,
   captureDeclaration,
+  captureInjectionDeclarations,
   readDeclarationReleases,
   declarationMarker,
   declarationSource,
@@ -22,7 +23,8 @@ import {
 } from '../../scripts/release-declaration.mjs';
 import { publishDraft } from '../../scripts/release-publish.mjs';
 import { writeReleaseWorkspace } from '../support/release-workspace-fixture.js';
-import { parseComponentMap } from '../../scripts/ci-scope.mjs';
+import { activeProducts } from '../../scripts/release-rehearsal.mjs';
+import { componentMap, parseComponentMap } from '../../scripts/ci-scope.mjs';
 import { ghApi, type DraftRelease } from '../../scripts/release-draft-assets.mjs';
 
 const roots: string[] = [];
@@ -111,6 +113,110 @@ function fixture() {
   };
   return { root, git, before, registration, context, record, snapshot, mapText, ancestry };
 }
+
+describe('shared version-injection capture', () => {
+  function matrix(pageFloor: 'published' | 'unpublished' | 'placeholder') {
+    const f = fixture();
+    const current = componentMap();
+    const map = {
+      ...current,
+      components: current.components.map((component) => {
+        if (!component.requiresCliSha) return component;
+        const requiresCliSha =
+          component.name !== 'tmt-page' || pageFloor === 'published'
+            ? f.registration
+            : pageFloor === 'placeholder'
+              ? '0'.repeat(40)
+              : f.context.cut;
+        return { ...component, requiresCliSha };
+      }),
+    };
+    const git = (args: string[]) =>
+      f.git(args.map((arg) => (arg === DECLARATION_SUPPORT ? f.registration : arg)));
+    const readRelease = (tag: string) =>
+      f.context.releases.find((row) => row.tag_name === tag && tag !== 'v5.0.0-alpha.5') ?? null;
+    return {
+      products: activeProducts(map),
+      map,
+      cut: f.context.cut,
+      git,
+      readRelease,
+      observeCli: f.context.observeCli,
+    };
+  }
+
+  it.each(['published', 'unpublished', 'placeholder'] as const)(
+    'preserves every independent product with a %s Pages floor',
+    (floor) => {
+      const input = matrix(floor);
+      const records = captureInjectionDeclarations(input);
+      const expected = (product: string) => ({
+        schema: 1,
+        product,
+        cut: input.cut,
+        cli: {
+          tag: 'v5.0.0-alpha.3',
+          version: '5.0.0-alpha.3',
+          sha: input.git(['rev-parse', 'v5.0.0-alpha.3']),
+        },
+      });
+      expect(records).toEqual({
+        cli: null,
+        'driver-herdr': null,
+        ops: expected('ops'),
+        remote: expected('remote'),
+        digest: expected('digest'),
+        page: floor === 'published' ? expected('page') : { error: 'minimum-cli-unpublished' },
+      });
+      if (floor !== 'published')
+        expect(() => captureDeclaration({ ...input, product: 'page' })).toThrow(
+          'minimum-cli-unpublished'
+        );
+    }
+  );
+
+  it('aborts the whole capture for API, metadata, Git or product errors even after a refusal', () => {
+    const input = matrix('placeholder');
+    input.products = ['page', ...input.products.filter((product) => product !== 'page')];
+    const failure = new Error('minimum-cli-unpublished: simulated API error');
+    expect(() =>
+      captureInjectionDeclarations({
+        ...input,
+        readRelease: () => {
+          throw failure;
+        },
+      })
+    ).toThrow(failure);
+    expect(() =>
+      captureInjectionDeclarations({
+        ...input,
+        readRelease: () => ({ tag_name: 'wrong', draft: false }),
+      })
+    ).toThrow('Invalid CLI release metadata');
+    expect(() =>
+      captureInjectionDeclarations({
+        ...input,
+        observeCli: () => {
+          throw new Error('API unavailable');
+        },
+      })
+    ).toThrow('API unavailable');
+    expect(() =>
+      captureInjectionDeclarations({
+        ...input,
+        git: () => {
+          throw new Error('missing Git object');
+        },
+      })
+    ).toThrow('missing Git object');
+    expect(() =>
+      captureInjectionDeclarations({ ...input, products: [...input.products, 'unknown'] })
+    ).toThrow('Unknown or missing injection product');
+    expect(() =>
+      captureInjectionDeclarations({ ...input, products: input.products.slice(1) })
+    ).toThrow('Unknown or missing injection product');
+  });
+});
 
 describe('generated minimum CLI declarations', () => {
   it.each(['1.2.3-01', '1.2.3-alpha.01', '1.2.3-0.00', '1.2.3-rc.001'])(

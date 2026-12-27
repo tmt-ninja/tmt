@@ -101,8 +101,8 @@ jobs:
           tag: ${{ inputs.tag }}
           source-root: build-source
           declaration: ${{ steps.capture.outputs.declaration || 'null' }}
-      - name: Build the Colab app for the Go archive
-        if: inputs.product == 'colab'
+      - name: Build the Pages app for the Go archive
+        if: inputs.product == 'page'
         working-directory: build-source/typescript
         run: |
           corepack pnpm@10.33.0 --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
@@ -118,7 +118,7 @@ jobs:
           set -euo pipefail
           go_args=()
           if [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then go_args=(--remote); fi
-          if [ "$PRODUCT" = colab ] && [ -f go/internal/colabcmd/VERSION ]; then go_args=(--colab); fi
+          if [ "$PRODUCT" = page ] && [ -f go/internal/colabcmd/VERSION ]; then go_args=(--page); fi
           if [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then go_args=(--ops); fi
           if [ "$PRODUCT" = digest ] && [ -f go/internal/digestcmd/VERSION ]; then go_args=(--digest); fi
           if [ "$PRODUCT" = driver-herdr ] && [ -f go/cmd/tmt-driver-herdr/VERSION ]; then go_args=(--driver-herdr); fi
@@ -250,7 +250,7 @@ jobs:
             version=$(cat go/VERSION)
           elif [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then
             version=$(cat go/internal/ops/VERSION)
-          elif [ "$PRODUCT" = colab ] && [ -f go/internal/colabcmd/VERSION ]; then
+          elif [ "$PRODUCT" = page ] && [ -f go/internal/colabcmd/VERSION ]; then
             version=$(cat go/internal/colabcmd/VERSION)
           elif [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then
             version=$(cat go/internal/remotecmd/VERSION)
@@ -275,7 +275,7 @@ jobs:
           # Bash 3.2 with nounset needs a guarded expansion for an empty CLI argument list.
           go_args=()
           if [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then go_args=(--remote); fi
-          if [ "$PRODUCT" = colab ] && [ -f go/internal/colabcmd/VERSION ]; then go_args=(--colab); fi
+          if [ "$PRODUCT" = page ] && [ -f go/internal/colabcmd/VERSION ]; then go_args=(--page); fi
           if [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then go_args=(--ops); fi
           if [ "$PRODUCT" = digest ] && [ -f go/internal/digestcmd/VERSION ]; then go_args=(--digest); fi
           if [ "$PRODUCT" = driver-herdr ] && [ -f go/cmd/tmt-driver-herdr/VERSION ]; then go_args=(--driver-herdr); fi
@@ -370,7 +370,7 @@ jobs:
         uses: ./.github/actions/setup-tooling
       - name: Install verification dependencies
         working-directory: release-source/typescript
-        run: pnpm install --frozen-lockfile --ignore-scripts ${{ inputs.product != 'colab' && (inputs.sha == '' || inputs.sha == github.sha) && '--filter tmt --fail-if-no-match' || '' }}
+        run: pnpm install --frozen-lockfile --ignore-scripts ${{ inputs.product != 'page' && (inputs.sha == '' || inputs.sha == github.sha) && '--filter tmt --fail-if-no-match' || '' }}
       - name: Install trusted CLI verification dependencies
         if: inputs.product == 'cli'
         working-directory: typescript
@@ -464,8 +464,8 @@ jobs:
             cp "$RUNNER_TEMP/$TARGET-application-schema.json" "target/distrib/$TARGET-application-schema.json"
           fi
           SCHEMA
-      - name: Build independent expected Colab app bytes
-        if: inputs.product == 'colab'
+      - name: Build independent expected Pages app bytes
+        if: inputs.product == 'page'
         working-directory: release-source/typescript
         run: |
           corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match install --frozen-lockfile --ignore-scripts
@@ -535,12 +535,14 @@ jobs:
               process.stdout.write(String(shipsSkills(process.argv[1])));
             ' "$PRODUCT")
             if [ "$ships_skills" = true ]; then
-              verification_args+=(--skills "extensions/tmt-$PRODUCT/skills")
+              source_dir="tmt-$PRODUCT"
+              if [ "$PRODUCT" = page ]; then source_dir=tmt-colab; fi
+              verification_args+=(--skills "extensions/$source_dir/skills")
             fi
             if [ "$PRODUCT" != driver-herdr ]; then
               verification_args+=(--source-root "$PWD" --version-state "$RUNNER_TEMP/release-version-state.json")
             fi
-            if [ "$PRODUCT" = colab ]; then
+            if [ "$PRODUCT" = page ]; then
               verification_args+=(--app-dir "$RUNNER_TEMP/colab-app")
             fi
             node typescript/scripts/verify-native-artifact.mjs "${verification_args[@]}"
@@ -650,7 +652,7 @@ jobs:
   # monotonic, migration; commit only on main): the candidate's synthetic alpha tag and source
   # commit go through the same checks `native-release-bundle.yml` runs on a draft. It reads
   # published releases and git history, records no hold and publishes nothing. It also reports
-  # the candidate's release-dispatched Colab browser run lookup without holding on it.
+  # the candidate's release-dispatched Pages browser run lookup without holding on it.
   gates-dry:
     name: Publication gates (dry) for the ${{ inputs.product }} candidate
     needs: assemble
@@ -659,7 +661,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      # The Colab lookup reads workflow runs only.
+      # The Pages lookup reads workflow runs only.
       actions: read
     steps:
       - uses: actions/checkout@v4

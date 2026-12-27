@@ -46,7 +46,7 @@ it.each(['ETIMEDOUT', 'EACCES'])(
         }
       ) => {
         root = options.cwd;
-        expect(args.slice(0, 3)).toEqual(['extension', 'install', 'colab']);
+        expect(args.slice(0, 3)).toEqual(['extension', 'install', 'page']);
         expect(options.timeoutMs).toBe(60_000);
         expect(options.expectedStatus).toBe(0);
         expect(options.env.HOME).toBe(root);
@@ -60,7 +60,7 @@ it.each(['ETIMEDOUT', 'EACCES'])(
     await expect(
       verifyExtensionUpgrade(
         {
-          product: 'colab',
+          product: 'page',
           target: `${architecture}-${platform}`,
           archive: 'current.tar.gz',
           manifest: 'current',
@@ -78,22 +78,29 @@ it.each(['ETIMEDOUT', 'EACCES'])(
   }
 );
 
-it.each(['ok', 'revision', 'lost edit'])(
-  'checks Colab state across both installed paths: %s',
+it.each(['ok', 'replacement', 'revision', 'lost edit'])(
+  'checks Pages state across both installed paths: %s',
   (mode) => {
-    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'colab upgrade ')));
+    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'page upgrade ')));
     try {
       const link = path.join(root, 'selected');
       const previous = path.join(root, 'previous');
       const next = path.join(root, 'next');
       for (const file of [previous, next]) writeFileSync(file, '');
-      symlinkSync(previous, link);
+      const old = mode === 'replacement' ? 'colab' : 'page';
+      const initial = mode === 'replacement' ? path.join(root, 'tmt-colab') : link;
+      symlinkSync(previous, initial);
       const blocks: { id: string; text: { s: string } }[] = [];
       const reads: string[] = [];
       const run = (file: string, args: string[]) => {
         const binary = realpathSync(file);
-        if (args[0] === '--version') return binary === previous ? 'colab 1' : 'colab 2';
-        if (args[0] === 'page') return JSON.stringify({ pageId: 'page' });
+        if (args[0] === '--version') return binary === previous ? `${old} 1` : 'page 2';
+        if (args.includes('create')) {
+          expect(args.slice(0, args.indexOf('create') + 1)).toEqual(
+            old === 'colab' ? ['page', 'create'] : ['create']
+          );
+          return JSON.stringify({ pageId: 'page' });
+        }
         expect(args[2]).toBe('page');
         if (args[1] === 'insert') {
           const id = String(blocks.length + 1);
@@ -104,15 +111,15 @@ it.each(['ok', 'revision', 'lost edit'])(
         reads.push(binary);
         return JSON.stringify({
           pageId: 'page',
-          title: 'Colab upgrade proof',
+          title: 'Pages upgrade proof',
           revision: binary === previous && mode === 'revision' ? 'other' : String(blocks.length),
           blocks: blocks.length === 3 && mode === 'lost edit' ? blocks.slice(1) : blocks,
         });
       };
-      const check = seedColab(link, '1', run);
-      unlinkSync(link);
+      const check = seedColab(initial, '1', run, old, link);
+      unlinkSync(initial);
       symlinkSync(next, link);
-      if (mode === 'ok') {
+      if (mode === 'ok' || mode === 'replacement') {
         check('2');
         expect(reads).toEqual([next, previous, next]);
         expect(blocks.map((b) => b.text.s)).toEqual([

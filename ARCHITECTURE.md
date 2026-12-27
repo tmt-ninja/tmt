@@ -84,7 +84,7 @@ Selected missing, failed, cancelled or unexpectedly skipped work and empty disco
 cannot satisfy required gates. Publication reuses the native aggregate's scope-skip
 proof with check-suite provenance, never recomputed selection or bare skips.
 
-Core, Colab and Remote store tests run Go only. [Nativecompat CI](.agents/skills/tmt-release/references/ci-selection.md#core-workflow) supplies the published Colab alpha for compatibility tests.
+Core, Pages and Remote store tests run Go only. [Nativecompat CI](.agents/skills/tmt-release/references/ci-selection.md#core-workflow) supplies the published Pages alpha (or its predecessor) for compatibility tests.
 
 ## Runtime layers
 
@@ -163,7 +163,7 @@ regression together.
 ## Release boundary
 
 A local archive install needs the release's signed record beside it ([contract](contracts/release-index-v1.md#signature-format-and-verification)); unpublished candidates are proved with a never-shipped rehearsal build.
-Release tooling verifies runtime and linkage for the Go CLI, Ops, Remote, Digest, Colab and
+Release tooling verifies runtime and linkage for the Go CLI, Ops, Remote, Digest, Pages and
 Herdr driver archives. It also checks installers, upgrades and public smoke. Generated extension minima cover product
 registration and declaration support; cut metadata freezes the published CLI.
 The CLI verifies real archive upgrades through its Go release and install adapters.

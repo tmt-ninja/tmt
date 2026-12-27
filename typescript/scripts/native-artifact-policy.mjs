@@ -13,6 +13,7 @@ const executables = {
   squad: 'tmt-squad', // Published predecessor archives remain verifiable.
   remote: 'tmt-remote',
   colab: 'tmt-colab',
+  page: 'tmt-page',
   digest: 'tmt-digest',
   'driver-herdr': 'tmt-driver-herdr',
 };
@@ -31,12 +32,14 @@ const companions = {
   squad: [],
   remote: [],
   colab: [],
+  page: [],
   digest: [],
   'driver-herdr': [],
 };
 /** The agent-skills tree an extension archive carries under one directory. */
 const skillsRoot = 'skills';
 const hostedRoot = 'dist-hosted';
+const supportsHostedTree = (product) => product === 'colab' || product === 'page';
 const skillFileLimit = 1024 * 1024;
 const skillTreeFileLimit = 16 * 64;
 
@@ -128,8 +131,8 @@ export function selectNativeArtifact(
   const declaration =
     product !== 'cli' && product !== 'driver-herdr' && assets.includes('TMT-USES.json');
   const carried = companionFiles(product).filter((companion) => assets.includes(companion));
-  // Earlier Colab manifests may still declare this tree; validate it when it is present.
-  const hosted = product === 'colab' && assets.includes(hostedRoot);
+  // Mirror the installer for both archive identities. The manifest must declare the tree.
+  const hosted = supportsHostedTree(product) && assets.includes(hostedRoot);
   assert.deepEqual(
     assets.sort(),
     [
@@ -188,7 +191,10 @@ export async function withNativeArtifact(archiveFile, metadata, inspect) {
       ].map((name) => `${rootName}/${name}`)
     );
     const tree = `${rootName}/${skillsRoot}`;
-    assert(!metadata.hosted || metadata.product === 'colab', 'Only Colab carries a hosted tree');
+    assert(
+      !metadata.hosted || supportsHostedTree(metadata.product),
+      'Unexpected hosted tree for this product'
+    );
     const hostedTree = `${rootName}/${hostedRoot}`;
     const hostedFiles = new Set();
     const hostedDirectories = new Set();
