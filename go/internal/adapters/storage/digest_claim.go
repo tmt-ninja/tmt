@@ -26,7 +26,7 @@ func (s *Storage) Claim(ctx context.Context, q core.DigestClaim) (*core.DigestCh
 		}
 		if q.Launch != nil {
 			if q.Opportunity == core.DigestOpportunityIdle && q.Launch.Expected.Server.Host != "" &&
-				(q.Launch.Expected.Server.Host != "tmux" || q.Launch.Expected.Session.LaunchOwner == nil) {
+				(q.Launch.BeforeFirstTurn || q.Launch.Expected.Server.Host != "tmux" || q.Launch.Expected.Session.LaunchOwner == nil) {
 				err = verifyIdleEvidence(r, q.IdentityID, *q.Launch)
 			} else {
 				err = verifyDigestLaunch(r, q)
@@ -137,7 +137,11 @@ func verifyDigestLaunch(r records, q core.DigestClaim) error {
 // The non-tmux idle probe may prove a still-live runtime on an ended
 // row. Match the unchanged saved row here; proof never rewrites the runtime.
 func verifyIdleEvidence(r records, id core.IdentityID, expected core.DigestLaunchFence) error {
-	current, err := readDigestIdleBinding(r, id)
+	read := readDigestIdleBinding
+	if expected.BeforeFirstTurn {
+		read = readDigestFirstTurnBinding
+	}
+	current, err := read(r, id)
 	if err != nil {
 		return err
 	}
