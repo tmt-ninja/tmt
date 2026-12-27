@@ -3248,6 +3248,38 @@ test('a structured text selection can ask an agent with the selected quote', asy
   expect((await run(page, 'proof')).sends[0].message).toContain(id(98));
 });
 
+test('Full screen and back keep the frame that a mockup already draws (#9717)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await load(page);
+  await run(page, 'mount', { structured: true, structuredKind: 'mockup', creator: true });
+  const stage = page.locator('.tmt-block-mockup-frame').first();
+  await expect(stage.locator('iframe')).toHaveCount(1);
+  await expect(stage).not.toHaveAttribute('aria-busy', 'true');
+  // A new frame would take the mockup's state, its scroll and the focus in it away.
+  const frames = await stage.evaluateHandle((node) => {
+    const added: string[] = [];
+    new MutationObserver((changes) => {
+      for (const change of changes) for (const item of change.addedNodes) added.push(item.nodeName);
+    }).observe(node, { childList: true });
+    return { added, first: node.querySelector('iframe') };
+  });
+  const kept = () =>
+    stage.evaluate((node, was) => node.querySelector('iframe') === was.first, frames);
+  await page.getByRole('button', { name: 'Full screen', exact: true }).press('Enter');
+  const viewer = page.getByRole('dialog');
+  await expect(viewer).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(viewer.locator('iframe')).toBeFocused();
+  expect(await kept()).toBe(true);
+  // Close is a control of the page, so leave the frame first.
+  await viewer.getByRole('button', { name: 'Close full screen', exact: true }).press('Enter');
+  await expect(viewer).toHaveCount(0);
+  expect(await kept()).toBe(true);
+  expect(await frames.evaluate(({ added }) => added)).toEqual([]);
+});
+
 // A full-screen viewer paints above the open side panel (#7193), focus stays in it, and closing it
 // returns focus to its opener with the panel as it was. The mockup's full-screen view stands for
 // every block viewer: each one portals through its block's UiTheme.

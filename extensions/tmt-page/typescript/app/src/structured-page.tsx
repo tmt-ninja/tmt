@@ -2653,7 +2653,9 @@ function MockupCanvas({
       place = done;
       setStarted({ done });
     });
-    waiting.current = cancel;
+    // A stage in view starts within the request itself: it waits no more, and Full screen must not
+    // start it again (#9717).
+    if (!place) waiting.current = cancel;
     return () => {
       waiting.current = undefined;
       cancel();
