@@ -73,6 +73,9 @@ func (s *Server) browserManage(ctx context.Context, w http.ResponseWriter, devic
 			default:
 				return nil, colabstore.ErrCapacity
 			}
+		} else if r.Operation == "project.manage" {
+			// A late retry must not undo what was done to the project since.
+			defer s.edits.lock(colabmodel.SpaceScopePage)()
 		} else if r.ExpectedRevision == "" {
 			// New pages and display-only requests replay through their own state.
 			return s.applyManagement(ctx, r, payload)
@@ -307,19 +310,28 @@ func (s *Server) manageProject(ctx context.Context, id string, payload []byte) (
 }
 
 func (s *Server) manageOrder(ctx context.Context, id string, move bool, payload []byte) (any, error) {
-	var v struct {
-		Action   string          `json:"action"`
-		Name     string          `json:"name"`
-		Revision *int64          `json:"revision"`
-		Item     string          `json:"item"`
-		Position json.RawMessage `json:"position"`
-	}
-	if strict(payload, &v) != nil || move != (v.Revision != nil) || move != (v.Item != "") || move != (v.Position != nil) {
-		return nil, colabstore.ErrInvalid
-	}
-	req := OrderRequest{Project: v.Name, Item: v.Item}
-	if move {
-		req.Revision = *v.Revision
+	var req OrderRequest
+	if !move {
+		var v struct {
+			Action string `json:"action"`
+			Name   string `json:"name"`
+		}
+		if strict(payload, &v) != nil {
+			return nil, colabstore.ErrInvalid
+		}
+		req.Project = v.Name
+	} else {
+		var v struct {
+			Action   string          `json:"action"`
+			Name     string          `json:"name"`
+			Revision *int64          `json:"revision"`
+			Item     string          `json:"item"`
+			Position json.RawMessage `json:"position"`
+		}
+		if strict(payload, &v) != nil || v.Revision == nil || v.Item == "" || v.Position == nil {
+			return nil, colabstore.ErrInvalid
+		}
+		req.Project, req.Item, req.Revision = v.Name, v.Item, *v.Revision
 		var before struct {
 			Before string `json:"before"`
 		}

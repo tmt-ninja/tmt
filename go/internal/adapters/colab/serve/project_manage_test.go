@@ -111,6 +111,10 @@ func TestABrowserManagesTheSpacesProjects(t *testing.T) {
 	refused(object{"action": "order-move", "name": "notes", "revision": 1, "item": id(1), "position": "first"}, 400, "INVALID")
 	refused(object{"action": "order-move", "name": "notes", "revision": 1, "item": id(1), "position": object{"before": id(9)}}, 400, "INVALID")
 	refused(object{"action": "order-show", "name": "unknown"}, 400, "INVALID")
+	for _, extra := range []string{"revision", "item", "position"} {
+		refused(object{"action": "order-show", "name": "notes", extra: nil}, 400, "INVALID")
+	}
+	refused(object{"action": "order-show", "name": "notes", "revision": nil, "item": ""}, 400, "INVALID")
 
 	for i := range 21 {
 		ok(object{"action": "create", "name": fmt.Sprintf("p%02d", i)})
@@ -126,5 +130,42 @@ func TestABrowserManagesTheSpacesProjects(t *testing.T) {
 	}
 	if c, err := f.Catalog(t.Context()); err != nil || len(c.Pages) != 2 {
 		t.Fatal("the page left with its project", err)
+	}
+}
+
+// A browser sends the same bytes again when a reply was lost. By then somebody
+// can have used the project again, which the second request must not undo.
+func TestARepeatedProjectRequestChangesNothingAgain(t *testing.T) {
+	f := start(t)
+	f.register(t, 2)
+	f.create(t)
+	assign := func(name string) {
+		t.Helper()
+		must(t, f.owner.Store.SetProjects(t.Context(), []colabstore.ProjectChange{{Page: id(1), Projects: []string{name}}}))
+	}
+	projects := func() string {
+		t.Helper()
+		c, err := f.Catalog(t.Context())
+		must(t, err)
+		return fmt.Sprint(c.Projects, c.Pages[0].Projects)
+	}
+	for i, payload := range []object{
+		{"action": "delete", "name": "notes"},
+		{"action": "rename", "name": "notes", "to": "other"},
+	} {
+		assign("notes")
+		body := f.signedSpaceRequest(t, "project.manage", id(100+i), payload)
+		first := f.request(t, "POST", BrowserManagementPath, body, device(t, 2), 200)
+		assign("notes")
+		before := projects()
+		if again := f.request(t, "POST", BrowserManagementPath, body, device(t, 2), 200); string(again) != string(first) {
+			t.Fatalf("the second answer %s, the first %s", again, first)
+		}
+		if got := projects(); got != before || !strings.Contains(got, "[notes]") {
+			t.Fatalf("%v again: %s, before it %s", payload, got, before)
+		}
+		// Another request under the same ID is refused.
+		other := f.signedSpaceRequest(t, "project.manage", id(100+i), object{"action": "create", "name": "new"})
+		f.request(t, "POST", BrowserManagementPath, other, device(t, 2), 409)
 	}
 }
