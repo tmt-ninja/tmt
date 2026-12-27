@@ -100,7 +100,7 @@ test('a topic put into another one leaves a link there, and gets another agent',
     if (captures) await page.screenshot({ path: path.join(captures, 'link-drag.png') });
     await page.mouse.up();
     const link = await linked();
-    await expect(page.getByText('this is a link to it')).toBeVisible();
+    await expect(page.getByText('so a link was added')).toBeVisible();
     await capture(page, 'link');
     await block(link).getByRole('link', { name: 'Search' }).click();
     await expect(block(search)).toBeInViewport();

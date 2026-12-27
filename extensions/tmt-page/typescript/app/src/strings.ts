@@ -1104,7 +1104,7 @@ export const text = {
     marked: 'Marked as topic',
     /** Beside the pointer while a topic is over another one, before its title. */
     linkTo: 'Link to',
-    linked: 'A topic holds no topic: this is a link to it',
+    linked: 'A topic can’t go inside a topic, so a link was added',
   },
   topicAgent: {
     title: (topic: string) => (topic ? `Agent of ${topic}` : 'Agent of this topic'),
