@@ -142,12 +142,19 @@ func ValidateLaunch(argv []string) string {
 }
 
 // FillLaunch puts the session and command into their whole-word slots.
-func FillLaunch(argv []string, session, command string) ([]string, string) {
+func FillLaunch(host string, argv []string, session, command string) ([]string, string) {
+	if session == "" || strings.IndexFunc(session, isControl) >= 0 {
+		return nil, "Enter a session name without control characters."
+	}
+	if host != "rex" && strings.ContainsAny(session, ".:") {
+		return nil, "This host requires a session name without '.' or ':'."
+	}
+	// A copy-only host has no argv but still needs a valid session.
+	if argv == nil {
+		return nil, ""
+	}
 	if problem := ValidateLaunch(argv); problem != "" {
 		return nil, problem
-	}
-	if session == "" || strings.ContainsAny(session, ".:") || strings.IndexFunc(session, isControl) >= 0 {
-		return nil, "Session must be nonempty, without '.', ':' or control characters."
 	}
 	filled := make([]string, len(argv))
 	for i, word := range argv {

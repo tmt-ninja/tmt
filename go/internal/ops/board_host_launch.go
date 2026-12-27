@@ -36,10 +36,21 @@ type launchChoices struct{ models, efforts []string }
 // launchLoaded is host_launch::Loaded.
 type launchLoaded struct {
 	hosts                         []LaunchHost
+	status                        hostStatuses
 	caller                        callerHost
 	config                        *Config
 	executable, displayExecutable string
 	choices                       map[string]launchChoices
+}
+
+// Only New member needs live session suggestions. Edit and Restart share
+// the template reader without probing every host.
+func readMemberLaunch(core *Core) (*launchLoaded, *SquadError) {
+	loaded, err := readLaunch(core)
+	if err == nil {
+		loaded.status = readHostStatuses(core)
+	}
+	return loaded, err
 }
 
 // readLaunch is host_launch.rs read.
@@ -103,6 +114,9 @@ func (l *launchLoaded) prepare(host, session string, command []string) ([]string
 			break
 		}
 	}
+	if reason := l.status.refusal(host); reason != "" {
+		return nil, launchUnavailable(reason)
+	}
 	if row == nil {
 		return nil, launchUnavailable("Choose an available published host.")
 	}
@@ -114,13 +128,7 @@ func (l *launchLoaded) prepare(host, session string, command []string) ([]string
 		argv = row.Argv
 	}
 	line := ShellLine(command)
-	if _, problem := FillLaunch([]string{"host", "{session}", "{command}"}, session, line); problem != "" {
-		return nil, launchUnavailable(problem)
-	}
-	if argv == nil {
-		return nil, nil
-	}
-	filled, problem := FillLaunch(argv, session, line)
+	filled, problem := FillLaunch(host, argv, session, line)
 	if problem != "" {
 		return nil, launchUnavailable(problem)
 	}

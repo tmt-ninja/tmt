@@ -65,6 +65,7 @@ func (a *boardApp) workspaceSettingEntries() []workspaceSetting {
 	}
 	entries = append(entries,
 		workspaceSetting{"bindings", "Bindings", hostActionKey + " presets", "Choose how to open an agent or edit a binding"},
+		workspaceSetting{"hosts", "Hosts", "", "Check host versions, running state and driver approval"},
 		workspaceSetting{"launch", "Launch templates", "", "Edit the command used to start members"},
 		workspaceSetting{"actions", "Actions", "", "Open actions for the current selection"},
 	)

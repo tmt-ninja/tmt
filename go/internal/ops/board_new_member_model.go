@@ -68,6 +68,8 @@ func hostLabel(host string) string {
 	switch host {
 	case builtInHost:
 		return "Built-in terminal (no tmux)"
+	case "rex":
+		return "Rex"
 	case "herdr":
 		return "Herdr"
 	}
@@ -137,7 +139,7 @@ func (r *memberReview) squadLines() []string {
 func defaultHost(loaded *launchLoaded) *LaunchHost {
 	eligible := func(name string) *LaunchHost {
 		for index := range loaded.hosts {
-			if h := &loaded.hosts[index]; h.Name == name && h.Eligible() {
+			if h := &loaded.hosts[index]; h.Name == name && h.Eligible() && loaded.status.refusal(name) == "" {
 				return h
 			}
 		}
@@ -152,7 +154,7 @@ func defaultHost(loaded *launchLoaded) *LaunchHost {
 	}
 	if found == nil {
 		for index := range loaded.hosts {
-			if loaded.hosts[index].Eligible() {
+			if loaded.hosts[index].Eligible() && loaded.status.refusal(loaded.hosts[index].Name) == "" {
 				return &loaded.hosts[index]
 			}
 		}
@@ -330,7 +332,7 @@ func (a *boardApp) newMemberDraft(shell string) memberDraft {
 	}
 	host, _ := Str(Path(location, "host"))
 	session, ok := Str(Path(location, "session"))
-	if !ok {
+	if !ok || host == "rex" {
 		session = "common"
 		if squad != nil {
 			session = squad.Name
@@ -388,6 +390,13 @@ func (d *memberDraft) plainArgv() ([]string, string) {
 
 // set changes a field; another AI tool has other models and efforts.
 func (d *memberDraft) set(slot memberSlot, value string) {
+	if slot == slotHost && value != d.text(slotHost) && (value == "rex" || d.text(slotHost) == "rex") {
+		session := d.text(slotSquad)
+		if session == "" {
+			session = "common"
+		}
+		d.fields[slotSession] = tui.NewEditor(session)
+	}
 	if slot == slotTool && d.text(slotTool) != value {
 		d.fields[slotModel].Clear()
 		d.fields[slotEffort].Clear()
@@ -411,7 +420,7 @@ func (d *memberDraft) visible(loaded *launchLoaded) []memberSlot {
 		case slot == slotCommand && !plain:
 		case (slot == slotModel || slot == slotEffort) && plain:
 		case slot == slotEffort && (loaded == nil || len(d.efforts(loaded)) == 0):
-		case slot == slotSession && d.text(slotHost) != sessionHost:
+		case slot == slotSession && d.text(slotHost) != sessionHost && d.text(slotHost) != "rex":
 		default:
 			slots = append(slots, slot)
 		}
@@ -459,15 +468,24 @@ func (d *memberDraft) choices(slot memberSlot, loaded *launchLoaded) []memberCho
 	case slotHost:
 		var choices []memberChoice
 		for _, host := range loaded.hosts {
-			if host.State == "builtin" || host.State == "ok" {
+			if (host.State == "builtin" || host.State == "ok") && loaded.status.refusal(host.Name) == "" {
 				choices = append(choices, choiceNamed(hostLabel(host.Name), host.Name))
 			}
 		}
 		return choices
 	case slotSession:
 		var choices []memberChoice
-		for _, session := range d.sessions {
+		sessions := d.sessions
+		if h := loaded.status.find(d.text(slotHost)); h != nil && h.known {
+			sessions = h.sessions
+		} else if d.text(slotHost) != sessionHost {
+			sessions = nil
+		}
+		for _, session := range sessions {
 			choices = append(choices, choiceOf(session))
+		}
+		if h := loaded.status.find(d.text(slotHost)); h != nil && h.truncated {
+			return append(choices, choiceFree("More sessions available · type a name…"))
 		}
 		return append(choices, choiceFree("New session…"))
 	case slotSquad:

@@ -68,6 +68,7 @@ func (a *boardApp) saveLaunchTemplate(argv []string) {
 					a.hiddenMemberNotice()
 					return
 				}
+				loaded.status = owner.loaded.status
 				a.finishedNewMemberLoad(loaded, nil)
 				text := "Launch template saved."
 				if argv == nil {
@@ -206,7 +207,7 @@ func launchMember(core *Core, review *memberReview) (launchResult, *SquadError) 
 	if outer == nil {
 		return launchResult{}, launchUnavailable("Copy only; nothing created.")
 	}
-	loaded, err := readLaunch(core)
+	loaded, err := readMemberLaunch(core)
 	if err != nil {
 		return launchResult{}, err
 	}

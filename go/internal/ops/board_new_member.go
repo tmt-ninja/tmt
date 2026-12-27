@@ -312,10 +312,14 @@ func (a *boardApp) startMemberForm(destination memberDestination) bool {
 func (a *boardApp) loadMemberForm() {
 	owner := a.newMember
 	id := owner.editID()
+	read := readLaunch
+	if owner.edit == nil && owner.destination == destinationMember {
+		read = readMemberLaunch
+	}
 	a.submit("Loading host templates…", func(core *Core) func(a *boardApp) {
-		loaded, err := readLaunch(core)
+		loaded, err := read(core)
 		if err != nil && err.Code == "SQUAD_CORE_UNAVAILABLE" {
-			loaded, err = readLaunch(core)
+			loaded, err = read(core)
 		}
 		var preset *launchPreset
 		problem := ""
@@ -345,7 +349,7 @@ func (a *boardApp) finishedNewMemberLoad(loaded *launchLoaded, err *SquadError) 
 		c.notice = &err.Message
 		return
 	}
-	if c.edit == nil && c.draft.text(slotHost) == "" {
+	if c.edit == nil && (c.draft.text(slotHost) == "" || c.loaded == nil && loaded.status.refusal(c.draft.text(slotHost)) != "") {
 		if host := defaultHost(loaded); host != nil {
 			c.draft.set(slotHost, host.Name)
 		}

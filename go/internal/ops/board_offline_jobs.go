@@ -37,7 +37,9 @@ func validDigest(digest string) bool {
 // StartJobs are the reads a board makes once when it starts.
 func (a *boardApp) StartJobs() []LaneJob {
 	a.unread.local.started = true
-	a.readDriverKeys()
+	if a.driver != "rex" {
+		a.readDriverKeys()
+	}
 	if socket := tmuxSocket(); socket != "" {
 		a.probeWheel(socket, readCommand)
 	}

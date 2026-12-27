@@ -18,6 +18,10 @@ func (a *boardApp) openHelp(settings bool) {
 
 func (a *boardApp) helpEvent(event tui.Event) {
 	h := a.help
+	if h.hosts != nil {
+		a.hostsEvent(h.hosts, event)
+		return
+	}
 	ui := h.choices
 	if h.settings && event.Kind == tui.EventKey && len(ui.list.Rows()) == 0 {
 		a.reconcileWorkspaceSettings()
@@ -93,6 +97,9 @@ func (a *boardApp) chooseSetting(id string) {
 		a.changeLiveSetting("board.live_board")
 	case "range":
 		a.openDigestWindow()
+	case "hosts":
+		a.help.hosts = &hostsPanel{}
+		a.readHosts(a.help.hosts)
 	case "launch":
 		if a.openMemberForm(destinationSettings) {
 			a.loadMemberForm()

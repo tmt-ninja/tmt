@@ -77,7 +77,12 @@ are owned by the verification reference.
 `board_new_member.go` and `board_member_edit.go` handle New member and Edit.
 `board_host_launch.go` loads public templates and Config, prepares host argv
 and reads `drivers.models` for suggestions. `launch.go` validates and fills
-templates. `board_new_member_jobs.go` reloads
+templates. `board_hosts.go` shares the bounded `tmt host ls --json` read
+between Settings → Hosts and New member. A missing status leaves the host
+unknown. The Rex template takes a session label and requires a running server.
+The board sends ordinary `tmt focus` for a Rex member in Rex. Core owns
+caller verification and refuses a target in another session.
+`board_new_member_jobs.go` reloads
 the inputs and rechecks the executable and frozen argv before launch.
 Host selection starts on `templates`'
 `callerHost` when eligible (only `null` means the built-in host), else the first eligible host;

@@ -409,13 +409,19 @@ shows `tmt extension install remote` or `tmt remote serve`. Ops never
 installs, starts or pairs anything itself. `T` returns to Talk.
 An authored `overview`, `overview-view` or `overview-filter` binding gets a
 located retirement notice and is not applied.
-Default `z` jumps through the observed tmux binding only from a tmux invoker; on a
+In Rex, `z` focuses the selected member in the same Rex session. For a member
+in another session, switch to that session in Rex. Inside tmux, `z` uses the
+tmux binding even when tmux runs inside Rex. On a
 built-in member it opens that member full screen instead, and Ctrl-g leads back. Herdr focus is unavailable. Standalone `z` opens the shared conversation and Esc returns.
 The header names the target and effective action; custom bindings retain their
 actual argv. `z` is not tree navigation.
 New member shows Name, AI tool, Model, Effort, Host, Session, Squad and Keep
 (Saved/Temporary); Effort appears only when the tool's driver lists efforts, and
-Session only on tmux. ↑↓ move through the fields and the Cancel/Create buttons, ←→
+Session appears for tmux and Rex. In **More**, choose **Host** and **Session**.
+Rex defaults to the squad name or `common` outside a squad. Choose a session
+reported by Core or type its name to use it or create it. If Rex is stopped,
+open Rex before starting a new draft. Check **Settings → Hosts** for driver approval.
+↑↓ move through the fields and the Cancel/Create buttons, ←→
 change a listed (▾) field or move between buttons, and Tab does nothing. Enter opens a
 listed field's list (Esc closes just the list): type to filter, and
 the last row takes free text (a model id, a session, or a new squad created with the
