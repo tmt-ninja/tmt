@@ -38,7 +38,7 @@ func (app application) runIndependentCodexPrompt(ctx context.Context, root home.
 	return app.withIndependentCodex(ctx, root, nil, func(store ports.Store, current *core.ResumeSnapshot,
 		probe core.EndpointProbe, incarnation core.ProcessIncarnation, read func() (*core.ResumeSnapshot, error),
 	) output.Report {
-		current = admitIndependentHookKey(ctx, root, store, current, incarnation, core.DriverCodex, prompt.Session, read)
+		current = admitIndependentHookKey(promptWriter(ctx), root, store, current, incarnation, core.DriverCodex, prompt.Session, read)
 		if current == nil {
 			return hookReport{}
 		}
