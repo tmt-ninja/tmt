@@ -711,12 +711,17 @@ func (s *Server) commitPages(ctx context.Context, pubs []*page.Publication) erro
 	}(); err != nil {
 		return err
 	}
+	s.settlePages(ctx, pubs)
+	return nil
+}
+
+// settlePages follows a commit. The caller has the writer and not the hub.
+func (s *Server) settlePages(ctx context.Context, pubs []*page.Publication) {
 	for _, p := range pubs {
 		// The open tabs of a page in the page store get it from this reading.
 		_, _ = s.owner.Read(ctx, p.Manifest().PageID)
 		s.combineTails(ctx, p.Manifest().PageID)
 	}
-	return nil
 }
 
 func (s *Server) bringTopicBack(ctx context.Context, ask TopicAsk) (*TopicMoved, error) {
@@ -892,20 +897,6 @@ func (s *Server) lineHome(ctx context.Context, id string) string {
 	return str(topicOf(v)["page"])
 }
 
-// lineCanGo tells why the line of an archived topic cannot go, before the
-// topic's own page is deleted. The caller has the writer.
-func (s *Server) lineCanGo(ctx context.Context, own *page.View, topic string, catalog *colabstore.Catalog) error {
-	home := str(topicOf(own)["page"])
-	if !topicRests(own) || !slices.ContainsFunc(catalog.Pages, func(p colabstore.CatalogPage) bool { return p.ID == home }) {
-		return nil // no line, or its page is gone
-	}
-	v, err := s.owner.Read(ctx, home)
-	if err != nil || !hasLine(v, topic) {
-		return err
-	}
-	return s.lineHeld(v, home, topic)
-}
-
 func hasLine(v *page.View, topic string) bool {
 	blocks, _ := v.Content["blocks"].(object)
 	line, _ := blocks[topic].(object)
@@ -925,25 +916,25 @@ func (s *Server) lineHeld(v *page.View, home, topic string) error {
 	return nil
 }
 
-// endLine deletes the line of an archived topic whose own page was deleted, as
-// it would lead nowhere.
-func (s *Server) endLine(ctx context.Context, home, topic string) error {
-	defer s.sharing.lock(home)()
-	s.writer.Lock()
-	defer s.writer.Unlock()
-	defer s.pause(home)()
-	v, err := s.owner.ReadToWrite(ctx, home)
+// withoutLine prepares the edit that takes the line of an archived topic off its
+// page, or nothing when there is no such line. The line goes with the topic's own
+// page, as it would lead nowhere. The caller has the page's sharing lock and the
+// writer, and has paused it.
+func (s *Server) withoutLine(ctx context.Context, home, topic string) (*page.Publication, error) {
+	if there, err := s.pageThere(ctx, home); err != nil || !there {
+		return nil, err
+	}
+	v, err := s.owner.Read(ctx, home)
 	if err != nil || !hasLine(v, topic) {
-		return err
+		return nil, err
 	}
 	if err = s.lineHeld(v, home, topic); err != nil {
-		return err
+		return nil, err
+	}
+	if v, err = s.owner.ReadToWrite(ctx, home); err != nil {
+		return nil, err
 	}
 	edit := object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "delete", "id": topic}}}}
 	attribute(edit, s.local.ID)
-	pub, err := s.owner.PrepareContent(ctx, v, s.local, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Structured: edit})
-	if err != nil {
-		return err
-	}
-	return s.commitPages(ctx, []*page.Publication{pub})
+	return s.owner.PrepareContent(ctx, v, s.local, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Structured: edit})
 }

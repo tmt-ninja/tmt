@@ -21,7 +21,12 @@ import (
 // epoch. The page keeps its epoch, content and access.
 var ErrBaseline = errors.New("the page's content could not be prepared for a new epoch; nothing was changed")
 
-func (o *Owner) Transition(ctx context.Context, v *View, operation, action string, body Object, by *colabstore.DeleteActor) ([]byte, error) {
+// Transition changes a page's policy. A deletion can take edits of other pages
+// with it, which are committed in the same step or not at all.
+func (o *Owner) Transition(ctx context.Context, v *View, operation, action string, body Object, by *colabstore.DeleteActor, with ...*Publication) ([]byte, error) {
+	if len(with) > 0 && action != "page.delete" {
+		return nil, ErrInvalid
+	}
 	a := v.snapshot.Authority
 	if action == "page.share" {
 		if len(body) != 1 {
@@ -48,7 +53,7 @@ func (o *Owner) Transition(ctx context.Context, v *View, operation, action strin
 	if err != nil {
 		return nil, err
 	}
-	out, err := o.Store.Transition(ctx, o.Key, v.snapshot, statement, nil, operation, by)
+	out, err := o.Store.Transition(ctx, o.Key, v.snapshot, statement, nil, operation, by, jointly(with)...)
 	if err == nil && action == "page.delete" && o.Pages != nil {
 		o.Pages.Delete(ctx, a.Page)
 	}

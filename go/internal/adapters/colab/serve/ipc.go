@@ -168,19 +168,18 @@ func (s *Server) manage(ctx context.Context, raw []byte, device string) (any, er
 	deletes := strict(raw, &m) == nil && m.Operation == "page.delete"
 	home := ""
 	if deletes {
-		home = s.lineHome(ctx, m.Page)
+		if home = s.lineHome(ctx, m.Page); home != "" {
+			// The same lock as for sharing and for archiving a topic there.
+			defer s.sharing.lock(home)()
+		}
 	}
-	value, err := s.commitManagement(ctx, raw, device)
+	value, err := s.commitManagement(ctx, raw, device, home)
 	if err == nil {
 		// A management change may have advanced an epoch.
 		s.nudgeRekey()
 	}
 	if err != nil || !deletes {
 		return value, err
-	}
-	if home != "" {
-		// Looked at before the deletion. What came in between leaves the line there.
-		_ = s.endLine(ctx, home, m.Page)
 	}
 	ack, ok := value.(object)
 	if !ok {
@@ -223,7 +222,9 @@ func (s *Server) deletedPolicy(ctx context.Context, page string) (objectchannel.
 	return objectchannel.Policy{Space: s.Space(), Deleted: named.Pages[0].Deleted}, nil
 }
 
-func (s *Server) commitManagement(ctx context.Context, raw []byte, device string) (any, error) {
+// commitManagement commits one change of the owner. home is the page with the
+// line of the topic that is to be deleted, which the caller has locked.
+func (s *Server) commitManagement(ctx context.Context, raw []byte, device, home string) (any, error) {
 	var m Management
 	if strict(raw, &m) != nil || m.Space != s.Space() || !colabmodel.ValidGeneratedID(m.Page) || !colabmodel.ValidGeneratedID(m.ID) {
 		return nil, colabstore.ErrInvalid
@@ -235,6 +236,28 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	defer s.pause(m.Page)()
+	var with []*page.Publication
+	if m.Operation == "page.delete" {
+		if s.lineHome(ctx, m.Page) != home {
+			return nil, colabstore.ErrConflict // archived or brought back in between
+		}
+		if home != "" {
+			defer s.pause(home)()
+			line, err := s.withoutLine(ctx, home, m.Page)
+			if err != nil {
+				return nil, topicRefusal(err)
+			}
+			if line != nil {
+				with = append(with, line)
+			}
+		}
+	}
+	ended := false
+	defer func() {
+		if ended && len(with) > 0 {
+			s.settlePages(ctx, with)
+		}
+	}()
 	s.hub.Lock()
 	defer s.hub.Unlock()
 	if m.Operation == "page.pin" {
@@ -340,13 +363,8 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 	if meta, _ := v.Content["meta"].(object); m.Operation == "page.share" && fields["mode"] != "private" && meta["board"] != nil {
 		return nil, errBoardPage
 	}
-	if topicOf(v) != nil {
-		if m.Operation != "page.delete" {
-			return nil, pageowner.ErrTopic // it can only be brought back or deleted
-		}
-		if err = s.lineCanGo(ctx, v, m.Page, catalog); err != nil {
-			return nil, err
-		}
+	if topicOf(v) != nil && m.Operation != "page.delete" {
+		return nil, pageowner.ErrTopic // it can only be brought back or deleted
 	}
 	narrowed := m.Operation == "page.share" && slices.ContainsFunc(catalog.Pages, func(p colabstore.CatalogPage) bool {
 		return p.ID == m.Page && (p.Sharing == "public" || p.Sharing == "link" && fields["mode"] == "private")
@@ -370,7 +388,7 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 				by.ID = &m.Actor
 			}
 		}
-		data, err = s.owner.Transition(ctx, v, m.ID, m.Operation, fields, by)
+		data, err = s.owner.Transition(ctx, v, m.ID, m.Operation, fields, by, with...)
 	}
 	if err != nil && narrowed {
 		// Its links can have stopped although the change did not follow.
@@ -378,6 +396,10 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 		s.nudgeEnded()
 	}
 	if err == nil {
+		ended = true
+		for _, p := range with {
+			s.announce(ctx, p)
+		}
 		// Archiving changes editing rights without ending read access or
 		// changing the epoch. Reopen only this page on the new policy.
 		var resyncPage string

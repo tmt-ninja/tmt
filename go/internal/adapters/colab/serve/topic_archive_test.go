@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -560,6 +561,96 @@ func TestATopicWhoseLineCannotGoIsNotDeleted(t *testing.T) {
 	}
 }
 
+// lineAndTopic tells whether the line and the topic's own page are there.
+func (f *fixture) lineAndTopic(t *testing.T) (line, topic bool) {
+	t.Helper()
+	topic, err := f.pageThere(t.Context(), id(71))
+	must(t, err)
+	return f.blocks(t)[id(71)].(object)["deleted"] == nil, topic
+}
+
+func TestATopicStaysWhileItsPageIsSharedOrLocked(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	f.topic(t, "archive", false, 200)
+	f.owner.Away.Set(id(1), true)
+	f.refused(t, id(71), "page.delete", object{"pageId": id(71)}, "COLAB_SHARED")
+	f.owner.Away.Set(id(1), false)
+	out, err := Publish(t.Context(), f.root, f.exe, id(1), func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
+		records, err := v.LockRecords(w.ID, nil, object{"id": id(80), "name": "agent"}, object{"whole": true}, id(81))
+		if err != nil {
+			return nil, err
+		}
+		return o.PrepareOwn(t.Context(), v, w, colabmodel.NewGeneratedID(), records)
+	})
+	if err != nil || out.Status != "committed" {
+		t.Fatal(out, err)
+	}
+	f.refused(t, id(71), "page.delete", object{"pageId": id(71)}, "COLAB_TOPIC_LOCKED")
+	if line, topic := f.lineAndTopic(t); !line || !topic {
+		t.Fatal(line, topic)
+	}
+}
+
+// The page is archived after the deletion was asked for and before it starts.
+func TestATopicStaysWhenItsPageIsArchivedMeanwhile(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	f.topic(t, "archive", false, 200)
+	release := f.sharing.lock(id(1))
+	c, err := f.Catalog(t.Context())
+	must(t, err)
+	body := wire(t, Management{Space: f.Space(), Page: id(71), Revision: c.Revision, ID: newTestID(t), Operation: "page.delete", Payload: encode(wire(t, object{"pageId": id(71)}))})
+	answer := make(chan string, 1)
+	go func() {
+		code, raw, err := Post(t.Context(), f.root, ManagementPath, body)
+		answer <- fmt.Sprint(code, string(raw), err)
+	}()
+	f.manage(t, "page.archive", object{"pageId": id(1)})
+	select {
+	case got := <-answer:
+		t.Fatal("did not wait for the page: ", got)
+	default:
+	}
+	release()
+	if got := <-answer; !strings.Contains(got, "COLAB_PAGE_ARCHIVED") {
+		t.Fatal(got)
+	}
+	if line, topic := f.lineAndTopic(t); !line || !topic {
+		t.Fatal(line, topic)
+	}
+}
+
+// Whichever of the two writes fails, neither is made.
+func TestATopicAndItsLineAreDeletedInOneStep(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	f.topic(t, "archive", false, 200)
+	db := f.database(t)
+	for name, on := range map[string]string{
+		"the line":  "receipts WHEN NEW.page='" + id(1) + "'",
+		"the topic": "page_deletions",
+	} {
+		_, err := db.Exec("CREATE TRIGGER cut BEFORE INSERT ON " + on + " BEGIN SELECT RAISE(ABORT,'cut'); END")
+		must(t, err)
+		c, err := f.Catalog(t.Context())
+		must(t, err)
+		body := wire(t, Management{Space: f.Space(), Page: id(71), Revision: c.Revision, ID: newTestID(t), Operation: "page.delete", Payload: encode(wire(t, object{"pageId": id(71)}))})
+		if code, raw, err := Post(t.Context(), f.root, ManagementPath, body); err != nil || code == 200 {
+			t.Fatal(name, code, string(raw), err)
+		}
+		if line, topic := f.lineAndTopic(t); !line || !topic {
+			t.Fatal(name, line, topic)
+		}
+		_, err = db.Exec("DROP TRIGGER cut")
+		must(t, err)
+	}
+	f.managePage(t, id(71), "page.delete", object{"pageId": id(71)})
+	if line, topic := f.lineAndTopic(t); line || topic {
+		t.Fatal(line, topic)
+	}
+}
+
 func TestAnArchivedTopicIsOnlyBroughtBackOrDeleted(t *testing.T) {
 	f := typedFixture(t)
 	f.launch(t)
@@ -569,6 +660,7 @@ func TestAnArchivedTopicIsOnlyBroughtBackOrDeleted(t *testing.T) {
 		"page.history":  {"pageId": id(71), "mode": "current"},
 		"page.archive":  {"pageId": id(71)},
 		"page.share":    {"pageId": id(71), "mode": "link"},
+		"epoch.advance": {"pageId": id(71)},
 	} {
 		f.refused(t, id(71), operation, payload, "COLAB_TOPIC_ARCHIVED")
 	}

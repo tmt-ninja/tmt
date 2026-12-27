@@ -138,11 +138,7 @@ func (o *Owner) CommitBatch(ctx context.Context, p *Publication, batch colabstor
 // CommitTogether commits publications to several pages, all of them or none. A
 // refusal comes back as the one outcome.
 func (o *Owner) CommitTogether(ctx context.Context, all ...*Publication) ([]colabstore.Outcome, colabstore.Accepted, error) {
-	joint := make([]colabstore.Joint, len(all))
-	for i, p := range all {
-		joint[i] = colabstore.Joint{Base: p.base, Job: p.job, Packet: p.packet, EndsTopic: p.EndsTopic}
-	}
-	raws, accepted, err := o.Store.PublishTogether(ctx, o.Key, joint)
+	raws, accepted, err := o.Store.PublishTogether(ctx, o.Key, jointly(all))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -154,6 +150,15 @@ func (o *Owner) CommitTogether(ctx context.Context, all ...*Publication) ([]cola
 	}
 	return outcomes, accepted, nil
 }
+
+func jointly(all []*Publication) []colabstore.Joint {
+	joint := make([]colabstore.Joint, len(all))
+	for i, p := range all {
+		joint[i] = colabstore.Joint{Base: p.base, Job: p.job, Packet: p.packet, EndsTopic: p.EndsTopic}
+	}
+	return joint
+}
+
 func (o *Owner) Status(ctx context.Context, p *Publication) ([]byte, error) {
 	return o.Store.PublicationStatus(ctx, o.Key, p.job.Manifest)
 }
