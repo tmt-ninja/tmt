@@ -391,10 +391,10 @@ function stagedUpgrade({ directory, product, tag, target }) {
   const crossProduct = previousProduct !== product;
   const provenanceFields = ['previousDriver', 'previousDriverSha', 'driverSha', 'requiresCliSha'];
   if (crossProduct) {
+    if (product !== 'page' || previousProduct !== 'colab')
+      throw new Error(`Unsupported upgrade product pair: ${previousProduct} -> ${product}.`);
     const map = componentMap();
     if (
-      product !== 'page' ||
-      previousProduct !== 'colab' ||
       predecessorOfProduct(map, product) !== previousProduct ||
       typeof plan.previousDriverSha !== 'string' ||
       !COMMIT.test(plan.previousDriverSha) ||

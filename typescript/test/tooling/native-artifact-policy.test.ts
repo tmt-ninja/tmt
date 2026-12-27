@@ -446,25 +446,37 @@ describe('native artifact policy', () => {
       await withNativeArtifact(current.archiveFile, released, (root) => {
         expect(fs.existsSync(path.join(root, 'dist-hosted'))).toBe(false);
       });
-      const historical = await createArchiveFixture(sandbox, { product: 'colab', hosted });
-      expect(historical.metadata).toHaveProperty('hosted', true);
-      await withNativeArtifact(historical.archiveFile, historical.metadata, (root) => {
-        for (const [name, content] of Object.entries(hosted))
-          expect(fs.readFileSync(path.join(root, 'dist-hosted', name), 'utf8')).toBe(content);
-      });
-      const invalidCases: ArchiveOptions[] = [
-        { hosted: { 'index.html': 'entry' } },
-        { hosted: { 'THIRD-PARTY-NOTICES.txt': 'attribution' } },
-        { hosted, hostedLink: true },
-        { hosted, hostedExecutable: true },
-        { hosted, declareHosted: false },
-      ];
-      for (const options of invalidCases) {
-        const invalid = await createArchiveFixture(sandbox, { product: 'colab', ...options });
-        await expect(
-          withNativeArtifact(invalid.archiveFile, invalid.metadata, () => undefined)
-        ).rejects.toThrow();
+      for (const product of ['colab', 'page'] as const) {
+        const archive = await createArchiveFixture(sandbox, { product, hosted });
+        const metadata = selectNativeArtifact(
+          archive.manifestFile,
+          archive.archiveFile,
+          TARGET,
+          product,
+          { release: product === 'page' }
+        );
+        expect(metadata).toHaveProperty('hosted', true);
+        await withNativeArtifact(archive.archiveFile, metadata, (root) => {
+          for (const [name, content] of Object.entries(hosted))
+            expect(fs.readFileSync(path.join(root, 'dist-hosted', name), 'utf8')).toBe(content);
+        });
+        const invalidCases: ArchiveOptions[] = [
+          { hosted: { 'index.html': 'entry' } },
+          { hosted: { 'THIRD-PARTY-NOTICES.txt': 'attribution' } },
+          { hosted, hostedLink: true },
+          { hosted, hostedExecutable: true },
+          { hosted, declareHosted: false },
+        ];
+        for (const options of invalidCases) {
+          const invalid = await createArchiveFixture(sandbox, { product, ...options });
+          await expect(
+            withNativeArtifact(invalid.archiveFile, invalid.metadata, () => undefined)
+          ).rejects.toThrow();
+        }
       }
+      await expect(createArchiveFixture(sandbox, { product: 'remote', hosted })).rejects.toThrow(
+        'Manifest must describe exactly the native runtime files'
+      );
       const other = await createArchiveFixture(sandbox, {
         product: 'remote',
         hosted,
