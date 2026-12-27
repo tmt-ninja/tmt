@@ -155,6 +155,31 @@ func (p *peer) publish(ctx context.Context, f frame, edit colabdecoder.ContentEd
 	if concernsOnePage(f) {
 		return p.publishPage(ctx, f, edit, reply)
 	}
+	if f.Type == "metadata" && f.Action == "template.set" {
+		// The command line takes this lock before it asks for a write, so it
+		// comes before the write lock here too. It is held until the commit.
+		lock, err := colabstore.AcquireTemplateLock(ctx, s.root)
+		if err != nil {
+			return reply(object{"operationId": f.Operation, "state": "rejected", "code": contentCode(err)})
+		}
+		defer lock.Close()
+		epoch, _ := colabmodel.Decimal(f.Epoch, false)
+		if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
+			return err
+		}
+		// An edit that is already recorded gets its outcome below, whoever has
+		// the name now.
+		old, err := s.owner.Store.Recorded(ctx, f.Space, f.Page, f.Epoch, s.local.ID, f.Operation)
+		if err != nil {
+			return err
+		}
+		if old == nil {
+			name, _ := edit.Structured["body"].(object)["name"].(string)
+			if err := templateNameFree(ctx, s.owner, f.Page, name); err != nil {
+				return reply(object{"operationId": f.Operation, "state": "rejected", "code": contentCode(err)})
+			}
+		}
+	}
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	if f.Type == "work" && (f.Action == "subpage.createBatch" || f.Action == "subpage.create") {
@@ -165,13 +190,14 @@ func (p *peer) publish(ctx context.Context, f frame, edit colabdecoder.ContentEd
 
 // concernsOnePage names the edits that neither read nor change anything but
 // their own page. page.set looks for its team on every page, template.clear
-// changes the settings, and the sub-page actions follow the links.
+// changes the settings, template.set compares the names of all templates, and
+// the sub-page actions follow the links.
 func concernsOnePage(f frame) bool {
 	switch f.Type {
 	case "save", "blocks":
 		return true
 	case "metadata":
-		return f.Action != "page.set" && f.Action != "template.clear"
+		return f.Action != "page.set" && f.Action != "template.clear" && f.Action != "template.set"
 	case "work":
 		return f.Action == "summary.set" || f.Action == "summary.clear"
 	}
@@ -214,7 +240,10 @@ type preparedEdit struct {
 
 // contentCode names why the owner refused a page's content.
 func contentCode(err error) string {
+	var refused templateRefused
 	switch {
+	case errors.As(err, &refused):
+		return refused.Error()
 	case errors.Is(err, colabstore.ErrSpaceFull):
 		return spaceFull
 	case errors.Is(err, colabstore.ErrCapacity):
@@ -341,6 +370,21 @@ func (p *peer) prepareEdit(ctx context.Context, f frame, edit colabdecoder.Conte
 		} else {
 			if err := s.resolveSelection(ctx, f.Action, body); err != nil {
 				return reject(err.Error())
+			}
+			if f.Action == "template.set" {
+				var description *string
+				if words, ok := body["description"].(string); ok {
+					description = &words
+				}
+				name, _ := body["name"].(string)
+				mark, err := templateMark(view, name, description)
+				if err != nil {
+					return reject(contentCode(err))
+				}
+				if current, err := view.Template(); err == nil && current.Name == name && current.Description == mark["description"] {
+					return answer(object{"operationId": f.Operation, "state": "unchanged", "revision": view.Revision})
+				}
+				edit.Structured["body"] = mark
 			}
 			attribute(edit.Structured, s.local.ID)
 		}
