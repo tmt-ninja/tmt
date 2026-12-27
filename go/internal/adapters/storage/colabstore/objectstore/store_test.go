@@ -6,13 +6,16 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"github.com/tmt-ninja/tmt/go/test/colabpages/storetest"
 )
 
@@ -149,7 +152,7 @@ func TestPageObjectSchema(t *testing.T) {
 	db := f.Reopen().(*Store).db.(*local).db
 	var names string
 	const tables = "SELECT group_concat(name, ',') FROM (SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name)"
-	if err := db.QueryRow(tables).Scan(&names); err != nil || names != "addresses,changes,comments,devices,page,parts,retired,standing,threads,trash,versions,writers" {
+	if err := db.QueryRow(tables).Scan(&names); err != nil || names != "addresses,changes,comments,devices,packs,page,retired,standing,threads,trash,versions,writers" {
 		t.Fatal(names, err)
 	}
 	var column string
@@ -162,6 +165,13 @@ func TestPageObjectSchema(t *testing.T) {
 // A page of an earlier build is brought up to date in one step, wherever that was
 // cut before, and keeps all that it had.
 func TestAPageOfAnEarlierBuildIsBroughtUpToDate(t *testing.T) {
+	const old = "DROP INDEX version_age; DROP INDEX version_person; ALTER TABLE page DROP COLUMN version_bytes; DROP TABLE standing;" +
+		"WITH RECURSIVE c(i) AS (SELECT 100 UNION ALL SELECT i+1 FROM c WHERE i<5000) INSERT INTO changes SELECT i,3,'{}' FROM c"
+	t.Run("without indexes", func(t *testing.T) { broughtUpToDate(t, old, keptChanges) })
+	t.Run("one row for each block", func(t *testing.T) { broughtUpToDate(t, "", 2) })
+}
+
+func broughtUpToDate(t *testing.T, old string, changesLeft int) {
 	ctx, f := t.Context(), fixture(t)
 	s := f.Store.(*Store)
 	upgrade := func() error { return s.Upgrade(ctx) }
@@ -175,7 +185,15 @@ func TestAPageOfAnEarlierBuildIsBroughtUpToDate(t *testing.T) {
 	if err := upgrade(); err != nil || schemaOf() != "" {
 		t.Fatal("an object without a page got tables", err)
 	}
-	if err := s.Create(ctx, s.id, 1, map[string][]byte{"meta": []byte("{}")}, nil); err != nil {
+	want := map[string][]byte{"meta": []byte("{}"), "html": []byte(`""`), "large": []byte(strings.Repeat("ü", ownRow))}
+	for i := range 300 {
+		want[fmt.Sprint("block-", i)] = fmt.Appendf(nil, `{"text":"12 34 ü %d"}`, i)
+	}
+	trash := map[string]*colabpage.Trashed{}
+	for i := range 5 {
+		trash[fmt.Sprint("gone-", i)] = &colabpage.Trashed{HiddenBlock: colabschema.HiddenBlock{Until: uint64(i / 2)}, Value: []byte("{}")}
+	}
+	if err := s.Create(ctx, s.id, 1, want, trash); err != nil {
 		t.Fatal(err)
 	}
 	p, err := s.Load(ctx, s.id)
@@ -192,10 +210,17 @@ func TestAPageOfAnEarlierBuildIsBroughtUpToDate(t *testing.T) {
 	}
 	save(2, "first")
 	save(2+2*colabpage.TypingVersion, "second")
-	present := schemaOf()
+	present, size := schemaOf(), sizeOf(t, s)
 	l := s.db.(*local)
-	const old = "DROP INDEX version_age; DROP INDEX version_person; ALTER TABLE page DROP COLUMN version_bytes; DROP TABLE standing;"
-	if _, err := l.db.Exec(old + "WITH RECURSIVE c(i) AS (SELECT 100 UNION ALL SELECT i+1 FROM c WHERE i<5000) INSERT INTO changes SELECT i,3,'{}' FROM c"); err != nil {
+	if _, err := l.db.Exec("ALTER TABLE page DROP COLUMN trash_count; ALTER TABLE page DROP COLUMN trash_bytes; ALTER TABLE page DROP COLUMN trash_held; DROP TABLE packs; CREATE TABLE parts(id TEXT PRIMARY KEY, value TEXT NOT NULL, size INTEGER NOT NULL) WITHOUT ROWID"); err != nil {
+		t.Fatal(err)
+	}
+	for id, raw := range want {
+		if _, err := l.db.Exec("INSERT INTO parts VALUES(?,?,1)", id, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := l.db.Exec(old); err != nil {
 		t.Fatal(err)
 	}
 	earlier := schemaOf()
@@ -214,14 +239,18 @@ func TestAPageOfAnEarlierBuildIsBroughtUpToDate(t *testing.T) {
 			t.Fatal("a cut upgrade left something:", cuts, err)
 		}
 	}
-	if cuts != 5 {
+	if cuts < 60 {
 		t.Fatal("cuts:", cuts)
 	}
+	if got := sizeOf(t, s); got != size {
+		t.Fatal("the size changed:", got, size)
+	}
+	checkTrash(t, s, 5, 2)
 	if got := schemaOf(); strings.Count(got, "\n") != strings.Count(present, "\n") || !strings.Contains(got, "version_person") {
 		t.Fatal(got)
 	}
 	var bytes, changes int
-	if err := l.db.QueryRow("SELECT version_bytes,(SELECT count(*) FROM changes) FROM page").Scan(&bytes, &changes); err != nil || bytes != len("firstsecond") || changes != keptChanges {
+	if err := l.db.QueryRow("SELECT version_bytes,(SELECT count(*) FROM changes) FROM page").Scan(&bytes, &changes); err != nil || bytes != len("firstsecond") || changes != changesLeft {
 		t.Fatal(bytes, changes, err)
 	}
 	if err := upgrade(); err != nil {
@@ -230,8 +259,8 @@ func TestAPageOfAnEarlierBuildIsBroughtUpToDate(t *testing.T) {
 	if _, err := l.db.Exec("DELETE FROM changes"); err != nil {
 		t.Fatal(err)
 	}
-	if p, err = s.Load(ctx, s.id); err != nil {
-		t.Fatal(err)
+	if p, err = s.Load(ctx, s.id); err != nil || !maps.EqualFunc(p.Parts, want, slices.Equal) {
+		t.Fatal("the page is another one", len(p.Parts), err)
 	}
 	save(3+2*colabpage.TypingVersion, "too soon")
 	save(4+4*colabpage.TypingVersion, "third")

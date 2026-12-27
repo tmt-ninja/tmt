@@ -83,10 +83,17 @@ reads and 1,536 writes, including batches it has already received. Any page
 can use the remainder in whole batches. No allowance is set aside for empty
 slots. A crash during spending can forfeit that batch.
 
-Each operation reads the whole page: its blocks, its last 200 changes, its trash
-and its tabs. It does not read the earlier versions. The page row has the sum of
-their sizes, and indexes give the oldest ones and the last one of a person. One
-edit removes at most 64 of them. They aim at 8 MiB. If more is left, the cleanup starts at once,
+Each operation reads the whole page: its blocks and its last 200 changes. An edit
+reads only the entry of its own tab; joining reads those of all tabs. Blocks share
+64 rows, and the page's secret chooses the row. A block above 64 KiB has a row of
+its own. An edit writes only the rows of its blocks again. Nothing is kept in memory
+between two operations, because an idle object loses it. An edit of a page with
+2,048 blocks, the deleted ones included, reads at most 500 rows.
+
+An edit does not read the earlier versions, and it reads the deleted blocks only if
+it needs them. The page row has the sums of both, and indexes give the oldest
+versions and the last one of a person. One edit removes at most 64 versions. They
+aim at 8 MiB. If more is left, the cleanup starts at once,
 in steps of at most 512 rows, and goes on after a restart. Until it is done they
 take at most 16 MiB: a version that has no room below that is not kept. `rows.mjs`
 counts what is read and written.

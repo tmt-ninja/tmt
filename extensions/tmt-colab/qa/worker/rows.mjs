@@ -23,10 +23,10 @@ async function ask(path, method, headers, body) {
   return raw ? JSON.parse(raw) : null;
 }
 
-async function publish() {
+async function publish(count = blocks, letters = 180) {
   const id = randomUUID(),
     path = '/owner/pages/' + id,
-    ids = Array.from({ length: blocks }, () => randomUUID());
+    ids = Array.from({ length: count }, () => randomUUID());
   const raw = JSON.stringify({
     title: 'Sample',
     addresses: [signedIn()],
@@ -39,7 +39,7 @@ async function publish() {
           parent: 'root',
           pos: 'm' + String(i).padStart(5, '0') + 'm',
           props: {},
-          text: { s: 'x'.repeat(180), marks: [] },
+          text: { s: 'x'.repeat(letters), marks: [] },
         },
       ])
     ),
@@ -57,6 +57,48 @@ async function publish() {
   return { id, path, ids, tab, edit };
 }
 const typed = (id, n = 90) => ({ id, text: [{ d: n }, { i: 'y'.repeat(n) }] });
+
+// A page with the most blocks that is allowed, the deleted ones included, with all
+// the changes it keeps and a thousand known tabs. A person works on it all day
+// within the daily limit.
+async function full(deleted) {
+  const count = 2048 - deleted;
+  const { id, path, ids, tab, edit } = await publish(count, 1000);
+  await edit([typed(ids[0])]);
+  tab.socket.close();
+  const fill = { ...admin, 'X-Trial-Fill': 'tabs', 'X-Trial-Tabs': '1000' };
+  await ask(path, 'GET', { ...fill, 'X-Trial-Deleted': String(deleted) });
+  const told = {};
+  for (const when of ['before', 'after']) {
+    const now = await person(server.base, id);
+    let revision = now.joined.revision;
+    const counted = () => ask(path, 'GET', { ...admin, 'X-Trial-Fill': '0' });
+    const reads = [],
+      times = [];
+    for (let number = 1; number <= 20; number++) {
+      const start = await counted();
+      const change = { number, base: revision, ops: [typed(ids[50 * number])] };
+      const begun = performance.now();
+      now.send({ type: 'page-change', change });
+      assert.equal((await now.next('page-changed')).revision, ++revision);
+      times.push(performance.now() - begun);
+      reads.push((await counted()).reads - start.reads);
+    }
+    now.socket.close();
+    const state = await server.ask(path + '/state', 'GET', admin);
+    const memory = Number(state.headers.get('X-Trial-Memory'));
+    told[when + ' a restart'] = {
+      read: Math.max(...reads),
+      ms: Math.round(times.sort((a, b) => a - b)[10]),
+      memory,
+    };
+    await server.stop();
+    server = await local(dir, process.argv[2], owner);
+  }
+  console.log(JSON.stringify({ blocks: count, deleted, tabs: 1000, ...told }));
+  for (const { read } of Object.values(told))
+    assert.ok(read <= 500, 'an edit of a full page reads ' + read + ' rows');
+}
 
 // One block was changed very often by the person who changes it now.
 async function history(versions) {
@@ -192,6 +234,8 @@ async function measure(versions) {
 }
 
 try {
+  await full(0);
+  await full(1000);
   const [few, ...more] = [await measure(2000), await measure(10000), await measure(30000)];
   for (const { most } of more) assert.ok(most <= few.most + 20, 'an edit reads ' + most + ' rows');
   const [short, long] = [await history(200), await history(28000)];
