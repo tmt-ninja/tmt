@@ -69,6 +69,9 @@ func (c *command) storage(ctx context.Context, args []string) error {
 	if len(args) == 1 && args[0] == "reclaim" || len(args) == 2 && args[0] == "reclaim" && args[1] == "--dry-run" {
 		return c.cleanSpace(ctx, len(args) == 2)
 	}
+	if len(args) == 1 && args[0] == "files" {
+		return c.storedFiles(ctx)
+	}
 	if len(args) != 0 {
 		return errInputInvalid
 	}
@@ -102,6 +105,60 @@ func (c *command) storage(ctx context.Context, args []string) error {
 		}
 	}
 	return nil
+}
+
+// notChecked says a page's reason in words.
+var notChecked = map[string]string{
+	"remote-away":   "Remote did not answer",
+	"shared-online": "it is shared online",
+	"public":        "people outside can open it",
+	"unreadable":    "a part of it could not be read",
+	"changing":      "a file was just arriving",
+	"files-missing": "it names more files than are stored",
+}
+
+// storedFiles counts the stored files of each page. It removes nothing.
+func (c *command) storedFiles(ctx context.Context) error {
+	report, err := serve.ReadStoredFiles(ctx, c.root, c.exe)
+	if err != nil {
+		return err
+	}
+	if c.json {
+		return c.print(report)
+	}
+	_, err = fmt.Fprint(c.out, storedFilesText(report))
+	return err
+}
+
+func storedFilesText(report serve.StoredFilesReport) string {
+	var all serve.FileCount
+	out := "PAGE                      STORED  IN USE  TAKEN OFF  UNUSED      SIZE  IN USE\n"
+	unchecked := 0
+	line := func(title string, n serve.FileCount) {
+		out += fmt.Sprintf("%-25s %6d %7d %10d %7d %9s %7s\n", title, n.Stored, n.InUse, n.TakenOff, n.Unused, storageSize(int64(n.StoredBytes)), storageSize(int64(n.InUseBytes)))
+	}
+	for _, row := range report.Pages {
+		title := row.Page
+		if row.Title != nil {
+			title = clistyle.Escape(*row.Title)
+		}
+		if n := row.Counts; n == nil {
+			why := notChecked[*row.NotChecked]
+			if why == "" {
+				why = *row.NotChecked
+			}
+			out += fmt.Sprintf("%-25s not checked: %s\n", title, why)
+			unchecked++
+		} else if n.Stored > 0 {
+			line(title, *n)
+			all.Stored, all.StoredBytes = all.Stored+n.Stored, all.StoredBytes+n.StoredBytes
+			all.InUse, all.InUseBytes = all.InUse+n.InUse, all.InUseBytes+n.InUseBytes
+			all.TakenOff, all.Unused = all.TakenOff+n.TakenOff, all.Unused+n.Unused
+		}
+	}
+	line("All checked pages", all)
+	out += fmt.Sprintf("%d of %d pages were not checked. Nothing was removed.\nTaken off: once on the page; an earlier version can still show it. Unused: nothing names it.\n", unchecked, len(report.Pages))
+	return out
 }
 
 type cleanupFailure struct {

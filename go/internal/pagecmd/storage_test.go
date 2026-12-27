@@ -221,3 +221,24 @@ func TestPreviewBlockedAndInvalidInputs(t *testing.T) {
 	run("archive", id)
 	check("Page is archived or deleted.")
 }
+
+func TestStoredFilesSaysWhatWasNotChecked(t *testing.T) {
+	plan, shared, away, newer := "Plan", "Shared", "shared-online", "of-a-newer-serve"
+	got := storedFilesText(serve.StoredFilesReport{Pages: []serve.FileCounts{
+		{Page: "a", Title: &plan, Counts: &serve.FileCount{Stored: 6, StoredBytes: 4096, InUse: 3, InUseBytes: 2048, TakenOff: 2, Unused: 1}},
+		{Page: "b", Title: &shared, NotChecked: &away},
+		{Page: "c", NotChecked: &newer},
+		{Page: "d", Counts: &serve.FileCount{}},
+	}})
+	want := `PAGE                      STORED  IN USE  TAKEN OFF  UNUSED      SIZE  IN USE
+Plan                           6       3          2       1     4 KiB   2 KiB
+Shared                    not checked: it is shared online
+c                         not checked: of-a-newer-serve
+All checked pages              6       3          2       1     4 KiB   2 KiB
+2 of 4 pages were not checked. Nothing was removed.
+Taken off: once on the page; an earlier version can still show it. Unused: nothing names it.
+`
+	if got != want {
+		t.Fatal(got)
+	}
+}

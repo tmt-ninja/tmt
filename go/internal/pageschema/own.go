@@ -127,6 +127,13 @@ var ProtectedOwnKinds = []string{"thread", "comment", "thread-status", "thread-n
 	"proposal-decision", "needs-you-handled", "attachment-publication", "edit-request",
 	"edit-result", "edit-lock"}
 
+// KnownOwnRecord reports a record whose kind this version reads. A record of
+// another kind is kept as it is, and may hold what this version cannot see.
+func KnownOwnRecord(value any) bool {
+	kind := kindOf(value)
+	return slices.Contains(ProtectedOwnKinds, kind) || kind == "ask" || kind == "ask-state" || kind == "ask-reply"
+}
+
 func kindOf(value any) string {
 	object, ok := value.(map[string]any)
 	if !ok {

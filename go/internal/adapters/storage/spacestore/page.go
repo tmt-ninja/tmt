@@ -209,6 +209,24 @@ func (s *Store) OwnerHistory(ctx context.Context, key *Keyring, device DeviceCon
 	return p, rev, tx.Commit()
 }
 
+// EarlierPage is the page as its key of epoch last held it, for the owner's own
+// count of files. A page whose history is not shared keeps no such state.
+func (s *Store) EarlierPage(ctx context.Context, key *Keyring, page string, epoch uint64) (*PageSnapshot, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	a, err := readLog(ctx, tx, key, page)
+	if err != nil {
+		return nil, err
+	}
+	if a.Policy, err = a.RetainedPolicy(epoch); err != nil {
+		return nil, err
+	}
+	return loadSnapshot(ctx, tx, a)
+}
+
 func loadSnapshot(ctx context.Context, tx *sql.Tx, a *pagemodel.Authority) (*PageSnapshot, error) {
 	page := a.Page
 	var err error

@@ -416,6 +416,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case local + "storage", "/api/storage", local + "reclaim", "/api/storage/reclaim":
 			s.storage(ctx, w, body, strings.HasSuffix(name, "/reclaim"), private, device)
 			return
+		case storedFilesPath:
+			if !private {
+				deny(w, 403)
+				return
+			}
+			data, err := s.storedFiles(ctx, body)
+			result(w, data, err)
+			return
 		}
 	}
 	if !private && s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, pagemodel.SpaceScopePage, 0) != nil {
