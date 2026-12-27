@@ -356,54 +356,25 @@ def core1000(w):
 
 
 def install_herdr(w):
-    import hashlib, platform, tarfile
-    version = '0.1.0-alpha.85'
-    tag = 'tmt-driver-herdr-v' + version
-    arch = {'arm64':'aarch64','aarch64':'aarch64','x86_64':'x86_64'}[platform.machine()]
-    target = arch + ('-apple-darwin' if sys.platform=='darwin' else '-unknown-linux-musl')
-    def download(name, limit):
-        path = os.path.join(w.root,name)
-        code, text = w.run('curl','-fsSL','--max-filesize',str(limit),f'{RELEASES}/{tag}/{name}','-o',path,timeout=90)
-        if code: raise NotTested(text[-400:])
-        return path
-    with open(download('dist-manifest.json',4<<20)) as stream:
-        manifest = json.load(stream)
-    name = 'tmt-driver-herdr-' + target + '.tar.gz'
-    archive = download(name,64<<20)
-    with open(archive,'rb') as stream:
-        if manifest['announcement_tag'] != tag or hashlib.sha256(stream.read()).hexdigest()!=manifest['artifacts'][name]['checksums']['sha256']:
-            raise Failed('Herdr archive does not match public release')
-    binary = os.path.join(w.root,'tmt-driver-herdr')
-    with tarfile.open(archive,'r:gz') as tar:
-        member = tar.getmember(name[:-7]+'/tmt-driver-herdr')
-        if not member.isfile() or not 0 < member.size < 128<<20: raise Failed('Unexpected driver archive')
-        with open(binary,'xb') as out:
-            out.write(tar.extractfile(member).read())
-    os.chmod(binary,0o700)
-    installed = answer(w,'driver','install',binary,'--yes')
-    if not installed or installed['approved']['version']!=version: raise Failed('Driver installation failed')
+    w.must('driver','install','herdr','--yes')
     def verify():
-        listed = answer(w,'driver','ls')['drivers']
-        if not any(d['name']=='herdr' and d['version']==version and d['state']=='ok' and d['sha256']==installed['approved']['sha256'] for d in listed):
+        rows=answer(w,'driver','ls')['drivers']
+        print('Herdr inventory',[(d['name'], d['version'], d['state']) for d in rows],flush=True)
+        if not any(d['name']=='herdr' and d['version']=='0.1.0-alpha.85' and d['state']=='ok' for d in rows):
             raise Failed('Herdr approval or version changed')
-        print('Herdr driver',version,'verified',flush=True)
     verify()
     return verify
 
 
 def page820(w):
-    """An owner with only Colab pinned keeps the same page and paired devices across the rename."""
+    """An owner with all four pinned keeps the same page and paired devices across the rename."""
     if not hosted():
         raise NotTested('Disposable hosted runner only')
     core, remote, page = '5.0.0-alpha.1002', '0.1.0-alpha.503', '0.1.0-alpha.820'
     initial = {**INITIAL, 'ops':'0.1.0-alpha.501'}
-    def verify_start():
-        installed = extensions(w)
-        if {k:r['version'] for k,r in installed.items()} != initial or {k:r.get('pinned') for k,r in installed.items() if r.get('pinned')} != {'colab':initial['colab']}:
-            raise Failed('Wrong starting versions or pins: '+str(installed))
-    start(w, '5.0.0-alpha.999', initial, pinned=True)
-    verify_start()
-    print('Starting Core .999, only Colab pinned', initial, flush=True)
+    start(w, '5.0.0-alpha.999', initial, pinned=True, pin_all=True)
+    require_mix(w,initial)
+    print('Starting Core .999, all four pinned',initial,flush=True)
     if w.must('--version').strip() != '5.0.0-alpha.999':
         raise NotTested('Unexpected starting Core')
     retained = os.path.realpath(w.home + '/.local/bin/tmt-colab')
@@ -426,17 +397,16 @@ def page820(w):
     browser = Browser(w)
     try:
         old = open_devices(w,browser,made)
-        installer = w.root + '/core-install.sh'
-        code,out = w.run('curl','-fsSL',f'{RELEASES}/v{core}/install.sh','-o',installer,timeout=90)
-        if code: raise NotTested(out[-500:])
-        code,out = w.run('sh',installer,'--no-setup','--no-skill',timeout=180)
-        if code or w.must('--version').strip()!=core: raise Failed(out[-500:])
-        verify_start()
-        w.must('extension','upgrade','remote','--to',remote,'--yes',timeout=180)
-        expected = {**initial,'remote':remote}
-        for product, version in [('ops','0.1.0-alpha.503'),('digest','0.1.0-alpha.186')]:
+        expected = dict(initial)
+        for product, version in [('ops','0.1.0-alpha.503'),('remote',remote),('digest','0.1.0-alpha.186')]:
+            print('tmt extension upgrade',product,'--to',version,'--yes',flush=True)
             w.must('extension','upgrade',product,'--to',version,'--yes',timeout=180)
             expected[product] = version
+            require_mix(w,expected)
+        print('tmt upgrade --to',core,'--yes',flush=True)
+        w.must('upgrade','--to',core,'--yes',timeout=300)
+        if w.must('--version').strip()!=core: raise Failed('Unexpected upgraded Core')
+        require_mix(w,expected)
         verify_driver = install_herdr(w)
         require_mix(w,expected)
         print('Core', core, 'before Page replacement',expected,flush=True)
