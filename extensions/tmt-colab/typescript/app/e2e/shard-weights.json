@@ -146,7 +146,6 @@
     "reader-layout.spec.ts": 23,
     "reader-metadata.spec.ts": 22,
     "reading-connecting.spec.ts": 4,
-    "reading-details-parity.spec.ts": 9,
     "readings.spec.ts": 31,
     "recently-opened.spec.ts": 4,
     "recipient-line.spec.ts": 16,
