@@ -25,7 +25,8 @@
     ],
     "passes_on": [
       "the same for rename-mv",
-      "5.0.0-alpha.956 (d00a0dcfbc) for all without `open`, one run of each"
+      "5.0.0-alpha.956 (d00a0dcfbc) for all without `open`, one run of each",
+      "5.0.0-alpha.964 (3e9f3a4925) with Ops alpha.481 for rename-tmux"
     ],
     "by": "qa-claude, 3 runs of each"
   },
@@ -58,10 +59,7 @@
     {
       "name": "rename-tmux",
       "runs": 3,
-      "what": "the agent does it, in tmux",
-      "open": [
-        9100
-      ]
+      "what": "the agent does it, in tmux"
     },
     {
       "name": "rename-mv",

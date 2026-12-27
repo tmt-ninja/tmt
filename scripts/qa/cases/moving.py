@@ -66,8 +66,13 @@ def kept(w, first, place):
     w.must('talk', 'worker', f'hello in {place}', '--detach')
     try:
         until('the message', lambda: w.deliveries(f'hello in {place}'), 15, Failed)
-    except Failed:
-        pass
+    except Failed:  # Late and lost are two faults (#9371): wait on to tell which one it is.
+        try:
+            until('the message', lambda: w.deliveries(f'hello in {place}'), 100, Failed)
+            word = 'it came later than 15 s'
+        except Failed:
+            word = 'it did not come within 115 s'
+        w.check(False, f'{place}: a message arrives within 15 s', f"{word}\n{w.tmt('ls')[1]}\n{w.tmt('inbox', '--identity', 'worker', '--json')[1][:2500]}")
     time.sleep(2)
     w.check(len(w.deliveries(f'hello in {place}')) == 1, f'{place}: a message arrives once', w.deliveries(f'hello in {place}'))
 

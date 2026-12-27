@@ -29,7 +29,8 @@
       "5.0.0-alpha.946 (486b104d22) for opened-while-locked and quit-while-opening"
     ],
     "passes_on": [
-      "the same for quit-an-open-board and control"
+      "the same for quit-an-open-board and control",
+      "5.0.0-alpha.964 (3e9f3a4925) with Ops alpha.481 for opened-while-locked and quit-while-opening"
     ],
     "by": "qa-claude, 3 runs of each"
   },
@@ -52,18 +53,12 @@
     {
       "name": "opened-while-locked",
       "runs": 3,
-      "what": "opened while the store is held, then it is free",
-      "open": [
-        9100
-      ]
+      "what": "opened while the store is held, then it is free"
     },
     {
       "name": "quit-while-opening",
       "runs": 3,
-      "what": "q during the wait",
-      "open": [
-        9100
-      ]
+      "what": "q during the wait"
     },
     {
       "name": "quit-an-open-board",

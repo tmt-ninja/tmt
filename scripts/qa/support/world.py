@@ -355,6 +355,11 @@ class World:
     def end_everything(self):
         """What a reboot ends: the tmux server, every member host and every agent of this world."""
         self.tmux('kill-server', may_fail=True)
+        # A command in a terminal without tmux can start one at the default place, which is inside this world (TMUX_TMPDIR).
+        own = f'{self.root}/tmux-{os.getuid()}'
+        for name in os.listdir(own) if os.path.isdir(own) else []:
+            if os.path.realpath(own) not in self.host:
+                self.run('tmux', '-S', f'{own}/{name}', 'kill-server')
         for _ in range(50):
             left = self.programs()
             if not left:
@@ -375,7 +380,18 @@ class World:
         if keep:
             print('kept:', self.root)
         else:
+            self.remove()
+
+    def remove(self):
+        """Removes the world. A hook of an ended agent can still run then, under the bare name `tmt`, and
+        make its data folder again; so the folder has to stay away for a second."""
+        end, away = time.time() + 10, 0
+        while away < 5 and time.time() < end:
+            away = 0 if os.path.exists(self.root) else away + 1
             shutil.rmtree(self.root, ignore_errors=True)
+            time.sleep(.2)
+        if os.path.exists(self.root):
+            raise NotTested(f'the world does not go away: {self.root}')
 
 
 class Terminal:
@@ -501,7 +517,8 @@ class Board(Terminal):
         raise NotTested(f'{self.member} cannot be selected:\n{self.text()[:2500]}')
 
     def selected(self):
-        return any(line.startswith('▌') and self.member in line for line in self.lines())
+        # The name can also stand in the chat, right of the bar.
+        return any(line.startswith('▌') and self.member in line.split('│')[0] for line in self.lines())
 
     def footer(self):
         return next((line.strip() for line in reversed(self.lines()) if line.strip(' │')), '')

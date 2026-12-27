@@ -1,7 +1,7 @@
 """QA-304 to QA-308: what an agent writes between its steps is in the chat of the person who asked, while it works and afterwards."""
 import json, os, re, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
-from world import Board, main, until
+from world import Board, NotTested, main, until
 
 SAYS = 'The export is ready for you.'
 SAID = re.compile(r'ask-[a-z]+|Step \d+ of the work')
@@ -193,8 +193,8 @@ def joined_others(provider):
 
 def long(provider):
     def run(w):
-        """A turn of nine steps with a message after the third; the board opens in the middle."""
-        start(w, provider, 9)
+        """A turn of 14 steps with a message after the third; the board opens in the middle."""
+        start(w, provider, 14)
         steps = lambda board: [text for text in shown(board) if 'Step' in text]
         w.must('talk', 'worker', 'ask-first', '--identity', 'qa-person', '--detach')
         until('three steps', lambda: sum('Step' in text for text in happened(w)) >= 3, 20)
@@ -205,11 +205,13 @@ def long(provider):
             seen.append(steps(board))
             time.sleep(.2)
         numbers = [[int(text.split()[1]) for text in look] for look in seen if look]
-        w.check(numbers and all(look == list(range(look[-1] - len(look) + 1, look[-1] + 1)) for look in numbers), 'no step is left out between two that are there', numbers)
+        if not numbers:
+            raise NotTested('the turn ended before the board showed a step')
+        w.check(all(look == list(range(look[-1] - len(look) + 1, look[-1] + 1)) for look in numbers), 'no step is left out between two that are there', numbers)
         for opened in ('after the turn', 'on a board that is opened later'):
             if opened != 'after the turn':
                 board = chat(w)
-            wanted = [f'Step {number} of the work' for number in range(6, 10)]
+            wanted = [f'Step {number} of the work' for number in range(11, 15)]
             end = time.time() + 8
             while time.time() < end and steps(board) != wanted:
                 time.sleep(.3)

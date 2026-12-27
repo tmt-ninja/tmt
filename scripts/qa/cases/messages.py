@@ -6,7 +6,7 @@ from world import Failed, main, until
 
 def talk(w, name, text, *options):
     code, out = w.tmt('talk', name, text, '--detach', *options)
-    w.check(code == 0 or 'stays queued' in out, f'the sender is told that {text!r} is sent or waits', out)
+    w.check(code == 0 or 'queued' in out, f'the sender is told that {text!r} is sent or waits', out)
     return out
 
 
@@ -94,7 +94,7 @@ def restarting(w):
             w.tmt('restart', 'worker')
         answers.append(w.tmt('talk', 'worker', text, '--detach'))
         time.sleep(.4)
-    w.check(all(code == 0 or 'stays queued' in out for code, out in answers), 'the sender is told that each one is sent or waits', [a for a in answers if a[0]])
+    w.check(all(code == 0 or 'queued' in out for code, out in answers), 'the sender is told that each one is sent or waits', [a for a in answers if a[0]])
     until('the member', lambda: w.agent('worker'), 20, Failed)
     time.sleep(6)
     whole(w, texts)

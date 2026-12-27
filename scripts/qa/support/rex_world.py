@@ -90,7 +90,7 @@ class RexWorld(W.World):
         return b.group(0)
 
     def rtype(self, block, line, enter=True):
-        self.rex('send', '-b', block, line)
+        if line: self.rex('send', '-b', block, line)  # Rex refuses an empty one.
         if enter: self.rex('send-key', '-b', block, 'enter')
 
     def rscreen(self, block):

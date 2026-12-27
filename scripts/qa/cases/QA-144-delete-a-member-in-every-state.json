@@ -21,7 +21,8 @@
     "The member, its row and its agent are gone after one confirmation.",
     "Where TMT cannot end the agent, the dialog says why and has a choice that ends in a deleted member.",
     "The board takes keys afterwards.",
-    "Twenty of twenty go the first time."
+    "Twenty of twenty go the first time.",
+    "Its conversation and its notes stay on the disk, and a later restore does not bring it back."
   ],
   "symptom": [
     "\"Core could not confirm it stopped\", and the only button asks the same again."
@@ -182,6 +183,16 @@
       "name": "slow-tmux",
       "runs": 3,
       "what": "an agent that ends after 25 s, in tmux"
+    },
+    {
+      "name": "restored-built-in",
+      "runs": 1,
+      "what": "a restore after the delete, built-in terminal"
+    },
+    {
+      "name": "restored-tmux",
+      "runs": 1,
+      "what": "a restore after the delete, tmux"
     }
   ],
   "automated_by": "Go tests cover single steps; this is what a person sees and does on a published version. Not covered here: Herdr, and Rex, which QA-130 has"

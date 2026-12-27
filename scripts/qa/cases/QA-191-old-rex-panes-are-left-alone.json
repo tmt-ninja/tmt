@@ -1,0 +1,95 @@
+{
+  "id": "QA-191",
+  "title": "After Rex ended, members open in new tabs, and a pane that was there before gets no text",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    8731
+  ],
+  "start": [
+    "A private Rex server. One member in a session that a person opened (`rex new`), one in a pane that TMT opened."
+  ],
+  "steps": [
+    "Rex ends and starts again. `tmt workspace restore --host rex`.",
+    "Or: the team is restored in tmux or the built-in terminal in between.",
+    "Or: type words in the pane of the first member, without Enter, 0.5, 2, 3.9 and 6 s after Rex is there again. Then restore.",
+    "Or: answer q to the question of the restore, then restore again."
+  ],
+  "expect": [
+    "Everybody runs once, in a new tab, with the old conversation, and gets a message once.",
+    "Every pane that was there before stays as it was, also one where a person typed: no text and no key goes into it.",
+    "q opens nothing."
+  ],
+  "symptom": [
+    "A pane that was there before gets text or a key.",
+    "A member does not come back."
+  ],
+  "control": "In the pane of the person `claude` and `tmt` are those of the case, and HOME is private; else the run counts as not tested.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.959 (2ab3b22587): a restore in Rex brings nobody, as QA-199 shows"
+    ],
+    "passes_on": [
+      "5.0.0-alpha.1002 (6259bd908a)"
+    ],
+    "by": "qa-claude, macOS"
+  },
+  "needs": {
+    "platform": [
+      "macos"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake",
+    "also": "For the variants with Rex: Rex, and QA_CLI, the folder of an unpacked tmt-cli archive"
+  },
+  "limit_seconds": 240,
+  "run": "own_rex_pane.py",
+  "variants": [
+    {
+      "name": "same",
+      "what": "Rex ends and starts again",
+      "runs": 3
+    },
+    {
+      "name": "after-tmux",
+      "what": "the team was in tmux in between",
+      "runs": 1
+    },
+    {
+      "name": "after-built-in",
+      "what": "the team was in the built-in terminal in between",
+      "runs": 1
+    },
+    {
+      "name": "refused",
+      "what": "q to the question, then once more",
+      "runs": 1
+    },
+    {
+      "name": "typed-1s",
+      "what": "words typed 0.5 s after Rex is there again",
+      "runs": 3
+    },
+    {
+      "name": "typed-2s",
+      "what": "words typed 2 s after Rex is there again",
+      "runs": 3
+    },
+    {
+      "name": "typed-4s",
+      "what": "words typed 3.9 s after Rex is there again",
+      "runs": 3
+    },
+    {
+      "name": "typed-6s",
+      "what": "words typed 6 s after Rex is there again",
+      "runs": 3
+    }
+  ],
+  "automated_by": "No test in CI has a real Rex and a login shell"
+}
