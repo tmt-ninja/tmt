@@ -4512,9 +4512,11 @@ refuses every type that it does not know.
 - Text, `move`, `delete` and `restore` work as for a card. `restore` and `move` of one topic in one batch put a cut topic to
   another place with its ID.
 - A topic that a person drags over the middle half of another one, or cuts and pastes there, stays on the page where it was. A
-  paragraph with its title and a `block` mark of its ID stands there instead, as one step with its Undo.
+  paragraph with its title and a `block` mark of its ID stands there instead, as one step with its Undo. Opened on its own,
+  a topic takes no topic that was cut from its page: the paste does nothing and says why.
 - The browser's menu of a topic sets `owner` to an agent that the page can ask, or takes it off, which is the page's owner again.
-  A guest's menu does not have it.
+  A guest's menu does not have it. A new comment on what is in the topic, and an answer to a question there that names no agent,
+  ask the topic's `owner`, else the page's.
 - Its Chat is an ordinary thread for each device, with `anchor: {block: <topic ID>}` and a `threadId` made of the writer's ID and
   the topic's: their digits, one XOR the other, as a version 4 UUID. It asks the topic's `owner`, else the page's. The topic on
   its own shows these threads as its Chat; the page and an older app show them as comments on the topic. As Chat, it makes no
@@ -7605,7 +7607,9 @@ would not be known. The serve reads the topics from the pages and stores them no
 
 In the app `/page/<code>` opens the one topic that the code names, on its own: a view of its page over the page's own
 connection, with only the topic's blocks, the comments on them and its Chat. When the code names more than one topic, or also a
-page's work number, the person chooses. An archived topic opens as the page it is.
+page's work number, the person chooses. An archived topic opens as the page it is. Opened
+by another name, its address becomes its code, or six digits of its ID when the code has fewer. When that would name another topic
+too, or cannot be checked, it is `T-` and all of its ID.
 
 A space that an earlier version let past 1,000 pages still lists, opens, archives, deletes, exports
 and backs up its pages. It takes new pages once it is under the limit.

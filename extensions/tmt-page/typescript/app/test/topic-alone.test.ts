@@ -110,6 +110,18 @@ describe('a topic opened on its own', () => {
   });
 });
 
+it('has the answers to its questions, whose threads name the question and no block', () => {
+  const quote = { exact: 'Which?', prefix: '', suffix: '' };
+  const answer = (id: string, questionId: string, deviceAuthor = true) => ({
+    ...thread(id),
+    anchor: quote,
+    comments: [{ questionId, deviceAuthor }],
+  });
+  const threads = [answer('in', 'deep'), answer('out', 'before'), answer('claimed', 'deep', false)];
+  const alone = aloneView({ ...VIEW, threads } as unknown as PageView, T)!;
+  expect(alone.threads!.map(({ threadId }) => threadId)).toEqual(['in']);
+});
+
 describe('the binding of a topic opened on its own', () => {
   const page = () => {
     let publish: (view: PageView) => void = () => {};
@@ -159,6 +171,15 @@ describe('the binding of a topic opened on its own', () => {
       [{ op: 'text', id: T, set: 'New', base: 'The topic', overlap: 'both' }],
     ]);
     await expect(alone.metadata!('page.icon', { icon: 'y' }, base)).rejects.toThrow();
+  });
+  it('knows whether its page has a block, also one that is not in the topic', () => {
+    const { binding, show } = page();
+    const alone = aloneBinding(binding as unknown as PageBinding, T, PAGE);
+    alone.subscribe(vi.fn(), vi.fn());
+    const has = () => ['after', 'one', 'gone', 'nobody'].map((id) => alone.pageHas!(id));
+    expect(has()).toEqual([true, true, false, false]);
+    show({ ...VIEW, blocks: { ...PAGE, after: { ...PAGE.after!, deleted: 1 } } });
+    expect(has()).toEqual([false, true, false, false]);
   });
   it('sends its Chat to the Chat of the topic, over the connection the page has now', async () => {
     const createChat = vi.fn();

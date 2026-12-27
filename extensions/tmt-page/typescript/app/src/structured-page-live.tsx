@@ -364,6 +364,8 @@ export function LiveStructuredPage({
     binding?.inTopic,
     onOpenTopic,
     onArchiveTopic,
+    pageId,
+    binding?.pageHas,
   );
   const {
     tree,

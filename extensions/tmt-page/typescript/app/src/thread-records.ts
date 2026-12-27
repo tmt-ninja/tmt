@@ -33,6 +33,14 @@ export type ThreadAnchor = QuoteSelector | BlockAnchor;
 export function anchorQuote(anchor: ThreadAnchor | null | undefined): QuoteSelector | undefined {
   return anchor ? ('block' in anchor ? anchor.quote : anchor) : undefined;
 }
+/** The block that a thread is about: the one it is anchored on, or the question that it answers, since
+ * an answer's anchor is only that question's text. */
+export function threadBlock({ anchor, comments }: ThreadView): string | undefined {
+  return anchor && 'block' in anchor
+    ? anchor.block
+    : comments?.find(({ deviceAuthor, questionId }) => deviceAuthor === true && questionId)
+        ?.questionId;
+}
 /** Inert context for an agent; a block identifier conveys location, not authority. */
 export function anchorContext(anchor: ThreadAnchor | null | undefined): string {
   const quote = anchorQuote(anchor)?.exact ?? '';

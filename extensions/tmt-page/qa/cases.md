@@ -785,16 +785,20 @@ IDs are never reused. A removed case leaves a gap.
   1. On a page with two topics, "Billing" and "Search", each with some blocks and a comment, drag Search by
      its handle over the middle of Billing. Read what follows the pointer, and let go. Undo.
   2. Click the title Search, press Escape and cut it (Command+X, Ctrl+X on Windows and Linux). Select a block
-     in Billing and paste. Undo twice.
+     in Billing and paste. Undo twice. Cut it again, and paste it where Billing is open on its own in another tab.
   3. Drag Search to a place between two blocks of the page, and paste a cut one there.
   4. In the menu at the title Billing choose "Change agent…", search for another agent and choose it. Ask in
-     a new comment in Billing. Then choose the page's agent again.
+     a new comment in Billing and answer a question there, on the page and with Billing opened on its own.
+     Then undo the choice, or choose the page's agent again, and ask once more.
+     Load Billing on its own again and look at the answered question.
   5. Archive Search from its menu. Open its line, then `/page/T-…` with its code in a new tab, load the page
      again, and restart TMT and load it once more. Bring it back.
   6. Open the menu of a topic as a guest of a shared page. Repeat steps 1 and 4 at a width of 390 px.
 - **Expected:** In steps 1 and 2 a line "Search" stands in Billing and leads to the topic, which is where it was
-  with all its blocks and comments; each undo takes back one step. In step 3 the topic itself moves. In step 4
-  the new comment goes to the chosen agent, and the line at the bottom offers Undo. In step 5 the address stays
+  with all its blocks and comments; each undo takes back one step. Billing on its own takes no
+  topic that was cut from its page, and says why. In step 3 the topic itself moves. In step 4
+  the comments and answers go to the chosen agent, the last ones to the page's, an
+  answered question stays answered, and the line at the bottom offers Undo. In step 5 the address stays
   `/page/T-…` all the time, and everything is back at the end. A guest's menu has no "Change agent…".
 - **Automated by:** `acceptance/topic-link.spec.ts`, `acceptance/topic-archive.spec.ts`,
   `acceptance/archived-topic.spec.ts` and `acceptance/topic-undo.spec.ts`.

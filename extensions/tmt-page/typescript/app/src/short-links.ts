@@ -50,10 +50,6 @@ export interface ListedPage {
    * address stays that of the topic. */
   readonly topicCode?: string;
 }
-/** An archived topic's name in an address: its code, or as much of its ID as a new code has, since an
- * old and shorter code can name two topics of the space. */
-export const archivedTopicName = (id: string, code: string) =>
-  code.length < 8 ? longTopicCode(id).slice(0, 8) : code;
 /** A home list's pages as addresses name them. */
 export function listedPages(home: {
   readonly pages: readonly (Omit<ListedPage, 'pageId'> & { readonly id: string })[];

@@ -54,6 +54,15 @@ export interface QuestionPage {
   metadata?: PageBinding;
 }
 
+/** The page's facts for a question in a topic with an agent of its own: it stands for the page's owner. */
+export function useQuestionPage(topicAgent?: RegisteredAgent): QuestionPage | undefined {
+  const page = usePageFact('questionPage');
+  return useMemo(
+    () => (page && topicAgent ? { ...page, owner: topicAgent } : page),
+    [page, topicAgent],
+  );
+}
+
 /**
  * A question block on a page of blocks (#6005): DS `QuestionBlock` drawn over the same answer path
  * as an HTML page's question card (`useQuestionAnswers`). The serve registered the question when
@@ -317,12 +326,14 @@ export function StructuredQuestion({
  */
 export function TurnIntoQuestion({
   title,
+  topicAgent,
   onDone,
 }: {
   title: string;
+  topicAgent?: RegisteredAgent;
   onDone(draft?: QuestionDraft): void;
 }) {
-  const page = usePageFact('questionPage');
+  const page = useQuestionPage(topicAgent);
   const [draft, setDraft] = useState<QuestionDraft>(() => ({
     title: Array.from(title.replace(/\s*\n\s*/g, ' ').trim())
       .slice(0, QUESTION_TITLE_POINTS)
@@ -366,14 +377,16 @@ export function TurnIntoQuestion({
  */
 export function QuestionEditor({
   block,
+  topicAgent,
   onEdit,
   onDone,
 }: {
   block: BlockRecord;
+  topicAgent?: RegisteredAgent;
   onEdit(edit: QuestionEdit): void | Promise<boolean>;
   onDone(): void;
 }) {
-  const page = usePageFact('questionPage');
+  const page = useQuestionPage(topicAgent);
   const question = blockQuestion(block);
   const entry = page?.questions?.find((value) => value.id === question.id);
   const owner = page?.owner;
@@ -392,6 +405,7 @@ export function QuestionEditor({
             bare
             question={entry}
             ownerName={owner?.name}
+            topicAgent={topicAgent?.name}
             agents={recipients.agents}
             directory={recipients.directory}
             hasDirectory={recipients.hasDirectory}

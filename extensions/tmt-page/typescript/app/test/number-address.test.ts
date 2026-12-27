@@ -62,7 +62,14 @@ async function open(url: string, known = true, topics?: readonly NamedTopic[]) {
     return { ...(await page(id, signal)), workNumber: numbers[id], topicOf: archivedTopics[id] };
   };
   if (topics) {
-    transport.namedTopics = async () => ({ topics, more: false });
+    // As the serve: those with that code, else those whose ID starts with its digits.
+    transport.namedTopics = async (selector) => {
+      const exact = topics.filter(({ code }) => code === selector);
+      const starts = topics.filter(({ topicId }) =>
+        topicId.replaceAll('-', '').toUpperCase().startsWith(selector.slice(2)),
+      );
+      return { topics: exact.length ? exact : starts, more: false };
+    };
     transport.namedPages = async (selector) => ({
       pages: Object.entries(numbers).flatMap(([pageId, number]) =>
         number === selector ? [{ pageId, deleted: false }] : [],
@@ -362,3 +369,28 @@ it.each([
     delete archivedTopics[notes];
   }
 });
+
+it.each([
+  ['its page number', 'COLAB-7'],
+  ['its ID', notes],
+])(
+  'an archived topic opened by %s has an address that no other topic has (#9479)',
+  async (_, by) => {
+    archivedTopics[notes] = { page: plan, code: 'T-2000' };
+    const named = { title: 'Launch', archived: true };
+    const topics = [
+      { ...named, pageId: notes, topicId: notes, code: 'T-2000' },
+      // Another one has exactly the digits that the first one's ID starts with.
+      { ...named, pageId: plain, topicId: thread, code: 'T-200000', archived: false },
+    ];
+    const whole = `/page/T-${notes.replaceAll('-', '').toUpperCase()}`;
+    try {
+      await open(`/page/${by}`, true, topics);
+      await at(whole, notes);
+      await open(address(), true, topics);
+      await at(whole, notes);
+    } finally {
+      delete archivedTopics[notes];
+    }
+  },
+);

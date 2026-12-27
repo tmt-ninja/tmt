@@ -4,6 +4,7 @@ import { inspectQuestions } from './questions.js';
 import { verifiedQuestionStates, type QuestionState } from './question-registry.js';
 import type { PageView } from './transport.js';
 import { text } from './strings.js';
+import { topicOwner } from './topics.js';
 import './question-registry-view.css';
 const t = text.metadata;
 
@@ -32,7 +33,11 @@ export function QuestionRegistryView({
       </p>
       <ul className="metadata-questions">
         {states.map((question) => {
-          const assignee = question.agent?.name ?? view.owner?.name;
+          const assignee = (
+            question.agent ??
+            topicOwner((id) => view.blocks?.[id], question.id) ??
+            view.owner
+          )?.name;
           return (
             <li key={question.id}>
               <div className="metadata-question-title">

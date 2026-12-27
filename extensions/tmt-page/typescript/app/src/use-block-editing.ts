@@ -796,6 +796,9 @@ export function useBlockEditing(
   openTopic?: (id: string) => void,
   /** Asks whether to archive a topic (#9479); none where that cannot be done. */
   archiveTopic?: (id: string, title: string) => void,
+  pageId?: string,
+  /** Of a topic opened on its own: whether its page has a block now. */
+  pageHas?: (block: string) => boolean,
 ) {
   /** This tab's batches on their way: the page draws them at once and drops each when the page's
    * view shows it (`shownAt`: the view order of its commit), or when it was refused (#6249). A
@@ -2717,6 +2720,19 @@ export function useBlockEditing(
     [guest, leave, mayChange, over, out, pasteRefused],
   );
 
+  /** A topic that was cut from the page of this one is not pasted into it: that would leave what was
+   * said in it behind, and only the page itself can bring it back. */
+  const cutHere = useCallback(
+    (blocks: readonly PastedBlock[]): boolean => {
+      const one = blocks.find(
+        ({ topic }) => topic?.cut && topic.from === pageId && pageHas?.(topic.id) === false,
+      );
+      if (one) noticeRef.current(strings.topic.cutHere(one.text.trim()));
+      return !!one;
+    },
+    [pageId, pageHas],
+  );
+
   /** Text or HTML pasted into the focused block: blocks when it holds structure, else the editor's
    * own paste. */
   const pasteStructure = useCallback(
@@ -2741,6 +2757,7 @@ export function useBlockEditing(
         return true;
       }
       if (!result) return false;
+      if (cutHere(result.blocks)) return true;
       if (
         !inTopic &&
         result.blocks.some(({ topic }) => topic) &&
@@ -2751,7 +2768,7 @@ export function useBlockEditing(
       void pasteInto(current, range, pastable(result.blocks.map(flat)), plain);
       return true;
     },
-    [pasteInto, pasteTopics, pastable, inTopic],
+    [cutHere, pasteInto, pasteTopics, pastable, inTopic],
   );
 
   /** The insert menu's choice: the slash paragraph turns into another text type in place, and a
@@ -3814,6 +3831,7 @@ export function useBlockEditing(
         const result = pasted('paragraph', event.clipboardData.getData('text/html'), plain);
         const blocks = result?.blocks ?? [{ type: 'paragraph' as const, text: plain, marks: [] }];
         if (!result && !plain) return false;
+        if (cutHere(blocks)) return true;
         if (blocks.some(({ text }) => byteLength(text) > BLOCK_TEXT_BYTES)) {
           noticeRef.current(blockWords.blockEdit.pasteTooLong(BLOCK_TEXT_BYTES / 1024));
           return true;
@@ -3864,7 +3882,7 @@ export function useBlockEditing(
         if (kept) noticeRef.current(kept);
         return true;
       }
-      const copy = copiedBlocks(tree, cut?.take ?? ids, !!cut);
+      const copy = copiedBlocks(tree, cut?.take ?? ids, cut && (pageId ?? ''));
       event.clipboardData.setData('text/plain', copy.text);
       event.clipboardData.setData('text/html', copy.html);
       if (cut) {
@@ -3884,6 +3902,8 @@ export function useBlockEditing(
       pasteRefused,
       over,
       inTopic,
+      cutHere,
+      pageId,
     ],
   );
   const openBlockMenu = useCallback(

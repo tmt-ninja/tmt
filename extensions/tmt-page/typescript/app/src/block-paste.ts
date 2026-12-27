@@ -24,8 +24,8 @@ export interface PastedBlock {
   props?: Record<string, unknown>;
   /** It is in the topic before it. */
   inside?: true;
-  /** The topic that was copied or cut (#9479). */
-  topic?: { id: string; cut: boolean };
+  /** The topic that was copied, or cut `from` a page (#9479). */
+  topic?: { id: string; cut: boolean; from?: string };
   /** How many of that topic's blocks the clipboard does not hold, also where it is a heading. */
   left?: number;
 }
@@ -396,18 +396,23 @@ function fromHtml(html: string): PastedBlock[] | undefined {
     const topic = node.getAttribute('data-tmt-topic');
     if (topic !== null) {
       close();
-      const from = blocks.length;
+      const first = blocks.length;
       for (const child of node.childNodes) inline(child, marks, href);
       close();
-      const [title, ...rest] = blocks.splice(from);
+      const [title, ...rest] = blocks.splice(first);
       if (!title) return;
       const { props: _props, inside: _inside, ...own } = title;
       const left = Number(node.getAttribute('data-tmt-left'));
+      const from = node.getAttribute('data-tmt-cut');
       blocks.push(
         {
           ...own,
           type: 'topic',
-          topic: { id: topic, cut: node.hasAttribute('data-tmt-cut') },
+          topic: {
+            id: topic,
+            cut: node.hasAttribute('data-tmt-cut'),
+            ...(from && { from }),
+          },
           ...(left > 0 && { left }),
         },
         ...rest.map((one) => ({ ...flat(one), inside: true as const })),

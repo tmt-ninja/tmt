@@ -1,6 +1,6 @@
 import { pageHome, pageBase } from '@tmt/browser-ui/shell';
-import { topicCode } from './topics.js';
-import { addressedTopics } from './topic-address.js';
+import { topicCode, topicOwner } from './topics.js';
+import { addressedTopics, archivedTopicName, oneTopic } from './topic-address.js';
 import { TopicPlace } from './topic-place.js';
 import { blockNode, laterTop } from './later-blocks.js';
 import { takeReload } from './left-pages.js';
@@ -89,7 +89,6 @@ import {
   shortLocation,
   addressName,
   addressSelector,
-  archivedTopicName,
   workNumber,
   topicSelector,
 } from './short-links.js';
@@ -218,7 +217,12 @@ import { AnchorGoneContext } from './thread-panel.js';
 import { isOpenThread, isStatusThread, openThreadCount } from './thread-status-view.js';
 import { cardOrder, listedThreads, threadKey } from './comments-listing.js';
 import { useThreadFilter } from './use-thread-filter.js';
-import { anchorQuote, type QuoteSelector, type ThreadAnchor } from './thread-records.js';
+import {
+  anchorQuote,
+  threadBlock,
+  type QuoteSelector,
+  type ThreadAnchor,
+} from './thread-records.js';
 import { Home, validateHomeSearch } from './home.js';
 // Keep the cascade in place when opening a page before visiting the overview.
 import '@tmt/browser-ui/work.css';
@@ -359,7 +363,10 @@ type AppContext = {
   // The short-URL history resolves a prefix against the catalog the loaders last saw.
   rememberPages?: (pages: KnownPages) => void;
   // An opened page tells its own number: a page made after the last catalog read is not in it.
-  rememberPage?: (page: Pick<PageSnapshot, 'id' | 'workNumber' | 'topicOf'>) => void;
+  rememberPage?: (
+    page: Pick<PageSnapshot, 'id' | 'workNumber' | 'topicOf'>,
+    signal?: AbortSignal,
+  ) => Promise<void>;
   /** The name by which an archived topic was opened, which its address keeps. */
   rememberTopic?: (pageId: string, name: string) => void;
   /** The live page a work number names in that catalog. */
@@ -1076,7 +1083,7 @@ async function loadPage(context: AppContext, pageId: string, signal: AbortSignal
       snapshot.binding?.close();
       throw error;
     }
-  context.rememberPage?.(snapshot);
+  await context.rememberPage?.(snapshot, signal);
   return snapshot;
 }
 const page = createRoute({
@@ -1156,8 +1163,7 @@ const topicPage = createRoute({
   beforeLoad: () => markOpen(openMarks.start),
   loader: async ({ context, params: { code }, location, abortController: { signal } }) => {
     const { transport } = context;
-    const pages = workNumber(code) && (await transport.namedPages?.(code))?.pages.length;
-    const { open } = await addressedTopics(transport, code, pages || 0, signal);
+    const open = await oneTopic(transport, code, signal);
     if (!open)
       throw redirect({
         to: '/short/$prefix',
@@ -2502,6 +2508,15 @@ function OpenPage({
   }, [state, snapshot.id, view.threads]);
 
   const pageOwner = view.owner;
+  /** Whom a new comment there asks by default: the agent of the topic it is in, else the page's owner. */
+  const ownerAt = (block: string | undefined) =>
+    topicOwner(
+      (id) => (view.blocks && Object.hasOwn(view.blocks, id) ? view.blocks[id] : undefined),
+      block,
+    ) ?? pageOwner;
+  const ownerOf = (selector: ThreadAnchor | null | undefined) =>
+    ownerAt(selector && 'block' in selector ? selector.block : undefined);
+  const threadAsked = view.threads?.find((thread) => threadKey(thread) === activeThread);
   const pageAgentSendAvailable =
     !discussionBlocked && !recoveryRequired && !!pageBinding?.discussion && !!pageBinding.ask;
   const pageAgentSendCurrent =
@@ -5098,12 +5113,12 @@ function OpenPage({
                 observationUnavailable: view.askUnavailable,
               }}
               composer={{
-                owner: pageOwner,
+                owner: ownerOf(item.selector),
                 recoveryRequired,
                 initialEdit: item.restored,
                 diagramReport: item.diagramReport,
                 activation:
-                  item.diagramReport && !pageOwner && !item.restored && shown
+                  item.diagramReport && !ownerOf(item.selector) && !item.restored && shown
                     ? { id: item.key, insertMention: true, consumed() {} }
                     : undefined,
                 onDraft: (_value, edit) => {
@@ -5481,7 +5496,7 @@ function OpenPage({
                       threads={{
                         connectionPresentation: commentsConnection,
                         archived,
-                        owner: view.owner,
+                        owner: ownerAt(threadAsked && threadBlock(threadAsked)),
                         blockPage,
                         numbers,
                         composerKey: (ref) =>
@@ -5972,12 +5987,15 @@ export function createAppRouter(transport: PageTransport, space?: string, pages:
             (row) => row.topicCode && !pages.some(({ pageId }) => pageId === row.pageId),
           ),
         ]),
-      rememberPage: ({ id, workNumber, topicOf }) => {
-        const known = knownPages.find((row) => row.pageId === id);
-        const name = topicOf && (known?.topicCode ?? archivedTopicName(id, topicOf.code));
+      rememberPage: async ({ id, workNumber, topicOf }, signal) => {
+        const row = () => knownPages.find(({ pageId }) => pageId === id);
+        const name =
+          topicOf &&
+          (row()?.topicCode ?? (await archivedTopicName(transport, id, topicOf.code, signal)));
+        const known = row();
         if ((workNumber && !known?.workNumber) || known?.topicCode !== name)
           knownPages = [
-            ...knownPages.filter((row) => row !== known),
+            ...knownPages.filter((other) => other !== known),
             {
               ...known,
               pageId: id,

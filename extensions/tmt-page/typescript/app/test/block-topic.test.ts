@@ -264,7 +264,7 @@ describe('a topic on the clipboard', () => {
     block('pic', 'cc', 'T', { type: 'image', text: undefined, props: {} }),
   ];
   const clip = (tree: BlockTree, chosen: readonly string[], cut = false) => {
-    const { html, text } = copiedBlocks(tree, chosen, cut);
+    const { html, text } = copiedBlocks(tree, chosen, cut ? 'plan' : undefined);
     return pasted('paragraph', html, text)!.blocks;
   };
   const newIds = () => {
@@ -302,6 +302,12 @@ describe('a topic on the clipboard', () => {
       now = applyOps(now, history.undo(new BlockTree(now))!);
       expect(drawn(now)).toEqual(expected);
     }
+  });
+  it('cut says from which page', () => {
+    const tree = new BlockTree(page());
+    const [cut, copied] = [true, false].map((cut) => clip(tree, allOf(tree, 'T'), cut)[0]!.topic);
+    expect(cut).toEqual({ id: 'T', cut: true, from: 'plan' });
+    expect(copied).toEqual({ id: 'T', cut: false });
   });
   it('copied is a new topic, and says what the clipboard did not hold', () => {
     const start = pictured();

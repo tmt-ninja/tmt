@@ -1,5 +1,6 @@
 import { marksTyped } from './block-marks.js';
 import { usePageFact } from './page-facts.js';
+import type { RegisteredAgent } from './question-registry.js';
 import { shallowSame, useSteady, useSteadyHandlers } from './steady.js';
 import { markBlockArrival } from './reply-block-references.js';
 import {
@@ -34,7 +35,7 @@ import {
 } from 'react';
 import { BrowserAction, BrowserIconAction, BrowserNotice } from '@tmt/browser-ui/react';
 import { flushSync } from 'react-dom';
-import { isTopic, topicMembers } from './topics.js';
+import { isTopic, topicMembers, topicOwner } from './topics.js';
 import { Archive, Bot, Copy, Ellipsis, MessageSquare, Plus, TriangleAlert } from 'lucide-react';
 import {
   Block,
@@ -98,6 +99,7 @@ import {
   renderedDescription,
   QuestionEditor,
   StructuredQuestion,
+  useQuestionPage,
   TurnIntoQuestion,
 } from './structured-question.js';
 import { blockAnswerChoices } from './question-form.js';
@@ -3163,8 +3165,11 @@ function ArchivedTopic({
 }
 
 /** A question answered through the page; on a page without its discussion it only shows. */
-function PageQuestion(props: Omit<ComponentProps<typeof StructuredQuestion>, 'page'>) {
-  const page = usePageFact('questionPage');
+function PageQuestion({
+  topicAgent,
+  ...props
+}: Omit<ComponentProps<typeof StructuredQuestion>, 'page'> & { topicAgent?: RegisteredAgent }) {
+  const page = useQuestionPage(topicAgent);
   return page ? (
     <StructuredQuestion {...props} page={page} />
   ) : (
@@ -3185,9 +3190,17 @@ function TodoNumber({ block }: { block: string }) {
 
 function PageDiagram({
   onTell,
+  topicAgent,
   ...props
-}: Omit<ComponentProps<typeof DiagramBlock>, 'tellLabel' | 'tellBlocked'>) {
-  const tell = usePageFact('diagramTell');
+}: Omit<ComponentProps<typeof DiagramBlock>, 'tellLabel' | 'tellBlocked'> & {
+  topicAgent?: RegisteredAgent;
+}) {
+  const offered = usePageFact('diagramTell');
+  // Another agent is told, so it does not wait for the page's owner.
+  const tell =
+    offered && topicAgent
+      ? { label: strings.diagram.tell(topicAgent.name), blocked: undefined }
+      : offered;
   return (
     <DiagramBlock
       {...props}
@@ -3238,6 +3251,7 @@ function Content({
   // page that takes no edits draws what it holds: typing that has not landed waits, kept, unshown
   // (#6820).
   const typing = !rest.readonly && editing?.id === block.id;
+  const topicAgent = () => topicOwner((id) => tree.get(id), block.id);
   const placeholder =
     block.type === 'paragraph'
       ? blockWords.blockText.paragraph
@@ -3299,6 +3313,7 @@ function Content({
   if (!rest.readonly && rest.onTurnIntoQuestion && rest.turning === block.id)
     return (
       <TurnIntoQuestion
+        topicAgent={topicAgent()}
         title={block.text ?? ''}
         onDone={(draft) => rest.onTurnIntoQuestion?.(block.id, draft)}
       />
@@ -3462,6 +3477,7 @@ function Content({
       return (
         <PageDiagram
           id={block.id}
+          topicAgent={topicAgent()}
           title={typeof block.props.title === 'string' ? block.props.title : undefined}
           source={block.text ?? ''}
           editing={typing}
@@ -3505,6 +3521,7 @@ function Content({
         return (
           <QuestionEditor
             block={block}
+            topicAgent={topicAgent()}
             onEdit={(edit) => rest.onQuestionEdit?.(block.id, edit)}
             onDone={() => rest.onAuthor?.(undefined)}
           />
@@ -3512,6 +3529,7 @@ function Content({
       return (
         <PageQuestion
           block={block}
+          topicAgent={topicAgent()}
           onDescribe={
             !rest.readonly && rest.onQuestionEdit && rest.onAuthor
               ? () => rest.onAuthor?.(block.id)

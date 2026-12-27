@@ -152,6 +152,7 @@ export const text = {
     reopen: 'Reopen',
     recipient: 'Receives answers',
     recipientFollows: (name?: string) => (name ? `The page owner (${name})` : 'The page owner'),
+    recipientFollowsTopic: (name: string) => `This topic’s agent (${name})`,
     recipientChanged: 'Recipient changed',
     recipientNoAgents: 'No agents are available to choose from.',
     recipientOwnerOnly: 'Only the page owner or an editor can choose the recipient.',
@@ -1105,6 +1106,8 @@ export const text = {
     /** Beside the pointer while a topic is over another one, before its title. */
     linkTo: 'Link to',
     linked: 'A topic can’t go inside a topic, so a link was added',
+    cutHere: (title: string) =>
+      `“${title.length > 40 ? `${title.slice(0, 40).trim()}…` : title || 'It'}” was cut from this topic’s page. Paste it there, or undo the cut.`,
   },
   topicAgent: {
     title: (topic: string) => (topic ? `Agent of ${topic}` : 'Agent of this topic'),
