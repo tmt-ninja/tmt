@@ -2891,6 +2891,64 @@ test('focus restoration admits only a current rendered thread marker', async ({ 
   await expect(page.locator('body')).toBeFocused();
 });
 
+test('a press on a marker opens its thread though the page draws its marks again before the release (#9672)', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const id = 'pressed-marker';
+  const renderId = await bindPort(
+    page,
+    id,
+    '<p>First pressed passage.</p><p>Second pressed passage.</p><p>Third pressed passage.</p>',
+  );
+  const anchor = (key: string, ordinal: number, exact: string) => ({
+    id: key,
+    ordinal,
+    selector: { exact, prefix: '', suffix: '' },
+  });
+  const second = anchor('second', 2, 'Second pressed passage');
+  const third = anchor('third', 3, 'Third pressed passage');
+  const request = (last: number) => `00000000-0000-4000-8000-0000000000b${last}`;
+  await requestHighlight(page, id, renderId, request(1), [second, third]);
+  await page.evaluate((id) => {
+    const bound = (window as unknown as PortWindow)[`port_${id}`]!;
+    const receive = bound.port.onmessage!;
+    const opened: unknown[] = [];
+    Reflect.set(window, '__opened', opened);
+    bound.port.onmessage = (event) => {
+      if (event.data?.type === 'colab.render.open-thread')
+        opened.push([event.data.requestId, event.data.id]);
+      receive.call(bound.port, event);
+    };
+  }, id);
+  const opened = () => page.evaluate(() => Reflect.get(window, '__opened'));
+  const marker = page.frameLocator(`#${id}`).locator('[data-colab-thread="second"]');
+  await marker.hover();
+  await page.mouse.down();
+  // Another thread arrives above the pressed one: every mark is drawn again.
+  await requestHighlight(page, id, renderId, request(2), [
+    anchor('first', 1, 'First pressed passage'),
+    second,
+    third,
+  ]);
+  await expect(page.frameLocator(`#${id}`).locator('[data-colab-thread]')).toHaveText([
+    '1',
+    '2',
+    '3',
+  ]);
+  await page.mouse.up();
+  await expect.poll(opened).toEqual([[request(2), 'second']]);
+  // A thread that left the page takes its marker with it: that press opens nothing.
+  await marker.hover();
+  await page.mouse.down();
+  await requestHighlight(page, id, renderId, request(3), [third]);
+  await page.mouse.up();
+  await expect(marker).toHaveCount(0);
+  await requestHighlight(page, id, renderId, request(4), []);
+  await expect(page.frameLocator(`#${id}`).locator('[data-colab-markers]')).toHaveCount(0);
+  expect(await opened()).toEqual([[request(2), 'second']]);
+});
+
 test('a selection paints one passage in the selected look, and anything that is not a selection of the current request is refused', async ({
   page,
 }) => {
