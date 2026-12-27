@@ -185,6 +185,7 @@ it.each([
   ['STALE_HEAD', 409],
   ['CONFLICT', 409],
   ['CAPACITY', 503],
+  ['PROJECTS_BUSY', 503],
   ['UNAVAILABLE', 503],
 ])('preserves definite rejection %s without mutation or automatic retry', async (code, status) => {
   const f = await fixture(),

@@ -521,7 +521,7 @@ func (s *Server) projectRequest(ctx context.Context, r colabmodel.ManagementRequ
 		return s.applyManagement(ctx, r, payload)
 	}
 	if len(s.projects) >= managedReplyLimit {
-		return nil, colabstore.ErrCapacity
+		return nil, codedError{503, "PROJECTS_BUSY", colabstore.ErrCapacity}
 	}
 	ack, err := s.applyManagement(ctx, r, payload)
 	settled := err == nil

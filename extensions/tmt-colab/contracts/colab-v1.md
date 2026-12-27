@@ -8019,7 +8019,9 @@ gate beyond the paired owner device or local CLI that every management write alr
   `conflict` true. A change of projects sent again with the same bytes gets its first answer, also when that
   was a refusal, and changes nothing, so it cannot undo what was done to the project since. The serve keeps
   these answers in memory until the signed request expires, not as operation receipts. It holds 256; a
-  further change is `CAPACITY` and changes nothing.
+  further change is `PROJECTS_BUSY` (503) and changes nothing, until the oldest expire after a few minutes.
+  A restart of the serve empties the memory, so the same bytes sent again after it, before they expire,
+  run as a new change; the browser signs a new operation for each press.
 
 The CLI keeps the commands below to those two operations. `project create <name>` is
 idempotent and reports `changed:false` for an existing name. `project add <page> <name>…` and

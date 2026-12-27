@@ -199,7 +199,9 @@ func TestARepeatedProjectRequestChangesNothingAgain(t *testing.T) {
 	}
 	f.projects = full
 	body := f.signedSpaceRequest(t, "project.manage", id(111), object{"action": "delete", "name": "late"})
-	f.request(t, "POST", BrowserManagementPath, body, device(t, 2), 503)
+	if got := f.request(t, "POST", BrowserManagementPath, body, device(t, 2), 503); !strings.Contains(string(got), "PROJECTS_BUSY") {
+		t.Fatal(string(got))
+	}
 	if got := projects(); got != before {
 		t.Fatalf("a delete without room: %s, before it %s", got, before)
 	}
