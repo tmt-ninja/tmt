@@ -37,10 +37,20 @@ const steps = {
     await page.emulateMedia({colorScheme:theme});
     await page.goto(address);
     await page.getByText(words,{exact:true}).first().waitFor({state:'visible',timeout:12000});
+    const panel = page.getByTestId('chat-panel');
+    if (await panel.isVisible()) {
+      await page.keyboard.press('Escape');
+      await panel.waitFor({state:'hidden', timeout:5000});
+    }
+    await page.getByText(words,{exact:true}).first().click({trial:true,timeout:6000});
     await page.evaluate(() => document.fonts.ready.then(() => true));
     if (shot) await page.screenshot({path:shot,animations:'disabled'});
     const path = new URL(page.url()).pathname;
     return {ok:path.startsWith('/page/'),path,body:await page.locator('body').innerText()};
+  },
+  async reload({device,words}) {
+    await devices[device].page.reload();
+    return steps.look({device,words});
   },
   async open({ device, address, words }) {
     const { page } = devices[device];

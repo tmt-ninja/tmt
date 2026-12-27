@@ -354,6 +354,43 @@ def core1000(w):
     require_mix(w, INITIAL)
 
 
+
+def install_herdr(w):
+    import hashlib, platform, tarfile
+    version = '0.1.0-alpha.85'
+    tag = 'tmt-driver-herdr-v' + version
+    arch = {'arm64':'aarch64','aarch64':'aarch64','x86_64':'x86_64'}[platform.machine()]
+    target = arch + ('-apple-darwin' if sys.platform=='darwin' else '-unknown-linux-musl')
+    def download(name, limit):
+        path = os.path.join(w.root,name)
+        code, text = w.run('curl','-fsSL','--max-filesize',str(limit),f'{RELEASES}/{tag}/{name}','-o',path,timeout=90)
+        if code: raise NotTested(text[-400:])
+        return path
+    with open(download('dist-manifest.json',4<<20)) as stream:
+        manifest = json.load(stream)
+    name = 'tmt-driver-herdr-' + target + '.tar.gz'
+    archive = download(name,64<<20)
+    with open(archive,'rb') as stream:
+        if manifest['announcement_tag'] != tag or hashlib.sha256(stream.read()).hexdigest()!=manifest['artifacts'][name]['checksums']['sha256']:
+            raise Failed('Herdr archive does not match public release')
+    binary = os.path.join(w.root,'tmt-driver-herdr')
+    with tarfile.open(archive,'r:gz') as tar:
+        member = tar.getmember(name[:-7]+'/tmt-driver-herdr')
+        if not member.isfile() or not 0 < member.size < 128<<20: raise Failed('Unexpected driver archive')
+        with open(binary,'xb') as out:
+            out.write(tar.extractfile(member).read())
+    os.chmod(binary,0o700)
+    installed = answer(w,'driver','install',binary,'--yes')
+    if not installed or installed['approved']['version']!=version: raise Failed('Driver installation failed')
+    def verify():
+        listed = answer(w,'driver','ls')['drivers']
+        if not any(d['name']=='herdr' and d['version']==version and d['state']=='ok' and d['sha256']==installed['approved']['sha256'] for d in listed):
+            raise Failed('Herdr approval or version changed')
+        print('Herdr driver',version,'verified',flush=True)
+    verify()
+    return verify
+
+
 def page820(w):
     """An owner with four exact pins keeps the same page and paired devices across the rename."""
     if not hosted():
@@ -391,6 +428,10 @@ def page820(w):
         require_mix(w,INITIAL)
         w.must('extension','upgrade','remote','--to',remote,'--yes',timeout=180)
         expected = {**INITIAL,'remote':remote}
+        for product, version in [('ops','0.1.0-alpha.503'),('digest','0.1.0-alpha.186')]:
+            w.must('extension','upgrade',product,'--to',version,'--yes',timeout=180)
+            expected[product] = version
+        verify_driver = install_herdr(w)
         require_mix(w,expected)
         print('Core', core, 'before Page replacement',expected,flush=True)
         code,out = w.tmt('extension','upgrade','page','--to',page,'--yes',timeout=300)
@@ -415,6 +456,11 @@ def page820(w):
         until('Page after replacement',lambda: answer(w,'page','block','ls',pid,'--all'),30,fault=Failed)
         same(w,made,before)
         devices_go_on(w,browser,made,old)
+        for device in DEVICES:
+            again = browser('reload',device=device,words=WORDS)
+            w.check(again.get('seen') and '/page/'+made['workNumber'] in again.get('address',''),f'{device} reloads the same page',again.get('error'))
+            kept = browser('drafted', device=device, text=f'{DRAFT} {device}')
+            w.check(f'{DRAFT} {device}' in kept.get('draft',''),f'{device} draft after full reload',kept.get('error'))
         link = w.home + '/.local/bin/tmt-page'
         current = os.path.realpath(link)
         w.must('page','stop')
@@ -440,6 +486,8 @@ def page820(w):
         until('Page after restart',lambda: answer(w,'page','block','ls',pid,'--all'),30,fault=Failed)
         w.check(rows(current)==restored and content(w,'page',pid)['store']=='on','durable restart')
         require_mix(w,expected)
+        verify_driver()
+        w.check(w.must('--version').strip()==core,'Core remains .1002 after restart')
         origin = old.split('/colab/')[0]
         shots = os.path.join(os.environ['RUNNER_TEMP'], 'qa820-shots')
         os.makedirs(shots,exist_ok=True)
