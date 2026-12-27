@@ -103,14 +103,17 @@ func (t *tx) encode(v any) string {
 	return string(b)
 }
 
-// exists tells whether the page has its tables. One from before a page had a
-// state gets that table here.
+// ErrOldLayout: a trial build put the page there, with tables that this one does
+// not read. The service has to be set up again.
+var ErrOldLayout = errors.New("the page has the layout of an earlier trial build")
+
+// exists tells whether the page has its tables. Another layout fails the step.
 func (t *tx) exists() bool {
-	have := t.query("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('page','standing')")
-	if len(have) == 1 {
-		t.query(schema)
+	have := t.query("SELECT name FROM sqlite_schema WHERE name IN ('page','version_age')")
+	if len(have) == 1 && t.err == nil {
+		t.err = ErrOldLayout
 	}
-	return len(have) != 0
+	return len(have) == 2
 }
 
 func (s *Store) owner(ctx context.Context, p *colabpage.Page, fn func(*tx) error) error {

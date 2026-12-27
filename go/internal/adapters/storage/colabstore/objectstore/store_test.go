@@ -4,6 +4,7 @@ package objectstore
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -106,10 +107,6 @@ func fixture(t *testing.T) storetest.Fixture {
 			return func() { _, err := db.db.Exec(fmt.Sprintf("PRAGMA max_page_count=%d", max)); must(err) }
 		},
 		IsFull: colabstore.DiskRefuses,
-		Older: func() {
-			_, err := db.db.Exec("DROP TABLE standing")
-			must(err)
-		},
 		Invite: func(id string) (string, string) {
 			if id != "" {
 				must(s.MakeAddresses(t.Context(), [][32]byte{{1}}, []colabpage.Address{{ID: "visitor", Page: id, Kind: colabpage.BrowserAddress, Edit: true, Made: 1}}))
@@ -153,6 +150,55 @@ func TestPageObjectSchema(t *testing.T) {
 	const index = "SELECT name FROM pragma_index_info('comment_id') WHERE EXISTS (SELECT 1 FROM pragma_index_list('comments') WHERE name='comment_id' AND [unique]=1)"
 	if err := db.QueryRow(index).Scan(&column); err != nil || column != "id" {
 		t.Fatal("missing unique comment ID index", column, err)
+	}
+}
+
+// A page of an earlier trial build is refused, and nothing in it changes.
+func TestAPageOfTheOldLayoutIsRefused(t *testing.T) {
+	ctx, f := t.Context(), fixture(t)
+	s := f.Store.(*Store)
+	if err := s.Create(ctx, s.id, 1, map[string][]byte{"meta": []byte("{}")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	db := s.db.(*local).db
+	if _, err := db.Exec("DROP INDEX version_age; ALTER TABLE page DROP COLUMN version_bytes"); err != nil {
+		t.Fatal(err)
+	}
+	_, load := s.Load(ctx, s.id)
+	_, standing := s.Standing(ctx, s.id)
+	_, stage := s.Stage(ctx, s.id, "receipt")
+	_, freeze := s.Freeze(ctx, s.id)
+	_, pages := s.Pages(ctx)
+	for i, err := range []error{load, standing, stage, freeze, pages, s.Expire(ctx, 1)} {
+		if !errors.Is(err, ErrOldLayout) {
+			t.Fatal(i, err)
+		}
+	}
+	var left int
+	if err := db.QueryRow("SELECT count(*) FROM parts").Scan(&left); err != nil || left != 1 {
+		t.Fatal(left, err)
+	}
+}
+
+// Every turn reads the kept changes, so many small ones may not pile up.
+func TestSmallChangesDoNotPileUp(t *testing.T) {
+	ctx, f := t.Context(), fixture(t)
+	s := f.Store.(*Store)
+	if err := s.Create(ctx, s.id, 1, map[string][]byte{"meta": []byte("{}")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Load(ctx, s.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 * keptChanges {
+		step := &colabpage.Step{Change: colabpage.Change{Revision: p.Revision + 1, At: 2, Value: []byte("{}")}, KeepFrom: 1}
+		if err = s.Save(ctx, p, []*colabpage.Step{step}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p, err = s.Load(ctx, s.id); err != nil || len(p.Changes) != keptChanges || p.Changes[keptChanges-1].Revision != p.Revision {
+		t.Fatal(len(p.Changes), err)
 	}
 }
 

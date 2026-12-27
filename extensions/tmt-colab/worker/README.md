@@ -17,6 +17,7 @@ sh extensions/tmt-colab/worker/build.sh "$out"
 node extensions/tmt-colab/qa/worker/smoke.mjs "$out"
 node extensions/tmt-colab/qa/worker/comments.mjs "$out"
 node extensions/tmt-colab/qa/worker/presence.mjs "$out"
+node extensions/tmt-colab/qa/worker/rows.mjs "$out"
 node extensions/tmt-colab/qa/worker/sign-in.mjs "$out"
 node extensions/tmt-colab/qa/worker/memory.mjs "$out" --hour
 ```
@@ -81,6 +82,10 @@ allocation. Each indexed page has a daily share of 512 operations, 50,000
 reads and 1,536 writes, including batches it has already received. Any page
 can use the remainder in whole batches. No allowance is set aside for empty
 slots. A crash during spending can forfeit that batch.
+
+Each operation reads the whole page: its blocks, its last 200 changes, its trash
+and its tabs. It does not read the earlier versions. The page row has the sum of
+their sizes, and an index gives the oldest ones. `rows.mjs` counts it.
 
 ### When the daily limit is reached
 

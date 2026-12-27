@@ -176,6 +176,21 @@ export class Page extends LivePage {
  const storage=this.ctx.storage;
  return Response.json({tables:storage.sql.exec("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE '_cf_%'").toArray(),balance:storage.kv.get("balance")??null,alarm:await storage.getAlarm()});
  }
+ // Puts so many small earlier versions there, and tells the rows counted so far.
+ if(req.headers.has("X-Trial-Fill")){
+ const sql=this.ctx.storage.sql, fill=req.headers.get("X-Trial-Fill"), n=Number(fill);
+ if(fill==="old"){
+ sql.exec("DROP INDEX version_age; ALTER TABLE page DROP COLUMN version_bytes");
+ return new Response(null,{status:204});
+ }
+ if(n){
+ sql.exec("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<?) INSERT INTO versions SELECT 'block-'||(i%60),-i,?-i,'',279,printf('%.*c',400,'v') FROM c",n,Date.now()-1000000);
+ sql.exec("UPDATE page SET version_bytes=(SELECT sum(size) FROM versions)");
+ }
+ const {bytes}=sql.exec("SELECT version_bytes AS bytes FROM page").one();
+ const {held,sum}=sql.exec("SELECT count(*) AS held,coalesce(sum(size),0) AS sum FROM versions").one();
+ return Response.json({reads,writes,held,sum,bytes});
+ }
  const room=req.headers.get("X-Trial-Room");
  if(room){
  const sql=this.ctx.storage.sql;

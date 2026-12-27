@@ -12,6 +12,8 @@ cd "$(dirname -- "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 sh ../extensions/tmt-colab/worker/build.sh "$work/bundle"
+# No edit may read more the more earlier versions a page has.
+node ../extensions/tmt-colab/qa/worker/rows.mjs "$work/bundle"
 status=0
 TMT_COLAB_WORKER="$work/bundle" env -u TMUX -u TMUX_PANE \
   go test -count=1 -v -timeout 8m -tags nativecompat,colabshare \

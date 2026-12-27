@@ -28,7 +28,8 @@ type Fixture struct {
 	// ahead of the supplied writes and releases them only once all are waiting.
 	Invite func(page string) (guest, device string)
 	End    func(guest string, writes ...func() error) []error
-	// Older leaves the store as a build did that knew no state of a page.
+	// Older leaves the store as a build did that knew no state of a page. It is nil
+	// where such a page is refused.
 	Older func()
 }
 

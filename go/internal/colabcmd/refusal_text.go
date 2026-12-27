@@ -95,6 +95,7 @@ var refusals = map[string]string{
 	"COLAB_SHARE_CLOSED":                 "The share service is shut down, so nothing new was shared there and the page here is as it was. Its shared pages can still be brought home with tmt page share stop PAGE.",
 	"COLAB_SHARE_DAILY":                  "The share service has reached its limit for today, so this was not done. The limit ends at midnight UTC; run the command again then. A shared page can still be brought home with tmt page share stop PAGE.",
 	"COLAB_SHARE_DISK":                   "The disk of the share service is full or read-only, so this was not finished. Free some space there, look at tmt page share ls PAGE, then run the command again.",
+	"COLAB_SHARE_OLD_LAYOUT":             "An earlier trial build put this page online, and its layout is not read any more. Nothing was changed. Take the service down and set it up again: delete its Worker in the Cloudflare dashboard, then run its tmt page share hosted deploy command.",
 	"COLAB_SHARE_NO_ROOM":                "The files of the shared page do not fit into Colab's file store here, so it was not taken home yet. Its text and files are still on the service. Delete files or pages here that you no longer need, then run the command again.",
 	"COLAB_SHARE_UNFINISHED":             "Not everything is home yet, and nothing is lost. Run the command again: it goes on from there.",
 	"COLAB_SHARE_NONE":                   "The page is not shared, so nothing was changed. tmt page share start PAGE shares it.",

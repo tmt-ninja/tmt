@@ -1,6 +1,7 @@
 package objectstore
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -10,7 +11,10 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
-const limit = sharepage.HostedLimit
+const (
+	limit       = sharepage.HostedLimit
+	keptChanges = 200
+)
 
 var ErrCapacity = errors.New("COLAB_CAPACITY")
 
@@ -78,6 +82,7 @@ func (s *Store) Save(ctx context.Context, p *colabpage.Page, steps []*colabpage.
 				}
 			}
 			t.rows(step)
+			t.keepVersions(step)
 			if err := t.measure(); err != nil {
 				return err
 			}
@@ -112,20 +117,38 @@ func (t *tx) rows(step *colabpage.Step) {
 		}
 		t.query("INSERT OR REPLACE INTO trash VALUES(?,?,?,?)", id, v.Until, colabschema.TrashBytes(id, v.Value), t.encode(v))
 	}
+	if c := step.Change; c.Value != nil {
+		t.query("INSERT INTO changes VALUES(?,?,?)", c.Revision, c.At, string(c.Value))
+		// Each turn reads all of them. A tab that missed more gets a snapshot on rejoin.
+		t.query("DELETE FROM changes WHERE revision<?", max(int64(step.KeepFrom), int64(c.Revision)-keptChanges+1))
+		t.query("DELETE FROM changes WHERE revision IN (SELECT revision FROM (SELECT revision,sum(length(CAST(value AS BLOB))) OVER (ORDER BY revision DESC) AS held FROM changes) WHERE held>?)", 1<<20)
+	}
+}
+
+// keepVersions stores a step's versions and removes the oldest that are too many.
+// The page has the sum of their sizes, so that no edit reads them all.
+func (t *tx) keepVersions(step *colabpage.Step) {
+	if len(step.Versions) == 0 {
+		return
+	}
+	bytes := 0
+	for _, r := range t.query("SELECT version_bytes FROM page") {
+		bytes = int(t.number(r[0]))
+	}
 	c := step.Change
 	for _, v := range step.Versions {
 		v.Revision, v.At = c.Revision, c.At
-		t.query("INSERT INTO versions SELECT ?1,?2,?3,?4,?5,?6 WHERE ?4='' OR NOT EXISTS(SELECT 1 FROM versions WHERE id=?1 AND person=?4 AND at>?3-?7)", v.ID, v.Revision, v.At, v.Person, len(v.Value), t.encode(v), colabpage.TypingVersion)
+		bytes += len(v.Value) * len(t.query("INSERT INTO versions SELECT ?1,?2,?3,?4,?5,?6 WHERE ?4='' OR NOT EXISTS(SELECT 1 FROM versions WHERE id=?1 AND person=?4 AND at>?3-?7) RETURNING 1", v.ID, v.Revision, v.At, v.Person, len(v.Value), t.encode(v), colabpage.TypingVersion))
 	}
-	if len(step.Versions) > 0 {
-		t.query("DELETE FROM versions WHERE (id,revision) IN (SELECT id,revision FROM (SELECT id,revision,sum(size) OVER (ORDER BY at DESC,revision DESC,id) AS held FROM versions) WHERE held>?)", colabpage.VersionBytes)
+	for bytes > colabpage.VersionBytes && t.err == nil {
+		gone := t.query("DELETE FROM versions WHERE (id,revision)=(SELECT id,revision FROM versions ORDER BY at,revision,id DESC LIMIT 1) RETURNING size")
+		if len(gone) != 1 {
+			t.err = cmp.Or(t.err, errors.New("the sizes of the versions do not add up"))
+			return
+		}
+		bytes -= int(t.number(gone[0][0]))
 	}
-	if c.Value != nil {
-		t.query("INSERT INTO changes VALUES(?,?,?)", c.Revision, c.At, string(c.Value))
-		t.query("DELETE FROM changes WHERE revision<?", step.KeepFrom)
-		// A tab that missed more gets a snapshot on rejoin.
-		t.query("DELETE FROM changes WHERE revision IN (SELECT revision FROM (SELECT revision,sum(length(CAST(value AS BLOB))) OVER (ORDER BY revision DESC) AS held FROM changes) WHERE held>?)", 1<<20)
-	}
+	t.query("UPDATE page SET version_bytes=?", bytes)
 }
 
 func (t *tx) partSize(id string, raw []byte) int {
@@ -216,6 +239,7 @@ func (s *Store) Expire(ctx context.Context, now uint64) error {
 			return nil
 		}
 		t.query("DELETE FROM trash WHERE until>0 AND until<?", now)
+		t.query("UPDATE page SET version_bytes=version_bytes-(SELECT coalesce(sum(size),0) FROM versions WHERE at<?)", int64(now)-colabpage.KeptFor)
 		t.query("DELETE FROM versions WHERE at<?", int64(now)-colabpage.KeptFor)
 		t.query("DELETE FROM changes WHERE at<?", int64(now)-colabpage.KeptFor)
 		t.query("DELETE FROM writers WHERE at<?", int64(now)-colabpage.WriterKeptFor)

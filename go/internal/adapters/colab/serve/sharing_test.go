@@ -829,3 +829,11 @@ func TestTheListOfASharedPageShowsEveryOpenAddress(t *testing.T) {
 		t.Fatal(h.open)
 	}
 }
+
+// Only another setup of the service helps here, so the refusal has its own text.
+func TestAPageOfAnEarlierLayoutIsNamed(t *testing.T) {
+	var told codedError
+	if err := sharingRefusal(&shares.Refused{Status: 409, Code: "SHARE_OLD_LAYOUT"}); !errors.As(err, &told) || told.code != "COLAB_SHARE_OLD_LAYOUT" {
+		t.Fatal(err)
+	}
+}
