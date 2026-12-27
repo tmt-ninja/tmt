@@ -318,6 +318,19 @@ export function keepBoard(
   return { board: 1, items };
 }
 
+/** How many areas a drawing has. It is asked on every move of the pointer, so it takes the places alone:
+ * what each pen mark is about takes a second and more on a big board (#9466). */
+export function countAreas(drawn: readonly Drawn[]): number {
+  const live = drawn.filter((one) => !one.isDeleted);
+  const ids = new Set(live.map(({ id }) => id));
+  const places = live.flatMap((one): BoardItem[] => {
+    if (one.type === 'text' && one.containerId && ids.has(one.containerId)) return [];
+    const at = one.points?.length ? around(absolute(one)) : place(one);
+    return [{ id: one.id, kind: one.type, at }];
+  });
+  return boardAreas(places).length;
+}
+
 /** What only the drawing needs, which an agent neither gets nor has to know. */
 const DRAWING = new Set<string>(
   'order angle hand groups line fromAt toAt thick size wrap'.split(' '),

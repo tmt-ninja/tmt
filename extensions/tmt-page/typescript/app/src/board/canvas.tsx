@@ -39,6 +39,7 @@ import { type Item } from './record.js';
 import { afterBoth, drawBoard, editScene, followScene, lineStyle, toneNotes } from './scene.js';
 import {
   boardAreas,
+  countAreas,
   keepBoard,
   tidyItems,
   type Area,
@@ -1041,7 +1042,7 @@ export function BoardCanvas({
             setFilled(true);
             if (settle(elements)) return;
             setTool(state.activeTool.type);
-            onAreas(boardAreas(readBoard(elements as never).items).length);
+            onAreas(countAreas(elements as never));
             const { scrollX: x, scrollY: y, zoom, width, height } = state;
             // The dots move with the board.
             const paper = surface.current?.style;

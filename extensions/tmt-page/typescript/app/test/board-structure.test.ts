@@ -3,6 +3,7 @@ import { focusOf, holdOf } from '../src/board/hold.js';
 import {
   applyEdit,
   arrowBetween,
+  countAreas,
   keepBoard,
   packLine,
   unpackLine,
@@ -153,6 +154,39 @@ it('finds areas by the empty room between them, and tidies only what no mark is 
     ['a', [30, 50, 100, 60]],
     ['b', [220, 50, 100, 60]],
   ]);
+});
+
+it('counts the areas of a drawing as an agent reads them', () => {
+  const near = [
+    box('a', [0, 0, 100, 60]),
+    // Words longer than their box belong to it and reach no other area.
+    box('a:t', [10, 10, 900, 20], { type: 'text', text: 'Page', containerId: 'a' }),
+    box('pen', [0, 0, 0, 0], { type: 'freedraw', points: ring(60, 200, 50, 40) }),
+  ];
+  // Drawn from right to left: it begins at its right end and closes the strip in between.
+  const bridge = box('to', [900, 30, 800, 0], {
+    type: 'arrow',
+    points: [
+      [0, 0],
+      [-800, 0],
+    ],
+  });
+  const far = box('b', [900, 0, 100, 60]);
+  const gone = box('old', [3000, 0, 100, 60], { isDeleted: true });
+  const kept = box('later', [2000, 0, 100, 60], {
+    type: 'text',
+    customData: { item: { id: 'later', kind: 'table', at: [0, 0, 9, 9] } },
+  });
+  for (const [drawn, count] of [
+    [[], 0],
+    [near, 1],
+    [[...near, far, gone], 2],
+    [[...near, far, bridge], 1],
+    [[...near, far, bridge, kept], 2],
+  ] as const) {
+    expect(countAreas(drawn)).toBe(count);
+    expect(boardAreas(readBoard(drawn).items)).toHaveLength(count);
+  }
 });
 
 it('keeps a line as steps that move with its place', () => {
