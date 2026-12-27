@@ -58,6 +58,10 @@ func (s *requestSession) respondService(ctx context.Context, req Request) (any, 
 }
 
 func serviceFault(err error) *Fault {
+	var hung *tick.HungError
+	if errors.As(err, &hung) {
+		return &Fault{Code: tick.ServiceClockHung, Message: hung.Error()}
+	}
 	if errors.Is(err, tick.ErrServiceSandboxed) {
 		return &Fault{Code: "SERVICE_SANDBOXED", Message: tick.ErrServiceSandboxed.Error()}
 	}

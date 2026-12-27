@@ -100,7 +100,7 @@ func (app application) startService(ctx context.Context, root home.Root, store *
 	if installed, err := install.InspectNativeInstallation(executable); err == nil {
 		executable = installed.Launcher()
 	}
-	if err := app.serviceStarter(executable).Request(root, uint64(time.Now().UnixMilli())); err != nil {
+	if err := app.serviceStarter(executable).Request(ctx, root, uint64(time.Now().UnixMilli())); err != nil {
 		return tick.ServiceStatus{}, err
 	}
 	return readService(ctx, root, store)
@@ -143,7 +143,10 @@ func (app application) personPath(ctx context.Context, stdout, stderr io.Writer)
 func (app application) runService(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	fail := func(err error) int {
 		code, message := "SERVICE_UNAVAILABLE", "The background clock's state could not be read or changed: "+err.Error()
+		var hung *tick.HungError
 		switch {
+		case errors.As(err, &hung):
+			code, message = tick.ServiceClockHung, hung.Error()
 		case errors.Is(err, tick.ErrServiceSandboxed):
 			code, message = "SERVICE_SANDBOXED", err.Error()
 		case errors.Is(err, tick.ErrServiceRecord):

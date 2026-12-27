@@ -1,6 +1,7 @@
 package tick
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -107,7 +108,7 @@ func (s Starter) Ensure(root home.Root, need ServiceNeed, at Moment) error {
 }
 
 // Request starts a clock because a person asked, and waits for its report.
-func (s Starter) Request(root home.Root, now uint64) error {
+func (s Starter) Request(ctx context.Context, root home.Root, now uint64) error {
 	mode, err := config.ServiceMode(root)
 	if err != nil {
 		return err
@@ -115,7 +116,17 @@ func (s Starter) Request(root home.Root, now uint64) error {
 	began := time.Now()
 	for {
 		at := now + uint64(time.Since(began).Milliseconds())
+		// A clock that hangs while it holds the lock of the record keeps every
+		// start from claiming its place, so it ends before the claim.
+		seen, _ := Status(root, at)
 		begun, wait, err := BeginRequestedStart(root, mode, at)
+		if hung := seen.hung(at); hung != nil && errors.Is(err, errServiceBusy) {
+			var busy *BusyError
+			if err := endHung(ctx, root, hung.Token); err != nil && !errors.As(err, &busy) {
+				return err
+			}
+			continue
+		}
 		if err != nil {
 			return err
 		}

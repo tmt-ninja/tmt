@@ -136,7 +136,7 @@ func TestAStartRightAfterAStopLeavesAClock(t *testing.T) {
 			now := func() uint64 { return uint64(time.Now().UnixMilli()) }
 			start := func() string {
 				t.Helper()
-				if err := starter.Request(root, now()); err != nil {
+				if err := starter.Request(t.Context(), root, now()); err != nil {
 					t.Fatal(err)
 				}
 				status, err := Status(root, now())
@@ -271,7 +271,7 @@ func TestAStartWaitsForAClockThatGivesUpItsLock(t *testing.T) {
 		_, err := ChangeService(root, func(r *ServiceRecord) bool { r.Background = lease.holder.Token; return true })
 		return err
 	}}
-	if err := starter.Request(root, uint64(time.Now().UnixMilli())); err != nil || started != 1 {
+	if err := starter.Request(t.Context(), root, uint64(time.Now().UnixMilli())); err != nil || started != 1 {
 		t.Fatalf("started %d clocks, %v", started, err)
 	}
 }
@@ -305,7 +305,7 @@ func TestAStartSeesWhetherTheStoppedClockDecidedToEnd(t *testing.T) {
 				_, err := ChangeService(root, func(r *ServiceRecord) bool { r.Background = token; return true })
 				return err
 			}}
-			if err := starter.Request(root, now()); err != nil {
+			if err := starter.Request(t.Context(), root, now()); err != nil {
 				t.Fatal(err)
 			}
 			if decided != (started == 1) {
