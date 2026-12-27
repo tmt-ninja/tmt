@@ -120,16 +120,16 @@ func extensionUsesTree(t *testing.T, prefix string) []string {
 func TestAPIExtensionUsesStatesMatchNative(t *testing.T) {
 	const declaration = `{"version":1,"uses":[` +
 		`{"feature":"attention","label":"Board","extension":"digest","requires":">=1.0.0"},` +
-		`{"feature":"preview","label":"Page preview","extension":"colab","requires":">=1.0.0"},` +
+		`{"feature":"preview","label":"Page preview","extension":"page","requires":">=1.0.0"},` +
 		`{"feature":"relay","label":"Remote relay","extension":"remote","requires":">=2.0.0"}]}`
 	// One answer per row: stdout, stderr and exit status.
 	want := []string{
 		`needed extension never installed: {"feature":"attention","label":"Board","extension":"digest","requires":">=1.0.0","available":false,"installed":null,"reason":"missing","hint":"Board needs the Digest extension: tmt extension install digest --yes"}||0`,
-		`needed extension current: {"feature":"preview","label":"Page preview","extension":"colab","requires":">=1.0.0","available":true,"installed":"1.5.0","reason":null,"hint":""}||0`,
+		`needed extension current: {"feature":"preview","label":"Page preview","extension":"page","requires":">=1.0.0","available":true,"installed":"1.5.0","reason":null,"hint":""}||0`,
 		`needed extension older than the minimum: {"feature":"relay","label":"Remote relay","extension":"remote","requires":">=2.0.0","available":false,"installed":"1.9.0-alpha.2","reason":"tooOld","hint":"Remote relay needs Remote 2.0.0 or newer (installed 1.9.0-alpha.2): tmt extension upgrade remote --yes"}||0`,
 		`feature the caller does not declare: {"error":{"code":"EXTENSION_USE_UNDECLARED","message":"ops declares no optional use named nothing."}}||1`,
 		`caller without an installation: {"error":{"code":"EXTENSION_USE_UNDECLARED","message":"digest has no managed installation to read its optional uses from."}}||1`,
-		`needed extension's payload edited: {"feature":"preview","label":"Page preview","extension":"colab","requires":">=1.0.0","available":false,"installed":null,"reason":"damaged","hint":"Page preview needs the Colab extension, which is installed but damaged: run tmt extension ls for its repair"}||0`,
+		`needed extension's payload edited: {"feature":"preview","label":"Page preview","extension":"page","requires":">=1.0.0","available":false,"installed":null,"reason":"damaged","hint":"Page preview needs the Page extension, which is installed but damaged: run tmt extension ls for its repair"}||0`,
 		`needed extension's command link removed: {"feature":"relay","label":"Remote relay","extension":"remote","requires":">=2.0.0","available":false,"installed":null,"reason":"missing","hint":"Remote relay needs the Remote extension: tmt extension install remote --yes"}||0`,
 		`command link with no installation behind it: {"feature":"attention","label":"Board","extension":"digest","requires":">=1.0.0","available":false,"installed":null,"reason":"missing","hint":"Board needs the Digest extension: tmt extension install digest --yes"}||0`,
 		`installation directory without a current release: {"feature":"attention","label":"Board","extension":"digest","requires":">=1.0.0","available":false,"installed":null,"reason":"missing","hint":"Board needs the Digest extension: tmt extension install digest --yes"}||0`,
@@ -151,7 +151,7 @@ func TestAPIExtensionUsesStatesMatchNative(t *testing.T) {
 			}
 		}
 		ops := extensionUsesRelease(t, prefix, "ops", "11111111-1111-4111-8111-111111111111", "1.0.0", declaration)
-		colab := extensionUsesRelease(t, prefix, "colab", "22222222-2222-4222-8222-222222222222", "1.5.0", "")
+		page := extensionUsesRelease(t, prefix, "page", "22222222-2222-4222-8222-222222222222", "1.5.0", "")
 		extensionUsesRelease(t, prefix, "remote", "33333333-3333-4333-8333-333333333333", "1.9.0-alpha.2", "")
 		var got []string
 		ask := func(row, extension, feature string) {
@@ -173,7 +173,7 @@ func TestAPIExtensionUsesStatesMatchNative(t *testing.T) {
 		ask("caller without an installation", "digest", "attention")
 
 		// The states between installed and absent, without a second install.
-		must(os.WriteFile(filepath.Join(colab, "LICENSE"), []byte("edited after the receipt"), 0600))
+		must(os.WriteFile(filepath.Join(page, "LICENSE"), []byte("edited after the receipt"), 0600))
 		ask("needed extension's payload edited", "ops", "preview")
 		must(os.Remove(filepath.Join(prefix, "bin", "tmt-remote")))
 		ask("needed extension's command link removed", "ops", "relay")

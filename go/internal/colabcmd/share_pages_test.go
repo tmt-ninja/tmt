@@ -26,9 +26,9 @@ func TestOnlyAPersonChangesTheShareWorkspaces(t *testing.T) {
 		}
 	}
 	c.person = func() bool { return false }
-	refuse("HUMAN_REQUIRED", "tmt colab share workspace add home http://127.0.0.1:7420 --key-file -", add...)
-	refuse("HUMAN_REQUIRED", "tmt colab share workspace remove home", "share", "workspace", "rm", "home")
-	refuse("HUMAN_REQUIRED", "tmt colab share workspace default home", "share", "workspace", "default", "home")
+	refuse("HUMAN_REQUIRED", "tmt page share workspace add home http://127.0.0.1:7420 --key-file -", add...)
+	refuse("HUMAN_REQUIRED", "tmt page share workspace remove home", "share", "workspace", "rm", "home")
+	refuse("HUMAN_REQUIRED", "tmt page share workspace default home", "share", "workspace", "default", "home")
 	if got := run("share", "workspace", "ls")["workspaces"].([]any); len(got) != 0 {
 		t.Fatal(got)
 	}
