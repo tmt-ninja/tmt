@@ -1,4 +1,4 @@
-import { pageAction } from '../test/page-actions.js';
+import { openDrawer } from '../test/page-actions.js';
 import { expect, test } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import {
@@ -55,7 +55,7 @@ test("the owner browser combines its own stream's changes into one checkpoint an
       .locator('.tmt-side-panel[aria-label="Page panel"]')
       .getByRole('button', { name: 'Close (Esc)', exact: true })
       .click();
-    await (await pageAction(page, 'About this page')).click();
+    await openDrawer(page, 'About this page');
     const section = page.locator('.page-size');
     await expect(section.getByRole('heading', { name: 'Page size' })).toBeVisible();
     // This device's own changes are its own to combine, not "on other devices".

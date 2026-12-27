@@ -1,4 +1,4 @@
-import { pageAction } from '../test/page-actions.js';
+import { openDrawer } from '../test/page-actions.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,7 +69,7 @@ test('document tabs share recent presence and Recheck sees agent changes', async
     );
 
     const agent = await world.startAgent('tab-agent');
-    await (await pageAction(page, 'Agents')).click();
+    await openDrawer(page, 'Agents');
     const panel = page.locator('.tmt-ui-drawer[data-panel=agents]');
     const row = panel.locator('.agent-status-list li').filter({ hasText: agent.id });
     await expect(row).toHaveAttribute('data-presence', 'active');
@@ -165,7 +165,7 @@ test('the served Agents view reads the admitted directory without sending or reo
       expect(createHash('sha256').update(bytes).digest('hex'), asset.path).toBe(asset.sha256);
     }
     const opened = operations.filter((value) => value === 'session.open').length;
-    await (await pageAction(page, 'Agents')).click();
+    await openDrawer(page, 'Agents');
     const panel = page.locator('.tmt-ui-drawer[data-panel=agents]');
     const row = panel.locator('.agent-status-list li').filter({ hasText: agent.id });
     await expect(row).toContainText(agent.name);

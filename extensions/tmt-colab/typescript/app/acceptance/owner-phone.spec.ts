@@ -1,3 +1,4 @@
+import { sidePanelAtRest } from '../test/page-actions.js';
 import fs from 'node:fs';
 import net from 'node:net';
 import { join } from 'node:path';
@@ -531,6 +532,8 @@ async function openChat(context: BrowserContext, path: string) {
   await page.goto(`${ORIGIN}${path}`);
   await expect(page.locator('[data-block-id]').first()).toBeVisible({ timeout: 30_000 });
   await page.getByRole('button', { name: /^Chat/ }).tap();
+  await expect(page.getByTestId('chat-panel')).toBeVisible();
+  await sidePanelAtRest(page);
   return { page, chat: page.getByTestId('chat-panel') };
 }
 async function sendPhoto(

@@ -1,4 +1,4 @@
-import { readerAction } from '../test/page-actions.js';
+import { readerAction, drawerAtRest } from '../test/page-actions.js';
 import { rgb, tokens } from '../e2e/tokens.js';
 import { createPrivateKey, createPublicKey, randomBytes, randomUUID } from 'node:crypto';
 import { request } from 'node:http';
@@ -676,6 +676,7 @@ test('editor link: the reader offers the Source drawer, its edit request changes
     await expect(frame.locator('#text')).toHaveText('First text', { timeout: 30_000 });
     await expect(editor.page.locator('.chip')).toHaveText('Can edit');
     await (await readerAction(editor.page, 'Source')).click();
+    await drawerAtRest(editor.page);
     const area = editor.page.locator('#source-edit');
     await expect(area).toHaveValue(/First text/);
     await area.fill((await area.inputValue()).replace('First text', 'Edited through a link'));

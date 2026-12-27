@@ -1,4 +1,4 @@
-import { pageAction } from '../test/page-actions.js';
+import { pageAction, openDrawer } from '../test/page-actions.js';
 import { expect, test } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { patchArgs, createPage, freePort, openPage, run } from './harness/ask.js';
@@ -24,7 +24,7 @@ test('the owner browser shows the page size the CLI reports and compacts it with
     expect(before.updates).toBeGreaterThanOrEqual(12);
 
     const page = await openPage(door, a, created);
-    await (await pageAction(page, 'About this page')).click();
+    await openDrawer(page, 'About this page');
     const section = page.locator('.page-size');
     await expect(section.getByRole('heading', { name: 'Page size' })).toBeVisible();
     // The browser shows the serve's numbers, not its own count.

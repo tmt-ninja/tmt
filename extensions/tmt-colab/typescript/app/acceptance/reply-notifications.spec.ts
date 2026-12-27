@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { backToComments, commentsClose, commentsRegion } from '../test/comments-region.js';
-import { pageAction, selectDiscussion } from '../test/page-actions.js';
+import { selectDiscussion, openComments, sidePanelAtRest } from '../test/page-actions.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { createPage, freePort, openPage, selectInRenderer } from './harness/ask.js';
 import { until } from './harness/process.js';
@@ -23,6 +23,7 @@ test('an authenticated participant comment notifies the thread author and opens 
     await page.getByTestId('selection-ask').click();
     const compose = page.getByRole('dialog', { name: 'Annotate selection' });
     await compose.getByRole('combobox', { name: 'Message', exact: true }).fill('My own thread.');
+    await sidePanelAtRest(page);
     await compose
       .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
       .click();
@@ -34,7 +35,7 @@ test('an authenticated participant comment notifies the thread author and opens 
     // reply arrives while they are not reading the thread.
     await commentsClose(page, 'discussion').click();
     await expect(commentsRegion(page)).toBeHidden();
-    await (await pageAction(other, 'Comments')).click();
+    await openComments(other);
     await selectDiscussion(other, 'Canonical quote.');
     const thread = other.getByTestId('comment-thread');
     await thread
@@ -67,7 +68,7 @@ test('an authenticated participant comment notifies the thread author and opens 
     await page.reload();
     await expect(page.locator('.status.live')).toBeVisible();
     await expect(card).toHaveCount(0);
-    await (await pageAction(page, 'Comments')).click();
+    await openComments(page);
     const panel = commentsRegion(page);
     await expect(panel).toBeVisible();
     await selectDiscussion(page, 'Canonical quote.');

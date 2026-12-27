@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { workLanding } from '../test/home-list.js';
 import { expectStableLayout, layoutShift, watchLayout } from '../test/layout-shift.js';
 import { text } from '../src/strings.js';
-import { chatAction, pageAction } from '../test/page-actions.js';
+import { chatAction, openDrawer } from '../test/page-actions.js';
 import { createPage, freePort, openPage, run } from './harness/ask.js';
 import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
 import { awaitCreation } from './harness/design-system.js';
@@ -257,7 +257,7 @@ test('file removal shows the version and extension before confirmation', async (
     const owner = await pairBrowser(world, 'files');
     const doc = createPage(world, 'Attachments', '<p>Review</p>');
     const page = await openPage(door, owner, doc, (tab) => tab.setViewportSize(phone));
-    await (await pageAction(page, 'Files')).click();
+    await openDrawer(page, 'Files');
     const files = page.getByTestId('files-panel');
     const choice = page.waitForEvent('filechooser');
     await files.getByLabel(text.filesChoose, { exact: true }).click();

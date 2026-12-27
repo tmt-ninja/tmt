@@ -1,4 +1,4 @@
-import { pageAction } from '../test/page-actions.js';
+import { openDrawer } from '../test/page-actions.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -89,7 +89,7 @@ test('a document file still downloads and previews after the serve combined its 
     const file = path.join(world.workspace, 'dot.png');
     fs.writeFileSync(file, PNG);
     json(['attachment', 'attach', created.pageId, file, '--json']);
-    await (await pageAction(page, 'Files')).click();
+    await openDrawer(page, 'Files');
     const row = page.getByTestId('file-row').filter({ hasText: 'dot.png' });
     await expect(row).toHaveCount(1, { timeout: 30_000 });
     expect(sha(await download(page, row))).toBe(sha(PNG));
@@ -129,7 +129,7 @@ test('a document file still downloads and previews after another browser combine
     const file = path.join(world.workspace, 'dot.png');
     fs.writeFileSync(file, PNG);
     run(world, colab, ['attachment', 'attach', created.pageId, file, '--json']);
-    await (await pageAction(open, 'Files')).click();
+    await openDrawer(open, 'Files');
     const row = open.getByTestId('file-row').filter({ hasText: 'dot.png' });
     await expect(row).toHaveCount(1, { timeout: 30_000 });
     expect(sha(await download(open, row))).toBe(sha(PNG));
@@ -145,7 +145,7 @@ test('a document file still downloads and previews after another browser combine
       .locator('.tmt-side-panel[aria-label="Page panel"]')
       .getByRole('button', { name: 'Close (Esc)', exact: true })
       .click();
-    await (await pageAction(other, 'About this page')).click();
+    await openDrawer(other, 'About this page');
     const section = other.locator('.page-size');
     await section.getByRole('button', { name: 'Compact page' }).click();
     await expect(section.getByRole('status')).toContainText(/^Combined \d+ changes? into one\./);

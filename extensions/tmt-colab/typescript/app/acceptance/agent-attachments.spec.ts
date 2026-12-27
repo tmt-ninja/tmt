@@ -1,4 +1,4 @@
-import { pageAction } from '../test/page-actions.js';
+import { openDrawer } from '../test/page-actions.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -287,7 +287,7 @@ test('an agent sees the files of a Chat message in its request and reads them by
       const settledRevision = revision();
       expect(settledRevision).toMatch(/^v1:/);
       const exported = colab(['export', created.pageId, '--dir', out]);
-      await (await pageAction(page, 'Export page')).click();
+      await openDrawer(page, 'Export page');
       const exportPanel = page.getByRole('region', { name: 'Export page' });
       await expect(exportPanel.getByRole('button', { name: 'Download page.html' })).toBeEnabled();
       for (const name of ['conversations.json', 'conversations.md']) {

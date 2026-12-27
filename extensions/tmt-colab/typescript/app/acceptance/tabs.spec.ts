@@ -1,5 +1,5 @@
 import { backToComments, commentsRegion, openCard } from '../test/comments-region.js';
-import { pageAction, commentsAction } from '../test/page-actions.js';
+import { pageAction, commentsAction, openDrawer, sidePanelAtRest } from '../test/page-actions.js';
 import { text } from '../src/strings.js';
 import { expect, test, type Page } from '@playwright/test';
 import { observeTabStates, pairBrowser, startDoor } from './harness/browser.js';
@@ -128,7 +128,7 @@ test('three tabs on two pages sync edits and annotations, then all lose a revoke
       ).toBeVisible();
     }
 
-    await (await pageAction(a, 'Source')).click();
+    await openDrawer(a, 'Source');
     await a.getByRole('textbox').fill('<h1>Edited in A</h1><p id="quote">Quote A.</p>');
     await a.getByRole('button', { name: 'Save source' }).click();
     await expect(
@@ -159,6 +159,8 @@ test('three tabs on two pages sync edits and annotations, then all lose a revoke
     const comments = await commentsAction(a);
     await expect(comments).toBeVisible();
     await comments.click();
+    await expect(commentsRegion(a)).toBeVisible();
+    await sidePanelAtRest(a);
     // Comments opens to its cards (#7089); the thread's card opens it.
     await openCard(a);
     await expect(a.getByTestId('comment-thread')).toContainText('Quote A.');

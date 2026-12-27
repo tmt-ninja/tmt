@@ -15,6 +15,8 @@ import {
   selectDiscussion,
   chooseThreadFilter,
   sidePanelAtRest,
+  openDrawer,
+  openComments,
 } from '../test/page-actions.js';
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { text } from '../src/strings.js';
@@ -66,6 +68,7 @@ async function comments(page: Page) {
   await expect(commentsStatus(page)).toHaveAccessibleName(/^Comments \(\d+\)/);
   if (!(await commentsRegion(page).isVisible())) await (await commentsAction(page)).click();
   await expect(commentsRegion(page)).toBeVisible();
+  await sidePanelAtRest(page);
 }
 
 // The address still names the last thread even after Back to comments. On
@@ -631,7 +634,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
     await first.setViewportSize({ width: 1440, height: 900 });
     await comments(first);
     await selectThread(first, threadId);
-    await (await pageAction(first, 'Source')).click();
+    await openDrawer(first, 'Source');
     const inserted = '<p style="height:300px">Inserted above.</p>' + html;
     const hiddenThread = first.locator(
       `[data-testid="comment-thread"][data-thread-id="${threadId}"]`,
@@ -762,6 +765,7 @@ test('composer records plain annotations and replies without a recipient, then s
     );
     await expect(input).toBeEnabled();
     await input.fill(plain);
+    await sidePanelAtRest(page);
     await expect(
       compose.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
     ).toBeEnabled();
@@ -1108,6 +1112,7 @@ test('paired comment-only selection creates one durable comment without any Ask 
       0,
     );
     await input.fill('A durable selected comment');
+    await sidePanelAtRest(page);
     await window
       .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
       .click();
@@ -1610,7 +1615,7 @@ test('interrupted anchored comment remains visible after reload', async () => {
       return height;
     };
     const headWithNotice = await phoneHeadRow();
-    await (await pageAction(page, 'Comments')).click();
+    await openComments(page);
     await page.getByRole('button', { name: text.messageInterruptedRestore, exact: true }).click();
     await expect(page.getByRole('button', { name: text.messageInterruptedRestore })).toHaveCount(0);
     await expect(page.locator('.page-unsent')).toHaveCount(0);

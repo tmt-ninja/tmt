@@ -1,4 +1,4 @@
-import { pageAction } from '../test/page-actions.js';
+import { pageAction, drawerAtRest } from '../test/page-actions.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page, type Locator, type Route } from '@playwright/test';
@@ -901,6 +901,7 @@ test('manual state persists, an empty page offers Add to the owner only, and sha
     await expect(page.getByRole('menuitem', { name: 'Add a sub-page' })).toBeVisible();
     await page.getByRole('menuitem', { name: 'Manual page state…' }).click();
     const stateDrawer = page.getByRole('dialog', { name: 'Page state' });
+    await drawerAtRest(page);
     await stateDrawer.getByRole('button', { name: /^Page state:/ }).click();
     await page.getByRole('menuitemradio', { name: 'Done', exact: true }).click();
     await expect.poll(() => colab(['show', created.pageId]).page.state).toBe('done');

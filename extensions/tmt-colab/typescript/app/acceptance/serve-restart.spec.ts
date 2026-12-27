@@ -1,5 +1,5 @@
 import { localTime } from '../src/expiry.js';
-import { pageAction } from '../test/page-actions.js';
+import { openDrawer } from '../test/page-actions.js';
 import { text } from '../src/strings.js';
 import { expect, test, type Page } from '@playwright/test';
 import { createHash, randomUUID } from 'node:crypto';
@@ -111,7 +111,7 @@ async function verifyRecoveryAudit(page: Page, recoveredAt: number) {
   await page.reload();
   await expect(page.locator('.page-mobile-title h1')).toBeVisible();
   await expect(notice).toHaveCount(0);
-  await (await pageAction(page, text.aboutPage)).click();
+  await openDrawer(page, text.aboutPage);
   await expect(page.getByText(audit, { exact: true })).toBeVisible();
   await page.getByRole('button', { name: `Close ${text.aboutPage}`, exact: true }).click();
 }

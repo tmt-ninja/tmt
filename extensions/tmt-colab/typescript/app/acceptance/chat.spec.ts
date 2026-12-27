@@ -425,6 +425,7 @@ test('Tidy opens the To-dos tab, and only its trusted Send sends the fixed Chat 
     await (await toolAction(page, /^To-dos\b/)).click();
     const send = sidePanel.getByRole('button', { name: /^Send to / });
     await expect(send).toBeEnabled();
+    await sidePanelAtRest(page);
     // An untrusted press is ignored; the trusted-click gate stays (#7040).
     await send.dispatchEvent('click');
     await expect(todos).toBeVisible();

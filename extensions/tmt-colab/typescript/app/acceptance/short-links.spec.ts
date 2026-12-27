@@ -1,3 +1,4 @@
+import { sidePanelAtRest } from '../test/page-actions.js';
 import { discussionThread } from '../test/comments-region.js';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -55,6 +56,7 @@ test('real Colab keeps public short entries across admission, reload and history
     await compose
       .getByRole('combobox', { name: 'Message', exact: true })
       .fill('Short thread proof');
+    await sidePanelAtRest(page);
     await compose.getByRole('button', { name: 'Comment', exact: true }).click();
     const thread = discussionThread(page);
     await expect(thread.locator('.comment-body')).toHaveText('Short thread proof');

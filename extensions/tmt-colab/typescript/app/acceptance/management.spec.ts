@@ -1,5 +1,5 @@
 import { backToPageList, homeList, openMountedList, workTabs } from '../test/home-list.js';
-import { pageAction, commentsAction } from '../test/page-actions.js';
+import { pageAction, commentsAction, drawerAtRest } from '../test/page-actions.js';
 import { expectStableLayout, layoutShift, watchLayout } from '../test/layout-shift.js';
 import { openShellMenu } from '../test/shell-menu.js';
 import { mkdirSync } from 'node:fs';
@@ -215,6 +215,7 @@ for (const action of ['manual state', 'source', 'Chat', 'block typing'] as const
         await page.getByRole('button', { name: 'More', exact: true }).click();
         await page.getByRole('menuitem', { name: 'Manual page state…' }).click();
         const drawer = page.getByRole('dialog', { name: 'Page state' });
+        await drawerAtRest(page);
         await drawer.getByRole('button', { name: /^Page state:/ }).click();
         await page.getByRole('menuitemradio', { name: 'Done', exact: true }).click();
         await expect.poll(() => cli('show', pageId).page.state).toBe('done');

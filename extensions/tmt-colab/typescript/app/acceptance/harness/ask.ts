@@ -1,4 +1,4 @@
-import { chatAction, pageAction } from '../../test/page-actions.js';
+import { chatAction, pageAction, sidePanelAtRest } from '../../test/page-actions.js';
 import { chatRegion } from '../../test/comments-region.js';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -357,6 +357,7 @@ export async function annotationInput(container: Locator, _agent?: string) {
   // Directory readiness is status-only. No hidden recipient selection is made here.
   const composer = input.locator('xpath=ancestor::section[@data-testid="annotation-compose"][1]');
   await expect(composer.locator('.annotation-hint[role="status"]')).not.toContainText('Checking');
+  await sidePanelAtRest(container.page());
   return input;
 }
 
@@ -400,6 +401,7 @@ export async function openChat(page: Page) {
     await toggle.click();
   }
   await expect(chatRegion(page).getByTestId('chat-panel')).toBeVisible();
+  await sidePanelAtRest(page);
 }
 /**
  * The composer's own line, which names who a send asks. The panel can show other status hints
