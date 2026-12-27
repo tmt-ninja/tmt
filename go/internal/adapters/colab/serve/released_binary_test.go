@@ -256,7 +256,7 @@ func TestTheReleasedBuildKeepsTheCountersRight(t *testing.T) {
 		released(t, program, f.root, "block", "insert", id(1), "--type", "paragraph", "--text", fmt.Sprint("from the release ", n), "--json")
 	}
 	checkCounters(t, f.root, 4)
-	released(t, program, f.root, "page", "compact", id(1), "--json")
+	released(t, program, f.root, "compact", id(1), "--json")
 	checkCounters(t, f.root, 4)
 	exe, err := os.Executable()
 	must(t, err)
