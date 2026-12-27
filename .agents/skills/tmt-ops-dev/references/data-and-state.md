@@ -9,16 +9,16 @@ skill's references (`go/internal/ops/guides/tmt-ops/references`).
 - A squad is the core room `squad-<name>`. Member fields are identity metadata
   `squad.<name>.<field>`, so one identity can belong to several squads and removal
   clears exactly one namespace.
-- The per-member `note` field is retired. `membership::parse_change` refuses a
+- The per-member `note` field is retired. `parseFieldChange` refuses a
   nonempty `note=` with `SQUAD_NOTE_RETIRED` and a notebook/task/pending hint during
   all-pairs validation, before core calls or writes; an empty `note=` still clears
-  stored metadata. `Squad::roster_with` drops legacy note values from member fields
-  without mutating storage, row JSON omits `note`, and `rows::OWN_FIELDS` keeps the
+  stored metadata. `Squad.decodeRoster` drops legacy note values from member fields
+  without mutating storage, row JSON omits `note`, and `ownFields` keeps the
   name reserved so providers and bound columns cannot reuse it. Member context lives
   in each member's own saved-identity notebook (`tmt notes path --identity <member>`).
 - Leadership is the reserved metadata key `squad.<name>.lead.marker` (`true` or
   `false`), outside the user field/column grammar. The roster parses it into
-  `Member::lead_marker` and omits it from public `fields`. `Member::is_lead` reads
+  `Member.LeadMarker` and omits it from public `fields`. `Member.IsLead` reads
   the marker and falls back to `role == "lead"` only for an unconverted member.
 - Conversion is per member and happens on writes, never reads. Before applying `set`
   pairs, the membership owner records a marker only when the role write would change
@@ -59,17 +59,17 @@ skill's references (`go/internal/ops/guides/tmt-ops/references`).
 
 - Core owns the user: the global `user.name` setting (default: the OS login name) and
   the `user.identity` API operation, which resolves, creates and marks the identity
-  (contracts/extension-api.md). Ops keeps no copy. `me::current` asks Core; `None` means
+  (contracts/extension-api.md). Ops keeps no copy. `CurrentUser` asks Core; `nil` means
   Core could not resolve a name (`USER_NAME_*`), and callers say how to set one.
   `tmt ops squad me [<name>]` shows the user or runs `tmt config set user.name <name>
 --global`; `init --me` sets it first, so a bad name changes nothing. Nothing else
   asks for the user.
-- `ops.toml` once held `me` and `me_id`. `me::migrate` runs after every config load
+- `ops.toml` once held `me` and `me_id`. `MigrateMe` runs after every config load
   (command entry and board start): while either key exists it marks the identity
   `me_id` names (else `me`) as a person and carries its name into `user.name`, unless
   Core already has a name, and drops the keys. A failed move keeps them for the next run. The readers
-  `Config::me`/`me_id` exist only for that migration.
-- Core marks the user `user = true`. Ops writes that key only in `me::migrate`, once,
+  `Config.Me`/`MeID` exist only for that migration.
+- Core marks the user `user = true`. Ops writes that key only in `MigrateMe`, once,
   for the migrated identity when it has no `user` entry (a bound pane would otherwise
   make `user.identity` pass it over for `<name>-user`); an existing value is kept. Ops
   metadata is otherwise `squad.*` only.
@@ -78,7 +78,7 @@ skill's references (`go/internal/ops/guides/tmt-ops/references`).
   that cannot name the pane) is kept as `App.caller_failure` and the sender prompt says
   `Could not identify this pane: <core's message>`, never the unbound-pane wording.
 - With hooks enabled, `tmt-ops __tmt-hooks 1 observe` applies an `identity.renamed`
-  observation at once (`me::renamed`): when the renamed identity carries `user = true`
+  observation at once (`followUserRename`): when the renamed identity carries `user = true`
   and the name in effect no longer resolves, `user.name` takes the new name. Without
   hooks `user.name` keeps the old name until the user sets the new one.
 - Sender (`me::resolve_sender`): explicit `--identity`, else the identity core
@@ -86,7 +86,7 @@ skill's references (`go/internal/ops/guides/tmt-ops/references`).
   `SQUAD_SENDER_UNKNOWN` names both ways to set one. `whoami`'s `PANE_NOT_FOUND` and an
   unbound pane mean "no caller"; any other core error, such as
   `CALLER_IDENTITY_AMBIGUOUS`, fails the command instead of falling back.
-- "You" for `waitingOnYou`, `ls` and the board (`me::you`) is the user, else
+- "You" for `waitingOnYou`, `ls` and the board (`ResolveYou`) is the user, else
   the saved identity bound to the calling pane (the board reads it once per worker);
   with neither, `ls` and the board footer show one hint line. The board also sends as
   "you", because a popup's pane is not its operator.
@@ -97,57 +97,57 @@ skill's references (`go/internal/ops/guides/tmt-ops/references`).
   Presence is read first so core reconciliation retires dead temporary identities
   before the roster; a member joining between reads has unknown presence until the
   next load.
-- `status::document` writes each column's bound value into the row field of the
+- `StatusDocument` writes each column's bound value into the row field of the
   column's name (with its number for sorting) before sections, filters and sorts run,
   so the board and `ls` show one value and a binding adds no core call. A column's
-  `from`/`format` (`source::ColumnSource`) reads only the public projection: the
+  `from`/`format` (`ColumnSource`) reads only the public projection: the
   `ls --room` row (`cwd`, `target`, normalized `resume`) and roster metadata, which
   `rooms.roster` returns unprefixed only when a column reads `meta.<key>`.
 - Sections: `[[squad.<name>.section]]` (title, filter, sort) replaces the single list;
-  rows matching none follow in one untitled section. `filter` owns a bounded boolean
+  rows matching none follow in one untitled section. `filter.go` owns a bounded boolean
   language over a row's text fields (1024 bytes, depth 32) and every section is
   validated before output. Without `--squad`, `ls` always returns
   `{squads: [...], you}` in name order so script shape never depends on squad count;
   state-changing commands still require `--squad` when several squads exist.
-- Colors: `status::document` resolves cell color from a column's numeric `color`
-  thresholds (`rows::Threshold`, strictly increasing, validated theme tokens) over the
+- Colors: `StatusDocument` resolves cell color from a column's numeric `color`
+  thresholds (`Threshold`, strictly increasing, validated theme tokens) over the
   bound number or the field read as a number, else a field provider's token (kept by
-  `provider::apply` only if it names a theme token). `config::States` resolves state
+  `ApplyProviders` only if it names a theme token). `States` resolves state
   color and rank: an exact entry (including layout presets) wins entirely, else the
   first ordered `state_patterns` glob, else no color and the default rank. Explicit
   sorts precede preset sorts at the same number; unspecified pattern sort ranks after
   ranked states. The pattern matcher is a bitset NFA over Unicode scalars with
   fixed-size transitions and no backtracking or dependency (`*`, `?`, literals; optional
   case-insensitive match by lowercase scalar); limits are 64 patterns and 256 bytes per
-  match with indexed config errors. Only `status::document` publishes the resolved
+  match with indexed config errors. Only `StatusDocument` publishes the resolved
   state token as `colors.state`, ignoring thresholds and provider colors, and the board
   consumes tokens rather than keeping a second state-color map. `ls` text is uncolored
   and shares state sorting (including section sort keys) with the board.
-- `attention::Attention` is the one definition of a squad's tab state: members waiting
+- `Attention` is the one definition of a squad's tab state: members waiting
   on the user (`pending` or `waitingOnYou`) and members `blocked`, each counted once.
   `ls` publishes it as `squad.attention`.
-- `requests` derives per-row `annotation` (the sender's newest open tagged request)
-  from `requests.list` for the squad room (at most `PAGES` 4 of `PAGE` 50) and
-  `waitingOnYou` from `tmt inbox --json` (at most 200); either cut-off sets
+- `requests.go` derives per-row `annotation` (the sender's newest open tagged request)
+  from `requests.list` for the squad room (at most `requestPages` 4 of `requestPage` 50) and
+  `waitingOnYou` from `board.inbox` (at most 200); either cut-off sets
   `olderRequestsNotShown`. The same room window yields the replies list (finals to the
-  user's requests, newest first). `requests::apply` projects the user's open notes
+  user's requests, newest first). `applyRequests` projects the user's open notes
   annotations to the current lead as optional `squad.noteAnnotations`.
 
 ## Aggregate tabs
 
-- `tabs` owns squad keys, built-in keys (`@leads`, `@all`) and configured member-view
+- `tabs.go` owns squad keys, built-in keys (`@leads`, `@all`) and configured member-view
   keys (`@tab:<name>`), which cannot collide with squad names. `[tabs] order`, `pin`
   and `hide` name user views `tab:<name>`; unplaced views follow the defaults in
   definition order. Config reading validates every `tabs.<name>` filter, sort, section
   and binding, including hidden views; built-in names stay reserved.
-- `tab_view` owns cross-squad acquisition and aggregate documents for both the board
+- `tab_view.go` owns cross-squad acquisition and aggregate documents for both the board
   worker and `ls --tab <name>`. One roster read per squad feeds source documents and
   the public member projection, keeping numeric sort values and state ranks beside the
   JSON. Providers contribute their existing cache; aggregate reads never run them.
-  User selection applies before the shared `status::sections` pipeline, so section
-  matches may repeat a row. User views use `Rows::leads` with a MEMBER caption and no
+  User selection applies before the shared `shapeSections` pipeline, so section
+  matches may repeat a row. User views use `leadsRows` with a MEMBER caption and no
   per-tab row overrides. Board and `ls --tab` receive identical projected rows,
-  attention and grid metadata, and `status::text` renders that document.
+  attention and grid metadata, and `StatusText` renders that document.
 - Unreadable squads are omitted with located `failures`; a failed inbox read keeps
   available roster fields. Both set `partial` (board indicator, text warnings) until
   the next successful read. Member views join one global `ls` read for presence; rows
@@ -162,12 +162,12 @@ skill's references (`go/internal/ops/guides/tmt-ops/references`).
   argument per template, no shell, a value that would start an argument with `-`
   refused), `PARALLEL` 4 at a time, bounded in time and output (`OUTPUT_LIMIT` 4 KiB,
   `VALUE_LIMIT` 200, `MAX_PROVIDERS` 8).
-- `provider::Cache` stores each value with the argv that produced it in
-  `$XDG_CACHE_HOME/tmt-ops/fields/<squad>.json` (atomic replacement via `cache`: a
+- `ProviderCache` stores each value with the argv that produced it in
+  `$XDG_CACHE_HOME/tmt-ops/fields/<squad>.json` (atomic replacement via `cache.go`: a
   0600 file in a 0700 directory), so a changed input never shows an old value.
   `preset = "github-pr"` is a fixed `gh pr view {pr_link}` argv whose JSON
-  `provider::github_pr` renders as `#<n> <state>[ · <review>]`; anything else from `gh`
-  is a failed run. `provider::apply` writes current values into member fields before
+  `githubPROutcome` renders as `#<n> <state>[ · <review>]`; anything else from `gh`
+  is a failed run. `ApplyProviders` writes current values into member fields before
   the document is built, `?` plus the row's `failed` list after a failed run.
 - Readers never run providers: `ls` reads the cache (`--refresh-fields` runs due work
   first), and the board hands each load's members to one fetcher thread (see
@@ -175,14 +175,14 @@ skill's references (`go/internal/ops/guides/tmt-ops/references`).
 
 ## Staleness and reminders
 
-- `staleness` owns observed raw task/state age and exact lead-notebook content age,
+- `staleness.go` owns observed raw task/state age and exact lead-notebook content age,
   separate from providers and column bindings. `observe` is the one read sequence for
   a squad's status, shared by `ls` and the board's squad tabs: it takes the nonblocking
   cache lock before the roster read, reads the lead's notes through public `notes.read`
   only when the observation can publish (or the notes pane is shown, which reuses that
   read), records, and hands the bounded room history to the request overlay. Providers
   never run there.
-- `Snapshot::apply` adds the same `staleness` object to every occurrence of a member
+- `StalenessSnapshot.Apply` adds the same `staleness` object to every occurrence of a member
   UUID and `squad.notesStaleness`; text labels derive from them. The board draws a
   stale row in the `dim` token with its label at the row's right edge (reserving the room
   only when no column would be hidden) and adds the notes label to the notes pane title
@@ -190,16 +190,16 @@ skill's references (`go/internal/ops/guides/tmt-ops/references`).
   rosters without an observer and shows no marks; the home model observes squads for
   blocked-member ages. Content age is unrelated to `App::loading`.
 - The observation cache under `$XDG_CACHE_HOME/tmt-ops/staleness` is bounded to
-  `FILE_LIMIT` 512 KiB and `MEMBERS_LIMIT` 128 members per room, namespaced by the
+  `stalenessFileLimit` 512 KiB and `stalenessMembers` 128 members per room, namespaced by the
   absolute config/data-root path and room UUID with member/lead UUID ownership.
-  SHA-256 fingerprints (`sha2`) keep no notebook body. A nonblocking Unix advisory lock
-  (`nix::fcntl::Flock`) is held from before the read through atomic publication;
+  SHA-256 fingerprints (`sha256Hex`) keep no notebook body. A nonblocking Unix advisory lock
+  (`sys.TryLockExclusive`) is held from before the read through atomic publication;
   competing readers report unknown and never regress the cache.
 - Time rules: the first observation starts the clock and is never backdated;
   unreadable notes, an unavailable cache and clock rollback mean unknown.
   Fingerprint/ownership/evidence changes publish immediately; otherwise unchanged
   observations replace the cache only when its persisted `observedAtMs` rollback
-  watermark is at least `WATERMARK_INTERVAL_MS` (60 s) old. Ages are computed on every
+  watermark is at least `watermarkIntervalMS` (60 s) old. Ages are computed on every
   observation without writing. A rollback crossing the watermark reports unknown and
   restarts grace; a reversal entirely inside an unwritten interval can shorten reported
   ages by at most 60 s. Cache loss or corruption restarts grace. Config edits do not
@@ -211,10 +211,10 @@ skill's references (`go/internal/ops/guides/tmt-ops/references`).
   `github-pr` cache values, the public room history and runtime-verified
   `session.activity` count as evidence; self-reported activity and offline presence never
   establish idle.
-- `Config::reminders` parses `[squad.<name>.reminders]`: enabled for the `team` layout,
+- `Config.Reminders` parses `[squad.<name>.reminders]`: enabled for the `team` layout,
   disabled for the others, 30 minutes default, whole `s`/`m`/`h` values from 1 minute
   through 24 hours.
-- `reminder` consumes the generic consented `context_v1` callback at SessionStart and
+- `reminder.go` consumes the generic consented `context_v1` callback at SessionStart and
   prompt submission, never Stop. A cache-only gate exits before core calls or room locks
   for cold/off/fresh/claimed/non-lead cases. Warm candidates share a single `tmt api --session` through
   shutdown. `board.config` validates the config path. Under the cache lock,
@@ -224,7 +224,7 @@ skill's references (`go/internal/ops/guides/tmt-ops/references`).
   overlays. `staleness` publishes per-generation claims under the same lock before
   returning a summary, and `reminder` states all claims as names/counts in one sanitized
   line.
-- Context calls share one monotonic deadline (`BUDGET`, 300 ms). Core's hook runner
+- Context calls share one monotonic deadline (300 ms). Core's hook runner
   isolates the extension's process group and context-only nested calls inherit it; an
   invocation-scoped timer bounds input, files, publication and output, signals only its
   live process-owned group, and is canceled and joined on completion. The path requires
@@ -235,15 +235,15 @@ skill's references (`go/internal/ops/guides/tmt-ops/references`).
 
 ## Ops state database
 
-`state` (library module `tmt_ops::state`) owns `<dataRoot>/ops/ops.db`, a private SQLite file
-(directory 0700, file 0600) with the table `documents(kind, key, body)`: one `digest-owner` document (key empty; owned by `digest_owner`: the person's
+`state.go` owns `<dataRoot>/ops/ops.db`, a private SQLite file
+(directory 0700, file 0600) with the table `documents(kind, key, body)`: one `digest-owner` document (key empty; owned by `digest_owner.go`: the person's
 chosen owner and at most 10 open and 50 settled suggestion cards, replaced under a revision
 check) and one `checklist` document per canonical room UUID, plus the checklist mutation
 log (`checklist_events`, `checklist_event_floor`, below). Admission, the five-second
 write queue, crash-atomic commits and the refusal of a database written by a newer Ops belong
 to `Store` in [`go/internal/extstate`](../../../../go/internal/extstate/store.go).
-`state` adds the slots and hands callers a
-`Refusal` (`Busy`, `Newer`, `Failed`) to present under their own codes
+`state.go` adds the slots and hands callers a
+`Refusal` (`StateBusy`, `StateNewer`, `StateFailed`) to present under their own codes
 (`CHECKLIST_STORAGE_ERROR`). Callers keep their codecs; the database stores bytes.
 Constructing or reading an absent store creates nothing. Rows an earlier alpha left (the
 `cron` redirect and `cron-cutover-source`) stay untouched; nothing reads them.
@@ -256,31 +256,31 @@ Constructing or reading an absent store creates nothing. Rows an earlier alpha l
 
 ## Checklist storage and service
 
-The native binary's `checklist` module provides typed list/show/create/edit/assign/
-unassign/complete/reopen/archive/restore/delete/reorder operations. `checklist_command`
+The native binary's `checklist_service.go` provides typed list/show/create/edit/assign/
+unassign/complete/reopen/archive/restore/delete/reorder operations. `checklist_command.go`
 exposes them through `tmt ops squad checklist` (`tmt ops sq` dispatch alias); primary `ls` has
 hidden accepted alias `list`, both returning semantic JSON action `list`. The adapter
 parses only explicit UUIDs and revisions, invokes the unchanged service once and
-projects its typed results/errors. The board consumes the same typed service directly; `Service::preview` reuses read admission to expose its captured actor, current inventory and eligible roster. Board filters and authored drafts remain presentation state.
+projects its typed results/errors. The board consumes the same typed service directly; `ChecklistService.Preview` reuses read admission to expose its captured actor, current inventory and eligible roster. Board filters and authored drafts remain presentation state.
 
-Read admission (`Service::reading`: `ls`, `show`, `events`, the board's checklist load and
+Read admission (`ReadingChecklistService`: `ls`, `show`, `events`, the board's checklist load and
 the conversation preview) takes the admitted caller, else Core's non-creating `user.person`.
 An older Core that rejects this read returns `CHECKLIST_CORE_UNSUPPORTED`. A reading service
 refuses writes. Write admission keeps `user.identity`, which creates and marks the person.
-The board uses `checklist::Counts` for the open-todo rule.
+The board uses `openItem` for the open-todo rule.
 
-- `model` owns the frozen item lifecycle: positive item revisions, a separate inventory
+- `checklist_model.go` owns the frozen item lifecycle: positive item revisions, a separate inventory
   revision, full authored order including archived items, exact expectations and no-op
   validation. Create and Delete change inventory; other item writes do not. Delete drops
   content and retains only room/checklist/item UUIDs and deletion revision, without purge
   or UUID reuse. Completion and archive are independent.
-- `store` keeps each room's version 2 JSON document as the `checklist` document keyed by the
+- `checklist_store.go` keeps each room's version 2 JSON document as the `checklist` document keyed by the
   canonical room UUID in the [Ops state database](#ops-state-database). The document has
   `version`, `roomId`, `checklistId`, `inventoryRevision`, ordered live `items` and minimal
   `deleted` tombstones. Each item also stores `addedBy`/`addedAtMs` and
   `lastChangedBy`/`lastChangedAtMs` (an identity UUID and Unix ms; each pair is both null or
-  both set). `Service::apply` builds the stamp from the admitted actor and `status::now_ms`
-  and hands it to `model::apply`; a request has no such field. Create sets both pairs; a
+  both set). `ChecklistService.Apply` builds the stamp from the admitted actor and `nowMS`
+  and hands it to `applyChecklist`; a request has no such field. Create sets both pairs; a
   change that moves the item's revision sets `lastChanged*`; reorder and delete stamp no
   item, and a no-op stamps nothing. Version 1 (before provenance) still decodes, with every
   stamp null (unknown, never guessed). Reads create and rewrite nothing, so the first
@@ -291,25 +291,25 @@ The board uses `checklist::Counts` for the open-todo rule.
   service preflights admission outside the writer, then authorizes once under the writer
   after it prepares the candidate against the expected revisions. That decision supplies the
   final assignment label and response projection. A refusal rolls back the transaction.
-- `checklist::events` owns the mutation log. `model::apply` returns an `AppliedChange` (action, item,
+- `checklist_store.go` owns the mutation log. `applyChecklist` returns an `AppliedChange` (action, item,
   resulting revision, and the stamp's actor and time) exactly when the change moved something;
-  `Store::update` appends it inside the same transaction that replaces the document
-  (`Database::update`'s `before_commit` receives the transaction), after the admission recheck, so
+  `checklistStore.update` appends it inside the same transaction that replaces the document
+  (`StateDatabase.Update`'s `beforeCommit` receives the transaction), after the admission recheck, so
   a refused or discarded change leaves neither. `checklist_events.id` is AUTOINCREMENT: a cursor
   never repeats, even after pruning. The same writer prunes the room to the shorter of 30 days or
   the newest 1000 events and records the newest id lost in `checklist_event_floor.pruned_through`;
   the floor's `legacy` flag marks a list that already had a document when the log began (the
   migration inserts it for every existing document, and the first append inserts it for a
-  document that arrived later, such as a legacy-file import). `Service::events` reads under the
+  document that arrived later, such as a legacy-file import). `ChecklistService.Events` reads under the
   list's read admission, creates nothing, and reports `gap` as `pruned` when `pruned_through`
   is past the cursor, else `legacy` when asked from 0. Titles and bodies are never copied. An
-  Ops that does not know the migration refuses the database (`Newer`), like any appended one.
+  Ops that does not know the migration refuses the database (`StateNewer`), like any appended one.
 - A conversation list (`--member`) is a second key of the same `checklist` kind,
   `<room-uuid>/<member-uuid>` (both canonical UUIDs, so it cannot equal a room key), with an
   optional `memberId` in its document that must equal the key's second half like `roomId` does.
   Room documents carry no `memberId`. Its
-  one checklist UUID is derived from the pair (`Id::conversation_checklist`), so a caller never
-  supplies it. `resolve_member` runs once in the adapter (UUID through `references.resolve`,
+  one checklist UUID is derived from the pair (`ConversationChecklistID`), so a caller never
+  supplies it. `ResolveChecklistMember` runs once in the adapter (UUID through `references.resolve`,
   which also finds a retired identity; a name through `identity show`, active only); the service
   and store see only the UUID. Every admission re-resolves the member: unknown is
   `CHECKLIST_MEMBER_UNAVAILABLE`, retired is readable and refuses writes. Admission to the
@@ -338,7 +338,7 @@ The board uses `checklist::Counts` for the open-todo rule.
   those events. Failed reads and stale write epochs never advance the cursor or erase held
   events. Preview and event failures are independent.
   Core's user UUID, acquired separately from the caller, suppresses the user's events;
-  an unresolved user suppresses attribution. The transcript's `conversation::activity` projects
+  an unresolved user suppresses attribution. The transcript's `notesPresentationOf` projects
   current sanitized item titles (even after a later revision), with `an item` for missing content
   and roster/global names or `an agent` for actors. A deletion event suppresses a stale
   preview title. Legacy/pruned gaps, further pages and
@@ -351,8 +351,8 @@ The board uses `checklist::Counts` for the open-todo rule.
   timed out is `CHECKLIST_OUTCOME_UNKNOWN`. The implementation limits are 64 MiB per document
   and 100000 retained item identities; every individual admitted title/body/reference bound
   fits within these limits.
-- The service captures the public caller through `me::caller`, using the Core user
-  (`me::current`) only when no caller is bound. Ambiguous callers refuse. A user Core
+- The service captures the public caller through `CallerIdentity`, using the Core user
+  (`CurrentUser`) only when no caller is bound. Ambiguous callers refuse. A user Core
   cannot resolve is no actor. The user and current room leads
   are managers; other current members are collaborators. Non-null Create assignment also
   requires manager permission. Assignment admits an exact active same-room UUID; departure
@@ -367,7 +367,7 @@ The board uses `checklist::Counts` for the open-todo rule.
   uncertain operation committed; a new operation needs a freshly reviewed revision.
   Checklist errors and authorized conflict/deletion projections are typed locally;
   `checklist_command.go` emits one JSON stdout document with success exit 0 and every error,
-  grammar errors included, exit 1. Only typed `Error.current` becomes optional
+  grammar errors included, exit 1. Only typed `ChecklistError.Current` becomes optional
   `error.current`; refusal never invents a projection. Human failures use main's
   existing stderr error/hint path and emit no success text. After `parse.go`
   checks syntax, `checklist_command.go` validates IDs, revisions, order and
@@ -384,7 +384,7 @@ owns current definitions, admission, run evidence and the shared clock; Ops is a
   That package owns time zones, interval anchors and cron semantics.
   Board schedule reviews remain local previews. A job row's first next slot comes from the
   Core read, including an explicit absence; additional dates are schedule previews.
-- **Service.** CLI, clock and board share `cron_service`. Existing `JobKey` selectors keep
+- **Service.** CLI, clock and board share `cron_service.go`. Existing `JobKey` selectors keep
   the room UUID and non-reused c-ID; public paged metadata plus full selected definitions
   supply the legacy projection. A message preview is never used as the editable message.
   The user/current-lead actor rule, exact viewed revision and current room/owner checks
@@ -419,6 +419,6 @@ owns current definitions, admission, run evidence and the shared clock; Ops is a
   fence repeated work; unconfirmed cleanup ends only a foreground clock. A board runs this feed only in
   manual mode or with an older Core; see [Clock lease](board-cron.md#clock-lease).
 - **Idle alerts.** Core's clock runs the one-shot scan while the `idle-scan` duty is active.
-  The cancellable Ops worker runs `idle_alert::Watch` beside its own feed, without
+  The cancellable Ops worker runs `IdleWatch` beside its own feed, without
   lease-renew callbacks. Both use the same config, readiness rule and episode IDs.
   Board refresh, painting, tab selection and usage generations own no process lifetime or I/O.

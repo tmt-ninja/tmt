@@ -448,7 +448,7 @@ native_prefix=$(mktemp -d)
 ```
 
 `--pin`/`--unpin` change pin state, omission preserves it, and neither authorizes a downgrade.
-Receipt provenance accepts `pj-tmt/tmt` and the former organization name `wkh237/tmt`.
+Receipt provenance accepts `tmt-ninja/tmt` and the former names `pj-tmt/tmt` and `wkh237/tmt`.
 
 ### Remote and Pages installer registration
 
@@ -598,7 +598,7 @@ separately authorized three-host proof are delivery gates; tooling fixtures prov
 
 The linux x64 build host exports from its archived CLI, the one binary it can run, and each
 `verify` target exports its own archived CLI on its matching host; no extra build runs. `native-application-schema.mjs` checks the strict compact v1 record
-against the exact-cut snapshot. Go owns the SQL inventory and the six sources embedded by
+against the exact-cut snapshot. Go owns the SQL inventory and the eight sources embedded by
 `go/internal/adapters/storage/schema.go`. Historical Rust archives retain their own closure.
 Publication compares the ordered Go migration list with the previous cut, including Rust-only cuts.
 Unknown/omitted/extra closure inputs refuse; changing that declared closure requires Core review.
@@ -847,7 +847,7 @@ insufficient reserve aborts before any write. For
 activation or a change, dry-run first and review the per-item table against the first live run:
 
 ```bash
-gh api repos/pj-tmt/tmt/actions/workflows/project-release.yml/dispatches --method POST --input - <<'JSON'
+gh api repos/tmt-ninja/tmt/actions/workflows/project-release.yml/dispatches --method POST --input - <<'JSON'
 {"ref":"main","inputs":{"dry_run":"true"}}
 JSON
 # After reviewing the table, repeat with dry_run=false.
@@ -858,7 +858,7 @@ actionlint .github/workflows/project-release.yml .github/workflows/native-releas
 ## Merge queue metrics
 
 Read-only REST evidence (no GraphQL) on queue throughput, group duration, enqueue latency and
-per-job failures: `node typescript/scripts/merge-queue-metrics.mjs --repo pj-tmt/tmt --since <UTC>
+per-job failures: `node typescript/scripts/merge-queue-metrics.mjs --repo tmt-ninja/tmt --since <UTC>
 --until <UTC> [--boundary <UTC>] --cache <dir> --output <md> --json <json>`. Bounds are UTC, start
 inclusive and end exclusive; `--boundary` compares cohorts, `--details` prints all cost rows,
 `--offline` requires cached evidence. The default 500-request budget can be exhausted on windows

@@ -23,7 +23,7 @@ Verify motion, expiry and resize alongside the allocation ceiling.
 `TerminalScreen` in `go/internal/tui` feeds program output into `go/internal/vt100`.
 `Frame()` copies visible cells, colours, attributes, wide characters, cursor and input
 modes. The caret remains available when the program hides the cursor.
-`TerminalKeyBytes`, `TerminalPasteBytes` and `TerminalWheelBytes` encode input for
+`TerminalKeyBytes`, `TerminalPasteBytes` and `TerminalMouseBytes` encode input for
 the current modes. `IsTerminalLeave` recognises `Ctrl-\`. The application owns transport.
 
 ## Dialogs

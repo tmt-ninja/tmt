@@ -18,22 +18,22 @@ board-only home/meter/`usage.*` data.
   that reads `board.config`. An inherited marker refuses another bootstrap spawn
   with `SQUAD_CORE_UNAVAILABLE` or a silent reminder. Ordinary API sessions and the
   parent environment are unchanged.
-- `Config::write` owns format-preserving replacement for the legacy `me`/`me_id` removal, tab order, board
+- `Config.write` owns format-preserving replacement for the legacy `me`/`me_id` removal, tab order, board
   views, theme bases and settings edits. It checks the original bytes, edits a cloned
   document, skips unchanged bytes and assigns the new document only after successful
   publication. A changed file is refused, not overwritten. The shared `Document` lock in
   [`go/internal/extstate`](../../../../go/internal/extstate/document.go) serializes runtime writers.
   It covers the byte check and atomic replacement. A busy file is refused after
   five seconds. A no-op edit takes no lock. Publication remains bounded to 1 MiB, and no backups are
-  created. Every named `Config::set_*`/`remove_*` edit uses this owner.
-- Source-bearing readers (`config::sourced`) carry provenance; presentation never
-  inspects TOML or resolves values. `config::duration` converts UTF-8-safe whole-unit
+  created. Every named `Config.Set*`/`Remove*` edit uses this owner.
+- Source-bearing readers (`Config.Settings`) carry provenance; presentation never
+  inspects TOML or resolves values. `configDuration` converts UTF-8-safe whole-unit
   suffixes for provider, refresh and reminder timing; callers keep their own units,
   ranges and error messages, and only refresh wraps `"off"`.
-- Layering (`Config` readers): the workflow layout comes from `Config::resolve_layout`,
+- Layering (`Config` readers): the workflow layout comes from `Config.layoutSetting`,
   the one decision shared by the layout and board readers. Squads with no layout key use
   `team` unless they set the simple board form, which keeps `crew`; explicit `crew`,
-  `pr-queue` and `minimal` keep their presets. `Config::board` resolves a hand-written
+  `pr-queue` and `minimal` keep their presets. `Config.Board` resolves a hand-written
   per-squad `board.layout` or `panes` first, then per-squad `board.view`, then top-level
   `board.view`, then the boxed `members` arrangement. Existing simple `direction`/`sizes`
   configs without a named view retain their workflow pane preset. A user `rows` or legacy
@@ -41,8 +41,8 @@ board-only home/meter/`usage.*` data.
   table (extra provider names keep `pr`); reminder keys override individually. A nested
   board requires a full `layout` or `panes` override, and partial `direction`/`sizes`
   overrides are rejected.
-- `Config::refresh`: per squad, then top-level `[board]`, then `DEFAULT_REFRESH` (5 s);
-  `None` is off. `config::TokenRate` layers the team preset, global `[board.token_rate]`
+- `Config.RefreshSetting`: per squad, then top-level `[board]`, then `defaultRefresh` (5 s);
+  `nil` is off. `Config.TokenRate` layers the team preset, global `[board.token_rate]`
   and per-squad keys; only Team defaults on.
 - Strict validation happens before raw mode: pane/fold keys, `hidden_columns`, theme
   tokens, state entries, bindings and configured views are rejected with located config
@@ -72,7 +72,7 @@ loop. Exit starts no new history page; unfinished migration retains its cutoffs 
 restart.
 
 Legacy `[workspace.read_markers.<actor-uuid>]` values are migration input only.
-`config::unread` validates canonical actor/member UUIDs and safe positive cutoffs.
+`Config.ReadMarkers` validates canonical actor/member UUIDs and safe positive cutoffs.
 The same acknowledgment lane walks the originator's public answers in bounded pages:
 cutoff compares answeredAtMs; conservative by construction. This uses final submission
 or captured settle time, with no per-item show calls. Newer answers and conversations
@@ -106,7 +106,7 @@ installation is retired
 
 ## Team preset
 
-The `team` preset retains the same `Layout`/`Board::preset` and config readers for
+The `team` preset retains the same `Layout`/`presetBoard` and config readers for
 CLI listing: crew states, pending-first order, member/state/task/pr/model values,
 a pending line, a 60-second `github-pr` field and a 30-minute observed-age default.
 These do not compose a second interactive grid. Model reads the existing session
@@ -114,7 +114,7 @@ projection and providers stay on the shared fetcher path.
 
 ## Views (pane arrangements)
 
-The new interactive shell uses `config::workspace` preferences Auto/Side/Stack,
+The new interactive shell uses `Config.WorkspacePreferences` preferences Auto/Side/Stack,
 optional hidden room UUIDs, written by the existing
 Config CAS owner. Authored sort/reverse values are cold defaults; interactive
 sort, committed search, Usage time per bar, quota-window choice and pane scroll belong to the selected
@@ -197,7 +197,7 @@ builds still reject IDs they do not know.
 Independent `view` CLI configuration, workflow/layout readers and offline markup
 validation retain their own command contracts. A CLI view key changes no roster,
 state, provider, reminder or sampling policy and no longer selects an interactive
-arrangement. `set_view`/`remove_view` preserve unrelated/custom keys and comments,
+arrangement. `SetView`/`RemoveView` preserve unrelated/custom keys and comments,
 refuse concurrent file changes and never write during inspection.
 
 Authored `[squad.<name>]` layout/rows/columns/sections remain accepted through their
@@ -220,7 +220,7 @@ membership target; unsupported legacy actions are reported rather than remapped.
 - The bindable `theme` action opens the picker in `board_theme_picker.go`.
   The session reads its Config at opening and keeps that baseline
   across refreshes. Preview applies the same in-memory edit as CLI set, cached by
-  selection and scope, without writing; `App::look` supplies it to every pane and tab. Tab
+  selection and scope, without writing; `boardApp.look` supplies it to every pane and tab. Tab
   switches board/squad scope (Common pool has board scope only; a masking squad base is
   named). Pickers open in all-boards scope, even when a squad override masks it;
   the notice directs an intentional this-squad edit. Overlay input cannot operate underlying rows, tabs or panes. Enter calls the
@@ -229,7 +229,7 @@ membership target; unsupported legacy actions are reported rather than remapped.
 
 ## Compound Edit persistence
 
-Agent/squad Edit uses Config's read-only `ensure_current` before any planned
+Agent/squad Edit uses Config's read-only `ensureCurrent` before any planned
 effect; this is preflight, not a replacement for each writer's atomic CAS.
 The existing idle-alert writer retains its After-first partial result, and
 confirmed visibility publication returns through the workspace preference
@@ -255,7 +255,7 @@ uses the shared Editor for caret movement; ↓ reaches its separate Scope row, w
 ←→ choose the destination, and ↑ returns to the command. Tab switches fields. Masked
 writes name the winner, and reset removes only
 the authored override. A valid unavailable preview may save with a warning; the
-execution resolver still refuses missing values. `workspace_keys` supplies the effective action; Config's shared provenance
+execution resolver still refuses missing values. `Config.WorkspaceKeys` supplies the effective action; Config's shared provenance
 resolver identifies its global/host/selected-section write owner and preserves
 other bindings. App supplies the same recipient-dependent factory action as
 dispatch. Retired bindings retain their fallback or unset value; a chosen preset
@@ -286,37 +286,37 @@ the draft and error without retry; Esc restores saved appearance. Global choices
 never silently remove a squad override. Range writes the shared live window.
 The token-rate window keeps its separate scoped CLI configuration.
 
-- `config::edit` owns the shared edit policy and a disposable validated Config draft.
+- `settings_edit.go` owns the shared edit policy and a disposable validated Config draft.
   `sq config set KEY VALUE` accepts layout preset, flat split panes/direction/sizes,
   refresh, notes mode, hidden tracks, exact state colors, global tabs order/hide and the
   selected squad's reminder and idle-alert enable/threshold (booleans `true`/`false`,
-  thresholds through the `Config::reminders` whole `s`/`m`/`h` validation, 1 m–24 h, or
-  `Config::idle_alert`, 5 m–24 h); arrays use JSON. Structural edits of a nested split tree refuse rather than flatten a
+  thresholds through the `Config.Reminders` whole `s`/`m`/`h` validation, 1 m–24 h, or
+  `Config.IdleAlert`, 5 m–24 h); arrays use JSON. Structural edits of a nested split tree refuse rather than flatten a
   custom or factory tree. Partial flat edits keep the workflow preset and seed missing flat
   split keys from the resolved arrangement. The draft runs the existing area validators,
-  then `Config::set_setting` calls only the `Config::write` compare-and-set path; a changed
+  then `Config.SetSetting` calls only the `Config.write` compare-and-set path; a changed
   file is refused and comments, order and unrelated keys survive. CLI edits touch no roster
   or member metadata, install no provider hooks and grant no extension consent. A reminder
   preview reclassifies only known ages in memory from the board's newest
   `staleness::Snapshot` (disabled previews remove marks; unknown ages stay unknown) and does
   no observation, cache publication or reminder claim; confirmed edits reach the shared
   observer on the ordinary reload.
-- `config::idle_alert` owns `[squad.<name>.idle_alert]` (`enabled`, default false in every
+- `Config.IdleAlert` owns `[squad.<name>.idle_alert]` (`enabled`, default false in every
   layout; `after`, default 30 m, 5 m–24 h, digit-first like reminders) and
-  `Config::idle_alert_squads`, which lists the squads that switched it on from the document alone
+  `Config.IdleAlertSquads`, which lists the squads that switched it on from the document alone
   so a squad with it off costs no Core read. `config show` reports both keys with the source
   `default:off`/`default:30m` or the key path. Detection and the notice are
   [`idle_alert`](board-cron.md#idle-alert-scan), not config.
-- `board::help` projects navigation, effective bindings and meter explanations into
-  `tmt-tui::components::KeyHelp` sections; Action owns binding wording: `description` preserves independent CLI/config
-  prose, while `workspace_description` names workspace effects in Help and the
+- `board_help.go` projects navigation, effective bindings and meter explanations into
+  `tui.KeyHelp` sections; Action owns binding wording: `Action.Description` preserves independent CLI/config
+  prose, while `workspaceDescription` names workspace effects in Help and the
   host-action editor. Settings keep their literal JSON value and source apart from
   presentation prose. Meter input keeps observed roster names (including the lead and
   members omitted from displayed rows) for excluded labels.
 
 ## Actions and effects
 
-- `action` parses explicit global, host and section bindings into events and template
+- `action.go` parses explicit global, host and section bindings into events and template
   arguments; bad events, actions or field syntax are configuration errors. Config owns
   the workspace defaults and overlays compatible global, host, then section bindings.
   Dispatch, help and footer consume that same table in the current list or Reader scope.
@@ -332,10 +332,10 @@ The token-rate window keeps its separate scoped CLI configuration.
   notices and preserve authored bytes. Arguments are fully resolved before execution;
   missing values refuse rather than constructing a partial action. A
   `[bind.<host>]` table takes the same events and actions as `[bind]`, is parsed apart from
-  the flat entries (`Config::host_bindings`), and its name must be a host token
-  (`[a-z][a-z0-9-]{0,31}`); an unknown host never matches. `Verb::Unbound` (`KEY = "unbound"`)
-  removes the key's default wherever `[bind]` is read: `workspace_keys` drops the key and its
-  source (a notice when no scope binds it by default), the other readers use `drop_unbound`. One parser/dispatcher owns
+  the flat entries (`Config.HostBindings`), and its name must be a host token
+  (`[a-z][a-z0-9-]{0,31}`); an unknown host never matches. The `unbound` verb (`KEY = "unbound"`)
+  removes the key's default wherever `[bind]` is read: `Config.WorkspaceKeys` drops the key and its
+  source (a notice when no scope binds it by default), the other readers use `dropUnbound`. One parser/dispatcher owns
   `toggle <pane>...`.
 - `bindings.go` builds `keys.<action>` rows and rejects ambiguous changes
   when an action has several keys or its key runs different actions across
@@ -345,10 +345,10 @@ The token-rate window keeps its separate scoped CLI configuration.
   and masks an old default with `unbound`. Settings and `config set` share
   `Config.SetSetting` and its compare-and-set write. `Config.ResetRebind`
   in `config_reset.go` removes authored keys and unmasks the defaults.
-- `effects` holds the row actions behind plain `jump`, `open` and `copy` and the board.
-  `template` fills `{field}` placeholders into one value and refuses empty values. Built-in
+- `effects.go` holds the row actions behind plain `jump`, `open` and `copy` and the board.
+  `template.go` fills `{field}` placeholders into one value and refuses empty values. Built-in
   names win over a squad field of the same name; `{host}`, `{session}` and `{window}` come
-  only from the pane `location` that `join_presence` copies from `ls --json` (never parsed
+  only from the pane `location` that `joinPresence` copies from `ls --json` (never parsed
   from `target`), so a host that reports no session or window refuses the action.
   Programs run as argv, never through a shell: the top-level `opener` and `clipboard`
   arrays, or the system opener. An opener starts in its own process group with null stdio
@@ -377,7 +377,7 @@ The token-rate window keeps its separate scoped CLI configuration.
   exactly one roster, else the only squad, and jumps to that roster's lead; no lead is a
   refusal before any focus.
 - `back` keeps a disposable stack per tmux server and client
-  (`$XDG_CACHE_HOME/tmt-ops/back`, 0700, atomic replacement, `LIMIT` 32 entries; corrupt
+  (`$XDG_CACHE_HOME/tmt-ops/back`, 0700, atomic replacement, `backStackLimit` 32 entries; corrupt
   or foreign files read as empty). Every jump pushes the pane the client left, under the
   client `tmt focus` reports; `back` asks core for the invoker's client with
   `tmt focus --client`, pops its entry and focuses it.
@@ -424,10 +424,10 @@ writes a provider directory or executes a playbook.
 
 ## Shared dispatch intents
 
-`send::dispatch` owns the frozen intent, private journal and acceptance recovery
+`dispatchIntent` owns the frozen intent, private journal and acceptance recovery
 used by status announcements. Status drafts retain the opening actor
-and room/member context; `membership::status_update` revalidates that authority
-before constructing an intent. Public dispatch deduplicates recipient UUIDs. `send::new_operation` supplies a fresh UUID for explicit sends, shared with
+and room/member context; `statusEdit` revalidates that authority
+before constructing an intent. Public dispatch deduplicates recipient UUIDs. `newV4` supplies a fresh UUID for explicit sends, shared with
 manual cron sends. Before dispatch, a private 0600 intent under
 `board-dispatches/<operation>.json` beside Squad configuration is synced. Confirmed
 acceptance removes it; uncertain acceptance retains it for manual inspection.

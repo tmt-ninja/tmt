@@ -8,8 +8,8 @@ description: Keep a squad's Colab page readable for the maintainer, with what ne
 One Colab page per squad is where the maintainer reads progress, tries results and
 decides. GitHub Issues stays the tracker; the page says the same in plain words.
 
-The installed guides own the tools: `tmt colab skill composition` (which block, how
-much colour) and `tmt colab skill blocks` (commands). Read both before a redesign.
+The installed guides own the tools: `tmt page skill composition` (which block, how
+much colour) and `tmt page skill blocks` (commands). Read both before a redesign.
 This skill owns only what makes a squad page work.
 
 ## Order

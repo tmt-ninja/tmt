@@ -31,7 +31,7 @@ cannot clear it; writes/close precede lease release. Empty/missing/unwritable re
 of healthy exit. Inspect the local file alongside `status`; use `serve --foreground` for terminal
 troubleshooting. Do not reset state or automatically restart after uncertain startup.
 
-Serve owns the lease-bound `ObjectService`; [object-backends.md](object-backends.md#modules)
+Serve owns the lease-bound `objecthub.Service`; [object-backends.md](object-backends.md#modules)
 owns startup/demand setup, degradation, single-flight budgets and shutdown. Only an admitted
 Colab Local declaration enables it; ordinary door discovery promises no object readiness.
 
@@ -63,15 +63,15 @@ without migrating. Browser reopen adopts the current path.
 Status resolves core's public `storage.root` once, then uses the running control
 socket. With an absent or stale socket, it admits an existing private layout and takes
 an existing serve lease before opening SQLite read-only. It never calls
-`Store::open`, creates files, migrates old schemas or reads the machine key.
+`remotestore.OpenServing`, creates files, migrates old schemas or reads the machine key.
 Pre-schema-5 state reports no remembered port. Unsafe files, malformed/silent
 control replies and a held lease without reachable serve return errors. A serve
 that answers the operation as unknown (alpha.1's `REMOTE_INPUT_INVALID` or the
 current `REMOTE_CONTROL_UNSUPPORTED`) maps to `REMOTE_SERVE_OUTDATED` for both
-ordinary status and stop, in `control::request_operation`. The optional
+ordinary status and stop, in `control.Client.operation`. The optional
 `status --machine --json` projection instead preserves the original unsupported code/message
 without that restart advice, using the same control request/framing owner. Its exact four-key
-live reply adds `Pairing::machine_id`, already captured by serve; it never opens Store or an offer.
+live reply adds `Pairing.MachineID`, already captured by serve; it never opens Store or an offer.
 The existing canonical UUIDv4 validator and origin/prefix rules validate that projection. Ordinary
 live status keeps its three keys and may add `origins` and `sharing`; both projections keep the same two-key stopped result.
 `status --objects --json` is a separate optional four-key running projection of Local channel
@@ -175,9 +175,9 @@ Focused native evidence includes `(cd go && go test -tags nativecompat ./interna
 signed admission, settings fault, deterministic management process interruption, CLI/state and existing lifecycle), plus SDK package check/test/build
 and regenerated-byte equality. Use the existing isolated roots and the worktree-owned target.
 
-The management interruption test runs the same effect owner in an owned child, reports actual
-adoption/writer/transaction milestones, then the parent SIGKILLs and joins it before reopening
-the root. Production uses a no-op observer; there is no runtime fault flag. Pending identity,
+The management interruption test runs the same effect owner in an owned child, which exits at
+the named adoption/writer/transaction boundary without unwinding; the parent joins it before
+reopening the root. Production passes no observer; there is no runtime fault flag. Pending identity,
 file uncertainty and device transaction rollback/commit are verified independently. The browser
 fixture also kills/restarts its disposable serve after a signed management commit but before
 acknowledgment, then verifies a fresh live Session's original receipt and designation. These are

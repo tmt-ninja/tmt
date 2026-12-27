@@ -34,9 +34,9 @@ baseline merge, which only older releases need.
 `owed.go` owns the list of [owed members](../../../../contracts/workspace-v1.md#owed-members) for both
 hosts: each save judges its shrink by it and then takes the save in, and `loadOwed` makes it again when it is missing, damaged or behind. `damaged.go` owns what happens to [damaged files](../../../../contracts/workspace-v1.md#damaged-files). Stop, unbind and rm
 go through `ForgetMember` after their own effect; restart does not.
-Built-in restore (`go/internal/cli/workspace_builtin_restore.go`) is a sequential loop over the
-recorded members: it rechecks each through `builtin_member_check` (that member alone, on
-the host it is bound to now) and `member_plan` at that member's turn. The built-in launcher runs
+Built-in restore (`go/internal/adapters/workspace/builtin_restore.go`) is a sequential loop over the
+recorded members: it rechecks each through `checkBuiltinRestoreMember` (that member alone, on
+the host it is bound to now) and `builtinMemberAction` at that member's turn. The built-in launcher runs
 ordinary resume in the recorded folder with the [selected mode](../../../../contracts/workspace-v1.md#built-in-host-snapshots).
 An explicit destination also travels with resume into an external pane when a bare resume could
 take the member back to headless.
@@ -175,12 +175,12 @@ Core parses legacy checksum and tiled JSON v2 layouts into one geometry model,
 validating the [layout grammar](../../../../contracts/workspace-v1.md#restore-authority),
 bounded tree, dimensions, leaf correspondence, selection and zoom before host effects.
 Historical IDs are correspondence keys, never live targets. Floating panes (tmux 3.8)
-are set aside by `parse_saved_layout` before the strict tiled checks; restore applies
+are set aside by `parseSavedLayout` before the strict tiled checks; restore applies
 the tiled tree only and reports each float skipped.
 
 The built-in tmux adapter bounds each command (`WorkspaceRestoreTimeout`), never the whole
 restore, and owns native server-incarnation fencing. Creating a session, window or pane marks it in
-the same tmux call, so a restore that ends anywhere is found again. `inspect_live`
+the same tmux call, so a restore that ends anywhere is found again. `RestoreSessions`
 classifies each live session once (already open, unfinished, fresh
 default, or in use) and the planner turns that into skip, complete, merge into the fresh session, or
 create beside it; `openSession` says which saved sessions are open, and those keep their windows

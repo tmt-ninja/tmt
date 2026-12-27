@@ -253,8 +253,8 @@ The type policy is `CONVENTIONAL_PR_TYPES` in `typescript/scripts/pr-title-check
 ## Installed guidance source ownership
 
 `skills/tmt/SKILL.md` and `skills/tmt-inbox/SKILL.md` are the canonical
-installed guidance, one versioned bundle; core install exposes only these. Edit the
-single canonical file; never add provider-specific copies. Follow the mandatory
+installed guidance, one versioned bundle; core install exposes only these. Edit
+them with their copy in `go/internal/adapters/skills/guides`; no provider-specific copies. Follow the mandatory
 [installed-guidance verification](../../tmt-core-runtime/references/install-architecture.md#installed-guidance-verification)
 for byte, publication, isolation and provider-behavior checks.
 

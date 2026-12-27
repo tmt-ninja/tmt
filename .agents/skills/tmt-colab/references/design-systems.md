@@ -16,7 +16,7 @@ and script a frame draws a system with, as a late chunk: keep both out of the
 modules the first paint imports, which `verify-runtime.mjs` caps.
 
 [The Go CLI](../../../../go/internal/colabcmd/design.go) implements read-only
-`tmt colab design` queries. The built-in GUI
+`tmt page design` queries. The built-in GUI
 bundle ships with the executable and app. Design draws it from the shipped bundle
 and docs navigation through `design-built-in.ts`; opening Design does not create
 or update a mirrored page tree. The first Comment or Chat creates a discussion
