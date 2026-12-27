@@ -18,7 +18,7 @@ import asset5 from "./assets/v9-5.svg";
 import asset6 from "./assets/v9-6.svg";
 import asset7 from "./assets/v9-7.svg";
 
-const INSTALL = "curl -fsSL https://github.com/pj-tmt/tmt/releases/latest/download/install.sh | sh";
+const INSTALL = "curl -fsSL https://install.tmt.ninja | sh";
 const EXAMPLE = 'tmt talk reviewer "Review this patch" --detach';
 const THEMES: ThemeChoice[] = ["system", "light", "dark"];
 function HomeControls() {

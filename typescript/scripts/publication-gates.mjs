@@ -2,13 +2,13 @@
 // The gates a complete draft release passes before anything may publish it, in order:
 //   channel       the release is an alpha (`X.Y.Z-alpha.N`); any other version is the owner's to publish
 //   commit        the release's commit is on main and its pull request passed the required checks
+//   main          the release's commit has its own finished green full run on main (main-verification.mjs)
 //   immutability  the repository's newest published release is immutable, so the setting is on
 //   monotonic     the release is newer than every published release of its product
 //   migration     no breaking change since the last published release, and outside the alpha channel
 //                 no new SQLite migration (an alpha publishes its migrations, which are forward-only)
-//   page         the release commit's release-dispatched Pages browser run passed, on its first attempt or the
-//                 one rerun a tracked flake gets, and every job a cut runs succeeded in it (page-browser.yml;
-//                 read only, never started or rerun), and no newer full run of main is red
+//   page          the pinned cut and any newer full red have no failure affecting this product.
+//                 Only complete, identified acceptance case failures can narrow a hold.
 //   upgrade       the upgrade from the last published release was proven (native-release-upgrade.yml)
 // A failed gate holds the draft: `publication-held.json` on the draft says which gate, why and
 // which run, and the draft is neither built again nor published until the owner publishes it by
@@ -18,7 +18,8 @@
 //        evaluates the early gates for a rehearsal's candidate without a draft: it reads published
 //        releases and git history only, records no hold and publishes nothing. `commit` runs only
 //        with --on-main (a pull request's merge commit is not on main yet).
-//        A rehearsal also looks up and reports the candidate's Pages browser run, never holding on it.
+//        A rehearsal also looks up and reports the candidate's full main run and Pages browser run,
+//        never holding on them: it runs beside the first and has no dispatch of the second.
 //   node publication-gates.mjs early --product P --tag TAG [--release-hold]
 //   node publication-gates.mjs page --product P --tag TAG --sha SHA --started EARLY_COMPLETION_MS
 //        waits, to a bounded deadline, for the draft commit's release-dispatched Pages browser run to finish
@@ -31,6 +32,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { readFailureReports, unaffectedByFailure } from './publication-colab.mjs';
 import {
   declaresMinimumCli,
   declarationAncestry,
@@ -41,6 +43,13 @@ import {
   verifyDeclaration,
 } from './release-declaration.mjs';
 import { readReleaseSourceAtRef } from './release-source-at-ref.mjs';
+import {
+  checkMainRun,
+  mainJobsRoute,
+  mainRunsRoute,
+  readJobPage,
+  readRuns,
+} from './main-verification.mjs';
 import { componentOfProduct, productOfTag } from './native-release-policy.mjs';
 import { reconcilePublishedTags } from './release-tag-refs.mjs';
 import { BUNDLE_ASSET, FAILURE_ASSET, HOLD_ASSET } from './plan-release-builds.mjs';
@@ -60,7 +69,7 @@ export const REQUIRED_CONTEXTS = [
   'Native package matrix',
 ];
 /** The gates that need no proof run, cheapest first. */
-export const EARLY_GATES = ['channel', 'commit', 'immutability', 'monotonic', 'migration'];
+export const EARLY_GATES = ['channel', 'commit', 'main', 'immutability', 'monotonic', 'migration'];
 /** The gate a hold release never skips: publishing a non-alpha release is the owner's act. */
 export const UNSKIPPABLE_GATE = 'channel';
 /** The gates `finish` decides, from the outcomes of the jobs that ran them. */
@@ -291,14 +300,15 @@ export function latestFullRun(runs) {
  * `success` with a skipped job, so each must be there and have succeeded. The app component specs
  * are not one of them: an alpha cut does not run them.
  */
+const acceptanceJobs = [1, 2, 3, 4, 5, 6, 7, 8].map(
+  (shard) => `Pages real-binary acceptance (Chromium, shard ${shard}/8)`
+);
 export const COLAB_CUT_JOBS = [
   'Select affected Pages browser checks',
   'Pages browser (Chromium, Firefox; WebKitGTK refusal)',
   'Pages real executables (built once)',
   'Pages native served specs (Chromium)',
-  ...[1, 2, 3, 4, 5, 6, 7, 8].map(
-    (shard) => `Pages real-binary acceptance (Chromium, shard ${shard}/8)`
-  ),
+  ...acceptanceJobs,
 ];
 
 /** The first cut job that is not there exactly once and successful, or '' when all are. */
@@ -316,7 +326,7 @@ export function colabJobProblem(jobs) {
  * still going; the caller waits or gives up at its deadline. `readJobs` lists the jobs of the
  * attempt that is being judged.
  */
-export function checkColabRun({ runs, sha, readJobs }) {
+export function checkColabRun({ runs, sha, readJobs, product, readOutcomes }) {
   const own = runs.filter((run) => isColabCutRun(run, sha)).sort((a, b) => b.id - a.id);
   if (!own.length) return fail(`no release-dispatched Pages browser run exists for ${short(sha)}`);
   const run = own[0];
@@ -324,21 +334,46 @@ export function checkColabRun({ runs, sha, readJobs }) {
   const named = `${run.html_url} (attempt ${attempt})`;
   if (run.status !== 'completed')
     return { ok: false, pending: true, reason: `${named} is ${run.status}` };
-  if (run.conclusion !== 'success') return fail(`${named} concluded ${run.conclusion}`);
+  const exemptFiles = (candidate) =>
+    candidate.conclusion === 'failure' &&
+    Number.isSafeInteger(candidate.run_attempt) &&
+    candidate.run_attempt >= 1 &&
+    candidate.run_attempt <= COLAB_MAX_ATTEMPT &&
+    unaffectedByFailure({
+      product,
+      run: candidate,
+      sha: colabRunSha(candidate),
+      required: COLAB_CUT_JOBS,
+      shards: acceptanceJobs,
+      readJobs,
+      readOutcomes,
+    });
   if (!Number.isSafeInteger(attempt) || attempt < 1 || attempt > COLAB_MAX_ATTEMPT)
     return fail(`${named} passed only after more than the one rerun a tracked flake gets`);
-  const problem = colabJobProblem(readJobs(run));
-  if (problem) return fail(`${named} ${problem}`);
+  let reason = `${named} passed`;
+  if (run.conclusion === 'success') {
+    const problem = colabJobProblem(readJobs(run));
+    if (problem) return fail(`${named} ${problem}`);
+  } else {
+    const files = exemptFiles(run);
+    if (!files) return fail(`${named} concluded ${run.conclusion}`);
+    reason = `${named} failed outside ${product} in ${files}`;
+  }
   const later = latestFullRun(runs);
-  if (later.id > run.id && later.conclusion !== 'success')
-    return fail(`${named} passed, but a later full run is red: ${later.html_url}`);
-  return pass(`${named} passed`);
+  if (later.id > run.id && later.conclusion !== 'success') {
+    const files = exemptFiles(later);
+    if (!files) return fail(`${reason}, but a later full run is red: ${later.html_url}`);
+    reason += `. Later ${later.html_url} (attempt ${later.run_attempt}) failed outside ${product} in ${files}`;
+  }
+  return pass(reason);
 }
 
 /** Always read the verdict. The deadline limits waiting for pending evidence only. */
 export function waitForColabRun({
   read,
   readJobs,
+  product,
+  readOutcomes,
   sha,
   deadline,
   now = Date.now,
@@ -348,7 +383,7 @@ export function waitForColabRun({
   for (;;) {
     let outcome;
     try {
-      outcome = checkColabRun({ runs: read(), sha, readJobs });
+      outcome = checkColabRun({ runs: read(), sha, readJobs, product, readOutcomes });
     } catch (error) {
       outcome = { ok: false, pending: true, reason: `the run lookup failed: ${error.message}` };
     }
@@ -379,6 +414,12 @@ const readColabJobs = (repository) => (run) => {
   if (page.total_count !== page.jobs.length) throw new Error('Incomplete Pages job listing.');
   return page.jobs;
 };
+const readMainVerification = (repository, sha) =>
+  checkMainRun({
+    runs: readRuns(ghJson(['api', `repos/${repository}/${mainRunsRoute(sha)}`])),
+    sha,
+    readJobs: (run) => readJobPage(ghJson(['api', `repos/${repository}/${mainJobsRoute(run)}`])),
+  });
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const oneLine = (text) => text.replace(/[\r\n]+/g, ' ').slice(0, 900);
 
@@ -517,6 +558,7 @@ async function earlyChecks({ product, tag, release, releases, repository }) {
         checkRuns,
       });
     },
+    main: () => readMainVerification(repository, sha),
     immutability: () => checkImmutability({ releases }),
     monotonic: () => checkMonotonic({ releases, product, tag }),
     migration: () => {
@@ -622,12 +664,19 @@ async function main(argv, environment) {
   }
   const repository = environment.GITHUB_REPOSITORY;
   if (!repository) throw new Error('GITHUB_REPOSITORY is not set.');
+  const browserEvidence = {
+    product: values.product,
+    readJobs: readColabJobs(repository),
+    readOutcomes: (run, shards) => readFailureReports(repository, run, colabRunSha(run), shards),
+  };
   if (command === 'dry') {
     if (!values.sha) throw new Error('--sha is required.');
     // Rehearse the mandatory source requirement without a draft or publication rights.
     if (values.product === 'digest') ghApi({ repository }).readPricing(values.sha);
     const { held, results } = runGates({
-      order: values['on-main'] ? EARLY_GATES : EARLY_GATES.filter((gate) => gate !== 'commit'),
+      order: EARLY_GATES.filter(
+        (gate) => gate !== 'main' && (gate !== 'commit' || values['on-main'])
+      ),
       checks: await earlyChecks({
         product: values.product,
         tag: values.tag,
@@ -637,21 +686,29 @@ async function main(argv, environment) {
       }),
     });
     report(environment, renderGateSummary({ tag: values.tag, results, held, dry: true }));
-    // A rehearsal's candidate has no release dispatch of its own: report the lookup, never hold on it.
-    let page;
-    try {
-      page = checkColabRun({
-        runs: readColabRuns(repository),
-        sha: values.sha,
-        readJobs: readColabJobs(repository),
-      });
-    } catch (error) {
-      page = fail(`the run lookup failed: ${error.message}`);
+    // A rehearsal runs beside the candidate's full main run and has no release dispatch of its own:
+    // report both lookups, never hold on them.
+    const lookups = {
+      main: () => readMainVerification(repository, values.sha),
+      page: () =>
+        checkColabRun({
+          runs: readColabRuns(repository),
+          sha: values.sha,
+          ...browserEvidence,
+        }),
+    };
+    for (const [gate, look] of Object.entries(lookups)) {
+      let outcome;
+      try {
+        outcome = look();
+      } catch (error) {
+        outcome = fail(`the run lookup failed: ${error.message}`);
+      }
+      report(
+        environment,
+        `- reported, never held in a rehearsal: \`${gate}\` ${outcome.ok ? 'would pass' : outcome.pending ? 'still running' : 'would hold'}: ${outcome.reason}\n`
+      );
     }
-    report(
-      environment,
-      `- reported, never held in a rehearsal: \`page\` ${page.ok ? 'would pass' : page.pending ? 'still running' : 'would hold'}: ${page.reason}\n`
-    );
     if (held)
       throw new Error(`The rehearsal would hold ${values.tag} at ${held.gate}: ${held.reason}`);
     return;
@@ -669,7 +726,7 @@ async function main(argv, environment) {
         ? fail('missing or invalid early Pages gate evidence')
         : waitForColabRun({
             read: () => readColabRuns(repository),
-            readJobs: readColabJobs(repository),
+            ...browserEvidence,
             sha,
             deadline: started + COLAB_WAIT_MS,
             sleep: sleepSync,

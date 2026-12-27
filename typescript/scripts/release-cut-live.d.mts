@@ -4,6 +4,7 @@ export interface DraftRelease {
   draft: boolean;
   tag_name: string;
   target_commitish: string;
+  holdGate?: string;
   body?: string;
   assets?: { name: string }[];
 }
@@ -21,17 +22,14 @@ export interface CutAction {
   runId?: number;
   runUrl?: string;
 }
-interface SupersedingPush {
-  head: string;
-  pushRunId: number;
-}
 export interface CutClient {
   main(): string;
+  verified(history: string[]): string | null;
   metadata(cut: string): CutMetadata & { releases: DraftRelease[] };
   release(id: number): DraftRelease;
   tagged(tag: string): boolean;
   draft(input: { tag: string; cut: string; body: string; product: string }): DraftRelease;
-  dispatchColab(cut: string, options?: { componentSpecs?: boolean }): number | SupersedingPush;
+  dispatchColab(cut: string, options?: { componentSpecs?: boolean }): number;
   dispatch(product: string, tag: string): void;
   reconcileDispatch?(input: {
     id: number;
@@ -45,7 +43,6 @@ export function createCutClient(
     repository: string;
     token: string;
     ref: string;
-    pushRunId?: number;
     observe?: (entry: Record<string, unknown>) => void;
   },
   execute?: (
@@ -67,8 +64,9 @@ export function runReleaseCuts(input: {
   observe?: (entry: Record<string, unknown>) => void;
 }): Promise<{
   cut: string;
+  head: string;
+  reason?: string;
   colabRunId?: number;
-  supersededBy?: SupersedingPush;
   mode: string;
   components: CutRow[];
   actions: CutAction[];

@@ -1518,13 +1518,23 @@ const COLAB_ACCEPTANCE_COMMANDS = [
   './test/fixtures/provider-script-fixture',
   './test/fixtures/serve-proxy-fixture',
 ];
+// With online sharing, which no released build has: its packages select acceptance too.
+const COLAB_ACCEPTANCE_TAGS = 'nativecompat,colabshare';
 
 /**
  * The Go sources of the executables Pages acceptance drives. Throws, which keeps acceptance
- * selected, when a package does not resolve or the list lacks one that the imports reach.
+ * selected, when a package does not resolve or the list lacks one that the imports reach. Code
+ * quality reads the real list (check-acceptance-sources), so a package that only another build tag
+ * reaches fails there first.
  */
 export function readColabAcceptanceSources(root = REPOSITORY, run = runPackedCommand) {
-  const sources = readGoTmtSources(root, offlineGoList(run), undefined, COLAB_ACCEPTANCE_COMMANDS);
+  const sources = readGoTmtSources(
+    root,
+    offlineGoList(run),
+    undefined,
+    COLAB_ACCEPTANCE_COMMANDS,
+    COLAB_ACCEPTANCE_TAGS
+  );
   const missing = scanGoSources(root, COLAB_ACCEPTANCE_COMMANDS).packages.filter(
     (dir) => !sources.packages.includes(dir)
   );
@@ -1533,25 +1543,24 @@ export function readColabAcceptanceSources(root = REPOSITORY, run = runPackedCom
 }
 
 /**
- * The repository directories and embedded paths `go build -tags nativecompat` of `commands`
+ * The repository directories and embedded paths `go build -tags <tags>` of `commands`
  * (the CLI archive's Go executables) reads, for the host or, given release platforms, their union
  * read offline (release attribution).
  */
-export function readGoTmtSources(cwd, run = runPackedCommand, platforms, commands = ['./cmd/tmt']) {
+export function readGoTmtSources(
+  cwd,
+  run = runPackedCommand,
+  platforms,
+  commands = ['./cmd/tmt'],
+  tags = 'nativecompat'
+) {
   // go reports real directories; an exported cut under a symlinked temp root (macOS /var) is one.
   const go = platforms ? realpathSync(resolve(cwd, 'go')) : resolve(cwd, 'go');
   const output = (platforms ?? [undefined])
     .map((platform) =>
       run(
         'go',
-        [
-          'list',
-          '-deps',
-          '-tags',
-          'nativecompat',
-          '-json=Dir,Standard,Module,EmbedFiles',
-          ...commands,
-        ],
+        ['list', '-deps', '-tags', tags, '-json=Dir,Standard,Module,EmbedFiles', ...commands],
         {
           cwd: go,
           env: platform ? goReadEnvironment(platform) : process.env,
@@ -2689,6 +2698,12 @@ export function runCiScope(
   if (args[0] === 'check-e2e-sources') {
     if (args.length !== 1) throw new Error('Unexpected E2E source check arguments.');
     stdout.write(`Docker E2E selection covers all ${checkE2eImageSources(cwd)} Go packages.\n`);
+    return;
+  }
+  if (args[0] === 'check-acceptance-sources') {
+    if (args.length !== 1) throw new Error('Unexpected acceptance source check arguments.');
+    const { packages } = readTmtSources(cwd);
+    stdout.write(`Pages acceptance selection reads all ${packages.length} Go packages.\n`);
     return;
   }
   if (args[0] === 'fetch-history') {

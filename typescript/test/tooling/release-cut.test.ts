@@ -565,6 +565,7 @@ describe('immutable plans and independent cuts', () => {
         highestVersion: '5.0.0-alpha.49',
         previous: { tag: 'v5.0.0-alpha.48', sha: sha(0) },
         previousAllocated: { tag: 'v5.0.0-alpha.48', sha: sha(0) },
+        newer: { tag: 'v5.0.0-alpha.49', sha: sha(3) },
       }
     );
     expect(() =>
@@ -625,6 +626,7 @@ describe('immutable plans and independent cuts', () => {
       highestVersion: '5.0.0-alpha.52',
       previous: { tag: 'v5.0.0-alpha.49', sha: sha(0) },
       previousAllocated: { tag: 'v5.0.0-alpha.50', sha: sha(1) },
+      newer: { tag: 'v5.0.0-alpha.52', sha: sha(3) },
     });
   });
   it('reports missing first-release seed, stable authorization and unavailable evidence explicitly', async () => {
@@ -827,7 +829,7 @@ describe('immutable plans and independent cuts', () => {
 
 describe('bounded REST-only state acquisition', () => {
   const input = {
-    repository: 'pj-tmt/tmt',
+    repository: 'tmt-ninja/tmt',
     cut: sha(2),
     token: 'private-fixture-token',
     draftVisibility: 'trusted',
@@ -854,7 +856,7 @@ describe('bounded REST-only state acquisition', () => {
       const pages = Math.max(1, Math.ceil(rows.length / 100));
       const links =
         pages > 1
-          ? `Link: <https://api.github.com/repos/pj-tmt/tmt/releases?per_page=100&page=${pages}>; rel="last"\r\n`
+          ? `Link: <https://api.github.com/repos/${input.repository}/releases?per_page=100&page=${pages}>; rel="last"\r\n`
           : '';
       return `HTTP/2.0 200 OK\r\n${links}\r\n${JSON.stringify(rows.slice((page - 1) * 100, page * 100))}`;
     });
@@ -862,6 +864,93 @@ describe('bounded REST-only state acquisition', () => {
   }
   const response = (rows: unknown) => `HTTP/2.0 200 OK\n\n${JSON.stringify(rows)}`;
 
+  const held = (id: number, target = sha(1)) => ({
+    ...release(id),
+    draft: true,
+    target_commitish: target,
+    assets: [
+      { name: 'release-publication.json' },
+      { name: 'publication-held.json', id: 1000 + id },
+    ],
+  });
+
+  it('reads only pending holds by asset ID and carries both held cuts into the next range', () => {
+    const rows = [held(5), held(3), release(2), held(1, sha(0)), held(4, input.cut)];
+    const reads: string[] = [];
+    const metadata = readCutMetadata(input, (_, args) => {
+      if (args.includes('--include')) return response(rows);
+      reads.push(args[1]);
+      expect(args.slice(2)).toEqual(['-H', 'Accept: application/octet-stream', '--method', 'GET']);
+      const row = args[1].endsWith('1005') ? rows[0] : rows[1];
+      return JSON.stringify({
+        tag: row.tag_name,
+        sha: sha(1),
+        gate: 'colab',
+        reason: 'private text',
+      });
+    });
+    expect(reads).toEqual([
+      `repos/${input.repository}/releases/assets/1005`,
+      `repos/${input.repository}/releases/assets/1003`,
+    ]);
+    expect(JSON.stringify(metadata)).not.toContain('private text');
+    const history = (cut: string) =>
+      releaseCutHistory({
+        releases: metadata.releases.filter(({ id }) => id !== 4),
+        product: 'cli',
+        cut,
+        git: (args) => {
+          if (args[0] === 'rev-parse') return sha(0);
+          if (args[0] === 'merge-base' && args[2] > args[3])
+            throw new Error('not ancestor', { cause: { status: 1 } });
+          return '';
+        },
+      });
+    expect(history(input.cut)).toEqual({
+      highestVersion: '5.0.0-alpha.5',
+      previous: { tag: release(2).tag_name, sha: sha(0) },
+      previousAllocated: { tag: release(2).tag_name, sha: sha(0) },
+    });
+    expect(history(sha(1)).previousAllocated?.tag).toBe(release(5).tag_name);
+    expect(history(sha(0))).toMatchObject({ newer: { tag: release(5).tag_name, sha: sha(1) } });
+  });
+  it.each([{ tag: 'wrong' }, { sha: sha(0) }, { gate: null }])(
+    'rejects a mismatched hold %j',
+    (override) => {
+      const row = held(3);
+      expect(() =>
+        readCutMetadata(input, (_, args) =>
+          args.includes('--include')
+            ? response([row])
+            : JSON.stringify({ tag: row.tag_name, sha: sha(1), gate: 'colab', ...override })
+        )
+      ).toThrow('Mismatched hold');
+    }
+  );
+  it('rejects ambiguous or incomplete markers before any asset GET', () => {
+    const row = held(3);
+    const [bundle, marker] = row.assets;
+    for (const assets of [
+      [marker],
+      [bundle, marker, marker],
+      [bundle, { ...marker, id: -1 }],
+      [...row.assets, { name: 'verification-failed.json' }],
+    ]) {
+      const execute = vi.fn(() => response([{ ...row, assets }]));
+      expect(() => readCutMetadata(input, execute)).toThrow('Invalid bundled hold');
+      expect(execute).toHaveBeenCalledTimes(3);
+    }
+  });
+  it('counts marker reads against the same catalogue allowance', () => {
+    const rows = Array.from({ length: 60 }, (_, index) => held(index + 1));
+    const execute = vi.fn((_: string, args: string[]) => {
+      if (args.includes('--include')) return response(rows);
+      const id = Number(args[1].split('/').at(-1)) - 1000;
+      return JSON.stringify({ tag: release(id).tag_name, sha: sha(1), gate: 'upgrade' });
+    });
+    expect(() => readCutMetadata(input, execute)).toThrow('budget');
+    expect(execute).toHaveBeenCalledTimes(60);
+  });
   it('fully paginates allocated releases and never exports credentials', () => {
     const f = api(101);
     f.rows[100].draft = true;

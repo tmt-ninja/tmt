@@ -74,25 +74,36 @@ export function isColabCutRun(run: unknown, sha: string): boolean;
 export interface ColabJob {
   readonly name: string;
   readonly conclusion: string | null;
+  readonly run_id?: number;
+  readonly run_attempt?: number;
+  readonly head_sha?: string;
+  readonly status?: string;
+  readonly steps?: readonly { name: string; conclusion: string | null }[];
 }
 export function colabRunSha(run: unknown): string;
 export function latestFullRun<T>(runs: readonly T[]): (T & ColabRun) | undefined;
 export const COLAB_CUT_JOBS: readonly string[];
 export function colabJobProblem(jobs: readonly ColabJob[]): string;
-export function checkColabRun(input: {
-  runs: readonly ColabRun[];
+interface ColabEvidence {
+  product?: string;
+  readOutcomes?: (run: ColabRun, shards: readonly number[]) => readonly unknown[];
   sha: string;
   readJobs: (run: ColabRun) => readonly ColabJob[];
-}): ColabOutcome;
-export function waitForColabRun(input: {
-  read: () => readonly ColabRun[];
-  readJobs: (run: ColabRun) => readonly ColabJob[];
-  sha: string;
-  deadline: number;
-  now?: () => number;
-  sleep: (ms: number) => void;
-  intervalMs?: number;
-}): GateOutcome;
+}
+export function checkColabRun(
+  input: ColabEvidence & {
+    runs: readonly ColabRun[];
+  }
+): ColabOutcome;
+export function waitForColabRun(
+  input: ColabEvidence & {
+    read: () => readonly ColabRun[];
+    deadline: number;
+    now?: () => number;
+    sleep: (ms: number) => void;
+    intervalMs?: number;
+  }
+): GateOutcome;
 export function checkColab(input: { result: string; reason?: string }): GateOutcome;
 export function runGates(input: {
   order: readonly string[];

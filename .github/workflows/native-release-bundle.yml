@@ -187,6 +187,8 @@ jobs:
     permissions:
       # Drafts are only visible to a token that can push, and a hold marker is uploaded to the draft.
       contents: write
+      # The main gate reads the full run of the release commit.
+      actions: read
       pull-requests: read
       checks: read
     outputs:
@@ -232,7 +234,7 @@ jobs:
           workspaces: rust
           shared-key: native-rust
           save-if: false
-      - name: Evaluate the commit, immutability, monotonic and migration gates
+      - name: Evaluate the commit, main, immutability, monotonic and migration gates
         id: gates
         env:
           GH_TOKEN: ${{ github.token }}
@@ -284,12 +286,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
-      # Pages and finish use only Node built-ins and checked-in modules.
+      # No workspace install. Reading a red shard also uses Python's standard ZIP reader.
       - uses: ./.github/actions/setup-node-toolchain
         with:
           node-version: 26.15.1
-      # The alpha gate (#6938 CI step 1): the Pages dispatch for this cut passed,
-      # on its first attempt or the one rerun a tracked flake gets. `finish` holds on its verdict.
+      # Only identified acceptance failures can be out of scope for this product.
       - name: Read the Pages browser dispatch for the release commit
         id: page
         if: needs.gates.outputs.skip != 'page'

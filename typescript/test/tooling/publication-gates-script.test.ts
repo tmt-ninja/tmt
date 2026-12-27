@@ -11,7 +11,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { writeExecutable } from '../support/executable-fixture.mjs';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { ACCEPTANCE_SHARDS, acceptanceShardFiles } from '../../scripts/colab-acceptance-shards.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +22,7 @@ import { componentMap } from '../../scripts/ci-scope.mjs';
 import { publishDraft } from '../../scripts/release-publish.mjs';
 import { planReleaseBuilds } from '../../scripts/plan-release-builds.mjs';
 import type { DraftRelease } from '../../scripts/release-draft-assets.mjs';
+import { MAIN_FULL_JOB } from '../../scripts/main-verification.mjs';
 import { COLAB_CUT_JOBS, REQUIRED_CONTEXTS } from '../../scripts/publication-gates.mjs';
 
 import { writeReleaseWorkspace } from '../support/release-workspace-fixture.js';
@@ -138,8 +141,17 @@ if (method === 'POST') {
   const ancestor = read.stdout.trim();
   out({ status: base === head ? 'identical' : ancestor === base ? 'ahead' : ancestor === head ? 'behind' : 'diverged',
     base_commit: { sha: base }, merge_base_commit: { sha: ancestor } });
+} else if (args[1].includes('/actions/runs/8000/')) {
+  out({ total_count: state.mainJobs.length, jobs: state.mainJobs });
+} else if (joined.includes('/actions/workflows/ci.yml/runs?')) {
+  // Answer every stored row: the gate, not the query, decides which run counts.
+  out({ workflow_runs: state.mainRuns });
 } else if (/\\/actions\\/runs\\/\\d+\\/attempts\\/\\d+\\/jobs\\?/.test(args[1])) {
   out({ total_count: state.colabJobs.length, jobs: state.colabJobs });
+} else if (args[1].endsWith('/actions/runs/9000/artifacts?per_page=100')) {
+  out({ total_count: 1, artifacts: [state.acceptance.artifact] });
+} else if (args[1].endsWith('/actions/artifacts/77/zip')) {
+  process.stdout.write(Buffer.from(state.acceptance.zip, 'base64'));
 } else if (joined.includes('/actions/workflows/page-browser.yml/runs?')) {
   const query = new URL('https://api.github.com/' + args[1]).searchParams;
   out({ workflow_runs: state.colabRuns.filter((run) => run.head_branch === query.get('branch') && !query.has('head_sha') && run.event === query.get('event')) });
@@ -186,8 +198,186 @@ interface Scenario {
   published?: boolean;
   draftTag?: string;
   page?: { status?: string; conclusion?: string | null; attempt?: number }[];
+  /** Changes to the candidate's green full main run; null means that there is no run. */
+  main?: Record<string, unknown> | null;
+  mainJob?: string;
   /** The one cut job that did not succeed in those runs. */
   colabSkippedJob?: string;
+  acceptance?:
+    | 'valid'
+    | 'digest'
+    | 'head'
+    | 'timeout'
+    | 'setup'
+    | 'multiple'
+    | 'interrupted'
+    | keyof typeof incidents;
+}
+
+// Public job excerpts from #9607. Both export jobs have the same message.
+// Hosted routes had a stack in the log but no errorLocation in the public result.
+const incidents = {
+  export:
+    "Error: expect(locator).toContainText(expected) failed\nTimeout: 5000ms\nError: element(s) not found\n- Expect \"toContainText\" getByRole('region', { name: 'Export page' }).getByRole('status') with timeout 5000ms", // 160880395128, 160896812670
+  chat: 'Error: expect(locator).toHaveText(expected) failed\nExpected: "A different unsent draft."\nReceived: "@board-agentRemove mention: @board-agent · This machine · Online A different unsent draft."\nTimeout:  5000ms', // 159992512118
+  'whiteboard-store':
+    'Error: expect(locator).toBeEnabled() failed\nExpected: enabled\nTimeout: 30000ms\nError: element(s) not found', // 160699770471
+  'hosted-routes':
+    'Error: locator.evaluate: Error: Populated List, Work and To-dos must scroll without fixture padding', // 160523918559
+};
+
+// Generate the same public artifact as the acceptance worker, from a private
+// synthetic report. The release process sees only its fake REST responses.
+function acceptanceFailure(
+  directory: string,
+  cut: string,
+  fault: NonNullable<Scenario['acceptance']>
+) {
+  const incident = Object.hasOwn(incidents, fault);
+  const failed = incident ? `acceptance/${fault}.spec.ts` : 'acceptance/page-list-return.spec.ts';
+  const shard = incident
+    ? 1
+    : Array.from({ length: ACCEPTANCE_SHARDS }, (_, index) => index + 1).find((n) =>
+        acceptanceShardFiles(n, ACCEPTANCE_SHARDS).includes(failed)
+      )!;
+  const files = incident ? [failed] : acceptanceShardFiles(shard, ACCEPTANCE_SHARDS);
+  const app = path.join(realpathSync(directory), 'extensions/tmt-colab/typescript/app');
+  mkdirSync(path.join(app, 'acceptance'), { recursive: true });
+  // Replay a historical file even if it does not exist at this checkout.
+  const scripts = path.join(incident ? directory : repositoryRoot, 'typescript/scripts');
+  if (incident) {
+    mkdirSync(scripts, { recursive: true });
+    for (const name of ['colab-acceptance-report.mjs', 'colab-acceptance-shards.mjs'])
+      copyFileSync(path.join(repositoryRoot, 'typescript/scripts', name), path.join(scripts, name));
+    writeFileSync(
+      path.join(app, 'acceptance/shard-weights.json'),
+      JSON.stringify({ defaultSeconds: 1, files: {} })
+    );
+  }
+  const located = fault !== 'setup' && fault !== 'hosted-routes';
+  const specs = files.map((file, index) => {
+    const location = path.join(app, file);
+    writeFileSync(location, '// fixture');
+    const fails = file === failed;
+    const message = incident
+      ? incidents[fault as keyof typeof incidents]
+      : fault === 'timeout'
+        ? 'expect(value) timed out'
+        : fault === 'setup'
+          ? 'Failed to launch browser'
+          : 'expect(value).toBe(42)\nTimeout 5000ms exceeded';
+    const error = { message: message + ' PRIVATE_CASE_TEXT' };
+    return {
+      file,
+      id: String(index),
+      title: 'position ' + index,
+      tests: [
+        {
+          projectName: 'acceptance',
+          expectedStatus: 'passed',
+          status: fails ? 'unexpected' : 'expected',
+          results: [
+            {
+              retry: 0,
+              status: !fails
+                ? 'passed'
+                : fault === 'timeout'
+                  ? 'timedOut'
+                  : fault === 'interrupted'
+                    ? 'interrupted'
+                    : 'failed',
+              duration: 1,
+              errors: !fails ? [] : fault === 'multiple' ? [error, error] : [error],
+              ...(fails
+                ? {
+                    error,
+                    errorLocation:
+                      fault === 'hosted-routes'
+                        ? undefined
+                        : {
+                            file: fault === 'setup' ? path.join(app, 'setup.ts') : location,
+                            line: 7,
+                            column: 3,
+                          },
+                  }
+                : {}),
+            },
+          ],
+        },
+      ],
+    };
+  });
+  const input = path.join(directory, 'results.json');
+  writeFileSync(
+    input,
+    JSON.stringify({
+      errors: [],
+      suites: [{ specs }],
+      stats: { unexpected: 1, expected: files.length - 1, skipped: 0, flaky: 0 },
+    })
+  );
+  const privateDir = path.join(directory, 'colab-acceptance-private');
+  mkdirSync(privateDir);
+  writeFileSync(
+    path.join(privateDir, 'execution.json'),
+    JSON.stringify({ state: 'completed', exitCode: 1 })
+  );
+  const result = spawnSync(process.execPath, [path.join(scripts, 'colab-acceptance-report.mjs')], {
+    cwd: directory,
+    encoding: 'utf8',
+    env: {
+      RUNNER_TEMP: directory,
+      PLAYWRIGHT_JSON_OUTPUT_FILE: input,
+      RELEASE_CUT: cut,
+      GITHUB_RUN_ID: '9000',
+      GITHUB_RUN_ATTEMPT: '1',
+      ACCEPTANCE_SHARD: String(shard),
+    },
+  });
+  expect(result.status, result.stderr).toBe(1);
+  const outcomes = readFileSync(
+    path.join(directory, 'colab-acceptance-results/outcomes.json'),
+    'utf8'
+  );
+  expect(outcomes + result.stdout).not.toContain('PRIVATE_CASE_TEXT');
+  const report = JSON.parse(outcomes);
+  const location = report.tests.find((test: { file: string }) => test.file === failed).results[0]
+    .failure;
+  if (located) expect(location).toMatchObject({ file: failed, line: 7, column: 3 });
+  else expect(location).toBeUndefined();
+  if (fault === 'valid') expect(location.timeoutMs).toBe(5000);
+  expect(Boolean(report.binding)).toBe(
+    located && !['timeout', 'multiple', 'interrupted'].includes(fault)
+  );
+  const zip = execFileSync(
+    'python3',
+    [
+      '-I',
+      '-c',
+      `import io, sys, zipfile
+buffer = io.BytesIO()
+with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+    archive.writestr('tested-head.txt', 'pr-head: \\ntested-merge: ' + sys.argv[1] + '\\n')
+    archive.writestr('outcomes.json', sys.stdin.buffer.read())
+sys.stdout.buffer.write(buffer.getvalue())`,
+      fault === 'head' ? 'd'.repeat(40) : cut,
+    ],
+    { input: outcomes, timeout: 5000 }
+  );
+  return {
+    shard,
+    zip: zip.toString('base64'),
+    artifact: {
+      id: 77,
+      name: 'colab-acceptance-results-' + shard,
+      expired: false,
+      size_in_bytes: zip.length,
+      digest:
+        'sha256:' +
+        (fault === 'digest' ? '0'.repeat(64) : createHash('sha256').update(zip).digest('hex')),
+      workflow_run: { id: 9000, head_sha: 'b'.repeat(40), head_branch: 'main' },
+    },
+  };
 }
 
 function scenario(options: Scenario = {}) {
@@ -341,6 +531,8 @@ function scenario(options: Scenario = {}) {
     ...(options.body ? ['-m', options.body] : [])
   );
   const candidate = git('rev-parse', 'HEAD');
+  const acceptance =
+    options.acceptance && acceptanceFailure(directory, candidate, options.acceptance);
 
   const assets = (names: string[]) => names.map((name, index) => ({ id: 100 + index, name }));
   const state = {
@@ -355,10 +547,52 @@ function scenario(options: Scenario = {}) {
       },
     ],
     checkRuns: options.checkRuns ?? green,
-    colabJobs: COLAB_CUT_JOBS.map((name) => ({
-      name,
-      conclusion: name === options.colabSkippedJob ? 'skipped' : 'success',
-    })),
+    acceptance,
+    colabJobs: COLAB_CUT_JOBS.map((name, index) =>
+      acceptance && index === 3 + acceptance.shard
+        ? {
+            name,
+            conclusion: 'failure',
+            status: 'completed',
+            run_id: 9000,
+            run_attempt: 1,
+            head_sha: 'b'.repeat(40),
+            steps: [
+              { name: 'Verify checked out release cut', conclusion: 'success' },
+              {
+                name: 'Run this shard of the real-binary suite with one worker',
+                conclusion: 'failure',
+              },
+              {
+                name: 'Retain only test outcomes without credentials or trace payloads',
+                conclusion: 'failure',
+              },
+              { name: 'Upload public acceptance evidence', conclusion: 'success' },
+            ],
+          }
+        : {
+            name,
+            conclusion: name === options.colabSkippedJob ? 'skipped' : 'success',
+          }
+    ),
+    mainJobs: [{ name: MAIN_FULL_JOB, conclusion: options.mainJob ?? 'success' }],
+    mainRuns:
+      options.main === null
+        ? []
+        : [
+            {
+              id: 8000,
+              head_sha: candidate,
+              head_branch: 'main',
+              event: 'push',
+              path: '.github/workflows/ci.yml',
+              status: 'completed',
+              conclusion: 'success',
+              run_attempt: 1,
+              html_url: 'https://github.test/wkh237/tmt/actions/runs/8000',
+              ...options.main,
+            },
+          ],
     // The candidate's release-dispatched Pages browser runs, oldest first.
     colabRuns: (options.page ?? [{}]).map((run, index) => ({
       id: 9000 + index,
@@ -562,7 +796,7 @@ describe('publication-gates.mjs early', () => {
     const result = run(early);
     expect(result.status, result.stderr).toBe(0);
     expect(result.output).toMatch(/^held=\nskip=\npage_sha=[a-f0-9]{40}\npage_started=\d{13}\n$/);
-    for (const gate of ['channel', 'commit', 'immutability', 'monotonic', 'migration']) {
+    for (const gate of ['channel', 'commit', 'main', 'immutability', 'monotonic', 'migration']) {
       expect(result.summary).toContain(`- passed \`${gate}\``);
     }
     expect(result.summary).toContain(
@@ -570,6 +804,27 @@ describe('publication-gates.mjs early', () => {
     );
     expect(uploaded('publication-held.json')).toBeNull();
     expect(calls().filter(isWrite)).toEqual([]);
+  });
+
+  it.each([
+    ['missing', { main: null }, 'main has no full run of'],
+    ['red', { main: { conclusion: 'failure' } }, 'concluded failure'],
+    ['cancelled', { main: { conclusion: 'cancelled' } }, 'concluded cancelled'],
+    ['running', { main: { status: 'in_progress', conclusion: null } }, 'is in_progress'],
+    ['another commit', { main: { head_sha: 'c'.repeat(40) } }, 'main has no full run of'],
+    ['another workflow', { main: { path: '.github/workflows/go.yml' } }, 'main has no full run of'],
+    ['pull request', { main: { event: 'pull_request' } }, 'main has no full run of'],
+    ['merge group', { main: { event: 'merge_group' } }, 'main has no full run of'],
+    ['another branch', { main: { head_branch: 'topic' } }, 'main has no full run of'],
+    ['incomplete', { mainJob: 'skipped' }, 'concluded skipped'],
+  ])('holds a draft whose commit has no green full main run: %s', (_name, options, reason) => {
+    const { run, uploaded, candidate } = scenario({ hold: null, ...options });
+    const result = run(early);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output).toBe('held=main\nskip=\n');
+    const hold = uploaded('publication-held.json');
+    expect(hold).toMatchObject({ tag: 'v5.0.0-alpha.9', sha: candidate, gate: 'main' });
+    expect(hold.reason).toContain(reason);
   });
 
   it('passes a scope-skipped required check using the same-suite native aggregate from REST', () => {
@@ -811,6 +1066,19 @@ describe('publication-gates.mjs dry', () => {
     }
   );
 
+  it('reports the same out-of-scope case during rehearsal without writing', () => {
+    const fixture = scenario({
+      hold: null,
+      page: [{ conclusion: 'failure' }],
+      acceptance: 'valid',
+    });
+    publishAfterCheckout(fixture);
+    const result = fixture.run(dry(fixture.candidate));
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.summary).toContain('failed outside cli in acceptance/page-list-return.spec.ts');
+    expect(fixture.calls().filter(isWrite)).toEqual([]);
+  });
+
   it('reconciles a tag published after checkout before evaluating the captured dry gates', () => {
     const fixture = scenario({ hold: null });
     publishAfterCheckout(fixture);
@@ -1007,6 +1275,40 @@ describe('publication-gates.mjs early --release-hold', () => {
 describe('publication-gates.mjs page', () => {
   const page = ['page', '--product', 'cli', '--tag', 'v5.0.0-alpha.9'];
 
+  it.each([
+    'valid',
+    'digest',
+    'head',
+    'timeout',
+    'setup',
+    'multiple',
+    'interrupted',
+    'export',
+    'chat',
+    'whiteboard-store',
+    'hosted-routes',
+  ] as const)('checks the exact public ZIP and report (%s)', (acceptance) => {
+    const { run, candidate, calls } = scenario({
+      hold: null,
+      page: [{ conclusion: 'failure' }],
+      acceptance,
+    });
+    const outcome = run([...page, '--sha', candidate, '--started', String(Date.now())]);
+    expect(outcome.status, outcome.stderr).toBe(0);
+    expect(outcome.output).toContain(
+      'page_result=' +
+        (['valid', 'export', 'chat', 'whiteboard-store'].includes(acceptance)
+          ? 'success'
+          : 'failure')
+    );
+    if (acceptance === 'valid')
+      expect(outcome.summary).toContain(
+        'failed outside cli in acceptance/page-list-return.spec.ts'
+      );
+    expect(calls().some((args) => args[1].endsWith('/actions/artifacts/77/zip'))).toBe(true);
+    expect(calls().filter(isWrite)).toEqual([]);
+  });
+
   it('holds a successful run in which a cut job was skipped', () => {
     const { run, candidate } = scenario({
       hold: null,
@@ -1047,8 +1349,10 @@ describe('publication-gates.mjs page', () => {
       '--started',
       String(Date.now() - 40 * 60_000),
     ]);
-    // One run listing; only a run that would pass has its jobs read, once.
-    expect(calls()).toHaveLength(result === 'success' ? 2 : 1);
+    // A completed red also needs a job read to distinguish a named case from setup failure.
+    expect(calls()).toHaveLength(
+      result === 'success' || reason.endsWith('concluded failure') ? 2 : 1
+    );
     expect(outcome.status, outcome.stderr).toBe(0);
     expect(outcome.output).toMatch(new RegExp(`^page_result=${result}\npage_reason=.*\n$`));
     expect(outcome.output).toContain(reason);

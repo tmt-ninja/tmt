@@ -77,11 +77,11 @@ record `raw: false`; all nine native-positive controls must be probed and return
 `raw: true` in every engine.
 
 The test-only harness checks WebCrypto snapshots, opaque keys, independent known
-answers and fresh ciphertext interoperability both ways with the Rust model
-through developer-only examples, plus exact authority answers and fresh native
+answers and fresh ciphertext interoperability both ways with the Go model
+through a test binary, plus exact authority answers and fresh native
 wraps/statements in all engines. Root-handle checks require exact frozen
 headers/ciphertexts, handle-open and strict signature verification in every engine,
-then Rust verification of all fresh seals. Full frozen-envelope equality is checked
+then Go verification of all fresh seals. Full frozen-envelope equality is checked
 in Node, Chromium and Firefox. Its imported keys are public fixtures, never
 product inputs. The independent frozen-vector generators remain documented in
 [the vector provenance](../../contracts/vectors/README.md).

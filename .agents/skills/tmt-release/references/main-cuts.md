@@ -24,23 +24,24 @@ scoped distribution decision. Historical v4 publishing follows that branch's rul
 
 ## Cut allocation
 
-`release.yml` runs on main pushes, the hourly backup schedule (minute 17 UTC) and
-manual dispatch. Under the serialized `release-cut` group, a push proceeds only
-when no admitted live cut started within the preceding 55 minutes. The gate reads
+`release.yml` runs when a full main run ends green, on the hourly backup schedule (minute 17 UTC)
+and on manual dispatch. A push starts no cut, because its commit is not verified yet; nor does a CI
+run of another event, branch, repository or result. Under the serialized `release-cut` group, a cut
+after a main run proceeds only when no admitted live cut started within the preceding 55 minutes. The gate reads
 `release.yml` runs created within the preceding three hours through bounded,
 paginated REST requests, so accumulated older history does not grow request cost.
-Within that window, schedule and live owner dispatch runs count, as do pushes with the successful
+Within that window, schedule and live owner dispatch runs count, as do main-run cuts with the successful
 `Admit live release cut` step and deferred cuts at their actual admission time.
-Dry dispatches and cadence-skipped pushes do not count. A cancelled push
+Dry dispatches and cadence-skipped runs do not count. A cancelled run
 with a complete zero-job attempt never reached admission and does not count;
 other missing or ambiguous job evidence still fails closed. Dispatch run names
 record dry/live mode because the runs API does not expose dispatch inputs. A
 recent legacy dispatch without mode evidence blocks admission until it ages out.
 The current run and pending runs that have not started are excluded. API errors,
-missing evidence or incomplete pagination fail the push closed with a clear
+missing evidence or incomplete pagination fail the run closed with a clear
 message; no draft or native dispatch follows. A recent live cut instead exits
 successfully as `cadence`, reports the skip in the summary and skips cut work.
-Only a successful cadence skip on main enqueues a deferred run. Its push summary
+Only a successful cadence skip on main enqueues a deferred run. Its summary
 links the run and the `release-cut-deferred-main` key. A second skip joins the
 existing pending run with its original timer. The protected `release-deferred`
 environment waits 55 minutes outside the cut lock, without holding a runner.
@@ -50,15 +51,24 @@ successful skip attempt, and independently checks 55 elapsed minutes.
 A newer live admission supersedes it. Otherwise it verifies the checkout remains
 on main's history and uses the usual allocation path, including the no-change exit. Missing protection or
 incomplete history fails closed.
-Schedule and owner dispatch keep their existing behavior and bypass push cadence.
+Schedule and owner dispatch keep their existing behavior and bypass the cadence.
 
-An admitted run captures main HEAD, complete draft/tag allocation metadata,
+An admitted run reads main HEAD and cuts the newest commit up to it that has its own green
+[full main run](ci-selection.md#trusted-main-verification), also when HEAD is red, waiting or
+unverified (#9238). Without one in reach the run ends without a change and says why; a product whose
+newest cut is a later commit is `not-newer`. The run captures complete draft/tag allocation metadata,
 the component map and Go dependencies at that cut. Inspect
 its summary and `release-cut-plan` artifact for proposed tag, notes, linked SHAs,
 cut and skip reason. Missing draft visibility, pagination or history is a
 blocked plan. Allocation is serialized; inspect each tag-specific native pipeline
 independently. Allocate only when the component has releasable commits after its
-newest allocated ancestor cut (in flight or published), excluding drafts with `verification-failed.json`; failed drafts reserve their numbers but allow a new cut, including at the same main SHA. Notes, migrations and breaking authorization still cover
+newest allocated ancestor cut (in flight or published). All drafts reserve their numbers.
+A `verification-failed.json` draft allows a replacement even at the same SHA. A bundled
+`publication-held.json` draft at commit, main, immutability, monotonic, page or upgrade
+allows a replacement only at a strictly newer verified main commit, even if that commit
+changed another product. Run every gate again on the new version. Pending channel, migration
+and unknown gates wait for the owner. Never change or redispatch the held draft during a cut.
+Notes, migrations and breaking authorization still cover
 the newest published ancestor through the captured main commit. A packaged product may declare
 `predecessor` as an exact registered retired or released product key (no self edges or cycles):
 until its own first publication, it inherits the predecessor boundary and advances beyond every
@@ -214,8 +224,10 @@ released component is releasable under `Other changes`; see
 [PR titles](native-release.md#conventional-pr-titles)); parser/renderer pins
 are developer dependencies, not runtime owners.
 
-The cut remains O(P): a quiet P-page read costs P+2 requests, with three attempts
-sharing one request allowance and a 150-second reader deadline. The
+An undisturbed P-page catalogue costs P+2 requests, plus one exact asset GET per pending
+hold above its product's latest published version at a different SHA. Check the bundle,
+tag and target before using its gate. These reads and the three catalogue attempts share
+one request allowance and a 150-second reader deadline. The
 first page freezes `min(180, max(60, 3*(P+2)))` calls; retries do not reset it.
 The size allowance admits at most 100 pages (10,000 releases), but does not
 promise they fit the time budget. The live caller also counts every catalogue
@@ -224,19 +236,14 @@ The live coordinator shares 180 requests / 360 seconds, reserving the last three
 reads / 30 seconds for dispatch reconciliation (normal work stops at 177 calls /
 330 seconds). MEASURED in #4098: 67 seconds to the first draft, then 29/28/28/27
 seconds between drafts; total step wall 181 seconds. MODELED six-row provision:
-67 + 3×5.6 for the earlier-run lookup, browser dispatch and readback + 6×28 = 251.8 seconds, plus
-78.2 seconds margin and 30 seconds read-back reserve.
+67 + 5×5.6 for the verified-main reads, earlier-run lookup, browser dispatch and readback + 6×28 = 263 seconds, plus 67 seconds margin and 30 seconds read-back reserve.
 These are sizing inputs, not measured planner time or a demonstrated speedup.
 Structured stderr lines report command/phase durations and every row outcome; no
 wall-time saving is claimed until a real cut emits those timings. Create and
 dispatch are never retried inside the cut. An empty or invalid answer to the draft
 POST means unknown: the cut reads that exact tag once through the shared reader and continues with
 the draft only when its tag, target and body match; with no draft, or a failed read, the row is
-`failed` and the next cut decides. A push rechecks main immediately
-before Pages dispatch. If main moved, it skips the POST and exits as
-`superseded` without drafts only when the new head is still main, descends
-from the cut and has a newer pending or successful main push of `release.yml`.
-Otherwise it fails closed. After POST, up to eight GETs of the returned run ID
+`failed` and the next cut decides. After the Pages dispatch POST, up to eight GETs of the returned run ID
 within 15 seconds allow the title and other identity fields to settle. The
 [Pages gate](#publication-gates-and-recovery) binds the captured cut even if
 main advances during dispatch. A native dispatch transport timeout, HTTP
@@ -354,20 +361,38 @@ Once a draft's bundle is attached, the run evaluates the publication gates in or
 label such as `beta` or `rc` is held, and releasing that hold is refused: the owner publishes it
 by hand), `commit` (the release's commit is on `main` and the pull request that produced it passed
 `Code quality`, `Unit tests`, `Docker E2E` and `Native package matrix`, with
-scope-unselected `Unit tests` skips admitted only by the
-[CI aggregate proof](ci-selection.md)), `immutability` (the
+scope-unselected `Unit tests` skips admitted only by the [CI aggregate proof](ci-selection.md)), `main` (the release commit's own
+[full main run](ci-selection.md#trusted-main-verification) finished green; a rehearsal only reports it),
+`immutability` (the
 repository's newest published release is immutable, which shows that the setting was on; the
 workflow token cannot read the setting itself), `monotonic` (an alpha has a unique unpublished tag and version; stable
 publication remains newer than every published release of its product), `migration` (no commit of the release carries `!` or a
 `BREAKING CHANGE:` footer; outside the alpha channel the component's migration list, named in
 `.github/components.json`, also has no more entries than at the product's last published
 release, while an alpha publishes new entries and the gate's summary only reports them),
-`page` (the newest release-dispatched Pages browser run for the draft SHA passed on attempt one
-or two, and every [job a cut runs](ci-selection.md#advisory-browser-selection) is there and
-succeeded, and no newer
-[full run of main](ci-selection.md#batch-runs-on-main) is red) and
+`page` (the newest pinned run for the draft and any newer red
+[full run of main](ci-selection.md#batch-runs-on-main) must clear this product) and
 `upgrade` (three-host installation and real-archive acceptance, including CLI adapter
 state migration under #575; only a new product without a predecessor has no upgrade source).
+
+Both browser decisions require attempt one or two. A green cut needs every
+[required job](ci-selection.md#advisory-browser-selection) present once and successful.
+Only failed acceptance shards with complete, named cases can narrow a hold. Require
+one error in the case's own file and Playwright status `failed`. A locator wait may
+print a timeout. A `timedOut` test, interrupted run or setup failure holds every product.
+[The file map](../../../../typescript/scripts/publication-colab.mjs) assigns the whole spec
+to Pages and normally Remote. Add CLI only where the file uniquely proves a contract
+across programs. Review every case when changing an entry. All failed cases count.
+A CLI defect visible only outside that short list can leave CLI eligible.
+The share service runs in the separate native served job, which holds every product.
+Judge a later red from its own evidence. Other failures, timeout, cancellation of a
+required job, missing or unknown evidence and unmapped specs hold every product.
+
+For a failed shard, trusted tooling verifies the attempt's job steps, the run's exact
+artifact ID, size and digest, then reads only the tested head and public outcomes from
+the bounded ZIP with isolated Python 3. It checks the cut SHA separately from the
+workflow SHA, run, attempt, shard, file set and Playwright counts. Old reports without
+these bindings cannot narrow a hold. No code from an archive runs.
 A live cut with proposed products dispatches one shared Linux browser run on main
 before drafting; a cut without component specs reuses a
 running or green (attempt one or two) full run of its commit instead. Both returned-ID readback and publication require the exact
@@ -377,11 +402,11 @@ the workflow verifies that the cut is its ancestor. Every release build and test
 checks out `release_cut` and verifies HEAD before using it. Publication searches
 the latest 100 main dispatches and fails closed without matching evidence.
 Early and dry migration checks load the release-cut parser from the frozen workspace.
-Decide runs `page` and `finish` with pinned Node and checked-in scripts alone.
+Decide uses pinned Node and checked-in scripts without a workspace install.
 Upgrade proof overlaps the browser run. Decide always reads the Pages verdict, even
 after a long upgrade. Only pending waits are bounded to 30 minutes from early-gate
-completion. Missing, mismatched, failed or still-pending evidence at that decision
-holds the draft. Rehearsals only report that lookup. A failed gate does
+completion. Pending evidence at the deadline holds the draft.
+Rehearsals only report that lookup. A failed gate does
 not make the draft a failed build. The draft gets `publication-held.json` (`tag`, `sha`,
 `gate`, `reason`, `runUrl`, `recordedAt`), and later runs list it as held and leave it alone.
 The jobs that evaluate the gates hold the write token, so they run `main`'s code and only read

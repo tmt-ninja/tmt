@@ -121,6 +121,7 @@ test('overflow opens image six, navigates all images, and Escape restores the or
   await expect(viewer).toContainText('6 / 7');
   await expect(viewer.getByRole('heading', { name: 'image-6.png', exact: true })).toBeVisible();
   expect(await viewer.evaluate((node) => node.contains(document.activeElement))).toBe(true);
+  await expect(viewer.locator('img')).toBeVisible();
   await expect(viewer.locator('img')).toHaveAttribute('alt', 'image-6.png');
   await page.keyboard.press('ArrowRight');
   await expect(viewer.locator('img')).toHaveAttribute('alt', 'image-7.png');
@@ -246,21 +247,6 @@ test('a thumbnail read the page changed under is read once more before saying so
   await page.getByRole('button', { name: 'After attachments' }).scrollIntoViewIfNeeded();
   expect((await proof(page)).reads).toHaveLength(2);
 });
-const captures = process.env.COLAB_2554_CAPTURE_DIR;
-for (const width of [1440, 390])
-  for (const scheme of ['light', 'dark'] as const)
-    test(`capture grid alignment and viewer ${width} ${scheme}`, async ({ page }) => {
-      test.skip(!captures, 'Set COLAB_2554_CAPTURE_DIR for review captures.');
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: scheme });
-      await mount(page);
-      await expect(page.locator('.attachment-thumbnail img')).toHaveCount(5);
-      await page.screenshot({ path: `${captures}/2554-grid-alignment-${width}-${scheme}.png` });
-      await page.getByRole('button', { name: 'Show 2 more images' }).click();
-      await expect(page.getByRole('dialog').locator('img')).toBeVisible();
-      await page.screenshot({ path: `${captures}/2554-viewer-${width}-${scheme}.png` });
-    });
-
 test('Files click uses the current scope even before another render', async ({ page }) => {
   await mount(page, { count: 1, files: true });
   await expect(page.getByTestId('file-row')).toBeVisible();

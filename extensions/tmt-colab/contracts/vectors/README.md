@@ -19,7 +19,7 @@ write owner and appear in none; a refused task-era action shows the old actions 
 
 `blocks-v1.json` contains closed `blocks` values of a structured page (#6004): the valid documents and,
 for every rule, a value that breaks only that rule (shapes, tree and parent rules, every type's props,
-text and marks, table cells, limits at their exact edges). The native schema (`blocks::schema`) and
+text and marks, table cells, limits at their exact edges). The native schema (`colabschema`) and
 the browser fold validator both run it. `blocks-reference.py` is an independent model of the rules,
 not either implementation: `python3 blocks-reference.py` checks the file, `--write` regenerates it
 after review.
@@ -28,24 +28,21 @@ after review.
 blocks may carry (work, attachments, fromTemplate, a state, convertedAt, and an `html` holding the frozen legacy
 source of a converted page; a reverted page's emptied `blocks` root) and refuse (a template, a layout, convertedAt anywhere else). Each case is a content document run through the isolated decoder and through the
 browser fold's Worker. `block-attachments-v1.json` (written by the same script) holds the attachment rules of a batch on a page of blocks: which
-references it may add and which descriptors it may remove, run by the native `blocks::attachments` and the browser's
+references it may add and which descriptors it may remove, run by the Go `colabschema` and the browser's
 `admitAttachments`. `blocks-html-v1.json` holds pages of blocks with the HTML export renders for them; the
-native `blocks::html` writes it (`TMT_BLESS_VECTORS=1 cargo test -p tmt-colab blocks::html`) and the browser's
-`renderBlocks` must match it byte for byte.
+Go `RenderBlocksHTML` and the browser's `renderBlocks` must both match it byte for byte.
 
 `sections-v1.json` holds structured pages' `blocks` with the counted sections they make (#6619,
 #6687): nesting by level, counted and uncounted headings, `off` and a retired `done` that counts
 nothing (#6997), to-dos, waiting questions (a case's `waiting` lists the question blocks still
 unanswered, #6997), blocked callouts, pull request links (decided by the fold alone, `unchecked` when their
 facts would change the answer), deleted and card blocks, the 256-byte title cut and the 64-section
-bound. The serve's `sections.rs` and the open page's `liveSections` both run every case.
+bound. The open page's `liveSections` runs every case.
 
 `block-text-merge-v1.json` holds hand-derived cases of the three-way text merge of one block
 (`diff` hunks, `merges` with overlap `remote`, `mergesBoth` with overlap `both`), and
-`block-text-merge-generated-v1.json` 500 seeded random triples merged under both modes. The native
-merge (`blocks::merge`) and `textMerge` in `@tmt/colab-client` run both; the native test regenerates
-the second file and fails when it differs (`TMT_BLESS_VECTORS=1 cargo test -p tmt-colab
-merge_generated` rewrites it).
+`block-text-merge-generated-v1.json` 500 seeded random triples merged under both modes. The Go
+merge (`colabschema`) and `textMerge` in `@tmt/colab-client` run both.
 
 `page-change-v1.json` holds the rules of [ordered changes](../colab-v1.md#a-change) (#8101): `over` moves two
 changes of one text over each other, `pages` makes changes of one page in their stored order, with composed
@@ -67,7 +64,7 @@ strict selectors/creation-publication records and seals asset envelopes with
 Python cryptography over public RFC8032 fixture keys. Namespace and page-revision
 known answers include empty, own-only and paired-checkpoint/tail positions; these
 positions prove byte parity, not membership or reference authority.
-`attachment-v1.json` is shared by Rust model/isolated decoder and browser
+`attachment-v1.json` is shared by Go model and browser
 client/Worker tests, with exact canonical bytes, independent raw/envelope hashes,
 source/context/signature substitutions and descriptor/list bounds. The client
 differential gate executes the same codec/crypto cases in all three engines.
@@ -76,7 +73,7 @@ uses a throwaway virtualenv. Reference/history authority and live object callbac
 are subsequent #1853 slices, not established by these byte fixtures.
 
 `attachment-fence-reference.py` (stdlib only) independently frames the message-attachment
-fence; `attachment-fence-v1.json` is consumed by Rust `message_fence` and browser
+fence; `attachment-fence-v1.json` is consumed by the Go model and browser
 `messageFence`. Run it without `--write` to verify the frozen bytes.
 
 `ed25519-829.jsonl` retains all 148 cases from #829's
@@ -85,16 +82,16 @@ including nine accepted positives and mixed-order controls.
 `encoding-829.jsonl` retains the ten signed `cases` and five pairing `macCases`
 from #829's `evidence/encoding-vectors.json`. Their historical header/cut/chain
 schemas do not cover colab-v1 namespace changes and must not be used as current
-wire admission. Rust verifies their exact signatures/MACs and primitive framing.
+wire admission. Go verifies their exact signatures/MACs and primitive framing.
 Source evidence is read-only under `spikes/829-colab-crypto/` in the #829 worktree;
 [the accepted report](https://github.com/wkh237/tmt/issues/829#issuecomment-5933403999)
 records provenance and bounded conclusions.
 
 `model-reference.py` independently implements RFC5869 and LP framing with Python
-stdlib; Python cryptography supplies AES-GCM and Ed25519. It imports no Rust or
+stdlib; Python cryptography supplies AES-GCM and Ed25519. It imports no Go or
 browser implementation. `model-v1.json` freezes the new namespace header and cut,
 management digest, ciphertext and envelope hash. Python
-is needed only for deliberate regeneration/checking; ordinary Rust tests need no
+is needed only for deliberate regeneration/checking; ordinary Go tests need no
 Python dependency. A different Python/OpenSSL crypto implementation provides
 independent known answers, not proof of universal curve/renderer behavior.
 Browser interoperability and the three-engine
@@ -115,13 +112,13 @@ applying verified transitions remains a runtime caller responsibility.
 The same independent generator freezes `owner-member-v1.json`: valid owner-signed
 removal and role-change statements targeting the pinned owner are rejected, with
 accepted peer-target controls isolating the owner-binding rule from signature and
-payload admission. Rust and browser verifiers consume these exact envelopes.
+payload admission. Go and browser verifiers consume these exact envelopes.
 
 `unarchive-v1.json`, generated by the same independent Python authority oracle, freezes
-owner-signed archive/restore/deletion histories and their per-revision writable cuts. Native
-page policy and browser admission consume the same valid restores, repeated archive/restore,
+owner-signed archive/restore/deletion histories and their per-revision writable cuts. Browser
+admission consumes the valid restores, repeated archive/restore,
 active-page restore refusals and terminal-deletion refusals. Seeds are public fixture inputs;
-these vectors establish policy parity, while live socket and transaction tests establish
+no Go test reads the file, while live socket and transaction tests establish
 readmission, receipt replay and atomic retention behavior. Run `authority-reference.py` to
 check, or `--write` for deliberate regeneration after reviewing the oracle.
 
@@ -145,43 +142,33 @@ read-bound parity, not a live routed backend or current caller entitlement.
 `authority-v1.json` `linkDevice` and `linkHostedDevice` freeze a link's seed-derived device for
 each transport (the door, and the hosted cloud log): its ID, signing public key, and the exact
 link-issuer chain (fixed 0 to 2^53-1 validity window) with its digest. The two share no ID or key.
-The TypeScript client reproduces these bytes and the Rust model verifies them.
+The TypeScript client reproduces these bytes and the Go model verifies them.
 
 `authority-v1.json` `linkRulesToken` freezes the link's cloud admission token
 (`HKDF(linkSeed, LP("tmt-colab-link-rules-token-v1", space, linkId))`, unpadded base64url); the
-Rust model and the TypeScript client both reproduce it.
+Go model and the TypeScript client both reproduce it.
 
 `bridge-own-v1.json` freezes owner-signed membership logs (`bridge.add`, `device.revoke`) and
-sealed own/content envelopes of bridge streams, each case marked `admit` or `reject`. Native
-`tests/bridge_vectors.rs` replays every case in a real store, so a native `Invalid` and a browser
-`Objects.admit` rejection are asserted for the same bytes; `test/bridge-own.test.ts` replays
-them in the browser. It has no Python reference: the native fixture is the oracle, and the
-frozen envelopes use random AEAD nonces, so regeneration (`cargo test --test bridge_vectors
--- --ignored regenerate`) is a deliberate contract change that rewrites every byte.
+sealed own/content envelopes of bridge streams, each case marked `admit` or `reject`. The browser test
+`test/bridge-own.test.ts` replays every case; no Go test reads the file. It has no Python reference and
+nothing regenerates it: the removed Rust fixture wrote the frozen bytes.
 
 `fold-v1.json` freezes the owner fold (colab-v1, "Owner fold"): an owner-signed
 log (`member.add`, `bridge.add` and, per case, a `device.revoke` of the signer or of the covered
 device), the signer's and the covered device's owner-member chains, and catch-up frames (an anchor
 frame, then a fold frame), each case marked `admit` or `reject`. The browser test
-`test/fold-own.test.ts` replays every frame through `Admission` and `Objects`. Native
-`src/fold_vectors.rs` (a unit test, since signing a certificate is crate-private) replays the part
-the model decides: each fold's header and covered device, the anchor check, whether the signer's
-`device.revoke` lists the fold, and that a reader of today's thirteen-element header refuses a fold
-by its field count (`oldReader`). Native `tests/fold_vectors.rs` replays the cases through a real
-store: the chains are stored, each fold is written with `Store::fold` and read back through the
-owner snapshot, and the case's outcome must match; the two `advanceThenRevoke` cases are browser-only.
-Like the bridge vector it has no Python reference and its envelopes carry random AEAD nonces, so
-regeneration (`cargo test -p tmt-colab --lib fold_vectors::regenerate -- --ignored`) rewrites every
-byte.
+`test/fold-own.test.ts` replays every frame through `Admission` and `Objects`. The Go
+model test (`colabmodel/fold_test.go`) replays the part
+the model decides: each fold's header and covered device, the anchor check and whether the signer's
+`device.revoke` lists the fold.
+Like the bridge vector it has no Python reference, and nothing regenerates it.
 
 `link-author-v1.json` freezes owner-signed membership logs (`page.share`, `link.add`,
 `link.remove`), link-issued device chains (valid, forged, citing another statement, below the
 `link.add` revision, and the member/link issuer-kind swaps) and sealed own/content envelopes of
-those devices, each case marked `admit` or `reject`. Native `tests/link_author_vectors.rs`
-replays every case in a real store; `test/link-author.test.ts` replays the same bytes through the
-browser `Admission` and `Objects`. Like the bridge vector it has no Python reference and its
-envelopes carry random AEAD nonces, so regeneration (`cargo test --test link_author_vectors --
---ignored regenerate`) rewrites every byte.
+those devices, each case marked `admit` or `reject`. `test/link-author.test.ts` replays every case through the
+browser `Admission` and `Objects`; no Go test reads the file. Like the bridge vector it has no Python
+reference, and nothing regenerates it.
 
 `management-key-v1.json` is generated by the same authority oracle. It freezes
 space-bound, purpose-separated local management member ID and Ed25519/X25519
@@ -191,8 +178,8 @@ Keyring exposes only the derived public binding and admitted signing operations.
 
 `own-v1.json` freezes Yjs 13.6.32 update-v1 bytes at public test client ID 1264. Its
 `stateEncoding` is what a browser device publishes as its own checkpoint (the state encoding
-of the document holding its updates); native and browser decode it to the same projection.
-Both engines consume the same four-map projections, checkpoint/dependent tail,
+of the document holding its updates); the browser decodes it to the expected projection.
+The browser tests consume the four-map projections, checkpoint/dependent tail,
 deletion/tombstone-shaped data, JSON normalization and UTF-8 message-boundary cases.
 The 500-thread update is reused under two authenticated writer identities to prove
 the page-wide 1,000 limit; its dependent extra-thread update proves one-over denial.
@@ -203,7 +190,7 @@ Send/reply grammar. No Python or new runtime dependency is needed at test time.
 `checkpoint-v1.json` freezes raw update-v1 bytes produced by Yjs 13.6.32
 with public test client ID 1280. The checkpoint merges only that writer's original
 updates, retaining dependencies and delete sets; the retained tail requires that
-prefix. Browser Worker and isolated Rust decoder tests consume the identical
+prefix. Browser Worker tests consume the
 positive and malformed-body bytes. Signed browser fixtures separately bind
 interleaved namespace headers, prefix sequence/hash and revoked-device cuts;
 these fixtures do not establish native store pruning or mounted sync delivery.
@@ -218,7 +205,7 @@ asks for both (`standaloneBoth`). `design-marker-v1.json` pins the plain text te
 page uses the design system, for the renderer frame, the browser export and the native export.
 `page-list-v1.json` pins the [live page list](../colab-v1.md#live-page-list): the list tokens the held
 read accepts in its path, the revision tokens a row may carry, and how the browser reads a list or
-held reply for its revisions (`tests/socket.rs`, `test/page-list-feed.test.ts`).
+held reply for its revisions (`test/page-list-feed.test.ts`).
 
 `page-elements-v1.json` lists Colab's own page elements, which the design-system page check skips.
 
@@ -227,7 +214,7 @@ with Python stdlib and `cryptography` using public RFC 8032 test seeds.
 `publication-content-v1.json` freezes browser/native content and native own-namespace one- and
 two-entry jobs (the first four fixtures predate the own kind and are byte-identical), exact original
 envelope bytes, nested signature inputs and digests, all outcome variants and proposed
-local write/status DTOs. Rust consumes the frozen vectors without Python; running the
+local write/status DTOs. Go consumes the frozen vectors without Python; running the
 oracle checks them, and `--write` regenerates after review. These pure codec vectors do
 not establish transaction, authority, route, Save/CLI or recovery admission.
 
@@ -235,19 +222,19 @@ not establish transaction, authority, route, Save/CLI or recovery admission.
 check"). A case is a `source` (lines joined with a newline), the `admitted` questions,
 groups and review sections the page shows (`reviews` is omitted when a case has none), and the
 `findings` with reason codes. `scope:"parser"` cases run in the
-browser client (`inspectQuestions`, headless Chromium, the oracle) and in the Rust checker;
+browser client (`inspectQuestions`, headless Chromium, the oracle) and in the Go checker;
 `scope:"checker"` cases (attachment references, nesting depth) run in the checker only. Keep
 cases small: a payload of tens of KiB belongs in a unit test that builds it, since every tool
-that reads the repository reads this file. Findings are compared as a set by `(element, ordinal, code)`; `line` is asserted by Rust
+that reads the repository reads this file. Findings are compared as a set by `(element, ordinal, code)`; `line` is asserted by Go
 alone, as the DOM has none. The `limits` block must equal each side's named constants. Edit the
 cases by hand and run both runners: the file has no independent generator, because the browser
 is the oracle.
 
 `project-name-v1.json` holds the project name grammar (colab-v1, "Projects"): `valid` and
-`invalid` names, written with `\u` escapes where the character is invisible. The owner store
-(`projects::valid`) and the browser (`projectNameError`) each read it, so the two cannot drift: the
+`invalid` names, written with `\u` escapes where the character is invisible. The browser
+test (`projectNameError`) reads it; the owner store has the same rule in `ValidProject`, whose tests do not read the file. The
 grammar is Unicode `White_Space` (not JavaScript `\s`, which also takes U+FEFF) and Unicode
-control characters. Edit the cases by hand and run both tests.
+control characters. Edit the cases by hand and keep both sides equal.
 
 `subpage-batch-v1.json` lists request bodies of `subpage.createBatch` and whether each is admitted
 (#8182, colab-v1 "Work"). The serve and the browser both run it. The page and byte limits are tested
@@ -260,5 +247,5 @@ both read it.
 
 `page-icon-v1.json` holds the page icon grammar (#6997, colab-v1 "Page icon"): one emoji of at
 most 32 UTF-8 bytes, with VS16, skin tones, ZWJ sequences, flag pairs, keycaps and subdivision
-flags, and the near misses each side must refuse. The serve's decoder (`page_state::valid_icon`)
+flags, and the near misses each side must refuse. The serve's decoder (`colabschema`)
 and the browser's fold (`validPageIcon`) each read it. Edit the cases by hand and run both tests.

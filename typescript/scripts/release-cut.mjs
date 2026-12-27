@@ -272,9 +272,23 @@ export function readCutRange(git, previous, cut) {
 }
 
 const failedDraft = (release) =>
-  release.draft && release.assets?.some((asset) => asset.name === 'verification-failed.json');
+  release.draft &&
+  release.assets?.some((asset) => asset.name === 'verification-failed.json') &&
+  !release.assets.some((asset) => asset.name === 'publication-held.json');
 
-/** All drafts/tags reserve numbers; non-failed allocated ancestors delimit work, published ancestors delimit notes. */
+// Only these gates can be proved again by an independent cut. Channel, migration
+// and any new gate need an owner decision before another allocation.
+const replaceableHolds = new Set([
+  'commit',
+  'main',
+  'immutability',
+  'monotonic',
+  'colab', // Earlier holds survive the product rename.
+  'page',
+  'upgrade',
+]);
+
+/** All drafts/tags reserve numbers. Published ancestors delimit notes. */
 function ownCutHistory({ releases, product, cut, git, excludeTag = '' }) {
   const { tagPrefix } = releasePolicy(product);
   // Snapshot each product again on revalidation. Direct commit tags need no
@@ -302,6 +316,10 @@ function ownCutHistory({ releases, product, cut, git, excludeTag = '' }) {
       sha: release.target_commitish,
       published: !release.draft,
       failed: failedDraft(release),
+      holdGate:
+        release.draft && release.assets?.some(({ name }) => name === 'publication-held.json')
+          ? release.holdGate
+          : undefined,
     });
   }
   const ordered = [...allocated.values()].sort((a, b) =>
@@ -309,6 +327,7 @@ function ownCutHistory({ releases, product, cut, git, excludeTag = '' }) {
   );
   let previous = null;
   let previousAllocated = null;
+  let newer = null;
   // Main cuts usually lie on one chain. Its first-parent order proves ancestry in
   // both directions, unlike a topological sort of a DAG. Bound stdout (< 1 MiB)
   // and ask Git directly for side branches, older history and missing objects.
@@ -340,7 +359,16 @@ function ownCutHistory({ releases, product, cut, git, excludeTag = '' }) {
       if (entry.tagged) throw new Error('Missing product tag commit.');
       continue;
     }
-    if (!isAncestor(sha, cut)) continue;
+    if (!isAncestor(sha, cut)) {
+      if (!newer && !previousAllocated && isAncestor(cut, sha)) newer = { tag: entry.tag, sha };
+      continue;
+    }
+    // A hold at this cut still delimits work. A hold ahead still prevents rollback.
+    if (entry.holdGate && sha !== cut) {
+      if (entry.sha !== sha || !replaceableHolds.has(entry.holdGate))
+        throw new Error(`Publication hold on ${entry.tag} requires owner review.`);
+      continue;
+    }
     if (!previous && entry.published) previous = { tag: entry.tag, sha };
     if (
       !previousAllocated ||
@@ -352,6 +380,8 @@ function ownCutHistory({ releases, product, cut, git, excludeTag = '' }) {
     highestVersion: ordered[0] && versionOfTag(ordered[0].tag, product),
     previous,
     previousAllocated,
+    // The product's newest cut, when it lies ahead of this one.
+    ...(newer ? { newer } : {}),
   };
 }
 
@@ -392,7 +422,12 @@ export function releaseCutHistory({ releases, product, cut, git, excludeTag = ''
       }
     }
   }
-  return { highestVersion, previous: inherited.previous, previousAllocated };
+  return {
+    highestVersion,
+    previous: inherited.previous,
+    previousAllocated,
+    ...(own.newer || inherited.newer ? { newer: own.newer ?? inherited.newer } : {}),
+  };
 }
 
 export async function planReleaseCuts({
@@ -460,6 +495,15 @@ export async function planReleaseCuts({
           status: 'already-cut',
           reason:
             'This component already has a release cut at X; later main cuts remain independent.',
+        });
+        components.push(row);
+        continue;
+      }
+      // A version never goes up while its source goes back.
+      if (history.newer) {
+        Object.assign(row, {
+          status: 'not-newer',
+          reason: `${history.newer.tag} was cut from the newer commit ${history.newer.sha}; no later commit has a green full run yet.`,
         });
         components.push(row);
         continue;

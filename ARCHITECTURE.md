@@ -175,16 +175,16 @@ verification uses Vite's emitted metadata, kept outside served and archived inve
 
 ### Main release cuts
 
-A release is a product-prefixed tag on a main commit. `release.yml` admits main
-pushes by cadence, with a deferred cut after a cadence skip, hourly backup and manual dispatch. Each allocated tag owns an
+A release is a product-prefixed tag on a main commit. `release.yml` admits green
+main runs by cadence, with a deferred cut after a cadence skip, hourly backup and manual dispatch. Each allocated tag owns an
 independent pipeline; allocation, failed-draft replacement and predecessor history are in
 the [main-cut reference](.agents/skills/tmt-release/references/main-cuts.md#cut-allocation).
 
 Build-time version injection belongs to the [main-cut reference](.agents/skills/tmt-release/references/main-cuts.md#cut-and-source-tooling).
 
-Notes, migration comparison and breaking authorization share the newest published
-ancestor. Drafts never advance published evidence. Tags become immutable after all gates
-pass; only the CLI converges latest to its highest publication.
+Notes, migration comparison and breaking authorization share the newest published ancestor.
+Trusted main scopes Pages failures only from complete acceptance evidence bound to the cut, run and attempt.
+Drafts never advance published evidence. Tags become immutable after all gates pass. Only CLI converges latest to its highest publication.
 
 The [release skill](.agents/skills/tmt-release/SKILL.md#main-cut-authorization) owns publication authorization and product activation; the [main-cut reference](.agents/skills/tmt-release/references/main-cuts.md#publication-gates-and-recovery) owns gates and recovery.
 

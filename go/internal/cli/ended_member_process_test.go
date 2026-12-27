@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
@@ -23,6 +24,22 @@ func newBuiltInWorld(t *testing.T, name string) *restartWorld {
 	tmt := filepath.Join(t.TempDir(), flavor.Binary)
 	buildPrivateFixture(t, t.Context(), tmt, "../../cmd/tmt")
 	return newBuiltInWorldOf(t, name, tmt)
+}
+
+// keepPathInLoginShells gives the world's login shells its own PATH. The start
+// files of a computer may put their folders first, as macOS does with Homebrew's,
+// and a provider named there would then be the person's real one.
+func (w *restartWorld) keepPathInLoginShells() {
+	w.t.Helper()
+	profile := "PATH=" + core.CommandWord(w.path) + "; export PATH\n"
+	if err := os.WriteFile(filepath.Join(w.dir, ".profile"), []byte(profile), 0o600); err != nil {
+		w.t.Fatal(err)
+	}
+	got, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-lc", `printf %s "$PATH"`},
+		Env: w.env, Dir: w.dir, Timeout: 10 * time.Second, MaxOut: 64 << 10})
+	if err != nil || got.ExitCode != 0 || string(got.Stdout) != w.path {
+		w.t.Fatalf("a login shell looks for programs in %q, want %q: %v", got.Stdout, w.path, err)
+	}
 }
 
 // newBuiltInWorldOf starts the member with its own link to the program built.
@@ -47,6 +64,7 @@ func newBuiltInWorldOf(t *testing.T, name, built string) *restartWorld {
 	buildPrivateFixture(t, t.Context(), filepath.Join(bin, "claude"), "../../test/fixtures/fakeagent")
 	w := newRestartWorldIn(t, world, tmt, bin)
 	w.env = append(w.env, "SHELL=/bin/sh", "TERM=xterm-256color")
+	w.keepPathInLoginShells()
 	w.run(0, "run", "--save", "--host", "pty", name, "claude")
 	t.Cleanup(func() {
 		// The test's own context has ended by now.

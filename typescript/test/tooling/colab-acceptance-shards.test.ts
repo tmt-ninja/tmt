@@ -24,6 +24,16 @@ const acceptance = 'extensions/tmt-colab/typescript/app/acceptance';
 
 describe('Pages acceptance shards', () => {
   const files = listAcceptanceFiles();
+  it('requires an explicit publication hold decision for every acceptance spec', async () => {
+    const { SPEC_HOLDS } = await import(
+      new URL('../../scripts/publication-colab.mjs', import.meta.url).href
+    );
+    for (const file of files) {
+      const holds = SPEC_HOLDS['acceptance/' + file];
+      expect(holds, file).toContain('page');
+      if (holds.length > 1) expect(holds, file).toContain('remote');
+    }
+  });
   const weights = loadShardWeights();
   const sorted = (list: readonly string[]) => [...list].sort();
 

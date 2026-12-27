@@ -7,12 +7,13 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { writeExecutable } from '../support/executable-fixture.mjs';
 
 const script = fileURLToPath(new URL('../../../scripts/browser-slot.sh', import.meta.url));
@@ -83,34 +84,51 @@ const finish = (run: Run) => {
 };
 const order = () => readFileSync(path.join(root, 'order'), 'utf8').trim().split('\n');
 /** The Mac's readings, faked: no test may turn a real display off. */
-const mac = (now: { minutes: number; idleSeconds: number; held: number }) => {
-  executable(
-    path.join('mac', 'pmset'),
-    `case "$*" in
-  -g) echo ' sleep 0'; echo ' displaysleep         ${now.minutes}' ;;
-  '-g assertions') echo '   PreventUserIdleDisplaySleep    ${now.held}' ;;
-  *) echo "$*" >>"${root}/pmset.log" ;;
-esac`
+const mac = (now: { minutes: number; idleSeconds: number; held: number }) =>
+  writeFileSync(
+    path.join(root, 'mac', 'values'),
+    `${now.minutes} ${now.idleSeconds} ${now.held}\n`
   );
-  executable(path.join('mac', 'ioreg'), `echo '      "HIDIdleTime" = ${now.idleSeconds}000000000'`);
-};
 /** The host's load, memory pressure level and GiB free on /, faked, on a host of 8 cores. */
 const reading = (load: number, level: number, free: number | string = 500) =>
   writeFileSync(path.join(root, 'reading'), `${load} 8 ${level} ${free}`);
 const executable = (file: string, body: string) =>
   writeExecutable(path.join(root, file), `#!/bin/sh\n${body}\n`, 0o755);
 
+/**
+ * The default tools, published once and read-only. Every case links to them, and a tool finds
+ * its case's folder by the path of that link. `executable` replaces the link with the case's own file.
+ */
+let tools: string;
+const defaults = ['mac/pmset', 'mac/ioreg', 'gate', 'ps', 'tmt'];
+beforeAll(() => {
+  tools = mkdtempSync(path.join(os.tmpdir(), 'browser-slot-tools-'));
+  mkdirSync(path.join(tools, 'mac'));
+  const tool = (file: string, body: string) =>
+    writeExecutable(path.join(tools, file), `#!/bin/sh\nroot=\${0%/*}\n${body}\n`, 0o555);
+  const values = 'read -r minutes idle held <"$root/values"';
+  tool(
+    'mac/pmset',
+    `${values}
+case "$*" in
+  -g) echo ' sleep 0'; echo " displaysleep         $minutes" ;;
+  '-g assertions') echo "   PreventUserIdleDisplaySleep    $held" ;;
+  *) echo "$*" >>"\${root%/mac}/pmset.log" ;;
+esac`
+  );
+  tool('mac/ioreg', `${values}\necho "      \\"HIDIdleTime\\" = \${idle}000000000"`);
+  tool('gate', `[ ! -f "$root/busy" ] || { echo 'WAIT load1 99'; exit 1; }\necho GO`);
+  // Real processes, but only this test's: the host's own browsers stay out of it.
+  tool('ps', `ps "$@" | awk -v own="$root/" -v self="$PPID" 'index($0, own) || $1 == self'`);
+  tool('tmt', `echo "$*" >>"$root/talk.log"`);
+});
+afterAll(() => rmSync(tools, { recursive: true, force: true }));
+
 beforeEach(() => {
   root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'browser-slot-')));
   mkdirSync(path.join(root, 'go', 'bin'), { recursive: true });
   mkdirSync(path.join(root, 'mac'));
-  executable('gate', `[ ! -f "${root}/busy" ] || { echo 'WAIT load1 99'; exit 1; }\necho GO`);
-  // Real processes, but only this test's: the host's own browsers stay out of it.
-  executable(
-    'ps',
-    `ps "$@" | awk -v own="${root}/" -v self="$PPID" 'index($0, own) || $1 == self'`
-  );
-  executable('tmt', `echo "$*" >>"${root}/talk.log"`);
+  for (const tool of defaults) symlinkSync(path.join(tools, tool), path.join(root, tool));
   mac({ minutes: 10, idleSeconds: 0, held: 0 });
   env = {
     ...process.env,
@@ -363,7 +381,7 @@ describe('heavy slots', () => {
 
   it('gives no new place while a browser run waits at the host gate', async () => {
     env.TMT_BROWSER_SLOT_GATE_WAIT = '600';
-    executable('busy', '');
+    writeFileSync(path.join(root, 'busy'), '');
     /** Holds the browser slot and waits at the gate; only it gets the faked process list. */
     const waiting = async (seat: string) => {
       env.TMT_BROWSER_SLOT_PS = path.join(root, 'ps');
@@ -528,7 +546,7 @@ describe('heavy slots', () => {
 
   it('starts a quick job while a browser run waits at the host gate', async () => {
     env.TMT_BROWSER_SLOT_GATE_WAIT = '600';
-    executable('busy', '');
+    writeFileSync(path.join(root, 'busy'), '');
     env.TMT_BROWSER_SLOT_PS = path.join(root, 'ps');
     const web = held('web');
     delete env.TMT_BROWSER_SLOT_PS;
@@ -598,7 +616,7 @@ describe('heavy slots', () => {
 
   /** A browser run at a busy gate; only it gets the faked process list. */
   const atGate = (seat: string) => {
-    executable('busy', '');
+    writeFileSync(path.join(root, 'busy'), '');
     env.TMT_BROWSER_SLOT_PS = path.join(root, 'ps');
     const run = held(seat);
     delete env.TMT_BROWSER_SLOT_PS;
@@ -627,7 +645,7 @@ describe('heavy slots', () => {
     ['behind the next one when it is alone in its rank', ['--rank', '1'], ['b', 'a', 'c']],
   ])('a run that does not get a calm host steps back %s', async (_name, rank, served) => {
     executable('gate', `[ "$2" != --calm ] || [ ! -f "${root}/busy" ] || exit 1\necho GO`);
-    executable('busy', '');
+    writeFileSync(path.join(root, 'busy'), '');
     env.TMT_BROWSER_SLOT_PS = path.join(root, 'ps');
     env.TMT_BROWSER_SLOT_GATE_WAIT = '0.2';
     // All three stand in line before the first of them asks the gate.
@@ -654,7 +672,7 @@ describe('heavy slots', () => {
     const two = await twoHeld();
     const waiter = heavyHeld('waiter');
     await waiter.saw('no heavy place free');
-    executable('busy', '');
+    writeFileSync(path.join(root, 'busy'), '');
     env.TMT_BROWSER_SLOT_PS = path.join(root, 'ps');
     env.TMT_BROWSER_SLOT_GATE_WAIT = '1';
     env.TMT_BROWSER_SLOT_TURN = '600';
@@ -887,7 +905,7 @@ describe('browser slot', () => {
   });
 
   it('starts nothing when the host gate refuses or is missing', async () => {
-    writeExecutable(path.join(root, 'busy'), '', 0o644);
+    writeFileSync(path.join(root, 'busy'), '');
     const busy = held('a');
     expect(await busy.exit).toBe(3);
     expect(busy.out()).toContain('WAIT load1 99');
