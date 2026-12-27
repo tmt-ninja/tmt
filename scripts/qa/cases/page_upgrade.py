@@ -395,6 +395,9 @@ def page819(w):
         print('Core', core, 'before Page replacement',expected,flush=True)
         code,out = w.tmt('extension','upgrade','page','--to',page,'--yes',timeout=300)
         if code: raise Failed(plain(out)[-900:])
+        hint = ' '.join(plain(out).split())
+        w.check('tmt page stop' in hint and 'tmt page serve --background' in hint,
+                'upgrade shows both service restart commands', hint[-700:])
         del expected['colab']
         expected['page'] = page
         require_mix(w,expected)
@@ -404,12 +407,22 @@ def page819(w):
         w.check('tmt-page' in now and 'tmt-colab' not in now and 'tmt-design-system' in now,'managed skills transferred')
         w.check(w.must('page','skill').startswith('---\nname: tmt-page\n'),'embedded skill')
         same(w,made,before)
+        for device in DEVICES:
+            seen = browser('look', device=device, words=WORDS)
+            w.check(seen.get('seen'), f'{device} open page still visible before restart', seen.get('error'))
+        w.must('page','stop')
+        w.must('page','serve','--background')
+        until('Page after replacement',lambda: answer(w,'page','block','ls',pid,'--all'),30,fault=Failed)
+        same(w,made,before)
         devices_go_on(w,browser,made,old)
         link = w.home + '/.local/bin/tmt-page'
         current = os.path.realpath(link)
         w.must('page','stop')
+        driver = w.home + '/.local/bin/tmt'
+        if current == retained or not all(os.access(path, os.X_OK) for path in (driver,current,retained)):
+            raise Failed('Expected Core and two distinct executable releases')
         def invoke(binary,*args):
-            code,out = w.run(binary,*args,'--json')
+            code,out = w.run(binary,*args,'--json',env={'TMT_EXECUTABLE':driver})
             if code: raise Failed(out[-500:])
             return json.JSONDecoder().raw_decode(out[out.index('{'):])[0]
         def rows(binary):
