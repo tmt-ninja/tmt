@@ -284,12 +284,28 @@ describe('shared release runtime proof contracts (#6052)', () => {
     expect(() => assertRemoteCommands('  serve  Serve')).toThrow('missing pair');
     const source = path.resolve(import.meta.dirname, '../../../extensions/tmt-colab');
     const references = readColabReferences(source);
-    const skill = readFileSync(path.join(source, 'skills/tmt-colab/SKILL.md'), 'utf8');
+    const skill = readFileSync(path.join(source, 'skills/tmt-page/SKILL.md'), 'utf8');
+    expect(skill).toMatch(/^---\nname: tmt-page\n/);
+    expect(Object.keys(references)).toEqual(['tmt-design-system']);
     expect(() => assertColabReferences(skill, references)).not.toThrow();
+    const archive = mkdtempSync(path.join(tmpdir(), 'old-page-skill-'));
+    try {
+      const old = path.join(archive, 'skills', 'tmt-colab');
+      mkdirSync(path.join(old, 'references'), { recursive: true });
+      writeFileSync(path.join(old, 'SKILL.md'), 'Read `tmt colab skill editing`.');
+      writeFileSync(path.join(old, 'references', 'editing.md'), 'Earlier guide');
+      const previous = readColabReferences(archive);
+      expect(previous).toEqual({ editing: 'Earlier guide' });
+      expect(
+        assertColabReferences(readFileSync(path.join(old, 'SKILL.md'), 'utf8'), previous)
+      ).toEqual(['editing']);
+    } finally {
+      rmSync(archive, { recursive: true, force: true });
+    }
     const missing = { ...references };
     delete missing['tmt-design-system'];
     expect(() =>
-      assertColabReferences('Read `tmt colab skill tmt-design-system`.', missing)
+      assertColabReferences('Read `tmt page skill tmt-design-system`.', missing)
     ).toThrow('tmt-design-system');
     expect(() => assertColabReferences(skill, { ...references, unmentioned: 'bytes' })).toThrow(
       'unmentioned'

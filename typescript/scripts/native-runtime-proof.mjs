@@ -343,7 +343,7 @@ export async function verifyNativeRuntime({
 }
 
 /**
- * What `tmt colab skill <name>` prints and the archive also carries: a companion skill beside
+ * What `tmt page skill <name>` prints and the archive also carries: a companion skill beside
  * the root one (#5961), and in earlier archives a reference under skills/tmt-colab/references.
  */
 export function readColabReferences(artifactRoot) {
@@ -354,7 +354,10 @@ export function readColabReferences(artifactRoot) {
     assert(!Object.hasOwn(references, name), `Duplicate Colab archive reference: ${name}`);
     references[name] = fs.readFileSync(file, 'utf8');
   };
-  const referenceRoot = path.join(skills, 'tmt-colab', 'references');
+  const rootSkill = fs.existsSync(path.join(skills, 'tmt-page', 'SKILL.md'))
+    ? 'tmt-page'
+    : 'tmt-colab';
+  const referenceRoot = path.join(skills, rootSkill, 'references');
   if (fs.existsSync(referenceRoot))
     for (const name of fs.readdirSync(referenceRoot)) {
       assert(name.endsWith('.md'), `Invalid Colab archive reference name: ${name}`);
@@ -362,7 +365,7 @@ export function readColabReferences(artifactRoot) {
     }
   if (fs.existsSync(skills))
     for (const name of fs.readdirSync(skills))
-      if (name !== 'tmt-colab' && fs.existsSync(path.join(skills, name, 'SKILL.md')))
+      if (name !== rootSkill && fs.existsSync(path.join(skills, name, 'SKILL.md')))
         add(name, path.join(skills, name, 'SKILL.md'));
   return references;
 }
@@ -375,7 +378,7 @@ export function assertRemoteCommands(help, subject = 'Native runtime') {
 export function assertColabReferences(skill, references, subject = 'Native runtime') {
   const names = [
     ...new Set(
-      [...skill.matchAll(/`tmt colab skill ([a-z][a-z0-9-]*)`/g)].map((match) => match[1])
+      [...skill.matchAll(/`tmt (?:page|colab) skill ([a-z][a-z0-9-]*)`/g)].map((match) => match[1])
     ),
   ];
   for (const name of names)
@@ -425,7 +428,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const source = path.join(root, 'extensions/tmt-colab');
     const references = readColabReferences(source);
     assertColabReferences(
-      fs.readFileSync(path.join(source, 'skills/tmt-colab/SKILL.md'), 'utf8'),
+      fs.readFileSync(path.join(source, 'skills/tmt-page/SKILL.md'), 'utf8'),
       references,
       'Source Colab'
     );

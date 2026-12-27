@@ -7,7 +7,7 @@ import path from 'node:path';
 const repository = new URL('../../../../../', import.meta.url);
 const generator = 'extensions/tmt-colab/scripts/generate-page-style.mjs';
 const skillFile = 'extensions/tmt-colab/guides/page-style.md';
-const rootSkillFile = 'extensions/tmt-colab/skills/tmt-colab/SKILL.md';
+const rootSkillFile = 'extensions/tmt-colab/skills/tmt-page/SKILL.md';
 const tokenFile = 'design/tokens/tokens.json';
 const begin = '<!-- BEGIN generated page style -->';
 const end = '<!-- END generated page style -->';

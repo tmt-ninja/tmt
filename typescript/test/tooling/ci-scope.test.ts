@@ -1274,7 +1274,7 @@ describe('native dependency notices selection', () => {
       'extensions/tmt-colab/Dockerfile',
       'extensions/tmt-colab/scripts/build-container.sh',
       'extensions/tmt-colab/scripts/container-recovery.mjs',
-      'extensions/tmt-colab/skills/tmt-colab/SKILL.md',
+      'extensions/tmt-colab/skills/tmt-page/SKILL.md',
       'extensions/tmt-colab/typescript/app/src/main.tsx',
       'extensions/tmt-colab/typescript/colab-client/src/index.ts',
       'extensions/tmt-remote/typescript/remote-client/src/registered-doors.ts',
@@ -2180,7 +2180,7 @@ describe('component map', () => {
     expect(explainCiSelection([rust], colab)[0].rule).toBe('native-source');
     expect(selectNativeScope([rust], colab)).toBe('tmt-colab');
     for (const unmapped of [
-      'extensions/tmt-colab/skills/tmt-colab/SKILL.md',
+      'extensions/tmt-colab/skills/tmt-page/SKILL.md',
       'extensions/tmt-colab/contracts/vectors/authority-v1.json',
     ]) {
       expect(explainCiSelection([unmapped], colab)[0], unmapped).toMatchObject({
@@ -2656,7 +2656,7 @@ describe('Colab browser-only native scope', () => {
   it.each([
     'rust/crates/tmt-core/src/lib.rs',
     'go/internal/adapters/colab/serve/assets.go',
-    'extensions/tmt-colab/skills/tmt-colab/SKILL.md',
+    'extensions/tmt-colab/skills/tmt-page/SKILL.md',
     'extensions/tmt-colab/guides/editing.md',
     'extensions/tmt-colab/contracts/vectors/authority-v1.json',
     'extensions/tmt-colab/typescript/colab-client/src/link.ts',
@@ -2799,7 +2799,7 @@ describe('Colab contract prose native scope', () => {
     'extensions/tmt-colab/contracts-other/colab-v1.md',
     'extensions/tmt-colab-other/contracts/colab-v1.md',
     'go/internal/adapters/colab/serve/assets.go',
-    'extensions/tmt-colab/skills/tmt-colab/SKILL.md',
+    'extensions/tmt-colab/skills/tmt-page/SKILL.md',
     'rust/crates/tmt-core/src/lib.rs',
     'unknown/new-input',
   ])('keeps %s full, alone or mixed with contract prose', (file) => {
@@ -2975,7 +2975,7 @@ describe('Colab real-binary acceptance selection', () => {
     for (const path of prose) expect(select(path), path).toBe(false);
     // Skills are embedded by build-colab.sh, so they stay selected.
     for (const path of [
-      'extensions/tmt-colab/skills/tmt-colab/SKILL.md',
+      'extensions/tmt-colab/skills/tmt-page/SKILL.md',
       'extensions/tmt-digest/skills/tmt-digest/SKILL.md',
     ])
       expect(select(path), path).toBe(true);
@@ -6367,7 +6367,7 @@ describe('required CI gate', () => {
       'sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist rust/target/debug/tmt-colab "$(cat go/internal/colabcmd/VERSION)"'
     );
     expect(debugFixtures?.body).toContain(
-      'rust/target/debug/tmt-colab skill | cmp - extensions/tmt-colab/skills/tmt-colab/SKILL.md'
+      'rust/target/debug/tmt-colab skill | cmp - extensions/tmt-colab/skills/tmt-page/SKILL.md'
     );
     expect(debugFixtures?.body).not.toContain('recording-cli-fixture');
     // Both scopes prepare all official extension archives, including Digest (#5182).

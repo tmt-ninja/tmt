@@ -192,7 +192,7 @@ await withNativeArtifact(values.archive, metadata, async (artifactRoot) => {
         : undefined,
     colabSkill:
       values.product === 'colab'
-        ? fs.readFileSync(path.join(values.skills, 'tmt-colab', 'SKILL.md'), 'utf8')
+        ? fs.readFileSync(path.join(values.skills, 'tmt-page', 'SKILL.md'), 'utf8')
         : undefined,
     colabReferences: values.product === 'colab' ? readColabReferences(artifactRoot) : {},
     profileContent: 'Persisted by native archive',

@@ -706,7 +706,7 @@ jobs:
           # The bundles only: Code quality runs the app's generator and type checks on every commit.
           (cd typescript && pnpm --filter @tmt/colab-app --fail-if-no-match build:bundles)
           sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist rust/target/debug/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
-          rust/target/debug/tmt-colab skill | cmp - extensions/tmt-colab/skills/tmt-colab/SKILL.md
+          rust/target/debug/tmt-colab skill | cmp - extensions/tmt-colab/skills/tmt-page/SKILL.md
       - name: Build the shipped Go CLI and its process fixtures
         run: |
           set -euo pipefail
