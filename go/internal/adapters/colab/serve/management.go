@@ -124,6 +124,11 @@ func (s *Server) applyManagement(ctx context.Context, r colabmodel.ManagementReq
 				return nil, colabstore.ErrInvalid
 			}
 			return s.setTemplateDefault(ctx, r.OperationID, payload)
+		case "project.manage":
+			if r.ExpectedRevision != "" || r.Page != colabmodel.SpaceScopePage {
+				return nil, colabstore.ErrInvalid
+			}
+			return s.manageProject(ctx, r.OperationID, payload)
 		case "page.new":
 			if r.ExpectedRevision != "" || r.Page != colabmodel.SpaceScopePage {
 				return nil, colabstore.ErrInvalid
@@ -178,7 +183,10 @@ func (s *Server) manageFailed(w http.ResponseWriter, err error) {
 		status, code = 409, spaceFull
 	case errors.Is(err, colabstore.ErrCapacity):
 		status, code = 503, "CAPACITY"
-	case errors.Is(err, colabstore.ErrInvalid), errors.Is(err, colabmodel.ErrInvalid):
+	case errors.Is(err, colabstore.ErrPrefixIssued):
+		status, code = 409, "PROJECT_PREFIX_ISSUED"
+	case errors.Is(err, colabstore.ErrInvalid), errors.Is(err, colabmodel.ErrInvalid),
+		errors.Is(err, colabstore.ErrProjectNotFound), errors.Is(err, colabstore.ErrWorkItemNotFound):
 		status, code = 400, "INVALID"
 	}
 	respond(w, status, object{"code": code})
@@ -236,6 +244,102 @@ func (s *Server) displayOnly(ctx context.Context, operation, page string, payloa
 		}
 	}
 	return s.owner.Store.SetProjects(ctx, change.Pages)
+}
+
+// manageProject changes the space's projects, or reads or moves one project's
+// order, by the rules of the command line. It names no page.
+func (s *Server) manageProject(ctx context.Context, id string, payload []byte) (any, error) {
+	var kind struct {
+		Action string `json:"action"`
+	}
+	if json.Unmarshal(payload, &kind) != nil {
+		return nil, colabstore.ErrInvalid
+	}
+	change := ProjectSetting{Space: s.Space(), Action: kind.Action}
+	var err error
+	switch kind.Action {
+	case "create", "delete":
+		var v struct {
+			Action string `json:"action"`
+			Name   string `json:"name"`
+		}
+		err = strict(payload, &v)
+		change.Name = v.Name
+	case "rename":
+		var v struct {
+			Action string `json:"action"`
+			Name   string `json:"name"`
+			To     string `json:"to"`
+		}
+		err = strict(payload, &v)
+		change.Name, change.Value = v.Name, v.To
+	case "prefix", "create-with-prefix":
+		var v struct {
+			Action string `json:"action"`
+			Name   string `json:"name"`
+			Prefix string `json:"prefix"`
+		}
+		err = strict(payload, &v)
+		change.Name, change.Value = v.Name, v.Prefix
+	case "pins":
+		var v struct {
+			Action string   `json:"action"`
+			Names  []string `json:"names"`
+		}
+		err = strict(payload, &v)
+		change.Names = v.Names
+	case "order-show", "order-move":
+		return s.manageOrder(ctx, id, kind.Action == "order-move", payload)
+	default:
+		return nil, colabstore.ErrInvalid
+	}
+	if err != nil {
+		return nil, colabstore.ErrInvalid
+	}
+	if err := s.setProject(ctx, change); err != nil {
+		return nil, err
+	}
+	c, err := s.owner.Store.Catalog(ctx, s.owner.Key)
+	if err != nil {
+		return nil, err
+	}
+	return object{"operationId": id, "membershipHead": object{"revision": c.Revision, "statementHash": c.StatementHash}}, nil
+}
+
+func (s *Server) manageOrder(ctx context.Context, id string, move bool, payload []byte) (any, error) {
+	var v struct {
+		Action   string          `json:"action"`
+		Name     string          `json:"name"`
+		Revision *int64          `json:"revision"`
+		Item     string          `json:"item"`
+		Position json.RawMessage `json:"position"`
+	}
+	if strict(payload, &v) != nil || move != (v.Revision != nil) || move != (v.Item != "") || move != (v.Position != nil) {
+		return nil, colabstore.ErrInvalid
+	}
+	req := OrderRequest{Project: v.Name, Item: v.Item}
+	if move {
+		req.Revision = *v.Revision
+		var before struct {
+			Before string `json:"before"`
+		}
+		switch {
+		case json.Unmarshal(v.Position, &req.Position) == nil && (req.Position == "last" || req.Position == "unrank"):
+		case strict(v.Position, &before) == nil && before.Before != "":
+			req.Position, req.Before = "before", before.Before
+		default:
+			return nil, colabstore.ErrInvalid
+		}
+	}
+	reply, err := s.workOrder(ctx, req, true)
+	if err != nil {
+		return nil, err
+	}
+	out := object{"operationId": id, "projectOrder": reply.Current}
+	if move {
+		out["conflict"] = reply.Conflict
+	}
+	return out, nil
 }
 
 // membershipHead is the owner's current membership head, read through the

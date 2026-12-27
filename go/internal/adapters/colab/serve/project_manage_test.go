@@ -1,0 +1,130 @@
+package serve
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+)
+
+// The browser's project.manage follows the rules of the command line, names
+// no page, and never changes a page (#9686).
+func TestABrowserManagesTheSpacesProjects(t *testing.T) {
+	f := start(t)
+	f.register(t, 2)
+	n := 100
+	send := func(payload object, want int) object {
+		t.Helper()
+		n++
+		var got object
+		must(t, json.Unmarshal(f.request(t, "POST", BrowserManagementPath, f.signedSpaceRequest(t, "project.manage", id(n), payload), device(t, 2), want), &got))
+		if want == 200 && got["operationId"] != id(n) {
+			t.Fatal(got)
+		}
+		return got
+	}
+	ok := func(payload object) {
+		t.Helper()
+		got := send(payload, 200)
+		head, _ := got["membershipHead"].(object)
+		if _, text := head["revision"].(string); len(got) != 2 || len(head) != 2 || !text {
+			t.Fatal(got)
+		}
+	}
+	refused := func(payload object, status int, code string) {
+		t.Helper()
+		if got := send(payload, status); got["code"] != code {
+			t.Fatal(payload, got)
+		}
+	}
+	projects := func() string {
+		t.Helper()
+		c, err := f.Catalog(t.Context())
+		must(t, err)
+		page := []string{}
+		if len(c.Pages) == 1 {
+			page = c.Pages[0].Projects
+		}
+		return fmt.Sprint(c.Projects, page, c.Pins.Names)
+	}
+	is := func(want string) {
+		t.Helper()
+		if got := projects(); got != want {
+			t.Fatalf("projects %s, want %s", got, want)
+		}
+	}
+	// A space with no page yet can have a project.
+	ok(object{"action": "create", "name": "research"})
+	ok(object{"action": "create", "name": "research"})
+	is("[research] [] []")
+	f.create(t)
+	must(t, f.owner.Store.SetProjects(t.Context(), []colabstore.ProjectChange{{Page: id(1), Projects: []string{"research"}}}))
+	ok(object{"action": "pins", "names": []any{"research"}})
+	ok(object{"action": "rename", "name": "research", "to": "field work"})
+	is("[field work] [field work] [field work]")
+	ok(object{"action": "create", "name": "notes"})
+	ok(object{"action": "rename", "name": "field work", "to": "notes"})
+	is("[notes] [notes] [notes]")
+	for _, bad := range []object{
+		{"action": "create", "name": " bad"},
+		{"action": "create", "name": "a", "to": nil},
+		{"action": "create"},
+		{"action": "rename", "name": "notes"},
+		{"action": "rename", "name": "notes", "to": "notes"},
+		{"action": "rename", "name": "unknown", "to": "other"},
+		{"action": "delete", "name": "unknown"},
+		{"action": "pins", "names": nil},
+		{"action": "pins", "names": []any{"unknown"}},
+		{"action": "membership", "names": []any{}},
+		{"action": "repo", "name": "notes"},
+		{"action": "create-with-prefix", "name": "notes", "prefix": "NEW"},
+		{"action": "prefix", "name": "notes", "prefix": "no"},
+	} {
+		refused(bad, 400, "INVALID")
+	}
+	is("[notes] [notes] [notes]")
+
+	ok(object{"action": "create-with-prefix", "name": "launch", "prefix": "GO"})
+	ok(object{"action": "prefix", "name": "launch", "prefix": "LCH"})
+	refused(object{"action": "create-with-prefix", "name": "second", "prefix": "LCH"}, 409, "STALE_HEAD")
+	is("[launch notes] [notes] [notes]")
+	// The number of a page fixes the prefix of its project.
+	numbered := newPageID(f.Space(), id(90))
+	f.request(t, "POST", BrowserManagementPath, f.signedSpaceRequest(t, "page.new", id(90), object{"pageId": numbered, "title": "Plan", "project": "launch"}), device(t, 2), 200)
+	refused(object{"action": "prefix", "name": "launch", "prefix": "NEW"}, 409, "PROJECT_PREFIX_ISSUED")
+
+	show := send(object{"action": "order-show", "name": "notes"}, 200)
+	if order := show["projectOrder"].(object); len(show) != 2 || order["revision"] != 0.0 || len(order["items"].([]any)) != 0 {
+		t.Fatal(show)
+	}
+	move := object{"action": "order-move", "name": "notes", "revision": 0, "item": id(1), "position": "last"}
+	for _, conflict := range []bool{false, true} {
+		got := send(move, 200)
+		order := got["projectOrder"].(object)
+		if len(got) != 3 || got["conflict"] != conflict || order["revision"] != 1.0 || !slices.Equal(order["items"].([]any), []any{id(1)}) {
+			t.Fatal(got)
+		}
+	}
+	refused(object{"action": "order-move", "name": "notes", "revision": 1, "item": id(1), "position": "first"}, 400, "INVALID")
+	refused(object{"action": "order-move", "name": "notes", "revision": 1, "item": id(1), "position": object{"before": id(9)}}, 400, "INVALID")
+	refused(object{"action": "order-show", "name": "unknown"}, 400, "INVALID")
+
+	for i := range 21 {
+		ok(object{"action": "create", "name": fmt.Sprintf("p%02d", i)})
+	}
+	many := []any{}
+	for i := range 21 {
+		many = append(many, fmt.Sprintf("p%02d", i))
+	}
+	refused(object{"action": "pins", "names": many}, 503, "CAPACITY")
+	ok(object{"action": "delete", "name": "notes"})
+	if got := projects(); strings.Contains(got, "notes") {
+		t.Fatal(got)
+	}
+	if c, err := f.Catalog(t.Context()); err != nil || len(c.Pages) != 2 {
+		t.Fatal("the page left with its project", err)
+	}
+}

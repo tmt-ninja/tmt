@@ -8010,6 +8010,13 @@ gate beyond the paired owner device or local CLI that every management write alr
   only, never a page. An unknown project for `rename` or `delete`, an invalid name or
   `to == name` is `INVALID`. With `action` `"pins"` it replaces the owner's pinned-project list
   and its payload is exactly `{action:"pins", names}` (see [Pinned projects](#pinned-projects-5073)).
+  `{action:"create-with-prefix", name, prefix}` makes a new project with its prefix in one step; an existing
+  `name` is `INVALID`. A prefix that another project has is `STALE_HEAD`, and one that cannot change because
+  a work number has been issued is `PROJECT_PREFIX_ISSUED` (409).
+  `{action:"order-show", name}` answers `{operationId, projectOrder}`, and
+  `{action:"order-move", name, revision, item, position}` answers `{operationId, projectOrder, conflict}`, with
+  `position` `"last"`, `"unrank"` or `{before}`. A move from an old `revision` changes nothing and has
+  `conflict` true.
 
 The CLI keeps the commands below to those two operations. `project create <name>` is
 idempotent and reports `changed:false` for an existing name. `project add <page> <name>…` and
