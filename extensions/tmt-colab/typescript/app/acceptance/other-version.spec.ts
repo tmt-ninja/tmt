@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { expectLive, freePort, run } from './harness/ask.js';
+import { createPage, expectLive, freePort, run } from './harness/ask.js';
 import { publishedProgram } from './harness/published.js';
 import { textEnd } from './harness/structured-page.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
@@ -17,38 +17,19 @@ for (const older of ['tmt-remote', 'tmt-colab'] as const)
       async (world) => {
         const door = await startDoor(world, await freePort());
         const agent = await world.startAgent('works', { driver: 'codex', gated: true });
+        // The published one is from before `tmt page`.
+        const create =
+          older === 'tmt-colab' ? (['page', 'create'] as const) : (['create'] as const);
         const text = 'The body of a page of blocks';
-        // The published Colab CLI still groups both kinds of creation under page.
-        const create = (title: string, html?: string) =>
-          JSON.parse(
-            run(
-              world,
-              world.binaries.colab,
-              [
-                ...(older === 'tmt-colab' ? ['page'] : []),
-                'create',
-                '--title',
-                title,
-                ...(html === undefined
-                  ? []
-                  : [
-                      '--html',
-                      '--reason',
-                      'Exercise the HTML source path',
-                      '--layout',
-                      'column',
-                      '--file',
-                      '-',
-                    ]),
-                '--no-open',
-                '--json',
-              ],
-              html,
-              agent.pane,
-            ),
-          ) as { pageId: string; path: string };
-        world.linkExtensions();
-        const blocks = create('Blocks');
+        const blocks = JSON.parse(
+          run(
+            world,
+            world.binaries.colab,
+            [...create, '--title', 'Blocks', '--no-open', '--json'],
+            undefined,
+            agent.pane,
+          ),
+        ) as { pageId: string; path: string };
         run(world, world.binaries.colab, [
           'block',
           'insert',
@@ -59,7 +40,7 @@ for (const older of ['tmt-remote', 'tmt-colab'] as const)
           text,
           '--json',
         ]);
-        const html = create('Written', '<h1>An HTML page</h1>');
+        const html = createPage(world, 'Written', '<h1>An HTML page</h1>', agent.pane, [], create);
         // The agent takes a request and stays on it.
         run(world, world.binaries.tmt, ['talk', 'works', 'Take your time', '--detach']);
         await expect.poll(() => agent.received().length).toBe(1);
