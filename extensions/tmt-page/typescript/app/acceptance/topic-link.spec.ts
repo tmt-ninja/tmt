@@ -86,7 +86,7 @@ for(const size of [390,1440]) test(size+' a topic put into another one leaves a 
       expect(topic).toBe(billing);
       await expect(block(id!)).toHaveText('Search');
       await expect
-        .poll(() => saved(id!).text)
+        .poll(() => {try{return saved(id!).text}catch(e){if(String(e).includes('COLAB_BLOCK_NOT_FOUND'))return undefined;throw e}})
         .toMatchObject({ s: 'Search', marks: [{ mark: 'block', value: search }] });
       return id!;
     };
@@ -219,11 +219,17 @@ for (const pageStore of [false, true])
 
         const comment = async (page: Page, id: string, to: string, body: string) => {
           const block = page.locator(`[data-block-id="${id}"]`).first();
+          if(page.viewportSize()?.width===390){
+            await block.click();
+            await block.getByRole('button',{name:'Block actions',exact:true}).click({timeout:6000});
+            await page.getByRole('menu',{name:'Block actions'}).getByRole('menuitem',{name:'Comment',exact:true}).click();
+          } else {
           await block.hover();
           await block
             .getByRole('button', { name: 'Comment on block', exact: true })
             .first()
             .click();
+          }
           const window = page.getByRole('dialog', { name: 'Annotate selection' });
           const input = await annotationInput(window, to);
           await expect.poll(() => composerText(input)).toBe(`@${to} `);
