@@ -1,0 +1,91 @@
+{
+  "id": "QA-424",
+  "title": "The board shows, creates and explains members in Rex",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    9264
+  ],
+  "start": [
+    "A private Rex server, a squad on the board, and members in two Rex sessions.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "Press `z` on a member in Rex, from a board in Rex.",
+    "Press `n`, open More, and keep, choose or type the Rex session.",
+    "Open Settings, Hosts while Rex is stopped, or while nobody approved its driver; do what the board says and press `r`.",
+    "Let Rex end while the New member form is open, then press Create."
+  ],
+  "expect": [
+    "`z` shows a member of the same session. For a member of another session nothing moves, and the board says where the member is.",
+    "The new member starts once, in a new tab of the wanted session, and gets its own messages.",
+    "Hosts tells how Rex stands without a start or an approval, and the command that it names works.",
+    "A Create that cannot work says why, takes no name and keeps the form."
+  ],
+  "symptom": [
+    "The board names a command that answers \"Nothing waits for your approval\"."
+  ],
+  "control": "A pane proves that it is private before a member starts; the member is not on the screen before `z`.",
+  "proof": {
+    "fails_on": [
+      "80a8bc3d95 with 888043ec3a for unapproved"
+    ],
+    "passes_on": [
+      "6259bd908a (alpha.1002, Ops .503), all seven"
+    ],
+    "by": "qa-claude, 3 runs of each"
+  },
+  "needs": {
+    "platform": [
+      "macos"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake",
+    "also": "Rex, and QA_CLI: the folder of an unpacked tmt-cli archive"
+  },
+  "limit_seconds": 180,
+  "run": "rex_board.py",
+  "variants": [
+    {
+      "name": "focus",
+      "runs": 3,
+      "what": "`z` on a member of the same Rex session, then on one of another"
+    },
+    {
+      "name": "new-default",
+      "runs": 3,
+      "what": "New member keeps the offered session"
+    },
+    {
+      "name": "new-chosen",
+      "runs": 3,
+      "what": "New member takes a session from the list"
+    },
+    {
+      "name": "new-typed",
+      "runs": 3,
+      "what": "New member takes a typed session that does not exist yet"
+    },
+    {
+      "name": "stopped",
+      "runs": 3,
+      "what": "Settings, Hosts while Rex is stopped, and after it started"
+    },
+    {
+      "name": "unapproved",
+      "runs": 3,
+      "what": "Settings, Hosts while nobody approved the Rex driver"
+    },
+    {
+      "name": "stops-under-the-form",
+      "runs": 3,
+      "what": "Rex ends while the New member form is open"
+    }
+  ],
+  "automated_by": "Go tests of the board use a stand-in for `tmt`, not a Rex server"
+}
