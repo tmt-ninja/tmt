@@ -177,6 +177,12 @@ func (s *Storage) withBusyConnection(ctx context.Context, deadline time.Time, ca
 }
 
 func (s *Storage) transact(ctx context.Context, readOnly bool, fn func(records) error) error {
+	if s.inspection != nil {
+		if !readOnly {
+			return errors.New("cannot write during workspace inspection")
+		}
+		return withCurrentReadOnlyDatabase(ctx, *s.inspection, "workspace", 100, fn)
+	}
 	if !readOnly && s.lifecycleSink != nil {
 		return s.transactWithLifecycle(ctx, fn)
 	}

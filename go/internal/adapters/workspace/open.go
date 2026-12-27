@@ -315,13 +315,8 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 	for _, row := range rows {
 		pane := OpenedPane{RestoreOmission: row.RestoreOmission, Session: s.sessionOf(row.saved.Window)}
 		member := row.saved.Identity != nil && row.saved.Command == nil
-		key := restoredFrom(snapshot.Server, row.Recorded)
-		if s.Host == builtinStoreKey {
-			// A built-in binding is already unique; there is no server to add.
-			key = builtinStoreKey + "/" + row.Recorded
-		}
-		earlier, known := opened.Panes[key]
-		known = known && (live[earlier] || !complete)
+		key := s.openKey(row.Recorded)
+		earlier, known := opened.lookup(key, live, complete)
 		if known {
 			pane.Native = &earlier
 		}
@@ -569,4 +564,102 @@ func SelectorSources(root home.Root, selector string) (servers []RecordedServer,
 		return nil, false, err
 	}
 	return servers, err == nil, nil
+}
+
+// MemberPlan is the pre-launch decision for one saved member. Session is the
+// saved session name used to open a tab, including the built-in fallback.
+type MemberPlan struct {
+	Session string
+	Name    string
+	Status  string
+	Message string
+	Retry   *string
+}
+
+// PlanMembers shares the checks used immediately before opening a pane.
+// The built-in host is given no launcher: reaching the start boundary is
+// enough to report a planned start.
+func (s Source) PlanMembers(ctx context.Context, root home.Root, destination string, running MemberRunning) (map[string]MemberPlan, error) {
+	result := make(map[string]MemberPlan)
+	for _, p := range s.Document.Snapshot.Panes {
+		if p.Identity != nil && p.Command == nil {
+			if _, ok := result[p.Identity.ID]; !ok {
+				result[p.Identity.ID] = MemberPlan{Session: s.sessionOf(p.Window)}
+			}
+		}
+	}
+	if destination == "pty" {
+		choice, _ := s.BuiltinMembers()
+		choice.Held = s.Held
+		for _, row := range choice.Restore(ctx, root, false, running, func(context.Context, core.IdentityID, string, bool, bool) BuiltinRestoreStart {
+			return BuiltinRestoreStart{}
+		}) {
+			id := string(row.IdentityID)
+			status := row.Status
+			if row.Reason == "ended" {
+				status = "ended"
+			}
+			result[id] = MemberPlan{result[id].Session, row.Name, status, row.Message, row.Retry}
+		}
+		return result, ctx.Err()
+	}
+	rows, _, err := s.plan(ctx, root, "", destination, running)
+	if err != nil && !errors.Is(err, ErrRestoreMembersUnknown) {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row.saved.Identity == nil || row.saved.Command != nil {
+			continue
+		}
+		id := row.saved.Identity.ID
+		if result[id].Status == "" {
+			result[id] = MemberPlan{result[id].Session, row.Name, row.Status, row.Message, row.RetryCommand()}
+		}
+	}
+	return result, ctx.Err()
+}
+
+func (s Source) openKey(recorded string) string {
+	if s.Host == builtinStoreKey {
+		return builtinStoreKey + "/" + recorded
+	}
+	return restoredFrom(s.Document.Snapshot.Server, recorded)
+}
+
+func (opened openedPanes) lookup(key string, live map[string]bool, complete bool) (string, bool) {
+	earlier, known := opened.Panes[key]
+	return earlier, known && (live[earlier] || !complete)
+}
+
+// PendingTabs accounts for a previous open in a host that opens a tab per
+// pane. It observes only. No command is built or sent to a pane.
+func (s Source) PendingTabs(ctx context.Context, root home.Root, destination string, host OpenHost, decisions map[string]MemberPlan) (map[string]bool, error) {
+	server, live, complete, err := host.Observe(ctx)
+	if err != nil {
+		return nil, err
+	}
+	opened := readOpened(root, destination, server)
+	keeper, keeps := host.(RestartedHost)
+	keeps = keeps && s.Host == destination && s.Document.Snapshot.Server.ID != nil && keeper.SameServer(ctx, s.Document.Snapshot.Server)
+	windows := map[string]bool{}
+	for _, pane := range s.Document.Snapshot.Panes {
+		if pane.LeftBy != "" {
+			continue
+		}
+		key := s.openKey(pane.ID)
+		earlier, known := opened.lookup(key, live, complete)
+		if pane.Identity == nil || pane.Command != nil {
+			if !known && !(keeps && (server == s.Document.Snapshot.Server.Process || live[pane.Native] || !complete)) {
+				windows[pane.Window] = true
+			}
+			continue
+		}
+		id := pane.Identity.ID
+		d := decisions[id]
+		if known && d.Status == "started" && !(destination == "tmux" && opened.Failed[key] == earlier) {
+			d.Status, d.Message = "needs_you", "its pane is open, but it is not running"
+			decisions[id] = d
+		}
+	}
+	return windows, nil
 }

@@ -38,6 +38,7 @@ const (
 
 // Storage owns one SQLite connection at a time for one tmt-go invocation.
 type Storage struct {
+	inspection     *home.Root
 	db             *sql.DB
 	path           string
 	skipCheckpoint bool
@@ -365,6 +366,9 @@ func IsNotWritable(err error) bool {
 }
 
 func (s *Storage) Close() error {
+	if s.inspection != nil {
+		return nil
+	}
 	s.closeOnce.Do(func() {
 		defer sys.HoldSuspend()()
 		if !s.skipCheckpoint && s.trial.checkpointAllowed() {

@@ -171,7 +171,7 @@ func (app application) run(ctx context.Context, args []string, stdout, stderr io
 	if failure != nil {
 		return publish(stdout, stderr, failure, invocation.json)
 	}
-	if learnsCallerSession(invocation) {
+	if !invocation.combinedRestore() && learnsCallerSession(invocation) {
 		// Native main.rs: flush the user's result, then optional discovery.
 		// execute runs it earlier, before its workspace refresh; this covers
 		// the paths that return before that point, at most once.
@@ -374,7 +374,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return publish(stdout, stderr, failure, invocation.json)
 	}
 	var root home.Root
-	if nativeWorkerCutover && !plainNativeRoot(invocation.path) {
+	if nativeWorkerCutover && !plainNativeRoot(invocation.path) && !invocation.combinedRestore() {
 		var failure *output.Failure
 		root, failure = app.activatedWorkerRoot(true, "INTERNAL_ERROR")
 		if failure != nil {
@@ -393,6 +393,11 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	}
 	if isHostList(invocation.path) {
 		return publish(stdout, stderr, app.listHostStatus(ctx, root), invocation.json)
+	}
+	if invocation.combinedRestore() {
+		// A preview or a rejected confirmation must not refresh approvals,
+		// record programs, migrate a store or run extension hooks.
+		return publish(stdout, stderr, app.workspaceCommand(ctx, root, invocation, stderr), invocation.json)
 	}
 	if invocation.path[0] == "providers" {
 		// Native main.rs dispatches ProvidersShow before every optional effect.

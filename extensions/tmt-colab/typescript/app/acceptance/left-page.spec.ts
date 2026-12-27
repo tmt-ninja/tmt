@@ -164,7 +164,11 @@ for (const { width, height, phone } of [
       await page.getByTestId('selection-ask').click();
       await comment('About the article');
       await page.setViewportSize({ width, height });
-      if (phone) await touch(page);
+      if (phone) {
+        await touch(page);
+        // The row of tabs has given way to its button.
+        await expect(page.getByRole('button', { name: '3 tabs', exact: true })).toBeVisible();
+      }
 
       // The open discussion, on a page of blocks and on an HTML page, also after a quick switch.
       await show(plan);
@@ -287,7 +291,11 @@ for (const { width, height, phone } of [
       const { page, colab, agent, plan, notes, block, live, show, place } = await threeTabs(world);
       await live();
       await page.setViewportSize({ width, height });
-      if (phone) await touch(page);
+      if (phone) {
+        await touch(page);
+        // The row of tabs has given way to its button.
+        await expect(page.getByRole('button', { name: '3 tabs', exact: true })).toBeVisible();
+      }
 
       // Selected blocks, and the page does not move.
       await block(20).scrollIntoViewIfNeeded();
