@@ -206,8 +206,12 @@ func (r *upgradeReport) readGuidance(ctx context.Context, prefix string) {
 		return
 	}
 	confirmed := make(map[string]string)
+	var pageUnpublished bool
 	for _, row := range upgradeRows(r.extensions) {
 		product, named := row["product"].(string)
+		if product == "page" && row["status"] == "unpublished" {
+			pageUnpublished = true
+		}
 		version, versioned := row["version"].(string)
 		if named && versioned && (row["status"] == "changed" || row["status"] == "unchanged" || row["status"] == "installed") {
 			confirmed[product] = version
@@ -218,6 +222,9 @@ func (r *upgradeReport) readGuidance(ctx context.Context, prefix string) {
 	// (list_upgrade.rs listing_with_guidance: non_default(prefix)).
 	actions := readExtensionListing(ctx, prefix, nonDefaultExtensionPrefix(prefix), searchPath,
 		install.DetectedGuidanceAgent(searchPath), nil, confirmed).Guidance.Actions
+	if pageUnpublished {
+		actions = withoutPageInstall(actions)
+	}
 	r.guidance = &upgradeGuidance{Actions: append([]extensionAction{}, actions...)}
 }
 
@@ -645,13 +652,16 @@ func (r upgradeReport) Human(w io.Writer) error {
 // carries, the CLI first: a table of what changed or needs attention, one
 // muted line for what is current, a summary and one list of next steps.
 func (r upgradeReport) writeAccount(w io.Writer, terminal clistyle.Terminal, rows, providers []map[string]any) error {
-	shown := make([]upgradeComponent, len(rows))
+	shown := make([]upgradeComponent, 0, len(rows))
 	table := clistyle.NewTable(clistyle.ColumnFixed, clistyle.ColumnFixed, clistyle.ColumnFixed)
 	attention := false
 	var current []string
-	for i, row := range rows {
+	for _, row := range rows {
+		if row["status"] == "unpublished" {
+			continue
+		}
 		component := newUpgradeComponent(row, r.before)
-		shown[i] = component
+		shown = append(shown, component)
 		if component.standing == upgradeCurrent {
 			if component.to != nil {
 				current = append(current, component.name+" "+*component.to)
@@ -789,6 +799,10 @@ func writeUpgradeProviderSetup(w io.Writer, terminal clistyle.Terminal, rows []m
 // writeUpgradeExtensionDetails is summary.rs extension_details: a component's
 // own failure and warnings stay beside the table; what to do goes to Next.
 func writeUpgradeExtensionDetails(w io.Writer, terminal clistyle.Terminal, row map[string]any, retrying bool, next *upgradeNext) error {
+	if row["status"] == "unpublished" {
+		message, _ := upgradeRowText(row, "message")
+		return clistyle.WriteHint(w, terminal, message)
+	}
 	generic := func(hint string) bool { return retrying && hint == flavor.Binary+" upgrade" }
 	if row["status"] == "failed" {
 		product, named := upgradeRowText(row, "product")

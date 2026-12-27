@@ -169,7 +169,7 @@ func TestOfflineExtensionProductsMatchNative(t *testing.T) {
 		files   []extensionArchiveTestEntry
 	}{
 		{"remote", []extensionArchiveTestEntry{{name: extensionUsesFile, body: `{"version":1,"uses":[],"messageProtocols":[1]}`, mode: 0644}}},
-		{"colab", []extensionArchiveTestEntry{
+		{"page", []extensionArchiveTestEntry{
 			{name: "dist-hosted/index.html", body: "private hosted HTML", mode: 0644},
 			{name: "dist-hosted/THIRD-PARTY-NOTICES.txt", body: "private hosted notices", mode: 0644},
 		}},

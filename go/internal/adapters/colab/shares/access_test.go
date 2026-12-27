@@ -19,7 +19,7 @@ type behindAccess struct {
 
 func (b *behindAccess) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	live := r.Header.Get("Upgrade") == "websocket"
-	if r.UserAgent() != "tmt-colab" {
+	if r.UserAgent() != "tmt-page" {
 		http.Error(w, "error code: 1010", http.StatusForbidden)
 		return
 	}

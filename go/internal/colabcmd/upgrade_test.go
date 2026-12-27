@@ -18,7 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
-// installedCommand runs this test binary as an installed tmt-colab. Its
+// installedCommand runs this test binary as an installed tmt-page. Its
 // version is the name of its release folder.
 func installedCommand() int {
 	exe, err := os.Executable()
@@ -64,12 +64,12 @@ func newInstallation(t *testing.T) *installation {
 	// Releases are hard links of this binary, so they stay on its volume. A
 	// socket needs the short path of the space.
 	w := &installation{t: t, prefix: folder(filepath.Dir(exe), "prefix-"), root: folder("", "cu-"), home: t.TempDir()}
-	for _, dir := range []string{"bin", "lib/tmt-colab/releases"} {
+	for _, dir := range []string{"bin", "lib/tmt-page/releases"} {
 		if err := os.MkdirAll(filepath.Join(w.prefix, dir), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink("../lib/tmt-colab/current/tmt-colab", filepath.Join(w.prefix, "bin", "tmt-colab")); err != nil {
+	if err := os.Symlink("../lib/tmt-page/current/tmt-page", filepath.Join(w.prefix, "bin", "tmt-page")); err != nil {
 		t.Fatal(err)
 	}
 	w.serve = filepath.Join(w.home, "started-with")
@@ -99,11 +99,11 @@ func (w *installation) install(version string) {
 
 func (w *installation) installProgram(version, exe string) {
 	w.t.Helper()
-	dir := filepath.Join(w.prefix, "lib", "tmt-colab", "releases", version)
+	dir := filepath.Join(w.prefix, "lib", "tmt-page", "releases", version)
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		w.t.Fatal(err)
 	}
-	if err := os.Link(exe, filepath.Join(dir, "tmt-colab")); err != nil {
+	if err := os.Link(exe, filepath.Join(dir, "tmt-page")); err != nil {
 		w.t.Fatal(err)
 	}
 	file, err := os.Open(exe)
@@ -115,7 +115,7 @@ func (w *installation) installProgram(version, exe string) {
 	if _, err := io.Copy(sum, file); err != nil {
 		w.t.Fatal(err)
 	}
-	receipt := fmt.Sprintf(`{"version":%q,"file_sha256":{"tmt-colab":"%x"}}`, version, sum.Sum(nil))
+	receipt := fmt.Sprintf(`{"version":%q,"file_sha256":{"tmt-page":"%x"}}`, version, sum.Sum(nil))
 	if err := os.WriteFile(filepath.Join(dir, "receipt.json"), []byte(receipt), 0o600); err != nil {
 		w.t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func (w *installation) installProgram(version, exe string) {
 
 func (w *installation) run(core string, args ...string) (stdout, stderr string, err error) {
 	w.t.Helper()
-	cmd := exec.CommandContext(w.t.Context(), filepath.Join(w.prefix, "bin", "tmt-colab"), args...)
+	cmd := exec.CommandContext(w.t.Context(), filepath.Join(w.prefix, "bin", "tmt-page"), args...)
 	cmd.Env = []string{"HOME=" + w.home, "TMT_HOME=" + w.root, "TMT_EXECUTABLE=" + core, "PATH=", "LANG=C"}
 	var errs bytes.Buffer
 	cmd.Stderr = &errs
@@ -150,7 +150,7 @@ func (w *installation) command(args ...string) (stdout, stderr string) {
 
 func (w *installation) start() {
 	w.t.Helper()
-	first, err := filepath.EvalSymlinks(filepath.Join(w.prefix, "bin", "tmt-colab"))
+	first, err := filepath.EvalSymlinks(filepath.Join(w.prefix, "bin", "tmt-page"))
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestABackgroundServeMovesAfterACheckThatFailed(t *testing.T) {
 		t.Fatal("the old serve lost its lock", again, err)
 	}
 	for _, text := range []string{told, again} {
-		for _, want := range []string{"2.0.0 is installed", "1.0.0 is still running", "tmt colab stop", "tmt colab serve --background"} {
+		for _, want := range []string{"2.0.0 is installed", "1.0.0 is still running", "tmt page stop", "tmt page serve --background"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%q does not say %q", text, want)
 			}
@@ -272,7 +272,7 @@ func TestAReleaseThatCannotStartLeavesTheServeWorking(t *testing.T) {
 	}
 	w.installProgram("2.0.0", broken)
 	w.until("the check did not fail", func() bool { _, failed := w.release(); return failed })
-	cmd := exec.CommandContext(t.Context(), filepath.Join(w.prefix, "lib", "tmt-colab", "releases", "1.0.0", "tmt-colab"),
+	cmd := exec.CommandContext(t.Context(), filepath.Join(w.prefix, "lib", "tmt-page", "releases", "1.0.0", "tmt-page"),
 		"page", "create", "--title", "Still here", "--no-open", "--json")
 	cmd.Env = []string{"HOME=" + w.home, "TMT_HOME=" + w.root, "TMT_EXECUTABLE=" + w.serve, "PATH=", "LANG=C"}
 	if out, err := clitest.CombinedOutput(cmd); err != nil {

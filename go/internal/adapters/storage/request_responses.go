@@ -142,7 +142,7 @@ func answerRefusal(r records, attempt core.RequestAttempt, now uint64) (refusal,
 		return nil, err
 	}
 	if terminalSend {
-		return requestFailure("TERMINAL_SEND_ANSWER_REQUIRED", "This request asks to type a line into a terminal; answer it with Allow or Deny on the board or in Colab Chat.", 1), nil
+		return requestFailure("TERMINAL_SEND_ANSWER_REQUIRED", "This request asks to type a line into a terminal; answer it with Allow or Deny on the board or in Pages Chat.", 1), nil
 	}
 	return firstFinalRefusal(attempt, policy.mode, now), nil
 }

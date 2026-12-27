@@ -29,8 +29,8 @@ func TestOpsInstallReportsTheRetiredSquadAfterItsSkills(t *testing.T) {
 	if !strings.Contains(hint, "Squad at "+filepath.Join(prefix, "lib", "tmt-squad")+" is left as it is") {
 		t.Fatalf("ops hint = %q", hint)
 	}
-	if got := extensionRetiredSquadHint("colab", prefix); got != "" {
-		t.Fatalf("colab hint = %q", got)
+	if got := extensionRetiredSquadHint("page", prefix); got != "" {
+		t.Fatalf("page hint = %q", got)
 	}
 	report := localExtensionInstallReport{product: "ops", executable: "/x/bin/tmt-ops", version: "1.2.3",
 		skills: []string{}, retiredSquadHint: hint, restartHint: "restart notice"}

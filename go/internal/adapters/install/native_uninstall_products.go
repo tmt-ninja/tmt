@@ -12,7 +12,7 @@ import (
 
 // uninstallExtensionProducts are native Product::ALL without the CLI, in
 // its order; native removes them before the CLI itself.
-var uninstallExtensionProducts = []string{"ops", "remote", "colab", "digest"}
+var uninstallExtensionProducts = []string{"ops", "remote", "page", "digest"}
 
 // extensionProductRemoval is native plan_current_product_removal for one
 // official extension in the selected prefix.
