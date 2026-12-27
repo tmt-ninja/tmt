@@ -133,13 +133,14 @@ func TestAFailedRemovalDelaysOnlyItsOwnPage(t *testing.T) {
 		_, err = f.commitManagement(t.Context(), wire(t, Management{Space: f.Space(), Page: id(n), Revision: c.Revision, ID: newTestID(t), Operation: "page.delete", Payload: encode(wire(t, object{"pageId": id(n)}))}), "")
 		must(t, err)
 	}
-	now, stuck := time.Now(), true
+	now := time.Now()
+	stuck := map[string]bool{id(61): true, id(63): true, id(64): true}
 	pass := func(after time.Duration, want ...string) {
 		t.Helper()
 		asked := []string{}
 		must(t, f.freeDeleted(t.Context(), now.Add(after), func(_ context.Context, page string) string {
 			asked = append(asked, page)
-			if page == id(61) && stuck {
+			if stuck[page] {
 				return "unknown"
 			}
 			return "freed"
@@ -153,9 +154,14 @@ func TestAFailedRemovalDelaysOnlyItsOwnPage(t *testing.T) {
 	drop(62)
 	pass(time.Minute, id(62))
 	pass(2 * time.Minute)
-	pass(freeAgain, id(61))
-	stuck = false
+	// A new failure waits its own hour, just before an older one is due and just then.
+	drop(64)
+	pass(freeAgain-time.Minute, id(64))
+	drop(63)
+	pass(freeAgain, id(63), id(61))
 	pass(freeAgain + time.Minute)
-	pass(2*freeAgain, id(61))
+	clear(stuck)
+	pass(2*freeAgain-time.Minute, id(64))
+	pass(2*freeAgain, id(63), id(61))
 	pass(4 * freeAgain)
 }

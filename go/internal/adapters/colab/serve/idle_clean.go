@@ -85,12 +85,17 @@ const (
 	freeAgain = time.Hour
 )
 
+// failedRemoval is a deleted page whose files did not go.
+type failedRemoval struct {
+	page string
+	next time.Time
+}
+
 // fileTending is what this serve did about files since it started.
 type fileTending struct {
-	after  uint64    // the deletions up to this one had their first turn
-	failed []string  // the pages of those whose files did not go
-	wait   time.Time // until failed has its next turn
-	said   string    // the last failure in the log
+	after  uint64          // the deletions up to this one had their first turn
+	failed []failedRemoval // in the order of their next turns
+	said   string          // the last failure in the log
 }
 
 // tendFiles removes what stopped attaches left on this computer, and in Remote
@@ -121,7 +126,7 @@ func (s *Server) tendFiles(ctx context.Context, now time.Time) {
 }
 
 // freeDeleted takes the next deleted pages in the order of the log, then the
-// ones that failed before. These have their own wait, so they delay no other.
+// ones that failed before. Each of these has its own wait, so it delays no other.
 func (s *Server) freeDeleted(ctx context.Context, now time.Time, remove func(context.Context, string) string) error {
 	t := &s.files
 	listed, err := s.owner.Store.DeletedPages(ctx, s.owner.Key, t.after)
@@ -138,24 +143,18 @@ func (s *Server) freeDeleted(ctx context.Context, now time.Time, remove func(con
 			if s.filesAway(ctx) {
 				return nil
 			}
-			if len(t.failed) == 0 {
-				t.wait = now.Add(freeAgain)
-			}
-			t.failed = append(t.failed, d.PageID)
+			t.failed = append(t.failed, failedRemoval{d.PageID, now.Add(freeAgain)})
 		}
 		t.after = revision
 		left--
 	}
-	if now.Before(t.wait) {
-		return nil
-	}
-	for range min(left, len(t.failed)) {
-		if remove(ctx, t.failed[0]) != "freed" {
+	for ; left > 0 && len(t.failed) > 0 && !now.Before(t.failed[0].next); left-- {
+		again := t.failed[0]
+		if remove(ctx, again.page) != "freed" {
 			if s.filesAway(ctx) {
 				return nil
 			}
-			t.failed = append(t.failed, t.failed[0])
-			t.wait = now.Add(freeAgain)
+			t.failed = append(t.failed, failedRemoval{again.page, now.Add(freeAgain)})
 		}
 		t.failed = t.failed[1:]
 	}
