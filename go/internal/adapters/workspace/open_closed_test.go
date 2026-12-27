@@ -4,13 +4,18 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 type silentHost struct{ fakeOpenHost }
@@ -52,5 +57,59 @@ func TestPanesThatTheirOwnHostWouldNotOpenStayClosed(t *testing.T) {
 	}
 	if len(source.Document.Snapshot.Panes) != 6 || source.NotOpened != 0 {
 		t.Fatal("the caller's snapshot changed")
+	}
+}
+
+type liveTmuxHost struct {
+	fakeOpenHost
+	client tmux.Client
+	socket string
+}
+
+func (h *liveTmuxHost) LiveTmux(ctx context.Context) (*tmux.WorkspaceRestoreHost, error) {
+	return h.client.BeginWorkspaceRestore(ctx, h.socket)
+}
+
+// In tmux a restore opens whole sessions, and none that is open already.
+func TestWindowsThatAreOpenInTmuxStayClosedElsewhere(t *testing.T) {
+	server := tmuxtest.Start(t)
+	path, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Run("new-session", "-d", "-s", "open", "/bin/sh")
+	own := &liveTmuxHost{client: tmux.Client{Path: path, Process: &restoreFenceRunner{path: path}}, socket: server.Socket}
+	live, err := own.LiveTmux(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := strings.TrimSpace(server.Run("display-message", "-p", "-t", "open", "#{session_id}"))
+	saved := Snapshot{
+		Server: SnapshotServer{Socket: server.Socket, Process: live.Process()},
+		Sessions: []SnapshotSession{{ID: id, Name: "first", Windows: []SnapshotLink{{Window: "@70"}}},
+			{ID: "$71", Name: "gone", Windows: []SnapshotLink{{Window: "@71"}}}},
+		Panes: []SnapshotPane{{ID: "%70", Window: "@70"}, {ID: "%71", Window: "@71"}, {ID: "%72", Window: "@71", Identity: &SnapshotIdentity{ID: placeAnn, Name: "ann"}}},
+	}
+	closed := func() string {
+		t.Helper()
+		found := Source{Host: "tmux", Document: Document{Snapshot: saved}}.Closed(t.Context(), home.Root{}, own)
+		return strings.Join(slices.Sorted(maps.Keys(found)), " ")
+	}
+	if got := closed(); got != "%70" {
+		t.Fatalf("the saved server runs on: %q stay closed", got)
+	}
+	// Another server that opened nothing of this workspace, and then a part of it.
+	saved.Server.Process.PID++
+	if got := closed(); got != "" {
+		t.Fatalf("another server: %q stay closed", got)
+	}
+	server.Run("set-option", "-t", "open", flavor.OptionNamespace+"workspace-restored", restoredFrom(saved.Server, "$71"))
+	if got := closed(); got != "%71" {
+		t.Fatalf("a server where it was restored: %q stay closed", got)
+	}
+	// No tmux server runs: a restore starts one and opens everything.
+	own.socket = filepath.Join(filepath.Dir(server.Socket), "none")
+	if got := closed(); got != "" {
+		t.Fatalf("no server: %q stay closed", got)
 	}
 }
