@@ -101,6 +101,13 @@ func (s *Server) applySharing(ctx context.Context, operation, id string, payload
 			if ended, err = s.giveUpShared(ctx, id, in.Confirmed); !ended {
 				out["unconfirmed"] = true
 			}
+			if err == nil && !ended {
+				// Asking the same service for the others would only wait once more.
+				var list shares.Workspaces
+				if list, err = shares.Read(s.root); slices.ContainsFunc(list.Earlier(id), func(p shares.Page) bool { return p.State == shares.AtHome }) {
+					out["undeleted"] = true
+				}
+			}
 		} else {
 			err = s.stopSharing(ctx, id)
 		}
@@ -438,10 +445,13 @@ func (s *Server) startSharing(ctx context.Context, id, workspace string) error {
 		if err != nil {
 			return err
 		}
-		if at.State == "frozen" || at.State == "retired" { // it was being undone
-			if err = s.withdraw(ctx, w, p); err != nil {
-				return err
-			}
+		switch at.State {
+		case "live": // it came through, and people may have written there since
+			p.State = shares.Shared
+			return s.keep(ctx, p)
+		case "frozen": // it is on its way home, which stopping goes on with
+			return shares.ErrShared
+		case "retired": // it was undone
 			begun = shares.ErrNotShared
 		}
 	}
@@ -450,32 +460,59 @@ func (s *Server) startSharing(ctx context.Context, id, workspace string) error {
 	}
 	out, err := s.leave(ctx, p)
 	if err != nil {
-		if begun == nil {
-			// The try before may have come through, so the page stays closed here
-			// and on the list until its service has taken it out.
-			if undo := s.withdraw(context.WithoutCancel(ctx), w, p); undo != nil {
-				return errors.Join(err, undo)
-			}
+		if begun == nil { // the try before may still come through
+			return s.unstart(ctx, w, p, err)
 		}
 		return errors.Join(err, s.back(ctx, id))
 	}
 	if err = w.Publish(ctx, p, out.text, out.files); begun != nil && shares.NothingSent(err) {
 		return errors.Join(err, s.back(ctx, id))
 	} else if err != nil {
-		// Nobody has the address yet, so the page can go out again. If the
-		// service does not answer now, stopping does this later.
-		if undo := s.withdraw(context.WithoutCancel(ctx), w, p); undo != nil {
-			return errors.Join(err, undo)
-		}
 		if tooLargeToShare(ctx, s, err, out.text) {
 			err = errTooLarge
 		} else if refused := (*shares.Refused)(nil); errors.As(err, &refused) && refused.Status == http.StatusBadRequest && colabschema.HasTopicBlock(out.text.Blocks) {
 			err = errOldService
 		}
-		return errors.Join(err, s.back(ctx, id))
+		return s.unstart(ctx, w, p, err)
 	}
 	p.State = shares.Shared
 	return s.keep(ctx, p)
+}
+
+// unstart opens a page here again whose start failed because of err. If the
+// service does not answer now, it stays closed and on the list, and starting or
+// stopping goes on later. One that came through after all is shared.
+func (s *Server) unstart(ctx context.Context, w shares.Workspace, p shares.Page, err error) error {
+	there, undo := takenBack(context.WithoutCancel(ctx), w, p)
+	switch {
+	case undo != nil:
+		return errors.Join(err, undo)
+	case there:
+		p.State = shares.Shared
+		return s.keep(ctx, p)
+	}
+	return errors.Join(err, s.back(ctx, p.ID))
+}
+
+// takenBack sees to it that a page which is not in its service never comes there.
+// there tells that it is: whoever signs in may have written in it before anything
+// here knew, so it is left as it is and has to come home first. The service checks
+// that in the step that would delete it.
+func takenBack(ctx context.Context, w shares.Workspace, p shares.Page) (there bool, err error) {
+	at, err := w.State(ctx, p)
+	if err != nil || at.State == "live" || at.State == "frozen" {
+		return err == nil, err
+	}
+	if err = w.Drop(ctx, p); stillOpen(err) {
+		return true, nil
+	}
+	return false, err
+}
+
+// stillOpen reports that a service did not delete a page that people can change.
+func stillOpen(err error) bool {
+	var refused *shares.Refused
+	return errors.As(err, &refused) && refused.Code == "SHARE_OPEN"
 }
 
 // leave takes no change to the page any more and reads what goes out.
@@ -612,11 +649,11 @@ func (s *Server) stopSharing(ctx context.Context, id string) error {
 		return err
 	}
 	if p.State == shares.Starting {
-		// Nobody had an address, and the page here is as it was.
-		if err = s.withdraw(ctx, w, p); err != nil {
+		if there, err := takenBack(ctx, w, p); err != nil {
 			return err
+		} else if !there {
+			return s.back(ctx, id) // the page here is as it was
 		}
-		return s.back(ctx, id)
 	}
 	if p.State == shares.AtHome {
 		return s.leaveThere(ctx, p) // an earlier build kept the page closed until its copy was deleted
@@ -693,8 +730,12 @@ func (s *Server) giveUpShared(ctx context.Context, id string, confirmed bool) (e
 		return false, errUnconfirmed
 	}
 	// Taken out, it cannot come there later either.
-	if err == nil && w.Drop(ctx, p) == nil {
-		return true, s.back(ctx, id)
+	if err == nil {
+		if gone := w.Drop(ctx, p); gone == nil {
+			return true, s.back(ctx, id)
+		} else if stillOpen(gone) {
+			return false, errStillThere // it came there just now
+		}
 	}
 	ended = err == nil || p.State == shares.Stopping
 	if p.State == shares.Stopping {
@@ -721,9 +762,7 @@ func (s *Server) endEarlier(ctx context.Context, id string) (home *shares.Page, 
 		if err = cmp.Or(err, w.Ready()); err == nil && p.State == shares.AtHome {
 			err = w.Drop(ctx, p)
 		}
-		var refused *shares.Refused
-		open := errors.As(err, &refused) && refused.Status == http.StatusConflict // an earlier build did not close it
-		if err == nil && p.State != shares.AtHome || open {
+		if err == nil && p.State != shares.AtHome || stillOpen(err) { // an earlier build did not close it
 			err = s.withdraw(ctx, w, p)
 		}
 		if err == nil {

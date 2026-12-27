@@ -584,6 +584,11 @@ func TestAClosedCopyStaysOnTheListUntilItIsDeleted(t *testing.T) {
 	if got := f.guestAction(t, 103, "share.stop", object{}, 200); got["undeleted"] != true || got["unconfirmed"] != true {
 		t.Fatal(got)
 	}
+	// Giving up one more says both as well.
+	must(t, f.keep(t.Context(), shares.Page{ID: id(1), Workspace: "home", Remote: id(91), State: shares.Shared}))
+	if got := f.guestAction(t, 106, "share.stop", object{"keepLocal": true, "confirmed": true}, 200); got["undeleted"] != true || got["unconfirmed"] != true {
+		t.Fatal(got)
+	}
 	fail(nil)
 	if got := f.guestAction(t, 104, "share.stop", object{}, 200); got["earlier"] != true || got["undeleted"] != nil || got["unconfirmed"] != nil || len(h.pages) != 0 {
 		t.Fatal(got, len(h.pages))

@@ -368,7 +368,16 @@ func TestAPersonHearsWhenTheEndOfASharingIsNotConfirmed(t *testing.T) {
 	has(say("share", "ls"), "No page is shared.")
 	run("share", "start", one, "--yes")
 	end()
-	run("share", "stop", one, "--keep-local", "--yes")
+	closed := shares.Page{ID: one, Workspace: "home", Remote: newID(), State: shares.AtHome}
+	_, err = shares.Change(t.Context(), c.root, func(w *shares.Workspaces) error { w.Unconfirmed = append(w.Unconfirmed, closed); return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	has(say("share", "stop", one, "--keep-local", "--yes"), "it is not known whether the sharing has ended", "Another online copy of this page is not deleted yet")
+	_, err = shares.Change(t.Context(), c.root, func(w *shares.Workspaces) error { w.Confirm(closed); return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
 	other, _ := shareServiceAt(t, c.exe, 0)
 	run("share", "workspace", "add", "club", other.Address(), "--key-file", other.KeyPath())
 	run("share", "start", one, "--workspace", "club", "--yes")

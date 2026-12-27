@@ -269,8 +269,13 @@ func (c *command) sharePage(ctx context.Context, verb string, args []string) err
 		return c.earlierRefused(id, err)
 	}
 	if keep && out.Unconfirmed {
-		return c.say(object{"pageId": id, "keptLocal": true, "stopped": false, "unconfirmed": true},
-			"The page is open here again, with the text from before it was shared. Its share service could not be reached at its address, so it is not known whether the sharing has ended: an old address may still show the copy that is there. When the service runs there again, end the sharing with: tmt page share stop %s", id)
+		result, text := object{"pageId": id, "keptLocal": true, "stopped": false, "unconfirmed": true},
+			"The page is open here again, with the text from before it was shared. Its share service could not be reached at its address, so it is not known whether the sharing has ended: an old address may still show the copy that is there. When the service runs there again, end the sharing with: tmt page share stop "+id
+		if out.Undeleted {
+			result["undeleted"] = true
+			text += "\nAnother online copy of this page is not deleted yet. Nobody can open that one any more. The same command deletes it."
+		}
+		return c.say(result, "%s", text)
 	}
 	if out.Undeleted && out.Earlier {
 		if out.Unconfirmed {

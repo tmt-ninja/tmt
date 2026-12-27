@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -255,8 +256,8 @@ func cutEachStep(t *testing.T, service *ownerline.Carrier, how string) {
 	t.Log("cuts:", steps)
 }
 
-// A start came through, and this computer did not hear of it. The next one fails
-// here, and the line is cut while the page is taken out there.
+// A start was cut off before the page was there. The next one fails here, and the
+// line is cut while the service is told never to take the page.
 func TestAStartThatFailsAgainKeepsThePageOnTheList(t *testing.T) {
 	for name, fresh := range map[string]func(*testing.T) *ownerline.Carrier{"Native": native, "Hosted": ownerline.Hosted} {
 		for _, how := range []string{unsent, unheard, restarts} {
@@ -268,7 +269,6 @@ func TestAStartThatFailsAgainKeepsThePageOnTheList(t *testing.T) {
 
 func failsAgain(t *testing.T, service *ownerline.Carrier, how string, cancelled bool) {
 	f, _ := withFiles(t)
-	blocks := f.blocks(t)
 	f.manage(t, "page.archive", object{"pageId": id(1)}) // so it cannot go out again
 	line := &cutLine{t: t, service: service}
 	between := httptest.NewServer(line)
@@ -289,7 +289,6 @@ func failsAgain(t *testing.T, service *ownerline.Carrier, how string, cancelled 
 		p := shares.Page{ID: id(1), Workspace: "home", Remote: colabmodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{first}, By: first.Name}
 		must(t, f.keep(t.Context(), p))
 		f.owner.Away.Set(id(1), true)
-		must(t, service.Publish(t.Context(), p, shares.Text{Title: "Plan", Blocks: blocks}, nil))
 
 		ctx, cancel := context.WithCancel(t.Context())
 		var stopped atomic.Bool
@@ -334,7 +333,123 @@ func failsAgain(t *testing.T, service *ownerline.Carrier, how string, cancelled 
 		}
 		cuts++
 	}
-	if cuts < 5 { // reach, state, freeze, end, delete
+	if cuts < 4 { // reach, state, state, delete
 		t.Fatal("cuts:", cuts)
+	}
+}
+
+// A page came through, and this computer did not hear of it. People can write in
+// it already, so it comes home whole, whatever is asked next and wherever that is
+// cut.
+func TestAPageThatWasStillBeingSharedComesHomeWithItsChanges(t *testing.T) {
+	for name, fresh := range map[string]func(*testing.T) *ownerline.Carrier{"Native": native, "Hosted": ownerline.Hosted} {
+		for next, asked := range map[string][]string{"retry": {"share.start", "share.stop"}, "stop": {"share.stop"}} {
+			t.Run(name+"/"+next, func(t *testing.T) { stillStarting(t, fresh(t), asked) })
+		}
+	}
+}
+
+func stillStarting(t *testing.T, service *ownerline.Carrier, asked []string) {
+	f, _ := withFiles(t)
+	line := &cutLine{t: t, service: service}
+	between := httptest.NewServer(line)
+	t.Cleanup(between.Close)
+	_, err := shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error {
+		err := w.Add(shares.Workspace{Name: "home", Address: between.URL, Key: service.Key})
+		w.List[0].Hosted, w.List[0].Access, w.List[0].Registration = service.Hosted, service.Access, service.Registration
+		return err
+	})
+	must(t, err)
+	payload := map[string]string{"share.start": `{"workspace":"home"}`, "share.stop": `{}`}
+	steps := 0
+	for n := 1; ; n++ {
+		if n == 20 {
+			t.Fatal("no end of the steps")
+		}
+		service.Workspace = service.Restart()
+		first, err := service.FirstAddress()
+		must(t, err)
+		p := shares.Page{ID: id(1), Workspace: "home", Remote: colabmodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{first}, By: first.Name}
+		must(t, f.keep(t.Context(), p))
+		f.owner.Away.Set(id(1), true)
+		must(t, service.Publish(t.Context(), p, shares.Text{Title: "Plan", Blocks: f.blocks(t)}, nil))
+		agent := ownerline.OpenAgent(t, service.Workspace, p)
+		written, said := fmt.Sprintf("Written there %d.", n), fmt.Sprintf("Comment %d", n)
+		for tool, arguments := range map[string]object{
+			"edit_blocks": {"ops": []any{object{"op": "insert", "id": id(2000 + n), "type": "paragraph", "text": written}}},
+			"comment":     {"block": id(typedBlock), "body": said},
+		} {
+			if ok, raw := ownerline.Tool(t, service.Workspace, p, agent, tool, arguments); !ok {
+				t.Fatal(tool, raw)
+			}
+		}
+		line.arm(unheard, n)
+		for _, operation := range asked {
+			f.asks(t, line, operation, payload[operation], func() {
+				if at := ownerline.StateOf(t, service.Workspace, p.Remote); at.State == ownerline.Live && !f.owner.Away.Has(id(1)) {
+					t.Fatalf("at %q: the page is open here and there", line.was())
+				}
+			})
+		}
+		cut := line.was()
+		texts := []string{}
+		for _, b := range f.blocks(t) {
+			texts = append(texts, text(b))
+		}
+		if !slices.Contains(texts, written) || !slices.ContainsFunc(texts, func(s string) bool { return strings.HasSuffix(s, ": "+said) }) {
+			t.Fatalf("at %q: not all came home: %q", cut, texts)
+		}
+		if f.owner.Away.Has(id(1)) {
+			t.Fatalf("at %q: the page stays closed", cut)
+		}
+		if cut == "" {
+			break
+		}
+		steps++
+		if _, err := f.applySharing(t.Context(), "share.stop", id(1), []byte(`{}`)); err != nil && !errors.Is(err, shares.ErrNotShared) {
+			t.Fatal(err) // the copy of a deletion that was cut
+		}
+	}
+	if steps < 5 { // state, freeze, end, fetch, delete
+		t.Fatal("cuts:", steps)
+	}
+}
+
+// The page arrives after the service said that it is not there, and before it is
+// told never to take it.
+func TestAPageThatArrivesLateIsNotDeletedUnread(t *testing.T) {
+	for name, fresh := range map[string]func(*testing.T) *ownerline.Carrier{"Native": native, "Hosted": ownerline.Hosted} {
+		t.Run(name, func(t *testing.T) {
+			service := fresh(t)
+			f, _ := withFiles(t)
+			line := &cutLine{t: t, service: service}
+			between := httptest.NewServer(line)
+			t.Cleanup(between.Close)
+			_, err := shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error {
+				err := w.Add(shares.Workspace{Name: "home", Address: between.URL, Key: service.Key})
+				w.List[0].Hosted, w.List[0].Access, w.List[0].Registration = service.Hosted, service.Access, service.Registration
+				return err
+			})
+			must(t, err)
+			first, err := service.FirstAddress()
+			must(t, err)
+			p := shares.Page{ID: id(1), Workspace: "home", Remote: colabmodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{first}, By: first.Name}
+			must(t, f.keep(t.Context(), p))
+			f.owner.Away.Set(id(1), true)
+			sent := shares.Text{Title: "Plan", Blocks: f.blocks(t)}
+			line.after, line.heard = 1, func() {
+				must(t, service.Publish(t.Context(), p, sent, nil))
+				edit := object{"ops": []any{object{"op": "insert", "id": id(2000), "type": "paragraph", "text": "Written there."}}}
+				if ok, raw := ownerline.Tool(t, service.Workspace, p, ownerline.OpenAgent(t, service.Workspace, p), "edit_blocks", edit); !ok {
+					t.Error(raw)
+				}
+			}
+			if _, err := f.applySharing(t.Context(), "share.stop", id(1), []byte(`{}`)); err != nil {
+				t.Fatal(err)
+			}
+			if b := f.blocks(t)[id(2000)]; b == nil || text(b) != "Written there." {
+				t.Fatal("it did not come home")
+			}
+		})
 	}
 }

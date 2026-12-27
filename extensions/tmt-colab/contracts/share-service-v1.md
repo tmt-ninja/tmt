@@ -200,7 +200,8 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
 - **An end that nobody confirmed** is said to be one: the address may still open, it stays in the list, and the local page stays read-only. Only a
   person asks again.
 - After a 503 `COLAB_SHARE_UNREACHABLE` it is not known what the service did, and `share.read` tells what is so here. Every request can be made again,
-  and a `share.start` that was cut off goes on with the same page there, or begins anew if that one was given up. `share.stop` undoes it. Any other start makes a new page ID and a new address.
+  and a `share.start` that was cut off goes on with the same page there, or begins anew if that one was taken back. `share.stop` undoes it. A page that came through after all is shared: people may have written in it, so it is only
+  deleted after it came home. An ID is taken back while no page is there, which the service checks in the same step. Any other start makes a new page ID and a new address.
 
 ## A hosted service
 
