@@ -24,7 +24,7 @@ fixture holds the bound, non-listening socket until the attempt ends.
 
 Use `contracts/consumption-history-v1.json` and the independent
 [storage fixture](../../../../typescript/test/native/storage-fixture.ts).
-`usage-hooks.e2e.test.ts` verifies admitted hooks, context usage and compaction.
+`go/internal/cli/usage_hooks_process_test.go` verifies admitted hooks, context usage and compaction.
 Never sample a real account. Preserve child exit status and prove child cleanup.
 
 ## Targets, hosts and setup
