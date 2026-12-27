@@ -33,8 +33,12 @@ import {
   PageOperationDialog,
   StructuredConversionDialog,
   StructuredRevertDialog,
+  TopicRecordPanel,
 } from './late-dialogs.js';
+import { ArchivedTopicNotice } from './archived-topic-notice.js';
+import { topicRecordFile } from './topic-record-file.js';
 import './page-operation-dialog.css';
+import './topic-record-panel.css';
 import { pageDesignSystems, withoutDesignSystems } from './design-system-pages.js';
 import { mentionPages } from './mention-pages.js';
 import { usePageAttachmentDownload } from './page-attachment-download.js';
@@ -283,6 +287,7 @@ import {
   TeamWorkDialog,
   TemplateDialogs,
   loadDialogs,
+  TopicArchiving,
   useIdleDialogs,
 } from './late-dialogs.js';
 import { verifiedQuestionStates } from './question-registry.js';
@@ -1052,7 +1057,15 @@ async function loadPage(context: AppContext, pageId: string, signal: AbortSignal
   // a Colab that stops in between would take the page away (#8174).
   const code = loadBlocks();
   code.catch(() => {});
-  const snapshot = await context.transport.page(pageId, signal);
+  const snapshot = await context.transport.page(pageId, signal).catch(async (error: unknown) => {
+    if (error instanceof Error && error.message === 'Page unavailable') {
+      // The list has no deleted pages. A link can still lead to one, so the owner is asked.
+      const named = await context.transport.namedPages?.(pageId, signal).catch(() => undefined);
+      if (named?.pages.some((page) => page.pageId === pageId && page.deleted))
+        throw new Error(text.pageDeleted);
+    }
+    throw error;
+  });
   if (snapshot.blocks)
     try {
       await code;
@@ -1614,6 +1627,7 @@ const snapshotView = (snapshot: PageSnapshot): PageView => ({
   ownerOnlyWorkBundle: snapshot.ownerOnlyWorkBundle,
   todoNumbers: snapshot.todoNumbers,
   convertedAt: snapshot.convertedAt,
+  topicOf: snapshot.topicOf,
   shell: snapshot.shell,
   work: snapshot.work,
   owner: snapshot.owner,
@@ -1811,9 +1825,9 @@ function OpenPage({
   const [conversionBusy, setConversionBusy] = useState(false);
   const conversionLock = useRef(false);
   const conversionPage = useRef(snapshot.id);
-  const settleBlocks = useRef<(() => Promise<void>) | undefined>(undefined);
+  const settleBlocks = useRef<(() => Promise<boolean>) | undefined>(undefined);
   const [blockFiles, setBlockFiles] = useState<PageFiles>();
-  const setBlockSettler = useCallback((settle: (() => Promise<void>) | undefined) => {
+  const setBlockSettler = useCallback((settle: (() => Promise<boolean>) | undefined) => {
     settleBlocks.current = settle;
   }, []);
   conversionPage.current = snapshot.id;
@@ -3114,6 +3128,16 @@ function OpenPage({
   // The editor's drawn page includes this tab's changes still on their way to the serve.
   const [drawnBlocks, setDrawnBlocks] = useState<readonly BlockRecord[]>();
   const [removedOpen, setRemovedOpen] = useState(false);
+  /** The topic that is being archived (#9479): the question, then the notice. */
+  const [archivingTopic, setArchivingTopic] = useState<{
+    page: string;
+    id: string;
+    title: string;
+  }>();
+  const archiveTopic = useCallback(
+    (id: string, title: string) => setArchivingTopic({ page: snapshot.id, id, title }),
+    [snapshot.id],
+  );
   // The page's own status (its bar chip, details and band): on a page of blocks, the outline marks
   // the waiting questions, so the status names the rest of the work (#6997).
   const ownFacts = useMemo(
@@ -3923,42 +3947,65 @@ function OpenPage({
     else if (panel === 'comments') toggle('comments');
     else showList();
   };
+  const topicOf = view.topicOf;
+  const recordFile = topicOf && topicRecordFile(view);
+  const pageFiles = snapshot.binding?.files;
+  const topicRecordRead =
+    recordFile && pageFiles
+      ? () => pageFiles.attachments.open({ kind: 'document' }, recordFile)
+      : undefined;
   // On an open page the archive action takes the place of the withdrawn editing controls.
   const inlineArchive = pageHead && archived;
-  const lifecycleNotice = ((archived && keptKnown) || pageOperationNotice) && (
-    <div className="page-lifecycle-notice">
-      <BrowserNotice
-        tone={pageOperationNotice?.failed ? 'blocked' : 'muted'}
-        announcement={pageOperationNotice?.failed ? 'alert' : 'status'}
-        stateLabel={
-          pageOperationNotice?.failed
-            ? text.pageList.operationFailed
-            : archived
-              ? text.pageList.archiveState
-              : text.pageList.operationState
-        }
-        mark={
-          pageOperationNotice?.failed ? <X aria-hidden="true" /> : <Archive aria-hidden="true" />
-        }
-        body={
-          pageOperationNotice?.text ??
-          (keptDrafts
-            ? `${text.archiveAnnouncement} ${text.archivedDraftsKept}`
-            : text.archiveAnnouncement)
-        }
-        actions={
-          archived && transport.management && !view.topic ? (
-            <BrowserAction
-              type="button"
-              variant="secondary"
-              presentation={inlineArchive ? 'compact' : undefined}
-              label={text.pageList.restoreButton}
-              onActivate={() => setPageOperation('page.unarchive')}
-            />
-          ) : undefined
-        }
-      />
-    </div>
+  const lifecycleNotice = topicOf ? (
+    <ArchivedTopicNotice
+      key={snapshot.id}
+      id={snapshot.id}
+      of={topicOf}
+      port={liveError ? undefined : transport.management?.topicArchive}
+      pageHref={routing.pageHref(topicOf.page, { anchor: `block-${snapshot.id}` })}
+      readComments={recordFile && panel !== 'comments' ? toggleComments : undefined}
+      moved={({ pageId, apart }) => {
+        // As a page of its own it opens again, now to be changed.
+        if (apart) window.location.reload();
+        else routing.open(`/pages/${pageId}`, `block-${snapshot.id}`);
+      }}
+    />
+  ) : (
+    ((archived && keptKnown) || pageOperationNotice) && (
+      <div className="page-lifecycle-notice">
+        <BrowserNotice
+          tone={pageOperationNotice?.failed ? 'blocked' : 'muted'}
+          announcement={pageOperationNotice?.failed ? 'alert' : 'status'}
+          stateLabel={
+            pageOperationNotice?.failed
+              ? text.pageList.operationFailed
+              : archived
+                ? text.pageList.archiveState
+                : text.pageList.operationState
+          }
+          mark={
+            pageOperationNotice?.failed ? <X aria-hidden="true" /> : <Archive aria-hidden="true" />
+          }
+          body={
+            pageOperationNotice?.text ??
+            (keptDrafts
+              ? `${text.archiveAnnouncement} ${text.archivedDraftsKept}`
+              : text.archiveAnnouncement)
+          }
+          actions={
+            archived && transport.management && !view.topic ? (
+              <BrowserAction
+                type="button"
+                variant="secondary"
+                presentation={inlineArchive ? 'compact' : undefined}
+                label={text.pageList.restoreButton}
+                onActivate={() => setPageOperation('page.unarchive')}
+              />
+            ) : undefined
+          }
+        />
+      </div>
+    )
   );
   const toggleSelection = () => {
     if (selectPending) setSelectionMode(!selectionRequested);
@@ -4056,6 +4103,7 @@ function OpenPage({
       canExport={!!snapshot.binding && !liveError && !archived}
       canManage={!!transport.management}
       elsewhere={transport.elsewhere}
+      canShare={!topicOf}
       canFiles={!!snapshot.binding?.files}
       canProjects={!!transport.management}
       canArchive={!!transport.management && !archived && !liveError}
@@ -4337,6 +4385,17 @@ function OpenPage({
         onCreated={(pageId) => routing.open(`/pages/${pageId}`)}
       />
       <Toast message={templateToast} />
+      {archivingTopic?.page === snapshot.id && transport.management?.topicArchive && (
+        <TopicArchiving
+          key={archivingTopic.id}
+          pageId={snapshot.id}
+          topicId={archivingTopic.id}
+          title={archivingTopic.title}
+          archive={transport.management.topicArchive}
+          stored={async () => !!(await settleBlocks.current?.())}
+          onClose={() => setArchivingTopic(undefined)}
+        />
+      )}
       {taskCheckbox.dialog}
       {questionsDialog && (
         <QuestionsDialog
@@ -4484,6 +4543,7 @@ function OpenPage({
         pageId={snapshot.id}
         title={view.title || snapshot.title}
         open={panel === 'manage'}
+        deleteOnly={!!topicOf}
         close={() => close()}
         changed={(operation) => {
           // Archive commits invalidate sync; verified read catch-up keeps this draft owner mounted.
@@ -4881,6 +4941,9 @@ function OpenPage({
                       onCopyBlockLink={embedded ? undefined : copyBlockLink}
                       onCopyTopicReference={embedded ? undefined : copyTopicReference}
                       onOpenTopic={embedded || shared || !inShell() ? undefined : openTopic}
+                      onArchiveTopic={
+                        embedded || !transport.management?.topicArchive ? undefined : archiveTopic
+                      }
                       mountMockup={mountMockup}
                       onDownloadFile={(id) => attachmentDownload.request(id)}
                       references={referenceLinks.references}
@@ -5331,7 +5394,8 @@ function OpenPage({
                   ),
                 }
               : {
-                  caption: (
+                  // What an archived topic kept is one list: nothing to filter or go through.
+                  caption: topicOf ? undefined : (
                     <CommentsCaption
                       slots={commentsSlots}
                       discussed={discussedThread}
@@ -5355,7 +5419,19 @@ function OpenPage({
                       openNeighbour={openNeighbour}
                     />
                   ),
-                  body: (
+                  body: topicOf ? (
+                    <div className="discussion-region" data-panel="comments">
+                      <TopicRecordPanel
+                        key={snapshot.id}
+                        open={panel === 'comments'}
+                        read={topicRecordRead}
+                        blockText={(id) => {
+                          const block = replyBlockScope?.blocks.get(id);
+                          return block && blockLabel(block);
+                        }}
+                      />
+                    </div>
+                  ) : (
                     <CommentsBody
                       slots={commentsSlots}
                       onCloseInline={

@@ -248,6 +248,10 @@ func ManageWithAssets(ctx context.Context, root, exe string, m Management, tree 
 				return "", nil, pageowner.ErrShared
 			case topicCode:
 				return "", nil, pageowner.ErrTopic
+			case page.ErrArchived.Error():
+				return "", nil, page.ErrArchived
+			case errTopicLocked.code:
+				return "", nil, errTopicLocked
 			case spaceFull:
 				return "", nil, colabstore.ErrSpaceFull
 			case "STOPPED":

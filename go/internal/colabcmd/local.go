@@ -726,7 +726,7 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 			if project != "" && !slices.Contains(catalog.Projects, project) {
 				return errors.New("COLAB_PROJECT_NOT_FOUND")
 			}
-			catalog.WithoutTopics()
+			catalog.WithoutTopics("")
 			for _, p := range catalog.Pages {
 				if p.Archived && !archived || project != "" && !slices.Contains(p.Projects, project) {
 					continue

@@ -239,6 +239,26 @@ func (s *Store) PublishTogether(ctx context.Context, ring *Keyring, all []Joint)
 	return nil, 0, ErrConflict
 }
 
+// publishNew publishes in a transaction that the caller commits, and takes
+// neither a refusal nor a publication from before.
+func (s *Store) publishNew(ctx context.Context, tx *sql.Tx, ring *Keyring, p Joint) error {
+	raw, accepted, err := s.publishIn(ctx, tx, ring, p.Base, p.Job, p.Packet, publication{})
+	if err != nil {
+		return err
+	}
+	var out Outcome
+	if err = json.Unmarshal(raw, &out); err != nil {
+		return err
+	}
+	switch {
+	case out.Code == "COLAB_CAPACITY":
+		return ErrCapacity
+	case out.Status != "committed" || accepted == Replay:
+		return ErrConflict
+	}
+	return nil
+}
+
 // publishIn is publish in a transaction that the caller commits.
 func (s *Store) publishIn(ctx context.Context, tx *sql.Tx, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte, as publication) ([]byte, Accepted, error) {
 	m := job.Manifest

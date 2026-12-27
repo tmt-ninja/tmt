@@ -4554,7 +4554,8 @@ For a browser the serve sets `by` to the name of its device, whatever the reques
   topic's page was deleted, and `COLAB_TOPIC_UNKNOWN`. Room for the files is looked at before the topic gets a page, also by
   `--check`. Files that a try listed which was cut off go when the next one does not need them.
 - **The topic's page** takes no edit, comment, file, lock, board or share (`COLAB_TOPIC_ARCHIVED`), and it is not archived itself.
-  It can be deleted. It counts toward the pages of the space, and no list names it. `topic_pages` in `space.db` says which
+  It takes no expiry, history mode or link either. It can be deleted, and its line then goes too. When the page of the line takes no
+  edit now, neither goes: `COLAB_SHARED`, `COLAB_PAGE_ARCHIVED` or `COLAB_TOPIC_LOCKED`. It counts toward the pages of the space, and no list names it. `topic_pages` in `space.db` says which
   pages these are, only so that a list need not open them; `meta.topicOf` is what counts.
 - **Whether it is archived** is said by the topic's page. `meta.topicOf` has `empty: true` on a page that an archive has just made
   and on one that the topic left. Bringing back a topic whose page is gone, when somebody else did so already, answers
@@ -4562,6 +4563,9 @@ For a browser the serve sets `by` to the name of its device, whatever the reques
 - **The list.** `topic ls` and `GET /api/topics` (an owner's browser) answer `{topics: [{topicId, pageId, code, title, pageTitle,
 pageGone}], unread}`, from the topics' own pages. A topic whose page or line was deleted is in it, one that is back is not.
   `unread` counts topics that cannot be read now. Deleting a page keeps its archived topics, and the question before it says so.
+- **Opening it.** `GET /api/pages` leaves the topic's page out; `GET /api/pages/with/<ID>` has it, for the
+  owner's browser that opens that page after it did not find it in the list. It is shown as an archived page is: only to be read, with **Bring back** and a link to its place.
+  In Comments stands the record, as text of the owner's serve: it has no reply, status or recipient, and nothing of it is signed.
 - **A block and a page can have the same ID**, which is new. Whatever is kept by an ID names its page as well: locks and threads
   are records of one page, files are listed by page, boards are stored by page and conversation, grants and links name a page, and
   work numbers have separate rows for a page and for a to-do, which a topic is not.

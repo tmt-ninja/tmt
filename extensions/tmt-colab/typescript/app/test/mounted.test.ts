@@ -55,6 +55,7 @@ const setup = vi.hoisted(() => {
       close: ReturnType<typeof vi.fn>;
       join: ReturnType<typeof vi.fn>;
     }[],
+    topicCheck: vi.fn(),
     managementRead: vi.fn(async () => ({ page: { pageId: 'page' } })),
     managementPrepare: vi.fn(async () => ({ id: 'operation' })),
     managementSend: vi.fn(async () => ({ operationId: 'operation' })),
@@ -63,8 +64,13 @@ const setup = vi.hoisted(() => {
 });
 vi.mock('../src/bootstrap.js', () => ({
   mountUrl: () => new URL('http://example.test/page/'),
-  discover: async (_mount: URL, verify: (space: string, owner: Uint8Array) => Promise<void>) => {
-    await setup.discover();
+  discover: async (
+    _mount: URL,
+    verify: (space: string, owner: Uint8Array) => Promise<void>,
+    _signal?: AbortSignal,
+    options?: { page?: string },
+  ) => {
+    await setup.discover(options?.page);
     const owner = new Uint8Array(32);
     await verify('space', owner);
     return { space: 'space', owner, pages: setup.pages };
@@ -141,6 +147,12 @@ vi.mock('../src/management.js', () => ({
       return { boot: { pages: setup.snapshotPages }, log: [] };
     }
   },
+}));
+vi.mock('../src/late-dialogs.js', () => ({
+  loadDialogs: async () => ({
+    readArchivedTopics: async () => ({ topics: [], unread: 0 }),
+    topicArchive: () => ({ check: setup.topicCheck }),
+  }),
 }));
 vi.mock('../src/live.js', () => ({
   Live: class {
@@ -250,6 +262,22 @@ it('opens archived pages through the same verified mounted read binding', async 
   await expect(mounted.transport.page('missing')).rejects.toThrow('Page unavailable');
   expect(setup.events).toEqual(['connection']);
   setup.pages = [{ pageId: 'page', sharing: 'private' }];
+});
+
+it('asks for a page that the list does not name, as that of an archived topic', async () => {
+  setup.register.mockReset().mockResolvedValueOnce(setup.first);
+  setup.remote.mockReset().mockResolvedValue({});
+  const mounted = await mountedTransport();
+  setup.discover.mockReset().mockImplementation(async (page?: string) => {
+    if (page) setup.pages = [...setup.pages, { pageId: page, sharing: 'private' }];
+  });
+  try {
+    await mounted.transport.page('topic', new AbortController().signal);
+    expect(setup.discover.mock.calls).toEqual([[undefined], ['topic']]);
+  } finally {
+    setup.discover.mockReset();
+    setup.pages = [{ pageId: 'page', sharing: 'private' }];
+  }
 });
 
 it('replaces a verified mounted session once for concurrent reconnects and creates Remote before sync', async () => {
@@ -1012,5 +1040,23 @@ it('a replacement Session reads once after the stale Remote snapshot settles', a
   await presence.refresh();
   expect(presence.snapshot()).toMatchObject({ kind: 'confirmed', count: 0 });
   expect(secondRead).toHaveBeenCalledTimes(1);
+  mounted.close();
+});
+
+it('the mounted port asks for archived topics, and says so when an answer cannot be trusted (#9479)', async () => {
+  setup.register.mockReset().mockResolvedValueOnce(setup.first).mockResolvedValueOnce(setup.second);
+  setup.remote.mockReset().mockResolvedValue({});
+  const mounted = await mountedTransport();
+  await mounted.transport.page('page');
+  const port = mounted.transport.management!;
+  await expect(port.archivedTopics!()).resolves.toEqual({ topics: [], unread: 0 });
+  setup.topicCheck.mockReset().mockResolvedValueOnce({ refused: 'COLAB_SHARED' });
+  await expect(port.topicArchive!.check('page', 'topic')).resolves.toEqual({
+    refused: 'COLAB_SHARED',
+  });
+  expect(setup.topicCheck).toHaveBeenCalledWith('page', 'topic');
+  // Its code did not come, or it failed on the way: nobody knows whether it was done.
+  setup.topicCheck.mockRejectedValueOnce(new Error('gone'));
+  await expect(port.topicArchive!.check('page', 'topic')).resolves.toEqual({ refused: '' });
   mounted.close();
 });

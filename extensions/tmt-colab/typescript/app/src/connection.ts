@@ -550,7 +550,8 @@ export class Connection {
       ownData: this.objects.ownData,
       ownerOnlyContent: this.ownerOnlyContent,
       ownerOnlyWorkBundle: this.ownerOnlyWorkBundle,
-      archived: this.admission.archived,
+      // An archived topic is a page that is only read (#9479).
+      archived: projection.topicOf ? true : this.admission.archived,
     });
     for (const pending of this.#ownPublications) {
       if (!this.#containsOwn(pending.records)) continue;
