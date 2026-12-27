@@ -5379,7 +5379,11 @@ describe('required CI gate', () => {
     expect(tests).toContain(
       `        shard:\n${shards.map((shard) => `          - ordinary-${shard}\n`).join('')}`
     );
-    expect(tests).toContain("matrix.shard == 'ordinary-rest-1'");
+    expect(tests).toContain("if: ${{ !cancelled() && matrix.shard == 'ordinary-rest-1' }}");
+    // The sharing tests run beside the other shard (race-shards.py ORDINARY_REST_STEPS).
+    expect(tests).toContain(
+      "- name: Colab sharing tests\n        if: ${{ !cancelled() && matrix.flavour == 'nativecompat' && matrix.shard == 'ordinary-rest-0' }}\n"
+    );
     expect(tests).toContain('ORDINARY_TAGS=nativecompat');
     expect(tests).toContain(
       "uses: ./.github/actions/apt-install/cached\n        with:\n          family: shell\n          save: ${{ github.event_name == 'push' && matrix.flavour == 'standalone' && matrix.shard == 'ordinary-cli-0' }}"

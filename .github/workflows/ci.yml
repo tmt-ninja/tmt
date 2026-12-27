@@ -1321,7 +1321,7 @@ jobs:
       # No released build has the tag colabshare (#8980), so the shards leave out
       # the test files that need it.
       - name: Colab sharing tests
-        if: ${{ !cancelled() && matrix.flavour == 'nativecompat' && matrix.shard == 'ordinary-rest-1' }}
+        if: ${{ !cancelled() && matrix.flavour == 'nativecompat' && matrix.shard == 'ordinary-rest-0' }}
         run: |
           set -euo pipefail
           files=$(grep -rl --include='*_test.go' '^//go:build colabshare$' internal)
