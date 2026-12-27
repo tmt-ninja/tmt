@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
@@ -22,7 +21,7 @@ func displayOf(v *page.View, summary json.RawMessage) pageDisplay {
 	if err != nil {
 		summary = nil
 	}
-	return pageDisplay{revision: v.Revision, id: id, title: spacestore.DisplayTitle(title), links: links, summary: summary}
+	return pageDisplay{revision: v.Revision, id: id, title: spacestore.DisplayTitle(title), links: links, summary: summary, order: factsOf(v, summary)}
 }
 
 // The writer already folded the committed HTML for compaction. Keep its
@@ -54,8 +53,15 @@ func (s *Server) rememberDisplay(id string, row pageDisplay) {
 // behind an admitted edit for optional display data or omit a catalog row
 // to make room for a title. An archived topic's page is in the list only for who
 // opens it.
-func (s *Server) listed(ctx context.Context, open string) (*spacestore.Catalog, error) {
-	c, err := s.Catalog(ctx)
+func (s *Server) listed(ctx context.Context, open string) (*pageList, error) {
+	var c *spacestore.Catalog
+	var projects []spacestore.ListedProject
+	err := s.owner.Store.Consistent(ctx, s.owner.Key, func(r *spacestore.Reading) (err error) {
+		if c, err = r.Catalog(ctx); err == nil {
+			projects, err = r.Projects(ctx)
+		}
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -107,32 +113,18 @@ func (s *Server) listed(ctx context.Context, open string) (*spacestore.Catalog, 
 		cancel()
 	}
 	s.addListLinks(ctx, c, owners)
-	raw, err := json.Marshal(c)
+	orders, err := s.listedOrders(ctx, c, projects, owners)
 	if err != nil {
 		return nil, err
 	}
-	size := len(raw)
-	for _, i := range slices.Backward(order) {
-		if size <= 2<<20 {
-			break
-		}
-		if summary := c.Pages[i].Summary; len(summary) > 0 {
-			size -= len(summary) + len(`,"summary":`)
-			c.Pages[i].Summary = nil
-			if size <= 2<<20 {
-				break
-			}
-		}
-		if title := c.Pages[i].Title; title != "" {
-			b, _ := json.Marshal(title)
-			size -= len(b) + len(`,"title":`)
-			c.Pages[i].Title = ""
+	for i := range c.Pages {
+		p := &c.Pages[i]
+		if !p.Archived && len(p.Summary) == 0 && !owners[p.ID].links.shell {
+			p.State, p.StateError = json.RawMessage("null"), pageUnavailable
 		}
 	}
-	if size > 2<<20 {
-		return nil, spacestore.ErrCapacity
-	}
-	return c, nil
+	list := newPageList(c, projects)
+	return list, list.fit(order, orders)
 }
 
 // readDisplay reads one listed page and keeps its title and summary. It reads
@@ -377,6 +369,28 @@ func WorkOrder(ctx context.Context, root, exe string, req OrderRequest) (OrderRe
 // discarding its rank. A missing key is confirmed gone from this project.
 type orderMembers map[string]object
 
+// add says which of the page's items are still open: the page itself, and its
+// to-dos that have a number.
+func (members orderMembers) add(row spacestore.CatalogPage, title string, facts OrderFacts, keys []string) {
+	if !facts.Completed {
+		members[row.ID] = object{"id": row.ID, "number": row.WorkNumber, "title": title}
+	}
+	if len(facts.Todos) >= 64 {
+		for _, key := range keys {
+			if key != row.ID {
+				members[key] = nil
+			}
+		}
+	}
+	for _, todo := range facts.Todos {
+		key := row.ID + ":" + todo.ID
+		delete(members, key)
+		if !todo.Checked && todo.Number != "" {
+			members[key] = object{"id": key, "number": todo.Number, "title": todo.Text}
+		}
+	}
+}
+
 func (members orderMembers) visible(order spacestore.ProjectOrder) spacestore.ProjectOrder {
 	order.Items = slices.DeleteFunc(slices.Clone(order.Items), func(id string) bool { return members[id] == nil })
 	return order
@@ -458,13 +472,7 @@ func (s *Server) workOrder(ctx context.Context, req OrderRequest, live bool) (Or
 }
 
 func (s *Server) orderMembers(ctx context.Context, project string, ids []string, live bool) (orderMembers, error) {
-	needed := map[string][]string{}
-	for _, id := range ids {
-		if id != "" {
-			page, _, _ := strings.Cut(id, ":")
-			needed[page] = append(needed[page], id)
-		}
-	}
+	needed := orderKeys(ids)
 	members := orderMembers{}
 	if len(needed) == 0 {
 		return members, nil
@@ -492,32 +500,11 @@ func (s *Server) orderMembers(ctx context.Context, project string, ids []string,
 				return nil, err
 			}
 		}
-		if !orderCompleted(v, row.ComputedStatus) {
-			members[row.ID] = object{"id": row.ID, "number": row.WorkNumber, "title": spacestore.DisplayTitle(title)}
-		}
-		todos := v.TodoIDs()
-		if len(todos) == 0 {
-			continue
-		}
-		numbers, err := s.owner.Store.TodoNumbers(ctx, s.owner.Key, row.ID, todos)
+		facts, err := FactsOfOrder(ctx, s.owner, v, row)
 		if err != nil {
 			return nil, err
 		}
-		shown, _ := blockActivity(v, todos, numbers, 0)["todos"].([]object)
-		if len(shown) >= 64 {
-			for _, key := range keys {
-				if key != row.ID {
-					members[key] = nil
-				}
-			}
-		}
-		for _, todo := range shown {
-			key := row.ID + ":" + todo["id"].(string)
-			delete(members, key)
-			if todo["checked"] != true && todo["number"] != nil {
-				members[key] = object{"id": key, "number": todo["number"], "title": todo["text"]}
-			}
-		}
+		members.add(row, spacestore.DisplayTitle(title), facts, keys)
 	}
 	return members, ctx.Err()
 }

@@ -712,7 +712,11 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 			row  listedPage
 			// read holds the page when its row needs it decoded.
 			read *pageRead
+			// ordered pages are read for the orders of work alone: the filter leaves them out.
+			ordered bool
 		}
+		var projects []spacestore.ListedProject
+		var ranked map[string][]string
 		var catalog *spacestore.Catalog
 		var listed []pending
 		err := o.Store.Consistent(ctx, o.Key, func(r *spacestore.Reading) error {
@@ -724,12 +728,19 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 				return errors.New("COLAB_PROJECT_NOT_FOUND")
 			}
 			catalog.WithoutTopics("")
-			for _, p := range catalog.Pages {
-				if p.Archived && !archived || project != "" && !slices.Contains(p.Projects, project) {
-					continue
+			if work {
+				if projects, err = r.Projects(ctx); err != nil {
+					return err
 				}
+				ranked = serve.OrderedKeys(projects)
+			}
+			for _, p := range catalog.Pages {
 				next := pending{page: p, row: listRow(p, days)}
-				if expiring && !next.row.expiring(cutoff) {
+				if p.Archived && !archived || project != "" && !slices.Contains(p.Projects, project) || expiring && !next.row.expiring(cutoff) {
+					if !p.Archived && len(ranked[p.ID]) > 0 {
+						read := readPage(ctx, r, p.ID)
+						listed = append(listed, pending{page: p, read: &read, ordered: true})
+					}
 					continue
 				}
 				// A warm ordinary list needs no page fold. State, Work and
@@ -749,7 +760,9 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 			*spacestore.Catalog
 			Pages       []listedPage `json:"pages"`
 			Unavailable *[]string    `json:"stateUnavailable,omitempty"`
+			serve.ProjectOrders
 		}{Catalog: catalog, Pages: []listedPage{}}
+		facts := map[string]serve.OrderFacts{}
 		unavailable := []string{}
 		if state != "" {
 			out.Unavailable = &unavailable
@@ -767,6 +780,9 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 			}
 			if next.read != nil {
 				v, err := foldPage(ctx, o, *next.read)
+				if next.ordered && err != nil && ctx.Err() == nil {
+					continue // its items are hidden
+				}
 				if err != nil {
 					if ctx.Err() != nil || state == "" {
 						return err
@@ -776,7 +792,21 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 				}
 				// Only a frozen page, which has no listed revision, differs.
 				if v.Revision != p.Revision {
+					if next.ordered {
+						continue
+					}
 					return spacestore.ErrConflict
+				}
+				if len(ranked[p.ID]) > 0 {
+					if err := o.Store.LoadWorkStatus(ctx, &p); err != nil {
+						return err
+					}
+					if facts[p.ID], err = serve.FactsOfOrder(ctx, o, v, p); err != nil {
+						return err
+					}
+				}
+				if next.ordered {
+					continue
 				}
 				meta, _ := v.Content["meta"].(object)
 				if state != "" {
@@ -798,10 +828,28 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 			}
 			out.Pages = append(out.Pages, row)
 		}
+		if work {
+			orders := serve.VisibleOrders(catalog, projects, facts)
+			out.ProjectOrders = serve.OmitOrders(orders)
+			raw, err := json.Marshal(out)
+			if err != nil {
+				return err
+			}
+			if err := out.Fit(orders, len(raw)); err != nil {
+				return err
+			}
+		}
 		return c.print(out)
 	})
 	if c.newSpace(err) {
-		return c.print(spacestore.Catalog{Revision: "0", Pages: []spacestore.CatalogPage{}, Projects: []string{}, Pins: spacestore.ProjectPins{Names: []string{}}})
+		out := struct {
+			spacestore.Catalog
+			serve.ProjectOrders
+		}{Catalog: spacestore.Catalog{Revision: "0", Pages: []spacestore.CatalogPage{}, Projects: []string{}, Pins: spacestore.ProjectPins{Names: []string{}}}}
+		if work {
+			out.ProjectOrders = serve.OmitOrders(nil)
+		}
+		return c.print(out)
 	}
 	return err
 }

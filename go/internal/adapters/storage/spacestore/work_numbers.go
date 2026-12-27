@@ -419,20 +419,62 @@ func (s *Store) LoadWorkStatus(ctx context.Context, row *CatalogPage) error {
 	if err != nil {
 		return err
 	}
+	if currentStatus(row.ID, raw) {
+		row.ComputedStatus = json.RawMessage(raw)
+	}
+	return nil
+}
+
+// WorkStatuses is LoadWorkStatus for many pages in one query, by page.
+func (s *Store) WorkStatuses(ctx context.Context, pages []*CatalogPage) (map[string]json.RawMessage, error) {
+	prints := map[string]string{}
+	ids := []string{}
+	for _, row := range pages {
+		if !row.Archived && row.Fingerprint != "" {
+			prints[row.ID] = row.Fingerprint
+			ids = append(ids, row.ID)
+		}
+	}
+	out := map[string]json.RawMessage{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	wanted, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT page,fingerprint,value FROM work_status_cache
+ WHERE page IN (SELECT value FROM json_each(?)) AND length(CAST(value AS BLOB))<=32768`, string(wanted))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var page, fingerprint, raw string
+		if err := rows.Scan(&page, &fingerprint, &raw); err != nil {
+			return nil, err
+		}
+		if fingerprint == prints[page] && currentStatus(page, raw) {
+			out[page] = json.RawMessage(raw)
+		}
+	}
+	return out, rows.Err()
+}
+
+// currentStatus says whether a kept status is one of this page and still new enough.
+func currentStatus(page, raw string) bool {
 	var status struct {
 		PageID, State string
 		AsOfMs        int64
 	}
-	if json.Unmarshal([]byte(raw), &status) != nil || status.PageID != row.ID {
-		return nil
+	if json.Unmarshal([]byte(raw), &status) != nil || status.PageID != page {
+		return false
 	}
 	switch status.State {
 	case "done", "blocked", "needs-you", "waiting-ci", "waiting-release", "working", "possibly-stalled", "discussing", "unknown":
 	default:
-		return nil
+		return false
 	}
-	if age := time.Now().UnixMilli() - status.AsOfMs; age >= 0 && age < 60000 {
-		row.ComputedStatus = json.RawMessage(raw)
-	}
-	return nil
+	age := time.Now().UnixMilli() - status.AsOfMs
+	return age >= 0 && age < 60000
 }

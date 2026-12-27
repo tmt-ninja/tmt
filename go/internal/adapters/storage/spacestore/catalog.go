@@ -31,6 +31,11 @@ type CatalogPage struct {
 	// Summary is filled by the serve's verified fold and never stored.
 	Summary     json.RawMessage `json:"summary,omitempty"`
 	Fingerprint string          `json:"-"`
+	// Only the owner's page list of the serve fills these three. State is null
+	// beside a StateError, which says that the summary could not be read or sent.
+	Repository string          `json:"ticketRepository,omitempty"`
+	State      json.RawMessage `json:"state,omitempty"`
+	StateError string          `json:"stateError,omitempty"`
 	// Topic says that the page holds what an archived topic had. No list names it.
 	Topic           bool   `json:"-"`
 	Revision        string `json:"revision,omitempty"`

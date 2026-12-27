@@ -342,6 +342,30 @@ it('accepts state-only list rows and refuses invalid state', async () => {
   expect((await discover(mount)).pages[0].stateError).toBe('page-unavailable');
 });
 
+it("reads a project's prefix, order and repository beside a page the owner could not read", async () => {
+  vi.stubGlobal('navigator', {
+    locks: { request: async (_key: string, run: () => unknown) => run() },
+  });
+  const unread = { state: null, stateError: 'page-unavailable' };
+  const page = { ...metadata, projects: ['Atlas'], ticketRepository: 'example/notes', ...unread };
+  const list = JSON.parse(await response([page], ['Large']));
+  const fields = {
+    projectPrefixes: {
+      Atlas: { prefix: 'ATL', issued: true },
+      Large: { prefix: 'L', issued: false },
+    },
+    projectOrders: { Atlas: { revision: 3, items: [metadata.pageId] } },
+    projectOrdersOmitted: ['Large'],
+  };
+  vi.stubGlobal('fetch', async () => Response.json({ ...list, ...fields }));
+  const boot = await discover(mount);
+  expect(boot).toMatchObject({ ...fields, pages: [page] });
+  // An order is whole or named as left out, never both.
+  const both = { ...fields, projectOrdersOmitted: ['Atlas', 'Large'] };
+  vi.stubGlobal('fetch', async () => Response.json({ ...list, ...both }));
+  await expect(discover(mount)).rejects.toThrow();
+});
+
 it('accepts a work row and the page a page is a sub-page of, each on its own', async () => {
   vi.stubGlobal('navigator', {
     locks: { request: async (_key: string, run: () => unknown) => run() },
