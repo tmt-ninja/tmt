@@ -42,7 +42,7 @@ type TopicAsk struct {
 	Version   int    `json:"version"`
 	Operation string `json:"operation"`
 	Page      string `json:"pageId"`
-	Topic     string `json:"topicId"`
+	Topic     string `json:"topicId,omitempty"`
 	By        string `json:"by,omitempty"`
 	Check     bool   `json:"check,omitempty"`
 }
@@ -85,7 +85,12 @@ const topicStep = 20 * time.Second
 // topicRequest answers one. by is the browser that asks, whatever it says itself.
 func (s *Server) topicRequest(ctx context.Context, raw []byte, by string) (any, error) {
 	var ask TopicAsk
-	if strict(raw, &ask) != nil || ask.Version != 1 || !pagemodel.ValidGeneratedID(ask.Page) || !pagemodel.ValidGeneratedID(ask.Topic) || ask.Page == ask.Topic {
+	if strict(raw, &ask) != nil || ask.Version != 1 || !pagemodel.ValidGeneratedID(ask.Page) {
+		return nil, spacestore.ErrInvalid
+	}
+	// All topics of a page, which only the command asks for: it makes a backup first.
+	whole := by == "" && ask.Topic == "" && (ask.Operation == "convert" || ask.Operation == "revert")
+	if !whole && (!pagemodel.ValidGeneratedID(ask.Topic) || ask.Page == ask.Topic) {
 		return nil, spacestore.ErrInvalid
 	}
 	ask.By = cmp.Or(by, ask.By)
@@ -93,6 +98,13 @@ func (s *Server) topicRequest(ctx context.Context, raw []byte, by string) (any, 
 	defer s.sharing.lock(ask.Page)()
 	if s.owner.Away.Has(ask.Page) {
 		return nil, pageowner.ErrShared
+	}
+	if whole {
+		out, err := s.convertTopics(ctx, ask)
+		if err != nil {
+			return nil, topicRefusal(err)
+		}
+		return out, nil
 	}
 	var out *TopicMoved
 	var err error
