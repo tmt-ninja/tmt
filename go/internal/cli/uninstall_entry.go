@@ -69,18 +69,26 @@ func (app application) runUninstall(ctx context.Context, inv invocation, root ho
 }
 
 // endClockForUninstall asks a background clock to end and gives it the time
-// its work in progress may take. A clock that is still there after that ends by
-// itself once its home or its record is gone.
+// its work in progress may take. That clock has ended when its lock is free: it
+// removes its record just before. A clock that is still there after that time
+// ends by itself once its home or its record is gone.
 func endClockForUninstall(root home.Root) {
 	if tick.EndBackgroundClock(root) != nil {
 		return
 	}
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		status, err := tick.Status(root, uint64(time.Now().UnixMilli()))
-		if err != nil || status.State != "running" {
+		now := uint64(time.Now().UnixMilli())
+		status, err := tick.Status(root, now)
+		if err != nil || status.State != "running" && status.State != "unconfirmed" {
 			return
 		}
-		if record, err := tick.ReadService(root); err != nil || status.Holder == nil || record.Background != status.Holder.Token {
+		// A start that replaces the clock withdraws the request to end.
+		record, err := tick.ReadService(root)
+		if err != nil || record.EndToken == "" {
+			return
+		}
+		// Another clock is not ours to wait for, and one that hangs does not answer.
+		if holder := status.Holder; holder != nil && (holder.Token != record.EndToken || now >= holder.ExpiresAtMs) {
 			return
 		}
 	}
