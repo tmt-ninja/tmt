@@ -13,17 +13,26 @@ import {
   useOpenBoard,
 } from './boards.js';
 import { DrawOn } from './draw-on.js';
+import { onAsked } from './line.js';
 import { isChatThread, type ThreadView } from '../thread-records.js';
 
-const BoardDock = lazy(async () => {
+const dock = () => {
   // A build gives the component its fonts (`board-assets.ts`). The dev server does not, and without
   // a place of its own the component asks a public host. It reads the place while it loads.
   if (import.meta.hot)
     Object.assign(window, {
       EXCALIDRAW_ASSET_PATH: '/node_modules/@excalidraw/excalidraw/dist/prod/',
     });
-  return { default: (await import('./dock.js')).BoardDock };
-});
+  return import('./dock.js');
+};
+const BoardDock = lazy(async () => ({ default: (await dock()).BoardDock }));
+/** For an agent, also while the board is closed (#9466). When the code does not come, the serve asks
+ * another tab. */
+const drawFor = (ask: string) =>
+  void dock().then(
+    ({ drawForAgent }) => drawForAgent(ask),
+    () => undefined,
+  );
 
 /** A board that cannot be shown says so and leaves the page as it is: without this the page's own
  * boundary draws all of it again, and the board is gone without a word (#9547). Its code may not have
@@ -101,6 +110,7 @@ export function Boards({
   const missed = useMissed();
   const latest = useRef({ show, hide });
   latest.current = { show, hide };
+  useEffect(() => onAsked(drawFor), []);
   const threadsNow = useRef(threads);
   threadsNow.current = threads;
   // Another page has other conversations, so its board does not stay open over this one.

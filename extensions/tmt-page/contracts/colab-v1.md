@@ -2135,6 +2135,22 @@ A picture's type is what its bytes say. Cleaning gives the file's room back in s
   wrong. A thing without `at` gets a place beside what is there, along its arrows. A new one without `color` is blue, but not a note. It touches only what the file names, and
   the agent's own arrows to a thing that goes. An arrow of somebody else to that thing has to be named, too.
 
+`show --picture FILE` also writes the board as people see it: a PNG of the same revision as the words, at most 1600 px wide and high and
+6 MiB, in the theme of the tab that drew it, in a new file that only the user can read. A file that is there is refused. Only a browser
+draws it, so the serve asks the owner's tabs that have the page open, one after the other, with 10 seconds for each and 25 for all. A
+tab of another machine's browser is not asked. The tab draws it aside: a board that is open there stays as it is, and one need not be
+open. Without a picture the words come all the same, with the reason in `noPicture`; else `picture` names the file.
+
+| Between the serve and the tab     |                                                                                                                                  |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `board-picture`                   | The serve's message on the page's connection: `ask`, a new ID                                                                    |
+| `GET /api/board-picture/ASK`      | `items` as the board has them, and `files`, the pictures on it                                                                   |
+| `GET /api/board-picture/ASK/FILE` | One of them: `kind` and `bytes`                                                                                                  |
+| `POST /api/board-picture`         | `{version: 1, ask, index, count, bytes}`: the PNG in parts of 32 KiB, in order. A `count` of 0 says that this tab cannot draw it |
+
+Only the device whose tab was asked can use an `ask`, and only until it has answered or its time is over; for all else it is not there
+(`COLAB_STATE_MISSING`).
+
 With `--json` both give `pageId`, `board` (`chat`, or the thread as it was named), `revision`, and the lists `items`, `visitorItems` and
 `removed`. For `show`, the first two lists are the whole board and `removed` is empty; for `draw`, they are the things that it put or
 changed, and `removed` has the ids of what went. A list with nothing in it is empty, never `null`.

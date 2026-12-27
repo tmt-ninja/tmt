@@ -172,7 +172,21 @@ let pageOpen: string | undefined;
 let chat: Conversation | undefined;
 /** The Chat of this page or topic in which this device writes, once there is one. */
 export const setChat = (key: string | undefined) => {
+  if (chat?.key === key) return;
   chat = key ? { key, label: 'Chat' } : undefined;
+  for (const listener of listeners) listener();
+};
+/** Opens the board of that Chat; none while there is no such Chat. */
+export const useChatBoard = () =>
+  useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => (chat ? openChatBoard : undefined),
+  );
+const openChatBoard = () => {
+  if (chat) openBoard(chat);
 };
 export function onPage(page: string, opens: Show, closes: () => void) {
   show = opens;

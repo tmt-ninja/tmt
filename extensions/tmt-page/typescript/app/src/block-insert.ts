@@ -8,6 +8,15 @@ export interface InsertEntry {
   readonly group?: string;
 }
 
+/** Not a block: it opens the whiteboard of the page's Chat (#9466). The page adds this row itself. In the
+ * design system's catalog it would change the bytes of the published bundle that locked pages name. */
+export const WHITEBOARD: InsertEntry = {
+  id: 'whiteboard',
+  label: 'Whiteboard',
+  shortcut: '/board',
+  group: 'Media',
+};
+
 /**
  * The insert menu's rows for what follows `/` (#6005, spec 插入選單): an entry stays while every
  * word of the query (split at spaces and hyphens, as labels are) starts a word of its label,
@@ -16,7 +25,9 @@ export interface InsertEntry {
  */
 export function filterInsert(entries: readonly InsertEntry[], query: string): InsertEntry[] {
   const typed = query.trim().toLowerCase().replace(/^\//, '');
-  const makeable = entries.filter((entry) => Object.hasOwn(INSERT_TYPES, entry.id));
+  const makeable = entries.filter(
+    ({ id }) => id === WHITEBOARD.id || Object.hasOwn(INSERT_TYPES, id),
+  );
   if (!typed) return makeable;
   // Split like the labels are, so a typed visible name ("to-do", "image or file") finds its entry.
   const words = typed.split(/[\s-]+/).filter(Boolean);

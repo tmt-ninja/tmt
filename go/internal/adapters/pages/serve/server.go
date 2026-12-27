@@ -74,6 +74,7 @@ type Server struct {
 	typed        typedPages
 	switched     pageSwitch
 	boards       boards
+	pictures     pictures
 	sharing      pageLocks
 	shareWork    shareWork
 	filesWithin  time.Duration // of one stop, see filesHome

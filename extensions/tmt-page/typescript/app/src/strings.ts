@@ -1079,6 +1079,8 @@ export const text = {
     automatic: 'Count automatically',
   },
   /** An H2 marked as a topic, the page's big ticket (#7243). */
+  /** In the menu that `/` opens, under Whiteboard. */
+  whiteboardRow: 'Draw on the board of this page’s Chat',
   topic: {
     chip: 'Topic',
     archived: (at: number) =>
