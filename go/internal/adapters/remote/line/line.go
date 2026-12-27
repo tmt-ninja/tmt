@@ -65,12 +65,13 @@ func (t Target) header() http.Header {
 	return h
 }
 
-// Line keeps one connection while Run runs.
+// Line keeps one connection while Run runs, and two while one takes over.
 type Line struct {
 	Look           time.Duration // how often the target is read again
 	First, Longest time.Duration // the pauses between two tries
 	Settled        time.Duration // a line this old makes the next pause short again
 	Ping, PingWait time.Duration
+	Renew          time.Duration // the service ends a line 15 minutes after it let it in
 
 	target func() (Target, error)
 	state  atomic.Value
@@ -84,7 +85,7 @@ func New(target func() (Target, error)) *Line {
 	direct.Proxy = nil
 	l := &Line{
 		Look: 30 * time.Second, First: time.Second, Longest: 5 * time.Minute, Settled: time.Minute,
-		Ping: 45 * time.Second, PingWait: 10 * time.Second, target: target,
+		Ping: 45 * time.Second, PingWait: 10 * time.Second, Renew: 14 * time.Minute, target: target,
 		// A redirect or a proxy would carry the secrets to another place.
 		client: &http.Client{Transport: direct, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
@@ -110,7 +111,7 @@ func (l *Line) Run(ctx context.Context) {
 		l.state.Store(Trying)
 		began := time.Now()
 		again, end := l.follow(ctx, target)
-		refused := l.hold(again, target)
+		refused := l.keep(again, target)
 		changed := again.Err() != nil
 		if !changed {
 			wait := l.Longest
@@ -150,9 +151,68 @@ func (l *Line) follow(ctx context.Context, target Target) (context.Context, func
 	return ctx, func() { cancel(); <-done }
 }
 
-// hold opens the connection and answers over it until either side ends it. It
-// reports whether trying again soon makes no sense.
-func (l *Line) hold(ctx context.Context, target Target) (refused bool) {
+// connection is one that is opened, stands or has ended.
+type connection struct {
+	up, done chan struct{}
+	refused  bool // once done
+	old      *time.Timer
+	end      context.CancelFunc
+}
+
+// keep holds a connection until it is lost. One that gets old stays until the
+// next one stands, so a question always finds one.
+func (l *Line) keep(ctx context.Context, target Target) (refused bool) {
+	var all sync.WaitGroup
+	defer all.Wait()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	open := func() *connection {
+		c := &connection{up: make(chan struct{}), done: make(chan struct{}), old: time.NewTimer(l.Renew)}
+		var stands context.Context
+		stands, c.end = context.WithCancel(ctx)
+		all.Go(func() {
+			defer close(c.done)
+			defer c.end()
+			c.refused = l.hold(stands, target, func() { close(c.up) })
+		})
+		return c
+	}
+	now := open()
+	for {
+		select {
+		case <-now.done:
+			return now.refused
+		case <-now.old.C:
+		}
+		for attempt, renewed := 0, false; !renewed; attempt++ {
+			next := open()
+			select {
+			case <-next.up:
+				now.end()
+				now, renewed = next, true
+				continue
+			case <-now.done:
+				// The service ends the old one just before it welcomes the next.
+				now, renewed = next, true
+				continue
+			case <-next.done:
+			}
+			if next.refused {
+				return true
+			}
+			select {
+			case <-now.done:
+				return false
+			case <-time.After(pause(l.First, l.Longest, attempt, rand.Float64())):
+			}
+		}
+	}
+}
+
+// hold opens a connection and answers over it until either side ends it. It
+// calls up once the service took it, and reports whether trying again soon makes
+// no sense.
+func (l *Line) hold(ctx context.Context, target Target, up func()) (refused bool) {
 	dial, cancel := context.WithTimeout(ctx, dialWait)
 	defer cancel()
 	var wire io.Closer
@@ -223,6 +283,7 @@ func (l *Line) hold(ctx context.Context, target Target) (refused bool) {
 			welcomed = true
 			silent.Stop()
 			l.state.Store(Connected)
+			up()
 			beside.Go(func() { l.ping(stands, c, cut) })
 		case ok && welcomed && said.Type == "ask":
 			if !write(c, message{Type: "answer", Nonce: said.Nonce}) {
@@ -241,7 +302,8 @@ var errOver, errUnknown = errors.New("over"), errors.New("not in version 1")
 // a close, as after a sleep. The service sleeps on while it is answered.
 func (l *Line) ping(ctx context.Context, c *websocket.Conn, cut func()) {
 	for sleep(ctx, l.Ping) {
-		wait, cancel := context.WithTimeout(ctx, l.PingWait)
+		// Ending ctx during its write would cut the connection without a word.
+		wait, cancel := context.WithTimeout(context.Background(), l.PingWait)
 		err := c.Ping(wait)
 		cancel()
 		if err != nil && ctx.Err() == nil {

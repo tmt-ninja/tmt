@@ -29,6 +29,18 @@ through the bridge and metered page SQL rows. The local isolate has a separate
 128 MiB limit. These runs measure neither network latency nor account usage.
 [rehearsal.md](../qa/worker/rehearsal.md) is what a person goes through once on a deployed service.
 
+Whether a deployed service sleeps while the owner's line stands is measured once,
+at Cloudflare, with a sample page. The person who owns the account closes every
+shared page, sets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_ANALYTICS_TOKEN` (a token
+with Account Analytics: Read only) in their terminal, and runs the command. It
+takes 75 minutes and changes nothing. Exit 0 means it sleeps, 1 that it does not,
+2 that nothing was measured. `--try` in place of the host tests only the reading,
+on made-up answers and without a network.
+
+```sh
+node extensions/tmt-colab/qa/worker/sleep.mjs share.example.com
+```
+
 ## Request path
 
 - `access.mjs` runs before everything else. It checks the signed token that
