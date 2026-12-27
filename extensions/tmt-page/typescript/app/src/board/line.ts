@@ -29,9 +29,19 @@ export function boardLine(page: string, line: BoardLine, ended = false) {
   }
 }
 export function boardFrame(page: string, frame: Record<string, unknown>) {
+  if (frame.type === 'board-picture') return drawAsked?.(frame.ask as string);
   if (frame.type !== 'board-drawn') return ports.get(page)?.receive(frame);
   for (const hear of drawn) hear(page, frame.board as string);
 }
+
+/** Draws the picture that an agent asked for. A tab has one page, so the last one draws. */
+export function onAsked(draw: (ask: string) => void) {
+  drawAsked = draw;
+  return () => {
+    if (drawAsked === draw) drawAsked = undefined;
+  };
+}
+let drawAsked: ((ask: string) => void) | undefined;
 
 /** Hears of each board of a page that an agent draws on, also of those that are closed. */
 export function onDrawn(hear: (page: string, board: string) => void) {

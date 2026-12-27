@@ -1,3 +1,4 @@
+import { useChatBoard } from './board/boards.js';
 import { useBlocker, useRouterState } from '@tanstack/react-router';
 import {
   BlockDraftSession,
@@ -345,6 +346,7 @@ export function LiveStructuredPage({
         : undefined,
     [pageFiles],
   );
+  const openWhiteboard = useChatBoard();
   const blockEditing = useBlockEditing(
     records,
     send,
@@ -366,6 +368,7 @@ export function LiveStructuredPage({
     onArchiveTopic,
     pageId,
     binding?.pageHas,
+    guest || !binding?.discussion?.attachments ? undefined : openWhiteboard,
   );
   const {
     tree,

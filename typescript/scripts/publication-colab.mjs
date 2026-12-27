@@ -93,6 +93,7 @@ export const SPEC_HOLDS = {
   'acceptance/undo-slow-line.spec.ts': withRemote,
   'acceptance/whiteboard-agent.spec.ts': withRemote,
   'acceptance/whiteboard-keep.spec.ts': withRemote,
+  'acceptance/whiteboard-look.spec.ts': withRemote,
   'acceptance/whiteboard-pointer.spec.ts': colabOnly,
   'acceptance/whiteboard-store.spec.ts': withRemote,
   'acceptance/work-panel.spec.ts': withRemote,

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/boardowner"
@@ -15,7 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
-var errBoardUsage = fmt.Errorf("%w: board takes show PAGE [--thread THREAD], or draw PAGE [--thread THREAD] --file FILE. Without --thread it is the board of the page's Chat.", errInputInvalid)
+var errBoardUsage = fmt.Errorf("%w: board takes show PAGE [--thread THREAD] [--picture FILE], or draw PAGE [--thread THREAD] --file FILE. Without --thread it is the board of the page's Chat.", errInputInvalid)
 
 // board shows a conversation's whiteboard, or draws on it. The running Colab
 // does both; an agent uses only a board that a message to it belongs to.
@@ -37,7 +38,7 @@ func (c *command) board(ctx context.Context, args []string) error {
 		if !joined && len(rest) > 0 {
 			value, rest = rest[0], rest[1:]
 		}
-		if _, twice := options[key]; twice || value == "" || key != "--thread" && (key != "--file" || args[0] != "draw") {
+		if _, twice := options[key]; twice || value == "" || key != "--thread" && (key != "--file" || args[0] != "draw") && (key != "--picture" || args[0] != "show") {
 			return errBoardUsage
 		}
 		options[key] = value
@@ -63,6 +64,13 @@ func (c *command) board(ctx context.Context, args []string) error {
 			return err
 		}
 	}
+	file := options["--picture"]
+	if file != "" {
+		if _, err = os.Lstat(file); err == nil {
+			return fmt.Errorf("%w: %s is there already; name a new file for the picture", errInputInvalid, file)
+		}
+		ask.Picture = true
+	}
 	if ask.Page, err = c.expandPageID(ctx, args[1]); err != nil {
 		return err
 	}
@@ -80,10 +88,41 @@ func (c *command) board(ctx context.Context, args []string) error {
 		}
 		return says(err, "%s.", refused.Reason)
 	}
-	if c.json {
-		return c.print(object{"pageId": ask.Page, "board": ask.Board, "revision": shown.Revision, "items": shown.Items, "visitorItems": shown.VisitorItems, "removed": shown.Removed})
+	if shown.Picture != nil {
+		if err = writeNew(file, shown.Picture); err != nil {
+			return fmt.Errorf("the picture was not stored: %w", err)
+		}
+	} else if file != "" && shown.NoPicture == "" {
+		shown.NoPicture = "The running page server draws no pictures yet. Restart it with tmt page stop and tmt page serve."
 	}
-	return printBoard(c.out, shown)
+	if c.json {
+		out := object{"pageId": ask.Page, "board": ask.Board, "revision": shown.Revision, "items": shown.Items, "visitorItems": shown.VisitorItems, "removed": shown.Removed}
+		if shown.Picture != nil {
+			out["picture"] = file
+		} else if file != "" {
+			out["noPicture"] = shown.NoPicture
+		}
+		return c.print(out)
+	}
+	if err = printBoard(c.out, shown); err != nil || file == "" {
+		return err
+	}
+	if shown.Picture == nil {
+		_, err = fmt.Fprintf(c.out, "No picture: %s\n", shown.NoPicture)
+	} else {
+		_, err = fmt.Fprintf(c.out, "Picture: %s\n", file)
+	}
+	return err
+}
+
+// writeNew stores a file that only this person can read, and replaces none.
+func writeNew(file string, data []byte) error {
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return errors.Join(err, f.Close())
 }
 
 func drawOps(raw string) ([]boardowner.DrawOp, error) {

@@ -26,7 +26,13 @@ import {
   type EntryType,
 } from './block-model.js';
 import { OWN_FIELD } from './use-block-range.js';
-import { filterInsert, insertType, opensInsert, type InsertEntry } from './block-insert.js';
+import {
+  filterInsert,
+  insertType,
+  opensInsert,
+  WHITEBOARD,
+  type InsertEntry,
+} from './block-insert.js';
 import { BlockHistory, RUN_PAUSE_MS } from './block-history.js';
 import {
   addRow,
@@ -163,9 +169,13 @@ import {
 import { type MentionPages, PAGE_READ_MS } from './mention-pages.js';
 
 /** The insert menu's entries: the design system's catalog, the one the menu draws. */
-const INSERT_ENTRIES: readonly InsertEntry[] = insertGroups.flatMap((group) =>
-  group.items.map(({ id, label, shortcut }) => ({ id, label, shortcut, group: group.name })),
-);
+const INSERT_ENTRIES: readonly InsertEntry[] = [
+  ...insertGroups.flatMap((group) =>
+    group.items.map(({ id, label, shortcut }) => ({ id, label, shortcut, group: group.name })),
+  ),
+  // The catalog's last group is Media.
+  WHITEBOARD,
+];
 
 /** Whether `op` writes the text that the editor `at` holds: a block's, or a table cell's. */
 function writesText(op: BlockOp, { id, column }: { id: string; column?: string }): boolean {
@@ -799,6 +809,8 @@ export function useBlockEditing(
   pageId?: string,
   /** Of a topic opened on its own: whether its page has a block now. */
   pageHas?: (block: string) => boolean,
+  /** Opens the whiteboard of the page's Chat; none where there is none (#9466). */
+  openWhiteboard?: () => void,
 ) {
   /** This tab's batches on their way: the page draws them at once and drops each when the page's
    * view shows it (`shownAt`: the view order of its commit), or when it was refused (#6249). A
@@ -1028,10 +1040,11 @@ export function useBlockEditing(
       INSERT_ENTRIES.filter(
         ({ id }) =>
           (files || id !== 'file') &&
+          (openWhiteboard || id !== WHITEBOARD.id) &&
           (!nestedInsert || id !== 'toggle') &&
           (!guest || id !== 'question'),
       ),
-    [files, nestedInsert, guest],
+    [files, openWhiteboard, nestedInsert, guest],
   );
   const insertRef = useRef(insertEntries);
   insertRef.current = insertEntries;
@@ -2778,6 +2791,10 @@ export function useBlockEditing(
       const insert = insertAtRef.current;
       if (insert) {
         setInsertAt(undefined);
+        if (entry === WHITEBOARD.id) {
+          openWhiteboard?.();
+          return;
+        }
         if (entry === 'file') {
           setChoosing((now) => ({ after: insert.after, id: (now?.id ?? 0) + 1 }));
           return;
@@ -2809,6 +2826,15 @@ export function useBlockEditing(
       const at = menuRef.current;
       if (!current || at?.id !== current.id) return;
       setMenuAt(undefined);
+      if (entry === WHITEBOARD.id) {
+        // The line is empty again, and the keys are the board's.
+        current.put('');
+        leave();
+        sync.current = undefined;
+        setEditing(undefined);
+        openWhiteboard?.();
+        return;
+      }
       const type = insertType(entry);
       if (type === 'paragraph' || entry === 'file') {
         current.put('');
@@ -2854,7 +2880,7 @@ export function useBlockEditing(
       }
       if (!(await out(undefined, ops)) && arriving.current === focus) arriving.current = undefined;
     },
-    [edit, open, out, flush, turnFocused, mayChange, goBelow],
+    [edit, open, out, flush, leave, turnFocused, mayChange, goBelow, openWhiteboard],
   );
 
   /** A notice in the status line, in place of a delete's. */

@@ -36,7 +36,17 @@ import {
 import { BrowserAction, BrowserIconAction, BrowserNotice } from '@tmt/browser-ui/react';
 import { flushSync } from 'react-dom';
 import { isTopic, topicMembers, topicOwner } from './topics.js';
-import { Archive, Bot, Copy, Ellipsis, MessageSquare, Plus, TriangleAlert } from 'lucide-react';
+import { WHITEBOARD } from './block-insert.js';
+import {
+  Archive,
+  Bot,
+  Copy,
+  Ellipsis,
+  MessageSquare,
+  Plus,
+  Presentation,
+  TriangleAlert,
+} from 'lucide-react';
 import {
   Block,
   blockActions,
@@ -139,6 +149,8 @@ import {
 const INSERT_ROWS = new Map(
   insertGroups.flatMap((group) => group.items.map((item) => [item.id, item] as const)),
 );
+/** The same for the page's own row. */
+const WHITEBOARD_ROW = { icon: <Presentation />, description: strings.whiteboardRow };
 
 /** The design system's look for each block type the editor draws so far (#6005 step 1). */
 const KIND: Partial<Record<BlockRecord['type'], BlockKind>> = {
@@ -2364,7 +2376,7 @@ function InsertPopover({
         activeId={menu.active && `block-insert-${menu.active}`}
       >
         {menu.entries.map((entry, index) => {
-          const row = INSERT_ROWS.get(entry.id);
+          const row = entry.id === WHITEBOARD.id ? WHITEBOARD_ROW : INSERT_ROWS.get(entry.id);
           const group = entry.group;
           return (
             <Fragment key={entry.id}>

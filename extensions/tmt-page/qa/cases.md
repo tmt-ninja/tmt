@@ -804,6 +804,28 @@ IDs are never reused. A removed case leaves a gap.
   `acceptance/archived-topic.spec.ts` and `acceptance/topic-undo.spec.ts`.
 - **Origin:** #9479
 
+### QA-426 Reach a whiteboard, and get its picture as an agent
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. In an empty line of a page type `/board` and press Enter. Draw a box, close the Whiteboard and open it
+     from Chat.
+  2. Select a sentence of the page, comment on it and open the Whiteboard of that comment. Press "New area" and
+     draw there.
+  3. On the board of the page's Chat draw boxes with English and Chinese words, and paste a picture. Close the
+     board, leave the page open and run `tmt page board show PAGE --picture board.png`. Look at the file. Run the
+     command again.
+  4. Close every tab of the page and run it with another file name.
+  5. Look for Whiteboard in the `/` menu as a guest of a shared page.
+- **Expected:** Step 1 opens the one board of the page's Chat, the line is empty again, and the box is there from Chat too.
+  The board of step 2 begins with the sentence, and the new area is beside what was there. In step 3 the file
+  shows all of the board with its words and the picture, and the second run refuses to replace it. In step 4
+  the command prints the things on the board, says that no browser has the page open, and makes no file. A
+  guest's menu has no Whiteboard.
+- **Automated by:** `acceptance/whiteboard-look.spec.ts`; step 5 by hand.
+- **Origin:** #9466
+
 ## Work, page lists and Design
 
 ### QA-418 A sub-page that cannot be attached says why
