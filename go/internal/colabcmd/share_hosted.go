@@ -410,26 +410,48 @@ func (c *command) accessHosted(ctx context.Context, w shares.Workspace, dir stri
 		return says(errConfirm, "Nothing was changed: this asks for a service token, which nobody but you may see. Run it in a terminal, without --json.")
 	}
 	next, who := shares.Access{}, sharehost.Entrants{}
+	// What this computer keeps for this host, whose address never changes. The email
+	// address is not kept, only its hash.
+	kept := shares.Access{}
+	if w.Access != nil {
+		kept = *w.Access
+	}
 	for _, q := range []struct {
 		ask    func(string) (string, error)
 		text   string
+		kept   *string
 		wanted string
 		take   func(string) bool
 	}{
-		{c.reads, "Your team's address, NAME.cloudflareaccess.com: ", "the team's address", func(s string) (ok bool) { next.Team, ok = sharehost.Team(s); return ok }},
-		{c.reads, "The application's Audience (AUD) tag: ", "an AUD tag, which has 64 characters", func(s string) bool { next.Audience = s; return sharehost.Audience(s) }},
-		{c.reads, "The email address of the one person who may enter: ", "an email address", func(s string) bool {
+		{c.reads, "Your team's address, NAME.cloudflareaccess.com", &kept.Team, "the team's address", func(s string) (ok bool) { next.Team, ok = sharehost.Team(s); return ok }},
+		{c.reads, "The application's Audience (AUD) tag", &kept.Audience, "an AUD tag, which has 64 characters", func(s string) bool { next.Audience = s; return sharehost.Audience(s) }},
+		{c.reads, "The email address of the one person who may enter", nil, "an email address", func(s string) bool {
 			hash := colabpage.PersonHash(s)
 			who.Person, next.Person = s, base64.RawURLEncoding.EncodeToString(hash[:])
 			return sharehost.Person(s)
 		}},
-		{c.reads, "Their name, as it stands beside their comments: ", "a name of at most 64 characters", func(s string) bool { next.Name = s; return sharepage.ValidPersonName(s) }},
-		{c.reads, "This computer's service token, Client ID: ", "a Client ID, which ends in .access", func(s string) bool { next.Client, who.Owner = s, s; return sharehost.Client(s) }},
-		{c.hidden, "This computer's service token, Client Secret (it is not shown): ", "a Client Secret", func(s string) bool { next.Secret = s; return len(s) >= 32 && !strings.ContainsAny(s, " \t:") }},
+		{c.reads, "Their name, as it stands beside their comments", &kept.Name, "a name of at most 64 characters", func(s string) bool { next.Name = s; return sharepage.ValidPersonName(s) }},
+		{c.reads, "This computer's service token, Client ID", &kept.Client, "a Client ID, which ends in .access", func(s string) bool { next.Client, who.Owner = s, s; return sharehost.Client(s) }},
+		{c.hidden, "This computer's service token, Client Secret (it is not shown)", &kept.Secret, "a Client Secret", func(s string) bool { next.Secret = s; return len(s) >= 32 && !strings.ContainsAny(s, " \t:") }},
 	} {
-		typed, err := q.ask(q.text)
+		// A secret belongs to its Client ID. It is named here, and never shown.
+		if q.kept == &kept.Secret && next.Client != kept.Client {
+			kept.Secret = ""
+		}
+		question, has := q.text+": ", q.kept != nil && *q.kept != ""
+		if has {
+			shown := *q.kept
+			if q.kept == &kept.Secret {
+				shown = "the one kept on this computer"
+			}
+			question = q.text + ". Enter keeps " + shown + ": "
+		}
+		typed, err := q.ask(question)
 		if err != nil {
 			return err
+		}
+		if typed == "" && has {
+			typed = *q.kept
 		}
 		if !q.take(typed) {
 			return says(errInputInvalid, "Nothing was changed: that is not %s. Run the command again.", q.wanted)
