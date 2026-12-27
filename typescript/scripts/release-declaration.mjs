@@ -152,16 +152,6 @@ class UnpublishedMinimumCli extends Error {}
 export function captureDeclaration({ map, product, cut, git, readRelease }) {
   if (!declaresMinimumCli(product)) return null;
   const required = floors(map, product);
-  // The null Git object explicitly reserves the Pages floor until the main squash.
-  // Never translate a failed Git lookup for a real registration into a missing publication.
-  if (
-    product === 'page' &&
-    componentOfProduct(map, product).predecessor === 'colab' &&
-    required.includes('0'.repeat(40))
-  )
-    throw new UnpublishedMinimumCli(
-      'minimum-cli-unpublished: page awaits its registration on main.'
-    );
   const containing = required.map(
     (floor) =>
       new Set(git(['tag', '--contains', floor, '--list', 'v*']).trim().split('\n').filter(Boolean))

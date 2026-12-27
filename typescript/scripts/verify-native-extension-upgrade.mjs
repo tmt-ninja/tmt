@@ -1,10 +1,6 @@
 #!/usr/bin/env node
-// Proves an extension release (Ops, Remote, Pages or Digest) upgrades from its previous published release with
-// their real archives, driven by the newest published CLI. Install through
-// `tmt extension install <extension>`, then the candidate over it, in an isolated home, state and
-// prefix. The extension archives carry no installer of their own, so the CLI is the driver, and
-// `tmt extension install|list` is the one surface that drives every extension: no extension has an
-// install command of its own under `tmt <extension>`.
+// Install real archives through their CLI drivers in an isolated home, state and prefix.
+// The first Pages release also resumes Core's cross-product replacement after activation.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -26,7 +22,7 @@ const OPTIONS = [
   'driver-manifest',
   'target',
 ];
-/** Validate the same-product archive proof inputs. */
+/** Validate extension proof inputs, including the optional signed predecessor. */
 export function extensionUpgradeOptions(args) {
   const { values } = parseArgs({
     args,
@@ -34,6 +30,7 @@ export function extensionUpgradeOptions(args) {
       ...Object.fromEntries(OPTIONS.map((name) => [name, { type: 'string' }])),
       'page-store': { type: 'boolean' },
       'predecessor-cli': { type: 'string' },
+      'page-proof': { type: 'string' },
       'predecessor-manifest': { type: 'string' },
     },
   });
@@ -43,12 +40,50 @@ export function extensionUpgradeOptions(args) {
     'Only extension products have this proof'
   );
   assert(!values['page-store'] || values.product === 'page', '--page-store requires Pages');
-  if (values['predecessor-cli'] !== undefined || values['predecessor-manifest'] !== undefined)
+  if (
+    ['page-proof', 'predecessor-cli', 'predecessor-manifest'].some(
+      (key) => values[key] !== undefined
+    )
+  )
     assert(
-      values['page-store'] && values['predecessor-cli'] && values['predecessor-manifest'],
-      'The Pages predecessor needs its CLI archive and manifest'
+      values['page-store'] &&
+        values['predecessor-cli'] &&
+        values['predecessor-manifest'] &&
+        values['page-proof'],
+      'The Pages predecessor needs its CLI archive, manifest and replacement proof'
     );
   return values;
+}
+
+// Run the release-source verifier with the same trust root as the rehearsal CLI.
+function resumePageUpgrade({ values, root, env, prefix, driver, previous, current, channel, run }) {
+  const proof = path.join(root, 'page-upgrade');
+  fs.copyFileSync(values['page-proof'], proof, fs.constants.COPYFILE_EXCL);
+  assertMacOsArchitecture(proof, values.target, { cwd: root, env });
+  run(
+    proof,
+    [
+      prefix,
+      driver.version,
+      previous.version,
+      current.version,
+      channel,
+      path.resolve(values.archive),
+      path.resolve(values.manifest),
+    ],
+    {
+      cwd: root,
+      env,
+      timeoutMs: 60_000,
+    }
+  );
+  for (const retired of ['bin/tmt-colab', 'lib/tmt-colab/current']) {
+    assert.equal(
+      fs.lstatSync(path.join(prefix, retired), { throwIfNoEntry: false }),
+      undefined,
+      `Retired activation remains: ${retired}`
+    );
+  }
 }
 
 // Run the installed predecessor again by its retained release path. The installer must
@@ -206,7 +241,11 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
       assertMacOsArchitecture(driver, target, { cwd: root, env });
       const run = (args, expectedStatus = 0, cli = driver) =>
         JSON.parse(runCommand(cli, args, { cwd: root, env, expectedStatus, timeoutMs: 60_000 }));
-      const install = (archive, manifest, expectedStatus = 0, name = product, cli = driver) =>
+      const install = (
+        archive,
+        manifest,
+        { expectedStatus = 0, name = product, cli = driver, publishSkills = false } = {}
+      ) =>
         run(
           [
             'extension',
@@ -214,6 +253,7 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
             name,
             '--yes',
             '--json',
+            ...(publishSkills ? ['--skills'] : []),
             '--archive',
             path.resolve(archive),
             '--manifest',
@@ -226,10 +266,10 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
           expectedStatus,
           cli
         );
+      const listing = (cli = driver) =>
+        run(['extension', 'list', '--json', '--prefix', prefix], 0, cli).extensions;
       const installedVersion = (name = product, cli = driver) =>
-        run(['extension', 'list', '--json', '--prefix', prefix], 0, cli).extensions.find(
-          (entry) => entry.name === name
-        )?.version;
+        listing(cli).find((entry) => entry.name === name)?.version;
       const releases = (name = product) =>
         fs.readdirSync(path.join(prefix, 'lib', `tmt-${name}`, 'releases')).length;
 
@@ -237,18 +277,18 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
       const candidateLink = path.join(prefix, 'bin', `tmt-${product}`);
       const installPrevious = (cli) => {
         assertMacOsArchitecture(cli, target, { cwd: root, env });
-        const initial = install(
-          values['previous-archive'],
-          values['previous-manifest'],
-          0,
-          previousProduct,
-          cli
-        );
+        const initial = install(values['previous-archive'], values['previous-manifest'], {
+          name: previousProduct,
+          cli,
+          publishSkills: replacing,
+        });
         assertMacOsArchitecture(initialLink, target, { cwd: root, env });
         assert.equal(initial.extension, previousProduct);
         assert.equal(initial.installed, true);
         assert.equal(initial.changed, true);
         assert.equal(initial.version, previous.version);
+        if (replacing)
+          assert.equal(initial.skills?.status, 'current', 'Colab skills were not installed');
         assert.equal(installedVersion(previousProduct, cli), previous.version);
         assert.equal(releases(previousProduct), 1);
       };
@@ -282,13 +322,32 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
           )
         : undefined;
       const installedReleases = () => releases() + (replacing ? releases(previousProduct) : 0);
-      const upgraded = install(values.archive, values.manifest);
+      if (replacing) {
+        const refused = install(values.archive, values.manifest, { expectedStatus: 1 });
+        assert.equal(refused.error.code, 'EXTENSION_INSTALL_FAILED');
+        assert.match(refused.error.message, /Colab is already installed/);
+
+        resumePageUpgrade({
+          values,
+          root,
+          env,
+          prefix,
+          driver: driverArtifact,
+          previous,
+          current,
+          channel,
+          run: runCommand,
+        });
+        assert(!listing().some((entry) => entry.name === 'colab'), 'Retired Colab still listed');
+      } else {
+        const upgraded = install(values.archive, values.manifest);
+        assert.equal(upgraded.changed, true);
+        assert.equal(upgraded.version, current.version);
+      }
       assertMacOsArchitecture(path.join(prefix, 'bin', `tmt-${product}`), target, {
         cwd: root,
         env,
       });
-      assert.equal(upgraded.changed, true);
-      assert.equal(upgraded.version, current.version);
       assert.equal(installedVersion(), current.version);
       assert.equal(
         installedReleases(),
@@ -302,20 +361,22 @@ export async function verifyExtensionUpgrade(values, runCommand = runPackedComma
 
       rollback?.(current.version);
       assert.equal(install(values.archive, values.manifest).changed, false);
-      const downgrade = install(values['previous-archive'], values['previous-manifest'], 1);
+      const downgrade = install(values['previous-archive'], values['previous-manifest'], {
+        expectedStatus: 1,
+      });
       if (replacing) {
         // Across identities the old manifest cannot be installed as page or reactivated by name.
         assert.match(downgrade.error.message, /archive|manifest|release record/i);
-        const retired = install(
-          values['previous-archive'],
-          values['previous-manifest'],
-          1,
-          previousProduct
-        );
+        const retired = install(values['previous-archive'], values['previous-manifest'], {
+          expectedStatus: 1,
+          name: previousProduct,
+        });
         assert.equal(retired.error.code, 'EXTENSION_UNKNOWN');
       } else assert.match(downgrade.error.message, /downgrade/);
       assert.equal(installedVersion(), current.version);
       assert.equal(installedReleases(), 2);
+      if (replacing)
+        console.log(`Pages skill transfer and Colab deactivation verified (${target})`);
       if (remoteTransition) console.log(`Remote rollback verified (${target})`);
       if (values['page-store']) console.log(`Pages rollback verified (${target})`);
       console.log(
