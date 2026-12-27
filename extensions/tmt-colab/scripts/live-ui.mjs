@@ -1,15 +1,22 @@
 // Only this private browser tab sees the worktree's module.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { lstatSync, mkdirSync, realpathSync } from 'node:fs';
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const base = '/__colab_ui__/';
-const port = 5173;
-const local = 'http://127.0.0.1:' + port;
 const appPath = 'extensions/tmt-colab/typescript/app';
 const load = (root, name) =>
   import(pathToFileURL(createRequire(join(root, appPath, 'package.json')).resolve(name)));
@@ -61,7 +68,8 @@ export function compatible(root, version) {
   }
 }
 
-export async function startUI(root, plugins = [], checkRelease = compatible) {
+export async function startUI(root, plugins = [], checkRelease = compatible, port = 5173) {
+  const local = 'http://127.0.0.1:' + port;
   const app = join(root, appPath);
   const { createServer } = await load(root, 'vite');
   const key = token();
@@ -267,15 +275,159 @@ function privateFolder(path) {
   return path;
 }
 
+/** Names one process: a reused pid has another start time. Empty when it is gone. */
+function born(pid) {
+  try {
+    return execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], {
+      encoding: 'utf8',
+      env: { LC_ALL: 'C' },
+      timeout: 5000,
+    }).trim();
+  } catch (error) {
+    if (error.status === 1) return '';
+    throw error;
+  }
+}
+/** The folder's mark: the processes that use it. */
+function claim(folder, ...pids) {
+  const users = pids.map((pid) => ({ pid, born: born(pid) }));
+  writeFileSync(join(folder, 'users.json'), JSON.stringify(users), { mode: 0o600 });
+}
+/** Removes what a command left that was killed together with its session. It touches only marked folders whose processes are gone. */
+function clearAbandoned(home) {
+  for (const name of readdirSync(home)) {
+    if (!/^member-[A-Za-z0-9]{6}$/.test(name)) continue;
+    const folder = join(home, name);
+    try {
+      const stat = lstatSync(folder);
+      if (!stat.isDirectory() || stat.uid !== process.getuid()) continue;
+      const users = JSON.parse(readFileSync(join(folder, 'users.json'), 'utf8'));
+      if (!Array.isArray(users) || !users.length) continue;
+      if (users.some(({ pid, born: at }) => !Number.isSafeInteger(pid) || !at || born(pid) === at))
+        continue;
+      // The harness's list is gone once its worlds are. Until then it is the only trace of them.
+      if (readdirSync(folder).some((file) => file.startsWith('tmt-acceptance-worlds-'))) {
+        console.warn('A killed live window left a world. Its list is in ' + folder);
+        continue;
+      }
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // Unmarked, unreadable or just removed by another start: not ours to judge.
+    }
+  }
+}
+
+// A member's window: the same UI on a world of its own, made by the acceptance harness.
+// The session (acceptance/harness/live-ui.ts) owns every process. It ends by a file or when this
+// process is gone, never by a signal, so its world is always taken down in order.
+async function launchWorld(args) {
+  const options = { window: false };
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--window') options.window = true;
+    else if (['--page', '--shots'].includes(args[i]) && args[i + 1])
+      options[args[i].slice(2)] = resolve(args[++i]);
+    else if (!options.root && !args[i].startsWith('--')) options.root = realpathSync(args[i]);
+    else throw Error(usage);
+  }
+  if (options.window && options.shots) throw Error(usage);
+  const own = resolve(import.meta.dirname, '../../..');
+  const app = join(own, appPath);
+  // The browser slot knows a live window by its profile, which is below this folder.
+  const home = privateFolder(join(homedir(), '.tmt-live-ui'));
+  clearAbandoned(home);
+  const control = realpathSync(mkdtempSync(join(home, 'member-')));
+  claim(control, process.pid);
+  const end = () => writeFileSync(join(control, 'end'), '');
+  // Neither the caller's tmux nor its wish to keep test worlds reaches this one.
+  const { TMUX, TMUX_PANE, TMT_ACCEPTANCE_KEEP, ...env } = process.env;
+  let ended = false;
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+  const stop = () => {
+    if (!ended) console.log('Ending. This stops the window and removes its world.');
+    ended = true;
+    end();
+  };
+  for (const signal of signals) process.on(signal, stop);
+  try {
+    const child = spawn(
+      process.execPath,
+      [
+        import.meta.filename,
+        '--session',
+        JSON.stringify({ root: own, ...options, control, owner: process.pid }),
+      ],
+      {
+        cwd: app,
+        // Own process group: Ctrl-C reaches this process alone.
+        detached: true,
+        stdio: ['ignore', 'inherit', 'inherit'],
+        env: {
+          ...env,
+          // The harness keeps its list of worlds here, so no other run sweeps this one.
+          TMPDIR: control,
+        },
+      },
+    );
+    if (child.pid) claim(control, process.pid, child.pid);
+    const code = await new Promise((done, fail) => {
+      child.once('error', fail);
+      child.once('exit', (value) => done(value ?? 1));
+    });
+    if (code) process.exitCode = 1;
+  } finally {
+    for (const signal of signals) process.off(signal, stop);
+    rmSync(control, { recursive: true, force: true });
+  }
+}
+
+// The process that owns a member's world. Vite loads the harness, so no test runner stands open.
+async function runSession(options) {
+  const app = join(resolve(import.meta.dirname, '../../..'), appPath);
+  const { createServer } = await load(resolve(import.meta.dirname, '../../..'), 'vite');
+  const loader = await createServer({
+    root: app,
+    configFile: false,
+    appType: 'custom',
+    logLevel: 'error',
+    cacheDir: join(options.control, 'loader'),
+    optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+  });
+  try {
+    const { liveSession } = await loader.ssrLoadModule('/acceptance/harness/live-ui.ts');
+    // Handed over: loaded by Vite, this file would start once more.
+    await liveSession(options, { startUI, compatible });
+  } finally {
+    await loader.close();
+    // The command removes its folder. A command that was killed cannot.
+    if (!born(options.owner)) rmSync(options.control, { recursive: true, force: true });
+  }
+}
+
 const usage = `node extensions/tmt-colab/scripts/live-ui.mjs [W-number] [worktree]
 Defaults to the Pages home and the checkout containing this script.
 Requires installed app dependencies, Playwright Chromium, the local release tag
 and a running Remote on 127.0.0.1:50711. Use only a trusted checkout.
 This creates a private backup of Pages, then opens a dedicated development tab.
-Pair once in that tab. Edits and comments are real. Close the tab to stop Vite.`;
+Pair once in that tab. Edits and comments are real. Close the tab to stop Vite.
+
+node extensions/tmt-colab/scripts/live-ui.mjs --world [--window | --shots FOLDER] [--page FILE] [worktree]
+For members: a sample page in a world of its own, never the running service. Several at once.
+Needs the built programs in go/bin or TMT_ACCEPTANCE_BIN_DIR.
+It shows nothing. Every hot update writes captures at 1440 and 390, light and dark; --shots
+keeps them. "drive" is the address for Playwright's connectOverCDP, to click before a look.
+--window opens a visible window for a person instead. Closing it ends the command.
+--page takes page.html of an export, or a JSON list of block operations.
+Ctrl-C ends every process and removes the world.`;
 
 export async function launch(args) {
   if (args.length === 1 && args[0] === '--help') return console.log(usage);
+  if (args[0] === '--world') return launchWorld(args.slice(1));
+  if (args[0] === '--session')
+    return runSession(JSON.parse(args[1])).catch((error) => {
+      console.error(error);
+      process.exitCode = 1;
+    });
   const [work, checkout = resolve(import.meta.dirname, '../../..')] = args;
   if (args.length > 2 || (work && !/^W-[1-9]\d*$/.test(work))) throw Error(usage);
   const root = realpathSync(checkout);
