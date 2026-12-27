@@ -472,7 +472,7 @@ test('harness: colab open and page create never invoke a browser opener in a wor
     world.linkExtensions();
     const created = await world.tmt(
       [
-        'colab',
+        'page',
         'page',
         'create',
         '--html',
@@ -490,7 +490,7 @@ test('harness: colab open and page create never invoke a browser opener in a wor
       },
     );
     expect(created.code, created.stdout + created.stderr).toBe(0);
-    const opened = await world.tmt(['colab', 'open']);
+    const opened = await world.tmt(['page', 'open']);
     expect(opened.code, opened.stdout + opened.stderr).toBe(0);
     expect(opened.stdout).toContain('http');
     expect(fs.existsSync(world.openerLog), world.openerLog).toBe(false);

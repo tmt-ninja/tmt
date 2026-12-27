@@ -304,7 +304,7 @@ test('near-cap CLI and browser whole replacements keep taking edits and refuse o
     world.linkExtensions();
     console.log(`FINAL_CAP world ${world.root}`);
     const cli = (args: string[], input?: string) =>
-      run(world, world.binaries.tmt, ['colab', ...args], input);
+      run(world, world.binaries.tmt, ['page', ...args], input);
     const created = JSON.parse(
       cli(
         [
