@@ -194,8 +194,25 @@ func textHunks(current string, op fieldsMap, id string, work *batchWork, receipt
 	if has(op, "replace") {
 		replace := obj(op["replace"])
 		find, with := stringOf(replace["find"]), stringOf(replace["with"])
-		if hasAny(op, "base", "set", "overlap") || !shape(replace, "find with", "") || find == "" || replace["with"] != with {
+		if hasAny(op, "base", "set", "overlap") || !shape(replace, "find with", "at") || find == "" || replace["with"] != with {
 			return nil, 0, ErrInvalid
+		}
+		if has(replace, "at") {
+			from, ok := jsonUint(replace["at"])
+			if !ok {
+				return nil, 0, ErrInvalid
+			}
+			var pos uint64
+			for at := range current {
+				if pos == from {
+					if strings.HasPrefix(current[at:], find) {
+						return []Hunk{{int(from), int(from) + utf8.RuneCountInString(find), with}}, at, nil
+					}
+					break
+				}
+				pos++
+			}
+			return nil, 0, &BlockRefused{Code: "COLAB_BLOCK_TEXT_NOT_FOUND", Reason: "the text to replace is not at the specified position"}
 		}
 		if n := strings.Count(current, find); n == 0 {
 			return nil, 0, &BlockRefused{Code: "COLAB_BLOCK_TEXT_NOT_FOUND", Reason: "the text to replace is not in the block"}
