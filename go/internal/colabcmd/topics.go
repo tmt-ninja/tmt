@@ -70,7 +70,7 @@ func tellTopics(out io.Writer, all *serve.Topics) error {
 		if t.Gone {
 			where = "its page is deleted"
 		}
-		lines = append(lines, fmt.Sprintf("%s  %q, %s\n  tmt colab topic unarchive %s %s", t.Code, t.Title, where, t.Page, t.Topic))
+		lines = append(lines, fmt.Sprintf("%s  %q, %s\n  tmt page topic unarchive %s %s", t.Code, t.Title, where, t.Page, t.Topic))
 	}
 	if len(lines) == 0 && all.Unread == 0 {
 		lines = append(lines, "No archived topics.")
@@ -99,13 +99,13 @@ func topicsStay(on *serve.Topics) string {
 	count := len(on.Topics)
 	switch {
 	case on.Unread > 0:
-		return " Archived topics stay: tmt colab topic ls."
+		return " Archived topics stay: tmt page topic ls."
 	case count == 0:
 		return ""
 	case count == 1:
-		return " 1 archived topic stays: tmt colab topic ls."
+		return " 1 archived topic stays: tmt page topic ls."
 	}
-	return fmt.Sprintf(" %d archived topics stay: tmt colab topic ls.", count)
+	return fmt.Sprintf(" %d archived topics stay: tmt page topic ls.", count)
 }
 
 // topicOn finds a topic by its code or its ID, and its page. A page that is gone

@@ -845,7 +845,7 @@ func (c *command) confirmDelete(ctx context.Context, args []string) (done bool, 
 		_, err = fmt.Fprintln(c.out, "The page was not deleted.")
 		return true, err
 	}
-	return false, says(errConfirm, "The page was not deleted. A delete also removes its comments and attachments, and cannot be undone.%s To do it, run tmt colab delete %s --yes.", stay, selector)
+	return false, says(errConfirm, "The page was not deleted. A delete also removes its comments and attachments, and cannot be undone.%s To do it, run tmt page delete %s --yes.", stay, selector)
 }
 
 // pageName is a page's title in quotes, or its ID while it cannot be read.

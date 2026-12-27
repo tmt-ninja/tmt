@@ -16,7 +16,7 @@ const load = (root, name) =>
 const token = () => randomBytes(24).toString('hex');
 
 export function compatible(root, version) {
-  if (!/^0\.1\.0-alpha\.\d+$/.test(version)) throw Error('Unknown Colab release');
+  if (!/^0\.1\.0-alpha\.\d+$/.test(version)) throw Error('Unknown Pages release');
   // Compare the mounted API, model and browser wire client against the actual running tag.
   try {
     const views = [
@@ -28,7 +28,7 @@ export function compatible(root, version) {
     ].map((file) => appPath + '/src/' + file);
     // These files also wire actions to the shell. Require the release's original
     // implementation as the base for local presentation edits.
-    execFileSync('git', ['diff', '--quiet', 'tmt-colab-v' + version, 'HEAD', '--', ...views], {
+    execFileSync('git', ['diff', '--quiet', 'tmt-page-v' + version, 'HEAD', '--', ...views], {
       cwd: root,
       stdio: 'ignore',
       timeout: 10000,
@@ -38,7 +38,7 @@ export function compatible(root, version) {
       [
         'diff',
         '--quiet',
-        'tmt-colab-v' + version,
+        'tmt-page-v' + version,
         '--',
         'go/internal/adapters/colab/serve/routes.go',
         'go/internal/colabmodel',
@@ -57,7 +57,7 @@ export function compatible(root, version) {
       { cwd: root, stdio: 'ignore', timeout: 10000 },
     );
   } catch {
-    throw Error('Colab ' + version + ' does not match this checkout or its local tag is missing.');
+    throw Error('Pages ' + version + ' does not match this checkout or its local tag is missing.');
   }
 }
 
@@ -128,10 +128,10 @@ export async function startUI(root, plugins = [], checkRelease = compatible) {
         (url) => url.href === hmr,
         (route) => {
           const socket = new WebSocket(hmr, 'vite-hmr');
-          socket.onopen = () => console.log('Colab hot updates connected in the development tab.');
+          socket.onopen = () => console.log('Pages hot updates connected in the development tab.');
           socket.onmessage = ({ data }) => route.send(data);
           socket.onclose = () => {
-            console.log('Colab hot updates disconnected.');
+            console.log('Pages hot updates disconnected.');
             void route.close().catch(() => {});
           };
           route.onMessage((data) => {
@@ -195,7 +195,7 @@ export async function startUI(root, plugins = [], checkRelease = compatible) {
         if (request.method !== 'GET' || u.origin !== origin || frameId !== main) return pass();
         const path = u.pathname;
         const document = new URL(page.url());
-        if (document.origin !== origin || !document.pathname.startsWith('/colab/')) return pass();
+        if (document.origin !== origin || !document.pathname.startsWith('/page/')) return pass();
         const module =
           /^(\/r\/[a-z2-7]{16}\/x\/colab\/)assets\/(?:[0-9a-f]{64}\/)?colab-module\.js$/.exec(path);
         if (!module && !path.startsWith(base)) return pass();
@@ -215,7 +215,7 @@ export async function startUI(root, plugins = [], checkRelease = compatible) {
             maxRedirects: 0,
             timeout: 8000,
           });
-          if (!release.ok()) throw Error('Could not verify the running Colab release');
+          if (!release.ok()) throw Error('Could not verify the running Pages release');
           checkRelease(root, (await release.json()).running);
         }
         if (path === base + 'styles.js') return reply(styles);
@@ -234,7 +234,7 @@ export async function startUI(root, plugins = [], checkRelease = compatible) {
       client.on('Fetch.requestPaused', (event) => {
         handle(event).catch((error) => {
           console.error(
-            /^(Colab |Unknown Colab|Development asset|Could not verify)/.test(error.message)
+            /^(Pages |Unknown Pages|Development asset|Could not verify)/.test(error.message)
               ? error.message
               : 'Development UI request failed',
           );
@@ -268,10 +268,10 @@ function privateFolder(path) {
 }
 
 const usage = `node extensions/tmt-colab/scripts/live-ui.mjs [W-number] [worktree]
-Defaults to the Colab home page and the checkout containing this script.
+Defaults to the Pages home and the checkout containing this script.
 Requires installed app dependencies, Playwright Chromium, the local release tag
 and a running Remote on 127.0.0.1:50711. Use only a trusted checkout.
-This creates a private Colab backup, then opens a dedicated development tab.
+This creates a private backup of Pages, then opens a dedicated development tab.
 Pair once in that tab. Edits and comments are real. Close the tab to stop Vite.`;
 
 export async function launch(args) {
@@ -292,14 +292,14 @@ export async function launch(args) {
   const status = JSON.parse(tmt('remote', 'status', '--json'));
   if (!status.running || status.origin !== 'http://127.0.0.1:50711')
     throw Error('Expected the existing Remote service on 50711');
-  const target = status.origin + '/colab/' + (work ? 'p/' + work : '');
+  const target = status.origin + '/page/' + (work ?? '');
   console.log('Development UI writes to real pages. Backing up first.');
   try {
-    const result = JSON.parse(tmt('colab', 'backup', backup, '--json'));
+    const result = JSON.parse(tmt('page', 'backup', backup, '--json'));
     if (!Number.isInteger(result.pages) || !lstatSync(backup).isDirectory()) throw Error();
-    if (result.keyFile) console.warn('Keep the separate Colab key file safe. Recovery needs it.');
+    if (result.keyFile) console.warn('Keep the separate key file of Pages safe. Recovery needs it.');
   } catch {
-    throw Error('Backup failed. Check tmt colab backup FOLDER before retrying.');
+    throw Error('Backup failed. Check tmt page backup FOLDER before retrying.');
   }
   console.log('Private backup:', backup);
   const ui = await startUI(root);

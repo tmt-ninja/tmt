@@ -266,6 +266,8 @@ it('a link names a numbered page by its number and keeps its search and fragment
   );
   expect(href(`/page/pages/${plain}?anchor=risks`)).toBe(`/page/${plain}?anchor=risks`);
   expect(href('/page/short/10000000')).toBe('/page/10000000');
+  expect(href('/page/topics/T-8F4A?anchor=risks')).toBe('/page/T-8F4A?anchor=risks');
+  expect(href('/page/short/T-8F4A')).toBe('/page/T-8F4A');
   expect(href('/page/work/list')).toBe('/page/work/list');
 });
 
@@ -290,14 +292,14 @@ it('a number that a topic also has asks which, whatever this window has opened b
     vi.waitFor(() => {
       const match = router!.state.matches.at(-1)!;
       expect([location.pathname, match.status, match.loaderData]).toMatchObject([
-        '/colab/p/T-1234',
+        '/page/T-1234',
         'success',
         { pages: [{ id: plan }], topics: [{ topicId: thread }] },
       ]);
     });
   try {
     for (const known of [true, false]) {
-      await open('/colab/p/T-1234', known, [topic]);
+      await open('/page/T-1234', known, [topic]);
       await asks();
       expect(reads).toEqual([]);
     }
@@ -305,18 +307,18 @@ it('a number that a topic also has asks which, whatever this window has opened b
     await router!.navigate({ to: '/pages/$pageId', params: { pageId: plan } });
     await vi.waitFor(() => expect(shown()).toBe(plan));
     await router!.navigate({ to: '/pages/$pageId', params: { pageId: plain } });
-    await at(`/colab/pages/${plain}`, plain);
+    await at(`/page/${plain}`, plain);
     await router!.navigate({ to: '/short/$prefix', params: { prefix: 'T-1234' }, search: {} });
     await asks();
     history.back();
-    await at(`/colab/pages/${plain}`, plain);
+    await at(`/page/${plain}`, plain);
     history.forward();
     await asks();
     await open(address(), true, [topic]);
     await asks();
     // Without such a topic the number opens its page.
-    await open('/colab/p/T-1234', true, []);
-    await at('/colab/p/T-1234', plan);
+    await open('/page/T-1234', true, []);
+    await at('/page/T-1234', plan);
   } finally {
     numbers[plan] = 'W-116';
   }

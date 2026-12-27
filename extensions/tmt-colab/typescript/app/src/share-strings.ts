@@ -73,9 +73,9 @@ export const shareText = {
   shutDown:
     'The share service is shut down, so nothing new was shared. You can still stop sharing, which brings the shared text back.',
   replaced:
-    'Nothing changed: the hosted service does not take this Mac. Another Mac took its place, or a change of the service was cut off here. In a terminal, tmt colab share hosted deploy finishes such a change, or asks whether this Mac takes the service back.',
+    'Nothing changed: the hosted service does not take this Mac. Another Mac took its place, or a change of the service was cut off here. In a terminal, tmt page share hosted deploy finishes such a change, or asks whether this Mac takes the service back.',
   noPerson:
-    'This workspace does not know yet who may sign in. Nothing was shared. Run `tmt colab share hosted access WORKSPACE` in a terminal on this computer.',
+    'This workspace does not know yet who may sign in. Nothing was shared. Run `tmt page share hosted access WORKSPACE` in a terminal on this computer.',
   unfinishedWorkspace:
     'This workspace was not finished, and nothing was changed. Run its tmt colab share hosted deploy command again.',
   daily:
@@ -159,7 +159,7 @@ export const guestText = {
   closeKeep: 'Keep open',
   closed: 'Everything here is closed',
   closedBody:
-    'No page can be opened. The pages are kept. To open them again, run tmt colab share hosted open NAME on the Mac that shares them.',
+    'No page can be opened. The pages are kept. To open them again, run tmt page share hosted open NAME on the Mac that shares them.',
   closing: (count: number) =>
     count === 1
       ? 'One page did not confirm that it is closed, and may still be open. Ask it again.'

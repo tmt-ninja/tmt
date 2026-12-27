@@ -313,8 +313,8 @@ func holds(w shares.Workspace, now sharehost.Standing) bool {
 // changes there before the service is given this one's key; see accessHosted.
 func (c *command) takeOver(ctx context.Context, w shares.Workspace, now sharehost.Standing, fresh bool) error {
 	next := func() error {
-		return c.say(object{"workspace": w.Name, "host": w.Host(), "state": hostedState(shares.Workspace{Takes: true}), "next": "tmt colab share hosted access " + w.Name},
-			"Nothing changed at https://%[1]s yet: the other computer still shares there.\nMake a service token for this computer in Cloudflare's dashboard, under Zero Trust, Access controls, Service credentials. Add it to the application's policy with the action Service Auth, and take the other computer's out.\nThen run tmt colab share hosted access %[2]s. It asks who may enter, and gives the service to this computer.", w.Host(), w.Name)
+		return c.say(object{"workspace": w.Name, "host": w.Host(), "state": hostedState(shares.Workspace{Takes: true}), "next": "tmt page share hosted access " + w.Name},
+			"Nothing changed at https://%[1]s yet: the other computer still shares there.\nMake a service token for this computer in Cloudflare's dashboard, under Zero Trust, Access controls, Service credentials. Add it to the application's policy with the action Service Auth, and take the other computer's out.\nThen run tmt page share hosted access %[2]s. It asks who may enter, and gives the service to this computer.", w.Host(), w.Name)
 	}
 	if w.Takes {
 		return next()
@@ -344,7 +344,7 @@ func (c *command) takeOver(ctx context.Context, w shares.Workspace, now sharehos
 
 // replaced is the refusal of whatever another computer decides now.
 func replaced(w shares.Workspace) error {
-	return says(errInputInvalid, "Nothing was changed: another computer shares at https://%s now. Do it there, or run the tmt colab share hosted deploy command of %s here, which asks whether this computer takes its place. To shut it down without either, sign in at https://%[1]s and choose Close everything.", w.Host(), w.Name)
+	return says(errInputInvalid, "Nothing was changed: another computer shares at https://%s now. Do it there, or run the tmt page share hosted deploy command of %s here, which asks whether this computer takes its place. To shut it down without either, sign in at https://%[1]s and choose Close everything.", w.Host(), w.Name)
 }
 
 const spendingLimits = "On a paid Workers plan, nothing stops the cost at the end of what the plan includes. Set two spending limits first, one for Workers and one for Durable Objects: in Cloudflare's dashboard under Billing, Spend Management. Each counts for the whole account. The service keeps its own daily limits on any plan."

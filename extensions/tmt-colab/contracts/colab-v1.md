@@ -7559,7 +7559,7 @@ a page of its own, so there both IDs are the same, and the line that it left is 
 topic is not one here. Anything else gets an empty `topics`. When a page cannot be read the request fails, since "no such topic"
 would not be known. The serve reads the topics from the pages and stores them nowhere.
 
-In the app `/colab/p/<code>` opens the one topic that the code names, on its own: a view of its page over the page's own
+In the app `/page/<code>` opens the one topic that the code names, on its own: a view of its page over the page's own
 connection, with only the topic's blocks, the comments on them and its Chat. When the code names more than one topic, or also a
 page's work number, the person chooses. An archived topic opens as the page it is.
 

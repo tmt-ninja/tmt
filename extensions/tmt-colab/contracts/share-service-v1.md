@@ -222,7 +222,7 @@ holds except for the following. [Its guide](../worker/README.md) has the Worker'
   publication. `GET /owner/pages` does the same, with only `page` for such a one, which says nothing about its addresses.
 - **The person can close everything without the computer that shares:** `POST /api/close`, answered with `{pending}` as above. From then on, also after a restart, a new deployment or another
   number, no page is opened, listed or published, with 503 `SHARE_CLOSED`. Whoever shares can still read and remove. Only `POST /owner/apply` with `{open:true}` ends it, which
-  `tmt colab share hosted open` sends.
+  `tmt page share hosted open` sends.
 - A browser asks with `X-Requested-With: XMLHttpRequest`, so that Access answers 401 instead of sending it on. Only
   `SHARE_ENDED` ends a page there. After any other 401 and after `SIGN_IN` the tab keeps the page and unsent text, and has a link to `/signed-in`.
 - **An end** holds here too: the address is checked right before each frame and each 512 KiB of a file is handed to Cloudflare, so nothing follows

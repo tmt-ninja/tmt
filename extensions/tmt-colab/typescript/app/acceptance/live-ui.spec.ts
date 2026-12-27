@@ -14,7 +14,7 @@ test('live UI updates in one private window and saves to the original service', 
     pathToFileURL(path.resolve('../../scripts/live-ui.mjs')).href
   );
   const root = path.resolve(process.env.TMT_LIVE_UI_ROOT ?? '../../../..');
-  expect(() => compatible(root, 'invalid')).toThrow('Unknown Colab release');
+  expect(() => compatible(root, 'invalid')).toThrow('Unknown Pages release');
   expect(() => compatible(root, '0.1.0-alpha.999999999')).toThrow('does not match');
   // CI builds the isolated binaries from this checkout, without release tags.
   // A tagged fixture must pass the same check as the interactive command.

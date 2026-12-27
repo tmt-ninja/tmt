@@ -30,7 +30,7 @@ test('archived topics are in the list, stay without their page, and come back', 
 
     const open = async () => {
       const page = await context.newPage();
-      await openMountedList(page, `${door.address}/x/colab/`, '/colab/work/list');
+      await openMountedList(page, `${door.address}/x/colab/`, '/page/work/list');
       return page;
     };
     const archived = async (page: Page) => {

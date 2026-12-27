@@ -76,6 +76,8 @@ it('distinguishes public selectors from every named app route', () => {
   }
   expect(addressSelector('/page/w-116')).toBe('w-116');
   expect(addressSelector('/page/12345678')).toBe('12345678');
+  expect(addressSelector('/page/t-8f4a')).toBe('t-8f4a');
+  expect(addressSelector('/page/T-8F4')).toBeUndefined();
   expect(addressSelector('/colab/p/W-116')).toBeUndefined();
 });
 it('writes one public address and still reads links in old page text', () => {
