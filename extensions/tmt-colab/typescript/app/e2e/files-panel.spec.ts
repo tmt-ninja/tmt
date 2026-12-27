@@ -146,16 +146,35 @@ test('a file sealed under an earlier epoch says it is being secured and stays av
 }) => {
   await mount(page);
   const panel = await openFiles(page);
-  await attach(panel, page, [note('notes.txt')]);
+  const names = ['notes.txt', 'plan.txt'];
+  await attach(panel, page, names.map(note));
   await add(panel).click();
-  const row = panel.getByTestId('file-row');
-  await expect(row).toHaveCount(1);
-  await expect(row).not.toContainText(text.filesResealing);
-  // The page's epoch advances: the file stays listed and downloadable, and says so.
+  const rows = panel.getByTestId('file-row');
+  await expect(rows).toHaveCount(names.length);
+  for (const [index, name] of names.entries()) {
+    await expect(rows.nth(index)).toContainText(name);
+    await expect(rows.nth(index)).not.toContainText(text.filesResealing);
+  }
+  // The page's epoch advances: each file stays listed and downloadable, and says so itself.
   await page.evaluate(async (path) => (await import(path)).rotateEpoch(), fixture);
-  await expect(row).toHaveCount(1);
-  await expect(row).toContainText(text.filesResealing);
-  await expect(row.getByRole('button', { name: text.attachmentDownload })).toBeEnabled();
+  await expect(rows).toHaveCount(names.length);
+  // One label per file: the rows below would accept a second one.
+  await expect(panel.getByText(text.filesResealing)).toHaveCount(names.length);
+  for (const [index, name] of names.entries()) {
+    await expect(rows.nth(index)).toContainText(name);
+    await expect(rows.nth(index)).toContainText(text.filesResealing);
+    await expect(
+      rows.nth(index).getByRole('button', { name: text.attachmentDownload }),
+    ).toBeEnabled();
+  }
+  // Each one still saves its own bytes under its own name, not only the first.
+  for (const [index, name] of names.entries()) {
+    const download = page.waitForEvent('download');
+    await rows.nth(index).getByRole('button', { name: text.attachmentDownload }).click();
+    const saved = await download;
+    expect(saved.suggestedFilename()).toBe(name);
+    expect(readFileSync((await saved.path())!).toString()).toBe(`bytes of ${name}`);
+  }
 });
 test('removing a file drops its row and the count; the last removal restores the empty state', async ({
   page,
@@ -510,22 +529,6 @@ for (const width of [1440, 390])
       await (await pageAction(page, 'Files')).click();
       await expect(page.getByTestId('file-row')).toHaveCount(3);
       await shot('reader');
-    });
-
-for (const width of [1440, 390])
-  for (const scheme of ['light', 'dark'] as const)
-    test(`captures the re-sealing file state at ${width} ${scheme}`, async ({ page }) => {
-      test.skip(!captures, 'Set COLAB_1855_CAPTURE_DIR to write UX review captures.');
-      await page.emulateMedia({ colorScheme: scheme });
-      await page.setViewportSize({ width, height: 900 });
-      await mount(page);
-      const panel = await openFiles(page);
-      await attach(panel, page, [note('notes.txt'), note('plan.txt')]);
-      await add(panel).click();
-      await expect(panel.getByTestId('file-row')).toHaveCount(2);
-      await page.evaluate(async (path) => (await import(path)).rotateEpoch(), fixture);
-      await expect(panel.getByText(text.filesResealing)).toHaveCount(2);
-      await page.screenshot({ path: `${captures}/2293-resealing-${width}-${scheme}.png` });
     });
 
 test('the Export panel lists every attachment with its outcome and saves an included one under its own name', async ({

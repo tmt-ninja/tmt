@@ -1782,51 +1782,6 @@ test("what a Send now came to is drawn from Core's code, as text, on each surfac
     });
 });
 
-// Captures for the look (#4136), written only when asked for: a batched message with Send now, in
-// flight, after the state is read again, refused with its reason, possibly typed, and unanswered.
-for (const surface of ['chat', 'thread'] as const)
-  for (const width of [1440, 390])
-    for (const theme of ['light', 'dark'] as const)
-      test(`Send now looks: ${surface} ${width} ${theme}`, async ({ page }) => {
-        const captures = process.env.COLAB_ACTIVITY_CAPTURE_DIR;
-        test.skip(!captures, 'captures are written only when COLAB_ACTIVITY_CAPTURE_DIR is set');
-        mkdirSync(captures!, { recursive: true });
-        await page.setViewportSize({ width, height: 900 });
-        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'no-preference' });
-        await mount(page, surface);
-        await page.evaluate((theme) => {
-          document.documentElement.dataset.theme = theme;
-        }, theme);
-        const window =
-          surface === 'chat' ? page.getByTestId('chat-panel') : page.getByTestId('comment-thread');
-        const status = surface === 'chat' ? agentStatus(window) : window.getByTestId('ask-state');
-        for (const [name, progress, state] of [
-          ['batched', undefined, asked('sendable')],
-          ['in-flight', { phase: 'sending' }, asked('sendable')],
-          ['after-success', undefined, core('delivered', 'reached_the_agent', 'delivered')],
-          [
-            'refused',
-            { phase: 'outcome', outcome: 'refused', reason: 'SEND_NOW_UNREACHABLE' },
-            asked('sendable'),
-          ],
-          ['maybe-sent', { phase: 'outcome', outcome: 'unconfirmed' }, asked('sendable')],
-          ['unanswered', { phase: 'outcome', outcome: 'unavailable' }, asked('sendable')],
-        ] as const) {
-          await run(page, 'conversationMessageState', { state, sendNow: progress });
-          await expect(status).toBeVisible();
-          if (name === 'maybe-sent') {
-            await expect(status).toContainText(text.sendNowUnconfirmed);
-            await expect(status).toBeInViewport();
-            expect(
-              await status.evaluate((node) => node.getBoundingClientRect().height),
-            ).toBeGreaterThan(1);
-          }
-          await page.screenshot({
-            path: `${captures}/send-now-${surface}-${width}-${theme}-${name}.png`,
-          });
-        }
-      });
-
 // A wrapped action starts flush with the status text; the gap applies only on the same line.
 for (const surface of ['thread'] as const)
   test(`a wrapped Send now or Try again starts flush with the status text: ${surface}`, async ({
@@ -1936,6 +1891,18 @@ test("every Chat bubble keeps the panel's inline inset at each width", async ({ 
     });
 });
 
+// Another state than the sendable turn, so it comes only after that turn's boxes are measured.
+const unconfirmedInView = async (page: Page, status: Locator) => {
+  await run(page, 'conversationMessageState', {
+    state: asked('sendable'),
+    sendNow: { phase: 'outcome', outcome: 'unconfirmed' },
+  });
+  await expect(status).toBeVisible();
+  await expect(status).toContainText(text.sendNowUnconfirmed);
+  await expect(status).toBeInViewport();
+  expect(await status.evaluate((node) => node.getBoundingClientRect().height)).toBeGreaterThan(1);
+};
+
 // A batched message with Send now keeps a 44 px target at 390, and sits after the countdown.
 for (const surface of ['chat', 'thread'] as const)
   for (const width of [1440, 390, 320])
@@ -1967,6 +1934,7 @@ for (const surface of ['chat', 'thread'] as const)
           expect(recheck!.height).toBeGreaterThanOrEqual(44);
           expect(recheck!.width).toBeGreaterThanOrEqual(44);
         }
+        await unconfirmedInView(page, agentStatus(window));
         return;
       }
       await expect(window.getByTestId('ask-state')).toHaveCount(1);
@@ -2022,6 +1990,7 @@ for (const surface of ['chat', 'thread'] as const)
         expect(Math.abs(send!.y + send!.height / 2 - (clock.y + clock.height / 2))).toBeLessThan(
           send!.height / 2,
         );
+      await unconfirmedInView(page, window.getByTestId('ask-state'));
     });
 
 // A batched line runs to several lines in a narrow Chat; the control follows its last word.
