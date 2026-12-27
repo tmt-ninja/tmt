@@ -144,8 +144,27 @@ func TestPageReplacement(t *testing.T) {
 	if flavor.Trial {
 		t.Skip("requires ordinary installation")
 	}
+	// Feed the archive the actual package names. Inventing the destination
+	// names here would hide a release that movePageSkills cannot use.
+	const skillRoot = "../../../extensions/tmt-colab/skills"
+	entries, err := os.ReadDir(skillRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := make(map[string]string)
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		body, err := os.ReadFile(filepath.Join(skillRoot, entry.Name(), "SKILL.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundle["skills/"+entry.Name()+"/SKILL.md"] = string(body)
+	}
+
 	const current, next = "1.2.3-alpha.4", "1.2.3-alpha.5"
-	for _, scenario := range []string{"ordinary", "interrupted", "pinned", "edited", "foreign", "download failure", "damaged page", "occupied destination"} {
+	for _, scenario := range []string{"ordinary", "interrupted", "pinned", "exact", "exact unpinned", "unpin", "resume exact", "changed pin", "edited", "foreign", "download failure", "damaged page", "occupied destination"} {
 		t.Run(scenario, func(t *testing.T) {
 			world, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
@@ -153,12 +172,16 @@ func TestPageReplacement(t *testing.T) {
 			}
 			env := installProviderFixture(t, world)
 			env["TMT_GO_HOME"] = env["TMT_HOME"]
+			if !flavor.NativeCompatible {
+				env["TMT_HOME"] = filepath.Join(world, "native")
+			}
 			for k, v := range env {
 				t.Setenv(k, v)
 			}
-			root, prefix := home.Root{Dir: env["TMT_HOME"]}, env["PREFIX"]
+			root, prefix := home.Root{Dir: env["TMT_GO_HOME"]}, env["PREFIX"]
 			pin := ""
-			if scenario == "pinned" {
+			explicit := slices.Contains([]string{"exact", "exact unpinned", "unpin", "resume exact", "changed pin"}, scenario)
+			if scenario == "pinned" || explicit && scenario != "exact unpinned" {
 				pin = current
 			}
 			writeExtensionPlanRelease(t, prefix, "colab", "tmt-colab", pin, []byte("former command"))
@@ -190,7 +213,7 @@ func TestPageReplacement(t *testing.T) {
 			}
 			before := snapshotInstallFixture(t, data)
 			switch scenario {
-			case "occupied destination":
+			case "occupied destination", "resume exact":
 				if err := os.Symlink(data, filepath.Join(filepath.Dir(old), "tmt-page")); err != nil {
 					t.Fatal(err)
 				}
@@ -222,7 +245,7 @@ func TestPageReplacement(t *testing.T) {
 				if action == "pinned" {
 					for _, v := range approved.orderedInstalledRows() {
 						row := v.(orderedDocument)
-						if row.get("product") == "page" && row.get("status") == "skippedPinned" && strings.Contains(row.get("message").(string), "colab "+current) {
+						if row.get("product") == "page" && row.get("status") == "skippedPinned" && strings.Contains(row.get("message").(string), "colab "+current) && strings.Contains(row.get("message").(string), flavor.Binary+" extension upgrade page --to") {
 							return approved
 						}
 					}
@@ -238,7 +261,23 @@ func TestPageReplacement(t *testing.T) {
 				return nil
 			}
 			if scenario == "pinned" {
-				plan("pinned")
+				approved := plan("pinned")
+				r := upgradeReport{launcher: flavor.Binary}
+				r.recordCompleteUpgrade(completeUpgradeWithoutConsent(approved))
+				for _, asJSON := range []bool{false, true} {
+					var out bytes.Buffer
+					if code := r.publish(&out, &out, asJSON); code != 0 || !strings.Contains(out.String(), flavor.Binary+" extension upgrade page --to") || !strings.Contains(out.String(), "--unpin") {
+						t.Errorf("pinned upgrade %d %s", code, &out)
+					}
+				}
+				app := application{}
+				for _, args := range [][]string{{"ls"}, {"ls", "--json"}, {"install", "page", "--to", next, "--yes"}, {"upgrade", "page", "--yes"}} {
+					var out bytes.Buffer
+					status := app.run(t.Context(), append(append([]string{"extension"}, args...), "--prefix", prefix), &out, &out)
+					if (status == 0) != (args[0] == "ls") || !strings.Contains(out.String(), flavor.Binary+" extension upgrade page --to") || !strings.Contains(out.String(), "--unpin") || !install.ReadExtensionInstallation(prefix, "page", Version).Missing {
+						t.Fatalf("%v: %d %s", args, status, &out)
+					}
+				}
 				return
 			}
 			if scenario == "ordinary" {
@@ -253,25 +292,46 @@ func TestPageReplacement(t *testing.T) {
 					t.Fatal("publication gap changed the predecessor or skills")
 				}
 			}
-			p := plan("replace")
+			var p *completeExtensionUpgradePlan
+			if !explicit {
+				p = plan("replace")
+			}
 			calls := 0
 			app := application{extensionAcquire: func(_ context.Context, product string, channel release.NativeChannel, exact, target string, _ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
 				calls++
 				if scenario == "download failure" {
 					return release.NativeReleaseEvidence{}, errors.New("fixture unavailable")
 				}
+				if scenario == "unpin" {
+					if exact != "" {
+						t.Fatalf("expected channel lookup, got %q", exact)
+					}
+					exact = next
+				}
+				if scenario == "changed pin" {
+					file := filepath.Join(prefix, "lib", "tmt-colab", "current", "receipt.json")
+					body, err := os.ReadFile(file)
+					if err != nil {
+						t.Fatal(err)
+					}
+					body = bytes.Replace(body, []byte(`"pinned_version":"`+current+`"`), []byte(`"pinned_version":null`), 1)
+					if err := os.WriteFile(file, body, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if product != "page" || channel != release.NativeAlpha || exact != next {
 					t.Fatalf("unexpected request %s %s %s", product, channel, exact)
 				}
 				name := "tmt-page-" + target + ".tar.gz"
-				manifest, archive := privateExtensionArchive(t, product, name, target, exact, "", map[string]string{"skills/tmt-page/SKILL.md": "new page", "skills/tmt-design-system/SKILL.md": "new design"})
+				manifest, archive := privateExtensionArchive(t, product, name, target, exact, "", bundle)
 				evidence := release.NativeReleaseEvidence{Version: exact, Channel: channel, Target: target, ReleaseID: 42, ArchiveName: name, ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(archive)), ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(manifest))}
 				return evidence, checks.Verify(evidence, manifest, archive)
 			}}
 			if scenario == "interrupted" || scenario == "damaged page" {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				err := install.ReplacePageExtension(ctx, root, prefix, Version, current, next, release.NativeAlpha, false, app.extensionAcquire, func(event release.NativeProgress) {
+				replacement := install.PageReplacement{Previous: current, Version: next, Channel: release.NativeAlpha}
+				_, err := replacement.Apply(ctx, root, prefix, Version, app.extensionAcquire, func(event release.NativeProgress) {
 					if event.Kind == "activated" {
 						cancel()
 					}
@@ -287,36 +347,72 @@ func TestPageReplacement(t *testing.T) {
 					}
 				}
 			}
-			result, err := app.applyCompleteExtensionUpgradePlan(t.Context(), root, env["HOME"], prefix, p, nil)
+			var status int
+			if explicit {
+				args := []string{"extension", "upgrade", "page", "--yes", "--prefix", prefix, "--json"}
+				if scenario == "unpin" {
+					args = append(args, "--unpin")
+				} else {
+					args = append(args, "--to", next)
+				}
+				var out bytes.Buffer
+				if scenario == "resume exact" {
+					if app.run(t.Context(), args, &out, &out) == 0 || install.ReadExtensionInstallation(prefix, "page", Version).Version == nil {
+						t.Fatalf("interruption %s", &out)
+					}
+					if err := os.Remove(filepath.Join(filepath.Dir(old), "tmt-page")); err != nil {
+						t.Fatal(err)
+					}
+					out.Reset()
+				}
+				status = app.run(t.Context(), args, &out, &out)
+				page := install.ReadExtensionInstallation(prefix, "page", Version)
+				if scenario == "changed pin" {
+					former, err := install.PreviousPageExtension(prefix)
+					if err != nil || former.Missing || former.Pinned != nil || status == 0 || !page.Missing || calls != 1 {
+						t.Fatalf("pin change %v %+v %+v %s", err, former, page, &out)
+					}
+					return
+				}
+				if status != 0 || page.Version == nil || *page.Version != next || (scenario == "unpin") != (page.Pinned == nil) || page.Pinned != nil && *page.Pinned != next {
+					t.Fatalf("replacement %+v %s", page, &out)
+				}
+			} else {
+				result, applyErr := app.applyCompleteExtensionUpgradePlan(t.Context(), root, env["HOME"], prefix, p, nil)
+				status, err = result.exitStatus(), applyErr
+				if status != 0 {
+					t.Logf("apply %+v", result)
+				}
+			}
 			former, readErr := install.PreviousPageExtension(prefix)
 			if err != nil || readErr != nil || calls != 1 || !reflect.DeepEqual(before, snapshotInstallFixture(t, data)) {
-				t.Fatalf("apply %v %v calls %d %+v", err, readErr, calls, result)
+				t.Fatalf("apply %v %v calls %d %+v", err, readErr, calls, status)
 			}
 			if scenario == "download failure" {
-				if former.Missing || result.exitStatus() == 0 || !install.ReadExtensionInstallation(prefix, "page", Version).Missing {
-					t.Fatalf("failed download %+v", result)
+				if former.Missing || status == 0 || !install.ReadExtensionInstallation(prefix, "page", Version).Missing {
+					t.Fatalf("failed download %+v", status)
 				}
 				return
 			}
 			if scenario == "damaged page" {
-				if former.Missing || result.exitStatus() == 0 {
-					t.Fatalf("removed old command despite damage %+v", result)
+				if former.Missing || status == 0 {
+					t.Fatalf("removed old command despite damage %+v", status)
 				}
 				return
 			}
 			if scenario == "occupied destination" {
 				dest, err := os.Readlink(filepath.Join(filepath.Dir(old), "tmt-page"))
-				if err != nil || dest != data || former.Missing || result.exitStatus() == 0 {
-					t.Fatalf("foreign destination %q %v %+v", dest, err, result)
+				if err != nil || dest != data || former.Missing || status == 0 {
+					t.Fatalf("foreign destination %q %v %+v", dest, err, status)
 				}
 				return
+			}
+			if status != 0 || !former.Missing {
+				t.Fatalf("replacement %+v %+v", status, former)
 			}
 			owners, err := skills.ReadOwners(root.Dir)
 			if err != nil || owners["tmt-page"].Owner != "page" || owners["tmt-design-system"].Owner != "page" || owners["tmt-colab"].Owner != "" {
 				t.Fatalf("owners %+v %v", owners, err)
-			}
-			if result.exitStatus() != 0 || !former.Missing {
-				t.Fatalf("replacement %+v %+v", result, former)
 			}
 			read := func(dir string) string {
 				t.Helper()
@@ -326,7 +422,7 @@ func TestPageReplacement(t *testing.T) {
 				}
 				return string(b)
 			}
-			if read(paths["tmt-design-system"]) != "new design" {
+			if read(paths["tmt-design-system"]) != bundle["skills/tmt-design-system/SKILL.md"] {
 				t.Fatal("design skill was not transferred")
 			}
 			switch scenario {
@@ -339,7 +435,7 @@ func TestPageReplacement(t *testing.T) {
 					t.Fatal("foreign link changed")
 				}
 			default:
-				if _, err := os.Lstat(old); !os.IsNotExist(err) || read(filepath.Join(filepath.Dir(old), "tmt-page")) != "new page" {
+				if _, err := os.Lstat(old); !os.IsNotExist(err) || read(filepath.Join(filepath.Dir(old), "tmt-page")) != bundle["skills/tmt-page/SKILL.md"] {
 					t.Fatal("skill was not renamed")
 				}
 			}

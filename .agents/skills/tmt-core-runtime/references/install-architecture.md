@@ -358,7 +358,12 @@ the move is a bootstrap reinstall.
 - With consent, root upgrade replaces a verified unpinned Colab installation with Page on
   its existing channel. It verifies Page under its lock before moving recorded managed skills
   and deactivating Colab. A retry with both installed reuses Page. Edited skills, foreign
-  links and the data directory stay in place. A pin keeps Colab at the named version.
+  links and the data directory stay in place. Root upgrade leaves pinned Colab in place.
+  While Colab is installed, `extension install page` refuses a second installation.
+  `tmt extension upgrade page --to VERSION --yes` replaces Colab in place and pins Page
+  to that version. Use `--unpin` instead of `--to VERSION` to follow the existing channel.
+  Both commands recheck the Colab pin before activation and under the removal lock.
+  Repeat the same command to finish an interrupted transfer.
 - `install --repair` (`native_install::repair`) admits only safe owned layouts with no-follow
   regular files, re-acquires the exact recorded artifact with matching provenance and digests and
   keeps version, channel and pin; `RepairRequired` carries the single quoted hint to the CLI.

@@ -65,7 +65,7 @@ func prepareCompleteExtensionProducts(ctx context.Context, root home.Root, prefi
 	installed := installedExtensionPlan(entries, true)
 	if old.Pinned != nil {
 		installed.Products = append(installed.Products, extensionUpgradePlanRow{Product: "page", Status: "skippedPinned",
-			Version: *old.Version, Message: "colab " + *old.Pinned + " is pinned. Its installation was left unchanged."})
+			Version: *old.Version, Message: "colab " + *old.Pinned + " is pinned. " + pageReplacementHint(prefix)})
 	}
 	result.installed = &installed
 	targets := extensionUpgradePlanTargets(result.installed)
@@ -666,16 +666,16 @@ func (r *completeApplyRun) applyOffer(index int, row orderedDocument) orderedDoc
 	}
 	if action := row.get("action"); action == "replace" || action == "resume" {
 		sender := r.senders[index]
-		err := install.ReplacePageExtension(r.ctx, r.root, r.prefix, Version, row.get("previous").(string),
-			row.get("version").(string), release.NativeChannel(row.get("channel").(string)), action == "resume",
-			r.app.publishedExtensionAcquirer(), sender.filtered(false))
+		plan := install.PageReplacement{Previous: row.get("previous").(string), Version: row.get("version").(string),
+			Channel: release.NativeChannel(row.get("channel").(string)), Resume: action == "resume"}
+		_, err := plan.Apply(r.ctx, r.root, r.prefix, Version, r.app.publishedExtensionAcquirer(), sender.filtered(false))
 		sender.settle(err != nil, false)
 		if err != nil {
 			r.interrupted = r.ctx.Err() != nil
 			return skippedCompleteProduct(product, err.Error()+" Run tmt upgrade again.")
 		}
 		return orderedDocument{{"product", product}, {"version", row.get("version")}, {"status", "changed"},
-			{"details", orderedDocument{{"restartHint", "If the previous service is running, run tmt page stop, then tmt page serve --background."}}}}
+			{"details", orderedDocument{{"restartHint", pageRestartHint}}}}
 	}
 	installed := install.ReadExtensionInstallation(r.prefix, product, Version)
 	version := row.get("version").(string)

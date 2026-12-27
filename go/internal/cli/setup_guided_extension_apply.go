@@ -100,7 +100,7 @@ func (app application) guidedPageReplacement(ctx context.Context, prefix string)
 		return guidedSetupProductOutcome{}
 	}
 	if old.Pinned != nil {
-		return guidedPageNotice("deferred", "Colab is pinned. Its installation was left unchanged.")
+		return guidedPageNotice("deferred", "Colab is pinned. "+pageReplacementHint(prefix))
 	}
 	latest := app.extensionLatest
 	if latest == nil {
