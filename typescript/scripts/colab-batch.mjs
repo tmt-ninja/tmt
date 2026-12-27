@@ -88,7 +88,7 @@ export function redColabReport({ runs, lineage }) {
   return [
     `The full Pages run of ${sha} is red: ${red.html_url}/attempts/${red.run_attempt}`,
     `${since} Merged since: ${pulls.map((number) => `#${number}`).join(', ') || 'no pull request found'}.`,
-    'Releases are held until a later full run is green.',
+    'Pages is held. Other products are held unless every failure is proven outside their scope.',
   ].join('\n');
 }
 

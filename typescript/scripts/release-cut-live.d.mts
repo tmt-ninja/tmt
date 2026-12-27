@@ -4,6 +4,7 @@ export interface DraftRelease {
   draft: boolean;
   tag_name: string;
   target_commitish: string;
+  holdGate?: string;
   body?: string;
   assets?: { name: string }[];
 }

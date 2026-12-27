@@ -1856,7 +1856,7 @@ describe('live release cut lifecycle', () => {
     expect(f.client.draft).not.toHaveBeenCalled();
     expect(f.client.dispatch).not.toHaveBeenCalled();
   });
-  it.each(['failed', 'in-flight', 'published', 'held'])(
+  it.each(['failed', 'in-flight', 'published', 'held', 'page', 'channel', 'migration', 'unknown'])(
     '%s cut controls new-work eligibility after unrelated main movement',
     async (state) => {
       const f = fixture();
@@ -1864,6 +1864,15 @@ describe('live release cut lifecycle', () => {
       const previousCut = f.releases.find((release) => release.tag_name === 'v5.0.0-alpha.49')!;
       if (state === 'failed') previousCut.assets = [{ name: 'verification-failed.json' }];
       if (state === 'held') previousCut.assets = [{ name: 'publication-held.json' }];
+      const owner = ['channel', 'migration', 'unknown'].includes(state);
+      const replace = state === 'failed' || state === 'page';
+      if (owner || state === 'page') {
+        previousCut.assets = [
+          { name: 'release-publication.json' },
+          { name: 'publication-held.json' },
+        ];
+        previousCut.holdGate = state;
+      }
       if (state === 'published') {
         previousCut.draft = false;
         f.command(['tag', previousCut.tag_name, f.cut]);
@@ -1883,23 +1892,42 @@ describe('live release cut lifecycle', () => {
         tag: 'tmt-ops-v0.1.0-alpha.16',
       });
       expect(result.actions.find((action) => action.product === 'cli')).toMatchObject(
-        state === 'failed'
+        replace
           ? { status: 'created', tag: 'v5.0.0-alpha.50', cut: later }
-          : { status: 'no-releasable-commits' }
+          : owner
+            ? { status: 'blocked', reason: expect.stringContaining('owner review') }
+            : { status: 'no-releasable-commits' }
       );
-      if (state === 'failed') {
+      if (replace) {
         const replacement = f.releases.find((release) => release.tag_name === 'v5.0.0-alpha.50')!;
         expect(
           [...replacement.body!.matchAll(/\/commit\/([a-f0-9]{40})/g)].map((m) => m[1])
         ).toEqual([f.cut]);
         expect(f.client.dispatch).toHaveBeenCalledWith('cli', replacement.tag_name);
       }
-      expect(f.client.draft).toHaveBeenCalledTimes(state === 'failed' ? 2 : 1);
-      expect(f.client.dispatch).toHaveBeenCalledTimes(state === 'failed' ? 2 : 1);
+      expect(f.client.draft).toHaveBeenCalledTimes(replace ? 2 : 1);
+      expect(f.client.dispatch).toHaveBeenCalledTimes(replace ? 2 : 1);
       expect(f.client.dispatch).toHaveBeenCalledWith('ops', 'tmt-ops-v0.1.0-alpha.16');
       expect(previousCut).toEqual(unchanged);
     }
   );
+  it('never replaces a held draft at the same verified commit', async () => {
+    const f = fixture();
+    await runReleaseCuts({ ...f, live: true });
+    const held = f.releases.find((release) => release.tag_name === 'v5.0.0-alpha.49')!;
+    held.assets = [{ name: 'release-publication.json' }, { name: 'publication-held.json' }];
+    held.holdGate = 'page';
+    const unchanged = structuredClone(f.releases);
+    vi.mocked(f.client.draft).mockClear();
+    vi.mocked(f.client.dispatch).mockClear();
+    vi.mocked(f.client.dispatchColab).mockClear();
+    const result = await runReleaseCuts({ ...f, live: true });
+    expect(result.actions[0]).toMatchObject({ product: 'cli', status: 'already-cut' });
+    expect(f.client.draft).not.toHaveBeenCalled();
+    expect(f.client.dispatch).not.toHaveBeenCalled();
+    expect(f.client.dispatchColab).not.toHaveBeenCalled();
+    expect(f.releases).toEqual(unchanged);
+  });
   it('replaces a verification-failed cut at the same X with the next number, without retrying it', async () => {
     const f = fixture();
     await runReleaseCuts({ ...f, live: true });

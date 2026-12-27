@@ -5,11 +5,13 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { retryReleaseRead } from './release-read-retry.mjs';
 import { runPackedCommand } from './packed-command.mjs';
+import { productOfTag } from './native-release-policy.mjs';
+import { compareVersions, publishedReleases, versionOfTag } from './release-versions.mjs';
 
 const SHA = /^[a-f0-9]{40}$/;
 
 /** Shared bounded catalogue; only readCutMetadata attests trusted draft visibility. */
-export function readReleaseCatalog({ repository, token, sleep }, execute = runPackedCommand) {
+export function readReleaseCatalog({ repository, token, sleep }, execute = runPackedCommand, cut) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? ''))
     throw new Error('Release catalogue needs a repository.');
   let requests = 0;
@@ -22,28 +24,23 @@ export function readReleaseCatalog({ repository, token, sleep }, execute = runPa
   // across catalogue and mutations; the bridge reader has its own 150-second deadline.
   const deadline = Date.now() + 150_000;
   const budgetFailure = new Error('Cut REST budget exceeded.');
-  const get = (page) => {
-    const output = retryReleaseRead(
+  const read = (route, flags, label, maxBuffer) =>
+    retryReleaseRead(
       () => {
         if (++requests > requestAllowance || Date.now() >= deadline) throw budgetFailure;
         return execute(
           'gh',
-          [
-            'api',
-            `repos/${repository}/releases?per_page=100&page=${page}`,
-            '--include',
-            '--method',
-            'GET',
-          ],
+          ['api', `repos/${repository}/releases${route}`, ...flags, '--method', 'GET'],
           {
             cwd: process.cwd(),
             env: { ...process.env, ...(token ? { GH_TOKEN: token } : {}) },
             timeoutMs: Math.min(10_000, deadline - Date.now()),
+            ...(maxBuffer ? { maxBuffer } : {}),
           }
         );
       },
       {
-        label: `Cut REST page ${page}`,
+        label,
         retryIf: (failure) => {
           if (failure === budgetFailure || Date.now() >= deadline) return false;
           const detail = [
@@ -63,6 +60,8 @@ export function readReleaseCatalog({ repository, token, sleep }, execute = runPa
         sleep,
       }
     );
+  const get = (page) => {
+    const output = read(`?per_page=100&page=${page}`, ['--include'], `Cut REST page ${page}`);
     const boundary = /\r?\n\r?\n/.exec(output);
     if (!boundary || !/^HTTP\/\S+ 200(?: |\r?\n)/.test(output))
       throw new Error('Invalid cut REST response headers.');
@@ -100,7 +99,9 @@ export function readReleaseCatalog({ repository, token, sleep }, execute = runPa
         target_commitish,
         // Retention ages publications; the cut itself never reads this field.
         published_at,
-        assets: assets.map(({ name }) => ({ name })),
+        assets: assets.map(({ name, id }) =>
+          cut && draft && name === 'publication-held.json' ? { name, id } : { name }
+        ),
       };
     });
     return { rows, lastPage };
@@ -132,11 +133,61 @@ export function readReleaseCatalog({ repository, token, sleep }, execute = runPa
       !isDeepStrictEqual(membership(first), membership(verifiedFirst))
     )
       continue;
+    if (cut) readPendingHolds(rows, cut, read);
     return rows;
   }
   throw new Error(
     'Unstable cut REST catalogue after three attempts: duplicate records or shifted pages.'
   );
+}
+
+// Only the cut needs the gate. Resolve pending markers once from the accepted snapshot,
+// never from an asset URL or a second tag lookup. Older versions still reserve their numbers.
+function readPendingHolds(rows, cut, read) {
+  const published = new Map();
+  for (const row of rows) {
+    if (!row.draft || row.target_commitish === cut || !SHA.test(row.target_commitish ?? ''))
+      continue;
+    const markers = row.assets.filter(({ name }) => name === 'publication-held.json');
+    if (!markers.length) continue;
+    const product = productOfTag(row.tag_name);
+    if (!product) continue;
+    if (!published.has(product)) published.set(product, publishedReleases(rows, product)[0]);
+    const latest = published.get(product);
+    if (
+      latest &&
+      compareVersions(
+        versionOfTag(row.tag_name, product),
+        versionOfTag(latest.tag_name, product)
+      ) <= 0
+    )
+      continue;
+    const [{ id }] = markers;
+    if (
+      markers.length !== 1 ||
+      !Number.isSafeInteger(id) ||
+      id <= 0 ||
+      !row.assets.some(({ name }) => name === 'release-publication.json') ||
+      row.assets.some(({ name }) => name === 'verification-failed.json')
+    )
+      throw new Error(`Invalid bundled hold for ${row.tag_name}.`);
+    const hold = JSON.parse(
+      read(
+        `/assets/${id}`,
+        ['-H', 'Accept: application/octet-stream'],
+        'Cut hold marker',
+        64 * 1024
+      )
+    );
+    if (
+      hold?.tag !== row.tag_name ||
+      hold.sha !== row.target_commitish ||
+      typeof hold.gate !== 'string' ||
+      !hold.gate
+    )
+      throw new Error(`Mismatched hold for ${row.tag_name}.`);
+    row.holdGate = hold.gate;
+  }
 }
 
 /** Exact release reads share one 60-request/90-second budget; no listing or pagination. */
@@ -228,7 +279,7 @@ export function readCutMetadata(
     throw new Error('Cut metadata needs a repository and exact main cut SHA.');
   if (!token || draftVisibility !== 'trusted')
     throw new Error('Draft visibility requires the trusted contents-write metadata reader.');
-  const releases = readReleaseCatalog({ repository, token, sleep }, execute);
+  const releases = readReleaseCatalog({ repository, token, sleep }, execute, cut);
   return {
     schema: 1,
     repository,

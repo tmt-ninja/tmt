@@ -538,7 +538,8 @@ main CI run ends, so a busy main can add one CI run time to that limit, and dail
 workflow token dispatched raises no event when it ends, so the next main CI run follows it up. It
 stores nothing: the tested commits are read from the release-pinned runs, so a lost event loses no
 merge, and no run starts while one is in progress. While the newest finished full run is red, one
-issue names the pull requests since the last green one and the `colab` gate holds releases.
+issue names the pull requests since the last green one. The
+[Pages gate](main-cuts.md#publication-gates-and-recovery) determines which products it holds.
 [`colab-batch.mjs`](../../../../typescript/scripts/colab-batch.mjs) owns the decision.
 
 ## Gate-time budgets

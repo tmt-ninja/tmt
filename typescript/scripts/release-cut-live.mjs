@@ -33,7 +33,8 @@ export function createCutClient({ repository, token, ref, observe }, execute = r
   // MEASURED incident: 67 s to first draft, then ~28 s/row. MODELED six-row
   // provision with the verified-main reads, the earlier-run lookup, dispatch and readback: 67 + 5*5.6 + 6*28 = 263 s,
   // 67 s margin, 30 s read-only reserve = 360 s.
-  // Normal six-row REST work <= 2 + 4 + 60 + 2 + 3 + 6*5 = 101; reserve three of 180 calls.
+  // Six rows with a 60-call catalogue (including hold reads): 2 + 4 + 60 + 2 + 3 + 6*5 = 101.
+  // Larger catalogues still share this client's hard limits, including the three reserved reads.
   const deadline = Date.now() + 360_000;
   const command = (executable, args, options, reconciliation = false) => {
     const stage = reconciliation ? 'reconciliation' : 'normal';

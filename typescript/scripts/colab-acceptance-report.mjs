@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { ACCEPTANCE_SHARDS, acceptanceShardFiles } from './colab-acceptance-shards.mjs';
 
 const input = process.env.PLAYWRIGHT_JSON_OUTPUT_FILE;
 const acceptance = path.resolve('extensions/tmt-colab/typescript/app/acceptance');
@@ -245,6 +246,32 @@ function outcome(spec, result) {
   return value;
 }
 
+// Playwright also prints a timeout when a locator assertion fails. Only the
+// structured result distinguishes that wait from the test running out of time.
+function namedCase(spec, test, value) {
+  if (
+    test.projectName !== 'acceptance' ||
+    typeof spec.id !== 'string' ||
+    !spec.id ||
+    typeof spec.title !== 'string' ||
+    !spec.title.trim() ||
+    !/^(?:acceptance\/)?[a-z0-9-]+\.spec\.ts$/.test(spec.file) ||
+    test.results.length !== 1
+  )
+    return false;
+  const [result] = test.results;
+  if (result.retry !== 0 || !Array.isArray(result.errors)) return false;
+  if (test.status !== 'unexpected') return result.errors.length === 0;
+  return (
+    result.status === 'failed' &&
+    result.errors.length === 1 &&
+    typeof result.error?.message === 'string' &&
+    Boolean(value.results[0].failure)
+  );
+}
+
+const cases = new Set();
+let stats;
 function visit(suite) {
   for (const spec of suite.specs ?? []) {
     for (const test of spec.tests ?? []) {
@@ -259,6 +286,7 @@ function visit(suite) {
         expectedStatus: test.expectedStatus,
         results: test.results.map((result) => outcome(spec, result)),
       };
+      if (process.env.RELEASE_CUT && namedCase(spec, test, value)) cases.add(spec.id);
       tests.push(value);
       if (test.status === 'unexpected') console.log(JSON.stringify(value));
     }
@@ -271,6 +299,7 @@ let reportState = 'missing-report';
 try {
   if (input && fs.existsSync(input)) {
     const report = JSON.parse(fs.readFileSync(input, 'utf8'));
+    if (Array.isArray(report.errors) && report.errors.length === 0) stats = report.stats;
     if (!Array.isArray(report.suites)) throw new Error('Invalid report.');
     for (const suite of report.suites) visit(suite);
     reportState = tests.length ? 'complete' : 'empty-report';
@@ -315,10 +344,31 @@ const run = {
   reason: executionState !== 'completed' ? executionState : reportState,
 };
 const output = path.join(process.env.RUNNER_TEMP, 'colab-acceptance-results');
+const shard = Number(process.env.ACCEPTANCE_SHARD);
+const binding =
+  !incomplete &&
+  exitCode === 1 &&
+  stats &&
+  cases.size === tests.length &&
+  Number.isInteger(shard) &&
+  shard >= 1 &&
+  shard <= ACCEPTANCE_SHARDS
+    ? {
+        sha: process.env.RELEASE_CUT,
+        runId: process.env.GITHUB_RUN_ID,
+        attempt: process.env.GITHUB_RUN_ATTEMPT,
+        shard,
+        files: acceptanceShardFiles(shard, ACCEPTANCE_SHARDS),
+        expected: stats.expected,
+        unexpected: stats.unexpected,
+        skipped: stats.skipped,
+        flaky: stats.flaky,
+      }
+    : undefined;
 fs.mkdirSync(output, { recursive: true });
 fs.writeFileSync(
   path.join(output, 'outcomes.json'),
-  JSON.stringify({ run, tests }, null, 2) + '\n'
+  JSON.stringify({ run, tests, binding }, null, 2) + '\n'
 );
 if (run.status === 'incomplete') console.log(JSON.stringify({ run }));
 process.exitCode = run.status === 'passed' ? 0 : 1;
