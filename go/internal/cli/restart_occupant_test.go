@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,7 +120,8 @@ func TestAWorkerThatFinishedSinceTheReadIsNoInterruption(t *testing.T) {
 	}
 	operation.State = core.OperationDone
 	record(false)
-	if got := settledOperation(t.Context(), store, view); got.State != core.OperationDone || got.Reason != "" {
+	// The view has the member from before, so the record has to be from before too.
+	if got := settledOperation(t.Context(), store, view); got.State != core.OperationStarting || got.Reason != "" {
 		t.Fatalf("a worker that finished: %+v", got)
 	}
 }
@@ -198,4 +200,68 @@ func TestRestartChecksAnEndedConversationBeforeQueueing(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(false)
+}
+
+// A listing reads the store, looks at the terminals and reads again. A restart
+// that ends in between is not done yet in a row without its new place (#9620).
+func TestAListingSaysDoneOnlyWithThePlace(t *testing.T) {
+	const pane = "pty_0123456789abcdef0123456789abcdef"
+	for name, reads := range map[string]int{"while it looks at the terminals": 1, "after its last look at the member": 2} {
+		t.Run(name, func(t *testing.T) {
+			root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+			store, err := storage.Open(t.Context(), root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = store.Close() })
+			db, err := sql.Open("sqlite", "file:"+root.Database+"?mode=rw&_pragma=busy_timeout(5000)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			id := core.IdentityID("60000000-0000-4000-8000-000000000010")
+			operation := core.MemberOperation{ID: "d092a9fe-c775-455d-9217-135450d5061a", Kind: core.MemberRestart, State: core.OperationStarting,
+				Driver: core.DriverClaude, From: core.DriverClaude, RequestedAtMs: 1789000000000, SinceMs: 1789000000000,
+				Worker: &core.ProcessIncarnation{PID: uint64(os.Getpid()), StartIdentity: "ps-v1:Sat Jan 01 00:00:00 2000"}}
+			if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+				if err := tx.Identities().Insert(core.Identity{ID: id, Name: "worker", CanonicalName: "worker", Lifetime: core.LifetimeSaved}, 1000); err != nil {
+					return err
+				}
+				return writeOperation(tx, id, &operation)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			seen := 0
+			b := bindingCLI{root: root, lookup: func(string) (string, bool) { return "", false }, now: func() uint64 { return 1789000001000 }}
+			b.store = readThenChanged{store, func() {
+				if seen++; seen != reads {
+					return
+				}
+				// The new agent is bound, and only then the restart is done.
+				if _, err := db.ExecContext(t.Context(), `INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,
+						pane_pid,pane_incarnation,bound_at,last_verified_at,runtime_state,runtime_pid,runtime_start_identity)
+					VALUES('70000000-0000-4000-8000-000000000010',?1,'pty',?2,'80000000-0000-4000-8000-000000000010',?3,7,'1',8,'1','1','1','running',9,'1');
+					INSERT INTO host_servers(server_id,host,socket_path,server_pid,server_start_time,first_seen_at_ms)
+					VALUES('80000000-0000-4000-8000-000000000010','pty',?3,7,'1',1);
+					UPDATE identity_metadata SET value = json_set(value, '$.state', 'done') WHERE key = 'member.operation'`,
+					string(id), pane, filepath.Join(root.Dir, "none.sock")); err != nil {
+					t.Error(err)
+				}
+			}}
+			_, entries, err := b.readListEntries(t.Context(), invocation{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows, err := b.listRows(t.Context(), invocation{}, nil, entries, listWithSupport)
+			if err != nil || len(rows) != 1 || rows[0].operation == nil {
+				t.Fatalf("rows %+v, %v", rows, err)
+			}
+			if view, err := readRestartView(t.Context(), store, id); err != nil || view.binding == nil || view.operation.State != core.OperationDone {
+				t.Fatalf("the restart did not end during the listing: %+v, %v", view, err)
+			}
+			if row := rows[0]; row.pane != nil || row.operation.State != core.OperationStarting || row.operation.Reason != "" {
+				t.Fatalf("pane %+v beside %+v", row.pane, row.operation)
+			}
+		})
+	}
 }

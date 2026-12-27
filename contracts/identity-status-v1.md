@@ -186,6 +186,8 @@ While something is being done to a member, or its last result still stands, its
 | `failed`    | it ended without its result; `reason` says why                   |
 
 A `done` operation has a `reason` only when the agent came back in another pane; it names both.
+A listing never shows an operation that is newer than the place in the same row: one that ends
+while the list is read stays `starting` there, and the next listing has both.
 
 `driver` is the agent afterwards and `from` the one before. `model` and `effort` are present
 only when they were asked to change; `fresh: true` marks a new conversation from the notes.

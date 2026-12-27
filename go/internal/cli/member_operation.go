@@ -192,16 +192,18 @@ func startMemberOperation(ctx context.Context, root home.Root, id core.IdentityI
 
 // settledOperation is the record as it reads now. A worker that is gone left
 // its operation unfinished, and an agent that waited for its user reports
-// itself, or ends, after its worker stopped watching. store has the record as it
-// is after a worker was found gone: it may have finished since view was read.
+// itself, or ends, after its worker stopped watching. store tells a worker that
+// finished since view was read: the answer is then the record as view has it,
+// because a newer one would stand beside an older place of the member (#9620).
 func settledOperation(ctx context.Context, store ports.Store, view restartView) *memberOperationDocument {
 	if view.operation == nil {
 		return nil
 	}
 	if view.operation.Working() && view.operation.Worker != nil && !processAlive(ctx, view.operation.Worker) {
 		now, err := readRestartView(ctx, store, view.identity.ID)
-		if err == nil && now != nil && now.operation != nil {
-			view = *now
+		if err == nil && now != nil && (now.operation == nil || now.operation.ID != view.operation.ID ||
+			now.operation.State != view.operation.State || now.replaced() != view.replaced()) {
+			return projectOperation(*view.operation)
 		}
 	}
 	operation := *view.operation
