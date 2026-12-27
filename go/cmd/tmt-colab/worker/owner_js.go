@@ -82,6 +82,8 @@ func (t *turn) decode(dst any) error {
 
 func (t *turn) owner(op string) error {
 	switch op {
+	case "upgrade":
+		return t.store.Upgrade(t)
 	case "expire":
 		return t.store.Expire(t, uint64(time.Now().UnixMilli()))
 	case "room", "stage":

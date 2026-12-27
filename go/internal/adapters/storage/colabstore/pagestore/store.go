@@ -30,13 +30,15 @@ const DatabaseName = "pages.db"
 // boards stay when the owner turns the page store off.
 const BoardsName = "boards.db"
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 // migrations bring a store from a version, counted from 1, to the next. The
 // tables come out as schema.sql makes them.
 var migrations = []string{
 	// 2: who deleted a block or replaced a text.
 	"ALTER TABLE trash ADD COLUMN who BLOB;ALTER TABLE versions ADD COLUMN who BLOB;",
+	// 3: whether a person changed a block lately, however often it was changed.
+	"CREATE INDEX versions_person ON versions(page,id,person,at);",
 }
 
 // FastForTests leaves out waiting for the disk. Only tests set it.

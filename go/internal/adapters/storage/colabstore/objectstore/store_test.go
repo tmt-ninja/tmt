@@ -22,6 +22,7 @@ type local struct {
 	db     *sql.DB
 	tx     *sql.Tx
 	before func()
+	fail   int // the statement that fails, counted from 1
 }
 
 func (l *local) Transaction(fn func() error) error {
@@ -42,6 +43,11 @@ func (l *local) Transaction(fn func() error) error {
 }
 
 func (l *local) Query(q string, args ...any) ([][]string, error) {
+	if l.fail > 0 {
+		if l.fail--; l.fail == 0 {
+			return nil, errors.New("cut")
+		}
+	}
 	if !strings.HasPrefix(q, "SELECT") && !strings.Contains(q, " RETURNING ") {
 		_, err := l.tx.Exec(q, args...)
 		return nil, err
@@ -153,30 +159,122 @@ func TestPageObjectSchema(t *testing.T) {
 	}
 }
 
-// A page of an earlier trial build is refused, and nothing in it changes.
-func TestAPageOfTheOldLayoutIsRefused(t *testing.T) {
+// A page of an earlier build is brought up to date in one step, wherever that was
+// cut before, and keeps all that it had.
+func TestAPageOfAnEarlierBuildIsBroughtUpToDate(t *testing.T) {
+	ctx, f := t.Context(), fixture(t)
+	s := f.Store.(*Store)
+	upgrade := func() error { return s.Upgrade(ctx) }
+	schemaOf := func() (names string) {
+		t.Helper()
+		if err := s.db.(*local).db.QueryRow("SELECT coalesce(group_concat(name||coalesce(sql,''),char(10)),'') FROM (SELECT name,sql FROM sqlite_schema ORDER BY name)").Scan(&names); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if err := upgrade(); err != nil || schemaOf() != "" {
+		t.Fatal("an object without a page got tables", err)
+	}
+	if err := s.Create(ctx, s.id, 1, map[string][]byte{"meta": []byte("{}")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Load(ctx, s.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(at uint64, value string) {
+		t.Helper()
+		step := &colabpage.Step{Change: colabpage.Change{Revision: p.Revision + 1, At: at, Value: []byte("{}")}, KeepFrom: 1,
+			Versions: []colabpage.Version{{ID: "block", Person: "robin", Value: []byte(value)}}}
+		if err := s.Save(ctx, p, []*colabpage.Step{step}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(2, "first")
+	save(2+2*colabpage.TypingVersion, "second")
+	present := schemaOf()
+	l := s.db.(*local)
+	const old = "DROP INDEX version_age; DROP INDEX version_person; ALTER TABLE page DROP COLUMN version_bytes; DROP TABLE standing;"
+	if _, err := l.db.Exec(old + "WITH RECURSIVE c(i) AS (SELECT 100 UNION ALL SELECT i+1 FROM c WHERE i<5000) INSERT INTO changes SELECT i,3,'{}' FROM c"); err != nil {
+		t.Fatal(err)
+	}
+	earlier := schemaOf()
+	cuts := 0
+	for ; ; cuts++ {
+		l.fail = cuts + 1
+		err := upgrade()
+		if l.fail != 0 { // it came to its end before
+			l.fail = 0
+			if err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+		if err == nil || schemaOf() != earlier {
+			t.Fatal("a cut upgrade left something:", cuts, err)
+		}
+	}
+	if cuts != 5 {
+		t.Fatal("cuts:", cuts)
+	}
+	if got := schemaOf(); strings.Count(got, "\n") != strings.Count(present, "\n") || !strings.Contains(got, "version_person") {
+		t.Fatal(got)
+	}
+	var bytes, changes int
+	if err := l.db.QueryRow("SELECT version_bytes,(SELECT count(*) FROM changes) FROM page").Scan(&bytes, &changes); err != nil || bytes != len("firstsecond") || changes != keptChanges {
+		t.Fatal(bytes, changes, err)
+	}
+	if err := upgrade(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.db.Exec("DELETE FROM changes"); err != nil {
+		t.Fatal(err)
+	}
+	if p, err = s.Load(ctx, s.id); err != nil {
+		t.Fatal(err)
+	}
+	save(3+2*colabpage.TypingVersion, "too soon")
+	save(4+4*colabpage.TypingVersion, "third")
+	list, err := s.Versions(ctx, p, "block", 0)
+	if err != nil || len(list) != 3 || string(list[0].Value) != "third" || string(list[2].Value) != "first" {
+		t.Fatal(list, err)
+	}
+}
+
+// One large change does not have to remove all that is too much then.
+func TestOneChangeRemovesOnlySoManyVersions(t *testing.T) {
 	ctx, f := t.Context(), fixture(t)
 	s := f.Store.(*Store)
 	if err := s.Create(ctx, s.id, 1, map[string][]byte{"meta": []byte("{}")}, nil); err != nil {
 		t.Fatal(err)
 	}
 	db := s.db.(*local).db
-	if _, err := db.Exec("DROP INDEX version_age; ALTER TABLE page DROP COLUMN version_bytes"); err != nil {
+	const small = 80000
+	if _, err := db.Exec("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<?1) INSERT INTO versions SELECT 'block-'||(i%60),i,i,'',104,'{}' FROM c; UPDATE page SET version_bytes=104*?1", small); err != nil {
 		t.Fatal(err)
 	}
-	_, load := s.Load(ctx, s.id)
-	_, standing := s.Standing(ctx, s.id)
-	_, stage := s.Stage(ctx, s.id, "receipt")
-	_, freeze := s.Freeze(ctx, s.id)
-	_, pages := s.Pages(ctx)
-	for i, err := range []error{load, standing, stage, freeze, pages, s.Expire(ctx, 1)} {
-		if !errors.Is(err, ErrOldLayout) {
-			t.Fatal(i, err)
-		}
+	p, err := s.Load(ctx, s.id)
+	if err != nil {
+		t.Fatal(err)
 	}
-	var left int
-	if err := db.QueryRow("SELECT count(*) FROM parts").Scan(&left); err != nil || left != 1 {
-		t.Fatal(left, err)
+	count := func() (n, bytes int) {
+		if err := db.QueryRow("SELECT count(*),(SELECT version_bytes FROM page) FROM versions").Scan(&n, &bytes); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	step := &colabpage.Step{Change: colabpage.Change{Revision: 2, At: small + 1}, Versions: []colabpage.Version{{ID: "large", Value: []byte(strings.Repeat("v", 100000))}}}
+	if err := s.Save(ctx, p, []*colabpage.Step{step}); err != nil {
+		t.Fatal(err)
+	}
+	if n, bytes := count(); n != small+1-mostGone || bytes <= colabpage.VersionBytes {
+		t.Fatal(n, bytes)
+	}
+	if err := s.Expire(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if n, bytes := count(); bytes > colabpage.VersionBytes || bytes != 104*(n-1)+100000 {
+		t.Fatal(n, bytes)
 	}
 }
 

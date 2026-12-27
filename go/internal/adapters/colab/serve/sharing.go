@@ -225,8 +225,6 @@ func sharingRefusal(err error) error {
 			return codedError{409, "COLAB_SHARE_REPLACED", err}
 		case "SHARE_CLOSED":
 			return codedError{409, "COLAB_SHARE_CLOSED", err}
-		case "SHARE_OLD_LAYOUT":
-			return codedError{409, "COLAB_SHARE_OLD_LAYOUT", err}
 		case "SHARE_DAILY_LIMIT":
 			return codedError{409, "COLAB_SHARE_DAILY", err}
 		}

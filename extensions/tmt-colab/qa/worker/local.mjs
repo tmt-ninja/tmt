@@ -105,13 +105,19 @@ export class Index extends LiveIndex{
  return super.fetch(req);
  }
 }
-let memory,boots=0,maxPiece=0,reads=0,writes=0;
+let memory,boots=0,maxPiece=0,reads=0,writes=0,cutUpgrade=false;
 globalThis.Go=class extends globalThis.Go {
  run(instance){
  memory=instance.exports.mem;boots++;
  const ready=super.run(instance);
  const call=globalThis.colabTurn;
  globalThis.colabTurn=(db,page,op,input)=>{
+ if(op==="upgrade" && cutUpgrade){
+ cutUpgrade=false;
+ const query=db.query;
+ db.query=(q,args)=>{if(q.startsWith("UPDATE page SET version_bytes"))throw Error("cut");return query.call(db,q,args)};
+ try{return call(db,page,op,input)}finally{delete db.query}
+ }
  const result=call(db,page,op,input);
  maxPiece=Math.max(maxPiece,input.data?.length??0,result.data?.length??0);
  return result;
@@ -180,7 +186,20 @@ export class Page extends LivePage {
  if(req.headers.has("X-Trial-Fill")){
  const sql=this.ctx.storage.sql, fill=req.headers.get("X-Trial-Fill"), n=Number(fill);
  if(fill==="old"){
- sql.exec("DROP INDEX version_age; ALTER TABLE page DROP COLUMN version_bytes");
+ sql.exec("DROP INDEX version_age; DROP INDEX version_person; ALTER TABLE page DROP COLUMN version_bytes; DROP TABLE standing");
+ sql.exec("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<5000) INSERT INTO changes SELECT revision+i,at,value FROM c,(SELECT * FROM changes ORDER BY revision DESC LIMIT 1); UPDATE page SET revision=revision+5000");
+ // The storage fails once while the tables change.
+ cutUpgrade=true;
+ return new Response(null,{status:204});
+ }
+ // So many earlier versions of one block, by whoever changed it last. None is new.
+ const block=req.headers.get("X-Trial-Block");
+ if(block){
+ const {person}=sql.exec("SELECT person FROM versions WHERE id=?",block).one();
+ if(!person)throw Error("nobody changed the block");
+ sql.exec("UPDATE versions SET at=at-1000000");
+ sql.exec("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<?) INSERT INTO versions SELECT ?,-i,?-i,?,?,printf('%.*c',400,'v') FROM c",n,block,Date.now()-2000000,person,Number(req.headers.get("X-Trial-Size")));
+ sql.exec("UPDATE page SET version_bytes=(SELECT sum(size) FROM versions)");
  return new Response(null,{status:204});
  }
  if(n){

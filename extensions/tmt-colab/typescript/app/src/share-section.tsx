@@ -30,7 +30,6 @@ const REASONS: Record<string, string> = {
   COLAB_SHARE_DISK: shareText.disk,
   COLAB_SHARE_CLOSED: shareText.shutDown,
   COLAB_SHARE_DAILY: shareText.daily,
-  COLAB_SHARE_OLD_LAYOUT: shareText.oldLayout,
   COLAB_SHARE_WORKSPACE_UNFINISHED: shareText.unfinishedWorkspace,
   COLAB_SHARE_NO_PERSON: shareText.noPerson,
   COLAB_SHARE_REPLACED: shareText.replaced,

@@ -50,7 +50,7 @@ export async function allowance(page, id, op, length = 0) {
         : op === 'check' || op === 'row' || op === 'download'
           ? 0
           : op === 'page-change'
-            ? 1024
+            ? 1280
             : 64),
   };
   function needs() {

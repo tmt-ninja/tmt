@@ -112,8 +112,6 @@ func failure(err error) object {
 		return fail(404, "NOT_FOUND")
 	case errors.Is(err, colabpage.ErrFrozen):
 		return fail(409, "SHARE_FROZEN")
-	case errors.Is(err, objectstore.ErrOldLayout):
-		return fail(409, "SHARE_OLD_LAYOUT")
 	case errors.Is(err, sharepage.ErrOpen):
 		return fail(409, "SHARE_OPEN")
 	case errors.Is(err, sharepage.ErrFiles):

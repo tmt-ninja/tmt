@@ -80,8 +80,6 @@ export const shareText = {
     'This workspace was not finished, and nothing was changed. Run its tmt page share hosted deploy command again.',
   daily:
     'The share service has reached its limit for today, so this was not done. Try again after midnight UTC. You can still stop sharing.',
-  oldLayout:
-    'An earlier trial build put this page online, and its layout is not read any more. Nothing was changed. Take the service down and set it up again: delete its Worker in the Cloudflare dashboard, then run its tmt page share hosted deploy command.',
   disk: 'The disk of the computer that shares pages is full or read-only, so this was not finished. Free some space there, then try again.',
   noRoom:
     'The files of the shared page do not fit into Colab on this computer. Delete pages with files, then stop sharing again. Until then the text and the files stay in the workspace.',

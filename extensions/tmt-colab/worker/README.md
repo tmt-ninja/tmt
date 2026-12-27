@@ -85,7 +85,12 @@ slots. A crash during spending can forfeit that batch.
 
 Each operation reads the whole page: its blocks, its last 200 changes, its trash
 and its tabs. It does not read the earlier versions. The page row has the sum of
-their sizes, and an index gives the oldest ones. `rows.mjs` counts it.
+their sizes, and indexes give the oldest ones and the last one of a person. One
+edit removes at most 64 of them, and the daily cleanup the rest. `rows.mjs`
+counts what is read and written.
+
+A page of an earlier build gets the present tables at its first operation, in one
+step. That is outside of the daily limits, because it happens once.
 
 ### When the daily limit is reached
 

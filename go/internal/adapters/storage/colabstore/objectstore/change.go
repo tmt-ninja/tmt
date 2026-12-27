@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"math"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
@@ -14,6 +15,9 @@ import (
 const (
 	limit       = sharepage.HostedLimit
 	keptChanges = 200
+	// mostGone is how many old versions one step removes at most. The next steps
+	// and the daily expiry remove the rest, so that every step stays affordable.
+	mostGone = 64
 )
 
 var ErrCapacity = errors.New("COLAB_CAPACITY")
@@ -131,24 +135,33 @@ func (t *tx) keepVersions(step *colabpage.Step) {
 	if len(step.Versions) == 0 {
 		return
 	}
-	bytes := 0
+	bytes, before := 0, 0
 	for _, r := range t.query("SELECT version_bytes FROM page") {
 		bytes = int(t.number(r[0]))
 	}
+	before = bytes
 	c := step.Change
 	for _, v := range step.Versions {
 		v.Revision, v.At = c.Revision, c.At
 		bytes += len(v.Value) * len(t.query("INSERT INTO versions SELECT ?1,?2,?3,?4,?5,?6 WHERE ?4='' OR NOT EXISTS(SELECT 1 FROM versions WHERE id=?1 AND person=?4 AND at>?3-?7) RETURNING 1", v.ID, v.Revision, v.At, v.Person, len(v.Value), t.encode(v), colabpage.TypingVersion))
 	}
-	for bytes > colabpage.VersionBytes && t.err == nil {
+	bytes = t.fit(bytes, mostGone)
+	if bytes != before {
+		t.query("UPDATE page SET version_bytes=?", bytes)
+	}
+}
+
+// fit removes the oldest versions, but only so many, and returns what is left.
+func (t *tx) fit(bytes, most int) int {
+	for ; most > 0 && bytes > colabpage.VersionBytes && t.err == nil; most-- {
 		gone := t.query("DELETE FROM versions WHERE (id,revision)=(SELECT id,revision FROM versions ORDER BY at,revision,id DESC LIMIT 1) RETURNING size")
 		if len(gone) != 1 {
 			t.err = cmp.Or(t.err, errors.New("the sizes of the versions do not add up"))
-			return
+			return bytes
 		}
 		bytes -= int(t.number(gone[0][0]))
 	}
-	t.query("UPDATE page SET version_bytes=?", bytes)
+	return bytes
 }
 
 func (t *tx) partSize(id string, raw []byte) int {
@@ -241,6 +254,9 @@ func (s *Store) Expire(ctx context.Context, now uint64) error {
 		t.query("DELETE FROM trash WHERE until>0 AND until<?", now)
 		t.query("UPDATE page SET version_bytes=version_bytes-(SELECT coalesce(sum(size),0) FROM versions WHERE at<?)", int64(now)-colabpage.KeptFor)
 		t.query("DELETE FROM versions WHERE at<?", int64(now)-colabpage.KeptFor)
+		for _, r := range t.query("SELECT version_bytes FROM page") {
+			t.query("UPDATE page SET version_bytes=?", t.fit(int(t.number(r[0])), math.MaxInt))
+		}
 		t.query("DELETE FROM changes WHERE at<?", int64(now)-colabpage.KeptFor)
 		t.query("DELETE FROM writers WHERE at<?", int64(now)-colabpage.WriterKeptFor)
 		return nil

@@ -249,6 +249,7 @@ holds except for the following. [Its guide](../worker/README.md) has the Worker'
 - **A visitor's file** comes as bytes too: `PUT /api/guest/<page ID>/files/<id>` with `X-Content-SHA256` and the percent-encoded name in `X-Colab-Name`. `GET /api/guest/<page ID>`
   says so with `stream:true`.
 - **It keeps the last 200 changes of a page.** A tab that missed more gets the whole page.
+- **A page of an earlier build is brought up to date** when it is first used. Its text, comments, files and addresses stay.
 - **Its own daily limits** end with 429 `SHARE_DAILY_LIMIT` and `Retry-After` until midnight UTC, before Cloudflare's.
 - **When a day is used up**, the service's or Cloudflare's, ending and taking home count as unanswered. The end is said to be unconfirmed, and the page here
   stays read-only until all of it came home.
@@ -347,7 +348,6 @@ they are done. TMT changes no domain, DNS record or rule, and its configuration 
 | 413              | `CAPACITY`          | Larger than a limit                                                        |
 | 507              | `SHARE_DISK`        | The disk is full or read-only. Nothing was stored                          |
 | 409, hosted      | `SHARE_INCOMPLETE`  | A file of the page did not come                                            |
-| 409, hosted      | `SHARE_OLD_LAYOUT`  | An earlier trial build put the page there. Set the service up again        |
 | 429, hosted      | `SHARE_DAILY_LIMIT` | Used up for today                                                          |
 | 409, hosted      | `SHARE_SUPERSEDED`  | A later decision about the service stands                                  |
 | 503, hosted      | `SHARE_CLOSED`      | Shut down                                                                  |

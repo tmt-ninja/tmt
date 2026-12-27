@@ -13,3 +13,4 @@ CREATE INDEX trash_size ON trash(page,until,size);
 CREATE TABLE versions(page TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL, at INTEGER NOT NULL, person TEXT NOT NULL, size INTEGER NOT NULL, value BLOB NOT NULL, who BLOB, PRIMARY KEY(page,id,revision)) STRICT, WITHOUT ROWID;
 CREATE INDEX versions_at ON versions(at);
 CREATE INDEX versions_size ON versions(page,at,revision,id,size);
+CREATE INDEX versions_person ON versions(page,id,person,at);

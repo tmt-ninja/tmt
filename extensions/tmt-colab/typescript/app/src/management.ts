@@ -917,7 +917,6 @@ export class ManagementClient implements ManagementPort {
           COLAB_SHARE_CLOSED: 409,
           COLAB_SHARE_REPLACED: 409,
           COLAB_SHARE_DAILY: 409,
-          COLAB_SHARE_OLD_LAYOUT: 409,
           COLAB_SHARE_UNFINISHED: 503,
           COLAB_SHARE_ADDRESS_UNKNOWN: 404,
           COLAB_SHARE_WORKSPACE_UNKNOWN: 404,
