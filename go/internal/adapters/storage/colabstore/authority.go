@@ -240,6 +240,12 @@ type EpochChange struct {
 }
 
 func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot, statement *colabmodel.StatementEnvelope, epoch *EpochChange, operation string, by *DeleteActor) ([]byte, error) {
+	return s.transition(ctx, key, base, statement, epoch, operation, by, agentKept, nil)
+}
+
+// transition asks may, if it is given, before anything changes. mark says who
+// archived the page or brought it back; other statements leave no mark.
+func (s *Store) transition(ctx context.Context, key *Keyring, base *PageSnapshot, statement *colabmodel.StatementEnvelope, epoch *EpochChange, operation string, by *DeleteActor, mark string, may func(*sql.Tx, *colabmodel.Authority) error) ([]byte, error) {
 	if !colabmodel.ValidGeneratedID(operation) {
 		return nil, ErrInvalid
 	}
@@ -263,7 +269,12 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 	if !current.same(base) || !reflect.DeepEqual(current.Revoked, base.Revoked) {
 		return nil, ErrConflict
 	}
-	outcome, err := s.applyTransition(ctx, tx, key, current, statement, epoch, by)
+	if may != nil {
+		if err = may(tx, current.Authority); err != nil {
+			return nil, err
+		}
+	}
+	outcome, err := s.applyTransition(ctx, tx, key, current, statement, epoch, by, mark)
 	if err != nil {
 		return nil, err
 	}
@@ -273,7 +284,7 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 	return outcome, tx.Commit()
 }
 
-func (s *Store) applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, current *PageSnapshot, statement *colabmodel.StatementEnvelope, epoch *EpochChange, by *DeleteActor) ([]byte, error) {
+func (s *Store) applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, current *PageSnapshot, statement *colabmodel.StatementEnvelope, epoch *EpochChange, by *DeleteActor, mark string) ([]byte, error) {
 	page := current.Authority.Page
 	v, err := appendStatement(ctx, tx, key, &current.Authority.Head, statement)
 	if err != nil {
@@ -411,6 +422,11 @@ func (s *Store) applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, c
 				return nil, err
 			}
 		}
+		if v.Header.Operation != "page.delete" {
+			if err = setAgentMark(ctx, tx, page, mark); err != nil {
+				return nil, err
+			}
+		}
 		if _, err = tx.ExecContext(ctx, "DELETE FROM page_titles WHERE page=?", page); err != nil {
 			return nil, err
 		}
@@ -520,7 +536,7 @@ func (s *Store) ChangeShare(ctx context.Context, key *Keyring, base *PageSnapsho
 	if !current.same(base) {
 		return nil, ErrConflict
 	}
-	shared, err := s.applyTransition(ctx, tx, key, current, statement, nil, nil)
+	shared, err := s.applyTransition(ctx, tx, key, current, statement, nil, nil, "")
 	if err != nil {
 		return nil, err
 	}

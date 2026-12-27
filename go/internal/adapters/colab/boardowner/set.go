@@ -254,3 +254,15 @@ func (s *Set) Hold(ctx context.Context) (*colabstore.Moment, pagestore.KeyFile, 
 }
 
 func (s *Set) Close() error { return s.store.Close() }
+
+// Has reports whether a page has a board, or somebody has one of it open.
+func (s *Set) Has(ctx context.Context, page string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id := range s.boards {
+		if of, _, _ := strings.Cut(id, "/"); of == page {
+			return true, nil
+		}
+	}
+	return s.store.BoardOf(ctx, page)
+}
