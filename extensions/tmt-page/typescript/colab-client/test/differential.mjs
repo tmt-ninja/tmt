@@ -38,16 +38,12 @@ const goRoot = fileURLToPath(new URL('../../../../go/', root));
 const peerDir = mkdtempSync(join(tmpdir(), 'colab-browser-'));
 process.once('exit', () => rmSync(peerDir, { recursive: true, force: true }));
 const peer = join(peerDir, 'interop');
-const build = spawnSync(
-  'go',
-  ['test', '-c', '-mod=readonly', '-o', peer, './internal/pagemodel'],
-  {
-    cwd: goRoot,
-    env: { ...process.env, GOWORK: 'off' },
-    encoding: 'utf8',
-    timeout: 180000,
-  },
-);
+const build = spawnSync('go', ['test', '-c', '-mod=readonly', '-o', peer, './internal/pagemodel'], {
+  cwd: goRoot,
+  env: { ...process.env, GOWORK: 'off' },
+  encoding: 'utf8',
+  timeout: 180000,
+});
 if (build.status !== 0 || build.error)
   throw new Error(`Go interop build failed: ${build.error ?? build.stderr}`);
 function native(input, example = 'browser_conformance') {
