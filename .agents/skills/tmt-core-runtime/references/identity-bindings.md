@@ -241,7 +241,8 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   through the normal approval owner, which may resolve or adopt a first-party
   companion; the precheck itself runs no host driver operation.
   Private `caller-session-refusals.json` keeps at most 32 refusal hints
-  for 10 minutes; hits do no optional host/provider work and never extend expiry.
+  for 10 minutes, never one for `budget`: the next command tries again. Hits do
+  no optional host/provider work and never extend expiry.
   Keys include harness/session, binding, pane PID/incarnation and server locator;
   Claude adds `CLAUDE_PID`. Missing Codex PID uses the stored pane partition. An
   external caller's key has the host and a SHA-256 digest of the host's declared

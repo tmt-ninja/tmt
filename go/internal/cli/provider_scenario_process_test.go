@@ -30,6 +30,8 @@ type providerScenario struct {
 	runtime map[string]string
 	// pane is the last run's provider pane.
 	pane string
+	// mayMiss is the one checkpoint that a run may end without.
+	mayMiss string
 }
 
 type scenarioResult struct {
@@ -188,7 +190,7 @@ func (p *providerScenario) launchIn(pane, home, report string, checkpoints map[s
 				w.t.Fatalf("report %s: %v", body, err)
 			}
 			for path := range checkpoints {
-				if !handled[path] {
+				if !handled[path] && path != p.mayMiss {
 					w.t.Fatalf("checkpoint %s was never reached", path)
 				}
 			}

@@ -175,6 +175,19 @@ func TestCallerSessionWorkerRefusalsAreHintedAndSuppressed(t *testing.T) {
 		}
 	}
 
+	// Only a refusal for the caller is hinted: after time that ran out, the
+	// next command runs a worker again.
+	late := &callerSessionRunner{err: context.DeadlineExceeded}
+	for runs := 1; runs <= 2; runs++ {
+		if layer := observe(late, "11111111-1111-4111-8111-111111111111", caller); layer != "budget" || late.runs != runs {
+			t.Fatalf("attempt %d without time = %q after %d runs", runs, layer, late.runs)
+		}
+	}
+	again := &callerSessionRunner{}
+	if layer := observe(again, "22222222-2222-4222-8222-222222222222", caller); layer != "worker" || again.runs != 0 {
+		t.Fatalf("hinted worker failure = %q after %d runs", layer, again.runs)
+	}
+
 	// A discovery whose budget is already spent schedules no worker.
 	spent := &callerSessionRunner{}
 	if layer := observeCallerSessionCandidate(t.Context(), spent,
