@@ -462,7 +462,9 @@ left out when only TypeScript outside its graph changed and none of its guarded 
 (`COLAB_GUARDED_INPUTS`) did. A file that no graph explains, an
 unreadable graph and every other input run the whole suite. `colab_component_specs` names a
 subset (empty means all), and the shard script's `plan` sizes the matrix so its longest shard is
-never longer than the full suite's. Daily runs and manual dispatches run every spec.
+never longer than the full suite's. Daily runs run every spec, and so do manual dispatches, except
+that one on a side branch is cancelled before any test while the runners are busy
+(`typescript/scripts/runner-queue.mjs`; `ignore_queue` runs it anyway).
 `@tmt/colab-app test:browser` runs Chromium with one
 worker/no retries/no Rust; native-executable specs skip with a named reason, so
 the run proves the browser components only. Bounded logs/failure traces last seven days. Whole-file weights in

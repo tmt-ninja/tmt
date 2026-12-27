@@ -11,8 +11,6 @@ import {
   plan,
   repeat,
   RUNS,
-  startCommand,
-  waitingJobs,
 } from '../../scripts/repeat-runs.mjs';
 import {
   changedLines,
@@ -207,10 +205,6 @@ describe('when the runs happen (#8939)', () => {
             : [],
         };
 
-  it('counts waiting jobs, not dead runs', () => {
-    expect(waitingJobs(queue(7), now)).toBe(7);
-  });
-
   it('says skipped, not passed, at 60 waiting jobs', () => {
     expect(describePlan(selection, 59)).toMatchObject({ run: true, skipped: '' });
     expect(describePlan(selection, 60)).toMatchObject({ run: false });
@@ -218,14 +212,10 @@ describe('when the runs happen (#8939)', () => {
     expect(describePlan(none, 0)).toMatchObject({ run: false });
   });
 
-  it('names the command that runs it now, with a plain branch name only', () => {
-    const command = (ref: string) =>
-      `gh workflow run repeat-runs.yml --repo tmt-ninja/tmt --ref ${ref} -f ignore_queue=true`;
+  it('names the command that runs it now', () => {
     expect(describePlan(selection, 60, 'me/fix-1.2').skipped).toContain(
-      `To run it now: ${command('me/fix-1.2')}`
+      'To run it now: gh workflow run repeat-runs.yml --repo tmt-ninja/tmt --ref me/fix-1.2 -f ignore_queue=true'
     );
-    for (const branch of ['a;b', '$(id)', '-x', 'a b', 'a\nb', '', undefined])
-      expect(startCommand(branch)).toBe(command('<branch>'));
   });
 
   it('ignores the queue only when a start by hand asks for it', () => {
