@@ -193,7 +193,7 @@ for (const width of [1440, 390]) {
       await open(page, width);
       // The answer waits until all is typed: an Enter after it would make a line of its own.
       await page.evaluate(() => window.holdServe(true));
-      await page.evaluate(() => window.refuseBatch('missing'));
+      await page.evaluate(() => window.refuseBatch('missing', 1, true));
       await page.keyboard.press('Enter');
       await page.keyboard.type('three');
       await page.keyboard.press('Enter');
