@@ -12,7 +12,7 @@ type Admitted = Awaited<ReturnType<SearchSessionDeps['admit']>>;
 const options = {
   registry: {} as SearchSessionOptions['registry'],
   navigate: async () => undefined,
-  pageHref: (pageId: string) => `/colab/p/${pageId}`,
+  pageHref: (pageId: string) => `/page/${pageId}`,
   go: async () => undefined,
 } satisfies SearchSessionOptions;
 const opener = () => ({}) as HTMLButtonElement;
@@ -68,7 +68,7 @@ it('starts the transport when mounted and hands the entry the host options plus 
   const { attempts, seen } = harness();
   expect(attempts).toHaveLength(1);
   expect(seen().registry).toBe(options.registry);
-  expect(seen().pageHref('x')).toBe('/colab/p/x');
+  expect(seen().pageHref('x')).toBe('/page/x');
   expect(seen().transport).toBeDefined();
 });
 

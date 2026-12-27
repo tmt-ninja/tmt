@@ -7,7 +7,7 @@ import { expect, test, type Page } from '@playwright/test';
 // is a 720px column with the design system's own gutter. This one runs in the real shell.
 async function mountShell(page: Page, width: number, hash = '') {
   await page.setViewportSize({ width, height: 900 });
-  await page.route('**/colab/renderer.html', async (route) =>
+  await page.route('**/page/renderer.html', async (route) =>
     route.fulfill({
       response: await route.fetch({ url: new URL('/renderer.html', route.request().url()).href }),
     }),
@@ -19,7 +19,7 @@ async function mountShell(page: Page, width: number, hash = '') {
     }),
   );
   // Any served path: the fixture puts the page's own address in place.
-  await page.goto('/colab/design/');
+  await page.goto('/page/design/');
   await expect(page.locator('.structured-page-stage [data-block-id="two"]')).toBeVisible();
 }
 

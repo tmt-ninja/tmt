@@ -58,7 +58,7 @@ async function forge(page: Page, href: string, overrides: Record<string, unknown
 
 for (const tail of ['', '#details']) {
   test(`real same-space short link opens in app without a prompt ${tail}`, async ({ page }) => {
-    await mount(page, `<a href="/p/${second.slice(0, 8)}${tail}">Another page</a>`);
+    await mount(page, `<a href="/page/${second.slice(0, 8)}${tail}">Another page</a>`);
     await frame(page).getByRole('link', { name: 'Another page' }).click();
     await expect(frame(page).getByText('Second page', { exact: true })).toBeVisible();
     await expect(bar(page)).toHaveCount(0);
@@ -98,7 +98,7 @@ test('a full owner link preserves its cosmetic anchor through in-app navigation'
 
 for (const activation of ['Enter', 'middle', 'Control+Enter']) {
   test(`link supports ${activation} without navigating the frame`, async ({ page, context }) => {
-    await mount(page, `<a href="/p/${second.slice(0, 8)}">Another page</a>`);
+    await mount(page, `<a href="/page/${second.slice(0, 8)}">Another page</a>`);
     const link = frame(page).getByRole('link');
     if (activation === 'Enter') {
       await link.press('Enter');
@@ -109,7 +109,7 @@ for (const activation of ['Enter', 'middle', 'Control+Enter']) {
       else await link.press(activation);
       const destination = await opened;
       try {
-        await expect(destination).toHaveURL(new RegExp(`/p/${second.slice(0, 8)}`));
+        await expect(destination).toHaveURL(new RegExp(`/page/${second.slice(0, 8)}`));
       } finally {
         await destination.close();
       }
@@ -129,7 +129,7 @@ for (const activation of ['modified', 'middle'] as const) {
     );
     await mount(
       page,
-      `<a href="/p/${second.slice(0, 8)}">Another page</a><a href="${outside.replaceAll('&', '&amp;')}">Outside</a>`,
+      `<a href="/page/${second.slice(0, 8)}">Another page</a><a href="${outside.replaceAll('&', '&amp;')}">Outside</a>`,
     );
     const id = await page.locator('#page-link-fixture iframe').getAttribute('data-render-id');
     const opened = context.waitForEvent('page');
@@ -138,7 +138,7 @@ for (const activation of ['modified', 'middle'] as const) {
     else await link.click({ modifiers: ['ControlOrMeta'] });
     const destination = await opened;
     try {
-      await expect(destination).toHaveURL(new RegExp(`/p/${second.slice(0, 8)}`));
+      await expect(destination).toHaveURL(new RegExp(`/page/${second.slice(0, 8)}`));
       await expect(bar(page)).toHaveCount(0);
       await expect(page).toHaveURL(new RegExp(encodeURIComponent(`/pages/${first}`)));
     } finally {
@@ -185,10 +185,12 @@ test('a forged current-frame request without activation prompts and does not nav
     await session.detach();
   }
   const before = page.url();
-  expect(await forge(page, `/p/${second.slice(0, 8)}#details`)).toBe(false);
+  expect(await forge(page, `/page/${second.slice(0, 8)}#details`)).toBe(false);
   await expect(bar(page)).toHaveAccessibleName('Open another Work page?');
   await expect(bar(page)).toContainText('This page asked to switch pages.');
-  await expect(bar(page).locator('.page-link-url')).toHaveText(`/p/${second.slice(0, 8)}#details`);
+  await expect(bar(page).locator('.page-link-url')).toHaveText(
+    `/page/${second.slice(0, 8)}#details`,
+  );
   await expect(page).toHaveURL(before);
   await bar(page).getByRole('button', { name: 'Open', exact: true }).click();
   await expect(frame(page).getByText('Second page', { exact: true })).toBeVisible();
@@ -385,7 +387,7 @@ for (const scenario of ['one', 'latest', 'expired', 'released'] as const) {
       document.body.prepend(host);
       state.handle = await mountRenderer(
         host,
-        '<a href="/p/12345678">First</a><a href="/p/87654321">Second</a>',
+        '<a href="/page/12345678">First</a><a href="/page/87654321">Second</a>',
         {
           signal: new AbortController().signal,
           onState: (value: string) => {
@@ -427,7 +429,7 @@ for (const scenario of ['one', 'latest', 'expired', 'released'] as const) {
     } else {
       const links = await page.evaluate(() => (window as any).earlyLinkTest.links);
       expect(links).toHaveLength(1);
-      expect(links[0].href).toBe(scenario === 'latest' ? '/p/87654321' : '/p/12345678');
+      expect(links[0].href).toBe(scenario === 'latest' ? '/page/87654321' : '/page/12345678');
       if (scenario === 'expired') expect(links[0].active).toBe(false);
       else expect(links[0].active).toBe(true);
     }
@@ -439,10 +441,10 @@ test('#7570 HTML links point to one admitted page and omit self, outside and rea
 }) => {
   await mount(
     page,
-    `<a href="/p/30000000">First mention</a>
-    <a href="/p/${second}#details">Again</a>
-    <a href="/p/${first}">This page</a>
-    <a href="https://outside.example/p/30000000">Outside</a>
+    `<a href="/page/30000000">First mention</a>
+    <a href="/page/${second}#details">Again</a>
+    <a href="/page/${first}">This page</a>
+    <a href="https://outside.example/page/30000000">Outside</a>
     <a href="/read/reader#page=${second}">Reader</a><div style="height:1600px"></div>`,
   );
   const related = page.locator('#page-link-fixture .related-pages');

@@ -67,7 +67,7 @@ for (const theme of ['light', 'dark'] as const)
         const path = '/test/page-list-browser.tsx';
         await (
           await import(path)
-        ).mountPageList('shells', '/colab/settings', undefined, true, undefined, true);
+        ).mountPageList('shells', '/page/settings', undefined, true, undefined, true);
         window.__missingDefault = 'x'.repeat(40);
         window.__loseTemplateReply = true;
       });
@@ -109,7 +109,7 @@ for (const theme of ['light', 'dark'] as const)
       await expect(failure).toBeVisible();
       await expect(app.getByRole('radio', { name: 'Default: starter' })).toBeChecked();
       await reviewScreenshot(page, `settings-error-${width}-${theme}.png`);
-      await expect(page).toHaveURL(/\/colab\/settings\?tab=templates$/);
+      await expect(page).toHaveURL(/\/page\/settings\?tab=templates$/);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       );
@@ -120,7 +120,7 @@ for (const theme of ['light', 'dark'] as const)
       await expect(warning).toHaveCount(0);
       expect(await page.evaluate(() => window.__templateDefaults)).toEqual(['report']);
       await templates.press('ArrowLeft');
-      await expect(page).toHaveURL(/\/colab\/settings$/);
+      await expect(page).toHaveURL(/\/page\/settings$/);
     });
 
 test('an injected non-default source never becomes reference values', async ({ page }) => {

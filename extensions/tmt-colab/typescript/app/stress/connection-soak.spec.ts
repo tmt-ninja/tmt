@@ -118,7 +118,7 @@ async function readSendReceive(s: OpenOwner, label: string) {
   expect(message).toContain(question);
   // The link names the page by the work number the CLI reported for it (#7677).
   expect(s.created.workNumber).toMatch(/^W-[1-9][0-9]*$/);
-  expect(message).toContain(`\nLink: ${s.door.origin}/p/${s.created.workNumber}\n`);
+  expect(message).toContain(`\nLink: ${s.door.origin}/page/${s.created.workNumber}\n`);
   const reply = `ask-reply:${createHash('sha256').update(message).digest('hex').slice(0, 16)}`;
   const entry = askEntry(s.page, ask.operationId);
   await expect(entry.getByTestId('ask-reply')).toHaveText(reply, { timeout: 60_000 });

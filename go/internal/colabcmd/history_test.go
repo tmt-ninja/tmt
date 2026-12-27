@@ -12,6 +12,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -157,12 +159,13 @@ func TestAWriteThePageMovedUnderIsRefusedAsStale(t *testing.T) {
 func TestPageCreateOpenLaunchesThroughTheRunningDoor(t *testing.T) {
 	c, run := testLocalCommand(t)
 	c.core = filepath.Join(t.TempDir(), "fixture-core")
+	origin := pageDoorFixture(t, http.StatusOK)
 	launched := c.core + ".launched"
 	if err := os.WriteFile(c.core, []byte(`#!/bin/sh
 case "$1 $2" in
- "remote status") echo '{"running":true,"origin":"http://127.0.0.1:8888","path":"/r/abcdefghijklmnop","machineId":"55555555-5555-4555-8555-555555555555"}' ;;
+ "remote status") echo '{"running":true,"origin":"`+origin+`","path":"/r/abcdefghijklmnop","machineId":"55555555-5555-4555-8555-555555555555"}' ;;
  "remote members") echo '{"members":[],"nextCursor":null}' ;;
- "remote launch") echo "$3" > "`+launched+`"; echo '{"version":1,"link":"http://127.0.0.1:8888/remote/pair#auto=x","state":"opened","opened":true}' ;;
+ "remote launch") echo "$3" > "`+launched+`"; echo '{"version":1,"link":"`+origin+`/remote/pair#auto=x","state":"opened","opened":true}' ;;
  *) exit 1 ;;
 esac
 `), 0o700); err != nil {
@@ -170,7 +173,7 @@ esac
 	}
 	c.stdin = strings.NewReader("<p>Open me.</p>")
 	out := run("page", "create", "--html", "--reason", "Open", "--layout", "column", "--title", "Opened", "--file", "-", "--open")
-	if out["opened"] != true || out["shortLink"] != "http://127.0.0.1:8888"+out["path"].(string) {
+	if out["opened"] != true || out["shortLink"] != origin+out["path"].(string) {
 		t.Fatal(out)
 	}
 	if got, err := os.ReadFile(launched); err != nil || strings.TrimSpace(string(got)) != out["path"] {
@@ -197,10 +200,10 @@ func TestAnUndrawableDiagramIsRefusedWithItsFinding(t *testing.T) {
 }
 
 func TestOpenDescribesALaunchInRustsWords(t *testing.T) {
-	if row, warning := described("http://x/colab/p/1", nil); row != "opened in your browser: http://x/colab/p/1" || warning != "" {
+	if row, warning := described("http://x/page/1", nil); row != "opened in your browser: http://x/page/1" || warning != "" {
 		t.Fatal(row, warning)
 	}
-	if row, warning := described("http://x/colab/p/1", errors.New("no opener.\ndetail")); row != "http://x/colab/p/1" || warning != "Could not open the browser. no opener. Open the link above yourself" {
+	if row, warning := described("http://x/page/1", errors.New("no opener.\ndetail")); row != "http://x/page/1" || warning != "Could not open the browser. no opener. Open the link above yourself" {
 		t.Fatal(row, warning)
 	}
 }
@@ -407,11 +410,12 @@ func TestReadOutPublishesPrivateSource(t *testing.T) {
 func TestOpenOverSSHPrintsTheLinkInsteadOfOpeningABrowser(t *testing.T) {
 	c, run := testLocalCommand(t)
 	c.core = filepath.Join(t.TempDir(), "fixture-core")
+	origin := pageDoorFixture(t, http.StatusOK)
 	launched := c.core + ".launched"
 	if err := os.WriteFile(c.core, []byte(`#!/bin/sh
 case "$1 $2" in
- "remote status") echo '{"running":true,"origin":"http://127.0.0.1:8888","path":"/r/abcdefghijklmnop","machineId":"55555555-5555-4555-8555-555555555555"}' ;;
- "remote launch") echo "$3" > "`+launched+`"; echo '{"version":1,"link":"http://127.0.0.1:8888/remote/pair#auto=x","state":"opened","opened":true}' ;;
+ "remote status") echo '{"running":true,"origin":"`+origin+`","path":"/r/abcdefghijklmnop","machineId":"55555555-5555-4555-8555-555555555555"}' ;;
+ "remote launch") echo "$3" > "`+launched+`"; echo '{"version":1,"link":"`+origin+`/remote/pair#auto=x","state":"opened","opened":true}' ;;
  *) exit 1 ;;
 esac
 `), 0o700); err != nil {
@@ -428,7 +432,7 @@ esac
 	defer lock.Close()
 	var out strings.Builder
 	c.out, c.json = &out, false
-	const link = "http://127.0.0.1:8888/colab/"
+	link := origin + "/page/"
 	for _, x := range []struct {
 		name  string
 		env   map[string]string
@@ -458,5 +462,35 @@ esac
 	}
 	if help := overSSH("http://127.0.0.1:8888"); !strings.Contains(help, "ssh -N -L 8888:127.0.0.1:8888 HOST\n") || !strings.Contains(help, "tmt remote pair") {
 		t.Fatal(help)
+	}
+}
+
+func pageDoorFixture(t *testing.T, status int) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "HEAD" || r.RequestURI != "/page/" {
+			t.Errorf("unexpected probe %s %s", r.Method, r.RequestURI)
+		}
+		if status == http.StatusFound {
+			w.Header().Set("Location", "/unexpected")
+		}
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+func TestPageAddressFollowsTheRunningDoor(t *testing.T) {
+	for _, tc := range []struct {
+		status        int
+		home, address string
+	}{
+		{200, "/page/", "/page/W-116"},
+		{404, "/colab/", "/colab/p/12345678"},
+		{302, "/colab/", "/colab/p/12345678"},
+	} {
+		home := pageHome(t.Context(), pageDoorFixture(t, tc.status))
+		if home != tc.home || pageAddress(home, "12345678", "W-116") != tc.address {
+			t.Errorf("door %d: %s", tc.status, home)
+		}
 	}
 }

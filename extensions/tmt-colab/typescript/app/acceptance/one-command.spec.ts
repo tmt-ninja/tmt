@@ -144,7 +144,7 @@ test('one command starts the door; pairing opens a page; stopping it closes both
   await withWorld(async (world) => {
     const door = await startServe(world);
     expect(door.state).toBe('started');
-    expect(door.url).toBe(`${door.origin}/colab/`);
+    expect(door.url).toBe(`${door.origin}/page/`);
     // A clean state: nothing paired and no page yet, and the status says what to do next.
     expect(door.status).toMatchObject({
       origin: door.origin,
@@ -190,7 +190,7 @@ test('one command starts the door; pairing opens a page; stopping it closes both
     };
     expect(linked.link).toBe(new URL(linked.path, door.origin).href);
     expect(linked.paired).toBe(true);
-    expect(linked.shortLink).toBe(`${door.origin}/colab/p/${linked.pageId.slice(0, 8)}`);
+    expect(linked.shortLink).toBe(`${door.origin}/page/${linked.workNumber}`);
     const linkedPage = await device.context.newPage();
     expect((await linkedPage.goto(linked.link))?.status()).toBe(200);
     // The link renders the page, not just an HTTP 200: the sandboxed frame shows its body.

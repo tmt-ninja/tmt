@@ -853,10 +853,10 @@ test('the closed menu leaves Colab columns the whole width on wide routes and on
     const main = shell.locator('.tmt-ui-shell-main');
     for (const [route, column] of [
       [html.path, '.html-shell-column'],
-      ['/colab/', '.work-frame[data-work-home]'],
-      ['/colab/work/list', 'section[data-page-list]'],
-      ['/colab/templates', '.templates-page'],
-      ['/colab/settings', '.colab-settings'],
+      ['/page/', '.work-frame[data-work-home]'],
+      ['/page/work/list', 'section[data-page-list]'],
+      ['/page/templates', '.templates-page'],
+      ['/page/settings', '.colab-settings'],
       ['/design/', '.design-workspace'],
     ] as const) {
       await page.setViewportSize({ width: 1440, height: 900 });
@@ -1289,17 +1289,20 @@ test('keyboard activation of a selected block mention opens its destination', as
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
     const source = cli(['page', 'create', '--title', 'Mention source', '--no-open']);
     const destination = cli(['page', 'create', '--title', 'Mention destination', '--no-open']);
-    const {
-      blockIds: [target],
-    } = cli([
-      'block',
-      'insert',
-      destination.pageId,
-      '--type',
-      'paragraph',
-      '--text',
-      'Release notes',
-    ]);
+    const target = crypto.randomUUID();
+    const context = Array.from({ length: 32 }, (_, i) => ({
+      op: 'insert',
+      id: crypto.randomUUID(),
+      type: 'paragraph',
+      text: `Context ${i + 1}`,
+    }));
+    cli(
+      ['block', 'batch', destination.pageId, '--file', '-'],
+      JSON.stringify([
+        ...context,
+        { op: 'insert', id: target, type: 'paragraph', text: 'Release notes' },
+      ]),
+    );
     const id = crypto.randomUUID();
     const label = 'Read release notes';
     cli(
@@ -1323,6 +1326,18 @@ test('keyboard activation of a selected block mention opens its destination', as
     const block = page.locator(`[data-block-id="${id}"]`);
     await selectBlockByFocus(block);
     const link = block.getByRole('link', { name: label });
+    // Follow the rendered cross-page URL without the original tab's click handler.
+    const href = await link.getAttribute('href');
+    expect(href).toMatch(new RegExp(`#block-${target}$`));
+    const fresh = await browser.context.newPage();
+    await fresh.setViewportSize({ width: 1280, height: 600 });
+    await fresh.goto(new URL(href!, page.url()).href);
+    const arrived = fresh.locator(`[data-block-id="${target}"]`);
+    await expect(arrived).toHaveText('Release notes');
+    await expect(arrived).toBeInViewport();
+    await expect(fresh.locator(`[data-block-id="${context[0]!.id}"]`)).not.toBeInViewport();
+    await fresh.close();
+    await page.bringToFront();
     const sourceUrl = page.url();
     await link.press('Space');
     await expect(link).toBeFocused();

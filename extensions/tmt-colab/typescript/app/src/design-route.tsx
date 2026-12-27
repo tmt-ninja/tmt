@@ -1,3 +1,4 @@
+import { pageHome } from '@tmt/browser-ui/shell';
 /** The Design destination hosts the existing design-system library; it owns no content copy. */
 import { text } from './strings.js';
 import { useContext, useEffect, type ReactNode } from 'react';
@@ -36,7 +37,12 @@ export function DesignRoute() {
     return null;
   const host: ShellModule = {
     extension: 'colab',
-    rail: { label: text.product, icon: 'file-text', path: `${location.origin}/colab/`, order: 100 },
+    rail: {
+      label: text.product,
+      icon: 'file-text',
+      path: `${location.origin}${pageHome}`,
+      order: 100,
+    },
     menu: [],
     settings: [],
   };

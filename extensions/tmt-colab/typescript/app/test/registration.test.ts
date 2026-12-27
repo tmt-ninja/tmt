@@ -8,7 +8,7 @@ import {
 } from '../src/registration.js';
 import { SessionLimitError } from '../src/session-limit-error.js';
 
-const mount = new URL('https://example.test/colab/');
+const mount = new URL('https://example.test/page/');
 // The SDK's class arrives at run time from /sdk/remote-v1.js, so it is recognised by name.
 class SdkReopenError extends Error {
   constructor(readonly reason: string) {

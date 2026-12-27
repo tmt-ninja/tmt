@@ -176,11 +176,15 @@ test('Export says to reload when an upgrade took its code away, and works after 
     });
     const page = await openPage(door, person, created);
     await (await pageAction(page, 'Export page')).click();
+    // The panel comes from that chunk too, so a dialog says it in the panel's place.
+    const missing = page.getByRole('dialog', { name: 'This could not be opened' });
+    await expect(missing.getByRole('status')).toContainText('reload the page');
     const panel = page.getByRole('region', { name: 'Export page' });
-    await expect(panel.getByRole('status')).toContainText('reload the page');
+    await expect(panel).toHaveCount(0);
     expect(asked).toBeGreaterThan(0);
     gone = false;
-    await page.reload();
+    await missing.getByRole('button', { name: 'Reload' }).click();
+    await expect(missing).toHaveCount(0);
     await (await pageAction(page, 'Export page')).click();
     await expect(panel.getByRole('button', { name: 'Download page.html' })).toBeEnabled();
   });

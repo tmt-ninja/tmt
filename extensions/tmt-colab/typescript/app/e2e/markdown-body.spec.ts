@@ -28,7 +28,7 @@ const reply = [
   'echo "<b>kept</b>" # a long line that scrolls inside its own block rather than widening the window ......................',
   '```',
   '',
-  `[the page](/p/deadbeef) · [outside](${longUrl}) · [bad](javascript:alert(1)) <script>alert(1)</script>`,
+  `[the page](/page/deadbeef) · [outside](${longUrl}) · [bad](javascript:alert(1)) <script>alert(1)</script>`,
 ].join('\n');
 const run = (page: Page, method: string, argument?: unknown) =>
   page.evaluate(
@@ -147,7 +147,7 @@ async function rendersSafely(
   // One link, to a page of this space; the outside URL asks the page's link bar (no href to
   // follow), the unsafe one is text.
   await expect(body.locator('a')).toHaveCount(1);
-  await expect(body.locator('a')).toHaveAttribute('href', '/p/deadbeef');
+  await expect(body.locator('a')).toHaveAttribute('href', '/page/deadbeef');
   await expect(body.locator('button.tmt-block-link')).toHaveText('outside');
   await expect(body).not.toContainText(longUrl);
   await expect(body).toContainText('[bad](javascript:alert(1))');
@@ -385,7 +385,7 @@ test('a page link opens in the app without reloading; a modified click stays the
 }) => {
   const window = await open(page, 'chat', 1440, 'light');
   const link = window.getByTestId('ask-reply').locator('a.tmt-block-link');
-  await expect(link).toHaveAttribute('href', '/p/deadbeef');
+  await expect(link).toHaveAttribute('href', '/page/deadbeef');
   await page.evaluate(() => {
     Object.assign(globalThis, { appMarker: 'still here' });
     // A click the app handled is already prevented when it bubbles to the document. The listener

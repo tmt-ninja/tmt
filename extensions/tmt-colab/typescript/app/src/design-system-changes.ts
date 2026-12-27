@@ -1,3 +1,4 @@
+import { pageHome } from '@tmt/browser-ui/shell';
 /*
  * What the owner does to a design system: make one, adopt a page as one, add a library, publish a
  * release and list the systems. Only the Design route needs it, so it loads with that route and stays
@@ -435,7 +436,7 @@ ${presentation?.dos?.length ? `<h2>Do and don't</h2><div class="docs-dos">${pres
 export function rootPageSource(config: DesignSystemConfig) {
   const component = (entry: DesignSystemConfig['components'][number]) => {
     const name = `<code class="${docs.code}">&lt;${escape(config.prefix)}-${escape(entry.tag)}&gt;</code>`;
-    return `<li>${entry.page ? `<a class="${docs.link}" href="/p/${escape(entry.page)}">${name}</a>` : name} · ${escape(entry.status ?? '')}</li>`;
+    return `<li>${entry.page ? `<a class="${docs.link}" href="${pageHome}${escape(entry.page)}">${name}</a>` : name} · ${escape(entry.status ?? '')}</li>`;
   };
   return `${blockHtml('design-system', config)}
 <h1 class="${docs.h1}">${escape(config.name)}</h1>
@@ -461,7 +462,7 @@ interface DocSection {
 
 /** A section page: its title and a link to each of its pages. */
 export const sectionSource = (title: string, pages: readonly { id: string; title: string }[]) =>
-  `<h1>${escape(title)}</h1>\n<ul>${pages.map((page) => `<li><a href="/p/${escape(page.id)}">${escape(page.title)}</a></li>`).join('')}</ul>`;
+  `<h1>${escape(title)}</h1>\n<ul>${pages.map((page) => `<li><a href="${pageHome}${escape(page.id)}">${escape(page.title)}</a></li>`).join('')}</ul>`;
 
 /** A template page's source in a new system with `prefix`. */
 function templatePageSource(

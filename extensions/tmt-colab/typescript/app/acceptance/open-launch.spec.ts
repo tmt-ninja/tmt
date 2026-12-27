@@ -79,7 +79,7 @@ test('page create opens the committed page through Remote with the same short-on
     ) as { opened: boolean; shortLink: string; pageId: string; workNumber: string };
     const launches = takeLaunches(world.openerLog);
     expect(created.opened).toBe(true);
-    expect(created.shortLink).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/colab\/p\//);
+    expect(created.shortLink).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/page\//);
     expect(launches).toHaveLength(1);
     expect(JSON.stringify(created)).not.toMatch(/auto=|\/pair/);
     const launch = launches[0].replace(/^\S+ /, '');

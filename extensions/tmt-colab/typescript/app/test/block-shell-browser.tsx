@@ -46,7 +46,7 @@ const blocks: Record<string, BlockEntry> = {
   code: entry('code', 'J', 'tmt colab ls --json'),
 };
 
-export async function mountBlockShell(url = `/colab/pages/${PAGE}`, hash = '') {
+export async function mountBlockShell(url = `/page/${PAGE}`, hash = '') {
   // The batches the editor sent: what a click on Insert block does, as the page answers later.
   const batches: { op: string; after?: string | null }[][] = [];
   (window as unknown as { blockShell: unknown }).blockShell = { batches };
@@ -116,7 +116,7 @@ export async function mountBlockShell(url = `/colab/pages/${PAGE}`, hash = '') {
     },
   });
   const host = startShellHost(element, [
-    { id: 'colab', paths: ['/colab', '/colab/'], rail: 'colab', load },
+    { id: 'colab', paths: ['/page', '/page/'], rail: 'colab', load },
   ]);
   host.setCommonControls({
     openSearch: () => {},
