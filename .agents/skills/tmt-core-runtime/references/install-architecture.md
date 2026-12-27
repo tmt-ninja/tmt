@@ -28,7 +28,7 @@ backups and post-activation skill warnings follow the same installer owner.
 
 Native executable installation belongs to the install adapter.
 Its cosmetic pane-option cutover performs host CAS outside SQLite, between short row checks.
-`Product` owns installable products; archive data adds none. Every product uses one acquisition,
+A fixed product set names installable products; archive data adds none. Every product uses one acquisition,
 receipt and atomic-publication path with independent links, lock and current
 release, and the active executable is the authority for a managed update: receipts
 anchor to the installation prefix, not to configuration roots. Verification precedes
@@ -38,7 +38,7 @@ current release. CLI self-upgrade delegates to the verified candidate under the
 [handoff contract](../../../../contracts/native-install-handoff-v1.md); PR channel trust,
 compiled schema export and admission are owned by the [PR channel contract](../../../../contracts/native-pr-channel.md). The candidate then lets that CLI
 run the consented extension phase; there is no rollback or second installer.
-`install_guidance` projects setup's verified inventory as public
+`extensionListActions` projects setup's verified inventory as public
 [`guidance.actions`](../../../../contracts/extension-api.md#installation-guidance-through-the-ordinary-cli);
 PATH only resolves commands.
 Receipt-frozen [CLI minima](../../../../contracts/extension-api.md#optional-cross-extension-uses) gate activation; listing compares locally.
@@ -47,9 +47,9 @@ discovery, receipts, skills, repair and handoff; [release procedures](../../tmt-
 
 ## Managed skills
 
-- `skill_installation::catalog` pairs each name in the skills catalogue with its embedded
-  bytes and the earlier bundle layouts upgrades still verify; `Catalog::new` joins owner-held
-  skills and never lets an owner shadow a core name. Skills install as one versioned bundle
+- `skills.ReadGuide` pairs each name in the skills catalogue with its embedded
+  bytes and `skills.OwnsSource` keeps the earlier bundle layouts upgrades still verify; `skills.ReadOwners` reads owner-held
+  skills and `validateOwnedSkills` never lets an owner shadow a core name. Skills install as one versioned bundle
   materialized by digest. Skill installation never opens configuration, SQLite or tmux.
 - A bundled skill's `references/<topic>.md` files are embedded beside its entry, in the order
   of the topics the skills catalogue spells, and only `tmt learn --skill <name> <topic>`
@@ -65,7 +65,7 @@ discovery, receipts, skills, repair and handoff; [release procedures](../../tmt-
   no backup. Other names and symlink destinations are untouched. Immutable source validation and
   source-overlap guards remain; missing recorded targets stay missing during refresh.
 - Extension-owned skills arrive through `skills.install`/`skills.remove` (explicit
-  `consent: true`). `skill_installation::owned` validates them, stores each under
+  `consent: true`). `owned_skills.go` validates them, stores each under
   `skill-assets/owners/<owner>/<digest>/<name>` (digest recomputed) and links it into the same
   roots; `skill-owners.json`, separate from the target intents core refresh reads, records each
   name's owner, digest and targets. The first owner of a name keeps it until an explicit force.
@@ -81,7 +81,7 @@ discovery, receipts, skills, repair and handoff; [release procedures](../../tmt-
 Verify exact embedded
 bytes, managed links, repeat no-op, catalog replacement, API conflict/backup and partial warnings,
 lock ownership and no effects on SQLite or tmux. `test/native/legacy-extension-skills.test.ts`
-owns the legacy-bundle regressions, `skill_installation::owned_tests` the
+owns the legacy-bundle regressions, `owned_skills_test.go` the
 extension-owned skills, and every fixture uses the isolated HOME/config sandbox.
 
 Review semantic changes and provider invocation behavior; matching installed bytes
@@ -105,8 +105,8 @@ generations whose complete receipt and payload still verify; unknown, damaged,
 foreign and legacy content stays intact. Cleanup never fails activation, and
 repair does not prune.
 
-The one-release Core-name cutover is owned by `skill_installation::retired` and
-`native_upgrade_command::rename`. Install and the upgrade skill-refresh child
+The one-release Core-name cutover is owned by `retired_guidance.go` and
+`upgrade_pane_cutover_merged.go`. Install and the upgrade skill-refresh child
 replace the former main skill only after checking the entire digest-tracked
 source inventory; edited or unmanaged entries remain conflicts even with force.
 Former-name conflicts refuse ordinary main skill publication, avoiding a newly
@@ -121,8 +121,8 @@ Only the CLI upgrade's successful, unpinned finish attempts the pane-option
 cutover. The owner runs the first rename-A upgrade and an immediate second
 unpinned upgrade from newly active A: the prior executable owns the first finish,
 so only the second executes the new pane converter. The first refresh runs after
-activation; its ConfigPaths move uses active-release admission and a silent
-report callback to retain the prior updater's JSON/empty-stderr contract. Managed
+activation; its data directory move uses active-release admission and a silent
+report to retain the prior updater's JSON/empty-stderr contract. Managed
 refresh dispatch bypasses generic driver registration and observers so they cannot
 discover configuration before this protocol owner. Install and setup never gain
 host effects. It selects the caller's
@@ -143,7 +143,7 @@ stay quiet. A newer schema silently skips this cosmetic pass before host work;
 invalid or incomplete histories retain the unavailable hint. Partial failure is a human hint
 or optional `paneRenameHints` JSON array, never upgrade failure, retirement, re-launch or automatic rebind.
 
-- `native_install::Product` is fixed policy with no filesystem or network effect: identity,
+- The product set is fixed policy with no filesystem or network effect: identity,
   inventory, namespace and links for the CLI and the official extensions (Ops with the sole `tmt-ops`
   link, Remote, Page and Digest). Archive data never adds a product. Every product uses one
   acquisition, receipt and atomic-publication path with independent links, lock and current
@@ -190,7 +190,7 @@ or optional `paneRenameHints` JSON array, never upgrade failure, retirement, re-
   only the first two. New receipts use `tmt-ninja/tmt`. Use the release adapter's
   repository constant for fetch URLs and messages. Keep prerelease flag support
   aligned with `native-release-policy.mjs`.
-- Receipts anchor to the installation prefix and current executable, not `ConfigPaths.global_dir`.
+- Receipts anchor to the installation prefix and current executable, not `home.Root.Dir`.
   Failed validation or cancellation keeps the previous release and receipt; a post-activation
   skill failure reports partial completion, not an atomic transaction.
 - `go/internal/adapters/install/extension_remote_status.go` handles Remote's
@@ -210,7 +210,7 @@ or optional `paneRenameHints` JSON array, never upgrade failure, retirement, re-
 Ops is an ordinary product with no former identity. TMT no longer upgrades, replaces or
 uninstalls a Squad installation (`lib/tmt-squad`, links `tmt-squad` and `tmt-sq`), switches its
 boards, withdraws its hook consent, renames its skills or touches its configuration and data
-(#3836). `native_install::retired_squad` names a leftover by its directory and the links that
+(#3836). `retiredSquadUpgradeHint` names a leftover by its directory and the links that
 still exist; it reads and verifies nothing, so a damaged leftover is reported too.
 `tmt extension install` and `tmt upgrade` print it as `retiredSquadHint` (text, and JSON on
 `extension install` and `upgrade`): the directory is left as it is, `tmt extension install ops --yes`
@@ -223,8 +223,8 @@ Squad-only prefixes are not an installed Ops: `tmt extension ls` and `tmt upgrad
 
 ## CLI prefix move
 
-The CLI's prefix is `lib/tmt`. `lib/tmux-team` is its former layout through the same
-`Product::Cli.former()` mechanism as above: same product and commands, `pr_channel` true so a
+The CLI's prefix is `lib/tmt`. `lib/tmux-team` is its former layout, which
+`readNativeInstallation` still admits: same product and commands, and a
 PR-channel installation moves with its provenance. Links stay `tmt` and `tmux-team` for fresh and
 moved installations until the separate alias decision.
 
@@ -250,7 +250,7 @@ moved installations until the separate alias decision.
 - **Persisted paths.** Command links and `tmt setup` hook settings (launcher resolved from `PATH`, so
   `bin/tmt`) are the places that can name the prefix; the audit reads both. Receipts record only the
   installation prefix, skills are published as copies and extension records name extension paths.
-  Core's `core_executable` selects the stable `<prefix>/bin/tmt` launcher for companion
+  Core's `invoke.CoreExecutable` selects the stable `<prefix>/bin/tmt` launcher for companion
   callbacks only after inspection identifies the invoking executable as the active managed CLI.
   It preserves that link through activation and pruning, without canonicalizing it into a release
   path. Unmanaged, stale or uncertain installations keep the exact invoking executable; embedded
@@ -270,16 +270,16 @@ the move is a bootstrap reinstall.
 
 ## Companions and skills trees
 
-- A release may carry a companion beside its executable (`Product::companions()`; the CLI carries
+- A release may carry a companion beside its executable (`nativeArchiveInventory`; the CLI carries
   `tmt-driver-herdr`); `typescript/scripts/native-artifact-policy.mjs` mirrors the list. An
   archive under release must declare and carry every companion, while older archives still read.
   The manifest declares a companion at most once and the archive must hold it as an executable
   regular file. Publication writes it 0755; the receipt records its digest exactly when present;
   inspection fails closed on a missing digest, missing file, changed bytes or lost execute bit.
-- `Product::optional_files()` lists plain non-executable files an extension release may carry
+- `extensionUsesFile` is the plain non-executable file an extension release may carry
   (`TMT-USES.json`): declared in the manifest at most once, mode without execute bits, published 0644,
   recorded in the receipt exactly when present and re-verified by inspection like a companion. Its content
-  is parsed at acquisition (`native_install::uses`), so a malformed file rejects the release. An older
+  is parsed at acquisition (`parseExtensionDeclaration`), so a malformed file rejects the release. An older
   installer rejects the unknown path, so the supporting CLI must publish first.
   Its optional `requiresCli` minimum is frozen in receipt `requires_cli`; optional
   `messageProtocols` is read from the verified release file only. Activation refuses an
@@ -287,18 +287,18 @@ the move is a bootstrap reinstall.
   running CLI without acquisition. The [extension contract](../../../../contracts/extension-api.md#optional-cross-extension-uses)
   owns grammar, precedence, errors, JSON and publication ordering.
 - An extension release (never the CLI) may carry `skills/<name>/<path>`
-  (`native_install::skills_tree`): the manifest declares the single asset `skills`, the inventory
+  (`extensionInventoryPaths`): the manifest declares the single asset `skills`, the inventory
   comes only from the archive (SHA-256 verified before parsing), only regular files under
-  `skills/` are extracted, paths follow `valid_skill_name`/`valid_skill_file`, and bounds are 16
+  `skills/` are extracted, paths follow `skills.ValidOwnedName`/`validOwnedFile`, and bounds are 16
   skills of at most 64 files, 1 MiB each, with a `SKILL.md` per skill. Any violation rejects the
   release before publication; an unrecorded file, link or special entry fails with "Installed
   release inventory has changed". Extension receipts are bounded by a limit derived from the skill
   bounds; the CLI bound is owned by the [PR-channel contract](../../../../contracts/native-pr-channel.md#admission-receipt-and-activation).
-- After activation `native_install::release_skills` re-reads the tree under the installation lock
+- After activation `WithActiveSkills` re-reads the tree under the installation lock
   against the receipt. `install --skills` and the flows that ask first (the missing-extension
   offer, `setup`) publish; a plain install or repair reports `skipped`; an upgrade refreshes only
   an owner that already holds links. Publication is refused unless the store is inside HOME
-  (`ensure_publication_roots`): `--skills` refuses before activation, the others warn. Each
+  (`EnsureSkillPublicationRoots`): `--skills` refuses before activation, the others warn. Each
   refreshes the owner's tree skills and removes by name the ones a new release dropped; `uninstall` removes every skill the owner holds, with one consent
   prompt naming skills and targets.
 
@@ -306,7 +306,7 @@ the move is a bootstrap reinstall.
 
 - The Go CLI's guided setup inventory is the one official
   installed/missing/dependency read. Listing adds existing verification, shadowing and
-  compatibility diagnostics; `install_guidance` projects it for listing, bare-root help,
+  compatibility diagnostics; `extensionListActions` projects it for listing, bare-root help,
   setup and root upgrade. The [public guidance contract](../../../../contracts/extension-api.md#installation-guidance-through-the-ordinary-cli)
   owns action JSON, limits and version evidence. No onboarding state or capability probe.
 
@@ -315,7 +315,7 @@ the move is a bootstrap reinstall.
   come from the fixed product table. Ops, Remote, Page and Digest are registered for installation;
   an unavailable channel pointer is an acquisition failure, never confirmation that no release exists,
   and changes nothing.
-- Guided setup composes this owner through `extension_install_command::setup`: verify
+- Guided setup composes this owner through `applyGuidedExtensionProduct`: verify
   installed releases read-only, skip healthy binaries without upgrade, and retry missing
   bundled skills from that verified release. Missing installations reuse the consented
   install composition and progress. The setup owner controls the visible fixed selection,
@@ -329,8 +329,8 @@ the move is a bootstrap reinstall.
   discovery remains with the existing help/completion owner.
 - Missing-command offers reuse the explicit install composition after one human consent.
   A three-second read-only metadata preview may fail soft to unknown version/size.
-  `native_install::ProgressEvent` observes acquisition, actual HTTP byte counts, verification
-  and publication; `native_progress` shares the install/upgrade mapping into the
+  `release.NativeProgress` observes acquisition, actual HTTP byte counts, verification
+  and publication; `upgradeProgress` shares the install/upgrade mapping into the
   application-neutral `go/internal/clistyle`.
   Observer output failure cannot affect activation. Successful publication precedes skill
   settlement; skill warnings retain the active release and remain visible in the final result.
@@ -364,7 +364,7 @@ the move is a bootstrap reinstall.
   to that version. Use `--unpin` instead of `--to VERSION` to follow the existing channel.
   Both commands recheck the Colab pin before activation and under the removal lock.
   Repeat the same command to finish an interrupted transfer.
-- `install --repair` (`native_install::repair`) admits only safe owned layouts with no-follow
+- `install --repair` (`extension_repair.go`) admits only safe owned layouts with no-follow
   regular files, re-acquires the exact recorded artifact with matching provenance and digests and
   keeps version, channel and pin; `RepairRequired` carries the single quoted hint to the CLI.
   Acquisition holds no installation lock; the stable lock and a current/receipt revalidation
@@ -376,7 +376,7 @@ the move is a bootstrap reinstall.
 
 - Parameterized `pr<N>` channels, current-head resolver, eligibility epoch, application-schema
   admission, protected-main producer trust and protocol 2 are defined once in [the PR channel contract](../../../../contracts/native-pr-channel.md).
-  `pr_catalog`, `pr_json`, `pr_zip`, `pr_resolver` and `pr_receipt` are acquisition/receipt
+  `native_pr_resolver.go`, `native_pr_version.go` and `native_handoff_pr_evidence.go` are acquisition/receipt
   modules within the existing native installer; they do not create another publisher. Ordinary
   release provenance and protocol 1 remain readable. The [PR-channel contract](../../../../contracts/native-pr-channel.md#admission-receipt-and-activation) owns the derived CLI receipt bound, including
   both schema source closures and captured admission evidence.
@@ -401,7 +401,7 @@ the move is a bootstrap reinstall.
   The activated CLI rechecks approved versions, pins, absence and provider scope/input hashes.
   Changed scope refuses reapproval rather than expanding consent. The setup owner publishes
   new scopes only after interactive consent; recorded refresh keeps its narrower authority.
-- `upgrade_all::complete` composes the existing upgrade, setup and installer owners under the
+- `extension_upgrade_complete.go` composes the existing upgrade, setup and installer owners under the
   [whole-plan handoff](../../../../contracts/native-install-handoff-v1.md#whole-upgrade-plan-v2).
   The upgrading CLI's verified prefix is authoritative. New products select the displayed alpha
   release without creating a pin; the activation lock requires continued absence. A concurrent

@@ -71,11 +71,11 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
 
 ## Process and tmux effects
 
-- `Host::for_caller` and its injected-runner variants retain the captured tmux
+- `resolveCallerClaim` retains the captured tmux
   locator: a valid socket is explicit, missing/empty keeps ordinary default
   selection, and malformed evidence refuses before a server call. Explicit
   recipient/workspace sockets take precedence. Caller snapshots retain metadata
-  adoption. `Host::for_server` selects the recorded host and socket; its snapshots
+  adoption. `Client.ProbeBindings` selects the recorded host and socket; its snapshots
   are read-only, with no marker initialization or ambient fallback. An explicitly
   empty pane scope reads only server evidence.
   Discovery of an external host's panes uses only its driver's `server` and
@@ -87,7 +87,7 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   A repeat expires the wait; timeout/forced cleanup never confirms partial bytes. The resumable
   communicator uses bounded blocking slices against the original absolute deadline, including
   after pipe EOF. There is no second runner or signal/reader thread.
-- `process::runtime` uses the runner's native process evidence before bounded `ps` fallback.
+- `runtime.Observer` uses the runner's native process evidence before bounded `ps` fallback.
   Native Unknown or late evidence grants nothing and never triggers a second acquisition;
   only unavailable native acquisition falls back. Owned unreaped children retain zombie
   identity, also while exiting (BSD `ps` flag `E`, shown as `?E` on Darwin); ordinary runtime
@@ -105,16 +105,16 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   pane ID is "no target". Socket denial is `TMUX_PERMISSION_DENIED`, confirmed from the
   socket path's metadata, effective-user write access or one nonblocking, zero-byte connect
   after a connect failure. Only kernel EACCES/EPERM proves denial, never localized stderr.
-  The adapter preserves every child locale variable. The single `Tmux::run` owner adds
+  The adapter preserves every child locale variable. The single `tmux.Client` owner adds
   one global `-u` client flag, including bootstrap, evidence, transport and option
   migration calls, so a C-locale client preserves literal UTF-8 output. This changes
   neither server options nor shell selection; command-local option unsets remain
   separate from the client flag.
-- `tmt_core::driver::pane_input_text` turns ASCII `!` into fullwidth `！` for all text typed
+- `delivery.PaneInputText` turns ASCII `!` into fullwidth `！` for all text typed
   into a pane on every host, and the ESC of a bracketed-paste marker (`ESC [ 200 ~`,
   `ESC [ 201 ~`) into the visible `␛`, so no message can close a paste early; hosts and
   drivers add nothing. `check` is bounded diagnostics,
-  never a response channel. `response_input` polls against the deadline before each read and
+  never a response channel. `process.ReadInputStdin` polls against the deadline before each read and
   never mutates stdin flags.
 - A leaf probe such as `ps` never forks and stays in its caller's process group, so a supervisor's group kill also ends it; the process adapter owns direct terminal children without taking the shared process group.
 
@@ -127,9 +127,9 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   to the agent the host recognizes in the pane (`prompt`); only `Unsupported` falls back to raw
   `input`, any other answer is final. tmux recognizes no agents. `DeliveryError` is the
   host-neutral failure: stage, whether text may have reached the pane, and the host's cause.
-- `tmt_core::host::SwapDirection` is pure command data. Directional focus reuses
-  focus target/binding admission; `HostDriver::swap_into`
-  defaults to Unsupported with no new external-driver wire operation. The tmux
+- `tmux.SwapDirection` is pure command data. Directional focus reuses
+  focus target/binding admission; every host but tmux
+  is unsupported with no new external-driver wire operation. The tmux
   adapter owns one caller-window geometry read and the detached swap. It never
   changes caller selection, wraps neighbours or kills panes; zoom refuses.
   Public JSON and selection rules belong to the [host contract](../../../../contracts/driver-protocol-v1.md#capture-input-and-focus).
@@ -137,44 +137,44 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   binding's own host. A `Host` states why it was chosen (`for_caller`, `for_server`,
   `for_target`, `for_verified_caller`) and takes endpoints, never loose socket or pane strings.
   The `_with` constructors take an injected runner and approve no driver (tmux only).
-- `HostKind` is pure data (token, `is_pane_id`, `is_target`). Evidence from another host is
-  `Unknown`; presence groups by host and socket (`ServerSelector`). A stored host is `tmux` or
-  `External(name)`, readable whether or not its driver is installed; a NULL fence host is
+- `HostGrammar` is pure data (`Name`, `IsPaneID`, `IsTarget`). Evidence from another host is
+  `Unknown`; presence groups by host and socket. A stored host is `tmux` or
+  an external host's name, readable whether or not its driver is installed; a NULL fence host is
   tmux. External syntax comes from approved drivers registered once at start
-  (`host::external::register_approved`) in core's write-once registry. Names an approved
+  (`core.RegisterExternalHosts`) in core's write-once registry. Names an approved
   driver reads as targets (Herdr's `wN:pM`) are refused only as new names.
 - Target syntax is case-sensitive; the
   [contract](../../../../contracts/driver-protocol-v1.md#capabilities) owns its alphabet.
-  Explicit target classification (`names::is_pane_target`, `Host::for_target`) reads
-  `names::target_text`: trimmed and composed, case kept. A new name is refused when its text or
-  its lowercased key reads as a target (`names::names_pane_target`), since an identity is found
+  Explicit target classification (`core.IsPaneTarget`, `ExternalApprovals.TargetHost`) reads
+  `core.TargetText`: trimmed and composed, case kept. A new name is refused when its text or
+  its lowercased key reads as a target (`HostTargets.ValidateName`), since an identity is found
   by its key; existing-name validation still reads the key.
 - Herdr's stored token, pane IDs, markers and `host_servers` rows predate its move to a driver
-  (#1082): they parse as `External(herdr)`, so earlier bindings read as unknown, never lost,
+  (#1082): they parse as the external host `herdr`, so earlier bindings read as unknown, never lost,
   until the driver is approved. Without an approved driver (a build that ships none, or one
   removed with `tmt driver rm herdr`), a Herdr pane command keeps its result and prints
-  `tmt driver install herdr` on stderr once a day per pane (`hint_cadence`). An approval covers
+  `tmt driver install herdr` on stderr once a day per pane (`runtime.HintDueToday`). An approval covers
   the operations the driver declared then: a shipped driver that declares a new one, such as
   `name-agent`, reads as changed, and the next command that works with hosts approves it again
   itself (below) unless the user removed it.
 - Agent names flow one way, from the identity's name to the host's agent name (Herdr's, never
-  its pane label), through `Host::name_agent` and the optional `name-agent` operation; a driver
-  that does not declare it is `AgentNaming::NotLinked`. Callers: post-commit in
+  its pane label), through `ExternalAdoption.NameAgent` or `NameExternalAgent` and the optional
+  `name-agent` operation; a driver that does not declare it is `not_linked`. Callers: post-commit in
   `binding_command` after an explicit bind or a changed `tmt mv` (JSON `agentName` member,
   one human warning on stderr), and `name: null` with the identity's name as `expected`
   inside the external `clear` (`BindingEndpoint::clear(binding, identity)`, reached only through
-  core's `clear_observed`), before the marker, with half the budget left. `AgentNameRefusal`
-  separates a definite `Refused` (JSON status `refused`) and no agent yet (`NoAgent`,
-  `NotReady`) from `Uncertain`, where the host may have set it; the last three are JSON
-  `warnings` entries, never a status. After `run_bound` admits the child of `tmt run` or
-  `tmt resume`, `run_command::agent_name` names it on one thread outside the wait tick: at most
+  core's `clear_observed`), before the marker, with half the budget left. `agentNameRefusal`
+  separates a definite `agentNameRefused` (JSON status `refused`) and no agent yet (`agentNameNoAgent`,
+  `agentNameNotReady`) from `agentNameUncertain`, where the host may have set it; the last three are JSON
+  `warnings` entries, never a status. After `launchForeground` admits the child of `tmt run` or
+  `tmt resume`, `nameLaunchedAgent` names it on one goroutine outside the wait tick: at most
   five tries, no stored state, a stop when the exact launch no longer holds the binding, and
-  `Host::for_server` calls (never `SupervisedProbeRunner`, whose abort would kill the group
+  `process.Runner` calls (never `process.SupervisedProbes`, whose abort would kill the group
   that holds the agent); `tmt run` waits at most 3 s for it after the child ends. Read commands
   and provider hooks never set a name; `tmt ls` shows the snapshot's `agentName` and its
   advice. The
   [contract](../../../../contracts/driver-protocol-v1.md#name-agent) owns the driver's guards.
-- Cosmetics: tmux badge and marker refresh (names sanitized before markup); `pane_badge` is
+- Cosmetics: tmux badge and marker refresh (names sanitized before markup); `updatePaneBadge` is
   bounded post-commit presentation, never routing evidence. A badge refresh prefixes the
   inherited border format on that pane only, unless a user-local override or existing badge
   reference already supplies it. `@tmt.border` stores the exact installed format;
@@ -201,9 +201,9 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   install or upgrade; without a terminal or with `--json` it refuses with
   `DRIVER_CONSENT_REQUIRED`. Removing a driver leaves bindings stored and unavailable.
 - The one exception is the first-party driver the running release ships, which carries no
-  trust beyond the `tmt` already running. `registry::approve_shipped` writes the record
-  `tmt driver install herdr --yes` writes, once, in `main` before `register_approved`, for
-  commands that work with hosts (`skill_reminder::works_with_hosts`: not machine channels,
+  trust beyond the `tmt` already running. `RefreshShippedDrivers` writes the record
+  `tmt driver install herdr --yes` writes, once, in `execute` before `core.RegisterExternalHosts`, for
+  commands that work with hosts (`shippedHostApprovalEligible`: not machine channels,
   workers, driver management or installation plumbing). It acts when there is no approval and
   the environment shows a Herdr or Rex pane (`shippedDrivers` in the host adapter's
   `driver_approval.go`, the one place core names those variables), or when the release replaced an approved driver with one that
@@ -223,26 +223,26 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   same process plus the driver's snapshot is Live, else Unknown. The optional `probe` is not
   called. A removed or changed driver answers `Unavailable`, never proof of loss.
 - A driver's `caller` pane counts only when that pane's shell is an ancestor of the caller
-  (`process::ancestry`); for an ordinary command the nearest verified pane wins, otherwise
+  (`Observer.CallerAncestry`); for an ordinary command the nearest verified pane wins, otherwise
   the host is tmux. With tmux variables too (nested), an ordinary command orders both panes
-  on one pinned ancestry, as hooks do below (`Host::nearest_nested_external`), and re-checks
+  on one pinned ancestry, as hooks do below (`ExternalApprovals.SelectFocus`), and re-checks
   the entries up to an external pane before it wins. Unlike a hook it keeps its fallback:
   driver doubt, an ancestry that can't be pinned (a reused pid), both hosts naming one pane
   process, a changed entry, or the shared 1 s budget running out keep tmux, and tmux doubt
   (a stale or partial tmux environment) counts as no tmux pane. The one exception is a
   selection read that fails to clean up: a process it started may still be running, so tmux
-  would be a guess. `Host::for_caller*` return that error; caller-scoped operations select
-  through `caller_context::host` and report `CLEANUP_ERROR` (nothing ran; running again is
+  would be a guess. `SelectFocus` returns that error; caller-scoped operations select
+  through `selectExternalCaller` and report `CLEANUP_ERROR` (nothing ran; running again is
   safe). Selection is lazy: explicit senders and stored identity/binding operations do not
-  discover the caller's host; explicit panes use `Host::for_target`, and binding sessions
+  discover the caller's host; explicit panes use `ExternalApprovals.TargetHost`, and binding sessions
   observe each stored binding on its own host. Focus and `focus --client` remain caller-scoped.
   On an external host the focused view is the caller's server (Herdr moves every attached
   client): `client` is `<host>:<pid>:<start>@<socket>` from core's own observation, and an
   explicit or unbound pane, including an external pane ID such as a focus's `from`, is
   focused only on the caller's verified server (#6117).
   Only the best-effort workspace refresh and `context` observation ignore selection failure.
-  The tmux pane check waits 1 s (`OPERATION_TIMEOUT`); `name`, `whoami`, `unbind` and
-  `ls --here` (`binding_command::labeled_caller_pane` through `Host::caller_pane_required`)
+  The tmux pane check waits 1 s (`operationTimeout`); `name`, `whoami`, `unbind` and
+  `ls --here` (`callerClaim` through `Client.DiscoverRequiredCaller`)
   wait 5 s once, no retry, when `TMUX` and `TMUX_PANE` both name a pane. A late tmux there
   is `RECONCILIATION_FAILED` ("tmux did not answer within 5 s while checking the caller
   pane"), not "no pane"; other doubt still means no pane. The same four commands select their
@@ -254,14 +254,14 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   driver that answered no pane, or a pane outside the caller's ancestry, is still absence. Both
   messages come from `tmux::caller_budget_message`. Every other command keeps `Host::for_caller`
   and its 1 s. The architecture suite pins both call-site lists (the caller admission code).
-  Hooks and the caller-session worker use `Host::for_verified_caller` instead, which uses a
+  Hooks and the caller-session worker use `observeVerifiedHookCaller` instead, which uses a
   host only when the caller's locators name exactly that host or prove a nested caller's
   owner. No locator keeps tmux (outside any host), and tmux variables alone keep the tmux
   caller check. One named external host must answer conclusively with the caller's pane
-  (`Callers::conclusive`: a driver error, a changed or unopenable approved executable or a
+  (`ReadHookCaller`: a driver error, a changed or unopenable approved executable or a
   non-text variable is not); anything less refuses and never tries another host. tmux
   variables beside exactly one external host's (nested, in either order) admit only the
-  owner that one pinned ancestry proves (the host adapter). `process::ancestry::pinned_chain`
+  owner that one pinned ancestry proves (the host adapter). `Observer.PinnedCallerAncestry`
   reads the caller's chain once, each entry's parent and start from one native read or one
   UTC `ps` row, and refuses a parent that started after its child (a reused pid). A link
   whose parent is PID 1 ends it unread: PID 1 is a fixed anchor, never an entry (#7368). The
@@ -275,7 +275,7 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   `TMUX` and `TMUX_PANE`, a stale socket, another server or pane, both hosts naming one pane
   process), no located pane, or a change from the caller up to the owner pane before the
   answer refuses and never falls back to the other host. The hook then requires the pane
-  pid it reads to be the pinned owner's (`Host::pinned_caller_pane`). Before any of this,
+  pid it reads to be the pinned owner's (`observeExternalHookCaller`). Before any of this,
   hooks (`hookHostName`), focus and `context` ask no driver when the tmux pane owns the
   caller by its terminal (`runtime.CallerOnPaneTerminal`): the pane is on the pinned
   ancestry and no process below it has another controlling terminal (a detached hook has
@@ -292,12 +292,12 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   Caller-session discovery after an ordinary command runs its worker for a nested caller
   when its tmux pane or that external host has a binding; the worker's nested proof alone
   chooses the owner ([identity bindings](identity-bindings.md)). An external caller's server
-  must already have a `host_servers` row (`RecordedHostServers` reads it and never records
+  must already have a `host_servers` row (`storage.ReadExternalDiscovery` reads it and never records
   one).
-  `Host::for_target` picks the host whose grammar reads the text. Only a definite answer is
+  `ExternalApprovals.TargetHost` picks the host whose grammar reads the text. Only a definite answer is
   "not found"; a failing or late driver is `RECONCILIATION_FAILED`.
 - Prompt-first `send` maps `no_agent`/`unsupported` to raw input, `blocked` to
-  `AwaitingApproval`, `not_ready`/`not_found`/`bad_request` to not sent and anything else to
+  `ErrExternalAwaitingApproval`, `not_ready`/`not_found`/`bad_request` to not sent and anything else to
   uncertain. Raw input is paste with `enter: false`, core's paste-to-Enter delay, then Enter,
   each call with its own deadline. Without `input`, a send is `Unsupported` and the request
   stays queued.
@@ -357,9 +357,9 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
 
 The built-in host (#4605, design on #1339/#1340) gives a member a terminal when no
 tmux, Herdr or Rex hosts it. `run`/`resume` default to this host outside a verified host;
-`--host tmux|herdr|rex|pty` selects explicitly and never silently falls back. `HostKind`
-keeps the existing `External` shape for the reserved `pty` grammar. `Host::for_server`
-reaches its in-process `host::pty` driver; no executable approval is involved.
+`--host tmux|herdr|rex|pty` selects explicitly and never silently falls back. `HostTargets`
+keeps the reserved `pty` grammar. Core
+reaches its in-process `go/internal/adapters/pty` driver; no executable approval is involved.
 `tmt attach` and plain `focus` reach a built-in member, and from outside tmux a tmux one; terminal views discover its
 stream through the public `terminal.stream` API rather than deriving socket paths.
 An implicit caller with a built-in locator and no tmux locator is that member for every
@@ -391,7 +391,7 @@ of a view never ends a member; the last session of the windows stays and becomes
   while nothing runs are dropped. `Inspect`'s `State` adds a trailing seven-byte group after
   `paused`, `ended` (tag and `i32`), `shell` and `relaunching`, which older supervisors omit. `pane_pid`
   stays the process the binding's marker belongs to, so with no member program running
-  (`ended`, or a shell) `host::pty` reports the pane with an unknown incarnation, without
+  (`ended`, or a shell) `snapshotFromState` reports the pane with an unknown incarnation, without
   the supervisor/pane pair check, and the binding stays Active. After an end, `caller` finds
   no member process there. For a shell, `caller` asks `ShellProcess` (`0x35`, `Features` bit 1)
   which process it is, before and after it reads the start times, and proves that the caller
@@ -400,7 +400,7 @@ of a view never ends a member; the last session of the windows stays and becomes
   name its shell is `ErrShellUnreported`. `Relaunch { kind, program }` (`0x2c`) reopens the slave by its device path
   (a kept descriptor would hide the end of output, and macOS revokes a controlling
   terminal's descriptors when its session leader exits), restores the starting termios and
-  starts `program` with `spawn_on_terminal` and the original child environment; it is
+  starts `program` with `sys.StartOnPTY` and the original child environment; it is
   refused while a program runs. A `resume`/`new` child becomes the member process and its
   marker is dropped for the launcher to publish again; a `shell` changes neither.
   One publication makes that shell the member's program, so that `tmt resume`, `run` and
@@ -412,13 +412,13 @@ of a view never ends a member; the last session of the windows stays and becomes
   SIGKILL after 2 s, `Exited`, then socket and lock removal. `Capabilities` bits 1 and 2
   grant relaunch and close; Core sends neither without its bit, and a supervisor without
   them still ends with its program. Core's `terminal.relaunch` builds the program: the
-  re-entry argv of `tmt resume [--new] -- <id>` (`pty::relaunch_arguments`, kept equal to
-  `run_command::pty` by a test), awaited on the Relaunch connection like `start_member`, or
+  re-entry argv of `tmt resume --host <pty|headless> [--new] -- <id>` (`pty.RelaunchArguments`, pinned
+  by a test), awaited on the Relaunch connection like `StartMember`, or
   `invoke.LoginShell` with `-l`, the one choice for every built-in shell. The relaunched launcher's own `tmt resume` preflight passes because it
   checks the recorded agent process, which is gone; the old binding then reads
-  `EndpointLost` (a new pane PID in the same pane) and is replaced as for a resume in a new
+  `BindingEndpointLost` (a new pane PID in the same pane) and is replaced as for a resume in a new
   pane. Until the launcher publishes, `State` says `relaunching`, and every reader except the
-  launcher itself (the pane process) gets no snapshot (`PtyDriver::snapshot_from`), so its
+  launcher itself (the pane process) gets no snapshot (`snapshotFromState`), so its
   probe is `Unknown` and no reconcile drops the binding the launcher would restore. `relaunching`
   always ends: the launcher's exit restores the member, and a launcher that has not published
   within 90 s (past Core's 60 s admission wait) is hung up, then killed after 2 s. Delivery
@@ -426,31 +426,31 @@ of a view never ends a member; the last session of the windows stays and becomes
   restore skips such a member as `ended`. A relaunched launcher that ends before publishing its marker (a refused resume)
   restores the previous member PID and marker, so the binding is unchanged. `tmt run`/`tmt
 resume` of an identity whose kept terminal runs no agent relaunch there with their own
-  re-entry argv (`run_command::pty::relaunch_kept`) instead of starting a second
+  re-entry argv (`startKeptPTYLaunch`) instead of starting a second
   supervisor, which the kept binding would refuse. When probe evidence shows the supervisor
-  gone (`EndpointLost`, as after a reboot), `terminal.relaunch` instead calls `start_member`
-  with the folder that `workspace::builtin_member_folder` reads from the built-in capture.
+  gone (`ErrTerminalEndpointLost`, as after a reboot), `terminal.relaunch` instead calls `StartMember`
+  with the folder that `workspace.BuiltinMemberFolder` reads from the built-in capture.
   With no folder recorded it refuses and starts nothing. A member whose program ends during
-  startup is closed by `start_member`. `close_pane` (`stop --close`) and
+  startup is closed by `StartMember`. `CloseVerifiedMember` (`stop --close`) and
   `tmt rm`/`identity.remove` send `Close` before the existing wait for the supervisor's
   end, which an exited, not yet reaped supervisor satisfies. `stop --close` first lets the
-  host's report settle (`HostDriver::settle_after_stop`, within `STOP_ALLOWANCE`): the
+  host's report settle (`pty.SettleEndedProgram`, within 3 s): the
   stop proves the agent gone, but the supervisor reaps its program once per loop and a
   launcher above the agent is still exiting, and evidence read during that exit is
   inconclusive. The close waits for the supervisor to report the program ended; a program
   still running at the deadline goes to the close's own checks. Restore
   captures only members whose agent runs; a built-in `workspace show` reads its members
-  within the driver's own 3 s `BUDGET`, not the hook capture's.
+  within the driver's own 3 s `terminalBudget`, not the hook capture's.
 - **Ownership.** `go/internal/ptyprotocol` is a dependency-free leaf for the frames
   (`kind: u8`, `length: u32`, payload of at most 64 KiB; strict decode; the version is in
-  `Hello`/`Welcome`). `go/internal/adapters/pty` owns the effects (`Supervisor`, `Connection`);
-  `go/internal/sys` owns terminal system calls, peer credentials and process directory reads. Core-internal controls use kinds `0x20–0x2f` and `0xa0–0xaf` on the same socket at version 1; these are separate from the attach stream.
+  `Hello`/`Welcome`). `go/internal/adapters/pty` owns the effects (`memberProcess`, `TerminalConnection`);
+  `go/internal/sys` owns terminal system calls, peer credentials and process directory reads. Core-internal controls use kinds `0x20–0x35` and `0xa0–0xad` on the same socket at version 1; these are separate from the attach stream.
 - **Current directory.** A snapshot reports the member process's live directory as the pane
   `cwd` (`sys.ProcessCwd`, read by the observer; no frame or supervisor change). It is
   read before the snapshot's one start observation, so a member that observation finds was
   alive and owned the pid at the read; a pid reused in between shows as another incarnation
   and fails the binding fence every trusting reader checks. No extra process observation is
-  made, and it is `None` on any doubt or for a path that is not UTF-8. Like tmux's `pane_current_path`, it is for
+  made, and it is absent on any doubt or for a path that is not UTF-8. Like tmux's `pane_current_path`, it is for
   display and skill roots only, never authority or a binding fence.
 - **Access.** The directory must be owner-only (`private_file::ensure_private_directory`,
   shared with the Claude channel), the socket is 0600, a peer whose user differs from the
@@ -487,17 +487,17 @@ resume` of an identity whose kept terminal runs no agent relaunch there with the
 - **Terminal stream.** [terminal-stream-v1](../../../../contracts/terminal-stream-v1.md) publishes
   these frames as the owner-only local stream a view such as the Ops member frame reads and types
   into. `Snapshot` is its one addition for a view that joins mid-session: the supervisor
-  (`Supervisor::snapshot`, in the same single thread that orders output) answers with
-  `SnapshotStart`, chunked `SnapshotData` (`vt100` `state_formatted` plus `ESC[?1049h` on the
+  (`memberService.snapshot`, in the same single loop that orders output) answers with
+  `SnapshotStart`, chunked `SnapshotData` (`vt100` `StateFormatted` plus `ESC[?1049h` on the
   alternate screen) and `SnapshotEnd(size)`, queued behind the client's other frames. A client
   that asks with 256 KiB unread is evicted `TooSlow`. `tmt attach` requests one after its initial resize.
-  The vt100 0.16.2 `Screen` exposes no scroll margins (DECSTBM), origin mode (DECOM) or saved
+  `StateFormatted` writes no scroll margins (DECSTBM), origin mode (DECOM) or saved
   cursor (DECSC), so a snapshot cannot carry them; the contract states this limit.
 - **Interactive attach.** `tmt attach <name-or-UUID> [-d]` resolves the existing
-  binding and admits one connection through `Host`, checking the supervisor/pane
+  binding and admits one connection through `pty.OpenTerminalState`, checking the supervisor/pane
   incarnations and marker before terminal input. SQLite closes before the relay.
   The CLI owns raw mode and the outer screen's preparation and restoration;
-  `pty::attach` polls that input, the admitted socket and invocation-owned signal
+  `AttachWithResizeNotice` polls that input, the admitted socket and invocation-owned signal
   notifications without a surviving input thread. Live program output passes
   unchanged except for what would erase the outer terminal's history (`CSI 3 J`, `ESC c`),
   which `screenSwitches` in `adapters/pty` keeps out across reads. The member shows on the
@@ -517,7 +517,7 @@ resume` of an identity whose kept terminal runs no agent relaunch there with the
   Local dimensions are clamped before entry/resize frames; `Resized` reports the
   shared size and never emits a physical-window resize escape. Plain `focus`
   delegates here only for a built-in target; JSON focus never acquires raw mode.
-- **Managed startup.** `pty::start_member` uses the existing detached-process owner
+- **Managed startup.** `pty.StartMember` uses `startAcknowledgedMember`
   to await the supervisor readiness line, retaining kill/reap ownership until that line.
   Child-only locators replace inherited host variables. The ordinary managed launcher
   runs inside the PTY: it waits until the outer launcher is listening, then applies
@@ -539,14 +539,14 @@ resume` of an identity whose kept terminal runs no agent relaunch there with the
   pane PID; removal compares the binding key. Errors stay Unknown; only native process
   loss/replacement proves a supervisor dead. The public identity and durable exchange
   still belong to Core storage, not the supervisor.
-- **Extra terminals** (#5991, `pty::terminal`, API `api::terminal`) are supervisors started
+- **Extra terminals** (#5991, `adapters/pty/auxiliary*.go`, API `ops_terminal_auxiliary.go`) are supervisors started
   with `__pty-serve --terminal-owner <uuid>` plus the owner process's PID and start (the member
   supervisor on pty; the bound pane's process, read fresh at open, on tmux or Herdr, #6301), at
   `term_<32 hex>` in the pty directory, for a member on any host. The supervisor is the only record of its owner:
-  `Control::Terminal` (`0x2e`, capability bit 3) answers owner, created time and `busy`
-  (`tcgetpgrp` of the master is not the shell). `Control::TerminalDetail` (`0x2f`, bit 4,
+  `ControlTerminal` (`0x2e`, capability bit 3) answers owner, created time and `busy`
+  (`tcgetpgrp` of the master is not the shell). `ControlTerminalDetail` (`0x2f`, bit 4,
   #6112) adds the shell's file name and, while busy, the foreground group leader's
-  `tmt_sys::process_name`, both through `display_name`; the released `Terminal` reply keeps
+  `sys.ProcessName`, both through `ptyprotocol.DisplayName`; the released `Terminal` reply keeps
   its bytes because a released decoder refuses trailing ones. `TerminalRun` (`0x30`, bit 5)
   compares the terminal's recorded identity and owner PID/start with Core's fresh binding,
   confirms the kernel executable path still matches the selected shell binary (never a
@@ -554,17 +554,17 @@ resume` of an identity whose kept terminal runs no agent relaunch there with the
   bounded command
   plus Enter on the same loop. No older-supervisor raw-input fallback or uncertain replay
   exists; the public [terminal operation](../../../../contracts/extension-api.md#terminals-under-a-member)
-  owns its bounds and refusals. `pty::terminal` asks
+  owns its bounds and refusals. `describeAuxiliary` asks
   `Capabilities` first and falls back to it. In terminal mode it refuses Publish,
   PublishIf and Relaunch, ends when its shell ends, and closes itself when its member
   supervisor's PID and start no longer match. The loop only signals the PID each second
-  (`kill(pid, 0)`); the start identity, which needs `ps`, is compared on a helper thread at
+  (`kill(pid, 0)`); the start identity, which needs `ps`, is compared on a helper goroutine at
   the first check and every 30 s, and a failed observation keeps the terminal. Only
-  `pty::terminal` scans the directory, and only for `term_` sockets, asking all of them in
+  `scanAuxiliaries` scans the directory, and only for `term_` sockets, asking all of them in
   parallel within one 500 ms bound; the member host never scans, so a terminal is never a
   pane, binding or Talk target. Opening counts and starts under a per-identity flock. Its
-  environment strips `Host::pty_environment` names and every driver's
-  `Runtime.session_env`. `verified_stop` closes a member's terminals with `close_all`
+  environment strips `ptyServeEnvironment` names and every driver's
+  session variables. Core closes a member's terminals with `CloseOwnedAuxiliaries`
   (parallel, one 5 s bound) before its kept terminal on `stop --close`, `identity.remove`
   and `tmt rm`, and reports leftovers as `terminalsLeft`.
 - **Tests** use the PTY adapter and Go CLI fixtures under `go/internal/adapters/pty`
@@ -589,15 +589,15 @@ windows to `tmt __allowance claude` (#5187). The marketplace stays picker-only. 
 nothing without usage consent and never opens the SQL store: it writes one private JSON file
 under the data root, and the Claude allowance reader returns the newer of that entry and the
 `cachedUsageUtilization` cache ([extension API](../../../../contracts/extension-api.md)).
-`allowance::accounts` lists every account of that store and of the ambient root for the
-storage-free `consumption.limits`, through the lifecycle slot `account_limits` (#5418).
+`claude.ReadAccountLimits` lists every account of that store and of the ambient root for the
+storage-free `consumption.limits` (#5418).
 Consented setup installs it (see [setup and uninstall](identity-bindings.md#hooks-setup-and-uninstall));
 its own test runs under `claude plugin test`.
-The lifecycle slot `skill_roots` names the directories a harness reads invokable skills from
-and its composer sigil; the install adapter walks them for the read-only
+`inventoryRoots` names the directories a harness reads invokable skills from
+and its composer sigil; the skills adapter walks them for the read-only
 `skills.list` (#5531). The [agent skills](../../../../contracts/extension-api.md#agent-skills)
 contract owns the directories, bounds and stamp.
-The lifecycle slot `launch_choices` gives each driver's best-effort model and effort list for
+`respondOpsDriverModels` gives each driver's best-effort model and effort list for
 the storage-free `drivers.models` (#5539). Codex reads its own `models_cache.json`, else a
 maintained fallback, as Claude always does; the [launch choices](../../../../contracts/extension-api.md#launch-choices)
 contract owns the shape and sources.
@@ -605,8 +605,8 @@ contract owns the shape and sources.
 - One `DriverDescriptor` (name, executables, hook format and display hue) plus one
   adapter module per driver; `drivers::Registry` joins them in descriptor order for
   setup, detection, skill targets, launch, runtime registration and caller recognition.
-  The optional `DriverDefinition.identify_caller` callback is independent of the
-  launch/lifecycle `Runtime` bundle; the registry remains its only dispatch owner.
+  The optional `callerIdentifier.identify` callback is independent of the
+  launch/lifecycle code; `callerIdentifiers` remains its only dispatch owner.
   Caller observers share one ancestry snapshot and deadline. Its names and argv are read
   natively (#7366); another user's process is verified but named by nothing, so a provider
   running as another uid above the hook (for example via `sudo`) is not recognized.
@@ -616,7 +616,7 @@ contract owns the shape and sources.
   Session discovery and explicit binding accept one valid driver marker only when
   every other driver reports absence. A malformed marker names the refusing driver
   even alongside valid coordinates; multiple valid sessions also refuse admission.
-  Failed caller process observations retain `AncestryError`/`CommandError` through
+  Failed caller process observations retain `ErrCallerAncestryUnavailable`/`errCallerAncestryTimeout` through
   the registry and CLI. Their public context names only the failed observation;
   argv, process output, environment and private paths stay out of the message.
   The caller remains unverified, with no inherited-pane fallback. These failures
@@ -625,15 +625,15 @@ contract owns the shape and sources.
   resolves everything against one captured `ProviderEnvironment`; Claude resolves a nonempty
   `CLAUDE_CONFIG_DIR` against the captured working directory, otherwise `~/.claude`, and
   empty counts as unset.
-- Detection (`Present`, `ConfigOnly`, `Absent`, `Broken`) reads only the filesystem.
+- Detection (`present`, `config-only`, `absent`, `broken`) reads only the filesystem.
   `Registry::probe_versions` runs one bounded `--version` for diagnostics only; no setup,
   install or status command calls it, because running an agent can write under `HOME`.
 - Muse uses executable `muse`, configuration root `~/.config/muse` and the shared
-  `~/.agents/skills` root. Its descriptor and adapter enable detection, consented setup of
+  `~/.agents/skills` root. Its `nativeDrivers` and `providerGuidanceTargets` entries enable detection, consented setup of
   skills and explicit `tmt install muse`; they declare neither lifecycle hooks nor a runtime.
   Managed skill ownership and replacement remain with the
   [installer owner](install-architecture.md#managed-skills).
-- **Support level.** Each `DriverDescriptor` carries one `Support` constant, the single
+- **Support level.** `nativeDriverSupport` is the single
   owner of tier classification; the matrices below are the only per-driver capability index.
   `drivers::tests` pins `Full` to hooks plus a runtime, so
   the level cannot drift from the declarations. `tmt ls` publishes it as
@@ -644,13 +644,13 @@ contract owns the shape and sources.
   | `full`  | Claude, Codex, Antigravity (`agy`), Pi | detection, launch, skills, lifecycle hooks (activity, model, consumption), resume, optional message channel (Pi: opt-in channel on 1.6.1, no question forms) |
   | `basic` | Gemini, OpenCode, Muse, Cursor Agent   | detection, skills and `tmt install`; optional caller evidence; no driver launch, activity, model, usage or resume, so those stay blank, never idle           |
 
-  | Driver                                                      | Min version assumed                                                                                      | `identify_caller` (`Independent` / `Ambiguous`)                                                                           | Startup readiness (`startup_ready`)                                                       | Finals & prompt capture                                     | Usage                                                                                             | Forms                                              | `resume --model`                                          | Shared-host behaviour                                                                                            |
-  | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-  | [`claude`](../../../../go/internal/adapters/drivers/claude) | Channel >=2.1.285 (2.x); forms 2.1.325                                                                   | `None`; uses `caller_session` + pane check                                                                                | Yes on startup/resume `SessionStart` + `startup_input`                                    | `UserPromptSubmit` (folds queued); `Stop`/transcript        | JSONL tokens + allowance mod                                                                      | `PreToolUse`/`PermissionRequest`; keys on 2.1.325  | `--resume <id> --model` (+ `--effort`)                    | `CLAUDE_JOB_DIR` hint; MCP channel gates paste ([claude-channel-v1](../../../../contracts/claude-channel-v1.md)) |
-  | [`codex`](../../../../go/internal/adapters/channel)         | Channel 0.159.2, 0.159.3, 0.160.0 ([codex-channel-v1](../../../../contracts/codex-channel-v1.md))        | `Independent` vs `Ambiguous` on `app-server`                                                                              | Unknown; no startup input                                                                 | `UserPromptSubmit`; `Stop`/rollout; `Interrupt` clears      | Rollout `token_count` + family rollup                                                             | None                                               | `resume -m <model>` before id                             | `Ambiguous` mode; requires channel record ([codex-channel-v1](../../../../contracts/codex-channel-v1.md))        |
-  | [`agy`](../../../../go/internal/adapters/drivers/agy)       | None enforced; CLI flags baseline 1.5.9                                                                  | `None`; uses `caller_session` + pane check                                                                                | Unknown; `SessionStart` fires pre-turn, not boot                                          | `PreInvocation(0)` input; `Stop`/transcript; skips canceled | `PLANNER_RESPONSE` `MODEL` input+cache tokens                                                     | `PreToolUse` `ask_question`; terminal-only answers | `--conversation <id> --model` before `--`; rejects effort | None; excludes subagents and battle mode                                                                         |
-  | [`pi`](../../../../go/internal/adapters/drivers/pi)         | `>=1.3.0` (`MIN_VERSION`) launch; `>=1.5.2` (`STARTUP_IDLE_VERSION`) readiness                           | `Independent` vs `Ambiguous` on `pi-rpc`/`--mode rpc`                                                                     | Yes on `>=1.5.2` (`STARTUP_IDLE_VERSION`) `tui && isIdle` + `startup_input`; else Unknown | `before_agent_start`; `agent_settled`/JSONL; aborted clears | Session JSONL under `perLaunch` consent ([setup](identity-bindings.md#hooks-setup-and-uninstall)) | None                                               | `--session <id> --model` (+ `--thinking`)                 | `Ambiguous` refuses (`pi-shared-rpc`); [interactive Pi channel](../../../../contracts/pi-channel-v1.md)          |
-  | [`cursor-agent`](../../../../go/internal/adapters/drivers)  | Versions tested: none (synthetic only); [documented alias](https://cursor.com/changelog/cli-jan-08-2026) | Dedicated interactive `cursor-agent` ancestry: `Independent`, session `None`; ACP/worker/unknown/conflicting: `Ambiguous` | Unknown; no runtime or hooks                                                              | None; candidate hook events remain unwired                  | None                                                                                              | None                                               | Unsupported                                               | No shared-server correlation; ambiguous evidence refuses inherited panes                                         |
+  | Driver                                                      | Min version assumed                                                                                      | `callerIdentifiers` (`Independent` / `Ambiguous`)                                                                     | Startup readiness (`startup_ready`)                              | Finals & prompt capture                                     | Usage                                                                                             | Forms                                              | `resume --model`                                          | Shared-host behaviour                                                                                            |
+  | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+  | [`claude`](../../../../go/internal/adapters/drivers/claude) | Channel >=2.1.285 (2.x); forms 2.1.325                                                                   | None; uses `caller_session` + pane check                                                                              | Yes on startup/resume `SessionStart` + `startup_input`           | `UserPromptSubmit` (folds queued); `Stop`/transcript        | JSONL tokens + allowance mod                                                                      | `PreToolUse`/`PermissionRequest`; keys on 2.1.325  | `--resume <id> --model` (+ `--effort`)                    | `CLAUDE_JOB_DIR` hint; MCP channel gates paste ([claude-channel-v1](../../../../contracts/claude-channel-v1.md)) |
+  | [`codex`](../../../../go/internal/adapters/channel)         | Channel 0.159.2, 0.159.3, 0.160.0 ([codex-channel-v1](../../../../contracts/codex-channel-v1.md))        | `Independent` vs `Ambiguous` on `app-server`                                                                          | Unknown; no startup input                                        | `UserPromptSubmit`; `Stop`/rollout; `Interrupt` clears      | Rollout `token_count` + family rollup                                                             | None                                               | `resume -m <model>` before id                             | `Ambiguous` mode; requires channel record ([codex-channel-v1](../../../../contracts/codex-channel-v1.md))        |
+  | [`agy`](../../../../go/internal/adapters/drivers/agy)       | None enforced; CLI flags baseline 1.5.9                                                                  | None; uses `caller_session` + pane check                                                                              | Unknown; `SessionStart` fires pre-turn, not boot                 | `PreInvocation(0)` input; `Stop`/transcript; skips canceled | `PLANNER_RESPONSE` `MODEL` input+cache tokens                                                     | `PreToolUse` `ask_question`; terminal-only answers | `--conversation <id> --model` before `--`; rejects effort | None; excludes subagents and battle mode                                                                         |
+  | [`pi`](../../../../go/internal/adapters/drivers/pi)         | `>=1.3.0` launch; `>=1.5.2` readiness                                                                    | `Independent` vs `Ambiguous` on `pi-rpc`/`--mode rpc`                                                                 | Yes on `>=1.5.2` `tui && isIdle` + `startup_input`; else Unknown | `before_agent_start`; `agent_settled`/JSONL; aborted clears | Session JSONL under `perLaunch` consent ([setup](identity-bindings.md#hooks-setup-and-uninstall)) | None                                               | `--session <id> --model` (+ `--thinking`)                 | `Ambiguous` refuses (`pi-shared-rpc`); [interactive Pi channel](../../../../contracts/pi-channel-v1.md)          |
+  | [`cursor-agent`](../../../../go/internal/adapters/drivers)  | Versions tested: none (synthetic only); [documented alias](https://cursor.com/changelog/cli-jan-08-2026) | Dedicated interactive `cursor-agent` ancestry: `Independent`, no session; ACP/worker/unknown/conflicting: `Ambiguous` | Unknown; no runtime or hooks                                     | None; candidate hook events remain unwired                  | None                                                                                              | None                                               | Unsupported                                               | No shared-server correlation; ambiguous evidence refuses inherited panes                                         |
 
   Covers the four `full` drivers and Cursor's basic caller slice; other basic drivers
   have detection/skills only. Cursor detection checks only `cursor-agent` on PATH, without
@@ -677,7 +677,7 @@ contract owns the shape and sources.
   `--extension <path>` for that launch. TMT writes nothing under `~/.pi`; a hand-started `pi`
   in a bound tmux pane gets plain paste delivery only, and Digest never holds a pane or driver
   that cannot report `Idle` (such as a hookless pane or `pi` without `startup_ready`). Usage
-  consent for `HookFormat::PerLaunch` drivers is persisted under `perLaunch` in `setup-record.json`
+  consent for `PerLaunchHooks` drivers is persisted under `perLaunch` in `setup-record.json`
   via `tmt setup` / `tmt setup pi` (failing closed when absent or invalid), while Chat prompt and
   reply capture remain active regardless of usage consent.
 
@@ -731,42 +731,42 @@ check; `--no-open` and `--json` keep their precedence.
   and Required remembered-channel policy. Positively ended enrollments do not block
   paste into an admitted new launch; live or unverifiable pane evidence still does.
 - `tmt run --channel` (the Go run command) is the only entry that enrolls.
-  `ChannelError::Unsupported` becomes `CHANNEL_UNSUPPORTED`. A default-mode failure before
+  An unsupported channel becomes `CHANNEL_UNSUPPORTED`. A default-mode failure before
   foreground startup may fall back to the original command with one reason line, only when
   binding authority and pane enrollment evidence allow; the launcher never recovers
   unconfirmed failed-start evidence to obtain the fallback.
 - The port (`tmt_adapters::runtime::channel`) stays free of provider and transport
   dependencies; CLI channel policy has no provider-name branch. The driver persists pane attribution before the child starts and owns
   everything proving a cleanup is for exactly that launch; the CLI neither parses provider
-  arguments nor inspects the lease. The launcher calls `foreground_started` once with the exact
+  arguments nor inspects the lease. The launcher calls `ForegroundStarted` once with the exact
   child incarnation, before admission, and retires the lease only when no child was spawned or
-  its wait returned. Endpoint records live under `ConfigPaths::channel_directory()`.
-- With no enrollment, or one a different proven-current launch has outlived, `send` is
-  `Unsupported`; an opted-in session never gets `NotSent` and an unverifiable launch is
-  `Denied`. `Unacknowledged` settles as an uncertain wake and `talk` keeps waiting;
-  `ChannelUnavailable` stops with `CHANNEL_NOT_READY`, `CHANNEL_UNREACHABLE`,
+  its wait returned. Endpoint records live under `channel.ClaudeDirectory`.
+- With no enrollment, or one a different proven-current launch has outlived, a send is
+  `SendUnsupported`; an opted-in session never gets `NotSent` and an unverifiable launch is
+  `SendDenied`. `SendUnacknowledged` settles as an uncertain wake and `talk` keeps waiting;
+  a `SendFault` stops with `CHANNEL_NOT_READY`, `CHANNEL_UNREACHABLE`,
   `CHANNEL_ENROLLMENT_ENDED` or `DELIVERY_PREPARATION_FAILED`, showing the recovery text.
 - `enrolled_in_pane` asks each driver by the pane address its enrollments persisted, never a
   stored binding (observation deletes the binding of a pane that lost its marker).
-  `enrolled_harness` picks the carrying driver before any preference exists.
+  `EnrolledDriver` picks the carrying driver before any preference exists.
 - Claude: every mutation of a record or socket runs under one lock file via
-  `file_lock::exclusive` and only while the record carries the caller's generation and launch
+  `channelDir.lock` and only while the record carries the caller's generation and launch
   owner. The server enables admission under that lock before the ready record is visible, and
-  a publication error ends the conversation without writing queued frames. `enroll` takes over
+  a publication error ends the conversation without writing queued frames. `EnrollClaude` takes over
   a same-binding record only when it is positively over, or only its owner was recorded and
   the launch is in the pane it names. A record whose processes are gone has ended; one with no
   recorded foreground is unknown (terminal for its pane, naming `tmt channel recover`); one
   with no pane is skipped and reported. Without discovered configuration the outcome is
-  `Denied`, never `NotSent`.
-- Codex: `transport` sets one absolute deadline per stage (three-second preparation, then one
+  `SendDenied`, never `NotSent`.
+- Codex: `codex_transport.go` sets one absolute deadline per stage (three-second preparation, then one
   fresh three-second deadline for the consuming attempt on the same connection; fragments never
-  renew it). `record` persists provider-private readiness under the existing file lock with no
+  renew it). `codex_record.go` persists provider-private readiness under the existing file lock with no
   capability material. Exact resume uses `thread/resume` and validates the returned UUID;
   arbitrary argv never selects a session. The supervisor owns the endpoint process; launcher
   EOF cleans the endpoint but keeps the enrollment; withdrawal is only for no-child or
-  confirmed reap; `foreground_admitted` runs only after committed Running admission. Pruning
-  probes outside locks and revalidates the exact snapshot before removal. `tungstenite` is
-  adapter-local with default features off. Codex owns folder-trust onboarding. Only
+  confirmed reap; `ForegroundAdmitted` runs only after committed Running admission. Pruning
+  probes outside locks and revalidates the exact snapshot before removal. `github.com/coder/websocket` is
+  adapter-local. Codex owns folder-trust onboarding. Only
   `provider_hook_command::verified_caller` uses `Storage::context_by_binding`, after
   `ChannelObservation::verified_binding`.
 

@@ -44,7 +44,7 @@ The [usage report](../../../../extensions/tmt-digest/contracts/usage-v1.md) join
 
 ## SQLite adapter
 
-`storage::orchestration` pins one read snapshot for plans, current identities and
+`Storage.ReadPolicySnapshot` pins one read snapshot for plans, current identities and
 personal focus and typed configured Digest receiving. Core orchestration
 owns policy; its calendar port receives adapter calendar conversions. Calendar data
 loads before request transactions and its zone selection is rechecked inside them.
@@ -104,7 +104,7 @@ of a squad lead, shared with Ops.
 - `request_attempts.route_kind` is `pane`, `inbox` or `remote`, and CHECKs tie each kind to its own
   columns. A remote route stores the Remote reference, an optional target UUID, the target name and
   the sender name; it has no local recipient or pane, so recipient-keyed readers never list it and
-  `find_active_request` never matches it. `request_responses` has no remote route.
+  `findActiveRequest` never matches it. `request_responses` has no remote route.
 - Metadata is one value per key per identity UUID, at most 64 entries, revalidated against the
   active UUID inside the write transaction; retirement hides it and a same-name successor inherits
   nothing. Status is one atomic record per active UUID.
@@ -113,7 +113,7 @@ of a squad lead, shared with Ops.
 
 ## Canonical jobs and explicit clock
 
-`storage::orchestration::jobs` owns job definitions, stable legacy selectors and
+`storage/orchestration_job*.go` owns job definitions, stable legacy selectors and
 run receipts. Its writer revalidates current configuration, ownership, revision
 and proposed squad-ID allocation before canonical dispatch acceptance. Hook
 registration uses the proposed selector before apply; a stale preview allocates
@@ -143,14 +143,14 @@ owns commands, limits, status and recovery behavior.
 
 ## Request service
 
-`storage::requests` owns SQL and cleanup; `request::attention` owns attention.
-`request::delivery` derives message state and decides send-now. Talk and Digest
-use `output.RequestFrame` for each item; the Digest adapter renders the
-sealed checklist, each request with `request_with_reply` and one
-`SHARED_CLOSING_GUIDANCE` after the last item. Claims seal whole-item prefixes
+`storage/request_*.go` own SQL and cleanup; `request_attention.go` owns attention.
+`request_delivery.go` derives message state and `request_send_now.go` decides send-now. Talk
+uses `output.RequestFrame`; the Digest adapter renders the
+sealed checklist, each request with `output.RequestWithReply` and one
+`output.SharedClosingGuidance` after the last item. Claims seal whole-item prefixes
 within 32 KiB, counting that line; live paste may carry one oversized first item,
 while provider hooks leave it held. A queued dispatch wake inlines a replyable
-request of at most `INLINE_REQUEST_BYTES` (2 KiB) through `digest::short_request_text`
+request of at most 2 KiB through `ReadDispatchInline`
 and keeps the `x show` pointer otherwise.
 
 - Preparation, delivery transitions, exact final submission, waiter release, attention revisions
@@ -258,57 +258,57 @@ and keeps the `x show` pointer otherwise.
   excludes withdrawn rows before its limit, and the shared first-final rule rejects replies.
   Results and history project this terminal state without inventing a final or approval.
 - A UUID-prefix result lookup (at least eight hex characters, optional `req_`) resolves and reads
-  under one transaction; `retained_request_ids` returns at most five ordered ambiguity candidates.
-- `enqueue` prepares the attempt, stores the prompt and publishes recipient attention in one
+  under one transaction; `selectResultID` returns at most five ordered ambiguity candidates.
+- `Enqueue` prepares the attempt, stores the prompt and publishes recipient attention in one
   transaction; the recipient revision is allocated atomically with `queued`, so a merely prepared
   attempt cannot wake a listener. An inactive recipient commits a failed, non-waiting attempt with no
   attention. Full delivery settles recipient attention, not the originator's response attention.
   A preamble reservation refunds only for proven non-delivery.
-- Listeners use an indexed watermark and one bounded snapshot; `exchange_command` owns the
+- Listeners use an indexed watermark and one bounded snapshot; `listenX` owns the
   monotonic deadline and trailing debounce; polls do no tmux inventory, cleanup or held
   transaction, and there is no daemon or event bus.
 - Delivery availability distinguishes an active unbound identity from an offline recorded
-  endpoint. `talk_command::preparation` captures one waiter decision; unbound destinations
+  endpoint. `talkWithInterrupt` captures one waiter decision; unbound destinations
   use the existing foreground observer by default, without a host wake. Notification/waiter
   ownership precedes pull-visible queue publication, so an immediate recipient final cannot
   race notification registration. A timeout releases that waiter and leaves the queue intact;
   recorded offline endpoints retain their separate bounded background-observer policy.
-- `reply_receipt` is the one receipt codec: bounded and validated before storage effects, with
+- `core/receipt.go` is the one receipt codec: bounded and validated before storage effects, with
   malformed receipt, stale revision, unknown identity and uncertain transport as distinct failures.
   Talk renders `<tmt-reply from="…">` with the resolved originator's display name or `unknown`:
   XML-escaped presentation, not authentication.
 
 ## Exchange flow
 
-`request::flow` defines content-free UTC bucket values and bounds; `RequestService`
+`core/exchange_flow.go` defines content-free UTC bucket values and bounds; `RequestService`
 records accepted preparation/final, explicit successful retrieval and effective
-acknowledgment events in their existing transactions. `storage::requests::flow`
+acknowledgment events in their existing transactions. `storage/request_flow.go`
 owns aggregate SQL and bounded pruning inside request housekeeping. Observers and
 notices use ordinary response reads, never the explicit retrieval operation.
 `tmt x flow` reads all local pairs in an observation transaction, without caller
 selection, body loading or housekeeping. The [request contract](../../../../contracts/request-response-v1.md#content-free-exchange-flow)
 owns event cardinality, direction, window rounding, `--bucket` summing
-(`flow::rebucket`, applied after the read) and independent 30-day retention.
+(`core.RebucketExchangeFlow`, applied after the read) and independent 30-day retention.
 
 ## Room and dispatch composition
 
 - The room repository port is the shared CLI/HTTP roster boundary.
-  `ActiveRoomReader` supports active selection, including inside a caller-owned
+  `ports.RoomRepo` supports active selection, including inside a caller-owned
   storage read transaction. Canonical UUIDs are authoritative; exact labels must
   resolve uniquely. Historical UUID lookup retains retired rooms but never
   authorizes new work. Membership mutations and revision-checked retirement use
-  the same `storage::room` IMMEDIATE writer, never unlocked read-modify-write.
+  the same `storage/rooms.go` IMMEDIATE writer, never unlocked read-modify-write.
   The room API adapter owns the CLI/HTTP wire projection; `ls --room` filters
   existing presence rather than acquiring another presence owner.
-- `RequestRecords` rechecks effective recipient membership inside request
+- `RequestService` rechecks effective recipient membership inside request
   preparation, for pane and inbox routes, before cadence or attention writes.
   CLI preflight alone is no atomic fence. Direct `talk --room` names one recipient,
   not a fan-out. Presence, self-reported status and roster membership remain
   distinct; room commands require no extension installation or tmux probe when an
   identity is explicitly selected.
 - Core `dispatch` composes values and normalized audience; its adapter owns strict
-  JSON and intent digests. `storage::dispatch` borrows `TransactionRequests` so
-  `RequestService::enqueue` retains all request SQL/state and one transaction
+  JSON and intent digests. `storage/dispatch.go` uses `prepareRequestRows` so
+  `RequestService` retains all request SQL/state and one transaction
   commits the operation with every accepted/failed recipient attempt. There is
   no nested transaction or second request store. Full-roster dispatch checks
   revision and exact effective UUID audience after immutable replay lookup;
@@ -329,7 +329,7 @@ owns event cardinality, direction, window rounding, `--bucket` summing
 
 ## Request history
 
-- `request::history` owns owner-visible keyset history over canonical attempts,
+- `storage/request_history*.go` owns owner-visible keyset history over canonical attempts,
   not chat storage; its service composes existing retention and attention final
   states. Storage reuses attempt/response decoders. Lists acquire bounded UTF-8
   preview bytes, preserving embedded NUL without loading complete message bodies.
@@ -337,7 +337,7 @@ owns event cardinality, direction, window rounding, `--bucket` summing
   operation lookup and dispatch replay share one immutable ledger decoder, and a
   lookup cannot resubmit. Browser transports own scope checks, not request caches
   or another completion policy.
-- `RequestAttempt.origin` (person, automation, or unknown for a row from before schema 57)
+- `RequestAttempt.Origin` (person, automation, or unknown for a row from before schema 57)
   is set once by the producer: CLI talk/send, `room send` and MCP record a person, only
   `dispatch.create` carries an extension's declared automation. It joins the dispatch intent
   digest only when automation, no operation updates it afterwards, and the history projection
@@ -364,13 +364,13 @@ owns event cardinality, direction, window rounding, `--bucket` summing
   requests have none. First-final acceptance reserves a callback only without a live blocking
   waiter, with process evidence observed outside the transaction and matched against stored waiter
   ownership inside it.
-- `storage::requests::reply_batch` persists fixed windows and members independent of final bodies
+- `storage/reply_notice_batches.go` persists fixed windows and members independent of final bodies
   and X attention. Queued members store no body: only immediate and send-time rendering read it
-  through `notice_context`, which never acknowledges or changes retention. `delivery::notices`
+  through `ReadNoticeContext`, which never acknowledges or changes retention. `output.ReplyNotice`
   sanitizes display fields, quotes the body as data under the channel and paste limits and
   re-derives queued legacy members from request keys.
 - A quiet final (`tmt reply --quiet`, `quiet_responses`, migration 101) is marked in the
-  accepting transaction. `request::digest::hold_originator_notice` always holds its notice, with
+  accepting transaction. `holdOriginatorHint` always holds its notice, with
   or without a Digest. It opens no delivery by itself (`digestOpens` in
   `storage/digest_eligibility.go`) unless it answers a low message whose wait has passed. The
   originator's next checklist or prompt hook (`digest.QuietContext`) hands it over (#6985, #8720).
@@ -378,9 +378,9 @@ owns event cardinality, direction, window rounding, `--bucket` summing
   `tmt result` and the inbox.
 - `digestWaits` in the same file is the one rule for what a member still waits for. Held counts,
   ages, pacing, message state and the unclaimed list derive from it at read time; do not store it.
-- `request::notification::batch` owns the quiet/deadline policy; `reply_notice` composes
+- `awaitReplyNoticeBatch` owns the quiet/deadline policy; `request_notice.go` composes
   enrollment evidence, enqueue, binding-fenced delivery and one-shot settlement;
-  `reply_notice_command` schedules finite detached workers that claim by process-incarnation CAS
+  `notice_worker.go` schedules finite detached workers that claim by process-incarnation CAS
   before waiting, seal batch membership and record per-frame attempt evidence before transport.
 - `storage/direct_notice.go` owns the alternative to typing: for a seat whose hooks reported
   activity in this run it turns a claimed hint, a sealed batch or a `--no-reply` message into a
@@ -395,7 +395,7 @@ owns event cardinality, direction, window rounding, `--bucket` summing
   data; clock reads stay forbidden in core by the architecture guard.
 - An approval-blocked registered frame settles definitely unsent without stopping later frames;
   joined host notices keep the host's single approval result with no input fallback.
-  `HostDriver::input_activity` reports elapsed real key evidence or Unknown; no screen or prompt
+  `replyBatchInputActivity` reports elapsed real key evidence or Unknown; no screen or prompt
   buffer is read as typing.
 - `startNoticeWorker` starts either worker in its own session and waits 3 s for its acknowledgment.
   A late worker is left running, because the batch and timeout claims admit one sender; it goes on
@@ -424,8 +424,8 @@ unit fixtures. A plain package-scoped release build leaves the feature off.
 paths; callers own those inputs. Other ambient filesystem APIs remain outside
 this first discovery slice. CLI fixtures suppress automatic browser opens.
 
-- `ConfigPaths::discover` owns `TMT_HOME` (an exact explicit directory), the default
-  `$XDG_CONFIG_HOME/tmt` or `~/.config/tmt`, and local `tmt.json`. The one-release
+- `home.Resolve` owns `TMT_HOME` (an exact explicit directory) and the default
+  `$XDG_CONFIG_HOME/tmt` or `~/.config/tmt`, and `config.Resolve` local `tmt.json`. The one-release
   default-directory cutover checks the new directory and, when present, its database.
   An absent database permits one no-follow check of the former sibling database; an
   existing former entry refuses with both paths: move the current directory aside
@@ -443,10 +443,10 @@ this first discovery slice. CLI fixtures suppress automatic browser opens.
   ordinary discovery and concurrent completion stay quiet. The DB, WAL and SHM
   remain together, including open file descriptors. Explicit homes and former
   local files are never renamed or read as aliases.
-- **Database basename (#2292).** `ConfigPaths::database` is the one owner of the name: `tmt.db`
+- **Database basename (#2292).** `home.DatabaseIn` is the one owner of the name: `tmt.db`
   when it exists, else `tmux-team.db` when only that exists, else `tmt.db` for a new store, so
   no reader creates an empty database beside an existing one. It is resolved after the directory
-  move, and the #2757 guard counts either name. `storage::rename_database` renames only inside
+  move, and the #2757 guard counts either name. `storage.RenameDatabase` renames only inside
   `tmt upgrade` (hidden `__native-rename-database`, run by the activated executable on every
   completed unpinned upgrade). SQLite proves nothing holds the database: an exclusive lock, with
   no busy wait, fails while any other connection is open, idle WAL ones included. Under that lock
@@ -484,15 +484,15 @@ this first discovery slice. CLI fixtures suppress automatic browser opens.
      (`errNativeDowngrade`); the release before the current one stays in `<prefix>/lib/tmt/releases`.
      Everything written since the copy is lost: messages, members, sessions and settings kept in the store.
 - **Free pages and compaction (#5036).** A store created with `auto_vacuum=NONE` keeps every page
-  it ever used; deletes only grow the free list. `storage::compaction` owns the fix. The one-time
+  it ever used; deletes only grow the free list. `storage/compaction.go` owns the fix. The one-time
   switch to `INCREMENTAL` needs a full `VACUUM`, so it runs only in `tmt upgrade`, after the rename
   (hidden `__native-compact-database`, report key `databaseCompaction`, a 60 s child like the
   rename). It never waits for a writer: busy timeout 0, a `BEGIN IMMEDIATE` probe, then `VACUUM`
   with the same zero wait, so a concurrent writer refuses it (`in-use`, nothing changed) rather
   than queueing. It also refuses unless the filesystem has twice the database's bytes (file plus
   log) free, and reports `absent`, `current`, `compacted` (with bytes before and after) or
-  `refused` with a reason. A refusal never fails the upgrade. `Storage::open` does not compact or
-  change the mode. After the switch, request retention (`delete_retained`, the last step of
+  `refused` with a reason. A refusal never fails the upgrade. `storage.Open` does not compact or
+  change the mode. After the switch, request retention (`reclaimFreePages`, the last step of
   `RequestService` cleanup inside its immediate request transaction, which runs on every request
   read and prepare) also runs `PRAGMA incremental_vacuum(64)` when the free list is not empty, so
   freed pages return to the filesystem while agents run, at most 256 KiB per transaction.
@@ -505,7 +505,7 @@ this first discovery slice. CLI fixtures suppress automatic browser opens.
 - `config::document` uses shared `Document` for set, theme-base and clear: current-byte
   read, known-setting validation through Core settings validation and mutation share one
   directory lock. `ConfigPaths.global_dir` owns lock state, never a project sibling
-  lock. `json_document` preserves unknown fields, number compatibility and raw object
+  lock. `config.Document` preserves unknown fields, number compatibility and raw object
   order; publication preserves permissions. Shared failures keep their consequence
   and retry instruction in the existing envelope. `init` creates the local file as
   `{}\n` exclusively and refuses existing paths. The three `defaults.*` settings are
@@ -526,31 +526,31 @@ this first discovery slice. CLI fixtures suppress automatic browser opens.
 
 ## Digest checklist delivery
 
-`request::digest` is the UUID delivery policy and ordered reference/claim contract;
+`core/digest.go` is the UUID delivery policy and ordered reference/claim contract;
 `RequestService` serializes policy CAS, held publication, notice admission and
 checklist membership. Schema 49 adds policy, delivery metadata, held-reference and
 sealed-checklist tables, each with complete change-cursor coverage. Prompt/final
 owners and retention stay unchanged. Persisted `focus_*` table/index names remain
-internal storage spellings. `storage::requests::digest` owns bounded SQL,
+internal storage spellings. `storage/digest*.go` owns bounded SQL,
 including empty settled-checklist pruning in existing request housekeeping.
 Schema 51 adds idle due-now watermarks, immutable arrival usage observations and
 successful-delivery counters that survive checklist cleanup. The adapter snapshots
 stored usage through its remembered driver's reader; no provider refresh or external
-I/O occurs in the holding transaction. `api::digest` and the Digest adapter project
+I/O occurs in the holding transaction. `api/digest*.go` and the Digest adapter project
 the trusted local consumer seam; the owning local API contract defines stats,
 legacy-counter provenance and the difference between idle and turn-boundary eligibility.
 Schema 107 extends the same seat counter with [discipline messages](../../../../extensions/tmt-digest/contracts/digest-v1.md#discipline-reminders).
 The winning terminal transition updates the counter through the common settlement
 writer, including the separate stale Stop path. Fitting precedes selection.
 Schema 94 adds `focus_items.phase_at_arrival`: the recipient's verified driver
-activity phase (`requests::delivery::activity`) read in the holding transaction,
-null when unknown. It also adds `wake_turns` (`consumption_history::wake_turns`,
+activity phase (`digestArrival`) read in the holding transaction,
+null when unknown. It also adds `wake_turns` (`openWakeTurn`,
 #6453): one row per main-session turn that opened a `request_turns` row, keyed by
 identity and start. The runtime-observation transaction keeps the start read's
 bucket as `baseline` and, at `Ended`, the identity's fine-bucket sum over the turn
 less that baseline, with the per-model split; `measured` needs both reads and full
 coverage between them. A turn without an end closes unmeasured at the next start.
-Rows are pruned 30 days after they end (`WAKE_TURN_RETENTION_MS`, Digest's decision
+Rows are pruned 30 days after they end (`wakeTurnRetention`, Digest's decision
 history) by the closing transaction, advance no cursor and are read only through
 `digest.wakeTurns`. Prices stay in the Digest extension.
 `digest.wakeTurns` and `digest.rhythm` find each turn's requests through
@@ -558,7 +558,7 @@ history) by the closing transaction, advance no cursor and are read only through
 history. The index holds `request_id` to be covering: with `started_ms` alone SQLite still
 starts the rhythm read from the recipient.
 
-`storage::hook_queue` owns the independently versioned, private WAL `hook-writes.db`.
+`storage/hook_queue.go` owns the independently versioned, private WAL `hook-writes.db`.
 Core initialization provisions it under the existing main initialization writer,
 before publishing the receipt migration; ordinary opens repair a missing queue,
 leaving incompatible existing queues untouched. Hooks only open/check the queue;
@@ -605,9 +605,9 @@ A distinct final survives a missing prompt boundary without changing newer turn 
 Separate continuations retain separate ids. A pre-upgrade turn without a batch gets a provisional id; queue serialization
 shares it across Stops even after acknowledgment, and ingestion creates it without
 displacing a newer turn. Retirement or a missing previously recorded batch leaves a
-durable failure receipt. `storage::responses::capture` owns the shared terminal disposition
-for queued and bounded direct capture. A verified text-bearing `NoAdmittedStart` or
-`NotApplicable` with a still-owned recorded batch appends a `worker_error` failure there,
+durable failure receipt. `commitHookFinal` owns the shared terminal disposition
+for queued and bounded direct capture. A verified text-bearing `HookCaptureNoAdmittedStart` or
+`HookCaptureNotApplicable` with a still-owned recorded batch appends a `worker_error` failure there,
 unless exact retained-text replay is proven. The same transaction writes the existing
 event receipt: an event replay adds nothing, while distinct misses in one batch remain
 separate entries. Historical failure placement changes no newer activity, batch or
@@ -647,7 +647,7 @@ admission's response, so it cannot store that text as an answer. It does not imp
 the new visible-failure disposition; the guarantee requires the updated consumer.
 
 After capture commits, the flusher owns only the existing Stop consented usage sampling
-and `commit_observation`, preserving consent and transcript-source fences. Failures remain
+and `CommitHookUsage`, preserving consent and transcript-source fences. Failures remain
 silent optional telemetry. Stop skips transient launch-learning progress writes and carries
 its terminal diagnostic in the same capture event; the flusher retains the existing launch
 and owner checks. Its batch fence is checked inside the diagnostic transaction, so a
@@ -656,13 +656,13 @@ binding fence and fresh preferences in one snapshot before its existing CAS; opt
 metadata cannot crowd the supplied final out of the bounded event. Other hooks,
 activity/usage and session-learning producers keep their existing policies.
 
-`storage::capture_batches` stores correlation and committed ordering over existing request and
+`capture_batches` stores correlation and committed ordering over existing request and
 response bodies. Each admitted turn start creates the input batch, even when the
 provider supplies no prompt text; verified folded deliveries and Digest continuation
 inputs join it. Shared checklist and transport claims reserve invisible
 input positions before publication; explicit prompt confirmation joins idle inputs to their new batch. Every final has its own response id; a passthrough keeps its
 first answer's id. Later finals share the batch without replacing that answer. Session/binding
-changes never transfer batch authority. `api::timeline` reads the ordered storage projection;
+changes never transfer batch authority. `ops_response_timeline.go` reads the ordered storage projection;
 Ops owns rendering, with no inferred time/text grouping. The
 [local API contract](../../../../contracts/extension-api.md#ordered-captured-conversation)
 owns paging, retention, explicit unavailable states and wire shapes. Retirement removes captured
