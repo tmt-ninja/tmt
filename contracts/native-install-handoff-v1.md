@@ -170,9 +170,12 @@ negotiation, never a missing-item apply. Other probe failures refuse the phase. 
 without `--complete` retain the preceding plan/result and progress contracts unchanged.
 
 The version-2 plan has exactly `version: 2`, `installed` (the legacy plan), `missing` and
-`providers`. Each missing row identifies an official `product`, `action` (`install` or `skills`),
+`providers`. Each missing row identifies an official `product`, `action` (normally `install` or `skills`),
 `version` when pending, `status`, Boolean `selected` and exact `hint`; new installations declare
-`channel: "alpha"`. Failed previews carry `message`. Provider rows identify `provider`, `status`,
+`channel: "alpha"`. For `page` only, `replace` binds the verified `colab` version in `previous`
+and its `alpha` or `stable` channel. After publication, `resume` binds the same fields
+and the installed Page version. Both actions require the same approval as installation.
+Failed previews carry `message`. Provider rows identify `provider`, `status`,
 Boolean `selected` and exact supported `hint`; pending rows include skill names/paths and hook
 paths, stable launcher, input/output hashes, event scope and usage choice. Settings bodies are
 never transferred. There are at most the official-product count of missing rows and 16 provider
@@ -192,7 +195,7 @@ input bytes and scope are checked again, and new Core skill links require contin
 its installer lock. Missing products reuse the verified installer in the managed CLI's prefix,
 select exact approved release bytes without a pin, and require continued absence under the
 activation lock. Skills-only retry uses its captured verified release. No services or provider
-applications are started. Remote is installed before Colab; unavailable Remote blocks Colab only.
+applications are started. Remote precedes Page. Unavailable Remote blocks Page only.
 Ordinary independent failures keep successful work and continue. Root upgrade keeps its
 invocation interrupt guard through apply and forwards the first Ctrl-C as SIGINT to the owned
 child group. The child stops at its checkpoints, skips later items and reports completed outcomes.

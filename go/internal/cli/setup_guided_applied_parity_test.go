@@ -239,4 +239,4 @@ func TestGuidedSetupAppliedMatchesNative(t *testing.T) {
 
 // uninstallExtensionProductNames are the official extensions guided setup
 // offers, in native's product order.
-var uninstallExtensionProductNames = []string{"ops", "remote", "colab", "digest"}
+var uninstallExtensionProductNames = []string{"ops", "remote", "page", "digest"}

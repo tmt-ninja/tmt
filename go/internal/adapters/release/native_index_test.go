@@ -332,9 +332,9 @@ func TestLatestExtensionVersionUsesOnlyFixtureMetadata(t *testing.T) {
 }
 
 func TestAcquireExtensionUsesOnlyFixtureTransport(t *testing.T) {
-	const product = "colab"
+	const product = "page"
 	const target = "aarch64-apple-darwin"
-	const name = "tmt-colab-" + target + ".tar.gz"
+	const name = "tmt-page-" + target + ".tar.gz"
 	for _, tc := range []struct {
 		name          string
 		channel       NativeChannel
@@ -405,22 +405,22 @@ func TestAcquireExtensionUsesOnlyFixtureTransport(t *testing.T) {
 				archiveNames = append(archiveNames, "alternate.tar.gz")
 			}
 			manifest := marshal(map[string]any{"artifacts": artifacts,
-				"releases": []map[string]any{{"app_name": "tmt-colab", "app_version": publishedVersion, "artifacts": archiveNames}}})
+				"releases": []map[string]any{{"app_name": "tmt-page", "app_version": publishedVersion, "artifacts": archiveNames}}})
 			identity := nativeIdentity{SchemaVersion: 1, Product: product, Tag: tag, Version: version}
 			record := nativeRecord{nativeIdentity: identity, ReleaseID: 19, SourceSHA: strings.Repeat("a", 40),
 				Manifest: asset(nativeManifestName, manifest), Archives: make(map[string]nativeAsset)}
 			for _, nativeTarget := range nativeTargets {
-				record.Archives[nativeTarget] = asset("tmt-colab-"+nativeTarget+".tar.gz", compressed)
+				record.Archives[nativeTarget] = asset("tmt-page-"+nativeTarget+".tar.gz", compressed)
 			}
 			switch tc.defect {
 			case "missing target":
 				delete(record.Archives, nativeTargets[1])
 			case "retired target":
-				record.Archives[RetiredTarget] = asset("tmt-colab-"+RetiredTarget+".tar.gz", compressed)
+				record.Archives[RetiredTarget] = asset("tmt-page-"+RetiredTarget+".tar.gz", compressed)
 			case "retired target malformed":
 				record.Archives[RetiredTarget] = asset("other.tar.gz", compressed)
 			case "unknown target":
-				record.Archives["riscv64gc-unknown-linux-musl"] = asset("tmt-colab-riscv64gc-unknown-linux-musl.tar.gz", compressed)
+				record.Archives["riscv64gc-unknown-linux-musl"] = asset("tmt-page-riscv64gc-unknown-linux-musl.tar.gz", compressed)
 			}
 			recordBody := marshal(record)
 			pointer := marshal(nativePointer{nativeIdentity: identity, Channel: tc.channel, Sequence: 1,

@@ -41,12 +41,12 @@ const (
 
 // releaseNotice is what a person reads when the serve could not move by itself.
 func releaseNotice(running, installed string) string {
-	return "Colab " + installed + " is installed, but " + running + " is still running: the new release did not pass its checks. Run tmt colab stop, then tmt colab serve --background."
+	return "Pages " + installed + " is installed, but " + running + " is still running: the new release did not pass its checks. Run tmt page stop, then tmt page serve --background."
 }
 
 var versionPattern = regexp.MustCompile(`^[a-zA-Z0-9.+-]{1,64}$`)
-var invalidRelease = errors.New("invalid installed Colab release")
-var errReleasePaused = errors.New("the installed Colab release is checked again later")
+var invalidRelease = errors.New("invalid installed Pages release")
+var errReleasePaused = errors.New("the installed Pages release is checked again later")
 
 // TrackRelease watches only the install layout. Neither a development
 // executable nor a relocated copy selects programs from a user's PATH.
@@ -60,7 +60,7 @@ func (s *Server) TrackRelease(exe, version string, jsonOutput bool, warnings io.
 	}
 	parent := filepath.Dir(path)
 	releases := filepath.Dir(parent)
-	if filepath.Base(path) == "tmt-colab" && filepath.Base(releases) == "releases" && filepath.Base(filepath.Dir(releases)) == "tmt-colab" {
+	if filepath.Base(path) == "tmt-page" && filepath.Base(releases) == "releases" && filepath.Base(filepath.Dir(releases)) == "tmt-page" {
 		s.releaseInfo.directory = parent
 	}
 }
@@ -112,7 +112,7 @@ func owned(dir *os.File, name string, max int64) (*os.File, error) {
 		return nil, err
 	}
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || !sys.FileOwnedByEffectiveUser(info) || info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky|0022) != 0 || info.Size() == 0 || info.Size() > max || name == "tmt-colab" && info.Mode().Perm()&0111 == 0 {
+	if err != nil || !info.Mode().IsRegular() || !sys.FileOwnedByEffectiveUser(info) || info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky|0022) != 0 || info.Size() == 0 || info.Size() > max || name == "tmt-page" && info.Mode().Perm()&0111 == 0 {
 		file.Close()
 		return nil, invalidRelease
 	}
@@ -147,7 +147,7 @@ func (r *release) selected(ctx context.Context) (*candidate, error) {
 	if value.Version == r.version {
 		return nil, nil
 	}
-	c := &candidate{filepath.Join(active, "tmt-colab"), value.Version, value.Hashes["tmt-colab"]}
+	c := &candidate{filepath.Join(active, "tmt-page"), value.Version, value.Hashes["tmt-page"]}
 	// Keep reporting a failed preflight, but do not rehash the executable and
 	// run it on every watcher tick.
 	r.mu.Lock()
@@ -159,7 +159,7 @@ func (r *release) selected(ctx context.Context) (*candidate, error) {
 	if len(c.digest) != 64 {
 		return c, invalidRelease
 	}
-	file, err := owned(dir, "tmt-colab", 512<<20)
+	file, err := owned(dir, "tmt-page", 512<<20)
 	if err != nil {
 		return c, err
 	}

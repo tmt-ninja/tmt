@@ -18,19 +18,19 @@ func TestGuidedExtensionSelectionMatchesNative(t *testing.T) {
 	plan := guidedExtensionPlan{
 		{product: "ops", selected: true},
 		{product: "remote", selected: true},
-		{product: "colab", selected: true},
+		{product: "page", selected: true},
 		{product: "digest", selected: true},
 	}
-	if reason := plan.toggle("remote"); reason != "Colab was unchecked because it needs Remote." ||
+	if reason := plan.toggle("remote"); reason != "The page extension was unchecked because it needs Remote." ||
 		plan[1].selected || plan[2].selected || !plan[0].selected || !plan[3].selected {
 		t.Fatalf("uncheck Remote: %q %+v", reason, plan)
 	}
-	if reason := plan.toggle("colab"); reason != "Remote was checked because Colab needs it." ||
+	if reason := plan.toggle("page"); reason != "Remote was checked because the page extension needs it." ||
 		!plan[1].selected || !plan[2].selected {
-		t.Fatalf("check Colab: %q %+v", reason, plan)
+		t.Fatalf("check Page: %q %+v", reason, plan)
 	}
-	if reason := plan.toggle("colab"); reason != "" || !plan[1].selected || plan[2].selected {
-		t.Fatalf("uncheck Colab: %q %+v", reason, plan)
+	if reason := plan.toggle("page"); reason != "" || !plan[1].selected || plan[2].selected {
+		t.Fatalf("uncheck Page: %q %+v", reason, plan)
 	}
 	before := append(guidedExtensionPlan(nil), plan...)
 	if reason := plan.toggle("squad"); reason != "" || !reflect.DeepEqual(before, plan) {
@@ -79,7 +79,7 @@ func TestGuidedExtensionPreviewMatchesNative(t *testing.T) {
 	writeExtensionPlanRelease(t, prefix, "remote", "tmt-remote", "", executable)
 	lock := filepath.Join(prefix, "lib", "tmt-remote", "install.lock")
 	must(os.WriteFile(lock, nil, 0600))
-	partial := writeExtensionPlanRelease(t, prefix, "colab", "tmt-colab", "", executable)
+	partial := writeExtensionPlanRelease(t, prefix, "page", "tmt-page", "", executable)
 	must(os.Remove(partial))
 
 	check := func(t *testing.T, wantRows, wantDiagnostics []string) guidedExtensionPlan {
@@ -107,14 +107,14 @@ func TestGuidedExtensionPreviewMatchesNative(t *testing.T) {
 		}
 		return plan
 	}
-	const partialNotice = "colab has an activation but missing command links. Finish removal with: tmt extension rm colab --yes"
+	const partialNotice = "page has an activation but missing command links. Finish removal with: tmt extension rm page --yes"
 	rows := []string{
 		"[x] ops     installed; bundled skills need setup", "[x] remote  " + version + " ready",
-		"[x] colab (needs remote) needs attention; existing installation will be preserved",
+		"[x] page (needs remote) needs attention; existing installation will be preserved",
 		"[x] digest  install with bundled skills",
 	}
 	first := check(t, rows, []string{partialNotice})
-	for _, name := range []string{"ops", "colab", "digest"} {
+	for _, name := range []string{"ops", "page", "digest"} {
 		first.toggle(name)
 	}
 	if !first.current() || !first[1].selected {

@@ -329,7 +329,7 @@ func localExtensionArchiveInventory(raw jsontext.Value, product, binary string) 
 		switch {
 		case path == "skills":
 			result.skills = true
-		case product == "colab" && path == "dist-hosted":
+		case product == "page" && path == "dist-hosted":
 			result.hosted = true
 		case path == extensionUsesFile, slices.Contains(required, path):
 			result.required = append(result.required, path)

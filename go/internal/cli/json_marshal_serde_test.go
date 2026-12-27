@@ -66,7 +66,7 @@ func TestDiscoverySourceKeepsSerdeEscapes(t *testing.T) {
 
 // The row of a failed phase is a member of `upgrade --json`.
 func TestFailedUpgradeRowKeepsSerdeEscapes(t *testing.T) {
-	row := string(extensionUpgradePhaseFailure("colab", errors.New("read <stdin> & stop.")))
+	row := string(extensionUpgradePhaseFailure("page", errors.New("read <stdin> & stop.")))
 	if !strings.Contains(row, "read <stdin> & stop.") || strings.Contains(row, `\u00`) {
 		t.Fatalf("%s", row)
 	}
@@ -77,7 +77,7 @@ func TestFailedUpgradeRowKeepsSerdeEscapes(t *testing.T) {
 // writes it and of over 1800 with each written as six.
 func TestProgressLineBoundCountsSerdeBytes(t *testing.T) {
 	var out bytes.Buffer
-	sender := &extensionProgressSender{output: &out, product: "colab"}
+	sender := &extensionProgressSender{output: &out, product: "page"}
 	sender.send(extensionProgressEvent{Kind: "selected", Version: strings.Repeat("&", 300)})
 	if sender.disabled || !strings.Contains(out.String(), strings.Repeat("&", 300)) {
 		t.Fatalf("disabled=%t line of %d bytes", sender.disabled, out.Len())

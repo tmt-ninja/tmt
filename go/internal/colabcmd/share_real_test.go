@@ -94,9 +94,9 @@ func TestAPersonSharesAPageAndTakesItHome(t *testing.T) {
 
 	// An agent shares nothing and gets no address.
 	c.person = func() bool { return false }
-	refuse("HUMAN_REQUIRED", "tmt colab share start "+id+" --workspace home --yes", "share", "start", id, "--workspace", "home", "--yes")
-	refuse("HUMAN_REQUIRED", "tmt colab share address "+id+" --view --mcp 'Robin R'", "share", "address", id, "--view", "--mcp", "Robin R")
-	refuse("HUMAN_REQUIRED", "tmt colab share stop "+id, "share", "stop", id)
+	refuse("HUMAN_REQUIRED", "tmt page share start "+id+" --workspace home --yes", "share", "start", id, "--workspace", "home", "--yes")
+	refuse("HUMAN_REQUIRED", "tmt page share address "+id+" --view --mcp 'Robin R'", "share", "address", id, "--view", "--mcp", "Robin R")
+	refuse("HUMAN_REQUIRED", "tmt page share stop "+id, "share", "stop", id)
 
 	c.person = func() bool { return true }
 	refuse("COLAB_CONFIRMATION_REQUIRED", "the workspace home ("+service.Address()+"): 1 page, 0 pictures, 0 files, 0 bytes", "share", "start", id)
@@ -186,7 +186,7 @@ func TestAPersonOpensAPageWhoseServiceHasANewFolder(t *testing.T) {
 	shareServiceAt(t, c.exe, n) // the same address, with another key
 	refuse("COLAB_SHARE_LOST", "share stop "+id+" --keep-local", "share", "stop", id)
 	c.person = func() bool { return false }
-	refuse("HUMAN_REQUIRED", "tmt colab share stop "+id+" --keep-local --yes", "share", "stop", id, "--keep-local", "--yes")
+	refuse("HUMAN_REQUIRED", "tmt page share stop "+id+" --keep-local --yes", "share", "stop", id, "--keep-local", "--yes")
 	c.person = func() bool { return true }
 	refuse("COLAB_CONFIRMATION_REQUIRED", "all that was written since the page was shared", "share", "stop", id, "--keep-local")
 	refuse("COLAB_SHARED", "share stop "+id, "block", "insert", id, "--type", "paragraph", "--text", "No.")

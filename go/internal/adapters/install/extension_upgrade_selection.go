@@ -5,12 +5,14 @@ package install
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -40,6 +42,63 @@ func InspectExtensionUpgradePresence(prefix, product string) (bool, error) {
 	default:
 		return false, errors.New(sys.NativeFileErrorText(err))
 	}
+}
+
+// PreviousPageExtension reads the former installation without making it a selectable product.
+// A missing command with a current link can be an interrupted removal.
+func PreviousPageExtension(prefix string) (ExtensionInstallation, error) {
+	present, err := InspectExtensionUpgradePresence(prefix, "colab")
+	if !present && !errors.Is(err, ErrExtensionCommandMissing) {
+		return ExtensionInstallation{Missing: err == nil}, err
+	}
+	old, err := inspectExtensionReceipt(prefix, "colab")
+	if err != nil {
+		return ExtensionInstallation{}, fmt.Errorf("Cannot verify the former colab installation: %w", err)
+	}
+	return ExtensionInstallation{Version: &old.versionText, Channel: &old.channel, Pinned: old.pinned}, nil
+}
+
+// ReplacePageExtension installs first. Both product locks protect skill transfer and
+// ordinary deactivation. The shared data directory and serving lease never move.
+func ReplacePageExtension(ctx context.Context, root home.Root, prefix, running, previous, version string,
+	channel release.NativeChannel, resume bool, acquire release.ExtensionArchiveAcquirer, observe func(release.NativeProgress)) error {
+	if flavor.Trial {
+		return ErrTrialInstallation
+	}
+	old, err := PreviousPageExtension(prefix)
+	if err != nil {
+		return err
+	}
+	if old.Missing || old.Pinned != nil || *old.Version != previous || *old.Channel != string(channel) ||
+		(channel != release.NativeAlpha && channel != release.NativeStable) {
+		return ErrExtensionUpgradePlanChanged
+	}
+	if err := admitExtensionChannel(version, channel); err != nil {
+		return err
+	}
+	if !resume {
+		if _, err := installPublishedExtension(ctx, "page", prefix, &version, channel, running, acquire, nil, true, observe); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	page := ReadExtensionInstallation(prefix, "page", running)
+	if page.Version == nil || *page.Version != version || *page.Channel != string(channel) || page.Pinned != nil ||
+		page.CLI != nil && !page.CLI.Compatible {
+		return ErrExtensionUpgradePlanChanged
+	}
+	var finishErr error
+	err = page.WithActiveSkills(prefix, "page", func(bundle []OwnedSkill) {
+		_, finishErr = deactivateExtension(ctx, "colab", prefix, func(live installedExtensionReceipt) error {
+			if live.pinned != nil || live.versionText != previous || live.channel != string(channel) {
+				return ErrExtensionUpgradePlanChanged
+			}
+			return movePageSkills(root, bundle)
+		})
+	})
+	return errors.Join(err, finishErr)
 }
 
 type ExtensionPinAction uint8

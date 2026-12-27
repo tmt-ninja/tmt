@@ -989,14 +989,14 @@ func TestExtensionAffectsNamesOnlyCurrentlyWorkingFeatures(t *testing.T) {
 
 	// Native uses_tests::removal_and_exact_versions_name_only_features_that_stop_working,
 	// extended to pin product/declaration order and ignore an already unavailable use.
-	publishFixture("colab", "0.1.0-alpha.2", `{"version":1,"uses":[
+	publishFixture("page", "0.1.0-alpha.2", `{"version":1,"uses":[
 		{"feature":"browser-access","label":"Browser access","extension":"remote","requires":">=0.1.0-alpha.1"}
 	]}`)
 	if got := extensionAffects(prefix, "remote", ""); len(got) != 0 {
 		t.Fatalf("missing Remote affects = %+v", got)
 	}
 	publishFixture("remote", "0.1.0-alpha.2", "")
-	want := []install.ExtensionAffectedUse{{Extension: "colab", Feature: "browser-access", Label: "Browser access"}}
+	want := []install.ExtensionAffectedUse{{Extension: "page", Feature: "browser-access", Label: "Browser access"}}
 	for _, tc := range []struct {
 		target, replacement string
 		want                []install.ExtensionAffectedUse
@@ -1033,7 +1033,7 @@ func TestExtensionAffectsNamesOnlyCurrentlyWorkingFeatures(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	args := []string{"extension", "upgrade", "remote", "--prefix", prefix, "--to=0.1.0-alpha.0", "--json"}
 	code := app.run(t.Context(), args, &stdout, &stderr)
-	wantWarning := "Update the remote extension. This stops ops's First declaration, ops's Second declaration, colab's Browser access from working"
+	wantWarning := "Update the remote extension. This stops ops's First declaration, ops's Second declaration, page's Browser access from working"
 	if code != 1 || !strings.Contains(stdout.String(), "EXTENSION_CONSENT_REQUIRED") ||
 		!strings.Contains(stdout.String(), wantWarning) || stderr.Len() != 0 {
 		t.Fatalf("exact upgrade consent = %d %s %s", code, &stdout, &stderr)
@@ -1130,7 +1130,7 @@ func TestExtensionRemoveConsentAndOwnedSkills(t *testing.T) {
 				return targets
 			}
 			targets := owned("ops", "ops-exact", "ops-edited", "ops-foreign")
-			other := owned("colab", "colab-private")["colab-private"]
+			other := owned("page", "page-private")["page-private"]
 			for _, file := range []string{"extension-hooks.json", "private-extension-data"} {
 				if err := os.WriteFile(filepath.Join(global, file), []byte(file), 0600); err != nil {
 					t.Fatal(err)
@@ -1224,7 +1224,7 @@ func TestExtensionRemoveConsentAndOwnedSkills(t *testing.T) {
 					t.Fatalf("entry still present %s (%v)", path, err)
 				}
 			}
-			for path, want := range map[string]string{editedFile: "locally edited", foreign: "foreign", filepath.Join(other, "SKILL.md"): "private colab-private"} {
+			for path, want := range map[string]string{editedFile: "locally edited", foreign: "foreign", filepath.Join(other, "SKILL.md"): "private page-private"} {
 				if body, err := os.ReadFile(path); err != nil || string(body) != want {
 					t.Fatalf("retained target %s = %q (%v)", path, body, err)
 				}
@@ -1235,7 +1235,7 @@ func TestExtensionRemoveConsentAndOwnedSkills(t *testing.T) {
 				}
 			}
 			owners, err = skills.ReadOwners(global)
-			if err != nil || len(owners) != 1 || owners["colab-private"].Owner != "colab" {
+			if err != nil || len(owners) != 1 || owners["page-private"].Owner != "page" {
 				t.Fatalf("retained owners = %+v (%v)", owners, err)
 			}
 			if !maps.Equal(beforeRelease, snapshotInstallFixture(t, retained)) {
@@ -1530,7 +1530,7 @@ func TestExtensionUpgradeRefreshesOnlyOwnedSkills(t *testing.T) {
 			}
 			if tc != "pinned" && tc != "unowned" {
 				own("ops", "old", "edited", "same", "unrelated")
-				own("colab", "transferred")
+				own("page", "transferred")
 				if err := os.WriteFile(filepath.Join(parent, "edited", "SKILL.md"), []byte("local edit"), 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -1569,14 +1569,14 @@ func TestExtensionUpgradeRefreshesOnlyOwnedSkills(t *testing.T) {
 				}
 				// That bundle includes transferred, so make it an existing ops
 				// claim for the unchanged scenario.
-				if _, err := install.RemoveOwnedSkills(root, "colab", nil); err != nil {
+				if _, err := install.RemoveOwnedSkills(root, "page", nil); err != nil {
 					t.Fatal(err)
 				}
 				own("ops", "transferred")
 			}
 			var claimBytes []byte
 			if tc == "warning" {
-				own("colab", "new")
+				own("page", "new")
 				claimBytes, err = os.ReadFile(filepath.Join(global, skills.OwnersFile))
 				if err != nil {
 					t.Fatal(err)
@@ -1667,7 +1667,7 @@ func TestExtensionUpgradeRefreshesOnlyOwnedSkills(t *testing.T) {
 			}
 			if tc == "warning" {
 				if report.Skills.Status != "warning" || len(report.Skills.Removed) != 0 ||
-					len(report.Skills.Published) != 0 || !strings.Contains(stdout.String(), "colab") {
+					len(report.Skills.Published) != 0 || !strings.Contains(stdout.String(), "page") {
 					t.Fatalf("publication failure retired previous skills: %s", &stdout)
 				}
 				if _, err := os.Readlink(filepath.Join(parent, "old")); err != nil {
@@ -2142,8 +2142,8 @@ func TestStandaloneExtensionReportNativeJSONOrder(t *testing.T) {
 				warning: bindingFailure("EXTENSION_SKILLS_FAILED", "Private warning", 1),
 			}
 			r.restartHint = "Restart companion"
-			r.affects = []install.ExtensionAffectedUse{{Extension: "colab", Feature: "test", Label: "Example"}}
-		}, common + `"skippedPinned":false,"executable":"/fixture/bin/tmt-ops","skills":{"status":"warning","available":["tmt-ops"],"published":[],"removed":[],"warning":{"code":"EXTENSION_SKILLS_FAILED","message":"Private warning"}},"restartHint":"Restart companion","affects":[{"extension":"colab","feature":"test","label":"Example"}]}`},
+			r.affects = []install.ExtensionAffectedUse{{Extension: "page", Feature: "test", Label: "Example"}}
+		}, common + `"skippedPinned":false,"executable":"/fixture/bin/tmt-ops","skills":{"status":"warning","available":["tmt-ops"],"published":[],"removed":[],"warning":{"code":"EXTENSION_SKILLS_FAILED","message":"Private warning"}},"restartHint":"Restart companion","affects":[{"extension":"page","feature":"test","label":"Example"}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			report := base
@@ -2168,8 +2168,8 @@ func TestExtensionRemoveAndHooksDisableNativeJSONOrder(t *testing.T) {
 		{"removed with affected uses", extensionRemoveReport{
 			name: "remote", changed: true,
 			skills:  install.OwnedRemoval{Removed: []string{"/fixture/old"}, Kept: []string{"/fixture/active"}},
-			affects: []install.ExtensionAffectedUse{{Extension: "colab", Feature: "links", Label: "Links"}},
-		}, `{"extension":"remote","installed":false,"changed":true,"skillsRemoved":["/fixture/old"],"skillsKept":["/fixture/active"],"kept":["releases","hookConsent"],"affects":[{"extension":"colab","feature":"links","label":"Links"}]}`},
+			affects: []install.ExtensionAffectedUse{{Extension: "page", Feature: "links", Label: "Links"}},
+		}, `{"extension":"remote","installed":false,"changed":true,"skillsRemoved":["/fixture/old"],"skillsKept":["/fixture/active"],"kept":["releases","hookConsent"],"affects":[{"extension":"page","feature":"links","label":"Links"}]}`},
 		{"already removed", extensionRemoveReport{
 			name: "remote", skills: install.OwnedRemoval{Removed: []string{}, Kept: []string{}},
 		}, `{"extension":"remote","installed":false,"changed":false,"skillsRemoved":[],"skillsKept":[],"kept":["releases","hookConsent"]}`},

@@ -274,16 +274,16 @@ interface Upgrade {
 async function attachedUpgrade(world: AcceptanceWorld): Promise<Upgrade> {
   world.linkExtensions();
   await startRemoteOnly(world);
-  const lib = path.join(world.root, 'lib/tmt-colab');
+  const lib = path.join(world.root, 'lib/tmt-page');
   const old = path.join(lib, 'releases/old');
   const next = path.join(lib, 'releases/next');
   fs.mkdirSync(old, { recursive: true });
   fs.mkdirSync(next);
-  fs.copyFileSync(world.binaries.colab, path.join(old, 'tmt-colab'));
-  fs.chmodSync(path.join(old, 'tmt-colab'), 0o755);
+  fs.copyFileSync(world.binaries.colab, path.join(old, 'tmt-page'));
+  fs.chmodSync(path.join(old, 'tmt-page'), 0o755);
   fs.writeFileSync(path.join(old, 'receipt.json'), JSON.stringify({ version: 'running-fixture' }));
   fs.symlinkSync('releases/old', path.join(lib, 'current'));
-  const colab = world.spawn('installed-colab', path.join(old, 'tmt-colab'), [
+  const colab = world.spawn('installed-colab', path.join(old, 'tmt-page'), [
     'serve',
     '--json',
     '--no-open',
@@ -313,12 +313,12 @@ if [ "$2" = '--upgrade-check' ]; then printf '%s\\n' ${word(JSON.stringify(prepa
 while [ ! -e ${word(gate)} ]; do sleep 0.2; done
 exec ${word(world.binaries.colab)} "$@"
 `;
-      fs.writeFileSync(path.join(next, 'tmt-colab'), program, { mode: 0o755 });
+      fs.writeFileSync(path.join(next, 'tmt-page'), program, { mode: 0o755 });
       fs.writeFileSync(
         path.join(next, 'receipt.json'),
         JSON.stringify({
           version: prepared.version,
-          file_sha256: { 'tmt-colab': createHash('sha256').update(program).digest('hex') },
+          file_sha256: { 'tmt-page': createHash('sha256').update(program).digest('hex') },
         }),
       );
       fs.unlinkSync(path.join(lib, 'current'));

@@ -199,7 +199,10 @@ func reviewUpgradeOffers(screen upgradeTerminal, out io.Writer, plan *completeEx
 	labels := make([]string, 0, len(plan.missing)+len(plan.providers))
 	for _, row := range plan.missing {
 		label := fmt.Sprintf("%s: %s %s (bundled skills included)", row["product"], row["action"], upgradeScopeText(row, "version", "unknown"))
-		if row["product"] == "colab" {
+		if previous, ok := row["previous"].(string); ok {
+			label = fmt.Sprintf("Replace colab %s with page %s on %s and move its managed skills", previous, row["version"], row["channel"])
+		}
+		if row["product"] == "page" {
 			label += "; needs remote"
 		}
 		labels = append(labels, label)

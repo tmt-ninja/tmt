@@ -2,7 +2,7 @@
 
 How an extension's `serve` command starts in the background, hands over readiness and stops. It
 applies to every product that runs a long-lived local serve (today `tmt remote serve` and
-`tmt colab serve`) and is implemented once by the
+`tmt page serve`) and is implemented once by the
 [`extserve`](../go/internal/adapters/extserve) Go package. A product
 contract states only what it adds: its readiness record, its codes and wording, its limits and its
 failure-record phases.

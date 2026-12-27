@@ -471,8 +471,8 @@ func extensionUpgradeRestartHint(product, version string) string {
 	switch product {
 	case "ops":
 		return fmt.Sprintf("If an Ops board is open, restart it to use ops %s.", version)
-	case "colab":
-		return fmt.Sprintf("If Colab serve is running, restart it to use colab %s.", version)
+	case "page":
+		return fmt.Sprintf("If tmt page serve is running, restart it to use page %s.", version)
 	default:
 		return ""
 	}

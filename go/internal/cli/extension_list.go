@@ -26,7 +26,7 @@ type extensionProduct struct {
 var officialExtensions = []extensionProduct{
 	{name: "ops", description: "Add the terminal workspace", explore: "Explore the terminal workspace"},
 	{name: "remote", description: "Add browser connections and cloud setup", explore: "Explore browser connections and cloud setup"},
-	{name: "colab", description: "Add browser spaces; needs remote", explore: "Explore browser spaces", dependencies: []string{"remote"}},
+	{name: "page", description: "Add browser spaces; needs remote", explore: "Explore browser spaces", dependencies: []string{"remote"}},
 	{name: "digest", description: "Add batched agent attention", explore: "Explore batched agent attention"},
 }
 
@@ -271,7 +271,7 @@ func extensionListActions(rows []extensionListRow, recovery []extensionAction, p
 		return row.Installed && row.onPath && row.Update == "current" && row.Status == "" && len(row.ShadowedBy) == 0 &&
 			(row.CLI == nil || row.CLI.Compatible)
 	}
-	readyColab := slices.ContainsFunc(rows, func(row extensionListRow) bool { return row.Name == "colab" && ready(row) }) &&
+	readyPage := slices.ContainsFunc(rows, func(row extensionListRow) bool { return row.Name == "page" && ready(row) }) &&
 		slices.ContainsFunc(rows, func(row extensionListRow) bool { return row.Name == "remote" && ready(row) })
 	for i, row := range rows {
 		product := officialExtensions[i]
@@ -282,7 +282,7 @@ func extensionListActions(rows []extensionListRow, recovery []extensionAction, p
 			}
 			installs = append(installs, extensionAction{"install-" + product.name, "install", args, product.description})
 		} else if ready(row) {
-			uses = currentExtensionActions(uses, product, readyColab)
+			uses = currentExtensionActions(uses, product, readyPage)
 		} else if row.Status == "" || row.Status == "unmanaged" {
 			uses = appendExtensionAction(uses, extensionAction{"upgrade", "use", []string{flavor.Binary, "upgrade"}, "Review available updates"})
 			uses = append(uses, extensionAction{"help-" + product.name, "use", []string{flavor.Binary, product.name, "--help"}, product.explore})
@@ -291,20 +291,20 @@ func extensionListActions(rows []extensionListRow, recovery []extensionAction, p
 	return append(append(recovery, uses[:min(len(uses), 5)]...), installs...)
 }
 
-func currentExtensionActions(actions []extensionAction, product extensionProduct, readyColab bool) []extensionAction {
+func currentExtensionActions(actions []extensionAction, product extensionProduct, readyPage bool) []extensionAction {
 	add := func(id string, argv []string, description string) {
 		actions = appendExtensionAction(actions, extensionAction{id, "use", append([]string{flavor.Binary}, argv...), description})
 	}
 	switch product.name {
 	case "ops":
 		add("ops-ui", []string{"ops", "ui"}, "Open the terminal workspace")
-	case "colab":
-		if !readyColab {
-			add("help-colab", []string{"colab", "--help"}, product.explore)
+	case "page":
+		if !readyPage {
+			add("help-page", []string{"page", "--help"}, product.explore)
 		}
 	case "remote":
-		if readyColab {
-			add("colab-serve", []string{"colab", "serve"}, "Start the browser space and its Remote door")
+		if readyPage {
+			add("page-serve", []string{"page", "serve"}, "Start the browser space and its Remote door")
 		} else {
 			add("remote-serve", []string{"remote", "serve"}, "Start the browser door")
 		}
