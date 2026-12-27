@@ -50,11 +50,11 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install tmux >/dev/null
       - uses: ./.github/actions/setup-tooling
-        if: (matrix.case == 'follows' || matrix.case == 'page819')
+        if: (matrix.case == 'follows' || matrix.case == 'page820')
       - uses: ./.github/actions/install-chromium-deps
-        if: (matrix.case == 'follows' || matrix.case == 'page819') && runner.os == 'Linux'
+        if: (matrix.case == 'follows' || matrix.case == 'page820') && runner.os == 'Linux'
       - name: Install the browser of the two devices
-        if: (matrix.case == 'follows' || matrix.case == 'page819')
+        if: (matrix.case == 'follows' || matrix.case == 'page820')
         working-directory: typescript
         run: |
           echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/browsers" >> "$GITHUB_ENV"
@@ -74,7 +74,7 @@ jobs:
           case "$CASE" in
             first-start) script=first_start.py ;;
             exact|down) script=exact_version.py ;;
-            page819|follows|pinned|own-skill|interrupted) script=page_upgrade.py ;;
+            page820|follows|pinned|own-skill|interrupted) script=page_upgrade.py ;;
             *) script=jobs.py ;;
           esac
           mkdir -p "$RUNNER_TEMP/qa"
@@ -89,9 +89,9 @@ jobs:
           path: ${{ runner.temp }}/qa/${{ matrix.case }}.log
           retention-days: 14
       - name: Keep synthetic page and topic views
-        if: always() && matrix.case == 'page819'
+        if: always() && matrix.case == 'page820'
         uses: actions/upload-artifact@v4
         with:
-          name: qa819-views-${{ matrix.os }}
-          path: ${{ runner.temp }}/qa819-shots/*.png
+          name: qa820-views-${{ matrix.os }}
+          path: ${{ runner.temp }}/qa820-shots/*.png
           retention-days: 2

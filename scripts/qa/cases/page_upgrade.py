@@ -354,11 +354,11 @@ def core1000(w):
     require_mix(w, INITIAL)
 
 
-def page819(w):
+def page820(w):
     """An owner with four exact pins keeps the same page and paired devices across the rename."""
     if not hosted():
         raise NotTested('Disposable hosted runner only')
-    core, remote, page = '5.0.0-alpha.1001', '0.1.0-alpha.503', '0.1.0-alpha.819'
+    core, remote, page = '5.0.0-alpha.1002', '0.1.0-alpha.503', '0.1.0-alpha.820'
     start(w, '5.0.0-alpha.985', INITIAL, pinned=True, pin_all=True)
     require_mix(w, INITIAL)
     if w.must('--version').strip() != '5.0.0-alpha.985':
@@ -375,9 +375,9 @@ def page819(w):
     def add(kind, text):
         return cli('colab','block','insert',extra,'--type',kind,'--text',text)['blockIds'][0]
     add('paragraph','Outside this topic')
-    heading = add('heading','Budget 819')
-    add('paragraph','Only inside 819')
-    add('heading','Next section 819')
+    heading = add('heading','Budget 820')
+    add('paragraph','Only inside 820')
+    add('heading','Next section 820')
     cli('colab','block','topic',extra,heading)
     topic = 'T-' + heading.replace('-','')[:6].upper()
     browser = Browser(w)
@@ -429,9 +429,9 @@ def page819(w):
             return invoke(binary,'block','ls',pid)['blocks']
         def insert(binary,text):
             return invoke(binary,'block','insert',pid,'--type','paragraph','--text',text)['blockIds'][0]
-        post = insert(current,'After upgrade 819')
+        post = insert(current,'After upgrade 820')
         previous = rows(retained)
-        w.check(any(b['id']==post and b['text']['s']=='After upgrade 819' for b in previous),'retained .817 reads .819 write')
+        w.check(any(b['id']==post and b['text']['s']=='After upgrade 820' for b in previous),'retained .817 reads .820 write')
         back = insert(retained,'Written by retained 817')
         restored = rows(current)
         w.check([b for b in restored if b['id']!=back]==previous and sum(b['id']==back and b['text']['s']=='Written by retained 817' for b in restored)==1,'Page reads retained binary write once, earlier blocks unchanged')
@@ -441,19 +441,19 @@ def page819(w):
         w.check(rows(current)==restored and content(w,'page',pid)['store']=='on','durable restart')
         require_mix(w,expected)
         origin = old.split('/colab/')[0]
-        shots = os.path.join(os.environ['RUNNER_TEMP'], 'qa819-shots')
+        shots = os.path.join(os.environ['RUNNER_TEMP'], 'qa820-shots')
         os.makedirs(shots,exist_ok=True)
         for device in DEVICES:
             for theme in ('light','dark'):
                 for path in ['/p/'+made['workNumber'],'/colab/pages/'+pid,'/colab/short/'+pid[:8],'/page/'+made['workNumber']]:
                     seen = browser('visit',device=device,address=origin+path,theme=theme,words='Written by retained 817',shot=f'{shots}/{device}-{theme}-page.png' if path.startswith('/page/') else None)
-                    w.check(seen.get('ok') and WORDS in seen.get('body','') and 'After upgrade 819' in seen.get('body',''),f'{device} {theme} {path} shows all three edits',seen.get('error'))
+                    w.check(seen.get('ok') and WORDS in seen.get('body','') and 'After upgrade 820' in seen.get('body',''),f'{device} {theme} {path} shows all three edits',seen.get('error'))
                 for prefix in ['/page/','/colab/p/','/p/']:
-                    seen = browser('visit',device=device,address=origin+prefix+topic,theme=theme,words='Only inside 819',shot=f'{shots}/{device}-{theme}-topic.png' if prefix=='/colab/p/' else None)
-                    w.check(seen.get('ok') and seen.get('path')=='/page/'+topic and 'Budget 819' in seen.get('body','') and 'Outside this topic' not in seen['body'] and 'Next section 819' not in seen['body'],f'{device} {theme} {prefix} topic opens alone',seen.get('error'))
+                    seen = browser('visit',device=device,address=origin+prefix+topic,theme=theme,words='Only inside 820',shot=f'{shots}/{device}-{theme}-topic.png' if prefix=='/colab/p/' else None)
+                    w.check(seen.get('ok') and seen.get('path')=='/page/'+topic and 'Budget 820' in seen.get('body','') and 'Outside this topic' not in seen['body'] and 'Next section 820' not in seen['body'],f'{device} {theme} {prefix} topic opens alone',seen.get('error'))
     finally:
         browser.close()
 
 
 if __name__ == '__main__':
-    main({'page819': page819, 'follows': follows, 'pinned': pinned, 'own-skill': own_skill, 'interrupted': interrupted}, __doc__)
+    main({'page820': page820, 'follows': follows, 'pinned': pinned, 'own-skill': own_skill, 'interrupted': interrupted}, __doc__)
