@@ -111,7 +111,7 @@ func TestADeletedPagesFilesGoWhenRemoteIsBack(t *testing.T) {
 	// Its deletion is on record, and nothing was asked of Remote for it.
 	c, err := f.Catalog(t.Context())
 	must(t, err)
-	_, err = f.commitManagement(t.Context(), wire(t, Management{Space: f.Space(), Page: id(1), Revision: c.Revision, ID: newTestID(t), Operation: "page.delete", Payload: encode(wire(t, object{"pageId": id(1)}))}), "")
+	_, err = f.commitManagement(t.Context(), wire(t, Management{Space: f.Space(), Page: id(1), Revision: c.Revision, ID: newTestID(t), Operation: "page.delete", Payload: encode(wire(t, object{"pageId": id(1)}))}), "", "")
 	must(t, err)
 	f.tendFiles(t.Context(), time.Now())
 	if left := charged(client); left != 0 {
@@ -130,7 +130,7 @@ func TestAFailedRemovalDelaysOnlyItsOwnPage(t *testing.T) {
 		must(t, f.owner.Create(t.Context(), id(n), f.local, object{"html": "", "meta": object{"title": "Other", "pageType": "blocks"}, "blocks": object{}}))
 		c, err := f.Catalog(t.Context())
 		must(t, err)
-		_, err = f.commitManagement(t.Context(), wire(t, Management{Space: f.Space(), Page: id(n), Revision: c.Revision, ID: newTestID(t), Operation: "page.delete", Payload: encode(wire(t, object{"pageId": id(n)}))}), "")
+		_, err = f.commitManagement(t.Context(), wire(t, Management{Space: f.Space(), Page: id(n), Revision: c.Revision, ID: newTestID(t), Operation: "page.delete", Payload: encode(wire(t, object{"pageId": id(n)}))}), "", "")
 		must(t, err)
 	}
 	now := time.Now()
