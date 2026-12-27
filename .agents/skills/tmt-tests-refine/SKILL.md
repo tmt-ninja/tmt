@@ -23,6 +23,8 @@ Two jobs running the same file may select different cases or fixtures. Identify
 what would escape detection if either disappeared.
 
 Recommend keeping, deleting, merging into a named test or moving off a gate.
+When the log confirms a low-value test failed without a product fault, recommend
+deleting it instead of repairing it again.
 Get the owning lead's written agreement on the issue before removal. Explicitly
 flag data loss, security, permissions, upgrades, restore and recorded severe bugs.
 Keep those cases unless the lead expressly accepts the gap. Changes to required
