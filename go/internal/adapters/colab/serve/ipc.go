@@ -179,7 +179,7 @@ func (s *Server) manage(ctx context.Context, raw []byte, device string) (any, er
 		return value, err
 	}
 	if home != "" {
-		// The topic is gone whether or not its line can go now.
+		// Looked at before the deletion. What came in between leaves the line there.
 		_ = s.endLine(ctx, home, m.Page)
 	}
 	ack, ok := value.(object)
@@ -340,8 +340,13 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 	if meta, _ := v.Content["meta"].(object); m.Operation == "page.share" && fields["mode"] != "private" && meta["board"] != nil {
 		return nil, errBoardPage
 	}
-	if topicOf(v) != nil && slices.Contains([]string{"page.share", "page.archive"}, m.Operation) {
-		return nil, pageowner.ErrTopic // it can only be brought back or deleted
+	if topicOf(v) != nil {
+		if m.Operation != "page.delete" {
+			return nil, pageowner.ErrTopic // it can only be brought back or deleted
+		}
+		if err = s.lineCanGo(ctx, v, m.Page, catalog); err != nil {
+			return nil, err
+		}
 	}
 	narrowed := m.Operation == "page.share" && slices.ContainsFunc(catalog.Pages, func(p colabstore.CatalogPage) bool {
 		return p.ID == m.Page && (p.Sharing == "public" || p.Sharing == "link" && fields["mode"] == "private")
@@ -636,6 +641,15 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 	}
 	if add != nil {
 		defer clear(add.Seed[:])
+	}
+	if add != nil {
+		for _, id := range add.Pages {
+			if v, err := s.owner.Read(ctx, id); err != nil {
+				return nil, err
+			} else if topicOf(v) != nil {
+				return nil, pageowner.ErrTopic
+			}
+		}
 	}
 	data, err := s.owner.ChangeLink(ctx, m.ID, expected, remove, add)
 	if err != nil {

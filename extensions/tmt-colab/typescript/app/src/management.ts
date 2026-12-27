@@ -928,6 +928,9 @@ export class ManagementClient implements ManagementPort {
           COLAB_SHARE_SIGN_IN_ONLY: 409,
           COLAB_SHARE_UNREACHABLE: 503,
           COLAB_SHARED: 409,
+          COLAB_PAGE_ARCHIVED: 409,
+          COLAB_TOPIC_LOCKED: 409,
+          COLAB_TOPIC_ARCHIVED: 409,
         };
         requireValue(
           typeof v.code === 'string' &&

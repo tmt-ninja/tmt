@@ -892,31 +892,52 @@ func (s *Server) lineHome(ctx context.Context, id string) string {
 	return str(topicOf(v)["page"])
 }
 
+// lineCanGo tells why the line of an archived topic cannot go, before the
+// topic's own page is deleted. The caller has the writer.
+func (s *Server) lineCanGo(ctx context.Context, own *page.View, topic string, catalog *colabstore.Catalog) error {
+	home := str(topicOf(own)["page"])
+	if !topicRests(own) || !slices.ContainsFunc(catalog.Pages, func(p colabstore.CatalogPage) bool { return p.ID == home }) {
+		return nil // no line, or its page is gone
+	}
+	v, err := s.owner.Read(ctx, home)
+	if err != nil || !hasLine(v, topic) {
+		return err
+	}
+	return s.lineHeld(v, home, topic)
+}
+
+func hasLine(v *page.View, topic string) bool {
+	blocks, _ := v.Content["blocks"].(object)
+	line, _ := blocks[topic].(object)
+	props, _ := line["props"].(object)
+	return props["archived"] != nil && line["deleted"] == nil
+}
+
+func (s *Server) lineHeld(v *page.View, home, topic string) error {
+	switch {
+	case s.owner.Away.Has(home):
+		return pageowner.ErrShared
+	case v.Archived():
+		return topicRefusal(page.ErrArchived)
+	case lockedIn(v, topic, nil):
+		return errTopicLocked
+	}
+	return nil
+}
+
 // endLine deletes the line of an archived topic whose own page was deleted, as
-// it would lead nowhere. It stays on a page that takes no edit now.
+// it would lead nowhere.
 func (s *Server) endLine(ctx context.Context, home, topic string) error {
 	defer s.sharing.lock(home)()
-	if s.owner.Away.Has(home) {
-		return pageowner.ErrShared
-	}
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	defer s.pause(home)()
 	v, err := s.owner.ReadToWrite(ctx, home)
-	if err != nil {
+	if err != nil || !hasLine(v, topic) {
 		return err
 	}
-	blocks, _ := v.Content["blocks"].(object)
-	line, _ := blocks[topic].(object)
-	props, _ := line["props"].(object)
-	if props["archived"] == nil || line["deleted"] != nil {
-		return nil
-	}
-	if v.Archived() {
-		return page.ErrArchived
-	}
-	if lockedIn(v, topic, nil) {
-		return errTopicLocked
+	if err = s.lineHeld(v, home, topic); err != nil {
+		return err
 	}
 	edit := object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "delete", "id": topic}}}}
 	attribute(edit, s.local.ID)

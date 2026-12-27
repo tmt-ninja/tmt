@@ -39,6 +39,13 @@ const errors: Record<string, string> = {
   UNKNOWN:
     'Result unknown: the change may have gone through. Retry this same request before it expires.',
 };
+/** Why an archived topic cannot be deleted now: its line on its page has to go too (#9479). */
+const topicStays: Record<string, string> = {
+  COLAB_SHARED: 'The page of this topic is shared. Stop sharing it, then delete the topic.',
+  COLAB_PAGE_ARCHIVED: 'The page of this topic is archived. Restore it, then delete the topic.',
+  COLAB_TOPIC_LOCKED:
+    'An agent is working around this topic on its page. Wait until it is done, or end its lock, then try again.',
+};
 const audienceOptions: readonly ManagementOption<ManagementView['page']['sharing']>[] = [
   { value: 'private', label: 'Only me' },
   { value: 'link', label: 'Anyone with the link' },
@@ -191,7 +198,7 @@ export function ShareDialog({
         console.error('Management failed', failure.code, failure.cause.name, failure.cause.message);
       }
       const code = failure.code;
-      setError(errors[code] ?? errors.UNKNOWN);
+      setError((deleteOnly && topicStays[code]) || (errors[code] ?? errors.UNKNOWN));
       setUnknown(code === 'UNKNOWN');
       // A lost acknowledgment can still have changed page policy.
       if (p && code === 'UNKNOWN') committed(p.operation);

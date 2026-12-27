@@ -1056,7 +1056,15 @@ async function loadPage(context: AppContext, pageId: string, signal: AbortSignal
   // a Colab that stops in between would take the page away (#8174).
   const code = loadBlocks();
   code.catch(() => {});
-  const snapshot = await context.transport.page(pageId, signal);
+  const snapshot = await context.transport.page(pageId, signal).catch(async (error: unknown) => {
+    if (error instanceof Error && error.message === 'Page unavailable') {
+      // The list has no deleted pages. A link can still lead to one, so the owner is asked.
+      const named = await context.transport.namedPages?.(pageId, signal).catch(() => undefined);
+      if (named?.pages.some((page) => page.pageId === pageId && page.deleted))
+        throw new Error(text.pageDeleted);
+    }
+    throw error;
+  });
   if (snapshot.blocks)
     try {
       await code;

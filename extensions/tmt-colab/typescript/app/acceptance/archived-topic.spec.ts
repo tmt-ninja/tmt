@@ -96,15 +96,28 @@ for (const [width, height] of [
       // Manage opens for an archived topic too, and only deletes it.
       cli('topic', 'archive', pageId, topic!);
       await page.goto(`${door.origin}/page/${pageId}`);
-      await page.getByRole('link', { name: /Launch/ }).click();
+      const line = page.getByRole('link', { name: /Launch/ });
+      const href = (await line.getAttribute('href'))!;
+      await line.click();
       await expect(notice).toContainText('Read only.');
-      await (await pageAction(page, 'Manage page')).click();
       const dialog = page.locator('dialog.management-dialog');
       const lifecycle = dialog.getByRole('region', { name: 'Page lifecycle' });
+      const erase = async () => {
+        await lifecycle.getByRole('button').click();
+        await dialog.getByRole('button', { name: 'Delete page', exact: true }).click();
+      };
+      // Its line cannot go while its page takes no edit, so the topic stays and the dialog says why.
+      cli('archive', pageId);
+      await (await pageAction(page, 'Manage page')).click();
+      await erase();
+      await expect(dialog.getByRole('alert')).toContainText('The page of this topic is archived.');
+      cli('unarchive', pageId);
+      await page.reload();
+      await expect(notice).toContainText('Read only.');
+      await (await pageAction(page, 'Manage page')).click();
       await expect(lifecycle.getByRole('button')).toHaveText(['Delete page…']);
       await expect(dialog.getByRole('region')).toHaveCount(1);
-      await lifecycle.getByRole('button').click();
-      await dialog.getByRole('button', { name: 'Delete page', exact: true }).click();
+      await erase();
       await expect(dialog.locator('.management-dialog-body').getByRole('status')).toContainText(
         'Done.',
       );
@@ -112,6 +125,9 @@ for (const [width, height] of [
       await page.goto(`${door.origin}/page/${pageId}`);
       await expect(page).toHaveTitle(/Plan/);
       await expect(page.getByRole('link', { name: /Launch/ })).toHaveCount(0);
+      // A line that stayed behind, as after a crash, leads to a page that says so.
+      await page.goto(new URL(href, door.origin).href);
+      await expect(page.getByText('This page was deleted.', { exact: true })).toBeVisible();
     });
   });
 }

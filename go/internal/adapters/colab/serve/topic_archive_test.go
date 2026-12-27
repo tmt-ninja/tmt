@@ -546,14 +546,42 @@ func TestDeletingThePageThatATopicLeftKeepsTheTopic(t *testing.T) {
 	}
 }
 
-func TestALineOnAPageThatTakesNoEditStays(t *testing.T) {
+// The line goes with the topic, so a page that takes no edit now keeps both.
+func TestATopicWhoseLineCannotGoIsNotDeleted(t *testing.T) {
 	f := typedFixture(t)
 	f.launch(t)
 	f.topic(t, "archive", false, 200)
 	f.manage(t, "page.archive", object{"pageId": id(1)})
+	f.refused(t, id(71), "page.delete", object{"pageId": id(71)}, "COLAB_PAGE_ARCHIVED")
+	f.manage(t, "page.unarchive", object{"pageId": id(1)})
 	f.managePage(t, id(71), "page.delete", object{"pageId": id(71)})
-	if line := f.blocks(t)[id(71)].(object); line["deleted"] != nil {
+	if line := f.blocks(t)[id(71)].(object); line["deleted"] == nil {
 		t.Fatal(line)
+	}
+}
+
+func TestAnArchivedTopicIsOnlyBroughtBackOrDeleted(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	f.topic(t, "archive", false, 200)
+	for operation, payload := range map[string]object{
+		"retention.set": {"pageId": id(71), "days": json.Number("3")},
+		"page.history":  {"pageId": id(71), "mode": "current"},
+		"page.archive":  {"pageId": id(71)},
+		"page.share":    {"pageId": id(71), "mode": "link"},
+	} {
+		f.refused(t, id(71), operation, payload, "COLAB_TOPIC_ARCHIVED")
+	}
+}
+
+func (f *fixture) refused(t *testing.T, page, operation string, payload object, want string) {
+	t.Helper()
+	c, err := f.Catalog(t.Context())
+	must(t, err)
+	body := wire(t, Management{Space: f.Space(), Page: page, Revision: c.Revision, ID: newTestID(t), Operation: operation, Payload: encode(wire(t, payload))})
+	code, raw, err := Post(t.Context(), f.root, ManagementPath, body)
+	if err != nil || code != 409 || !strings.Contains(string(raw), `"`+want+`"`) {
+		t.Fatal(operation, code, string(raw), err)
 	}
 }
 
