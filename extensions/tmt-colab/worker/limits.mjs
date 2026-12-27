@@ -63,18 +63,24 @@ export async function allowance(page, id, op, length = 0) {
     return fields.join(',');
   }
   if (needs()) {
+    let failed = false;
     await page.ctx.blockConcurrencyWhile(async () => {
       const fields = needs();
       if (!fields) return;
       const res = await index(page.env, 'reserve/' + id + '/' + fields);
       if (res.status === 429) return;
-      if (!res.ok) throw Error();
+      // Not thrown in here, which would end every connection of the page.
+      if (!res.ok) {
+        failed = true;
+        return;
+      }
       const granted = await res.json();
       if (granted.day !== today()) return;
       if (page.credit?.day !== granted.day)
         page.credit = { day: granted.day, requests: 0, read: 0, write: 0 };
       for (const k of Object.keys(batch)) page.credit[k] += granted.amount[k];
     });
+    if (failed) throw Error();
   }
   if (needs()) return false;
   if (!page.spending) page.ctx.storage.kv.delete('balance');
@@ -120,6 +126,13 @@ export class Index {
   }
   async fetch(req) {
     const [, op, arg, fields] = new URL(req.url).pathname.split('/');
+    // What was asked under other settings, or of a program from before, is not done.
+    const { kv } = this.ctx.storage;
+    const registration = Number(this.env.REGISTRATION);
+    const heard = kv.get('registration') ?? 0;
+    if (req.headers.get('X-Colab-Settings') !== settings(this.env) || registration < heard)
+      return refuse(503, 'UNAVAILABLE');
+    if (registration > heard) kv.put('registration', registration);
     if (op === 'line') return this.mac.open(req);
     if (op === 'mac') return this.mac.ask();
     const day = today();
@@ -150,13 +163,6 @@ export class Index {
         this.sql.exec('DELETE FROM grants WHERE day<?', day);
       return Response.json({ day, amount });
     }
-    // What was asked under other settings, or of a program from before, is not done.
-    const { kv } = this.ctx.storage;
-    const registration = Number(this.env.REGISTRATION);
-    const heard = kv.get('registration') ?? 0;
-    if (req.headers.get('X-Colab-Settings') !== settings(this.env) || registration < heard)
-      return refuse(503, 'UNAVAILABLE');
-    if (registration > heard) kv.put('registration', registration);
     const shut = () => kv.get('shut') === true;
     // What holds for the whole service is done when each page has it. A page that did
     // not say so is told by name, and the same can be asked again.
@@ -166,9 +172,9 @@ export class Index {
       const who = { 'X-Colab-Decision': String(number) };
       if (op === 'open') who['X-Colab-Open'] = '1';
       const pending = await this.ask('/owner/pages/', who, (id) => id, closes ? '/shut' : '/apply');
-      // Another decision can have come while the pages were asked.
-      const now = this.decided();
-      if (op !== 'apply' && now.number !== number && !(closes && now.closes))
+      // Another decision can have come while the pages were asked. Then these answers
+      // say nothing about how the service stands now, also when both were to close it.
+      if (op !== 'apply' && this.decided().number !== number)
         return refuse(409, 'SHARE_SUPERSEDED');
       if (op === 'open' && !pending.length) kv.delete('shut');
       const told = arg === 'person' ? { pending } : { registration, pending };
@@ -190,6 +196,8 @@ export class Index {
       if (shut()) return refuse(503, 'SHARE_CLOSED');
       return Response.json({ pages }, { headers });
     }
+    // From before the pages are asked: a decision that comes meanwhile is a later one.
+    const { number: decision } = this.decided();
     const pages = await this.ask('/owner/pages/', {}, (page) => ({ page }));
     const full = !this.fits('', publication);
     const publishing = shut() || this.env.CLOSED === 'true' ? 'closed' : full ? 'daily' : 'open';
@@ -198,7 +206,7 @@ export class Index {
         version: 1,
         pages,
         incomplete: pages.some(({ addresses }) => !addresses),
-        decision: this.decided().number,
+        decision,
         limits: { pageBytes: 4 << 20, files: 128, fileBytes: 8 << 20 },
         publishing,
         until: publishing === 'daily' ? new Date(tomorrow()).toISOString() : undefined,

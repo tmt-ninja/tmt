@@ -160,19 +160,25 @@ export class Page extends LivePage {
  const mode=req.headers.get("X-Trial-Mode");
  if(mode){
  this.trial=mode;
+ this.came=new Promise((resolve)=>(this.comes=resolve));
  return new Response(null,{status:204});
  }
  if(req.headers.has("X-Colab-List")){
  if(this.trial==="broken")return new Response(null,{status:500});
  if(this.trial==="silent")await new Promise((resolve)=>setTimeout(resolve,20000));
- // Holds the next change, which arrives after what is asked later.
- if(this.trial==="held" && req.method==="POST"){
+ // Holds the next change or read, which arrives after what is asked later.
+ if(this.trial===(req.method==="POST"?"held":"held-read")){
  this.trial="well";
+ this.comes();
  const arrives=new Promise((resolve)=>(this.arrive=resolve));
- this.held=arrives.then(()=>super.fetch(req)).then(({status})=>status);
- const status=await this.held;
- return new Response(null,{status});
+ const answer=arrives.then(()=>super.fetch(req));
+ this.held=answer.then(({status})=>status);
+ return answer;
  }
+ }
+ if(req.headers.get("X-Trial-Arrive")==="held"){
+ await this.came;
+ return new Response(null,{status:204});
  }
  if(req.headers.has("X-Trial-Arrive")){
  this.arrive();

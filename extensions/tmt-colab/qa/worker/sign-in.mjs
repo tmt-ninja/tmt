@@ -1,9 +1,10 @@
 // Signing in is the only way in, and only for as long as it stands.
 // Run as smoke.mjs: WORKERD=... node sign-in.mjs BUNDLE
 import { strict as assert } from 'node:assert';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -327,6 +328,7 @@ test('closing stays closed, however late an earlier opening comes', async (t) =>
   const pages = [await publish('One'), await publish('Two')];
   const mode = (value) => check(204, pages[1].path, 'GET', { ...admin, 'X-Trial-Mode': value });
   const arrives = () => check(200, pages[1].path, 'GET', { ...admin, 'X-Trial-Arrive': '1' });
+  const arrived = () => check(204, pages[1].path, 'GET', { ...admin, 'X-Trial-Arrive': 'held' });
   const byPerson = () => check(200, '/api/close', 'POST');
   const byMac = () => check(200, '/owner/apply', 'POST', admin, '{"shut":true}');
   const closed = async () => {
@@ -367,9 +369,53 @@ test('closing stays closed, however late an earlier opening comes', async (t) =>
     for (const { guest } of pages) await check(200, guest);
     assert.equal((await check(200, '/owner/pages', 'GET', admin)).incomplete, false);
   }
+  // The number is from before the pages are asked, so a close meanwhile is later.
+  await mode('held-read');
+  const reads = decision();
+  await arrived();
+  assert.deepEqual((await byPerson()).pending, []);
+  assert.equal(await arrives(), 200);
+  assert.equal((await opens(await reads, 409)).code, 'SHARE_SUPERSEDED');
+  await closed();
+  // Closed, opened, and closed again while one page is out: the first close does not
+  // say that it is done with what the pages answered to it.
+  await mode('held');
+  const first = check(409, '/owner/apply', 'POST', admin, '{"shut":true}');
+  await arrived();
+  assert.deepEqual((await opens(await decision())).pending, []);
+  await mode('broken');
+  assert.deepEqual((await byMac()).pending, [pages[1].id]);
+  assert.equal(await arrives(), 409);
+  assert.equal((await first).code, 'SHARE_SUPERSEDED');
+  await mode('well');
+  assert.deepEqual((await byMac()).pending, []);
+  await closed();
   // Nothing but the service itself tells a page to open.
   await check(404, pages[0].path + '/apply', 'POST', { ...admin, 'X-Colab-Open': '1' });
 });
+
+/** The status that a line of the Mac gets. */
+async function macLine(headers) {
+  const { hostname, port } = new URL(server.base);
+  const upgrade = { Connection: 'Upgrade', Upgrade: 'websocket' };
+  const more = { 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Protocol': 'colab-line-v1' };
+  const keyed = { 'Sec-WebSocket-Key': randomBytes(16).toString('base64'), ...more };
+  const asked = get({
+    hostname,
+    port,
+    path: '/owner/line',
+    headers: { ...headers, ...upgrade, ...keyed },
+    signal: AbortSignal.timeout(10000),
+  });
+  return new Promise((resolve, reject) => {
+    asked.on('error', reject);
+    asked.on('response', (r) => resolve(r.resume().statusCode));
+    asked.on('upgrade', (r, socket) => {
+      socket.destroy();
+      resolve(r.statusCode);
+    });
+  });
+}
 
 test('what was asked under other settings changes nothing', async (t) => {
   await alone(t);
@@ -380,8 +426,18 @@ test('what was asked under other settings changes nothing', async (t) => {
   const shut = (status, who) => check(status, '/owner/apply', 'POST', who, '{"shut":true}');
   await shut(503, now); // the index has not heard of it
   await check(200, guest);
+  // Nor does it take the Mac's line, or say whether the Mac answers.
+  await check(200, '/api/mac');
+  await check(503, '/api/mac', 'GET', { 'X-Trial-Env': JSON.stringify(next) });
+  assert.equal(await macLine(admin), 101);
+  assert.equal(await macLine(now), 503);
   await line(next);
   await shut(503, admin); // and here it is the other way round
+  assert.equal(await macLine(admin), 503);
+  assert.equal(await macLine(now), 101);
+  // A page with other settings than the index gets nothing to spend, and stays.
+  const path = '/owner/pages/' + randomUUID();
+  await check(503, path + '/stage', 'POST', admin, JSON.stringify({ receipt: sha('x') }));
   await check(503, '/api/close', 'POST');
   await check(200, guest);
   await check(200, '/owner/pages', 'GET', now);

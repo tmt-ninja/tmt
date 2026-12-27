@@ -618,10 +618,11 @@ func (c *command) closeHosted(ctx context.Context, in hostedAsk, w shares.Worksp
 	}
 	decision := shares.Decision{Shut: shut, Open: !shut}
 	if !shut {
-		// Whatever is decided from here on stands, however long this takes.
+		// Whatever is decided from here on stands, however long this takes. It is asked
+		// once: a later answer could count what was decided since the first question.
 		at := w
 		at.Registration = now.Registration
-		if err = c.until(ctx, func() (err error) { decision.After, err = cloudflare.decided(ctx, at); return err }); err != nil {
+		if decision.After, err = cloudflare.decided(ctx, at); err != nil {
 			return says(errors.Join(errHostedUnconfirmed, err), "Nothing was changed: the service at https://%[1]s did not say whether it was closed since. Run the command again. If that does not help, run tmt page share hosted close %[2]s and then this one. (%[3]v)", site.Host, w.Name, err)
 		}
 	}

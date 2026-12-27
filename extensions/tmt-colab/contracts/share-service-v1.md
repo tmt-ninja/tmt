@@ -225,9 +225,10 @@ holds except for the following. [Its guide](../worker/README.md) has the Worker'
   that were let in before, and serves under no earlier number again. The answer is `{registration, pending:[<page ID>]}`: the pages that did not say so within 3 seconds. The
   same request asks them again, and until none is left the change is not called done.
 - **Whether the service is open is decided in one order.** The index counts each decision to close or open, and each page keeps the highest number that it was told and refuses an
-  earlier one. `POST /owner/apply` takes `{shut:true}`, or `{open:true, after:<number>}` with the `decision` of `GET /owner/pages` from before the change was put there. Once anything else
-  was decided since, such an opening gets 409 `SHARE_SUPERSEDED`, however late it comes, and so does one that was overtaken while the pages were asked. The same opening may be asked for
-  again. The index answers these, the lists and a publication only under the settings that the request was let in by, and serves under no earlier registration again.
+  earlier one. `POST /owner/apply` takes `{shut:true}`, or `{open:true, after:<number>}` with the `decision` of `GET /owner/pages` from before the change was put there. That number is from before
+  the pages are asked for the list, and whoever opens asks for it once: without an answer a person gives the command again. Once anything else
+  was decided since, such an opening gets 409 `SHARE_SUPERSEDED`, however late it comes, and so does one, to open or to close, that was overtaken while the pages were asked. The same opening may be asked for
+  again. The index answers everything only under the settings that the request was let in by, and serves under no earlier registration again.
 - **`/` is the list of the pages,** from `GET /api/pages`, for the person alone: `{pages:[{id, title[, icon], state, sharedBy, at}]}`. Each page looks at the grant before it tells its row,
   and one without a grant is left out. All are asked at once. One that does not answer within 3 seconds is left out, and hides no other. `sharedBy` is an optional member of the
   publication. `GET /owner/pages` has only `page` for such a one, which says nothing about its addresses, and says `incomplete:true`.

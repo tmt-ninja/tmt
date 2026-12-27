@@ -52,6 +52,8 @@ type standIn struct {
 	// reaches the pages.
 	decision uint64
 	between  func()
+	// lost runs instead of the answer with that number.
+	lost func() error
 	// online is what another computer left there.
 	online []shares.Online
 	brings func(remote string) (sharing, error)
@@ -177,6 +179,9 @@ func hostedTest(t *testing.T) (*command, *standIn, func(args ...string) (string,
 		func(_ context.Context, w shares.Workspace) (uint64, error) {
 			if strconv.FormatUint(w.Registration, 10) != s.registration {
 				return 0, &shares.Refused{Status: 409, Code: "SHARE_REPLACED"}
+			}
+			if s.lost != nil {
+				return 0, s.lost()
 			}
 			return s.decision, nil
 		},
@@ -701,6 +706,15 @@ func TestAnOpeningNeverUndoesALaterClose(t *testing.T) {
 	// A person closes it at the service itself.
 	s.between = func() { s.between, s.shut, s.decision = nil, true, s.decision+1 }
 	stays(run("open", "trial"))
+	// It is closed while the answer with the number of the last decision is lost.
+	deployed := s.registration
+	s.lost = func() error {
+		s.lost, s.shut, s.decision = nil, true, s.decision+1
+		return shares.ErrUnreachable
+	}
+	if text, err := run("open", "trial"); err == nil || !strings.HasPrefix(text, "Nothing was changed:") || !s.shut || s.registration != deployed || !workspaceNow(t, c).Closed {
+		t.Fatalf("after a lost answer: %v %s", err, text)
+	}
 	if now := workspaceNow(t, c); now.Raised != 0 || strconv.FormatUint(now.Registration, 10) != s.registration {
 		t.Fatalf("after an overtaken opening: %+v", now)
 	}
