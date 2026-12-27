@@ -1,8 +1,9 @@
 import { chromium, expect, test, type Page } from '@playwright/test';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
 import path from 'node:path';
-import { until } from './harness/process.js';
+import { alive, until } from './harness/process.js';
+import { AcceptanceWorld } from './harness/world.js';
 
 // The command a member runs (#9597), started as they start it, twice at the same time.
 const repository = path.resolve('../../../..');
@@ -100,6 +101,12 @@ class Command {
   /** The root of its world, from the harness's own report. */
   world(): string {
     return /"root":"([^"]+)"/.exec(this.output)![1]!;
+  }
+
+  /** It ends by itself. Its browsers may keep the output open for a moment longer. */
+  async gone(): Promise<number | null> {
+    await until(() => this.child.exitCode !== null, 'the command to end', 20_000);
+    return this.child.exitCode;
   }
 
   async end(): Promise<number | null> {
@@ -224,7 +231,7 @@ test('a killed command leaves nothing, and a start clears only what is abandoned
   fs.mkdirSync(home, { mode: 0o700 });
   const make = (name: string, files: Record<string, unknown>) => {
     const at = path.join(home, name);
-    fs.mkdirSync(at);
+    fs.mkdirSync(at, { mode: 0o700 });
     for (const [file, content] of Object.entries(files))
       fs.writeFileSync(path.join(at, file), JSON.stringify(content));
     return at;
@@ -266,6 +273,87 @@ test('a killed command leaves nothing, and a start clears only what is abandoned
     expect(fs.readdirSync(home).sort()).toEqual(kept.map((at) => path.basename(at)).sort());
   } finally {
     for (const command of running) await command.end();
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('a session that crashes leaves the list of what it started', async () => {
+  const folder = fs.mkdtempSync(path.join(fs.realpathSync('/tmp'), 'tmt-live-test-'));
+  const { env } = standIn(folder);
+  const command = new Command(repository, env);
+  try {
+    await command.ready();
+    const at = command.folder();
+    const [, session] = JSON.parse(fs.readFileSync(path.join(at, 'users.json'), 'utf8')) as {
+      pid: number;
+    }[];
+    const list = fs.readdirSync(at).find((name) => name.startsWith('tmt-acceptance-worlds-'))!;
+    const listed = fs.readFileSync(path.join(at, list), 'utf8');
+    process.kill(session!.pid, 'SIGKILL');
+    expect(await command.gone(), command.output).toBe(1);
+    expect(listed).toContain(command.world());
+    expect(fs.readFileSync(path.join(at, list), 'utf8')).toBe(listed);
+    expect(command.output).toContain(at);
+  } finally {
+    await command.end();
+    // What the crash left: each in a process group of its own, named by the harness's report.
+    const reports = [...command.output.matchAll(/colab-world (\{.*\})/g)];
+    const last = JSON.parse(reports.at(-1)![1]!) as {
+      root: string;
+      pids: number[];
+      servePids: number[];
+      tmuxSocket: string;
+    };
+    const left = [...new Set([...last.pids, ...last.servePids])].filter(alive);
+    for (const pid of left) process.kill(pid, 'SIGTERM');
+    AcceptanceWorld.stopServer(last.root, last.tmuxSocket);
+    await until(() => !left.some(alive), 'the crashed world to end');
+    fs.rmSync(last.root, { recursive: true, force: true });
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('a session takes no folder but the one its command made', () => {
+  const folder = fs.mkdtempSync(path.join(fs.realpathSync('/tmp'), 'tmt-live-test-'));
+  try {
+    const { host, env } = standIn(folder);
+    const home = path.join(host, '.tmt-live-ui');
+    fs.mkdirSync(home, { mode: 0o700 });
+    const born = execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(process.pid)], {
+      encoding: 'utf8',
+      env: { LC_ALL: 'C' },
+    }).trim();
+    const mine = [{ pid: process.pid, born }];
+    const make = (at: string, mark: unknown, mode = 0o700) => {
+      fs.mkdirSync(at, { mode });
+      fs.writeFileSync(path.join(at, 'users.json'), JSON.stringify(mark));
+      return at;
+    };
+    const outside = make(path.join(folder, 'member-aaaaaa'), mine);
+    fs.symlinkSync(outside, path.join(home, 'member-bbbbbb'));
+    make(path.join(home, 'member-cccccc'), [{ pid: process.pid, born: 'another time' }]);
+    make(path.join(home, 'member-dddddd'), []);
+    make(path.join(home, 'member-eeeeee'), mine, 0o755);
+    make(path.join(home, 'browser'), mine);
+    const before = fs.readdirSync(home);
+    const names = [...before, outside, '../../member-aaaaaa', 'member-ffffff', '.', '', undefined];
+    for (const name of names) {
+      const { status, stderr } = spawnSync(
+        process.execPath,
+        [
+          script,
+          '--session',
+          JSON.stringify({ name, control: outside, owner: 1, root: repository }),
+        ],
+        { env, encoding: 'utf8', timeout: 20_000 },
+      );
+      expect(status, `${name}: ${stderr}`).toBe(1);
+      expect(stderr, String(name)).toMatch(/live window folder|ENOENT/);
+    }
+    expect(fs.readdirSync(home)).toEqual(before);
+    for (const at of [outside, ...before.map((name) => path.join(home, name))])
+      expect(fs.readdirSync(at), at).toEqual(['users.json']);
+  } finally {
     fs.rmSync(folder, { recursive: true, force: true });
   }
 });

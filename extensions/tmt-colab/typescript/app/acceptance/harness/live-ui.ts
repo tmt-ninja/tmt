@@ -1,5 +1,5 @@
 import { chromium, expect, type Page } from '@playwright/test';
-import { existsSync, mkdirSync, realpathSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { freePort, pageAddress, run } from './ask.js';
 import { boardPage } from './board-page.js';
@@ -83,9 +83,10 @@ export async function liveSession(session: Session, { startUI, compatible }: Liv
   const say = (event: string, more: object = {}) =>
     console.log(`live-ui ${JSON.stringify({ event, ...more })}`);
   const app = path.join(session.root, 'extensions/tmt-colab/typescript/app');
-  const cacheDir = path.join(app, 'node_modules', `.vite-live-${process.pid}`);
+  // It goes with the folder. Below a node_modules, so that Vite takes its content for dependencies.
+  const cacheDir = path.join(session.control, 'node_modules', '.vite');
   const own = new AcceptanceWorld(undefined, { caseIdentity: { case: 'live UI', worker: 0 } });
-  await runWorld(own, async (world) => {
+  const ran = runWorld(own, async (world) => {
     const door = await startDoor(world, await ownPort());
     const url = session.page
       ? pageFromFile(world, door.origin, session.page)
@@ -117,6 +118,7 @@ export async function liveSession(session: Session, { startUI, compatible }: Liv
               fs: {
                 allow: [
                   path.resolve(realpathSync(path.join(app, 'node_modules')), '../../../../..'),
+                  session.control,
                 ],
               },
             },
@@ -171,9 +173,11 @@ export async function liveSession(session: Session, { startUI, compatible }: Liv
       }
     } finally {
       await ui.close();
-      rmSync(cacheDir, { recursive: true, force: true });
     }
   });
-  // Forgets this world's entry, now that nothing of it runs.
-  await sweepWorlds(AcceptanceWorld.stopServer);
+  // The list of worlds is forgotten only when this one is proven gone, also after a failure.
+  await ran.finally(async () => {
+    if (!existsSync(own.root) && !own.survivors().length)
+      await sweepWorlds(AcceptanceWorld.stopServer);
+  });
 }

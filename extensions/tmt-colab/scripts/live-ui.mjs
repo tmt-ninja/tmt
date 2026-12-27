@@ -8,12 +8,13 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const base = '/__colab_ui__/';
@@ -291,28 +292,55 @@ function born(pid) {
 /** The folder's mark: the processes that use it. */
 function claim(folder, ...pids) {
   const users = pids.map((pid) => ({ pid, born: born(pid) }));
-  writeFileSync(join(folder, 'users.json'), JSON.stringify(users), { mode: 0o600 });
+  // Replaced whole: the session reads it while the command adds the session.
+  writeFileSync(join(folder, 'users.next'), JSON.stringify(users), { mode: 0o600 });
+  renameSync(join(folder, 'users.next'), join(folder, 'users.json'));
 }
-/** Removes what a command left that was killed together with its session. It touches only marked folders whose processes are gone. */
-function clearAbandoned(home) {
-  for (const name of readdirSync(home)) {
-    if (!/^member-[A-Za-z0-9]{6}$/.test(name)) continue;
-    const folder = join(home, name);
+const memberHome = () => privateFolder(join(homedir(), '.tmt-live-ui'));
+/** The one way to a member's folder: by its name, as a private folder right below its home. */
+function memberFolder(name) {
+  if (typeof name !== 'string' || !/^member-[A-Za-z0-9]{6}$/.test(name))
+    throw Error('Not a live window folder');
+  const folder = join(realpathSync(memberHome()), name);
+  const stat = lstatSync(folder);
+  if (!stat.isDirectory() || stat.uid !== process.getuid() || stat.mode & 0o077)
+    throw Error('Not a live window folder');
+  return folder;
+}
+/** The processes in the folder's mark, or an error when it has no sound one. */
+function users(name) {
+  const marked = JSON.parse(readFileSync(join(memberFolder(name), 'users.json'), 'utf8'));
+  if (
+    !Array.isArray(marked) ||
+    !marked.length ||
+    !marked.every((user) => Number.isSafeInteger(user?.pid) && user.pid > 1 && user.born)
+  )
+    throw Error('Not a live window folder');
+  return marked;
+}
+/** Removes a member's folder, but not while the harness still lists a world in it. The list goes
+ * once the world is proven gone. Until then it is the only trace of what may still run. */
+function removeMember(name) {
+  const folder = memberFolder(name);
+  if (readdirSync(folder).some((file) => file.startsWith('tmt-acceptance-worlds-'))) {
+    console.error(
+      'A live window ended before its world was taken down, so its programs may still run.\n' +
+        'Stop those that have a "root" from the list in this folder in their command or as their ' +
+        'working folder. Then remove the folder: ' +
+        folder,
+    );
+    return false;
+  }
+  rmSync(folder, { recursive: true, force: true });
+  return true;
+}
+/** Removes what a command left that was killed together with its session. */
+function clearAbandoned() {
+  for (const name of readdirSync(memberHome())) {
     try {
-      const stat = lstatSync(folder);
-      if (!stat.isDirectory() || stat.uid !== process.getuid()) continue;
-      const users = JSON.parse(readFileSync(join(folder, 'users.json'), 'utf8'));
-      if (!Array.isArray(users) || !users.length) continue;
-      if (users.some(({ pid, born: at }) => !Number.isSafeInteger(pid) || !at || born(pid) === at))
-        continue;
-      // The harness's list is gone once its worlds are. Until then it is the only trace of them.
-      if (readdirSync(folder).some((file) => file.startsWith('tmt-acceptance-worlds-'))) {
-        console.warn('A killed live window left a world. Its list is in ' + folder);
-        continue;
-      }
-      rmSync(folder, { recursive: true, force: true });
+      if (users(name).every((user) => born(user.pid) !== user.born)) removeMember(name);
     } catch {
-      // Unmarked, unreadable or just removed by another start: not ours to judge.
+      // Not a member's folder, unmarked or just removed by another start: not ours to judge.
     }
   }
 }
@@ -333,9 +361,9 @@ async function launchWorld(args) {
   const own = resolve(import.meta.dirname, '../../..');
   const app = join(own, appPath);
   // The browser slot knows a live window by its profile, which is below this folder.
-  const home = privateFolder(join(homedir(), '.tmt-live-ui'));
-  clearAbandoned(home);
-  const control = realpathSync(mkdtempSync(join(home, 'member-')));
+  clearAbandoned();
+  const name = basename(mkdtempSync(join(memberHome(), 'member-')));
+  const control = memberFolder(name);
   claim(control, process.pid);
   const end = () => writeFileSync(join(control, 'end'), '');
   // Neither the caller's tmux nor its wish to keep test worlds reaches this one.
@@ -351,11 +379,7 @@ async function launchWorld(args) {
   try {
     const child = spawn(
       process.execPath,
-      [
-        import.meta.filename,
-        '--session',
-        JSON.stringify({ root: own, ...options, control, owner: process.pid }),
-      ],
+      [import.meta.filename, '--session', JSON.stringify({ root: own, ...options, name })],
       {
         cwd: app,
         // Own process group: Ctrl-C reaches this process alone.
@@ -376,12 +400,17 @@ async function launchWorld(args) {
     if (code) process.exitCode = 1;
   } finally {
     for (const signal of signals) process.off(signal, stop);
-    rmSync(control, { recursive: true, force: true });
+    if (!removeMember(name)) process.exitCode = 1;
   }
 }
 
 // The process that owns a member's world. Vite loads the harness, so no test runner stands open.
-async function runSession(options) {
+async function runSession({ name, root, window, page, shots }) {
+  // Only the command that made the folder may start its session. Nothing is loaded or removed before.
+  const control = memberFolder(name);
+  const owner = process.ppid;
+  if (!users(name).some((user) => user.pid === owner && user.born === born(owner)))
+    throw Error('This live window folder belongs to another process');
   const app = join(resolve(import.meta.dirname, '../../..'), appPath);
   const { createServer } = await load(resolve(import.meta.dirname, '../../..'), 'vite');
   const loader = await createServer({
@@ -389,18 +418,18 @@ async function runSession(options) {
     configFile: false,
     appType: 'custom',
     logLevel: 'error',
-    cacheDir: join(options.control, 'loader'),
+    cacheDir: join(control, 'loader'),
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
   });
   try {
     const { liveSession } = await loader.ssrLoadModule('/acceptance/harness/live-ui.ts');
     // Handed over: loaded by Vite, this file would start once more.
-    await liveSession(options, { startUI, compatible });
+    await liveSession({ root, window, page, shots, control, owner }, { startUI, compatible });
   } finally {
     await loader.close();
     // The command removes its folder. A command that was killed cannot.
-    if (!born(options.owner)) rmSync(options.control, { recursive: true, force: true });
+    if (!born(owner)) removeMember(name);
   }
 }
 
@@ -449,7 +478,8 @@ export async function launch(args) {
   try {
     const result = JSON.parse(tmt('page', 'backup', backup, '--json'));
     if (!Number.isInteger(result.pages) || !lstatSync(backup).isDirectory()) throw Error();
-    if (result.keyFile) console.warn('Keep the separate key file of Pages safe. Recovery needs it.');
+    if (result.keyFile)
+      console.warn('Keep the separate key file of Pages safe. Recovery needs it.');
   } catch {
     throw Error('Backup failed. Check tmt page backup FOLDER before retrying.');
   }
