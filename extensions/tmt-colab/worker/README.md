@@ -27,6 +27,7 @@ workload, or use `--upload` to finish after the file round trip. The harness
 reports the WebAssembly memory high-water mark, largest file buffer passed
 through the bridge and metered page SQL rows. The local isolate has a separate
 128 MiB limit. These runs measure neither network latency nor account usage.
+[rehearsal.md](../qa/worker/rehearsal.md) is what a person goes through once on a deployed service.
 
 ## Request path
 

@@ -398,7 +398,11 @@ func (c *command) startSharing(ctx context.Context, id, selector, workspace stri
 	if hosted {
 		goes += fmt.Sprintf(", %s of at most %s of text", size(view.Goes.Text), size(view.Goes.HostedText))
 	}
-	what := fmt.Sprintf("This goes to the workspace %s (%s): %s. Everyone with the address can change it there, and the page here is read-only until you stop.", workspace, address, goes)
+	readers := "Everyone with the address can change it there"
+	if hosted {
+		readers = "Only you can open and change it there, after you sign in"
+	}
+	what := fmt.Sprintf("This goes to the workspace %s (%s): %s. %s, and the page here is read-only until you stop.", workspace, address, goes, readers)
 	if !yes && c.ask != nil {
 		if yes, err = c.ask(what + " Share it? [y/N] "); err != nil {
 			return err

@@ -65,12 +65,15 @@ func Hosted(t *testing.T) *Carrier {
 		return shares.Workspace{Name: "home", Address: said[0], Key: said[1], Registration: number, Hosted: true, Access: &shares.Access{Person: said[3], Name: "Robin"}}
 	}
 	c := &Carrier{Workspace: started()}
-	c.Restart = func() shares.Workspace {
-		t.Helper()
-		_, err := io.WriteString(in, "restart\n")
-		must(t, err)
-		return started()
+	again := func(how string) func() shares.Workspace {
+		return func() shares.Workspace {
+			t.Helper()
+			_, err := io.WriteString(in, how+"\n")
+			must(t, err)
+			return started()
+		}
 	}
+	c.Restart, c.UsedUp = again("restart"), again("used-up")
 	return c
 }
 

@@ -17,7 +17,7 @@ node ../extensions/tmt-colab/qa/worker/rows.mjs "$work/bundle"
 status=0
 TMT_COLAB_WORKER="$work/bundle" env -u TMUX -u TMUX_PANE \
   go test -count=1 -v -timeout 8m -tags nativecompat,colabshare \
-  -run '^(TestOwnerLine|TestAPageGoesAndComesHomeThroughACutAtEachStep|TestAPageOfAnotherComputerComesHomeAsANewOne|TestOnlyPagesOfAnotherComputerComeHomeAsNewOnes|TestAStartThatFailsAgainKeepsThePageOnTheList|TestAPageThatWasStillBeingSharedComesHomeWithItsChanges|TestAPageThatArrivesLateIsNotDeletedUnread)$/Hosted' \
+  -run '^(TestOwnerLine|TestAPageGoesAndComesHomeThroughACutAtEachStep|TestAPageOfAnotherComputerComesHomeAsANewOne|TestOnlyPagesOfAnotherComputerComeHomeAsNewOnes|TestAStartThatFailsAgainKeepsThePageOnTheList|TestAPageThatWasStillBeingSharedComesHomeWithItsChanges|TestAPageThatArrivesLateIsNotDeletedUnread|TestAPageGoesAndComesHomeThoughTheComputerGoesDown|TestAPageComesHomeAfterTheDayWasUsedUp)$/Hosted' \
   ./internal/adapters/colab/serve > "$work/log" 2>&1 || status=$?
 cat "$work/log"
 [ "$status" = 0 ] || exit "$status"
@@ -32,7 +32,9 @@ for name in TestOwnerLine/Hosted/Freeze \
   TestAStartThatFailsAgainKeepsThePageOnTheList/Hosted/cancelled \
   TestAPageThatWasStillBeingSharedComesHomeWithItsChanges/Hosted/retry \
   TestAPageThatWasStillBeingSharedComesHomeWithItsChanges/Hosted/stop \
-  TestAPageThatArrivesLateIsNotDeletedUnread/Hosted/frozen=true; do
+  TestAPageThatArrivesLateIsNotDeletedUnread/Hosted/frozen=true \
+  TestAPageGoesAndComesHomeThoughTheComputerGoesDown/Hosted/after-a-commit-before-the-list-of-shares-is-written \
+  TestAPageComesHomeAfterTheDayWasUsedUp/Hosted; do
   grep -q -- "--- PASS: $name " "$work/log" || {
     echo "colab-worker-suite: $name did not run." >&2
     exit 1
