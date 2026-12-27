@@ -316,6 +316,7 @@ import { PageAgentSend, TidyTodos } from './tidy-panel.js';
 import {
   outlineExpanded,
   rememberWindowPanel,
+  uncoverPage,
   usePagePanels,
   windowPanel,
   type WindowPanel,
@@ -5921,6 +5922,11 @@ export function createAppRouter(transport: PageTransport, space?: string, pages:
         })
       : createHashHistory();
   if (space) keepListSearch(history);
+  let at = history.location.pathname;
+  history.subscribe(({ location: next, action }) => {
+    if (action.type === 'PUSH') uncoverPage(next.pathname === at);
+    at = next.pathname;
+  });
   takeReload();
   const router = createRouter({
     routeTree: root.addChildren([
