@@ -41,6 +41,11 @@ const WHY: Record<string, string> = {
   COLAB_STATE_MISSING: 'The whiteboard of this page is not there.',
   COLAB_UNAVAILABLE: 'The board cannot be opened now. Close it and try again.',
 };
+/** The page says when this begins and ends, so the serve's word is only about that one change: the page
+ * may not hear of a comment that was resolved and at once reopened. */
+const PASSING = new Set(['COLAB_THREAD_RESOLVED', 'COLAB_PAGE_ARCHIVED']);
+const withoutWhy = (now: string | undefined) =>
+  now && Object.values(WHY).includes(now) ? undefined : now;
 /** The person can draw on, but something is missing. */
 const LOST = 'The connection was away for long. Some of your last changes are not on the board.';
 /** How long an export waits for a picture that is on its way to the serve. */
@@ -140,7 +145,7 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
   const [loaded, setLoaded] = useState<Loaded>();
   /** The connection is away: the board is not here yet, or what was drawn is not stored yet. */
   const [slow, setSlow] = useState(false);
-  /** The serve can know it before the page does. */
+  /** Why the serve did not open the board. */
   const [refused, setRefused] = useState<string>();
   const closed = !!(shut ?? refused);
   const handle = useRef<BoardHandle>(undefined);
@@ -208,7 +213,7 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
           early = reason(code, message);
         }
         setNotice(reason(code, message));
-        if (code in WHY) setRefused(code);
+        if (code in WHY && !PASSING.has(code)) setRefused(code);
       },
       waiting: wait,
       drawn: () => current && again(),
@@ -279,7 +284,7 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
   // Once the page knows it, the page also says when it is over: the comment was reopened.
   useEffect(() => {
     if (shut) setNotice(WHY[shut]);
-    else setNotice((now) => (now && Object.values(WHY).includes(now) ? undefined : now));
+    else setNotice(withoutWhy);
     setRefused(undefined);
   }, [shut, key]);
   const channel = loaded?.session.channel;
@@ -500,6 +505,8 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
                 if (!channel.items.size && items.every(({ id }) => id === PASSAGE)) return;
                 const next = withUnknown(items, channel.items) as unknown as Item[];
                 channel.draw(new Map(next.map((item) => [item.id, item])));
+                // It is asked again, and the serve says it again if it is still so.
+                if (!closed && channel.waits) setNotice(withoutWhy);
                 shown.current = channel.items;
               }}
               onView={(view) => keepView(loaded.key, view)}

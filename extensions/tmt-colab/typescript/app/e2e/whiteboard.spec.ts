@@ -284,6 +284,28 @@ test('an Undo that the board refuses can be made again', async ({ page }) => {
   await expect(note).toHaveCount(0);
 });
 
+test('a board takes the next stroke when the page never heard that its comment was resolved', async ({
+  page,
+}) => {
+  await openPage(page, [1440, 900]);
+  await openChat(page);
+  await openBoard(page);
+  const draw = (y: number) =>
+    stroke(page, [
+      [160, y],
+      [220, y + 40],
+      [300, y + 10],
+    ]);
+  await runAsk(page, 'refuseBoardChange', 'COLAB_THREAD_RESOLVED');
+  await draw(200);
+  const why = page.getByText('This comment is resolved. Reopen it to draw on its board.');
+  await expect(why).toBeVisible();
+  expect(await kinds(page)).toEqual([]);
+  await draw(300);
+  await expect.poll(() => kinds(page)).toEqual(['mark']);
+  await expect(why).toHaveCount(0);
+});
+
 test('on a phone, Undo goes back to what the person drew', async ({ page }) => {
   await openPage(page, [390, 844]);
   await openChat(page);
