@@ -224,6 +224,25 @@ func broughtUpToDate(t *testing.T, old string, changesLeft int) {
 		t.Fatal(err)
 	}
 	earlier := schemaOf()
+	var seed string
+	if err := l.db.QueryRow("SELECT seed FROM page").Scan(&seed); err != nil {
+		t.Fatal(err)
+	}
+	for _, damaged := range []string{"", seed[2:], seed + "00", seed[1:], "x" + seed[1:]} {
+		if _, err := l.db.Exec("UPDATE page SET seed=?", damaged); err != nil {
+			t.Fatal(err)
+		}
+		if err := upgrade(); err == nil || schemaOf() != earlier {
+			t.Fatal("a page with a damaged key was changed:", len(damaged), err)
+		}
+		var rows int
+		if err := l.db.QueryRow("SELECT count(*) FROM parts").Scan(&rows); err != nil || rows != len(want) {
+			t.Fatal(rows, err)
+		}
+	}
+	if _, err := l.db.Exec("UPDATE page SET seed=?", seed); err != nil {
+		t.Fatal(err)
+	}
 	cuts := 0
 	for ; ; cuts++ {
 		l.fail = cuts + 1

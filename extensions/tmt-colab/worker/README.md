@@ -87,8 +87,9 @@ Each operation reads the whole page: its blocks and its last 200 changes. An edi
 reads only the entry of its own tab; joining reads those of all tabs. Blocks share
 64 rows, and the page's secret chooses the row. A block above 64 KiB has a row of
 its own. An edit writes only the rows of its blocks again. Nothing is kept in memory
-between two operations, because an idle object loses it. An edit of a page with
-2,048 blocks, the deleted ones included, reads at most 500 rows.
+between two operations, because an idle object loses it. An edit of the text on
+a page with 2,048 blocks, the deleted ones included, reads at most 500 rows. Bringing
+back a deleted block also reads the deleted ones.
 
 An edit does not read the earlier versions, and it reads the deleted blocks only if
 it needs them. The page row has the sums of both, and indexes give the oldest

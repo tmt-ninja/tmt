@@ -67,6 +67,14 @@ type kept struct {
 	bytes    int
 }
 
+func pageSeed(stored string) (seed [32]byte, err error) {
+	raw, err := hex.DecodeString(stored)
+	if err != nil || len(raw) != len(seed) {
+		return seed, errors.New("invalid page key")
+	}
+	return [32]byte(raw), nil
+}
+
 func (h *handle) Hash(change []byte) []byte {
 	m := hmac.New(sha256.New, h.seed[:])
 	m.Write(change)
@@ -149,9 +157,11 @@ func (s *Store) Upgrade(ctx context.Context) error {
 		}
 		// Each block had a row.
 		for _, r := range t.query("SELECT seed FROM page") {
-			if _, err := hex.Decode(t.seed[:], []byte(r[0])); err != nil {
+			seed, err := pageSeed(r[0])
+			if err != nil {
 				return err
 			}
+			t.seed = seed
 		}
 		parts := map[string][]byte{}
 		for _, r := range t.query("SELECT id,value FROM parts") {
@@ -281,11 +291,10 @@ func (s *Store) Load(ctx context.Context, id string) (*colabpage.Page, error) {
 		if t.number(row[2]) > limit {
 			return ErrCapacity
 		}
-		seed, err := hex.DecodeString(row[1])
-		if err != nil || len(seed) != 32 {
-			return errors.New("invalid page key")
+		var err error
+		if h.seed, err = pageSeed(row[1]); err != nil {
+			return err
 		}
-		copy(h.seed[:], seed)
 		p.Revision = t.number(row[0])
 		p.Parts = t.parts()
 		for _, r := range t.query("SELECT revision,at,value FROM changes ORDER BY revision") {
