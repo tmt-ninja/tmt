@@ -38,7 +38,7 @@ func TestJumpRefusesAMemberOnAnotherHost(t *testing.T) {
 	}
 }
 
-// A tmux member opens in the board's own frame from every other host (#9099).
+// A tmux member opens in the board's own frame from Herdr or standalone (#9099).
 func TestJumpOpensATmuxMemberFromOutsideTmux(t *testing.T) {
 	for _, driver := range []string{"herdr", "hosted"} {
 		app := sceneBoard(t, boardLooks()[0].look)

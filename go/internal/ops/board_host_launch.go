@@ -43,14 +43,33 @@ type launchLoaded struct {
 	choices                       map[string]launchChoices
 }
 
-// Only New member needs live session suggestions. Edit and Restart share
-// the template reader without probing every host.
-func readMemberLaunch(core *Core) (*launchLoaded, *SquadError) {
-	loaded, err := readLaunch(core)
-	if err == nil {
-		loaded.status = readHostStatuses(core)
+// Show a session picker only when the effective template uses the label.
+func (l *launchLoaded) hasSession(host string) bool {
+	if l == nil || host != tmuxHost && !externalSession(host) {
+		return false
 	}
-	return loaded, err
+	for _, h := range l.hosts {
+		if h.Name != host {
+			continue
+		}
+		argv := h.Argv
+		if l.config != nil {
+			if override, err := l.config.LaunchOverride(host); err == nil && override != nil {
+				argv = override
+			}
+		}
+		return contains(argv, "{session}")
+	}
+	return false
+}
+
+func (l *launchLoaded) label(name string) string {
+	if l != nil {
+		if row := l.status.find(name); row != nil {
+			return row.title
+		}
+	}
+	return hostLabel(name)
 }
 
 // readLaunch is host_launch.rs read.

@@ -141,12 +141,18 @@ func ValidateLaunch(argv []string) string {
 	return ""
 }
 
+// New external hosts take session labels. Herdr keeps its existing
+// non-selectable session argument and tmux-compatible validation.
+func externalSession(host string) bool {
+	return host != "" && host != tmuxHost && host != builtInHost && host != "herdr"
+}
+
 // FillLaunch puts the session and command into their whole-word slots.
 func FillLaunch(host string, argv []string, session, command string) ([]string, string) {
 	if session == "" || strings.IndexFunc(session, isControl) >= 0 {
 		return nil, "Enter a session name without control characters."
 	}
-	if host != "rex" && strings.ContainsAny(session, ".:") {
+	if !externalSession(host) && strings.ContainsAny(session, ".:") {
 		return nil, "This host requires a session name without '.' or ':'."
 	}
 	// A copy-only host has no argv but still needs a valid session.

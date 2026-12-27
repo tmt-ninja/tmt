@@ -57,7 +57,6 @@ func choiceNamed(label, value string) memberChoice { return memberChoice{label, 
 func choiceFree(label string) memberChoice         { return memberChoice{label: label} }
 
 const (
-	sessionHost     = "tmux"
 	providerDefault = "(provider default)"
 	// plainTool starts a plain program instead of an agent.
 	plainTool = "None · plain shell (no AI)"
@@ -68,8 +67,6 @@ func hostLabel(host string) string {
 	switch host {
 	case builtInHost:
 		return "Built-in terminal (no tmux)"
-	case "rex":
-		return "Rex"
 	case "herdr":
 		return "Herdr"
 	}
@@ -332,7 +329,7 @@ func (a *boardApp) newMemberDraft(shell string) memberDraft {
 	}
 	host, _ := Str(Path(location, "host"))
 	session, ok := Str(Path(location, "session"))
-	if !ok || host == "rex" {
+	if !ok || externalSession(host) {
 		session = "common"
 		if squad != nil {
 			session = squad.Name
@@ -341,7 +338,7 @@ func (a *boardApp) newMemberDraft(shell string) memberDraft {
 	seen := map[string]bool{}
 	var sessions []string
 	for _, agent := range a.references.agents {
-		if Path(agent.parameters, "location", "host") != sessionHost {
+		if Path(agent.parameters, "location", "host") != tmuxHost {
 			continue
 		}
 		if name, ok := Str(Path(agent.parameters, "location", "session")); ok && name != "" && !seen[name] {
@@ -390,7 +387,7 @@ func (d *memberDraft) plainArgv() ([]string, string) {
 
 // set changes a field; another AI tool has other models and efforts.
 func (d *memberDraft) set(slot memberSlot, value string) {
-	if slot == slotHost && value != d.text(slotHost) && (value == "rex" || d.text(slotHost) == "rex") {
+	if slot == slotHost && value != d.text(slotHost) && (externalSession(value) || externalSession(d.text(slotHost))) {
 		session := d.text(slotSquad)
 		if session == "" {
 			session = "common"
@@ -420,7 +417,7 @@ func (d *memberDraft) visible(loaded *launchLoaded) []memberSlot {
 		case slot == slotCommand && !plain:
 		case (slot == slotModel || slot == slotEffort) && plain:
 		case slot == slotEffort && (loaded == nil || len(d.efforts(loaded)) == 0):
-		case slot == slotSession && d.text(slotHost) != sessionHost && d.text(slotHost) != "rex":
+		case slot == slotSession && !loaded.hasSession(d.text(slotHost)):
 		default:
 			slots = append(slots, slot)
 		}
@@ -469,7 +466,7 @@ func (d *memberDraft) choices(slot memberSlot, loaded *launchLoaded) []memberCho
 		var choices []memberChoice
 		for _, host := range loaded.hosts {
 			if (host.State == "builtin" || host.State == "ok") && loaded.status.refusal(host.Name) == "" {
-				choices = append(choices, choiceNamed(hostLabel(host.Name), host.Name))
+				choices = append(choices, choiceNamed(loaded.label(host.Name), host.Name))
 			}
 		}
 		return choices
@@ -478,7 +475,7 @@ func (d *memberDraft) choices(slot memberSlot, loaded *launchLoaded) []memberCho
 		sessions := d.sessions
 		if h := loaded.status.find(d.text(slotHost)); h != nil && h.known {
 			sessions = h.sessions
-		} else if d.text(slotHost) != sessionHost {
+		} else if d.text(slotHost) != tmuxHost {
 			sessions = nil
 		}
 		for _, session := range sessions {
@@ -499,11 +496,11 @@ func (d *memberDraft) choices(slot memberSlot, loaded *launchLoaded) []memberCho
 }
 
 // shown is what a field shows: the human host name, or the empty value's meaning.
-func (d *memberDraft) shown(slot memberSlot) (string, bool) {
+func (d *memberDraft) shown(slot memberSlot, loaded *launchLoaded) (string, bool) {
 	text := d.text(slot)
 	switch {
 	case slot == slotHost && text != "":
-		return hostLabel(text), true
+		return loaded.label(text), true
 	case slot == slotSquad && (!d.saved || text == ""):
 		return "Common pool", true
 	case text != "":

@@ -101,7 +101,9 @@ func (h hostStatus) summary() (string, clistyle.Role) {
 
 func (h hostStatus) nextStep() string {
 	switch {
-	case h.state == "changed" || h.state == "unapproved":
+	case h.state == "unapproved":
+		return "Run tmt driver install " + h.name + " in your own terminal."
+	case h.state == "changed":
 		return "Review the " + h.title + " driver with tmt approve in your own terminal."
 	case h.state == "missing":
 		return "Check the missing driver with tmt driver ls."
@@ -116,19 +118,23 @@ func (h hostStatus) nextStep() string {
 	}
 }
 
+func requiresRunningHost(name string) bool {
+	return name != tmuxHost && name != builtInHost
+}
+
 func (rows hostStatuses) refusal(name string) string {
 	h := rows.find(name)
 	if h == nil {
 		return ""
 	}
-	// tmux can start its own server. Rex requires an already running one.
+	// tmux can start its own server. External hosts must already be running.
 	switch {
 	case h.state == "changed" || h.state == "unapproved" || h.state == "missing":
 		return h.nextStep()
 	case h.known && !h.installed:
 		return "Install " + h.title + " before creating a member."
-	case h.known && name == "rex" && !h.running:
-		return "Open Rex before creating a member."
+	case h.known && requiresRunningHost(name) && !h.running:
+		return "Open " + h.title + " before creating a member."
 	}
 	return ""
 }

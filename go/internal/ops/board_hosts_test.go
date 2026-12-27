@@ -75,7 +75,7 @@ printf '%s\n' '`+hostReportFixture+`'`))
 func TestHostsSettingsNextSteps(t *testing.T) {
 	for _, tc := range []struct{ state, report, status, approval, next string }{
 		{"ok", `"status":{"installed":true,"running":false}`, "○ Not running", "driver approved", "Open Rex to use it, then press r."},
-		{"unapproved", `"status":null,"error":"driver not approved"`, "Not known", "not approved", "Review the Rex driver with tmt approve in your own terminal."},
+		{"unapproved", `"status":null,"error":"driver not approved"`, "Not known", "not approved", "Run tmt driver install rex in your own terminal."},
 		{"changed", `"status":null,"error":"could not verify driver approval"`, "◆ Driver changed", "not approved", "Review the Rex driver with tmt approve in your own terminal."},
 		{"ok", `"status":null,"error":"timeout"`, "Not known", "driver approved", "Status not known. Press r to check again or run tmt host ls."},
 	} {
@@ -110,6 +110,63 @@ func TestHostsSettingsRefresh(t *testing.T) {
 	}
 }
 
+func TestRexMixedHosts(t *testing.T) {
+	for _, host := range []string{tmuxHost, "herdr", builtInHost, "rex"} {
+		t.Run(host, func(t *testing.T) {
+			a := sceneBoard(t, boardLooks()[0].look)
+			a.driver = "rex"
+			row := a.selectedRow()
+			row.Set("pane", Obj("location", Obj("host", host)))
+			if a.memberOpenHint(*a.workspace.Selected) == nil {
+				t.Fatal("missing open key")
+			}
+			h := hostAction{selection: a.hostActionSelection()}
+			preview, problem := h.preview("jump")
+			if problem != "" {
+				t.Fatal(problem)
+			}
+			id, reason := hostFocusID(row, a.driver)
+			typeText(a, "z")
+			if host == "rex" {
+				if preview != "tmt focus "+sceneMember+" --json" || id != sceneMember || reason != "" || len(a.jobs) != 1 || a.jobs[0].Progress() != "Jumping…" {
+					t.Fatalf("preview %q, target %q, reason %q", preview, id, reason)
+				}
+				return
+			}
+			if !strings.Contains(preview, "open conversation") || id != "" || !strings.Contains(reason, "conversation") || a.isFramed() || a.focus != 1 || a.rightTab != RightTalk || a.notice != nil || len(a.jobs) != 0 {
+				t.Fatalf("preview %q, target %q, reason %q, focus %d, frame %v, notice %+v", preview, id, reason, a.focus, a.isFramed(), a.notice)
+			}
+		})
+	}
+}
+
+func TestNewMemberPublishedHost(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	d := a.newMemberDraft("")
+	l := &launchLoaded{hosts: []LaunchHost{{Name: "future", State: "ok", Argv: []string{"start", "{session}", "{command}"}}},
+		status: decodeHostStatuses(decodeText(t, `{"version":1,"hosts":[{"host":"future","title":"Future Terminal","state":"ok","status":{"installed":true,"running":true,"sessions":[{"name":"dev.2"}]}}]}`))}
+	d.set(slotHost, "future")
+	choices := d.choices(slotHost, l)
+	if len(choices) != 1 || choices[0].label != "Future Terminal" || !containsSlot(d.visible(l), slotSession) || d.text(slotSession) != "product" || d.choices(slotSession, l)[0].label != "dev.2" {
+		t.Fatal(choices)
+	}
+	l.status[0].running = false
+	if defaultHost(l) != nil || !strings.Contains(l.status.refusal("future"), "Open Future Terminal") {
+		t.Fatal("stopped external host admitted")
+	}
+	l.hosts[0].Name = "herdr"
+	d.set(slotHost, "herdr")
+	if containsSlot(d.visible(l), slotSession) {
+		t.Fatal("Herdr must keep its existing form")
+	}
+	l.hosts[0].Name = "future"
+	l.hosts[0].Argv = nil
+	d.set(slotHost, "future")
+	if containsSlot(d.visible(l), slotSession) {
+		t.Fatal("no session placeholder")
+	}
+}
+
 func TestRexFocus(t *testing.T) {
 	for _, name := range []string{"TMUX", "TMUX_PANE", "HERDR_PANE_ID", "HERDR_SOCKET_PATH", "TMT_PTY_PANE"} {
 		t.Setenv(name, "")
@@ -133,6 +190,9 @@ func TestRexFocus(t *testing.T) {
 		want := "Showing worker (rex_target)."
 		if strings.Contains(answer, "error") {
 			want = "another Rex session"
+			if text := screenOf(a, 80, 36); !strings.Contains(text, "Switch sessions in Rex.") {
+				t.Fatal(text)
+			}
 		}
 		if a.notice == nil || !strings.Contains(a.notice.text, want) || a.isFramed() {
 			t.Fatalf("want %q, got %+v", want, a.notice)
@@ -157,6 +217,16 @@ esac`)
 	a.workspaceAction("NewMember")
 	runJobs(t, a, core)
 	c := a.newMember
+	if c.loaded == nil || c.loaded.status != nil || len(a.jobs) != 1 || !a.jobs[0].Aside() {
+		t.Fatal("templates must open before the independent status read")
+	}
+	c.openList(slotSession)
+	c.list.filter = tui.NewEditor("dev")
+	runJobs(t, a, core)
+	if rows := c.rows(); len(rows) != 2 || c.list.row != 1 || rows[c.list.row].value != nil {
+		t.Fatal("session update displaced typed choice", rows)
+	}
+	c.list = nil
 	if c.loaded == nil || c.draft.text(slotHost) != "rex" || c.draft.text(slotSession) != "product" || !containsSlot(c.draft.visible(c.loaded), slotSession) {
 		t.Fatalf("Rex draft %s", screenOf(a, 100, 36))
 	}

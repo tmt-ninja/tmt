@@ -314,7 +314,8 @@ func (h *hostAction) preview(line string) (string, string) {
 		if len(action.Args) > 0 {
 			return "", "This binding targets the squad lead; Focus agent is a different preset."
 		}
-		if h.selection.driver == "hosted" {
+		host, _ := Str(Path(row, "pane", "location", "host"))
+		if h.selection.driver == "hosted" || jumpOpensConversation(h.selection.driver, host) {
 			return "UI: open conversation (no shell command)", ""
 		}
 		id, problem := hostFocusID(row, h.selection.driver)
@@ -353,10 +354,13 @@ func (h *hostAction) preview(line string) (string, string) {
 
 // hostFocusID is overview::actions::host: the focus target on the driver.
 func hostFocusID(row *Object, driver string) (string, string) {
+	host, _ := Str(Path(row, "pane", "location", "host"))
+	if jumpOpensConversation(driver, host) {
+		return "", "another host · opens the conversation"
+	}
 	if driver == "hosted" {
 		return "", "standalone · opens the conversation"
 	}
-	host, _ := Path(row, "pane", "location", "host").(string)
 	switch {
 	case host != "" && host == driver:
 		if presence, _ := row.Get("presence").(string); presence != "active" {

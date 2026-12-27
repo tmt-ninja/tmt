@@ -207,9 +207,14 @@ func launchMember(core *Core, review *memberReview) (launchResult, *SquadError) 
 	if outer == nil {
 		return launchResult{}, launchUnavailable("Copy only; nothing created.")
 	}
-	loaded, err := readMemberLaunch(core)
+	loaded, err := readLaunch(core)
 	if err != nil {
 		return launchResult{}, err
+	}
+	// Only external launches require a running host. Check again after
+	// review without making local launches wait for unrelated drivers.
+	if requiresRunningHost(review.host) {
+		loaded.status = readHostStatuses(core)
 	}
 	again, err := loaded.prepare(review.host, review.session, review.command)
 	if err != nil {
