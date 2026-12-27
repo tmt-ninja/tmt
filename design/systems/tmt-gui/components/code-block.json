@@ -28,7 +28,7 @@
   "examples": [
     {
       "title": "With a filename",
-      "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Code\" kind=\"code\"><tmt-ui-code-block filename=\"extensions/tmt-page/typescript/app/src/components/answered-strip.css\" language=\"CSS\">.answered-strip.question-line { display: flex; gap: 8px; }</tmt-ui-code-block></tmt-ui-block></tmt-ui-block-document>",
+      "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Code\" kind=\"code\"><tmt-ui-code-block filename=\"extensions/tmt-colab/typescript/app/src/components/answered-strip.css\" language=\"CSS\">.answered-strip.question-line { display: flex; gap: 8px; }</tmt-ui-code-block></tmt-ui-block></tmt-ui-block-document>",
       "widths": [
         1440,
         390
