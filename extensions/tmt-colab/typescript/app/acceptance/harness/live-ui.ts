@@ -96,7 +96,12 @@ export async function liveSession(session: Session, { startUI, compatible }: Liv
     const context = await chromium.launchPersistentContext(profile, {
       headless: !session.window,
       // Chromium puts a socket there, whose path must stay short.
-      env: { ...process.env, TMPDIR: '/tmp' },
+      env: {
+        ...process.env,
+        TMPDIR: '/tmp',
+        // On Linux the browser's libraries keep a cache in the member's home. It goes with the folder.
+        XDG_CACHE_HOME: path.join(session.control, 'cache'),
+      },
       viewport: session.window ? null : undefined,
       // A sample page in a private world: a member's own scripts may drive this browser.
       args: [`--remote-debugging-port=${drive}`],

@@ -216,8 +216,8 @@ test('two members edit their UI at once, each in a world of its own', async () =
       const { url, drive } = member.events('ready')[0]!;
       for (const address of [url!, drive!]) await expect(fetch(address)).rejects.toThrow();
     }
-    expect(fs.readdirSync(host)).toEqual(['.tmt-live-ui']);
-    expect(fs.readdirSync(path.join(host, '.tmt-live-ui'))).toEqual([]);
+    // Everything below the home, so that a failure names what was left.
+    expect(fs.readdirSync(host, { recursive: true })).toEqual(['.tmt-live-ui']);
   } finally {
     for (const command of running) await command.end();
     fs.rmSync(folder, { recursive: true, force: true });
