@@ -349,8 +349,8 @@ func beginClock(root home.Root, clock *ClockProcess, now uint64) (missedFrom uin
 }
 
 // endClock records the orderly end of the clock with token. It must not bring
-// back a home that was removed. A clock that is being replaced stood still since
-// its last heartbeat. unneeded runs under the lock of the record, so a change
+// back a home that was removed. A clock whose lease ran out stood still since its
+// last heartbeat. unneeded runs under the lock of the record, so a change
 // that needs a clock comes either before it or before WantClock.
 func endClock(root home.Root, token string, now, heartbeat uint64, unneeded func() bool) {
 	if _, gone := os.Stat(filepath.Join(root.Dir, dirName)); gone != nil {
@@ -360,8 +360,8 @@ func endClock(root home.Root, token string, now, heartbeat uint64, unneeded func
 		if r.Clock == nil || r.Clock.Token != token {
 			return false
 		}
-		if r.Replaces == token {
-			now = min(now, heartbeat)
+		if now >= heartbeat+leaseMillis {
+			now = heartbeat
 		}
 		r.EndedAtMs, r.AtRest = &now, unneeded != nil && unneeded()
 		return true

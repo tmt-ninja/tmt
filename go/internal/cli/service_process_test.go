@@ -343,6 +343,14 @@ func TestACrashedOrHungClockComesBackAndRunsAMissedJobOnce(t *testing.T) {
 		t.Helper()
 		inspectHost(t, "/bin/kill", "-"+name, strconv.Itoa(int(pid)))
 	}
+	// hang stops the clock while the test holds the lock of its record. A clock
+	// that hangs with that lock is TestAStartReplacesAClockThatHangsInItsRecord.
+	hang := func(pid uint32) {
+		t.Helper()
+		if _, err := tick.ChangeService(w.root, func(*tick.ServiceRecord) bool { signal("STOP", pid); return false }); err != nil {
+			t.Fatal(err)
+		}
+	}
 	ensure()
 	first := w.waitFor("running")
 	if first.EndedAtMs != nil || first.Holder.LeaseExpired {
@@ -371,7 +379,7 @@ func TestACrashedOrHungClockComesBackAndRunsAMissedJobOnce(t *testing.T) {
 	}
 
 	// A stopped process keeps its lock, as a hung one does.
-	signal("STOP", second.Holder.PID)
+	hang(second.Holder.PID)
 	w.shiftClock(60_000)
 	if status := w.service("status"); status.State != "unconfirmed" || !status.Holder.LeaseExpired {
 		t.Fatalf("a hang = %+v", status)
@@ -397,7 +405,7 @@ func TestACrashedOrHungClockComesBackAndRunsAMissedJobOnce(t *testing.T) {
 	}
 
 	// A person's start does not wait.
-	signal("STOP", third.Holder.PID)
+	hang(third.Holder.PID)
 	w.shiftClock(60_000)
 	if status := w.service("start"); status.State != "running" || status.Holder.PID == third.Holder.PID || len(w.processes()) != 1 {
 		t.Fatalf("start against a hang = %+v, clocks %v", status, w.processes())

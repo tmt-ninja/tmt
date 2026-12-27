@@ -66,13 +66,16 @@ func (r ServiceRecord) sighted(hung *Holder, awake uint64) (since uint64, seen b
 	return awake - r.Hang.SeenAwakeMs, true
 }
 
-// hungError leaves a hung clock in place and says what a person can do.
-type hungError struct {
+// ServiceClockHung is the code of a HungError.
+const ServiceClockHung = "SERVICE_CLOCK_HUNG"
+
+// HungError leaves a hung clock in place and says what a person can do.
+type HungError struct {
 	pid    uint32
 	proven bool
 }
 
-func (e *hungError) Error() string {
+func (e *HungError) Error() string {
 	reason := "TMT could not prove that process %d is still that clock"
 	if e.proven {
 		reason = "process %d did not end"
@@ -81,13 +84,19 @@ func (e *hungError) Error() string {
 		". End that process yourself, then run `"+flavor.Binary+" service start`.", e.pid)
 }
 
-// endHungClock ends the clock that this start replaces. It signals only the
-// exact recorded process, and never one that beats again.
+// endHungClock ends the clock that this start replaces.
 func endHungClock(ctx context.Context, root home.Root) error {
 	record, err := ReadService(root)
 	if err != nil || record.Replaces == "" {
 		return nil // the lease decides
 	}
+	return endHung(ctx, root, record.Replaces)
+}
+
+// endHung ends the hung clock with token. It signals only the exact recorded
+// process, and never one that beats again. It needs no lock: the clock can hang
+// while it holds the one of the record. Two starts can do this at once.
+func endHung(ctx context.Context, root home.Root, token string) error {
 	held := func() (*Holder, error) {
 		now := uint64(time.Now().UnixMilli())
 		clock, err := Status(root, now)
@@ -97,7 +106,7 @@ func endHungClock(ctx context.Context, root home.Root) error {
 		if clock.State == "running" {
 			return nil, &BusyError{Status: clock}
 		}
-		if hung := clock.hung(now); hung != nil && hung.Token == record.Replaces {
+		if hung := clock.hung(now); hung != nil && hung.Token == token {
 			return hung, nil
 		}
 		return nil, nil
@@ -106,14 +115,18 @@ func endHungClock(ctx context.Context, root home.Root) error {
 	if err != nil || hung == nil {
 		return err
 	}
+	record, err := ReadService(root)
+	if err != nil {
+		return &HungError{pid: hung.PID}
+	}
 	expected := record.Clock
 	if expected == nil || expected.Token != hung.Token || expected.PID != hung.PID || expected.Start == "" || int(hung.PID) == os.Getpid() {
-		return &hungError{pid: hung.PID}
+		return &HungError{pid: hung.PID}
 	}
 	// On Linux the handle pins the process before the last look at it.
 	old, err := os.FindProcess(int(hung.PID))
 	if err != nil {
-		return &hungError{pid: hung.PID}
+		return &HungError{pid: hung.PID}
 	}
 	defer func() { _ = old.Release() }()
 	observer := runtime.Observer{Process: process.Runner{}}
@@ -121,10 +134,14 @@ func endHungClock(ctx context.Context, root home.Root) error {
 	for i, signal := range []func() error{func() error { return sys.TerminateProcess(old) }, old.Kill} {
 		seen, err := observer.Observe(ctx, want.PID)
 		if err != nil || seen.State != runtime.Alive && seen.State != runtime.Suspended || !seen.Incarnation.Same(want) {
-			return &hungError{pid: hung.PID, proven: i > 0}
+			// Another start can have ended it since the last look.
+			if left, err := held(); err != nil || left == nil {
+				return err
+			}
+			return &HungError{pid: hung.PID, proven: i > 0}
 		}
 		if err := signal(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-			return &hungError{pid: hung.PID, proven: true}
+			return &HungError{pid: hung.PID, proven: true}
 		}
 		for deadline := time.Now().Add(hangEnd[i]); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 			if left, err := held(); err != nil || left == nil {
@@ -132,5 +149,5 @@ func endHungClock(ctx context.Context, root home.Root) error {
 			}
 		}
 	}
-	return &hungError{pid: hung.PID, proven: true}
+	return &HungError{pid: hung.PID, proven: true}
 }

@@ -201,9 +201,9 @@ func backgroundFault(err error, now uint64) *ServiceFault {
 		return nil
 	}
 	code, message, _ := Failure(err)
-	var hung *hungError
+	var hung *HungError
 	if errors.As(err, &hung) {
-		code, message = "SERVICE_CLOCK_HUNG", hung.Error()
+		code, message = ServiceClockHung, hung.Error()
 	}
 	for _, host := range []error{errClockHost, errClockTmux} {
 		if errors.Is(err, host) {

@@ -791,6 +791,10 @@ the clock back**: it returns with the next session hook, job write, board or
   it at once. The new clock ends the old one only as the exact recorded process, with its
   start time, and never one that beats again. Without that proof it starts nothing, and
   `lastError` has the code `SERVICE_CLOCK_HUNG` and the next step.
+  A clock can hang while it holds the lock of the service record. Then
+  `tmt service start` ends it with the same proof before it claims the start, and answers
+  `SERVICE_CLOCK_HUNG` itself without that proof. An automatic start cannot record its
+  first look then, so only a person's start replaces such a clock.
 - A clock that ended without scheduled work stays away until a session hook, a job write or
   a duty needs one. From then on, a start that fails is tried again as after a crash.
 - A child that was killed has 20 seconds to end, and the clock keeps its lease meanwhile.
