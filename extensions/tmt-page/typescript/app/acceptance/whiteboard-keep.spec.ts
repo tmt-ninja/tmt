@@ -275,6 +275,11 @@ for (const phone of [true,false]) test('QA826 keep '+(phone?'empty then phone':'
   await expect(p.getByRole('heading',{name:title}).first()).toBeVisible();
   await expect.poll(()=>kinds(p)).toEqual(['box']);
   await p.screenshot({path:capturePath(title+'.png')});
+  if(phone){
+    const exposed=()=>p.evaluate(()=>!!document.elementFromPoint(innerWidth/2,innerHeight/2)?.closest('.board-surface'));
+    try {await expect.poll(exposed,{timeout:10000,intervals:[250,500,1000]}).toBe(true);}
+    finally {await p.screenshot({path:capturePath('phone-settled.png')});}
+  }
   expect(made()).toHaveLength(1);
  });
 });
