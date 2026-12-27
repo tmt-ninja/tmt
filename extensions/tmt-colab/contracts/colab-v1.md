@@ -64,7 +64,9 @@ sync is unaffected. Only that case does; any other missing handle (no channel cl
 valid origin, or an origin that is not a UUID) stays the bare `unavailable`, which a reconnect
 cannot fix. The app reconnects once per attachment attempt, through its ordinary
 connection-loss path and no earlier than Remote's 1 s cool-down after the refusal; a repeat is a
-typed refusal that keeps the unsent message. A page that never attaches never reconnects for
+typed refusal that keeps the unsent message. The read of a picture or a file does the same: the
+reads that one connection refused share one reconnect, and for 10 s a read that the new connection
+refuses does not reconnect again. A page that never attaches or reads a file never reconnects for
 this.
 An immutable absolute deadline includes queueing, callbacks, I/O and final delivery.
 No late data is disclosed; a possibly effected mutation answers unknown. A sent

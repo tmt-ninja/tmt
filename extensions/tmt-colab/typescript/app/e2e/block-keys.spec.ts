@@ -967,7 +967,9 @@ test.describe('with the clipboard', () => {
     await expect(block(page, 'end')).toHaveCount(0);
     await expect(block(page, 'code')).toHaveCount(0);
     await expect(block(page, 'line')).toHaveCount(1);
-    await expect(page.getByText('1 block stays:')).toBeVisible();
+    await expect(page.getByText('1 block stays:')).toContainText(
+      'tables. To remove it, select it and press Delete.',
+    );
     await press(page, 'ControlOrMeta+z');
     await expect.poll(() => drawn(page)).toEqual(before);
     // The same blocks over themselves: a table comes back as its text, and the page says it.

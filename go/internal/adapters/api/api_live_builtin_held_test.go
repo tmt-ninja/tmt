@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -13,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -163,9 +165,8 @@ func TestUnmanagedBuiltInMemberHeldDigestCheckMatchesNative(t *testing.T) {
 }
 
 // startBuiltInMember runs `run --host pty -- name program...` outside any
-// host and returns the bound identity. Cleanup ends the member's exact
-// supervisor and proves it and its direct children gone (pid and start),
-// as TestAPIStopRunningAgentMatchesNativeBytes does; a leak fails.
+// host and returns the bound identity. Keep the original terminal evidence:
+// the caller can unbind or rename the member before cleanup.
 func (w *liveAPIWorld) startBuiltInMember(name string, program ...string) string {
 	w.t.Helper()
 	t := w.t
@@ -177,29 +178,40 @@ func (w *liveAPIWorld) startBuiltInMember(name string, program ...string) string
 		defer db.Close()
 		return db.QueryRowContext(w.ctx, statement, strings.ToLower(name)).Scan(dest...) == nil
 	}
-	const bound = `SELECT b.server_pid, i.id FROM bindings b JOIN identities i ON i.id = b.identity_id WHERE i.canonical_name = ?`
+	const bound = `SELECT b.server_pid, b.server_start_time, b.socket_path, b.transport, b.pane_id,
+		b.launch_owner_pid, b.runtime_pid, i.id FROM bindings b JOIN identities i ON i.id = b.identity_id WHERE i.canonical_name = ?`
+	var member core.Binding
+	var launcher, child int
+	var id string
 	tracked := map[int]sys.ProcessStart{}
-	track := func(pid int) {
-		if starts, ok := sys.ReadProcessStarts(context.Background(), []int{pid}); ok && len(starts) == 1 {
-			tracked[pid] = starts[0]
-		}
-	}
-	var supervisor int
 	t.Cleanup(func() {
 		trackDescendants(t, w.outside, tracked)
-		if start, ok := tracked[supervisor]; ok && processLiveAt(supervisor, start) {
-			if process, err := os.FindProcess(supervisor); err == nil {
-				_ = sys.TerminateProcess(process)
-			}
+		// SIGTERM to the supervisor bypasses its hangup and reap. Ask
+		// that same supervisor to close while it still owns the terminal.
+		deadline := time.Now().Add(5 * time.Second)
+		ctx, cancel := context.WithDeadline(context.WithoutCancel(w.ctx), deadline)
+		defer cancel()
+		if err := pty.CloseRemovedMember(ctx, home.Root{Dir: w.root}, member); err != nil {
+			t.Errorf("close built-in supervisor %d: %v", member.Server.PID, err)
 		}
-		endOwnedProcesses(t, w.rt.name+" built-in member", tracked)
+		endOwnedProcessesUntil(t, w.rt.name+" built-in member", tracked, deadline)
 	})
 	started := w.run(w.outside, nil, append([]string{"run", "--host", "pty", "--", name}, program...)...)
-	var id string
-	if !query(bound, &supervisor, &id) || supervisor <= 0 || id == "" {
+	server := &member.Server
+	if !query(bound, &server.PID, &server.StartTime, &server.Socket, &server.Host, &member.PaneID,
+		&launcher, &child, &id) || server.PID == 0 || id == "" {
 		t.Fatalf("%s run --host pty -- %s %v = %d %s %s", w.rt.name, name, program, started.ExitCode, started.Stdout, started.Stderr)
 	}
-	track(supervisor)
+	supervisor := int(server.PID)
+	t.Logf("built-in member supervisor=%d launcher=%d child=%d", supervisor, launcher, child)
+	pids := []int{supervisor, launcher, child}
+	starts, ok := sys.ReadProcessStarts(w.ctx, pids)
+	if !ok || len(starts) != len(pids) || starts[1].Parent != supervisor || starts[2].Parent != launcher {
+		t.Fatalf("cannot verify built-in process tree %v: %+v", pids, starts)
+	}
+	for i, pid := range pids {
+		tracked[pid] = starts[i]
+	}
 	trackDescendants(t, w.outside, tracked)
 	if started.ExitCode != 0 {
 		t.Fatalf("%s run --host pty -- %s %v = %d %s %s", w.rt.name, name, program, started.ExitCode, started.Stdout, started.Stderr)

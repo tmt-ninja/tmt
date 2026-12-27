@@ -58,6 +58,18 @@ type commandLog struct {
 	known    []Command
 	// unwritten: the note is not what is known. told: the person knows of it.
 	unwritten, told bool
+	survivors       []Command
+	reported        int
+}
+
+// Only processes first seen during the interrupted turn belong in its
+// warning. A server already present before the turn can stay for hours.
+func (l *commandLog) interrupted(before []Command) {
+	for _, c := range l.known {
+		if !slices.Contains(before, c) {
+			l.survivors = append(l.survivors, c)
+		}
+	}
 }
 
 // look adds what is new and drops what is gone. It answers what the person has
@@ -71,6 +83,7 @@ func (l *commandLog) look(ctx context.Context) string {
 	}
 	if l.unwritten || !slices.Equal(next, l.known) {
 		l.known = next
+		l.survivors = slices.DeleteFunc(l.survivors, func(c Command) bool { return !slices.Contains(next, c) })
 		failed := writeCommands(l.dir, l.pane, next)
 		l.unwritten, err = failed != nil, cmp.Or(err, failed)
 	}

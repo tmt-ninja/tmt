@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
+import { expect, type Page } from '@playwright/test';
 import { run } from './ask.js';
 import type { AcceptanceWorld } from './world.js';
 
@@ -77,4 +78,12 @@ export function boardPage(world: AcceptanceWorld, address: string): string {
   writeFileSync(file, JSON.stringify(ops));
   colab(['block', 'batch', made.pageId, '--file', file]);
   return new URL(made.path, `${address}/`).href;
+}
+
+/** Opens Chat, and is done once it stands. While it slides in, a press can begin on one of its
+ * buttons and end beside it, which is no click for the browser (#9547). */
+export async function openChat(page: Page) {
+  await page.getByRole('button', { name: /^Chat/ }).first().click();
+  await expect(page.getByRole('button', { name: 'Whiteboard', exact: true })).toBeVisible();
+  await expect(page.locator('[data-side-panel-moving]')).toHaveCount(0);
 }
