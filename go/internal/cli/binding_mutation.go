@@ -1732,6 +1732,7 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 	}
 	var active bool
 	if binding != nil && agent == nil {
+		b.settleEnded(ctx, b.root, *binding)
 		// Native remove observes a binding on its own host (Host::for_server).
 		probe := b.probePriorBinding(ctx, b.root, *binding)
 		state, _ := core.EvaluateBinding(identity, binding, probe)

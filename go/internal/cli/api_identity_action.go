@@ -265,6 +265,9 @@ func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, i
 	binding *core.Binding, result *identityActionResult, seen []string,
 ) (any, *api.Fault) {
 	cleanupCtx := ctx
+	if binding != nil {
+		binder.settleEnded(ctx, root, *binding)
+	}
 	// A host that does not answer uses up its own time, not that of the rest.
 	probeCtx, stopProbe := context.WithTimeout(ctx, 3*time.Second)
 	defer stopProbe()

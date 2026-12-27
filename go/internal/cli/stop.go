@@ -401,17 +401,22 @@ func (app application) settleStopped(ctx context.Context, identity core.Identity
 	return nil
 }
 
+// settleEndedReport waits until the built-in supervisor no longer reports a
+// program that has ended, within native STOP_ALLOWANCE (3 s). Until its launcher
+// has exited too, that report names a process that its reader finds gone, and so
+// proves nothing about the terminal.
+func settleEndedReport(ctx context.Context, root home.Root, binding core.Binding) {
+	settle, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	pty.SettleEndedProgram(settle, root, binding)
+}
+
 func (app application) finishAPIStop(ctx context.Context, closePane bool, stopped stopReport,
 	identity core.Identity, binding core.Binding, fence *stopAPIFence,
 ) output.Report {
 	if binding.Server.Host == "pty" {
-		// The supervisor may still report the program the stop just ended, while
-		// its launcher exits. Whatever comes next, a close here or a later
-		// remove, reads that report: answer only once it is settled, waited for
-		// within native STOP_ALLOWANCE (3 s).
-		settle, cancel := context.WithTimeout(ctx, 3*time.Second)
-		pty.SettleEndedProgram(settle, fence.root, binding)
-		cancel()
+		// Whatever comes next, a close here or a later remove, reads the report.
+		settleEndedReport(ctx, fence.root, binding)
 	}
 	if !closePane {
 		return stopped
