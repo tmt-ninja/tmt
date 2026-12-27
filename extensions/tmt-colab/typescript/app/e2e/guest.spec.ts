@@ -414,6 +414,27 @@ test.describe('guest page', () => {
     await expect.poll(() => page.evaluate(() => window.guestPage.sent[0]?.[0]?.op)).toBe('move');
   });
 
+  test('a paste over blocks that only move does not say to delete them', async ({ page }) => {
+    await guest(page, 'html');
+    await block(page, TODO).getByText('Read the summary').click();
+    await page.keyboard.press('Escape');
+    // The HTML, the card, the HTML in the card and the last text.
+    for (let n = 0; n < 4; n++) await page.keyboard.press('Shift+ArrowDown');
+    await page.evaluate(() => {
+      const data = new DataTransfer();
+      data.setData('text/plain', 'New words.');
+      document.activeElement!.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    });
+    await expect(page.getByText('New words.', { exact: true })).toBeVisible();
+    for (const id of [TODO, LAST]) await expect(block(page, id)).toHaveCount(0);
+    for (const id of [HTML, CARD]) await expect(block(page, id)).toBeVisible();
+    await expect(
+      page.getByText('2 blocks stay: the clipboard holds only text and tables.', { exact: true }),
+    ).toBeVisible();
+  });
+
   test('deletes a text block and brings it back', async ({ page }) => {
     await guest(page);
     await (await menu(page, LAST)).getByRole('menuitem', { name: /^Delete/ }).click();

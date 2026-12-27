@@ -678,3 +678,35 @@ func TestRunnerKeepsOnlyTheAnswerToItsTurn(t *testing.T) {
 		accept(end, false, "")
 	}
 }
+
+func TestInterruptedTurnShowsItsSurvivingCommand(t *testing.T) {
+	f := newFixture(t, "trusted")
+	f.serve()
+	f.say("run", false)
+	pid := f.commandPIDs()[0]
+	f.untilNoted(1)
+	if err := Interrupt(f.ctx, f.root, testPane); err != nil {
+		t.Fatal(err)
+	}
+	f.until(EventTurnEnded)
+	s, err := ReadStream(f.ctx, f.root, testPane, 0, 0)
+	if err != nil || ended(t, pid) || s.Working || s.Wait == nil || !strings.Contains(s.Wait.Line, "still running") {
+		t.Fatalf("after interrupt: %+v, %v", s, err)
+	}
+	if !strings.Contains(s.Wait.Line, strconv.Itoa(pid)) {
+		t.Fatal(s.Wait.Line)
+	}
+	if outcome, err := Send(f.ctx, f.root, testPane, Message{ID: "finish", Text: "finish-sleep"}); outcome != OutcomeAccepted || err != nil {
+		t.Fatal(outcome, err)
+	}
+	f.until(EventTurnEnded)
+	for s.Wait != nil {
+		s, err = ReadStream(f.ctx, f.root, testPane, s.Cursor, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !ended(t, pid) {
+		t.Fatal("warning cleared before the command ended")
+	}
+}

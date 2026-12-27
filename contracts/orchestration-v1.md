@@ -802,8 +802,11 @@ the clock back**: it returns with the next session hook, job write, board or
   unchanged.
 
 **End.** The clock also ends after ten minutes without scheduled work, when its record
-names another clock, when its program is gone, or when `tmt upgrade` or `tmt uninstall` asks it to. The latter
-two are not a stop: the next use starts the new build.
+names another clock, when its program is gone, or when `tmt upgrade` or `tmt uninstall` asks it to.
+An upgrade asks a running background clock of a different build to finish, waits for its lease
+to be released and starts the installed build. A person's stop takes precedence throughout.
+A foreground clock is left alone. If the replacement cannot be confirmed, check `tmt service status`.
+Uninstall leaves no request to start another clock.
 
 **Environment.** The clock receives a fixed list of variables, not its caller's
 environment. Every clock takes `tmt-digest` and `tmt-ops` from the folder of its own
