@@ -158,6 +158,8 @@ export function createPage(
   html: string,
   callerPane?: string,
   registrations: readonly { id: string; agent?: string }[] = [],
+  /** A published program from before `tmt page` has its own words for it. */
+  create: readonly string[] = ['create'],
 ): CreatedPage {
   // Creation captures optional provenance through the real public Remote status command.
   world.linkExtensions();
@@ -166,7 +168,7 @@ export function createPage(
       world,
       world.binaries.colab,
       [
-        'create',
+        ...create,
         '--html',
         '--reason',
         'Exercise the HTML source path',
