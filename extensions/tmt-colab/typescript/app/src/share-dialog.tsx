@@ -39,6 +39,13 @@ const errors: Record<string, string> = {
   UNKNOWN:
     'Result unknown: the change may have gone through. Retry this same request before it expires.',
 };
+/** Why an archived topic cannot be deleted now: its line on its page has to go too (#9479). */
+const topicStays: Record<string, string> = {
+  COLAB_SHARED: 'The page of this topic is shared. Stop sharing it, then delete the topic.',
+  COLAB_PAGE_ARCHIVED: 'The page of this topic is archived. Restore it, then delete the topic.',
+  COLAB_TOPIC_LOCKED:
+    'An agent is working around this topic on its page. Wait until it is done, or end its lock, then try again.',
+};
 const audienceOptions: readonly ManagementOption<ManagementView['page']['sharing']>[] = [
   { value: 'private', label: 'Only me' },
   { value: 'link', label: 'Anyone with the link' },
@@ -62,12 +69,15 @@ export function ShareDialog({
   port,
   pageId,
   title,
+  deleteOnly = false,
   close,
   committed,
 }: {
   port: ManagementPort;
   pageId: string;
   title: string;
+  /** An archived topic can only be deleted here; its own page brings it back (#9479). */
+  deleteOnly?: boolean;
   close(): void;
   committed(operation: Pending['operation']): void;
 }) {
@@ -188,7 +198,7 @@ export function ShareDialog({
         console.error('Management failed', failure.code, failure.cause.name, failure.cause.message);
       }
       const code = failure.code;
-      setError(errors[code] ?? errors.UNKNOWN);
+      setError((deleteOnly && topicStays[code]) || (errors[code] ?? errors.UNKNOWN));
       setUnknown(code === 'UNKNOWN');
       // A lost acknowledgment can still have changed page policy.
       if (p && code === 'UNKNOWN') committed(p.operation);
@@ -456,7 +466,11 @@ export function ShareDialog({
         )}
         {phase === 'ready' && view && (
           <>
-            <p>{view.page.archived ? 'Archived: readable, but no one can edit it' : 'Active'}</p>
+            <p>
+              {view.page.archived || deleteOnly
+                ? 'Archived: readable, but no one can edit it'
+                : 'Active'}
+            </p>
             <details>
               <summary>Details</summary>
               <p className="management-id">Page ID: {pageId}</p>
@@ -465,84 +479,92 @@ export function ShareDialog({
                 <p>Later joins receive the current key and up to 63 earlier keys.</p>
               )}
             </details>
-            {port.shares && <ShareSection port={port.shares} pageId={pageId} />}
-            {port.shares && paired}
-            {port.guests && <GuestSection port={port.guests} pageId={pageId} />}
-            {port.storage && <StorageSection port={port.storage} pageId={pageId} title={title} />}
+            {!deleteOnly && port.shares && <ShareSection port={port.shares} pageId={pageId} />}
+            {!deleteOnly && port.shares && paired}
+            {!deleteOnly && port.guests && <GuestSection port={port.guests} pageId={pageId} />}
+            {!deleteOnly && port.storage && (
+              <StorageSection port={port.storage} pageId={pageId} title={title} />
+            )}
             <section aria-label="Page lifecycle">
-              <h3>Retention and lifecycle</h3>
-              <RetentionHint page={view.page} />
-              <p className="retention-scope">
-                Expiry ends access through links and grants. It never deletes your copy on this
-                computer.
-              </p>
-              <form
-                key={view.revision}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const days = forever ? null : Number(new FormData(e.currentTarget).get('days'));
-                  if (days !== null && (!Number.isSafeInteger(days) || days < 1)) {
-                    setError('Enter a whole number of days, 1 or more.');
-                    return;
-                  }
-                  review(
-                    { operation: 'retention.set', value: { pageId, days } },
-                    'Set access expiry',
-                    // Expiry ends the shared copy, so links and grants; never the owner's local copy (#6707).
-                    days === null
-                      ? 'Links and grants keep working with no expiry. Expiry never deletes your copy on this computer.'
-                      : `After ${days} days without a page update, the shared copy expires and links and grants stop working. Expiry never deletes your copy on this computer.`,
-                  );
-                }}
-              >
-                <label className="checkbox-label">
-                  <BrowserCheckbox
-                    checked={forever}
-                    onChange={(e) => setForever(e.target.checked)}
-                  />
-                  No expiry: links and grants keep working
-                </label>
-                {!forever && (
-                  <label>
-                    Days without a page update before access expires
-                    <input
-                      name="days"
-                      type="number"
-                      min="1"
-                      max={Number.MAX_SAFE_INTEGER}
-                      step="1"
-                      required
-                      defaultValue={view.page.retentionDays ?? 30}
-                    />
-                  </label>
-                )}
-                <button>Set access expiry</button>
-              </form>
-              <button
-                disabled={view.page.archived}
-                onClick={() =>
-                  review(
-                    { operation: 'page.archive', value: { pageId } },
-                    'Archive and stop edits',
-                    'Remove this page from the active list and stop new writes. The owner can still read it; there is no restore action here.',
-                  )
-                }
-              >
-                Archive and stop edits…
-              </button>{' '}
+              {!deleteOnly && (
+                <>
+                  <h3>Retention and lifecycle</h3>
+                  <RetentionHint page={view.page} />
+                  <p className="retention-scope">
+                    Expiry ends access through links and grants. It never deletes your copy on this
+                    computer.
+                  </p>
+                  <form
+                    key={view.revision}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const days = forever
+                        ? null
+                        : Number(new FormData(e.currentTarget).get('days'));
+                      if (days !== null && (!Number.isSafeInteger(days) || days < 1)) {
+                        setError('Enter a whole number of days, 1 or more.');
+                        return;
+                      }
+                      review(
+                        { operation: 'retention.set', value: { pageId, days } },
+                        'Set access expiry',
+                        // Expiry ends the shared copy, so links and grants; never the owner's local copy (#6707).
+                        days === null
+                          ? 'Links and grants keep working with no expiry. Expiry never deletes your copy on this computer.'
+                          : `After ${days} days without a page update, the shared copy expires and links and grants stop working. Expiry never deletes your copy on this computer.`,
+                      );
+                    }}
+                  >
+                    <label className="checkbox-label">
+                      <BrowserCheckbox
+                        checked={forever}
+                        onChange={(e) => setForever(e.target.checked)}
+                      />
+                      No expiry: links and grants keep working
+                    </label>
+                    {!forever && (
+                      <label>
+                        Days without a page update before access expires
+                        <input
+                          name="days"
+                          type="number"
+                          min="1"
+                          max={Number.MAX_SAFE_INTEGER}
+                          step="1"
+                          required
+                          defaultValue={view.page.retentionDays ?? 30}
+                        />
+                      </label>
+                    )}
+                    <button>Set access expiry</button>
+                  </form>
+                  <button
+                    disabled={view.page.archived}
+                    onClick={() =>
+                      review(
+                        { operation: 'page.archive', value: { pageId } },
+                        'Archive and stop edits',
+                        'Remove this page from the active list and stop new writes. The owner can still read it; there is no restore action here.',
+                      )
+                    }
+                  >
+                    Archive and stop edits…
+                  </button>{' '}
+                </>
+              )}
               <button
                 onClick={() =>
                   review(
                     { operation: 'page.delete', value: { pageId } },
                     'Delete page',
-                    `Stop access and remove stored page data for ${pageId}. Copies already made cannot be taken back, and this page cannot be restored. ${text.pageList.topicsStay(undefined)}`,
+                    `Stop access and remove stored page data for ${pageId}. Copies already made cannot be taken back, and this page cannot be restored.${deleteOnly ? '' : ` ${text.pageList.topicsStay(undefined)}`}`,
                   )
                 }
               >
                 Delete page…
               </button>
             </section>
-            {!port.shares && paired}
+            {!deleteOnly && !port.shares && paired}
           </>
         )}
       </div>

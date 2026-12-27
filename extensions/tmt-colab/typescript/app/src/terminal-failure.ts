@@ -24,7 +24,8 @@ export function terminalFailure(error: Error): FailurePresentation & {
   reference?: string;
   referenceLabel?: string;
 } {
-  if (error.message === text.noWraps) return { sentence: error.message, state: 'blocked' };
+  if (error.message === text.noWraps || error.message === text.pageDeleted)
+    return { sentence: error.message, state: 'blocked' };
   if (error.message === text.reconnectFailed) return { sentence: error.message, state: 'inactive' };
   const classification = classify(error);
   const presentation =

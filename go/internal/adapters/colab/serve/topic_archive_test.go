@@ -7,10 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -177,9 +179,16 @@ func TestThePageOfAnArchivedTopicIsNotListedAndTakesNoChange(t *testing.T) {
 	f := typedFixture(t)
 	f.launch(t)
 	f.topic(t, "archive", false, 200)
-	list, err := f.Server.listed(t.Context())
+	list, err := f.Server.listed(t.Context(), "")
 	must(t, err)
 	if len(list.Pages) != 1 || list.Pages[0].ID != id(1) || len(list.PageIDs) != 1 {
+		t.Fatal(string(wire(t, list)))
+	}
+	// Who opens it is given its row, as nothing else of the space tells the page's key and sharing.
+	list = nil
+	must(t, json.Unmarshal(f.request(t, "GET", "/api/pages/with/"+id(71), nil, device(t, 4), 200), &list))
+	f.request(t, "GET", "/api/pages/with/"+id(71), nil, nil, 403)
+	if len(list.Pages) != 2 || !slices.ContainsFunc(list.Pages, func(p colabstore.CatalogPage) bool { return p.ID == id(71) }) {
 		t.Fatal(string(wire(t, list)))
 	}
 	exe, err := os.Executable()
@@ -321,7 +330,7 @@ func TestATopicComesBackWithoutItsPage(t *testing.T) {
 	if again, _ := f.topic(t, "unarchive", false, 200); again.Changed || !again.Apart || again.Page != id(71) || again.Title != "Launch" {
 		t.Fatal(again)
 	}
-	list, err := f.Server.listed(t.Context())
+	list, err := f.Server.listed(t.Context(), "")
 	must(t, err)
 	if len(list.Pages) != 1 || list.Pages[0].ID != id(71) {
 		t.Fatal(string(wire(t, list)))
@@ -467,7 +476,7 @@ func TestAnOpenQuestionWaitsWithItsTopic(t *testing.T) {
 	f.launch(t)
 	open := func() (n int) {
 		t.Helper()
-		list, err := f.Server.listed(t.Context())
+		list, err := f.Server.listed(t.Context(), "")
 		must(t, err)
 		var summary struct {
 			Open int `json:"needsYou"`
@@ -521,6 +530,177 @@ func TestATopicWhosePageIsDeletedSaysSo(t *testing.T) {
 	f.managePage(t, id(71), "page.delete", object{"pageId": id(71)})
 	if _, raw := f.topic(t, "unarchive", false, 409); !strings.Contains(raw, `"COLAB_TOPIC_DELETED"`) {
 		t.Fatal(raw)
+	}
+	if line := f.blocks(t)[id(71)].(object); line["deleted"] == nil {
+		t.Fatal("the line leads nowhere", line)
+	}
+}
+
+func TestDeletingThePageThatATopicLeftKeepsTheTopic(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	f.topic(t, "archive", false, 200)
+	f.topic(t, "unarchive", false, 200)
+	f.managePage(t, id(71), "page.delete", object{"pageId": id(71)})
+	if topic := f.blocks(t)[id(71)].(object); topic["deleted"] != nil || topic["props"].(object)["archived"] != nil {
+		t.Fatal(topic)
+	}
+}
+
+// The line goes with the topic, so a page that takes no edit now keeps both.
+func TestATopicWhoseLineCannotGoIsNotDeleted(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	f.topic(t, "archive", false, 200)
+	f.manage(t, "page.archive", object{"pageId": id(1)})
+	f.refused(t, id(71), "page.delete", object{"pageId": id(71)}, "COLAB_PAGE_ARCHIVED")
+	f.manage(t, "page.unarchive", object{"pageId": id(1)})
+	f.managePage(t, id(71), "page.delete", object{"pageId": id(71)})
+	if line := f.blocks(t)[id(71)].(object); line["deleted"] == nil {
+		t.Fatal(line)
+	}
+}
+
+// lineAndTopic tells whether the line and the topic's own page are there.
+func (f *fixture) lineAndTopic(t *testing.T) (line, topic bool) {
+	t.Helper()
+	topic, err := f.pageThere(t.Context(), id(71))
+	must(t, err)
+	return f.blocks(t)[id(71)].(object)["deleted"] == nil, topic
+}
+
+func TestATopicStaysWhileItsPageIsSharedOrLocked(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	f.topic(t, "archive", false, 200)
+	f.owner.Away.Set(id(1), true)
+	f.refused(t, id(71), "page.delete", object{"pageId": id(71)}, "COLAB_SHARED")
+	f.owner.Away.Set(id(1), false)
+	out, err := Publish(t.Context(), f.root, f.exe, id(1), func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
+		records, err := v.LockRecords(w.ID, nil, object{"id": id(80), "name": "agent"}, object{"whole": true}, id(81))
+		if err != nil {
+			return nil, err
+		}
+		return o.PrepareOwn(t.Context(), v, w, colabmodel.NewGeneratedID(), records)
+	})
+	if err != nil || out.Status != "committed" {
+		t.Fatal(out, err)
+	}
+	f.refused(t, id(71), "page.delete", object{"pageId": id(71)}, "COLAB_TOPIC_LOCKED")
+	if line, topic := f.lineAndTopic(t); !line || !topic {
+		t.Fatal(line, topic)
+	}
+}
+
+// The page is archived after the deletion was asked for and before it starts.
+func TestATopicStaysWhenItsPageIsArchivedMeanwhile(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	f.topic(t, "archive", false, 200)
+	release := f.sharing.lock(id(1))
+	c, err := f.Catalog(t.Context())
+	must(t, err)
+	body := wire(t, Management{Space: f.Space(), Page: id(71), Revision: c.Revision, ID: newTestID(t), Operation: "page.delete", Payload: encode(wire(t, object{"pageId": id(71)}))})
+	answer := make(chan string, 1)
+	go func() {
+		code, raw, err := Post(t.Context(), f.root, ManagementPath, body)
+		answer <- fmt.Sprint(code, string(raw), err)
+	}()
+	f.manage(t, "page.archive", object{"pageId": id(1)})
+	select {
+	case got := <-answer:
+		t.Fatal("did not wait for the page: ", got)
+	default:
+	}
+	release()
+	if got := <-answer; !strings.Contains(got, "COLAB_PAGE_ARCHIVED") {
+		t.Fatal(got)
+	}
+	if line, topic := f.lineAndTopic(t); !line || !topic {
+		t.Fatal(line, topic)
+	}
+}
+
+// Whichever of the two writes fails, neither is made.
+func TestATopicAndItsLineAreDeletedInOneStep(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	f.topic(t, "archive", false, 200)
+	db := f.database(t)
+	for name, on := range map[string]string{
+		"the line":  "receipts WHEN NEW.page='" + id(1) + "'",
+		"the topic": "page_deletions",
+	} {
+		_, err := db.Exec("CREATE TRIGGER cut BEFORE INSERT ON " + on + " BEGIN SELECT RAISE(ABORT,'cut'); END")
+		must(t, err)
+		c, err := f.Catalog(t.Context())
+		must(t, err)
+		body := wire(t, Management{Space: f.Space(), Page: id(71), Revision: c.Revision, ID: newTestID(t), Operation: "page.delete", Payload: encode(wire(t, object{"pageId": id(71)}))})
+		if code, raw, err := Post(t.Context(), f.root, ManagementPath, body); err != nil || code == 200 {
+			t.Fatal(name, code, string(raw), err)
+		}
+		if line, topic := f.lineAndTopic(t); !line || !topic {
+			t.Fatal(name, line, topic)
+		}
+		_, err = db.Exec("DROP TRIGGER cut")
+		must(t, err)
+	}
+	f.managePage(t, id(71), "page.delete", object{"pageId": id(71)})
+	if line, topic := f.lineAndTopic(t); line || topic {
+		t.Fatal(line, topic)
+	}
+}
+
+// The page with the line is looked up before the locks are taken. A lookup that
+// failed, or that somebody overtook, deletes nothing.
+func TestATopicIsNotDeletedWithoutThePageOfItsLine(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	f.topic(t, "archive", false, 200)
+	erase := func(home string) error {
+		c, err := f.Catalog(t.Context())
+		must(t, err)
+		_, err = f.commitManagement(t.Context(), wire(t, Management{Space: f.Space(), Page: id(71), Revision: c.Revision, ID: newTestID(t), Operation: "page.delete", Payload: encode(wire(t, object{"pageId": id(71)}))}), "", home)
+		return err
+	}
+	if err := erase(""); !errors.Is(err, colabstore.ErrConflict) {
+		t.Fatal("deleted while its line stayed", err)
+	}
+	if line := f.blocks(t)[id(71)].(object); line["deleted"] != nil {
+		t.Fatal(line)
+	}
+	f.topic(t, "unarchive", false, 200)
+	if err := erase(id(1)); !errors.Is(err, colabstore.ErrConflict) {
+		t.Fatal("deleted as archived after it was brought back", err)
+	}
+	if topic := f.blocks(t)[id(71)].(object); topic["deleted"] != nil {
+		t.Fatal(topic)
+	}
+}
+
+func TestAnArchivedTopicIsOnlyBroughtBackOrDeleted(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	f.topic(t, "archive", false, 200)
+	for operation, payload := range map[string]object{
+		"retention.set": {"pageId": id(71), "days": json.Number("3")},
+		"page.history":  {"pageId": id(71), "mode": "current"},
+		"page.archive":  {"pageId": id(71)},
+		"page.share":    {"pageId": id(71), "mode": "link"},
+		"epoch.advance": {"pageId": id(71)},
+	} {
+		f.refused(t, id(71), operation, payload, "COLAB_TOPIC_ARCHIVED")
+	}
+}
+
+func (f *fixture) refused(t *testing.T, page, operation string, payload object, want string) {
+	t.Helper()
+	c, err := f.Catalog(t.Context())
+	must(t, err)
+	body := wire(t, Management{Space: f.Space(), Page: page, Revision: c.Revision, ID: newTestID(t), Operation: operation, Payload: encode(wire(t, payload))})
+	code, raw, err := Post(t.Context(), f.root, ManagementPath, body)
+	if err != nil || code != 409 || !strings.Contains(string(raw), `"`+want+`"`) {
+		t.Fatal(operation, code, string(raw), err)
 	}
 }
 
@@ -820,7 +1000,7 @@ func TestATopicComesBackFromABackup(t *testing.T) {
 		}
 		must(t, private(base))
 		r := serveAt(t, root, f.exe, core)
-		list, err := r.Server.listed(t.Context())
+		list, err := r.Server.listed(t.Context(), "")
 		must(t, err)
 		if len(list.Pages) != 1 || r.blocks(t)[id(73)] != nil {
 			t.Fatal(name, "the backup is not of the cleaned page with a hidden topic", list.Pages)

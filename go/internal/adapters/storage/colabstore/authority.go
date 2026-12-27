@@ -239,7 +239,9 @@ type EpochChange struct {
 	Baseline *colabmodel.ObjectEnvelope
 }
 
-func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot, statement *colabmodel.StatementEnvelope, epoch *EpochChange, operation string, by *DeleteActor) ([]byte, error) {
+// Transition commits a change of a page's policy. The publications with it, to
+// other pages, are committed in the same transaction: all of it or nothing.
+func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot, statement *colabmodel.StatementEnvelope, epoch *EpochChange, operation string, by *DeleteActor, with ...Joint) ([]byte, error) {
 	if !colabmodel.ValidGeneratedID(operation) {
 		return nil, ErrInvalid
 	}
@@ -254,6 +256,11 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 	defer tx.Rollback()
 	if saved, err := recordedTransition(ctx, tx, operation, digest); err != nil || saved != nil {
 		return saved, err
+	}
+	for _, p := range with {
+		if err = s.publishNew(ctx, tx, key, p); err != nil {
+			return nil, err
+		}
 	}
 	page := base.Authority.Page
 	current, err := snapshot(ctx, tx, key, page)

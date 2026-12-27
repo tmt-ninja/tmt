@@ -1098,6 +1098,7 @@ export const text = {
     mark: 'Mark as topic',
     unmark: 'Remove topic',
     toHeading: 'Turn into a heading',
+    archive: 'Archive…',
     marked: 'Marked as topic',
   },
   teamWorkPage: {
@@ -1319,6 +1320,7 @@ export const text = {
     'This browser cannot keep the key that opens your pages. Pair a current version of Chrome, Edge or Firefox instead.',
   pinMismatch:
     'This address does not match the pinned space. Return to the original space address.',
+  pageDeleted: 'This page was deleted.',
   noWraps: 'This device has no verified page key yet. The page remains blocked.',
   save: 'Save source',
   /** The New design system dialog, after creation, while Design opens the new system (#7952). */

@@ -29,7 +29,7 @@ func TestASaveDoesNotWaitForTheList(t *testing.T) {
 	}
 	made := send(91, object{"titles": titles, "format": "html"})["entries"].([]any)
 	list := func() map[string]colabstore.CatalogPage {
-		c, err := f.listed(t.Context())
+		c, err := f.listed(t.Context(), "")
 		must(t, err)
 		rows := map[string]colabstore.CatalogPage{}
 		for _, row := range c.Pages {

@@ -73,7 +73,7 @@ describe('terminal failure wording', () => {
   });
 
   it('shows a message that is already a sentence as is, without a reference', () => {
-    for (const sentence of [text.noWraps, text.reconnectFailed])
+    for (const sentence of [text.noWraps, text.pageDeleted, text.reconnectFailed])
       expect(terminalFailure(new Error(sentence))).toMatchObject({ sentence });
   });
 });

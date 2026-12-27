@@ -1924,7 +1924,7 @@ func TestSavedHTMLTreeListsTitlesAndOrderedChildrenDuringAnotherWrite(t *testing
 	}
 	f.writer.Lock()
 	defer f.writer.Unlock()
-	c, err := f.listed(ctx)
+	c, err := f.listed(ctx, "")
 	must(t, err)
 	summaries := map[string]object{}
 	for _, row := range c.Pages {

@@ -43,6 +43,10 @@ const spaceFull = "COLAB_SPACE_FULL"
 // namedPagesPath reads the pages that an ID's start or a work number names.
 const namedPagesPath = "/api/pages/named/"
 
+// listWithPath reads the list for who opens the page with this ID, which an
+// archived topic may have.
+const listWithPath = "/api/pages/with/"
+
 func strict(raw []byte, target any) error {
 	return jsonv2.Unmarshal(raw, target, jsonv2.RejectUnknownMembers(true))
 }
@@ -397,8 +401,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result(w, data, err)
 		return
 	}
+	if open, ok := strings.CutPrefix(name, listWithPath); ok && r.Method == "GET" {
+		data, err := s.listed(ctx, open)
+		result(w, data, err)
+		return
+	}
 	if name == "/api/pages" && r.Method == "GET" {
-		data, err := s.listed(ctx)
+		data, err := s.listed(ctx, "")
 		result(w, data, err)
 		return
 	}
@@ -620,7 +629,7 @@ func (s *Server) hold(ctx context.Context, w http.ResponseWriter, device, after 
 				result(w, nil, err)
 				return
 			}
-			data, err := s.listed(ctx)
+			data, err := s.listed(ctx, "")
 			result(w, data, err)
 			return
 		}

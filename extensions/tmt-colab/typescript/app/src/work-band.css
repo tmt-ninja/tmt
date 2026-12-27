@@ -386,9 +386,31 @@ a.work-row-title:hover {
   flex: none;
   margin-inline-start: auto;
 }
+.page-mobile-title .page-topic-notice > .tmt-ui-notice {
+  padding-block: var(--tmt-ui-space-xs);
+}
+.page-topic-notice .tmt-ui-notice-mark {
+  flex: none;
+  white-space: nowrap;
+}
+.page-topic-notice .tmt-ui-notice-body {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+.page-topic-notice .tmt-ui-notice-body a {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
 @media (max-width: 640px) {
   .page-mobile-title .page-lifecycle-notice > .tmt-ui-notice {
     padding-block: var(--tmt-ui-space-s);
+  }
+  /* An archived topic has two actions: they stand below its words. */
+  .page-mobile-title .page-topic-notice > .tmt-ui-notice {
+    flex-wrap: wrap;
+  }
+  .page-mobile-title .page-topic-notice .tmt-ui-notice-actions {
+    flex-basis: 100%;
   }
 }
 /* Ben's C1 (#6997): the ticket number is a chip on its own line above the title; an icon is a

@@ -232,14 +232,15 @@ WHERE `+notRecordedDeleted+` ORDER BY p.page`)
 }
 
 // WithoutTopics leaves out the pages that hold what a topic had: a person finds
-// them by the line that the topic left.
-func (c *Catalog) WithoutTopics() {
+// them by the line that the topic left. The one with the ID in open stays, for
+// who opens it.
+func (c *Catalog) WithoutTopics(open string) {
 	topics := map[string]bool{}
 	c.Pages = slices.DeleteFunc(c.Pages, func(p CatalogPage) bool {
-		if p.Topic {
+		if p.Topic && p.ID != open {
 			topics[p.ID] = true
 		}
-		return p.Topic
+		return topics[p.ID]
 	})
 	c.PageIDs = slices.DeleteFunc(c.PageIDs, func(p ListedID) bool { return topics[p.ID] })
 	c.IDs = slices.DeleteFunc(c.IDs, func(id string) bool { return topics[id] })
