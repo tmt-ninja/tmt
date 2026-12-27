@@ -89,19 +89,21 @@ func linkableBlock(blocks object, block string) error {
 	return nil
 }
 
+const publicPageHome = "/page/"
+
 // Ask the running loopback door whether it serves /page/. No user data, proxy or redirects.
 func pageHome(ctx context.Context, origin string) string {
 	if origin == "" {
-		return "/page/"
+		return publicPageHome
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, origin+"/page/", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, origin+publicPageHome, nil)
 	if err == nil && req.URL.Scheme == "http" && req.URL.Hostname() == "127.0.0.1" {
 		if res, err := (&http.Transport{DisableKeepAlives: true}).RoundTrip(req); err == nil {
 			res.Body.Close()
 			if res.StatusCode == http.StatusOK {
-				return "/page/"
+				return publicPageHome
 			}
 		}
 	}

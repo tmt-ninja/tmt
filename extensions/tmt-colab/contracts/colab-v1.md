@@ -4176,11 +4176,14 @@ so in the page's status line until it does.
 | `insert`            | `{id, type, parent?, after?, props?, text?, autolink?, markdown?}`; `parent` defaults to `root`; `after` absent = last, `null` = first, else a child of `parent`; `row` is never insertable                                                  |
 | `move`              | `{id, parent, after?}`: the subtree moves; the last move wins                                                                                                                                                                                |
 | `props`             | `{id, set?: {key: value}, unset?: [key]}`: per key, checked against the type's schema                                                                                                                                                        |
-| `text`              | `{id, cell?, autolink?, markdown?}` with one of `replace: {find, with}` (`find` must occur exactly once), `set` with `base` and optional `overlap` ([merge](#block-text-merge)), or `format: {from, to, mark, value}`                        |
+| `text`              | `{id, cell?, autolink?, markdown?}` with one of `replace: {find, with, at?}`, `set` with `base` and optional `overlap` ([merge](#block-text-merge)), or `format: {from, to, mark, value}`                                                    |
 | `delete`, `restore` | `{id}`; both are idempotent                                                                                                                                                                                                                  |
 | `retype`            | `{id, type, props?, level?}`: a live block turns into another [retype type](#retype-6742) in place; `props` is the new type's complete props, else the shared ones stay and `level` sets a heading's                                         |
 | `reask`             | `{id, text?, props?}`: an answered or handled question is [asked again](#asking-a-question-again-7452) in its block; `props` may hold `kind`, `choices`, `other`, `otherMax`, `description`                                                  |
 | `table`             | `{id, action}` with `add-row`, `remove-row`, `set-cell` (`row`, `column`, `text`, optional `base` and `overlap`), `add-column`, `rename-column`, `move-column` or `remove-column`; `add-row` and `set-cell` take `autolink?` and `markdown?` |
+
+In a text replacement, `find` must occur exactly once unless `at` is given. With `at`, the text
+must match `find` at that zero-based Unicode code point offset in the current block or cell.
 
 The receipt lists `ops` (`{op, id}` for each op) and `droppedHunks` (`{id, from, to, text}`; empty when
 nothing overlapped). A batch with an attachment change also lists `attachments` (`{set, remove}`,
