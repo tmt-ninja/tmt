@@ -162,6 +162,13 @@ func (f *HostFailure) Error() string {
 	return "Host driver pty: " + f.Reason + "."
 }
 
+// SupervisorRefused reports only an explicit refusal of the socket connection.
+// A timeout or a failed process check gives no such evidence.
+func SupervisorRefused(err error) bool {
+	var cause *HostFailure
+	return errors.As(err, &cause) && sys.SocketConnectionRefused(cause.IO)
+}
+
 func (f *HostFailure) Is(target error) bool { return target == ErrTerminalUnverified }
 
 func (f *HostFailure) Unwrap() error {

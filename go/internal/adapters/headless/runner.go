@@ -363,6 +363,12 @@ func (r *runner) take(event Event) {
 		}
 	}
 	r.mu.Lock()
+	if event.cause == "mcpFailed" {
+		if at := r.problemIndex(event.ID); at >= 0 && (r.problems[at].kind == "mcpFailed" || r.problems[at].kind == "mcpNotice") {
+			r.mu.Unlock()
+			return
+		}
+	}
 	if event.cause == "resolved" && r.problemIndex(event.ID) < 0 {
 		r.mu.Unlock()
 		return

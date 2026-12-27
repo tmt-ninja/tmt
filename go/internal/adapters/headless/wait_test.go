@@ -3,6 +3,7 @@
 package headless
 
 import (
+	"io"
 	"os"
 	"reflect"
 	"slices"
@@ -129,6 +130,57 @@ func TestWaitClearsOnProgressAndMatchingCompletion(t *testing.T) {
 	}
 }
 
+func TestWorkOutlivesAnMCPFailure(t *testing.T) {
+	r := &runner{Member: Member{Screen: io.Discard}, changed: make(chan struct{})}
+	failed := Event{Kind: EventNotice, ID: "mcp/docs", cause: "mcpFailed", Text: "docs failed"}
+	r.take(failed)
+	r.take(Event{Kind: EventTurnStarted})
+	if w := r.wait(); w != nil {
+		t.Errorf("covered new turn: %+v", w)
+	}
+	r.take(failed)
+	r.take(Event{Kind: EventTextPart, Text: "working"})
+	if w := r.wait(); w != nil {
+		t.Errorf("covered progress: %+v", w)
+	}
+	if r.cursor != 3 {
+		t.Errorf("repeated notice: %+v", r.events)
+	}
+	r.take(Event{Kind: EventNotice, ID: failed.ID, cause: "resolved"})
+	r.take(failed)
+	if w := r.wait(); w == nil || w.Kind != "mcpFailed" {
+		t.Fatalf("second outage: %+v", w)
+	}
+	r.take(Event{Kind: EventWork, State: "done", Work: &Work{Kind: "files"}})
+	if w := r.wait(); w != nil {
+		t.Fatalf("covered file edit: %+v", w)
+	}
+}
+
+func TestLimitEndSurvivesTheTurnError(t *testing.T) {
+	r := &runner{}
+	r.observe(Event{Kind: EventTurnStarted})
+	when := usageWait(limitWindow{Used: 100, ResetsAt: 1800000000}, limitWindow{Used: 40, ResetsAt: 1900000000})
+	r.observe(Event{Kind: EventNotice, ID: "limit/codex", cause: "usageLimit", Text: when})
+	r.observe(Event{Kind: EventNotice, cause: "usageLimit", Text: usageLine})
+	r.observe(Event{Kind: EventTurnEnded, State: "failed", cause: "usageLimit", Text: usageLine})
+	if w := r.wait(); w == nil || w.Line != when {
+		t.Fatalf("lost reset: %+v", w)
+	}
+	r.observe(Event{Kind: EventTurnStarted})
+	r.observe(Event{Kind: EventNotice, ID: "limit/other", cause: "usageLimit", Text: usageLine})
+	r.observe(Event{Kind: EventTurnEnded, State: "failed", cause: "usageLimit", Text: usageLine})
+	if w := r.wait(); w == nil || w.Line != usageLine {
+		t.Fatalf("guessed which limit: %+v", w)
+	}
+	r.observe(Event{Kind: EventNotice, ID: "limit/other", cause: "resolved"})
+	r.observe(Event{Kind: EventNotice, ID: "limit/codex", cause: "resolved"})
+	r.observe(Event{Kind: EventTurnEnded, State: "failed", cause: "usageLimit", Text: usageLine})
+	if w := r.wait(); w == nil || w.Line != usageLine {
+		t.Fatalf("invented reset: %+v", w)
+	}
+}
+
 func TestAReplyGetsThroughAnUnrelatedMCPFailure(t *testing.T) {
 	r := &runner{}
 	r.observe(Event{Kind: EventNotice, ID: "mcp/broken", Text: "server missing", cause: "mcpFailed", AtMs: 1})
@@ -146,8 +198,8 @@ func TestAReplyGetsThroughAnUnrelatedMCPFailure(t *testing.T) {
 			t.Fatalf("lost %s: %+v", kind, w)
 		}
 		r.observe(Event{Kind: EventTurnStarted})
-		if w := r.wait(); w == nil || w.Kind != "mcpFailed" {
-			t.Fatalf("forgot outstanding server: %+v", w)
+		if w := r.wait(); w != nil || r.problemIndex("mcp/broken") < 0 {
+			t.Fatalf("server should remain known without covering the next turn: %+v", w)
 		}
 	}
 }
