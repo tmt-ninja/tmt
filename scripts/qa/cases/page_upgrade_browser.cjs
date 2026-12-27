@@ -84,9 +84,12 @@ async function settle(page) {
 const steps = {
   async place({device,origin,root,shot}) {
     const page = await devices[device].context.newPage();
+    let stage='open';
     try {
       const {width,height} = page.viewportSize();
-      const door = {origin,mounts:origin+'/x/'};
+      const machine = JSON.parse(execFileSync('tmt',['remote','status','--machine','--json'],{encoding:'utf8',timeout:15000}));
+      if (!machine.path || !machine.path.startsWith('/r/')) throw Error('Missing machine path');
+      const door = {origin,mounts:origin+machine.path+'/x/'};
       const world = {root};
       const colab = async (...args) => JSON.parse(execFileSync('tmt',['page',...args,'--json'],{encoding:'utf8',timeout:30000}));
       page.setDefaultTimeout(20000);
@@ -153,6 +156,7 @@ const steps = {
       expect(left.depth).toBeGreaterThan(height);
 
       const measurements = {left, reloads:[]};
+      stage='reload';
       await watchFrames(page);
       await latePictures(page);
       // Twice: the place is also kept when nothing was scrolled in between.
@@ -174,6 +178,7 @@ const steps = {
       }
 
       await page.screenshot({path:shot,animations:'disabled'});
+      stage='pictures';
       // Pictures that come after the text do not carry the reader away.
       await page.evaluate(() => sessionStorage.setItem('late-pictures', '0'));
       await page.reload();
@@ -184,6 +189,7 @@ const steps = {
       expect(Math.abs((await top()) - left.top), 'late pictures').toBeLessThanOrEqual(2);
       await page.evaluate(() => sessionStorage.removeItem('late-pictures'));
 
+      stage='fresh';
       // A new visit to the same address starts at the top, and so does its own reload there.
       await page.goto('about:blank');
       await page.goto(at);
@@ -195,6 +201,7 @@ const steps = {
       await settle(page);
       expect(await depth()).toBe(0);
 
+      stage='anchor';
       // An address that names a block opens at the block again, wherever the reader went.
       await wheelTo(120);
       await page.goto('about:blank');
@@ -209,6 +216,7 @@ const steps = {
       await page.reload();
       await expect(named).toBeInViewport();
 
+      stage='owner';
       // An owner route has the page itself in its fragment, which is no place in it.
       const { spaceId } = await colab('show', plan.pageId);
       await page.goto('about:blank');
@@ -223,6 +231,7 @@ const steps = {
       await settle(page);
       expect(Math.abs((await top()) - routed), 'owner route').toBeLessThanOrEqual(2);
 
+      stage='html';
       // A page of HTML.
       await page.goto(new URL(article.path, door.origin).href);
       const passage = page.frameLocator('.frame-host iframe').locator('#p30');
@@ -237,7 +246,7 @@ const steps = {
       expect(await depth()).toBe(1_200);
 
       return {ok:true,measurements};
-    } finally { await page.close(); }
+    } catch (e) {return {ok:false,stage,error:String(e).slice(0,500)};} finally { await page.close(); }
   },
 
   async pair({ device, link, profile, phone }) {
