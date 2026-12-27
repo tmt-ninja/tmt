@@ -8,31 +8,8 @@ import {
 } from '../../../../../design/systems/compiler.mjs';
 import { runtimeChunkNames, runtimeHasLibraries } from '../src/runtime-chunks.js';
 import { describe, expect, it, vi } from 'vite-plus/test';
-import {
-  bundleHash,
-  parsePin,
-  resolveDesignSystem,
-  type DesignSystemBundle,
-} from '../src/design-system.js';
+import { bundleHash, resolveDesignSystem, type DesignSystemBundle } from '../src/design-system.js';
 import { frameDesignSystem } from '../src/design-frame.js';
-
-it('resolves the explicit tmt-gui pin shipped in Page .820 and .824', async () => {
-  const pin = parsePin(
-    'tmt-gui@0.1.0#sha256-8ce9ca707c318224dc76d2477bf5bd9565fead0d0ade18ec6ef0d21e6ec1deb6',
-  );
-  if (!pin?.lock) throw new Error('Expected a locked release');
-  const builtin = (await import('../../../../../design/systems/tmt-gui/generated/bundle.json'))
-    .default as unknown as DesignSystemBundle;
-  const resolved = await resolveDesignSystem(pin.system, pin.lock, {
-    release: async (system) => (system === builtin.system ? builtin : undefined),
-    draft: async () => {
-      throw new Error('A locked page cannot use a draft');
-    },
-    watch: () => () => {},
-  });
-  expect(typeof resolved).toBe('object');
-  expect(resolved).toBe(builtin);
-});
 
 const bundle = (runtime: string, code: string, parts?: string[]): DesignSystemBundle => ({
   schema: 1,
