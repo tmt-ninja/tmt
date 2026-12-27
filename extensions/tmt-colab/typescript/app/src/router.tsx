@@ -32,8 +32,12 @@ import {
   PageOperationDialog,
   StructuredConversionDialog,
   StructuredRevertDialog,
+  TopicRecordPanel,
 } from './late-dialogs.js';
+import { ArchivedTopicNotice } from './archived-topic-notice.js';
+import { topicRecordFile } from './topic-record-file.js';
 import './page-operation-dialog.css';
+import './topic-record-panel.css';
 import { pageDesignSystems, withoutDesignSystems } from './design-system-pages.js';
 import { mentionPages } from './mention-pages.js';
 import { usePageAttachmentDownload } from './page-attachment-download.js';
@@ -1614,6 +1618,7 @@ const snapshotView = (snapshot: PageSnapshot): PageView => ({
   ownerOnlyWorkBundle: snapshot.ownerOnlyWorkBundle,
   todoNumbers: snapshot.todoNumbers,
   convertedAt: snapshot.convertedAt,
+  topicOf: snapshot.topicOf,
   shell: snapshot.shell,
   work: snapshot.work,
   owner: snapshot.owner,
@@ -3933,42 +3938,66 @@ function OpenPage({
     else if (panel === 'comments') toggle('comments');
     else showList();
   };
+  const topicOf = view.topicOf;
+  const recordFile = topicOf && topicRecordFile(view);
+  const pageFiles = snapshot.binding?.files;
+  const topicRecordRead =
+    recordFile && pageFiles
+      ? () => pageFiles.attachments.open({ kind: 'document' }, recordFile)
+      : undefined;
   // On an open page the archive action takes the place of the withdrawn editing controls.
   const inlineArchive = pageHead && archived;
-  const lifecycleNotice = ((archived && keptKnown) || pageOperationNotice) && (
-    <div className="page-lifecycle-notice">
-      <BrowserNotice
-        tone={pageOperationNotice?.failed ? 'blocked' : 'muted'}
-        announcement={pageOperationNotice?.failed ? 'alert' : 'status'}
-        stateLabel={
-          pageOperationNotice?.failed
-            ? text.pageList.operationFailed
-            : archived
-              ? text.pageList.archiveState
-              : text.pageList.operationState
-        }
-        mark={
-          pageOperationNotice?.failed ? <X aria-hidden="true" /> : <Archive aria-hidden="true" />
-        }
-        body={
-          pageOperationNotice?.text ??
-          (keptDrafts
-            ? `${text.archiveAnnouncement} ${text.archivedDraftsKept}`
-            : text.archiveAnnouncement)
-        }
-        actions={
-          archived && transport.management && !view.topic ? (
-            <BrowserAction
-              type="button"
-              variant="secondary"
-              presentation={inlineArchive ? 'compact' : undefined}
-              label={text.pageList.restoreButton}
-              onActivate={() => setPageOperation('page.unarchive')}
-            />
-          ) : undefined
-        }
-      />
-    </div>
+  const lifecycleNotice = topicOf ? (
+    <ArchivedTopicNotice
+      key={snapshot.id}
+      id={snapshot.id}
+      of={topicOf}
+      port={liveError ? undefined : transport.management?.topicArchive}
+      compact={inlineArchive}
+      pageHref={routing.pageHref(topicOf.page, { anchor: `block-${snapshot.id}` })}
+      readComments={recordFile && panel !== 'comments' ? toggleComments : undefined}
+      moved={({ pageId, apart }) => {
+        // As a page of its own it opens again, now to be changed.
+        if (apart) window.location.reload();
+        else routing.open(`/pages/${pageId}`, `block-${snapshot.id}`);
+      }}
+    />
+  ) : (
+    ((archived && keptKnown) || pageOperationNotice) && (
+      <div className="page-lifecycle-notice">
+        <BrowserNotice
+          tone={pageOperationNotice?.failed ? 'blocked' : 'muted'}
+          announcement={pageOperationNotice?.failed ? 'alert' : 'status'}
+          stateLabel={
+            pageOperationNotice?.failed
+              ? text.pageList.operationFailed
+              : archived
+                ? text.pageList.archiveState
+                : text.pageList.operationState
+          }
+          mark={
+            pageOperationNotice?.failed ? <X aria-hidden="true" /> : <Archive aria-hidden="true" />
+          }
+          body={
+            pageOperationNotice?.text ??
+            (keptDrafts
+              ? `${text.archiveAnnouncement} ${text.archivedDraftsKept}`
+              : text.archiveAnnouncement)
+          }
+          actions={
+            archived && transport.management && !view.topic ? (
+              <BrowserAction
+                type="button"
+                variant="secondary"
+                presentation={inlineArchive ? 'compact' : undefined}
+                label={text.pageList.restoreButton}
+                onActivate={() => setPageOperation('page.unarchive')}
+              />
+            ) : undefined
+          }
+        />
+      </div>
+    )
   );
   const toggleSelection = () => {
     if (selectPending) setSelectionMode(!selectionRequested);
@@ -5379,7 +5408,17 @@ function OpenPage({
                       openNeighbour={openNeighbour}
                     />
                   ),
-                  body: (
+                  body: topicOf ? (
+                    <div className="discussion-region" data-panel="comments">
+                      <TopicRecordPanel
+                        read={topicRecordRead}
+                        blockText={(id) => {
+                          const block = replyBlockScope?.blocks.get(id);
+                          return block && blockLabel(block);
+                        }}
+                      />
+                    </div>
+                  ) : (
                     <CommentsBody
                       slots={commentsSlots}
                       onCloseInline={

@@ -179,3 +179,21 @@ export function ArchivedTopicsList(props: ComponentProps<Dialogs['ArchivedTopics
     <p role="alert">{text.lateDialog.failed}</p>
   );
 }
+
+/** The comments of an archived topic, in the place of the comments panel's threads. */
+export function TopicRecordPanel(props: ComponentProps<Dialogs['TopicRecordPanel']>) {
+  const [state, setState] = useState(loaded ? 'ready' : 'loading');
+  useEffect(() => {
+    if (state !== 'loading') return;
+    let live = true;
+    loadDialogs().then(
+      () => live && setState('ready'),
+      () => live && setState('failed'),
+    );
+    return () => {
+      live = false;
+    };
+  }, [state]);
+  if (loaded) return <loaded.TopicRecordPanel {...props} />;
+  return state === 'failed' ? <p role="alert">{text.lateDialog.failed}</p> : null;
+}

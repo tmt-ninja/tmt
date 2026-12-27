@@ -1,0 +1,85 @@
+import { expect, test } from '@playwright/test';
+import { commentsClose, commentsRegion, discussionThread } from '../test/comments-region.js';
+import { annotationInput, freePort, run } from './harness/ask.js';
+import { pairBrowser, startDoor } from './harness/browser.js';
+import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
+
+// #9479: an archived topic opens as a page that is only read, with the comments it had, and comes
+// back from there.
+test.afterEach(disposeActiveWorlds);
+
+const shots = process.env.TMT_ARCHIVED_TOPIC_SHOTS;
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+] as const) {
+  test(`an archived topic is read with its comments and comes back, ${width}px wide`, async () => {
+    test.setTimeout(120_000);
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const { context } = await pairBrowser(world, 'archived-topic');
+      const cli = (...args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+      const { pageId } = cli('create', '--title', 'Plan', '--structured', '--no-open');
+      const [topic] = cli('block', 'insert', pageId, '--type', 'heading', '--text', 'Launch')
+        .blockIds as string[];
+      const text = ['--type', 'paragraph', '--text', 'We start on Monday.', '--after', topic!];
+      const [words] = cli('block', 'insert', pageId, ...text).blockIds as string[];
+      cli('block', 'topic', pageId, topic!);
+
+      const page = await context.newPage();
+      page.setDefaultTimeout(20_000);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`${door.origin}/page/${pageId}`);
+      const block = page.locator(`[data-block-id="${words}"]`).first();
+      await block.hover();
+      await block.getByRole('button', { name: 'Comment on block', exact: true }).click();
+      const compose = page.getByRole('dialog', { name: 'Annotate selection' });
+      await (await annotationInput(compose)).fill('Is **Monday** sure?');
+      await compose.getByRole('button', { name: /^(Send|Comment)$/ }).click();
+      await expect(discussionThread(page)).toContainText('Is Monday sure?');
+      const { code } = cli('topic', 'archive', pageId, topic!);
+
+      await page.setViewportSize({ width, height });
+      await page.goto(`${door.origin}/page/${pageId}`);
+      await page.getByRole('link', { name: /Launch/ }).click();
+      const notice = page.locator('.page-lifecycle-notice');
+      await expect(notice).toContainText('is archived. You can read it here, not change it.');
+      if (code) await expect(notice).toContainText(code);
+      const kept = page.getByText('We start on Monday.');
+      await expect(kept).toBeVisible();
+      await kept.click();
+      await expect(page.locator('[contenteditable="true"]')).toHaveCount(0);
+
+      await notice.getByRole('button', { name: 'Read its comments' }).click();
+      const comments = commentsRegion(page);
+      await expect(comments.locator('.comment-body')).toHaveText('Is Monday sure?');
+      await expect(comments.locator('.comment-body strong')).toHaveText('Monday');
+      await expect(comments.getByRole('textbox')).toHaveCount(0);
+      if (shots)
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme });
+          await page.screenshot({
+            animations: 'disabled',
+            path: `${shots}/comments-${width}-${colorScheme}.png`,
+          });
+        }
+      await commentsClose(page, 'empty').click();
+      await expect(comments).toBeHidden();
+      if (shots)
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme });
+          await page.screenshot({
+            animations: 'disabled',
+            path: `${shots}/page-${width}-${colorScheme}.png`,
+          });
+        }
+
+      await notice.getByRole('button', { name: 'Bring back' }).click();
+      await expect(page).toHaveTitle(/Plan/);
+      await expect(page.locator(`[data-block-id="${words}"]`).first()).toBeVisible();
+      expect(cli('topic', 'ls')).toEqual({ topics: [], unread: 0 });
+    });
+  });
+}

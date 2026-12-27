@@ -27,6 +27,27 @@ export const archivedTopicsText = {
       'Your machine has no room for this change, so nothing was changed. Delete pages you no longer need, then try again.',
     COLAB_TOPIC_UNKNOWN: 'This topic is not archived any more. Reload the list.',
   } as Record<string, string>,
+  /** On the topic's own page. */
+  view: {
+    archived: (code: string) => `Topic ${code} is archived. You can read it here, not change it.`,
+    apart: 'Its page is deleted, so it comes back as a page of its own.',
+    record: 'Its comments come back only as a record to read.',
+    returned: 'This topic is not archived any more. It is on its page.',
+    openPage: 'Open its page',
+    comments: 'Read its comments',
+    state: 'Archived topic',
+    notBack: 'Not brought back',
+  },
+  record: {
+    title: 'Comments of this topic',
+    note: 'These comments were kept when the topic was archived. You can read them, not answer them.',
+    none: 'This topic had no comments when it was archived.',
+    reading: 'Reading the comments…',
+    failed: 'The comments cannot be read now.',
+    nobody: 'Unknown',
+    files: (names: readonly string[]) =>
+      `${names.length === 1 ? 'File' : 'Files'}: ${names.join(', ')}`,
+  },
   failed: 'The topic may not be back yet. Reload the list to see, then try again.',
 };
 
