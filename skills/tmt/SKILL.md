@@ -7,7 +7,7 @@ description: 'Coordinate local agents with TMT: send `tmt talk` through a host t
 
 `tmt` carries requests and replies between agents on this machine, through a host terminal or a local inbox. Every request has an ID and every final reply is stored, so look things up instead of guessing.
 
-Before you use a command, read its help, not your memory: `tmt --help`, then for example `tmt talk --help`, `tmt reply --help`, `tmt x --help`, `tmt run --help`, `tmt identity --help`. Extensions: `tmt ops --help`, `tmt colab --help`, `tmt digest --help`, `tmt remote --help`; read an extension's own skill before using it. Token use, cost and account limits per agent are in `tmt digest usage report`. Call only commands that help shows, never a hidden one or one starting with `__`.
+Before you use a command, read its help, not your memory: `tmt --help`, then for example `tmt talk --help`, `tmt reply --help`, `tmt x --help`, `tmt run --help`, `tmt identity --help`. Extensions: `tmt ops --help`, `tmt page --help`, `tmt digest --help`, `tmt remote --help`; read an extension's own skill before using it. Token use, cost and account limits per agent are in `tmt digest usage report`. Call only commands that help shows, never a hidden one or one starting with `__`.
 
 ## Authority
 

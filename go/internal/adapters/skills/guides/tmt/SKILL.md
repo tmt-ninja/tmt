@@ -7,7 +7,7 @@ description: 'Coordinate local agents with TMT: send `{{binary}} talk` through a
 
 `{{binary}}` carries requests and replies between agents on this machine, through a host terminal or a local inbox. Every request has an ID and every final reply is stored, so look things up instead of guessing.
 
-Before you use a command, read its help, not your memory: `{{binary}} --help`, then for example `{{binary}} talk --help`, `{{binary}} reply --help`, `{{binary}} x --help`, `{{binary}} run --help`, `{{binary}} identity --help`. Extensions: `{{binary}} ops --help`, `{{binary}} colab --help`, `{{binary}} digest --help`, `{{binary}} remote --help`; read an extension's own skill before using it. Token use, cost and account limits per agent are in `{{binary}} digest usage report`. Call only commands that help shows, never a hidden one or one starting with `__`.
+Before you use a command, read its help, not your memory: `{{binary}} --help`, then for example `{{binary}} talk --help`, `{{binary}} reply --help`, `{{binary}} x --help`, `{{binary}} run --help`, `{{binary}} identity --help`. Extensions: `{{binary}} ops --help`, `{{binary}} page --help`, `{{binary}} digest --help`, `{{binary}} remote --help`; read an extension's own skill before using it. Token use, cost and account limits per agent are in `{{binary}} digest usage report`. Call only commands that help shows, never a hidden one or one starting with `__`.
 
 ## Authority
 

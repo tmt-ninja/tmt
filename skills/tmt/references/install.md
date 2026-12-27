@@ -129,8 +129,8 @@ do not combine `--to` and `--unpin`. Downgrades are rejected. Pinned products st
 pinned while upgrade can offer other components. Package-manager or unmanaged binaries refuse native updates;
 use their original manager, not an overwrite workaround.
 
-Upgrade also offers missing ops, digest, remote and colab with their bundled skills,
-using setup's inventory and the upgrading CLI's prefix. Colab visibly needs Remote.
+Upgrade also offers missing ops, digest, remote and page with their bundled skills,
+using setup's inventory and the upgrading CLI's prefix. Pages visibly needs Remote.
 A human terminal can select missing items and approve the complete plan once;
 decline/EOF changes nothing, and deselections are not remembered. User-authorized
 `--yes` installs missing official extensions and bundled skills even with JSON or
@@ -159,7 +159,7 @@ shell selects the updated binary. Reload/restart the agent, or read the complete
 `tmt learn --skill` output in an existing conversation.
 
 `tmt storage` (or `--json`) shows what each local store occupies: the data root,
-`tmt.db` with its free pages and auto-vacuum mode, notes, and Colab `space.db`
+`tmt.db` with its free pages and auto-vacuum mode, notes, and Pages `space.db`
 with its backups. It changes nothing. When it reports the one-time `tmt.db`
 compaction as pending, `tmt upgrade` finishes it; the upgrade reports the
 outcome as `databaseCompaction` and never fails because of it.
