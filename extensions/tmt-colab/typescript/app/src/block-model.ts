@@ -1,7 +1,7 @@
 /**
  * The structured page's block shape as the browser editor sees it (#6005), from the accepted spec
  * (Colab 838644c2, 區塊資料和操作), named as #6004's plan names them (issue comment 6705971958: the
- * block data model and the agent `tmt colab block` ops). Every other editor module takes the names
+ * block data model and the agent `tmt page block` ops). Every other editor module takes the names
  * from this one module, so a rename is one edit.
  */
 
@@ -175,7 +175,7 @@ export type TableColumnEdit = Extract<
 /** The table's row menu: a new row above or below, or this row removed. */
 export type TableRowAction = 'above' | 'below' | 'remove';
 
-/** One block operation, as the browser sends it in a `blocks.batch` and as `tmt colab block batch`
+/** One block operation, as the browser sends it in a `blocks.batch` and as `tmt page block batch`
  * takes it. The caller makes new IDs; the serve computes `pos` from `after` (`null` is first in
  * `parent`). */
 export type BlockOp =

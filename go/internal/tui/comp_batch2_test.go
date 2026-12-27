@@ -602,9 +602,9 @@ func TestTheCallerTriggerOpensThePickerAndOtherPrefixesDoNot(t *testing.T) {
 
 func TestGroupedMatchesStayInInventoryGroupsAndDetailsMatchAfterLabels(t *testing.T) {
 	inv := []GroupedCandidate{
-		{Candidate{ID: "skill:tmt-colab", Kind: "tmt", Label: "tmt-colab", Insertion: "/tmt-colab"}, "Create and update Colab pages"},
+		{Candidate{ID: "skill:tmt-page", Kind: "tmt", Label: "tmt-page", Insertion: "/tmt-page"}, "Create and update pages"},
 		{Candidate{ID: "skill:tmt-ops", Kind: "tmt", Label: "tmt-ops", Insertion: "/tmt-ops"}, "Read the squad board"},
-		{Candidate{ID: "skill:code-review", Kind: "user", Label: "code-review", Insertion: "/code-review"}, "Review the current diff"},
+		{Candidate{ID: "skill:code-review", Kind: "user", Label: "code-review", Insertion: "/code-review"}, "Compare the current diff"},
 		{Candidate{ID: "skill:tmt-dev", Kind: "project", Label: "tmt-dev", Insertion: "/tmt-dev"}, "Development workflow for this repo"},
 	}
 	ids := func(c *Completion) []string {
@@ -617,13 +617,13 @@ func TestGroupedMatchesStayInInventoryGroupsAndDetailsMatchAfterLabels(t *testin
 	var comp Completion
 	e1 := NewEditor("/")
 	comp.UpdateGrouped(&e1, inv, "/")
-	if !reflect.DeepEqual(ids(&comp), []string{"tmt-colab", "tmt-ops", "code-review", "tmt-dev"}) {
+	if !reflect.DeepEqual(ids(&comp), []string{"tmt-page", "tmt-ops", "code-review", "tmt-dev"}) {
 		t.Fatalf("empty grouped = %q", ids(&comp))
 	}
-	e2 := NewEditor("ask /co")
+	e2 := NewEditor("ask /pa")
 	comp.UpdateGrouped(&e2, inv, "/")
-	if !reflect.DeepEqual(ids(&comp), []string{"tmt-colab", "code-review"}) {
-		t.Fatalf("grouped /co = %q", ids(&comp))
+	if !reflect.DeepEqual(ids(&comp), []string{"tmt-page", "code-review"}) {
+		t.Fatalf("grouped /pa = %q", ids(&comp))
 	}
 	e3 := NewEditor("/board")
 	comp.UpdateGrouped(&e3, inv, "/")

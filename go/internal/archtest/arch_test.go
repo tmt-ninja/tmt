@@ -223,7 +223,7 @@ func importsSQL(f file) bool {
 	})
 }
 
-// Colab's data has one place that speaks SQL: its store. Neither a package
+// Pages’ data has one place that speaks SQL: its store. Neither a package
 // that uses the store nor one that such a package imports may go around it.
 // The other stores and extstate own their own databases.
 func TestOnlyTheColabStoreUsesSQL(t *testing.T) {
@@ -248,7 +248,7 @@ func TestOnlyTheColabStoreUsesSQL(t *testing.T) {
 	}
 	for _, f := range files {
 		if near[f.pkg] && !under(f.pkg, "internal/adapters/storage") && f.pkg != sqliteOpenPackage && !under(f.pkg, "internal/extstate") && importsSQL(f) {
-			t.Errorf("%s uses SQL beside the Colab store", f.path)
+			t.Errorf("%s uses SQL beside the Pages store", f.path)
 		}
 	}
 }
@@ -342,7 +342,7 @@ func TestTheColabStoreIsOpenedInOnePlace(t *testing.T) {
 	}
 }
 
-// Colab's page store takes new pages once its owner turns it on (#8101). Only
+// Pages’ page store takes new pages once its owner turns it on (#8101). Only
 // tests have it take every page, so no program may set one of their switches.
 func TestOnlyTestsTurnTheColabPageStoreOn(t *testing.T) {
 	switches := map[string]bool{"internal/adapters/colab/pageowner ForTests": false, colabPageStore + " FastForTests": false}
@@ -365,12 +365,12 @@ func TestOnlyTestsTurnTheColabPageStoreOn(t *testing.T) {
 			case *ast.AssignStmt:
 				for _, to := range n.Lhs {
 					if setsColabSwitch(to) {
-						t.Errorf("%s turns the Colab page store on", f.path)
+						t.Errorf("%s turns the Pages page store on", f.path)
 					}
 				}
 			case *ast.UnaryExpr:
 				if n.Op == token.AND && setsColabSwitch(n.X) {
-					t.Errorf("%s takes the address of a Colab page store switch", f.path)
+					t.Errorf("%s takes the address of a Pages page store switch", f.path)
 				}
 			}
 		}
@@ -536,7 +536,7 @@ var allowedModules = []string{module, "modernc.org/", "golang.org/x/sys", "golan
 	"google.golang.org/protobuf/", "connectrpc.com/connect",
 	// internal/colabmodel validates canonical Ed25519 points and rejects small-order encodings (#6938).
 	"filippo.io/edwards25519",
-	// The isolated Colab decoder is the only Go Yjs reader (#6938).
+	// The isolated Pages decoder is the only Go Yjs reader (#6938).
 	"github.com/reearth/ygo/",
 	// The board's message Markdown (markdown.rs over pulldown-cmark): the core
 	// parser and its in-module table and footnote extensions, in internal/ops
@@ -555,7 +555,7 @@ func goldmarkPackage(imp string) bool {
 	return false
 }
 
-// Colab's offline HTML template parser (#6938, Core OK 12-16).
+// Pages’ offline HTML template parser (#6938, Core OK 12-16).
 // Keep the exception out of the module-wide prefix list.
 func pageCheckImport(pkg, imp string) bool {
 	return pkg == "internal/adapters/colab/pagecheck" && (imp == "golang.org/x/net/html" || imp == "golang.org/x/net/html/atom")
@@ -1277,7 +1277,7 @@ func TestColabV1ObjectParserStaysInNamedReaders(t *testing.T) {
 		}
 		path := f.pkg + "/" + filepath.Base(f.path)
 		if forbiddenColabV1Reference(t, path, src) {
-			t.Errorf("%s: ParseObjectJSON outside the Colab v1 readers", path)
+			t.Errorf("%s: ParseObjectJSON outside the Pages v1 readers", path)
 		}
 	}
 }
@@ -1304,11 +1304,11 @@ func TestColabV1ObjectParserGuardProbe(t *testing.T) {
 	}
 }
 
-// The executables with the page store on, and with Colab on the network entry
-// (#8762), are for Colab's browser tests alone: no other workflow and no other
+// The executables with the page store on, and with Pages on the network entry
+// (#8762), are for Pages’ browser tests alone: no other workflow and no other
 // script may name them, so they are in no package.
 func TestTestOnlyExecutablesAreNeverPackaged(t *testing.T) {
-	const workflow = ".github/workflows/colab-browser.yml"
+	const workflow = ".github/workflows/page-browser.yml"
 	for name, may := range map[string]map[string]int{
 		"unpackaged-page-store-on": {
 			workflow:                    4, // build, its name, copy, chmod
@@ -1351,27 +1351,27 @@ func namedOnlyIn(t *testing.T, name string, may map[string]int) {
 
 // Every invocation must exercise the same Go artifact that ships on a release cut.
 func TestColabReleaseCutUsesShippedBinary(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(moduleRoot(t), "..", ".github", "workflows", "colab-browser.yml"))
+	data, err := os.ReadFile(filepath.Join(moduleRoot(t), "..", ".github", "workflows", "page-browser.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	workflow := string(data)
 	for _, step := range []string{
-		`sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"`,
-		`cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab "$out/real-binaries/"`,
+		`sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-page "$(cat go/internal/colabcmd/VERSION)"`,
+		`cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-page "$out/real-binaries/"`,
 		`sha256sum --strict --quiet --check SHA256SUMS`,
 		`cp -R "$src/real-binaries" go/bin/real-binaries`,
-		`TMT_COLAB_BINARY: ${{ github.workspace }}/go/bin/real-binaries/tmt-colab`,
-		`COLAB_SERVE_EXECUTABLE: ${{ github.workspace }}/go/bin/real-binaries/tmt-colab`,
+		`TMT_COLAB_BINARY: ${{ github.workspace }}/go/bin/real-binaries/tmt-page`,
+		`COLAB_SERVE_EXECUTABLE: ${{ github.workspace }}/go/bin/real-binaries/tmt-page`,
 	} {
 		if strings.Count(workflow, step) != 1 {
-			t.Errorf("expected one shipped Colab step %q", step)
+			t.Errorf("expected one shipped Pages step %q", step)
 		}
 	}
 	lower := strings.ToLower(workflow)
 	for _, marker := range []string{"rust", "cargo", "matrix.colab", "reference_sha", "id: reference", "install-colab-", "download-colab-reference"} {
 		if strings.Contains(lower, marker) {
-			t.Errorf("Colab must use the shipped Go product on every run, found %q", marker)
+			t.Errorf("Pages must use the shipped Go product on every run, found %q", marker)
 		}
 	}
 }

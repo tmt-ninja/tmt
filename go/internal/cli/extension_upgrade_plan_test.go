@@ -106,7 +106,7 @@ func TestExtensionUpgradePlanUsesVerifiedPrefixAndBoundedDiscovery(t *testing.T)
 	prefix := filepath.Join(world, "managed")
 	payload := []byte("fixture executable. Planning must never run this.")
 	core := writeExtensionPlanRelease(t, prefix, "cli", flavor.Binary, "", buildExtensionPlanCore(t))
-	for _, product := range []string{"ops", "remote", "colab", "digest"} {
+	for _, product := range []string{"ops", "remote", "page", "digest"} {
 		pin := ""
 		if product == "digest" {
 			pin = "1.2.3-alpha.4"
@@ -146,11 +146,11 @@ func TestExtensionUpgradePlanUsesVerifiedPrefixAndBoundedDiscovery(t *testing.T)
 	before := snapshotInstallFixture(t, world)
 	args := []string{"__native-upgrade-extensions", "--plan"}
 	got := run(app, 0, args...)
-	want := `{"products":[{"product":"remote","status":"unchanged","version":"1.2.3-alpha.4"},{"product":"colab","status":"failed","error":{"code":"EXTENSION_UPGRADE_FAILED","message":"fixture discovery failed Inspect with: tmt extension ls"}},{"product":"digest","status":"skippedPinned","version":"1.2.3-alpha.4","hint":"tmt extension upgrade digest --unpin","message":"digest 1.2.3-alpha.4 is pinned; nothing changed. Clear the pin with: tmt extension upgrade digest --unpin"}],"pending":[{"product":"ops","version":"1.2.3-alpha.4","selected":"1.2.3-alpha.11"}]}` + "\n"
+	want := `{"products":[{"product":"remote","status":"unchanged","version":"1.2.3-alpha.4"},{"product":"page","status":"failed","error":{"code":"EXTENSION_UPGRADE_FAILED","message":"fixture discovery failed Inspect with: tmt extension ls"}},{"product":"digest","status":"skippedPinned","version":"1.2.3-alpha.4","hint":"tmt extension upgrade digest --unpin","message":"digest 1.2.3-alpha.4 is pinned; nothing changed. Clear the pin with: tmt extension upgrade digest --unpin"}],"pending":[{"product":"ops","version":"1.2.3-alpha.4","selected":"1.2.3-alpha.11"}]}` + "\n"
 	if got != want {
 		t.Fatalf("plan = %s, want %s", got, want)
 	}
-	if !reflect.DeepEqual(calls, map[string]int{"ops": 1, "remote": 1, "colab": 1}) {
+	if !reflect.DeepEqual(calls, map[string]int{"ops": 1, "remote": 1, "page": 1}) {
 		t.Fatalf("discovery calls = %v", calls)
 	}
 	args = append(args, "--json")
@@ -200,11 +200,11 @@ func TestExtensionUpgradePlanUsesVerifiedPrefixAndBoundedDiscovery(t *testing.T)
 	frozen := planInput(`{"products":[{"product":"remote","status":"unchanged","version":"1.2.3-alpha.4"}],"pending":[{"product":"ops","version":"1.0.0","selected":"1.2.3-alpha.9"}]}`)
 	wantFrozen := strings.Replace(want, "fixture discovery failed Inspect", "Installation changed after approval. Inspect", 1)
 	wantFrozen = strings.Replace(wantFrozen, "1.2.3-alpha.11", "1.2.3-alpha.9", 1)
-	if frozen != wantFrozen || !reflect.DeepEqual(calls, map[string]int{"ops": 1, "remote": 1, "colab": 1}) {
+	if frozen != wantFrozen || !reflect.DeepEqual(calls, map[string]int{"ops": 1, "remote": 1, "page": 1}) {
 		t.Fatalf("frozen plan = %s, discovery = %v, want %s", frozen, calls, wantFrozen)
 	}
 	if fallback := planInput(`{"products":[],"pending":[{"product":"ops"}]}`); fallback != got ||
-		!reflect.DeepEqual(calls, map[string]int{"ops": 2, "remote": 2, "colab": 2}) {
+		!reflect.DeepEqual(calls, map[string]int{"ops": 2, "remote": 2, "page": 2}) {
 		t.Fatalf("malformed-plan fallback = %s, discovery = %v, want %s", fallback, calls, got)
 	}
 	if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
@@ -225,15 +225,15 @@ func TestExtensionUpgradePlanProcessWithoutDiscovery(t *testing.T) {
 	core := writeExtensionPlanRelease(t, filepath.Join(world, "managed"), "cli", flavor.Binary, "", buildExtensionPlanCore(t))
 	makeInventory := func() {
 		prefix := filepath.Dir(filepath.Dir(core))
-		for _, product := range []string{"ops", "remote", "colab"} {
+		for _, product := range []string{"ops", "remote", "page"} {
 			path := writeExtensionPlanRelease(t, prefix, product, "tmt-"+product, "1.2.3-alpha.4", []byte("private fixture"))
 			switch product {
 			case "remote":
 				if err := os.Remove(path); err != nil {
 					t.Fatal(err)
 				}
-			case "colab":
-				current := filepath.Join(prefix, "lib", "tmt-colab", "current")
+			case "page":
+				current := filepath.Join(prefix, "lib", "tmt-page", "current")
 				if err := os.Remove(current); err != nil {
 					t.Fatal(err)
 				}
@@ -266,7 +266,7 @@ func TestExtensionUpgradePlanProcessWithoutDiscovery(t *testing.T) {
 			for i, want := range [][3]string{
 				{"ops", "skippedPinned", ""},
 				{"remote", "failed", "EXTENSION_INSTALLATION_INVALID"},
-				{"colab", "failed", "EXTENSION_INSTALLATION_INVALID"},
+				{"page", "failed", "EXTENSION_INSTALLATION_INVALID"},
 			} {
 				if row := plan.Products[i]; row.Product != want[0] || row.Status != want[1] || row.Error.Code != want[2] {
 					t.Fatalf("inventory row %d = %s, want %q", i, body, want)
@@ -428,7 +428,7 @@ func TestExtensionUpgradeApplyBindsPredecessorAndFrozenTarget(t *testing.T) {
 	prefix := filepath.Join(world, "managed")
 	core := writeExtensionPlanRelease(t, prefix, "cli", flavor.Binary, "", buildExtensionPlanCore(t))
 	command := writeExtensionPlanRelease(t, prefix, "ops", "tmt-ops", "", []byte("private predecessor"))
-	writeExtensionPlanRelease(t, prefix, "colab", "tmt-colab", "1.2.3-alpha.4", []byte("private pinned predecessor"))
+	writeExtensionPlanRelease(t, prefix, "page", "tmt-page", "1.2.3-alpha.4", []byte("private pinned predecessor"))
 	oldPath, err := filepath.EvalSymlinks(command)
 	if err != nil {
 		t.Fatal(err)
@@ -507,7 +507,7 @@ func TestExtensionUpgradeApplyBindsPredecessorAndFrozenTarget(t *testing.T) {
 		{"", "EXTENSION_UPGRADE_PLAN_INVALID"},
 		{`{"products":[{"product":"ops","status":"unchanged","version":"1"}],"pending":[]}`, "EXTENSION_UPGRADE_PLAN_INVALID"},
 		{tuple("ops", "1.2.3-alpha.3", selected), "EXTENSION_UPGRADE_PLAN_INVALID"},
-		{tuple("colab", previous, selected), "EXTENSION_UPGRADE_PLAN_INVALID"},
+		{tuple("page", previous, selected), "EXTENSION_UPGRADE_PLAN_INVALID"},
 		{tuple("digest", previous, selected), "EXTENSION_INSTALLATION_INVALID"},
 		{tuple("ops", previous, "x"), "EXTENSION_UPGRADE_FAILED"},
 	} {
@@ -660,10 +660,10 @@ func TestExtensionUpgradeWorkerRefreshesExactOwnedSkills(t *testing.T) {
 			}
 			owned("ops", "updated", "old bytes")
 			owned("ops", "retired", "retired")
-			owned("colab", "foreign", "owned by colab")
+			owned("page", "foreign", "owned by page")
 			parent := filepath.Join(env["HOME"], ".agents", "skills")
 			if tc.name == "foreign target" {
-				owned("colab", "new", "keep colab bytes")
+				owned("page", "new", "keep page bytes")
 			}
 			beforeHome := snapshotInstallFixture(t, env["HOME"])
 			app := application{extensionAcquire: func(_ context.Context, product string, channel release.NativeChannel, exact, gotTarget string,
@@ -728,7 +728,7 @@ func TestExtensionUpgradeWorkerRefreshesExactOwnedSkills(t *testing.T) {
 			if _, err := os.Lstat(retired); !os.IsNotExist(err) {
 				t.Fatalf("retired skill remains: %v", err)
 			}
-			for name, want := range map[string]string{"new": "new", "updated": "selected bytes", "foreign": "owned by colab"} {
+			for name, want := range map[string]string{"new": "new", "updated": "selected bytes", "foreign": "owned by page"} {
 				if got, err := os.ReadFile(filepath.Join(parent, name, "SKILL.md")); err != nil || string(got) != want {
 					t.Fatalf("skill %s = %q (%v)", name, got, err)
 				}
@@ -759,7 +759,7 @@ func TestExtensionUpgradePrefetchRechecksAndActivatesInPlanOrder(t *testing.T) {
 				t.Setenv(key, value)
 			}
 			prefix := env["PREFIX"]
-			products := []string{"digest", "ops", "colab"}
+			products := []string{"digest", "ops", "page"}
 			pending := make([]extensionUpgradePlanPending, 0, len(products))
 			current := make(map[string]string)
 			pointers := make(map[string]string)
@@ -826,7 +826,7 @@ func TestExtensionUpgradePrefetchRechecksAndActivatesInPlanOrder(t *testing.T) {
 				if scenario == "refusal and drift" && record.Product == "digest" && record.Event.Kind == "activated" {
 					// Replace the next product's same-version receipt only
 					// after its payload has been downloaded and before apply.
-					receipt := filepath.Join(filepath.Dir(current["colab"]), "receipt.json")
+					receipt := filepath.Join(filepath.Dir(current["page"]), "receipt.json")
 					body, err := os.ReadFile(receipt)
 					if err == nil {
 						err = os.WriteFile(receipt+".fixture", body, 0600)

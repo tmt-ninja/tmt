@@ -58,9 +58,9 @@ Official executable installation is a local CLI operation (`tmt extension
 install|upgrade|rm`), separate from this process API and its `skills.install`
 operation. Installer registration may precede a product's first published
 archive: `tmt extension ls` reports registered products, while install requires a
-verified release. Remote and Colab use that shared installer; installation does
+verified release. Remote and Page use that shared installer; installation does
 not start either extension, pair a device, grant remote operation authority or
-access their private `<dataRoot>/remote/` and `<dataRoot>/colab/` state. Colab's
+access their private `<dataRoot>/remote/` and `<dataRoot>/colab/` state. Pages'
 settled package contract embeds its app in the executable, with no separate
 installer data tree; build-time embedding and publication remain separate owner
 gates. The [native installation
@@ -86,7 +86,7 @@ Each action has:
 Actions are ordered: required recovery first, up to five feature-discovery
 commands, then one install command per genuinely missing optional extension.
 Missing is distinct from damaged, partially removed or unmanaged. Inventory
-verification, command resolution, shadowing, CLI compatibility and Colab's Remote
+verification, command resolution, shadowing, CLI compatibility and Pages' Remote
 dependency govern readiness; installed does not imply running, paired or deployed.
 An entire `argv` element matching `<[a-z][a-z0-9-]*>` is a reserved, unfilled
 input token, never a literal argument. The current tokens `<original-archive>`
@@ -495,7 +495,7 @@ For painted-answer acknowledgement, every `kind: "final"` or `kind: "reply"` tim
 ## Working state
 
 **Operation:** `working.read`, answered only inside [`tmt api --session`](#persistent-session).
-A one-shot request with valid input gets `WORKING_SESSION_ONLY`. Remote and Colab never forward it.
+A one-shot request with valid input gets `WORKING_SESSION_ONLY`. Remote and Pages never forward it.
 Input: `{identityIds, since?}`. `identityIds` holds 1–16 canonical UUIDs; `since` maps an identity
 UUID to the `token` an earlier answer gave it. Unknown fields are invalid.
 
@@ -2881,10 +2881,10 @@ user runs `tmt extension hooks enable <name>` ([who approved it](driver-protocol
   databases or start services. Bounded bookkeeping in the extension's own
   private cache is allowed within the same deadline.
 
-Colab answers `lifecycle_observations_v1` only: an `identity.*` or `room.*` observation
+The page extension answers `lifecycle_observations_v1` only: an `identity.*` or `room.*` observation
 rewrites its owner-only marker `<dataRoot>/colab/agents-changed` and nothing else, and its
 running serve then syncs agent pages from the public `ls --json` and `rooms.roster` reads
-([Colab agent pages](../extensions/tmt-colab/contracts/colab-v1.md#agent-pages-7522)). Without
+([Agent pages](../extensions/tmt-colab/contracts/colab-v1.md#agent-pages-7522)). Without
 hooks the serve still syncs at start and every 10 minutes.
 
 The public `ls --json` identity rows optionally expose
@@ -3124,7 +3124,17 @@ exact verified live binding and session, so an extension's cap can offer a held
 backlog to an agent that is busy or never reports its activity. The approval and
 host guards, the claim, the seal and settlement are unchanged, `nothing_due`
 means no unclaimed range is eligible, and `not_idle` then means no live session. It delivers
-what an ordinary message already delivers to a busy agent, never more. The operation reads the configured paste-to-Enter delay, starts
+what an ordinary message already delivers to a busy agent, never more.
+
+A resumed Codex reports nothing before its first turn. For it, flush accepts three
+facts together in place of the idle report: TMT admitted the resume of exactly
+this process and conversation, the process has reported no activity, and its
+screen ends with Codex's empty input line. They are read again directly before
+the send. A dialog, a draft, a running turn, or a screen that cannot be read or
+is not known answers `not_idle`. A status row that a narrow window broke
+counts as one row only when every break is where the window's width forces it. Its activity stays unknown for every other reader.
+
+The operation reads the configured paste-to-Enter delay, starts
 no timer and returns no message or captured pane text. `state` is `nothing_due`
 when no unclaimed range is mechanically eligible, `not_idle` when no idle claim
 (or, with `whenBusy`, no live session) is admitted, `delivered` after successful settlement, `uncertain` after uncertain

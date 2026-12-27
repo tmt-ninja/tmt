@@ -57,7 +57,7 @@ export const sampleBlocks: SampleBlock[] = [
     label: 'Heading: First block set',
     body: (
       <HeadingBlock level={2}>
-        First block set: Colab and the design system own the look, authors fill in content
+        First block set: Pages and the design system own the look, authors fill in content
       </HeadingBlock>
     ),
   },
@@ -69,7 +69,7 @@ export const sampleBlocks: SampleBlock[] = [
       <TextBlock>
         Blocks read as one document: no borders, fills or boxes between them. A paragraph can hold{' '}
         <strong>bold</strong>, <em>italic</em>,{' '}
-        <code className="tmt-ui-code">tmt colab block ls</code> and a chip for a block,{' '}
+        <code className="tmt-ui-code">tmt page block ls</code> and a chip for a block,{' '}
         <BlockMention icon={<Table2 />} href="#b-6">
           Table: Ticket status
         </BlockMention>
@@ -145,7 +145,7 @@ export const partStates: Record<string, [string, ReactNode][]> = {
     [
       'Level 2 (##), long',
       <HeadingBlock key="k-long" level={2}>
-        First block set: Colab and the design system own the look, authors fill in content
+        First block set: Pages and the design system own the look, authors fill in content
       </HeadingBlock>,
     ],
     [
@@ -256,7 +256,7 @@ export const partStates: Record<string, [string, ReactNode][]> = {
       <CodeBlock
         key="k7"
         variant="command"
-        text="tmt colab block insert 838644c2 --type table --after b-12 --json"
+        text="tmt page block insert 838644c2 --type table --after b-12 --json"
       />,
     ],
   ],

@@ -31,7 +31,7 @@ export function mount(
     null,
     '',
     publicPath
-      ? `/p/${prefix}${fragment ?? (read ? `#read=${read}` : '')}`
+      ? `/page/${prefix}${fragment ?? (read ? `#read=${read}` : '')}`
       : read
         ? `/#space=${space}&path=${encodeURIComponent(`/short/${prefix}`)}&read=${read}`
         : `/#/short/${prefix}`,

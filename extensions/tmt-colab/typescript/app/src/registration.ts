@@ -97,7 +97,7 @@ export class AdmissionRefusedError extends Error {
     readonly body: string,
     readonly code?: string,
   ) {
-    super(code ?? `Colab registration unavailable (${status})`);
+    super(code ?? `Pages registration unavailable (${status})`);
   }
 }
 /** Exact bounded bytes shared by JSON admission and release-declaration bootstrap. */
@@ -106,7 +106,7 @@ export async function responseBytes(response: Response, cap: number): Promise<Ui
   const reader = response.body?.getReader();
   if (!reader) {
     if (!response.ok) throw new AdmissionRefusedError(response.status, '');
-    throw new Error('Empty Colab response');
+    throw new Error('Empty response from Pages');
   }
   const parts: Uint8Array[] = [];
   let size = 0;
@@ -115,7 +115,7 @@ export async function responseBytes(response: Response, cap: number): Promise<Ui
       const { done, value } = await reader.read();
       if (done) break;
       size += value.length;
-      if (size > cap) throw new Error('Colab response exceeds limit');
+      if (size > cap) throw new Error('Response from Pages exceeds limit');
       parts.push(value);
     }
     const raw = new Uint8Array(size);

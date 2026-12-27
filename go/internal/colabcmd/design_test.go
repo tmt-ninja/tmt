@@ -85,7 +85,7 @@ func TestDesignLocalRootAndRelease(t *testing.T) {
 	source := `<script type="application/json" data-tmt-ds="design-system">` + string(config) + "</script>"
 	create := func(project string) string {
 		c.stdin = strings.NewReader(source)
-		return run("page", "create", "--title", "Design", "--project", project, "--file", "-", "--html", "--layout", "column", "--reason", "Design system", "--no-open")["pageId"].(string)
+		return run("create", "--title", "Design", "--project", project, "--file", "-", "--html", "--layout", "column", "--reason", "Design system", "--no-open")["pageId"].(string)
 	}
 	create("Other")
 	id := create("tmt:design-system")

@@ -83,7 +83,7 @@ test('an open owner page survives a Remote restart without a click or a reload',
     await expect(checkbox).not.toBeChecked();
     await expect(confirmation).toHaveCount(0);
     const saved = JSON.parse(
-      run(world, world.binaries.colab, ['page', 'read', created.pageId, '--json']),
+      run(world, world.binaries.colab, ['read', created.pageId, '--json']),
     ) as { source: string };
     expect(saved.source).toBe(source);
     await new Promise((resolve) => setTimeout(resolve, 3000));
@@ -203,7 +203,7 @@ test('a page with many changes stays open over a restart and keeps every typed t
     const colab = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
     world.linkExtensions();
-    const created = colab(['page', 'create', '--title', 'Combined', '--no-open']);
+    const created = colab(['create', '--title', 'Combined', '--no-open']);
     const [typed, quoted] = [crypto.randomUUID(), crypto.randomUUID()];
     const insert = (id: string, text: string) =>
       colab(
@@ -241,7 +241,7 @@ test('a page with many changes stays open over a restart and keeps every typed t
     await chat.fill('A Chat draft');
 
     for (let i = 0; i < 55; i++) insert(crypto.randomUUID(), `Change ${i}`);
-    const { usage } = colab(['page', 'read', created.pageId]);
+    const { usage } = colab(['read', created.pageId]);
     expect(usage.checkpointBytes, 'the serve combined the changes').toBeGreaterThan(0);
     for (const tab of tabs) await expect(tab.getByText('Change 54', { exact: true })).toBeVisible();
 

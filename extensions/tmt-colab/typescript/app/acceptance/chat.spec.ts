@@ -348,7 +348,7 @@ test('Tidy opens the To-dos tab, and only its trusted Send sends the fixed Chat 
       run(
         world,
         world.binaries.colab,
-        ['page', 'create', '--structured', '--title', 'Checklist board', '--no-open', '--json'],
+        ['create', '--structured', '--title', 'Checklist board', '--no-open', '--json'],
         '',
         creator.pane,
       ),
@@ -398,7 +398,7 @@ test('Tidy opens the To-dos tab, and only its trusted Send sends the fixed Chat 
     await expect(tidy).toBeVisible();
     await expect(tidy).toBeEnabled();
     const prompt =
-      "Tidy this page's checklists using the tmt-colab skill: put each section's to-dos under its own heading, not scattered elsewhere, and put any question for me in that section as a question block. Keep each to-do's text, check state, assignee and due date.";
+      "Tidy this page's checklists using the tmt-page skill: put each section's to-dos under its own heading, not scattered elsewhere, and put any question for me in that section as a question block. Keep each to-do's text, check state, assignee and due date.";
     const captureDirectory = process.env.COLAB_6996_CAPTURE_DIR;
     await tidy.hover();
     await expect(tidy).toHaveAccessibleName(/^To-dos\b/);
@@ -467,7 +467,7 @@ test('topic codes pick locally and copied references cite the admitted topic fro
     world.linkExtensions();
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const create = (title: string) => cli(['page', 'create', '--title', title, '--no-open']);
+    const create = (title: string) => cli(['create', '--title', title, '--no-open']);
     const ownerPage = create('Topic source');
     const otherPage = create('Reference destination');
     const first = 'abcd1000-0000-4000-8000-000000000001';
@@ -559,7 +559,7 @@ test('human and agent Chat and annotation citations follow a block through delet
     const cli = (args: string[], callerPane?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], undefined, callerPane));
     world.linkExtensions();
-    const created = cli(['page', 'create', '--title', 'Cited blocks', '--no-open'], agent.pane);
+    const created = cli(['create', '--title', 'Cited blocks', '--no-open'], agent.pane);
     const insert = (type: string, value: string) =>
       cli(['block', 'insert', created.pageId, '--type', type, '--text', value])
         .blockIds[0] as string;

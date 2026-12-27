@@ -158,6 +158,9 @@ func (app application) applyGuidedSetup(ctx context.Context, command guidedSetup
 		return 1, err
 	}
 	guidance := command.guidance(ctx, report.confirmed)
+	if report.deferPage {
+		guidance = withoutPageInstall(guidance)
+	}
 	if inv.json {
 		report.Guidance.Actions = append([]extensionAction{}, guidance...)
 		return status, writeGuidedSetupJSON(stdout, report)
@@ -241,6 +244,8 @@ func writeGuidedAgentResults(w io.Writer, terminal clistyle.Terminal, userHome s
 func writeGuidedProductResult(w io.Writer, terminal clistyle.Terminal, product, status, reason string, outcome guidedSetupProductOutcome) error {
 	line := product + ": " + strings.ReplaceAll(status, "_", " ")
 	switch status {
+	case "unpublished", "deferred":
+		return clistyle.WriteHint(w, terminal, reason)
 	case "current", "installed":
 		if err := clistyle.WriteSuccess(w, terminal, line); err != nil {
 			return err

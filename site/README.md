@@ -1,31 +1,30 @@
-## Colab landing
+## Pages landing
 
-The English `/colab/` route is a landing design exploration within the site,
+The English `/page/` route is a landing design exploration within the site,
 separate from Home. Four large feature
 close-ups show annotation, agent conversation, live documents and work
 organization, followed by a short installation guide. The UI close-ups are
 illustrations. The route reuses the site theme and logo; the development embed
 below annotates it directly.
 
-## Local Colab embed preview
+## Local Pages embed preview
 
-The opt-in development overlay annotates the local site DOM without copying it
-into a Colab HTML page. Start from an isolated checkout:
+The development overlay lets you annotate the local site directly without copying its HTML into Pages. Start from an isolated checkout:
 
 ```sh
-VITE_COLAB_EMBED=1 TMT_EMBED_IDENTITY=<your-identity-uuid> pnpm dev --port 5185 --strictPort
+VITE_PAGE_EMBED=1 TMT_EMBED_IDENTITY=<your-identity-uuid> pnpm dev --port 5185 --strictPort
 ```
 
-Use the pointer icon or C to toggle Colab mode without opening a menu. The
+Use the pointer icon or C to toggle Pages mode without opening a menu. The
 shortcut is inactive while editing text, composing with an IME, or holding any
 modifier key. The separate details icon opens Connection & threads, even when
-Colab mode is off. Hover outlines a component; click it or select
+Pages mode is off. Hover outlines a component; click it or select
 text to open an anchored discussion. Clicking outside collapses it, and reopening
 restores its draft. The composer stays at the bottom while messages scroll; new
 turns and agent replies scroll the message area to the latest entry. Enter sends to the selected agent; Shift+Enter adds a line.
 Comment stores a local-only turn. Resolve closes the bubble and hides its marker;
 the discussion remains in the list for reopening. Comments and drafts stay in this browser's local storage
-across reload/HMR. They are local review data, not encrypted/shared Colab records.
+across reload/HMR. They are local review data, not encrypted/shared Pages records.
 Missing anchors remain in the annotation list. Open one and use Reattach this
 discussion, then click a component or select text to move its anchor without
 changing its turns or draft. The Connection view lists local agents and opens
@@ -55,16 +54,14 @@ The blog is built as complete HTML under `${SITE_BASE}blog/`, and the team site
 beside it as `team/`. The full Vite build remains in `site/dist`;
 `node src/blog/pages.mjs` creates the `site/dist-pages` directory for GitHub Pages.
 It serves the team site unchanged at the root, retains `blog/**` and keeps only the
-shared assets those pages reference. The full build also includes Home, locale Homes,
-the Colab landing and redirects from historical chapter URLs; Pages publishes none of
-them. `404.html` links to the blog and repository.
+shared assets those pages reference. The full build includes Home, localized Homes, the landing page for Pages and historical chapter redirects. GitHub Pages excludes them all. `404.html` links to the blog and repository.
 
-Home and the Colab landing share the framework-free
+Home and the Pages landing share the framework-free
 [chrome renderer](src/shared/site-chrome.mjs) and `src/shared/site-chrome.css`.
 The React adapter preserves the existing language/theme controls in a dedicated slot;
 Home maps the paper/text/rule roles to its own theme. The adapter measures the
 wrapped header and feeds one root `html` scroll-padding rule, so in-page anchors
-on Home and Colab stay below it without per-anchor margins. Phone navigation wraps so all
+on Home and Pages stay below it without per-anchor margins. Phone navigation wraps so all
 published destinations stay reachable. Callers provide the section path, mark URL,
 brand link, RSS URL, optional X handle, and navigation items (`label`, `url`, `published`,
 optional `external`). External items carry the arrow and appear in the footer; labels
@@ -75,7 +72,7 @@ handle without changing their copy.
 The blog and the team site have their own shell in [site.mjs](src/blog/site.mjs):
 one plain header and footer, `shell.css` for every page and one more style file per
 kind of page (`journal`, `post`, `team`). Blog `site.json` supplies
-`published.product`, `journal`, `colab` and `github` booleans; the shell links to the
+`published.product`, `journal`, `page` and `github` booleans; the shell links to the
 repository only while `github` is true. An optional bare `xHandle` (1–15 letters,
 digits or underscores) adds the X link. The palette is grey, paper, ink and one red,
 the same in both color preferences.
@@ -196,7 +193,7 @@ publication under the editorial policy below.
 
 Optional `tags` metadata holds zero to three unique lowercase slugs from the
 fixed vocabulary in [tags.mjs](src/blog/tags.mjs): `announcements` (project news),
-`colab` (Colab use), `design` (interface design), `engineering` (implementation),
+`page` (Pages use), `design` (interface design), `engineering` (implementation),
 `shugyo` (the weekly Shugyō retro series), `usage` (allowance, cost and model use)
 and `workflow` (working with agents). Unknown, duplicate or excessive tags fail
 validation; values are never silently normalized. Tags and `keyNumber` in
@@ -214,24 +211,24 @@ languages with real matching posts. These pages have their own
 canonical URLs and sitemap entries, and each RSS item includes its tags as
 `category` elements. There is no client-side search or separate deployment.
 
-### Colab review and import
+### Pages review and import
 
 Use the installed native TMT CLI, optionally with `TMT_EXECUTABLE` set to its
 absolute path. Draft source must contain exactly one `article#blog-article`.
 Metadata requires `slug`, `title`, `summary`, `date` (YYYY-MM-DD) and
 `language` (`en`, `ja`, `zh-hant` or `zh-hans`), with optional `tags` and `keyNumber` as described above. Images use full `colab-attachment:<UUID>` references.
-Draft creation makes an HTML page (Colab's default is a structured block page, so `draft` passes `--html` with a reason), uses the `column` layout and adds the new page to the `blog`
+Pages creates structured blocks by default, so the draft command passes `--html` with a reason to create an HTML page. It uses the `column` layout and adds the new page to the `blog`
 project, with strict markup validation and no automatic browser opening.
 
 ```sh
-pnpm blog:colab draft /private/path/source.html /private/path/meta.json
+pnpm blog:page draft /private/path/source.html /private/path/meta.json
 # Run only after the owner explicitly authorizes this post and its metadata.
-pnpm blog:colab import PAGE_UUID /private/path/meta.json APPROVED_BY INSTRUCTION
+pnpm blog:page import PAGE_UUID /private/path/meta.json APPROVED_BY INSTRUCTION
 pnpm check
 pnpm build
 ```
 
-Owner authorization (owner decision, 4 November 2026): the Colab `proposal`
+Owner authorization (owner decision, 4 November 2026): the Pages `proposal`
 commands are gone from the current CLI. `draft` and `import` are the supported
 blog importer commands; `prepare` and `publish` are no longer available.
 Agents run `import` only on the owner's explicit instruction for that post,
@@ -248,18 +245,15 @@ records capture, not the time the owner gave the instruction. Review those bytes
 and the authorization evidence together in the PR; changed content needs renewed
 authorization.
 
-Existing Colab approval records remain valid: their page/proposal identifiers,
-source hash, prepared revision, trusted-device decision fields and artifact hash
-are still checked at build time. Their decision timestamps retain Colab's decimal
-millisecond strings or stored ISO timestamps. New imports do not query proposal
+Existing approval records remain valid. Keep their original decision timestamps as decimal millisecond strings or ISO timestamps. The build still checks page/proposal identifiers, source hash, prepared revision, trusted-device decision fields and artifact hash. New imports do not query proposal
 state or generate those legacy records.
 
 The importer never reads discussion exports. `.private/drafts` holds local draft
 pages and `.private/post-*` holds import staging until the post is moved into
 `src/posts`; failed writes remove staging. Temporary attachments are removed
-after capture. Do not commit full Colab pages, exports, conversations or pending
+after capture. Do not commit full pages, exports, conversations or pending
 drafts. CI checks canonical article/assets and recorded hashes; it cannot
-authenticate owner instructions or historical Colab decisions.
+authenticate owner instructions or historical approval decisions.
 
 Intentional `type=module` snippets become content-addressed source files, then
 Vite bundles them into external assets. They must be self-contained: build-time

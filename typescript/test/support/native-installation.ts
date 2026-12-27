@@ -93,7 +93,7 @@ export async function install(
 export async function installSetupExtensions(sandbox: Sandbox, withSkills = false): Promise<void> {
   // Release skills publish only on request, from a store inside HOME.
   if (withSkills) sandbox.env.XDG_CONFIG_HOME = path.join(sandbox.home, '.config');
-  for (const product of ['ops', 'digest', 'remote', 'colab'] as const) {
+  for (const product of ['ops', 'digest', 'remote', 'page'] as const) {
     const artifact = await createArtifact(
       sandbox,
       '0.1.0-alpha.1',

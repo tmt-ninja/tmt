@@ -29,7 +29,7 @@ async function threeTabs(world: AcceptanceWorld) {
         ids.map((id, n) => ({ op: 'insert', id, type: 'paragraph', text: `${title} ${n}.` })),
       ),
     );
-    const args = ['page', 'create', '--title', title, '--no-open', '--structured', '--json'];
+    const args = ['create', '--title', title, '--no-open', '--structured', '--json'];
     const page = JSON.parse(await colab(...args)) as { pageId: string; path: string };
     await colab('block', 'batch', page.pageId, '--file', file);
     return { ...page, title, ids };
@@ -40,9 +40,9 @@ async function threeTabs(world: AcceptanceWorld) {
   writeFileSync(file, '<h1>Article</h1><p>A passage.</p>');
   const why = ['--html', '--reason', 'An HTML page', '--file', file];
   const article = {
-    ...(JSON.parse(
-      await colab('page', 'create', '--title', 'Article', '--no-open', ...why, '--json'),
-    ) as { pageId: string }),
+    ...(JSON.parse(await colab('create', '--title', 'Article', '--no-open', ...why, '--json')) as {
+      pageId: string;
+    }),
     title: 'Article',
   };
 
@@ -127,9 +127,9 @@ test('what is typed after a tab press stays in the page it was typed in', async 
     const typed = ['Plan 0. Typed late.', 'A new line.', 'Plan 1.'];
     await expect(page.locator('[data-block-id]')).toHaveText(typed);
     // Stored, not only shown.
-    await expect.poll(() => colab('page', 'read', plan.pageId, '--json')).toContain('A new line.');
-    expect(await colab('page', 'read', plan.pageId, '--json')).toContain('Plan 0. Typed late.');
-    const other = await colab('page', 'read', notes.pageId, '--json');
+    await expect.poll(() => colab('read', plan.pageId, '--json')).toContain('A new line.');
+    expect(await colab('read', plan.pageId, '--json')).toContain('Plan 0. Typed late.');
+    const other = await colab('read', notes.pageId, '--json');
     expect(other).toContain('Notes 1.');
     for (const text of ['stray', 'Typed late.', 'A new line.']) expect(other).not.toContain(text);
   });
@@ -187,9 +187,9 @@ for (const [why, says] of [
       ]);
       // Stored, not only shown.
       await expect
-        .poll(() => colab('page', 'read', plan.pageId, '--json'), { timeout: 30_000 })
+        .poll(() => colab('read', plan.pageId, '--json'), { timeout: 30_000 })
         .toContain('Plan 0. Typed before.');
-      const other = await colab('page', 'read', notes.pageId, '--json');
+      const other = await colab('read', notes.pageId, '--json');
       for (const text of ['stray', 'Typed before.']) expect(other).not.toContain(text);
     });
   });
@@ -388,7 +388,7 @@ test("a return starts with its own agent's state in the menu pill", async () => 
             })
           ).stdout,
         );
-      const made = await colab('page', 'create', '--title', agent, '--no-open', '--structured');
+      const made = await colab('create', '--title', agent, '--no-open', '--structured');
       const id = randomUUID();
       const file = join(world.root, `${agent}.json`);
       writeFileSync(file, JSON.stringify([{ op: 'insert', id, type: 'paragraph', text: agent }]));

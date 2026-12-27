@@ -729,7 +729,7 @@ it('public page and thread targets do not replace the internal mount or bypass o
   vi.stubGlobal('navigator', {
     locks: { request: async (_key: string, run: () => unknown) => run() },
   });
-  vi.stubGlobal('location', { pathname: '/p/10000000', hash: `#t=${metadata.pageId}` });
+  vi.stubGlobal('location', { pathname: '/page/10000000', hash: `#t=${metadata.pageId}` });
   const replaceState = vi.fn();
   vi.stubGlobal('history', { state: null, replaceState });
   const verify = vi.fn(async () => {});
@@ -754,12 +754,12 @@ it('public entry refuses unexpected fragments and a mismatched existing pin with
     `#t=${metadata.pageId}&path=other`,
   ]) {
     await response([metadata]);
-    vi.stubGlobal('location', { pathname: '/p/10000000', hash });
+    vi.stubGlobal('location', { pathname: '/page/10000000', hash });
     await expect(discover(mount)).rejects.toThrow();
   }
   storage.pin = { space: 'b'.repeat(32), owner: new Uint8Array(32).fill(9) };
   await response([metadata]);
-  vi.stubGlobal('location', { pathname: '/p/10000000', hash: '' });
+  vi.stubGlobal('location', { pathname: '/page/10000000', hash: '' });
   await expect(discover(mount)).rejects.toThrow();
   expect(vi.mocked(record).mock.calls.every((call) => Array.from(call).length === 1)).toBe(true);
   expect(replaceState).not.toHaveBeenCalled();
@@ -772,7 +772,7 @@ it('public entry opens on a plain #id or a fragment naming no display target, an
   vi.stubGlobal('history', { state: null, replaceState });
   for (const hash of ['#anchor=digest-matrix', `#t=${metadata.pageId}`, '']) {
     await response([metadata]);
-    vi.stubGlobal('location', { pathname: '/p/10000000', search: '', hash });
+    vi.stubGlobal('location', { pathname: '/page/10000000', search: '', hash });
     await expect(discover(mount)).resolves.toBeDefined();
   }
   expect(replaceState).not.toHaveBeenCalled();
@@ -786,9 +786,9 @@ it('public entry opens on a plain #id or a fragment naming no display target, an
   ]) {
     replaceState.mockClear();
     await response([metadata]);
-    vi.stubGlobal('location', { pathname: '/p/10000000', search: '?x=1', hash });
+    vi.stubGlobal('location', { pathname: '/page/10000000', search: '?x=1', hash });
     await expect(discover(mount)).resolves.toBeDefined();
-    expect(replaceState).toHaveBeenCalledExactlyOnceWith(null, '', `/p/10000000?x=1${kept}`);
+    expect(replaceState).toHaveBeenCalledExactlyOnceWith(null, '', `/page/10000000?x=1${kept}`);
   }
 });
 it('an authenticated legacy page entry canonicalizes to a catalog-derived short target', async () => {
@@ -802,7 +802,7 @@ it('an authenticated legacy page entry canonicalizes to a catalog-derived short 
   const replaceState = vi.fn();
   vi.stubGlobal('history', { state: null, replaceState });
   await discover(mount);
-  expect(replaceState).toHaveBeenCalledWith(null, '', '/p/10000000');
+  expect(replaceState).toHaveBeenCalledWith(null, '', '/page/10000000');
 });
 it('an authenticated legacy page entry keeps the owner reading hint on the short target', async () => {
   await response([metadata]);
@@ -819,7 +819,7 @@ it('an authenticated legacy page entry keeps the owner reading hint on the short
   const replaceState = vi.fn();
   vi.stubGlobal('history', { state: null, replaceState });
   await discover(mount);
-  expect(replaceState).toHaveBeenCalledWith(null, '', `/p/10000000#read=${read}`);
+  expect(replaceState).toHaveBeenCalledWith(null, '', `/page/10000000#read=${read}`);
 });
 it('accepts Work home list fields and refuses malformed ones', async () => {
   vi.stubGlobal('navigator', {

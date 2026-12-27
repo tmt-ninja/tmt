@@ -17,8 +17,8 @@ func TestEditLocksAndAgentPatches(t *testing.T) {
 	ctx := t.Context()
 	const src = "<p>Draft</p>\n<p>Notes</p>\n"
 	c.stdin = strings.NewReader(src)
-	id := run("page", "create", "--html", "--reason", "Review", "--layout", "column", "--file", "-", "--title", "Locks", "--no-open")["pageId"].(string)
-	read := func() object { return run("page", "read", id) }
+	id := run("create", "--html", "--reason", "Review", "--layout", "column", "--file", "-", "--title", "Locks", "--no-open")["pageId"].(string)
+	read := func() object { return run("read", id) }
 	before := read()["revision"].(string)
 	a, b := newID(), newID()
 	c.core = filepath.Join(t.TempDir(), "core")
@@ -36,14 +36,14 @@ esac
 	}
 	as(a, "active")
 	t.Setenv("TMT_AGENT", "Writer")
-	lock := run("page", "lock", id[:8], "--find", "Draft")
+	lock := run("lock", id[:8], "--find", "Draft")
 	first := lock["locks"].([]any)[0].(object)
 	lockID := first["lockId"].(string)
 	if first["target"].(object)["prefix"] != "<p>" || lock["revision"] == before || lock["revision"] != read()["revision"] {
 		t.Fatal(lock)
 	}
 	patch := func(find, repl string) error {
-		return c.local(ctx, []string{"page", "patch", id, "--find", find, "--replace", repl})
+		return c.local(ctx, []string{"patch", id, "--find", find, "--replace", repl})
 	}
 	if err := patch("missing", "New"); err == nil {
 		t.Fatal("accepted missing anchor")
@@ -55,7 +55,7 @@ esac
 	for _, args := range [][]string{{lockID[:8]}, {lockID, "--stale"}} {
 		if err := c.pageLock(ctx, "unlock", id, args); !errors.Is(err, errLockHeld) {
 			t.Fatal(err)
-		} else if _, text := c.refusal(append([]string{"page", "unlock", id}, args...), err); !strings.Contains(text, "Another agent holds this lock, so it was not given up. Wait") {
+		} else if _, text := c.refusal(append([]string{"unlock", id}, args...), err); !strings.Contains(text, "Another agent holds this lock, so it was not given up. Wait") {
 			t.Fatal(text)
 		}
 	}
@@ -69,20 +69,20 @@ esac
 	if err := c.patch(ctx, id, []string{"--find", "Notes", "--replace", "Other", "--expected-revision", before}); !errors.Is(err, colabstore.ErrConflict) || read()["revision"] != view["revision"] {
 		t.Fatal(err)
 	}
-	got := run("page", "patch", id, "--find", "Notes", "--replace", "Other", "--expected-revision", view["revision"].(string))
+	got := run("patch", id, "--find", "Notes", "--replace", "Other", "--expected-revision", view["revision"].(string))
 	if got["lockRelease"].(object)["confirmed"] != true || got["revision"] != read()["revision"] {
 		t.Fatal(got)
 	}
 	as(a, "active")
-	replacement := run("page", "lock", id, "--whole")
+	replacement := run("lock", id, "--whole")
 	if err := c.releasePatch(ctx, id, []string{lockID}, object{}, nil); err != nil || read()["revision"] != replacement["revision"] {
 		t.Fatal("released replacement", err)
 	}
-	result := run("page", "patch", id, "--find", "Draft", "--replace", "Done")
+	result := run("patch", id, "--find", "Draft", "--replace", "Done")
 	if view := read(); view["editLocks"] != nil || view["source"] != "<p>Done</p>\n<p>Other</p>\n" || view["revision"] != result["revision"] {
 		t.Fatal(view, result)
 	}
-	run("page", "lock", id, "--whole")
+	run("lock", id, "--whole")
 	as(b, "unknown")
 	if err := patch("Done", "Bad"); !errors.Is(err, errRegionLocked) {
 		t.Fatal(err)
@@ -92,11 +92,11 @@ esac
 		t.Fatal("invalid observation cleared lock")
 	}
 	as(b, "offline")
-	if read()["editLocks"] != nil || run("page", "unlock", id, "--stale")["changed"] != true || run("page", "unlock", id, "--stale")["changed"] != false {
+	if read()["editLocks"] != nil || run("unlock", id, "--stale")["changed"] != true || run("unlock", id, "--stale")["changed"] != false {
 		t.Fatal("stale unlock")
 	}
 	as(a, "active")
-	run("page", "lock", id, "--whole")
+	run("lock", id, "--whole")
 	as(b, "active")
 	t.Setenv("TMT_AGENT", "")
 	if err := patch("Done", "Human"); err != nil || read()["editLocks"] == nil {

@@ -520,7 +520,7 @@ export function ListScreen({
             <EmptyHeader>
               <EmptyTitle>No pages yet</EmptyTitle>
               <EmptyDescription>
-                Pages are created on your machine: tmt colab page create --title &quot;Notes&quot;
+                Pages are created on your machine: tmt page create --title &quot;Notes&quot;
               </EmptyDescription>
             </EmptyHeader>
             <EmptyContent>

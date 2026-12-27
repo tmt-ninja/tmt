@@ -73,8 +73,7 @@ pageTest('an HTML source save survives creation of another page', async ({ runPa
     await expect
       .poll(
         () =>
-          JSON.parse(run(world, world.binaries.colab, ['page', 'read', original.pageId, '--json']))
-            .source,
+          JSON.parse(run(world, world.binaries.colab, ['read', original.pageId, '--json'])).source,
       )
       .toBe(source);
   });
@@ -173,7 +172,7 @@ test('a page converts in place and restores retained HTML after counted confirma
     await expect(await selectionAction(page)).toHaveCount(0);
     await page.keyboard.press('Escape');
     await capture(page, 'converted-empty');
-    expect(colab(['page', 'read', created.pageId, '--legacy']).source).toBe(source);
+    expect(colab(['read', created.pageId, '--legacy']).source).toBe(source);
     const afterConversion = path.join(world.workspace, 'after-conversion');
     mkdirSync(afterConversion);
     const convertedFile = colab([
@@ -197,11 +196,11 @@ test('a page converts in place and restores retained HTML after counted confirma
       .poll(() => colab(['block', 'get', created.pageId, blockId]).block.base, { timeout: 30_000 })
       .toBe('New block edited');
     await capture(page, 'edited-block');
-    const beforeReferencePage = colab(['page', 'read', created.pageId, '--legacy']);
+    const beforeReferencePage = colab(['read', created.pageId, '--legacy']);
     let referenceId: string;
     {
       // The shipped editor on a new blocks page is the reference for the converted page.
-      const reference = colab(['page', 'create', '--title', 'Legacy example', '--no-open']);
+      const reference = colab(['create', '--title', 'Legacy example', '--no-open']);
       referenceId = reference.pageId;
       const referencePage = await browser.context.newPage();
       await referencePage.goto(new URL(reference.path, `${door.address}/`).href);
@@ -223,7 +222,7 @@ test('a page converts in place and restores retained HTML after counted confirma
       await capture(referencePage, 'editor-reference');
       await referencePage.close();
     }
-    const afterReferencePage = colab(['page', 'read', created.pageId, '--legacy']);
+    const afterReferencePage = colab(['read', created.pageId, '--legacy']);
     expect(afterReferencePage.membershipHead).not.toEqual(beforeReferencePage.membershipHead);
     // Another page leaves this page's revision as it is (#8178).
     expect(afterReferencePage.revision).toBe(beforeReferencePage.revision);
@@ -231,7 +230,7 @@ test('a page converts in place and restores retained HTML after counted confirma
     // The open page has not heard of it, and must still be able to switch back below.
     colab(['share', 'mode', referenceId, 'link', '--yes']);
     colab(['share', 'link', 'add', referenceId, '--yes']);
-    expect(colab(['page', 'read', created.pageId, '--legacy']).revision).not.toBe(
+    expect(colab(['read', created.pageId, '--legacy']).revision).not.toBe(
       beforeReferencePage.revision,
     );
     expect(colab(['block', 'ls', created.pageId]).blocks).toHaveLength(1);
@@ -244,7 +243,7 @@ test('a page converts in place and restores retained HTML after counted confirma
     await dialog.getByRole('button', { name: 'Switch back', exact: true }).click();
     await expect(heading).toBeVisible();
     await capture(page, 'html-restored');
-    expect(colab(['page', 'read', created.pageId]).source).toBe(source);
+    expect(colab(['read', created.pageId]).source).toBe(source);
     await (await pageAction(page, 'Comments')).click();
     await selectDiscussion(page, 'Legacy example');
     await expect(page.getByTestId('comment-entry').locator('.comment-body')).toHaveText(

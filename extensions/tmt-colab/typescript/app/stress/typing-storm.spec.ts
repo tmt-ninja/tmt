@@ -49,7 +49,6 @@ function agentOf(world: AcceptanceWorld) {
   return {
     async create(texts: string[]) {
       const made: { pageId: string; path: string } = await json([
-        'page',
         'create',
         '--title',
         'Storm',

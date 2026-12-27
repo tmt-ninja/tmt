@@ -162,6 +162,8 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 			}
 			// The clock must come back also while nobody uses an agent or a board.
 			defer door.Every(ctx, time.Minute, func() { core.EnsureClock(stop.Load) })()
+			sharing, endLine := holdLine(ctx, root)
+			defer endLine()
 			site := door.NewSite(routes, cfg, door.NewPages(origin, machine.ID, window, prefix).WithPairing(pair))
 			site.Reads = door.NewReads(core.Executable())
 			site.Reads.Launch = launch
@@ -184,7 +186,7 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 				Origin: origin, Prefix: prefix, Invites: invites, Pairing: pair, Sessions: sessions,
 				Devices: devices, Approval: approval, Stop: stop, Objects: hub,
 				Diagnostics: site.Diagnostics.Snapshot, ValidTarget: door.ValidOpen,
-				Restart: restart,
+				Restart: restart, Sharing: sharing,
 			})
 			if err != nil {
 				return err
@@ -193,7 +195,7 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 				if hub != nil {
 					hub.Startup(ctx, func(_ string, err error) {
 						if !objecthub.ListenerAbsent(err) {
-							warn("attachments are unavailable: Colab couldn't connect to Remote's file transfer")
+							warn("attachments are unavailable: Pages couldn't connect to Remote's file transfer")
 						}
 					})
 				}

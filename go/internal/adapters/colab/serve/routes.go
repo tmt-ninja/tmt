@@ -498,6 +498,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST " + AttachCancelPath:
 		data, err := s.attachCancel(ctx, body)
 		result(w, data, err)
+	case "POST " + boardExportPath:
+		data, err := s.exportBoard(ctx, body)
+		result(w, data, err)
 	case "POST " + AttachReadPath:
 		data, err := s.attachRead(ctx, body)
 		result(w, data, err)
@@ -579,6 +582,8 @@ func navigation(features string) object {
 	out := object{"version": 1, "rail": object{"label": "Work", "icon": "file-text", "path": "/", "order": 100}, "menu": []object{{"id": "pages", "label": "All pages", "path": "/work/list"}}, "settings": []any{}, "entry": "/assets/colab-module.js"}
 	for _, f := range strings.Split(features, ",") {
 		switch strings.TrimSpace(f) {
+		case "page":
+			out["pageRoute"] = true
 		case "home":
 			out["homePage"] = "/"
 		case "modules":

@@ -15,7 +15,7 @@ import (
 func TestABlockCommandWaitsForItsAgentsName(t *testing.T) {
 	c, run := testLocalCommand(t)
 	t.Setenv("TMT_AGENT", "")
-	id := run("page", "create", "--title", "Busy", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Busy", "--no-open")["pageId"].(string)
 	block := run("block", "insert", id, "--type", "paragraph", "--text", "Text")["blockIds"].([]any)[0].(string)
 	c.core = filepath.Join(t.TempDir(), "core")
 	answer := func(show string) {

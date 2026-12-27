@@ -31,7 +31,7 @@ var ErrNotServing = errors.New("COLAB_UNAVAILABLE")
 
 func listenerError(err error) error {
 	if errors.Is(err, fs.ErrNotExist) || sys.SocketConnectionRefused(err) {
-		return fmt.Errorf("%w: Colab is not running, so this was not done. Start it with tmt colab serve, then run the command again.", ErrNotServing)
+		return fmt.Errorf("%w: Colab is not running, so this was not done. Start it with tmt page serve, then run the command again.", ErrNotServing)
 	}
 	return err
 }
@@ -327,6 +327,9 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 	v, err := s.owner.Read(ctx, m.Page)
 	if err != nil {
 		return nil, err
+	}
+	if meta, _ := v.Content["meta"].(object); m.Operation == "page.share" && fields["mode"] != "private" && meta["board"] != nil {
+		return nil, errBoardPage
 	}
 	if topicOf(v) != nil && slices.Contains([]string{"page.share", "page.archive"}, m.Operation) {
 		return nil, pageowner.ErrTopic // it can only be brought back or deleted

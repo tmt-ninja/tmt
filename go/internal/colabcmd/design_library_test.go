@@ -57,7 +57,7 @@ func TestLibraryProposeRecordsOnlyAPendingProposal(t *testing.T) {
 		`"libraryProposals":[{"id":"d1","package":"dayjs","version":"1.0.0","proposer":"gui-1","proposedAt":"2026-12-01T00:00:00Z","state":"declined"}]}`
 	source := "<p>Design</p>\n" + designBlockOpen + config + "</script>\n<p>after</p>"
 	c.stdin = strings.NewReader(source)
-	id := run("page", "create", "--title", "Studio", "--project", "tmt:design-system", "--file", "-", "--html", "--layout", "column", "--reason", "Design system", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Studio", "--project", "tmt:design-system", "--file", "-", "--html", "--layout", "column", "--reason", "Design system", "--no-open")["pageId"].(string)
 	read := func() string {
 		var html string
 		if err := serve.ReadLocal(t.Context(), c.root, c.exe, func(o *page.Owner) error {

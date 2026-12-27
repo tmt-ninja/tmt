@@ -1201,7 +1201,7 @@ it.each(['send', 'operation'] as const)(
       result: async () => ({ state: 'pending' as const }),
     };
     const adapter = await createRemoteClient(
-      new URL('https://example.test/colab/'),
+      new URL('https://example.test/page/'),
       { RefusalError, operations: () => ops },
       { sessionId: id(7), serverTimeMs: Date.now(), grantRevision: 1, expiresAtMs: null },
     );

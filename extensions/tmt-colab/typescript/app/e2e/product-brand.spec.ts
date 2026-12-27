@@ -13,7 +13,7 @@ const captures = process.env.COLAB_BRAND_CAPTURE_DIR;
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
     // Colab's bare address is Work; the brand is checked on its page list.
-    for (const path of ['/colab/work/list', '/design/ds/gui', '/design/ds/gui/tokens/brand'])
+    for (const path of ['/page/work/list', '/design/ds/gui', '/design/ds/gui/tokens/brand'])
       test(`selected mark: ${path} ${width} ${theme}`, async ({ page }) => {
         await page.setViewportSize({ width, height: 1000 });
         await page.emulateMedia({ colorScheme: theme });
@@ -24,7 +24,7 @@ for (const width of [1440, 390])
         }, theme);
         // The existing private in-memory space mounts the real router and shell, with no host data.
         // Design draws the built-in tmt GUI's pages in its page frame (#6060).
-        await page.route('**/colab/renderer.html', async (route) =>
+        await page.route('**/page/renderer.html', async (route) =>
           route.fulfill({
             response: await route.fetch({
               url: new URL('/renderer.html', route.request().url()).href,

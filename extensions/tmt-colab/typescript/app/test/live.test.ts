@@ -36,6 +36,8 @@ import {
   type SaveResult,
 } from '../src/save.js';
 import { digest, encodeBinary, text as bytesOf } from '@tmt/colab-client';
+// An export loads this late. Read here, its first compile does not count as the export's time.
+import '../src/dialogs.js';
 
 type ReconnectOptions = ConstructorParameters<typeof Connection>[9];
 
@@ -299,7 +301,7 @@ it('returns owner page progress only when the details state matches the admitted
     );
   vi.stubGlobal('fetch', async () => details());
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'space',
       revision: '1',
@@ -353,7 +355,7 @@ it('returns owner page progress only when the details state matches the admitted
 it('successful catchup resets reconnect failures across the page lifetime', async () => {
   connections.length = 0;
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'space',
       revision: '1',
@@ -388,7 +390,7 @@ it('a save that ends after the page was opened again ends in the order of the pa
   vi.spyOn(texts, 'change').mockReturnValue(new Promise((resolve) => (stored = resolve)));
   const open = (before: Pick<Live, 'last' | 'texts'>) =>
     new Live(
-      new URL('https://example.test/colab/'),
+      new URL('https://example.test/page/'),
       { space: 'space', owner: new Uint8Array(32), pages: [] } as unknown as Bootstrap,
       { deviceId: 'device' } as Registration,
       {
@@ -425,7 +427,7 @@ it('a change made while the tab joins its page waits, and goes by the page store
   saves.blocks.mockReset();
   const texts = new PageChannel();
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     { space: 'space', owner: new Uint8Array(32), pages: [] } as unknown as Bootstrap,
     { deviceId: 'device' } as Registration,
     {
@@ -475,7 +477,7 @@ it.each(['position pruned', 'revoked during recovery'] as const)(
       throw new ReopenFailedError('revoked');
     });
     const live = new Live(
-      new URL('https://example.test/colab/'),
+      new URL('https://example.test/page/'),
       { space: 'space', owner: new Uint8Array(32), pages: [] } as unknown as Bootstrap,
       {
         deviceId: 'device',
@@ -545,7 +547,7 @@ it('a reconnect whose line drops again before its page is read goes on with the 
   let held: Promise<void> | undefined;
   const rememberTitle = vi.fn(async () => held);
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     { space: 'space', owner: new Uint8Array(32), pages: [] } as unknown as Bootstrap,
     registration,
     {
@@ -591,7 +593,7 @@ it.each(['the fresh session', 'the fresh sharing'])(
     const late = () => Promise.reject(new DOMException('signal timed out', 'TimeoutError'));
     const session = which === 'the fresh session';
     const live = new Live(
-      new URL('https://example.test/colab/'),
+      new URL('https://example.test/page/'),
       { space: 'space', owner: new Uint8Array(32), pages: [] } as unknown as Bootstrap,
       registration,
       {
@@ -635,7 +637,7 @@ it('goes on from the state of a page left before, and leaves its own behind (#88
   const kept = new KeptPages();
   const open = () =>
     new Live(
-      new URL('https://example.test/colab/'),
+      new URL('https://example.test/page/'),
       {
         space: 'space',
         revision: '1',
@@ -696,7 +698,7 @@ it('a return that is left before it is ready leaves the decoder alive for the ne
     closed: () => waiting.reject(new Error('Page closed')),
   });
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'space',
       revision: '1',
@@ -783,7 +785,7 @@ it.each(['nothing changed', 'the discussion changed', 'the kept state is refused
       () => new Promise((resolve) => (release = () => resolve([]))),
     );
     const live = new Live(
-      new URL('https://example.test/colab/'),
+      new URL('https://example.test/page/'),
       {
         space: 'a'.repeat(32),
         revision: '1',
@@ -849,7 +851,7 @@ function keptPage() {
   } as unknown as RetainedFold;
   const kept = new KeptPages();
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'space',
       revision: '1',
@@ -920,7 +922,7 @@ it.each(['admitted', 'refused', 'unreachable while online'] as const)(
     }
     const open = () =>
       new Live(
-        new URL('https://example.test/colab/'),
+        new URL('https://example.test/page/'),
         {
           space: 'space',
           owner: new Uint8Array(32),
@@ -1002,7 +1004,7 @@ it('tunnel disconnects and resyncs preserve the Session and Remote without reope
   }));
   const create = () =>
     new Live(
-      new URL('https://example.test/colab/'),
+      new URL('https://example.test/page/'),
       {
         space: 'space',
         revision: '1',
@@ -1056,7 +1058,7 @@ it('tunnel disconnects and resyncs preserve the Session and Remote without reope
 
 it('exports admitted committed view/head and denies blocked, missing-key and closed bindings', async () => {
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'uqvpga22vglwpngpg7jd7zpk5vzjtoud',
       revision: '1',
@@ -1098,7 +1100,7 @@ async function liveWithUnseenCut(startUnseen = false) {
   unseen.cuts.clear();
   unseen.startUnseen = false;
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'uqvpga22vglwpngpg7jd7zpk5vzjtoud',
       revision: '1',
@@ -1305,7 +1307,7 @@ async function liveWithoutObjectChannel(startMissing = false) {
   objectChannel.missing.clear();
   objectChannel.startMissing = false;
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'uqvpga22vglwpngpg7jd7zpk5vzjtoud',
       revision: '1',
@@ -1401,7 +1403,7 @@ it('slow Ask verification keeps one latest view while source export reads the co
       : Promise.reject(new Error('offline')),
   );
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'uqvpga22vglwpngpg7jd7zpk5vzjtoud',
       revision: '1',
@@ -1476,7 +1478,7 @@ it('the first snapshot shows the document at once; threads, asks and page upload
       }),
   );
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'uqvpga22vglwpngpg7jd7zpk5vzjtoud',
       revision: '1',
@@ -1604,7 +1606,7 @@ it('page observer stops on hidden/close and resumes visible without another cont
   asks.signals.length = 0;
   asks.activation.length = 0;
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'space',
       revision: '1',
@@ -1687,7 +1689,7 @@ it.each(['callback', 'message', 'typed error'] as const)(
       return { registration: second, remote: replacementRemote };
     });
     const live = new Live(
-      new URL('https://example.test/colab/'),
+      new URL('https://example.test/page/'),
       {
         space: 'space',
         revision: '1',
@@ -1763,7 +1765,7 @@ it.each([
     } as unknown as RemoteClient;
     const reconnect = vi.fn(async () => ({ registration: { ...registration }, remote }));
     const live = new Live(
-      new URL('https://example.test/colab/'),
+      new URL('https://example.test/page/'),
       {
         space: 'space',
         revision: '1',
@@ -1811,7 +1813,7 @@ it('mounted ownership loss closes the Ask controller, observer and tunnel withou
   const lifetime = new AbortController();
   const reconnect = vi.fn();
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'space',
       revision: '1',
@@ -1872,7 +1874,7 @@ it('only a typed fresh-session refusal uses bounded reload after stopping Live, 
     throw new SessionEndedError('REMOTE_SESSION_ENDED');
   });
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'space',
       revision: '1',
@@ -1906,7 +1908,7 @@ it('remembers only accepted fold titles under the exact admission registration',
   const registration = { deviceId: 'device' } as Registration;
   const rememberTitle = vi.fn(async () => {});
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'space',
       revision: '1',
@@ -1978,7 +1980,7 @@ it.each(['send', 'operation'] as const)(
       result: vi.fn(async () => ({ state: 'pending' as const })),
     };
     const remote = await createRemoteClient(
-      new URL('https://example.test/colab/'),
+      new URL('https://example.test/page/'),
       { RefusalError, operations: () => ops },
       { sessionId: operationId, serverTimeMs: Date.now(), grantRevision: 1, expiresAtMs: null },
     );
@@ -1988,7 +1990,7 @@ it.each(['send', 'operation'] as const)(
     } as unknown as Registration;
     const reconnect = vi.fn(async () => ({ registration, remote }));
     const live = new Live(
-      new URL('https://example.test/colab/'),
+      new URL('https://example.test/page/'),
       {
         space: 'space',
         revision: '1',
@@ -2065,7 +2067,7 @@ function heldResync(registration?: Registration, existingRemote?: RemoteClient) 
   const reconnect = vi.fn(async () => ({ registration: second, remote }));
   const recover = vi.fn(async () => false);
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'space',
       revision: '1',
@@ -2373,7 +2375,7 @@ it('a current end during already-replacing readiness is terminal, and late ready
 it('session end without an existing replacement owner is terminal', async () => {
   const h = heldResync();
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'space',
       revision: '1',
@@ -3012,7 +3014,7 @@ function openLive() {
   saves.batch.mockReset();
   saves.batchStatus.mockReset();
   return new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'space',
       revision: '1',
@@ -3538,7 +3540,7 @@ it('refusals and an over-limit source surface unchanged on a connection that sta
 
 it('restore resync replaces archived admission before publishing writable policy and ignores stale publications', async () => {
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'space',
       revision: '1',
@@ -3930,7 +3932,7 @@ it('a create resolves with the page it made, and a refusal after the page was ma
 it('metadata revision capture refuses unseen choices and a lost reply is recovered without resending', async () => {
   saves.metadata.mockReset();
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'uqvpga22vglwpngpg7jd7zpk5vzjtoud',
       revision: '1',
@@ -3984,7 +3986,7 @@ it('discussion reuses only the current own projection and re-reads while a newer
   });
   const reads = vi.spyOn(discussionRecords, 'readThreads');
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'uqvpga22vglwpngpg7jd7zpk5vzjtoud',
       revision: '1',
@@ -4027,7 +4029,7 @@ it('discussion reuses only the current own projection and re-reads while a newer
 
 it('page state revision capture compares the shown manual value without changing other metadata fences', async () => {
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'space',
       revision: '1',
@@ -4105,7 +4107,7 @@ it.each([
     saves.metadata.mockReset();
     saves.status.mockReset();
     const live = new Live(
-      new URL('https://example.test/colab/'),
+      new URL('https://example.test/page/'),
       {
         space: 'space',
         revision: '1',
@@ -4175,7 +4177,7 @@ it.each([
 
 it('conversion revision capture refuses unseen source or block changes', async () => {
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'space',
       revision: '1',
@@ -4235,7 +4237,7 @@ it('a burst of admitted page observations coalesces details reads and rejects th
   let factsFail = false;
   vi.stubGlobal('fetch', (input: URL | RequestInfo) => {
     if (!String(input).includes('/api/work-facts')) {
-      expect(String(input)).toBe(`https://example.test/colab/api/pages/${pageId}/summary-details`);
+      expect(String(input)).toBe(`https://example.test/page/api/pages/${pageId}/summary-details`);
       return fetch();
     }
     factReads++;
@@ -4245,7 +4247,7 @@ it('a burst of admitted page observations coalesces details reads and rejects th
     );
   });
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'space',
       revision: '1',
@@ -4375,7 +4377,7 @@ for (const { name, answers, states, changes } of [
       );
     });
     const live = new Live(
-      new URL('https://example.test/colab/'),
+      new URL('https://example.test/page/'),
       {
         space: 'space',
         revision: '1',
@@ -4418,7 +4420,7 @@ it('a page that keeps moving is not read while it is hidden or after it is left 
     return Promise.resolve(new Response('', { status: 409 }));
   });
   const live = new Live(
-    new URL('https://example.test/colab/'),
+    new URL('https://example.test/page/'),
     {
       space: 'space',
       revision: '1',

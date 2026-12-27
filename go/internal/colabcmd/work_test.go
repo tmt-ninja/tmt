@@ -48,7 +48,7 @@ func TestSubpageCreateAttachAndSummary(t *testing.T) {
 		}
 		return ids
 	}
-	parent := run("page", "create", "--title", "Parent", "--no-open")["pageId"].(string)
+	parent := run("create", "--title", "Parent", "--no-open")["pageId"].(string)
 	created := run("subpage", "create", parent[:8], "--title", "Child")
 	child, _ := created["childPage"].(string)
 	if created["changed"] != true || created["title"] != "Child" || created["pageId"] != parent || child == "" {
@@ -58,17 +58,17 @@ func TestSubpageCreateAttachAndSummary(t *testing.T) {
 		t.Fatal("child not listed", got)
 	}
 	html := run("subpage", "create", child, "--title", `A <b> & "c"`, "--html")["childPage"].(string)
-	if source := run("page", "read", html)["source"]; source != "<h1>A &lt;b&gt; &amp; &quot;c&quot;</h1>\n" {
+	if source := run("read", html)["source"]; source != "<h1>A &lt;b&gt; &amp; &quot;c&quot;</h1>\n" {
 		t.Fatalf("html source %q", source)
 	}
 	// One parent per page, and no loop.
-	other := run("page", "create", "--title", "Other", "--no-open")["pageId"].(string)
+	other := run("create", "--title", "Other", "--no-open")["pageId"].(string)
 	for _, args := range [][]string{{"subpage", "attach", other, child}, {"subpage", "attach", html, parent}, {"subpage", "attach", parent, parent}} {
-		before := run("page", "read", args[2])["revision"]
+		before := run("read", args[2])["revision"]
 		if _, err := call(args...); !errors.Is(err, serve.ErrLinkRefused) {
 			t.Fatal(args, err)
 		}
-		if after := run("page", "read", args[2])["revision"]; after != before {
+		if after := run("read", args[2])["revision"]; after != before {
 			t.Fatal("refused attach changed the page", args)
 		}
 	}
@@ -121,11 +121,11 @@ func TestListStateAndExpiry(t *testing.T) {
 		}
 	}
 	create := func(title string) string {
-		return run("page", "create", "--title", title, "--project", "Plan", "--no-open")["pageId"].(string)
+		return run("create", "--title", title, "--project", "Plan", "--no-open")["pageId"].(string)
 	}
 	a, b, d := create("First"), create("Second"), create("Third")
-	run("page", "state", b, "in-progress")
-	run("page", "state", d, "done")
+	run("state", b, "in-progress")
+	run("state", d, "done")
 	for state, id := range map[string]string{"todo": a, "in-progress": b, "done": d} {
 		out := run("list", "--project=Plan", "--state", state, "--work")
 		rows := out["pages"].([]any)
@@ -192,9 +192,9 @@ func TestArchiveDeadline(t *testing.T) {
 
 func TestListHidesArchivedPagesAndSummarizesWork(t *testing.T) {
 	_, run := testLocalCommand(t)
-	kept := run("page", "create", "--title", "Kept", "--no-open")["pageId"].(string)
-	gone := run("page", "create", "--title", "Gone", "--no-open")["pageId"].(string)
-	run("page", "icon", kept, "🚀")
+	kept := run("create", "--title", "Kept", "--no-open")["pageId"].(string)
+	gone := run("create", "--title", "Gone", "--no-open")["pageId"].(string)
+	run("icon", kept, "🚀")
 	run("block", "insert", kept, "--type", "todo", "--text", "One")
 	run("archive", gone, "--yes")
 	ids := func(args ...string) map[string]object {
@@ -219,10 +219,10 @@ func TestListHidesArchivedPagesAndSummarizesWork(t *testing.T) {
 
 func TestPageCreateJoinsOneProjectAndListFilters(t *testing.T) {
 	c, run := testLocalCommand(t)
-	in := run("page", "create", "--title", "In", "--project", "Atlas Launch", "--no-open")["pageId"].(string)
-	run("page", "create", "--title", "Out", "--no-open")
+	in := run("create", "--title", "In", "--project", "Atlas Launch", "--no-open")["pageId"].(string)
+	run("create", "--title", "Out", "--no-open")
 	for _, bad := range []string{" Atlas", "a  b", "tab\tname", strings.Repeat("x", 33)} {
-		if err := c.local(t.Context(), []string{"page", "create", "--title", "Bad", "--project", bad, "--no-open"}); err == nil {
+		if err := c.local(t.Context(), []string{"create", "--title", "Bad", "--project", bad, "--no-open"}); err == nil {
 			t.Fatalf("accepted project %q", bad)
 		}
 	}
@@ -255,17 +255,17 @@ func TestPageCreateJoinsOneProjectAndListFilters(t *testing.T) {
 
 func TestPageReadLegacyNeedsAConvertedPage(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Blocks", "--no-open")["pageId"].(string)
-	if err := c.local(t.Context(), []string{"page", "read", id, "--legacy"}); err == nil {
+	id := run("create", "--title", "Blocks", "--no-open")["pageId"].(string)
+	if err := c.local(t.Context(), []string{"read", id, "--legacy"}); err == nil {
 		t.Fatal("read legacy source of a page never converted")
 	}
-	if got := run("page", "read", id)["pageId"]; got != id {
+	if got := run("read", id)["pageId"]; got != id {
 		t.Fatal(got)
 	}
 	c.stdin = strings.NewReader("<p>Old page</p>")
-	html := run("page", "create", "--html", "--reason", "Legacy", "--layout", "column", "--title", "Old", "--file", "-", "--no-open")["pageId"].(string)
-	run("page", "convert", html, "--yes")
-	if got := run("page", "read", html, "--legacy")["source"]; got != "<p>Old page</p>" {
+	html := run("create", "--html", "--reason", "Legacy", "--layout", "column", "--title", "Old", "--file", "-", "--no-open")["pageId"].(string)
+	run("convert", html, "--yes")
+	if got := run("read", html, "--legacy")["source"]; got != "<p>Old page</p>" {
 		t.Fatalf("legacy source %q", got)
 	}
 }
@@ -294,11 +294,11 @@ func TestDashboardSuggestsAReadingAtTheReadRevision(t *testing.T) {
 
 func TestDeleteNeedsConfirmationAndRemovesThePage(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Gone", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Gone", "--no-open")["pageId"].(string)
 	unconfirmed := []string{"delete", id}
 	if err := c.local(t.Context(), unconfirmed); err == nil {
 		t.Fatal("deleted without --yes")
-	} else if code, text := c.refusal(unconfirmed, err); code != "COLAB_CONFIRMATION_REQUIRED" || !strings.Contains(text, "tmt colab delete "+id+" --yes") {
+	} else if code, text := c.refusal(unconfirmed, err); code != "COLAB_CONFIRMATION_REQUIRED" || !strings.Contains(text, "tmt page delete "+id+" --yes") {
 		t.Fatal(code, text)
 	}
 	// A person at a terminal gets the question instead, and no is an answer.
@@ -314,7 +314,7 @@ func TestDeleteNeedsConfirmationAndRemovesThePage(t *testing.T) {
 	if got := run("ls", "--deleted")["deleted"].([]any); len(got) != 0 {
 		t.Fatal(got)
 	}
-	second := run("page", "create", "--title", "Second", "--no-open")["pageId"].(string)
+	second := run("create", "--title", "Second", "--no-open")["pageId"].(string)
 	answer = true
 	if out := run("delete", second); out["pageId"] != second {
 		t.Fatal(out)
@@ -403,7 +403,7 @@ func TestAgentHookOnlyMarksIdentityOrRoomChanges(t *testing.T) {
 
 func TestSummarySetRequiresBothLines(t *testing.T) {
 	c, run := testLocalCommand(t)
-	page := run("page", "create", "--title", "Plan", "--no-open")["pageId"].(string)
+	page := run("create", "--title", "Plan", "--no-open")["pageId"].(string)
 	a, b := strings.Repeat("é", 24), strings.Repeat("界", 60)
 	saved := run("summary", "set", page, "--line1", a, "--line2", b)
 	for _, args := range [][]string{{"--line1", "New"}, {"--line2", "New"}, {"--line1", a + "x", "--line2", b}, {"--line1", a, "--line2", b + "x"}} {
@@ -425,7 +425,7 @@ func TestSummarySetRequiresBothLines(t *testing.T) {
 func TestWorkOrderOfflineAndServing(t *testing.T) {
 	c, run := testLocalCommand(t)
 	create := func(title string) string {
-		return run("page", "create", "--title", title, "--project", "Launch", "--no-open")["pageId"].(string)
+		return run("create", "--title", title, "--project", "Launch", "--no-open")["pageId"].(string)
 	}
 	one, two := create("First"), create("Second")
 	show := func() object { return run("work", "order", "show", "Launch") }
@@ -486,7 +486,7 @@ func TestWorkOrderOfflineAndServing(t *testing.T) {
 func TestWorkOrderNumberedTodo(t *testing.T) {
 	c, run := testLocalCommand(t)
 	ctx := t.Context()
-	id := run("page", "create", "--title", "Plan", "--project", "Launch", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Plan", "--project", "Launch", "--no-open")["pageId"].(string)
 	block := run("block", "insert", id, "--type", "todo", "--text", "Pack")["blockIds"].([]any)[0].(string)
 	item := id + ":" + block
 	// As in the browser, issue a number when displaying the todo.
@@ -537,8 +537,8 @@ func TestDeletedListSignedOrderAndCaller(t *testing.T) {
 			t.Fatal(flag, err)
 		}
 	}
-	a := run("page", "create", "--title", "First", "--no-open")["pageId"].(string)
-	b := run("page", "create", "--title", "Second", "--no-open")["pageId"].(string)
+	a := run("create", "--title", "First", "--no-open")["pageId"].(string)
+	b := run("create", "--title", "Second", "--no-open")["pageId"].(string)
 	if a < b {
 		a, b = b, a
 	}
@@ -564,8 +564,8 @@ echo '{"identity":{"name":"editor"}}'
 
 func TestPagePinsOrderAndLifecycle(t *testing.T) {
 	c, run := testLocalCommand(t)
-	a := run("page", "create", "--title", "A", "--no-open")["pageId"].(string)
-	b := run("page", "create", "--title", "B", "--no-open")["pageId"].(string)
+	a := run("create", "--title", "A", "--no-open")["pageId"].(string)
+	b := run("create", "--title", "B", "--no-open")["pageId"].(string)
 	before := run("ls")
 	if got := run("pin", a[:8]); len(got) != 4 || got["spaceId"] != before["spaceId"] || got["pageId"] != a || got["pinned"] != true || got["changed"] != true {
 		t.Fatal(got)
@@ -627,7 +627,7 @@ func TestPagePinLimitKeepsTheFirstTwenty(t *testing.T) {
 	c, run := testLocalCommand(t)
 	var ids []string
 	for i := 0; i < 21; i++ {
-		id := run("page", "create", "--title", fmt.Sprint("Page ", i), "--no-open")["pageId"].(string)
+		id := run("create", "--title", fmt.Sprint("Page ", i), "--no-open")["pageId"].(string)
 		ids = append(ids, id)
 		if i < 20 {
 			run("pin", id)

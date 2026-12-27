@@ -159,7 +159,7 @@ ${dispose}`,
             : null,
     load: (id: string) =>
       id === stub
-        ? "throw new Error('Colab draws five diagram kinds with the default layout only');"
+        ? "throw new Error('The app supports five diagram types with the default layout only');"
         : null,
   };
 }

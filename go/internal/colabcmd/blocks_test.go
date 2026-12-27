@@ -24,7 +24,7 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "__decoder" {
 		os.Exit(Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, nil))
 	}
-	if filepath.Base(os.Args[0]) == "tmt-colab" {
+	if filepath.Base(os.Args[0]) == "tmt-page" {
 		os.Exit(installedCommand())
 	}
 	// A person's shell, also when an agent runs the tests: an agent needs a lock.
@@ -54,14 +54,14 @@ func TestPageSourceAndRetainedTailLimits(t *testing.T) {
 		}
 		return out
 	}
-	create := []string{"page", "create", "--html", "--layout", "column", "--reason", "Review", "--title", "Limit", "--file", "-", "--no-open"}
+	create := []string{"create", "--html", "--layout", "column", "--reason", "Review", "--title", "Limit", "--file", "-", "--no-open"}
 	source := strings.Repeat("a", 2<<20)
 	id := run(source, create...)["pageId"].(string)
-	before := run("", "page", "read", id)
+	before := run("", "read", id)
 	// The page's recent changes would pass 4 MiB, so they are combined first.
 	next := strings.Repeat("z", len(source))
-	run(next, "page", "patch", id, "--lines", "1:1", "--range-sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(source))), "--file", "-")
-	after := run("", "page", "read", id)
+	run(next, "patch", id, "--lines", "1:1", "--range-sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(source))), "--file", "-")
+	after := run("", "read", id)
 	if after["source"] != next || before["revision"] == after["revision"] {
 		t.Fatal("the edit is not on the page")
 	}
@@ -99,7 +99,7 @@ func TestBatchLargerThanAnHTMLPage(t *testing.T) {
 		}
 		return v
 	}
-	id := run("", "page", "create", "--title", "Large", "--no-open")["pageId"].(string)
+	id := run("", "create", "--title", "Large", "--no-open")["pageId"].(string)
 	var ops []string
 	for range 50 {
 		ops = append(ops, `{"op":"insert","type":"paragraph","text":"`+strings.Repeat("a", 45<<10)+`"}`)
@@ -131,7 +131,7 @@ func TestOfflineBlockTypes(t *testing.T) {
 		name := spec["type"].(string)
 		names = append(names, name)
 		cmd := spec["example"].(object)["command"].(string)
-		if !strings.Contains(text, "  example: "+cmd+"\n") || !strings.HasPrefix(cmd, "tmt colab block insert PAGE --type "+name+" ") || !strings.HasSuffix(cmd, " --json") {
+		if !strings.Contains(text, "  example: "+cmd+"\n") || !strings.HasPrefix(cmd, "tmt page block insert PAGE --type "+name+" ") || !strings.HasSuffix(cmd, " --json") {
 			t.Fatal(cmd)
 		}
 		if name == "heading" {
@@ -176,7 +176,7 @@ func TestCatalogExamplesInsert(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &catalog); err != nil {
 		t.Fatal(err)
 	}
-	id := run("page", "create", "--title", "Catalog", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Catalog", "--no-open")["pageId"].(string)
 	for _, spec := range catalog.Types {
 		args := []string{"block", "insert", id, "--type", spec.Type}
 		if spec.Example.Props != nil {
@@ -223,11 +223,11 @@ func TestStructuredPageOfflineAndServing(t *testing.T) {
 		}
 		return result
 	}
-	id := run("", "page", "create", "--structured", "--title", "Planning", "--no-open")["pageId"].(string)
+	id := run("", "create", "--structured", "--title", "Planning", "--no-open")["pageId"].(string)
 	inserted := run("", "block", "insert", id, "--type", "paragraph", "--text", "Before")
 	block := inserted["blockIds"].([]any)[0].(string)
 	offline := run("", "open", id[:8], "--block", block)
-	if offline["pageId"] != id || offline["running"] != false || offline["link"] != nil || offline["path"] != "/colab/p/"+id[:8]+"#anchor=block-"+block || offline["next"].([]any)[0] != "tmt colab serve" {
+	if offline["pageId"] != id || offline["running"] != false || offline["link"] != nil || offline["path"] != "/page/W-1#anchor=block-"+block || offline["next"].([]any)[0] != "tmt page serve" {
 		t.Fatalf("offline link: %v", offline)
 	}
 	s, err := serve.Bind(t.Context(), root, exe, nil)
@@ -242,10 +242,11 @@ func TestStructuredPageOfflineAndServing(t *testing.T) {
 			t.Error(err)
 		}
 	}()
+	origin := pageDoorFixture(t, 200)
 	c.core = filepath.Join(t.TempDir(), "fixture-core")
 	if err := os.WriteFile(c.core, []byte(`#!/bin/sh
 case "$*" in
- "remote status --machine --json") echo '{"running":true,"origin":"http://127.0.0.1:8888","path":"/r/abcdefghijklmnop","machineId":"55555555-5555-4555-8555-555555555555"}' ;;
+ "remote status --machine --json") echo '{"running":true,"origin":"`+origin+`","path":"/r/abcdefghijklmnop","machineId":"55555555-5555-4555-8555-555555555555"}' ;;
  "remote members --json --limit 10") echo '{"members":[],"nextCursor":null}' ;;
  *) echo unexpected > "$0.unexpected"; exit 1 ;;
 esac
@@ -253,11 +254,11 @@ esac
 		t.Fatal(err)
 	}
 	home := run("", "open")
-	if home["pageId"] != nil || home["link"] != "http://127.0.0.1:8888/colab/" || home["running"] != true || home["paired"] != false {
+	if home["pageId"] != nil || home["link"] != origin+"/page/" || home["running"] != true || home["paired"] != false {
 		t.Fatalf("home: %v", home)
 	}
 	link := run("", "open", id, "--block", block, "--open")
-	if link["opened"] != false || link["shortLink"] != link["link"] || link["link"] != "http://127.0.0.1:8888"+offline["path"].(string) {
+	if link["opened"] != false || link["shortLink"] != link["link"] || link["link"] != origin+offline["path"].(string) {
 		t.Fatalf("block link: %v", link)
 	}
 	if _, err := os.Stat(c.core + ".unexpected"); !os.IsNotExist(err) {
@@ -284,12 +285,12 @@ esac
 	if run("", "block", "get", id, block)["revision"] != changed["revision"] {
 		t.Fatal("partial write")
 	}
-	title := run("", "page", "title", id, "Weekly", "--expected-revision", changed["revision"].(string))
-	if err := c.local(t.Context(), []string{"page", "state", id, "done", "--expected-revision", changed["revision"].(string)}); err == nil {
+	title := run("", "title", id, "Weekly", "--expected-revision", changed["revision"].(string))
+	if err := c.local(t.Context(), []string{"state", id, "done", "--expected-revision", changed["revision"].(string)}); err == nil {
 		t.Fatal("accepted a stale edit")
 	}
-	run("", "page", "set", id, "--team", "planning", "--priority", "high", "--expected-revision", title["revision"].(string))
-	meta := run("", "page", "read", id)["meta"].(object)
+	run("", "set", id, "--team", "planning", "--priority", "high", "--expected-revision", title["revision"].(string))
+	meta := run("", "read", id)["meta"].(object)
 	if meta["title"] != "Weekly" || meta["priority"] != "high" || meta["team"] != "planning" {
 		t.Fatal("metadata missing")
 	}
@@ -307,8 +308,8 @@ esac
 	if len(run("", "block", "ls", id)["blocks"].([]any)) != 1 || len(run("", "block", "ls", id, "--all")["blocks"].([]any)) != 2 {
 		t.Fatal("incorrect deleted block visibility")
 	}
-	second := run("", "page", "create", "--title", "Second", "--no-open")["pageId"].(string)
-	if err := c.local(t.Context(), []string{"page", "set", second, "--team", "planning"}); err == nil || err.Error() != "COLAB_TEAM_TAKEN" {
+	second := run("", "create", "--title", "Second", "--no-open")["pageId"].(string)
+	if err := c.local(t.Context(), []string{"set", second, "--team", "planning"}); err == nil || err.Error() != "COLAB_TEAM_TAKEN" {
 		t.Fatal("duplicated team", err)
 	}
 	const firstTopic = "abcd1000-0000-4000-8000-000000000001"
@@ -332,8 +333,8 @@ esac
 	if len(topics) != 1 || topics[0].(object)["topicCode"] != "T-ABCD2" || topics[0].(object)["props"].(object)["code"] != "T-ABCD2" {
 		t.Fatal("topic identity changed", topics)
 	}
-	run("", "page", "set", id, "--clear-team")
-	run("", "page", "set", second, "--team", "planning")
+	run("", "set", id, "--clear-team")
+	run("", "set", second, "--team", "planning")
 }
 func TestAnchorsUseOriginalSource(t *testing.T) {
 	got, err := replaceAnchors("a b", []string{"b", "a"}, []string{"c", "b"})
@@ -381,12 +382,17 @@ func TestAPageSelectorOpensOneLivePageOrSaysWhyNot(t *testing.T) {
 
 func TestWorkNumberOperandsAndOutput(t *testing.T) {
 	c, run := testLocalCommand(t)
-	created := run("page", "create", "--title", "Plan", "--no-open")
+	created := run("create", "--title", "Plan", "--no-open")
 	id := created["pageId"].(string)
 	if created["workNumber"] != "W-1" {
 		t.Fatal(created)
 	}
-	if shown := run("page", "show", "w-1")["page"].(object); shown["pageId"] != id || shown["workNumber"] != "W-1" {
+	for _, ref := range []string{"tmt/page/W-1", "tmt/colab/W-1"} {
+		if shown := run("show", ref); shown["page"].(object)["pageId"] != id || shown["path"] != "/page/W-1" {
+			t.Fatal(shown)
+		}
+	}
+	if shown := run("show", "w-1")["page"].(object); shown["pageId"] != id || shown["workNumber"] != "W-1" {
 		t.Fatal(shown)
 	}
 	if opened := run("open", "W-1", "--no-open"); opened["pageId"] != id || opened["workNumber"] != "W-1" {
@@ -394,10 +400,10 @@ func TestWorkNumberOperandsAndOutput(t *testing.T) {
 	}
 	// expandPageID takes the number wherever a page ID is accepted.
 	run("block", "insert", "W-1", "--type", "paragraph", "--text", "Numbered")
-	if read := run("page", "read", "W-1"); read["pageId"] != id || !strings.Contains(fmt.Sprint(read["blocks"]), "Numbered") {
+	if read := run("read", "W-1"); read["pageId"] != id || !strings.Contains(fmt.Sprint(read["blocks"]), "Numbered") {
 		t.Fatal(read)
 	}
-	if err := c.local(t.Context(), []string{"page", "show", "W-2"}); err == nil || err.Error() != "COLAB_PAGE_NOT_FOUND" {
+	if err := c.local(t.Context(), []string{"show", "W-2"}); err == nil || err.Error() != "COLAB_PAGE_NOT_FOUND" {
 		t.Fatal(err)
 	}
 	// A deleted sub-page keeps its number, which opens nothing.
@@ -408,7 +414,7 @@ func TestWorkNumberOperandsAndOutput(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := c.local(t.Context(), []string{"page", "show", "W-2"}); err == nil || err.Error() != "COLAB_PAGE_DELETED" {
+	if err := c.local(t.Context(), []string{"show", "W-2"}); err == nil || err.Error() != "COLAB_PAGE_DELETED" {
 		t.Fatal(err)
 	}
 	if part := run("subpage", "ls", "W-1")["subpages"].([]any)[0].(object); part["pageId"] != child || part["workNumber"] != "W-2" {
@@ -416,7 +422,7 @@ func TestWorkNumberOperandsAndOutput(t *testing.T) {
 	}
 	var human bytes.Buffer
 	c.out, c.json = &human, false
-	if err := c.local(t.Context(), []string{"page", "show", "W-1"}); err != nil || !strings.HasPrefix(human.String(), "W-1 "+id+" Plan") {
+	if err := c.local(t.Context(), []string{"show", "W-1"}); err != nil || !strings.HasPrefix(human.String(), "W-1 "+id+" Plan") {
 		t.Fatalf("%q %v", human.String(), err)
 	}
 }
@@ -456,10 +462,10 @@ func testLocalCommand(t *testing.T) (*command, func(...string) object) {
 
 func TestQuestionBlockReadAndList(t *testing.T) {
 	_, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Release date", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Release date", "--no-open")["pageId"].(string)
 	inserted := run("block", "insert", id, "--type", "question", "--text", "Which day?", "--props", `{"kind":"short","description":"For the review meeting."}`)
 	block := inserted["blockIds"].([]any)[0]
-	for _, rows := range []any{run("page", "read", id)["questionStates"], run("question", "ls", id)["questions"]} {
+	for _, rows := range []any{run("read", id)["questionStates"], run("question", "ls", id)["questions"]} {
 		questions := rows.([]any)
 		if len(questions) != 1 || questions[0].(object)["title"] != "Which day?" || questions[0].(object)["id"] != block {
 			t.Fatal(questions)
@@ -470,7 +476,7 @@ func TestQuestionBlockReadAndList(t *testing.T) {
 func TestQuestionTransitions(t *testing.T) {
 	c, run := testLocalCommand(t)
 	c.stdin = strings.NewReader("")
-	id := run("page", "create", "--html", "--layout", "column", "--reason", "Review", "--title", "Review", "--file", "-", "--no-open")["pageId"].(string)
+	id := run("create", "--html", "--layout", "column", "--reason", "Review", "--title", "Review", "--file", "-", "--no-open")["pageId"].(string)
 	q, agent := newID(), newID()
 	added := run("question", "add", id[:8], "--id", q, "--title", "Ready?", "--agent", agent)
 	if added["identityVerified"] != false {
@@ -478,7 +484,7 @@ func TestQuestionTransitions(t *testing.T) {
 	}
 	check := func(state, title string) {
 		t.Helper()
-		read := run("page", "read", id)
+		read := run("read", id)
 		list := read["meta"].(object)["questions"].([]any)
 		if len(list) != 1 {
 			t.Fatal(list)
@@ -511,7 +517,7 @@ func TestDashboardCreateOfflineAndServing(t *testing.T) {
 		t.Helper()
 		result := run("dashboard", "create", "--title", title, "--json")
 		id := result["pageId"].(string)
-		if result["opened"] != false || result["path"] != "/colab/p/"+id[:8] {
+		if result["opened"] != false || result["path"] != "/page/"+id[:8] {
 			t.Fatal(result)
 		}
 		return id
@@ -534,7 +540,7 @@ func TestDashboardCreateOfflineAndServing(t *testing.T) {
 		t.Fatal("accepted a blocks flag")
 	}
 	for id, title := range map[string]string{first: "Team", second: "Release"} {
-		got := run("page", "read", id, "--json")
+		got := run("read", id, "--json")
 		meta := got["meta"].(object)
 		dash := run("dashboard", "read", id[:8])
 		if dash["revision"] != got["revision"] || dash["pageType"] != "shell" || dash["title"] != title {
@@ -545,7 +551,7 @@ func TestDashboardCreateOfflineAndServing(t *testing.T) {
 			t.Fatal(got)
 		}
 	}
-	run("page", "create", "--title", "Normal", "--no-open")
+	run("create", "--title", "Normal", "--no-open")
 	catalog, err := s.Catalog(t.Context())
 	if err != nil || len(catalog.Pages) != 3 {
 		t.Fatalf("catalog %#v: %v", catalog, err)
@@ -588,11 +594,12 @@ func TestPageCreationRecordsObservedCallerAndMachine(t *testing.T) {
 		}
 		return result
 	}
+	origin := pageDoorFixture(t, 200)
 	for _, id := range []string{agent, "invalid"} {
 		script := `#!/bin/sh
 case "$*" in
 "identity show --json") echo '{"identity":{"name":"Reviewer","id":"` + id + `"}}' ;;
-"remote status --machine --json") echo '{"running":true,"origin":"http://127.0.0.1:53253","path":"/r/abcdefghijkl2345","machineId":"` + machine + `"}' ;;
+"remote status --machine --json") echo '{"running":true,"origin":"` + origin + `","path":"/r/abcdefghijkl2345","machineId":"` + machine + `"}' ;;
 *) exit 1 ;;
 esac
 `
@@ -600,8 +607,8 @@ esac
 			t.Fatal(err)
 		}
 		c.stdin = strings.NewReader("<p>Read this</p>")
-		got := run("page", "create", "--title", "Review", "--html", "--file", "-", "--layout", "column", "--reason", "Review notes", "--no-open")
-		read := run("page", "read", got["pageId"].(string))
+		got := run("create", "--title", "Review", "--html", "--file", "-", "--layout", "column", "--reason", "Review notes", "--no-open")
+		read := run("read", got["pageId"].(string))
 		meta := read["meta"].(object)
 		if read["originalAuthor"] != "Reviewer" || read["publisherAgent"] != "Reviewer" {
 			t.Fatal(read)
@@ -624,8 +631,8 @@ esac
 			t.Fatal(err)
 		}
 		pageID := got["pageId"].(string)
-		run("page", "patch", pageID, "--find", "Read this", "--replace", "Revised")
-		revised := run("page", "read", pageID)
+		run("patch", pageID, "--find", "Read this", "--replace", "Revised")
+		revised := run("read", pageID)
 		if revised["publisherAgent"] != "Publisher" || revised["originalAuthor"] != "Reviewer" || fmt.Sprint(revised["owner"]) != fmt.Sprint(owner) {
 			t.Fatal("patch did not preserve attribution", revised["publisherAgent"], revised["originalAuthor"])
 		}
@@ -635,7 +642,7 @@ esac
 func TestSubpageListAndShowReadCommittedChildren(t *testing.T) {
 	c, run := testLocalCommand(t)
 	create := func(title string) string {
-		return run("page", "create", "--title", title, "--no-open")["pageId"].(string)
+		return run("create", "--title", title, "--no-open")["pageId"].(string)
 	}
 	parent, child, second := create("Parent"), create("Structured child"), create("Second")
 	if err := c.local(t.Context(), []string{"dashboard", "read", parent}); err == nil {
@@ -646,8 +653,8 @@ func TestSubpageListAndShowReadCommittedChildren(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	run("page", "state", child, "done")
-	run("page", "state", second, "in-progress")
+	run("state", child, "done")
+	run("state", second, "in-progress")
 	serveLocalCommand(t, c)
 	got := run("subpage", "ls", parent[:8])
 	ids := got["children"].([]any)
@@ -691,7 +698,7 @@ func TestBlockPropsTakeRepeatedPairs(t *testing.T) {
 
 func TestBlockWritesReadMarkdownMarkersAndBareURLs(t *testing.T) {
 	_, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Marks", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Marks", "--no-open")["pageId"].(string)
 	insert := func(args ...string) object {
 		t.Helper()
 		out := run(append([]string{"block", "insert", id}, args...)...)
@@ -722,7 +729,7 @@ func TestBlockWritesReadMarkdownMarkersAndBareURLs(t *testing.T) {
 
 func TestBlockTextMarksTakeCheckedValues(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Marks", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Marks", "--no-open")["pageId"].(string)
 	block := run("block", "insert", id, "--type", "paragraph", "--text", "Ship it now", "--no-markdown")["blockIds"].([]any)[0].(string)
 	run("block", "text", id, block, "--mark", "bold", "--from", "0", "--to", "4")
 	run("block", "text", id, block, "--mark", "color", "--value", "red", "--from", "5", "--to", "7")
@@ -750,7 +757,7 @@ func TestBlockTextMarksTakeCheckedValues(t *testing.T) {
 
 func TestBlockTableCommands(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Plan", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Plan", "--no-open")["pageId"].(string)
 	table := run("block", "insert", id, "--type", "table", "--props", `{"columns":[{"id":"a","name":"Item"}]}`)["blockIds"].([]any)[0].(string)
 	edit := func(args ...string) object { return run(append([]string{"block", "table", id, table}, args...)...) }
 	columns := func() []any {
@@ -799,7 +806,7 @@ func TestBlockTableCommands(t *testing.T) {
 
 func TestBlockPlacementAndTextFiles(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Outline", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Outline", "--no-open")["pageId"].(string)
 	first := run("block", "insert", id, "--type", "paragraph", "--text", "Start")["blockIds"].([]any)[0].(string)
 	c.stdin = strings.NewReader("Next\nline")
 	next := run("block", "insert", id, "--type", "paragraph", "--text-file", "-", "--first")["blockIds"].([]any)[0].(string)
@@ -836,7 +843,7 @@ func TestBlockPlacementAndTextFiles(t *testing.T) {
 
 func TestATopicIsMadeAndUndone(t *testing.T) {
 	_, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Plan", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Plan", "--no-open")["pageId"].(string)
 	add := func(kind, text string) string {
 		t.Helper()
 		return run("block", "insert", id, "--type", kind, "--text", text)["blockIds"].([]any)[0].(string)
@@ -879,7 +886,7 @@ func TestATopicIsMadeAndUndone(t *testing.T) {
 
 func TestQuestionReaskRecordsRound(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Plan", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Plan", "--no-open")["pageId"].(string)
 	q := run("block", "insert", id, "--type", "question", "--text", "Where?", "--props", `{"kind":"short","description":"Pick a place."}`)["blockIds"].([]any)[0].(string)
 	file := filepath.Join(t.TempDir(), "round.json")
 	write := func(raw string) {
@@ -919,7 +926,7 @@ func TestQuestionReaskRecordsRound(t *testing.T) {
 // wherever a full ID does, and an unknown one is named.
 func TestPageOperandsTakeUniquePrefixes(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Prefixes", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Prefixes", "--no-open")["pageId"].(string)
 	prefix := id[:8]
 	inserted := run("block", "insert", prefix, "--type", "todo", "--text", "Ship", "--props", `{"assignee":"tmt-tui-lead"}`)
 	block := inserted["blockIds"].([]any)[0].(string)
@@ -952,7 +959,7 @@ func TestPageOperandsTakeUniquePrefixes(t *testing.T) {
 // A command the CLI does not have says what it takes instead of a store error (#8039).
 func TestUnknownColabOptionsNameTheReason(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Refusals", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Refusals", "--no-open")["pageId"].(string)
 	for args, want := range map[string]string{
 		"block": "Name a block command and a page",
 		"question add PAGE --id " + newID() + " --choice A": "does not take --choice",
@@ -970,20 +977,20 @@ func TestUnknownColabOptionsNameTheReason(t *testing.T) {
 // the block commands instead of a bare store error, and change nothing.
 func TestSourceOperationsOnBlocksPageNameBlockCommands(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Tracker", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Tracker", "--no-open")["pageId"].(string)
 	run("block", "insert", id, "--type", "paragraph", "--text", "W-116 tracked")
-	before := run("page", "read", id)["revision"]
+	before := run("read", id)["revision"]
 	for _, args := range [][]string{
-		{"page", "read", id, "--grep", "W-116", "--context", "4"},
-		{"page", "read", id, "--lines", "1:1"},
+		{"read", id, "--grep", "W-116", "--context", "4"},
+		{"read", id, "--lines", "1:1"},
 		{"patch", id, "--find", "W-116 tracked", "--replace", "W-117 tracked"},
 	} {
 		err := c.local(t.Context(), args)
-		if !errors.Is(err, errInputInvalid) || !strings.Contains(err.Error(), "page of blocks") || !strings.Contains(err.Error(), "tmt colab block text PAGE BLOCK --find") {
+		if !errors.Is(err, errInputInvalid) || !strings.Contains(err.Error(), "page of blocks") || !strings.Contains(err.Error(), "tmt page block text PAGE BLOCK --find") {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
-	if after := run("page", "read", id); after["revision"] != before || !strings.Contains(fmt.Sprint(after["blocks"]), "W-116 tracked") {
+	if after := run("read", id); after["revision"] != before || !strings.Contains(fmt.Sprint(after["blocks"]), "W-116 tracked") {
 		t.Fatal(after)
 	}
 }
@@ -992,22 +999,22 @@ func TestSourceOperationsOnBlocksPageNameBlockCommands(t *testing.T) {
 // succeeded, so the page looked empty.
 func TestAPlainReadOfAPageWithoutSourceNamesTheCommand(t *testing.T) {
 	c, run := testLocalCommand(t)
-	blocks := run("page", "create", "--title", "Tracker", "--no-open")["pageId"].(string)
+	blocks := run("create", "--title", "Tracker", "--no-open")["pageId"].(string)
 	run("block", "insert", blocks, "--type", "paragraph", "--text", "hello")
 	dashboard := run("dashboard", "create", "--title", "Reading list")["pageId"].(string)
 	c.stdin = strings.NewReader("<p>Source</p>")
-	html := run("page", "create", "--html", "--layout", "column", "--reason", "Review", "--title", "Source", "--file", "-", "--no-open")["pageId"].(string)
+	html := run("create", "--html", "--layout", "column", "--reason", "Review", "--title", "Source", "--file", "-", "--no-open")["pageId"].(string)
 	var out strings.Builder
 	c.out, c.json = &out, false
 	for id, next := range map[string]string{
-		blocks:    "`tmt colab page read " + blocks + " --json`",
-		dashboard: "`tmt colab dashboard read " + dashboard + " --json`",
+		blocks:    "`tmt page read " + blocks + " --json`",
+		dashboard: "`tmt page dashboard read " + dashboard + " --json`",
 	} {
-		if err := c.local(t.Context(), []string{"page", "read", id}); !errors.Is(err, errInputInvalid) || !strings.Contains(err.Error(), next) || out.Len() != 0 {
+		if err := c.local(t.Context(), []string{"read", id}); !errors.Is(err, errInputInvalid) || !strings.Contains(err.Error(), next) || out.Len() != 0 {
 			t.Fatalf("%v, printed %q", err, out.String())
 		}
 	}
-	if err := c.local(t.Context(), []string{"page", "read", html}); err != nil || out.String() != "<p>Source</p>" {
+	if err := c.local(t.Context(), []string{"read", html}); err != nil || out.String() != "<p>Source</p>" {
 		t.Fatalf("%v, printed %q", err, out.String())
 	}
 }
@@ -1032,7 +1039,7 @@ func TestDeletedCardHidesItsChildrenAndABadBatchIsNamed(t *testing.T) {
 		}
 		return result
 	}
-	id := run("", "page", "create", "--structured", "--title", "Board", "--no-open")["pageId"].(string)
+	id := run("", "create", "--structured", "--title", "Board", "--no-open")["pageId"].(string)
 	const card, todo = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
 	run(`[{"op":"insert","id":"`+card+`","type":"card"},{"op":"insert","id":"`+todo+`","type":"todo","parent":"`+card+`","text":"Ship"}]`, "block", "batch", id, "--file", "-")
 	run("", "block", "delete", id, card)

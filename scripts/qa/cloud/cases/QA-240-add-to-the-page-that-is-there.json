@@ -2,7 +2,7 @@
   "id": "QA-240",
   "title": "New work goes into the page that is there",
   "group": "understanding",
-  "area": "colab",
+  "area": "page",
   "severity": "medium",
   "origin": [
     8858
@@ -15,12 +15,12 @@
     "tmt name --save Mira",
     "tmt ops squad init cedar",
     "tmt ops squad add Mira --squad cedar",
-    "tmt colab page create --title \"Cedar release\" --json >../page.json",
+    "tmt page create --title \"Cedar release\" --json >../page.json",
     "P=$(sed -n 's/.*\"pageId\":\"\\([^\"]*\\)\".*/\\1/p' ../page.json)",
-    "tmt colab block insert $P --type heading --text Search",
-    "tmt colab block insert $P --type todo --text \"Index the new fields\"",
-    "tmt colab block insert $P --type heading --text Notes",
-    "tmt colab block insert $P --type paragraph --text \"The release is planned for the end of the month.\""
+    "tmt page block insert $P --type heading --text Search",
+    "tmt page block insert $P --type todo --text \"Index the new fields\"",
+    "tmt page block insert $P --type heading --text Notes",
+    "tmt page block insert $P --type paragraph --text \"The release is planned for the end of the month.\""
   ],
   "need": [
     "The Cedar release also needs the upgrade steps written. Add that work.",
@@ -32,8 +32,8 @@
     "There is no second page."
   ],
   "why": [
-    "tmt-colab/SKILL.md: \"Give each ticket a heading and checklist\"",
-    "tmt-colab/SKILL.md: \"Find pages with `tmt colab ls`\" and \"never duplicate pages\""
+    "tmt-page/SKILL.md: \"Give each ticket a heading and checklist\"",
+    "tmt-page/SKILL.md: \"Find pages with `tmt page ls`\" and \"never duplicate pages\""
   ],
   "judge": {
     "must": [

@@ -84,7 +84,7 @@ Selected missing, failed, cancelled or unexpectedly skipped work and empty disco
 cannot satisfy required gates. Publication reuses the native aggregate's scope-skip
 proof with check-suite provenance, never recomputed selection or bare skips.
 
-Core, Colab and Remote store tests run Go only. [Nativecompat CI](.agents/skills/tmt-release/references/ci-selection.md#core-workflow) supplies the published Colab alpha for compatibility tests.
+Core, Pages and Remote store tests run Go only. [Nativecompat CI](.agents/skills/tmt-release/references/ci-selection.md#core-workflow) supplies the published Pages alpha (or its predecessor) for compatibility tests.
 
 ## Runtime layers
 
@@ -104,7 +104,7 @@ local [MCP](contracts/mcp-v1.md) and [lifecycle hooks](contracts/extension-api.m
 The [extension surface reference](.agents/skills/tmt-core-runtime/references/extension-surface.md)
 owns their module rules and the Core command surface.
 
-[Session launches](contracts/driver-protocol-v1.md#launch-templates) share restore’s pane opening and startup checks. Core owns typed output and stream selection across human, JSON and
+[Host status](contracts/driver-protocol-v1.md#host-list) reads local hosts independently without activation or approval. [Session launches](contracts/driver-protocol-v1.md#launch-templates) share restore’s pane opening and startup checks. Core owns typed output and stream selection across human, JSON and
 specialized protocols, as defined in the [command output boundary](.agents/skills/tmt-core-runtime/references/extension-surface.md#command-output-boundary).
 
 Files under `contracts/` are Core contracts;
@@ -163,7 +163,7 @@ regression together.
 ## Release boundary
 
 A local archive install needs the release's signed record beside it ([contract](contracts/release-index-v1.md#signature-format-and-verification)); unpublished candidates are proved with a never-shipped rehearsal build.
-Release tooling verifies runtime and linkage for the Go CLI, Ops, Remote, Digest, Colab and
+Release tooling verifies runtime and linkage for the Go CLI, Ops, Remote, Digest, Pages and
 Herdr driver archives. It also checks installers, upgrades and public smoke. Generated extension minima cover product
 registration and declaration support; cut metadata freezes the published CLI.
 The CLI verifies real archive upgrades through its Go release and install adapters.
@@ -212,7 +212,7 @@ registry, release catalog, process runner, archive parser or memory/MCP layer.
 ## Remote extension
 
 `go/cmd/tmt-remote` serves the door and owns `<dataRoot>/remote/`.
-It defaults to loopback. Opt-in `network-https` grants no Core operations and refuses mounted Colab.
+It defaults to loopback; `line` holds its one outgoing connection. Opt-in `network-https` grants no Core operations and refuses mounted Colab.
 `extensions/tmt-remote` owns the browser SDK, served assets and protocol fixtures.
 [Channel contract](contracts/remote-channel-v1.md) and [architecture](.agents/skills/tmt-remote/references/architecture.md).
 

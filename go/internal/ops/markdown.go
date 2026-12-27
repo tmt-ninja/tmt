@@ -771,7 +771,7 @@ func workMatches(text string, work workReferences) []workMatch {
 		prefix string
 	}
 	var starts []prefixed
-	for _, prefix := range []string{"#", "tmt/colab/", "colab://"} {
+	for _, prefix := range []string{"#", pageTokenPrefix, legacyPageTokenPrefix, "colab://"} {
 		for at := 0; ; {
 			index := strings.Index(text[at:], prefix)
 			if index < 0 {

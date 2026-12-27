@@ -4,8 +4,9 @@ import { exactKeys, generatedId, requireValue } from '@tmt/colab-client';
 export interface ShareAddress {
   readonly id: string;
   readonly right: 'edit' | 'view';
-  readonly client: 'browser' | 'mcp';
-  /** The name on the comments of an MCP client. */
+  /** A `person` signs in, and has no link: the one way into a page of a hosted workspace. */
+  readonly client: 'browser' | 'mcp' | 'person';
+  /** The name on the comments of an MCP client, or of the person. */
   readonly name?: string;
 }
 export interface ShareWorkspace {
@@ -14,11 +15,6 @@ export interface ShareWorkspace {
   readonly default: boolean;
   /** Runs outside this computer, with limits of its own. */
   readonly hosted?: true;
-}
-/** What a person gives to others: a hosted service takes an agent's secret in a header, not in the address. */
-export interface ShareCopy {
-  readonly url: string;
-  readonly bearer?: string;
 }
 export interface ShareView {
   readonly shared: {
@@ -43,7 +39,7 @@ export interface ShareView {
   /** What goes on with this page now, begun by an earlier request. */
   readonly working?: 'start' | 'stop';
   /** Why this page cannot be shared. */
-  readonly unavailable?: 'blocks-only';
+  readonly unavailable?: 'blocks-only' | 'board';
 }
 /** Each change answers the state after it (#8980). */
 export interface SharePort {
@@ -52,7 +48,7 @@ export interface SharePort {
   add(page: string, address: Omit<ShareAddress, 'id'>): Promise<ShareView>;
   /** The whole address, with its secret, for the person who asked for it. It is on this computer, or at
    * `hosted`, the address of the page's workspace. */
-  copy(page: string, address: string, hosted?: string): Promise<ShareCopy>;
+  copy(page: string, address: string, hosted?: string): Promise<string>;
   end(page: string, address: string): Promise<ShareView>;
   stop(page: string): Promise<{ view: ShareView } & ShareHome>;
 }
@@ -86,7 +82,7 @@ export function shareView(value: unknown): ShareView {
   const view = value as Record<string, any>;
   keys(view, ['shared', 'workspaces'], 'goes', 'unavailable', 'working');
   requireValue(!('working' in view) || ['start', 'stop'].includes(view.working));
-  requireValue(!('unavailable' in view) || view.unavailable === 'blocks-only');
+  requireValue(!('unavailable' in view) || ['blocks-only', 'board'].includes(view.unavailable));
   if ('goes' in view) {
     keys(view.goes, ['pictures', 'files', 'bytes', 'missing'], 'text', 'hostedText');
     const { pictures, files, bytes, missing, text = 0, hostedText = 0 } = view.goes;
@@ -120,7 +116,7 @@ export function shareView(value: unknown): ShareView {
       generatedId(address.id);
       requireValue(
         ['edit', 'view'].includes(address.right) &&
-          ['browser', 'mcp'].includes(address.client) &&
+          ['browser', 'mcp', 'person'].includes(address.client) &&
           (!('name' in address) || typeof address.name === 'string'),
       );
     }
@@ -150,7 +146,7 @@ export function shareClient(
       exactKeys(answer, [
         'operationId',
         ...keys,
-        ...['saved', 'comments', 'address', 'earlier', 'unconfirmed', 'undeleted', 'bearer'].filter(
+        ...['saved', 'comments', 'address', 'earlier', 'unconfirmed', 'undeleted'].filter(
           (key) => key in answer,
         ),
       ]);
@@ -172,15 +168,14 @@ export function shareClient(
       shareView((await ask(page, 'share.start', { workspace })).share),
     add: async (page, address) => shareView((await ask(page, 'share.address', address)).share),
     copy: async (page, address, hosted) => {
-      const { url, bearer } = await ask(page, 'share.copy', { address }, ['url']);
+      const { url } = await ask(page, 'share.copy', { address }, ['url']);
       requireValue(
         typeof url === 'string' &&
           (hosted
             ? url.startsWith('https://') && new URL(url).origin === hosted
             : /^http:\/\/(127\.0\.0\.1|localhost):/.test(url)),
       );
-      requireValue(bearer === undefined || (!!hosted && /^[\w-]{43}$/.test(bearer)));
-      return { url, bearer };
+      return url;
     },
     end: async (page, address) => shareView((await ask(page, 'share.end', { address })).share),
     stop: async (page) => {

@@ -262,7 +262,7 @@ func renameAgent(ctx context.Context, root, exe string, p agentPage, a savedAgen
 }
 
 func agentPagesEnabled(root string) bool {
-	doc, err := extstate.New(root, filepath.Join(root, "colab", "settings.json"), 4096, "tmt colab agents sync")
+	doc, err := extstate.New(root, filepath.Join(root, "colab", "settings.json"), 4096, "tmt page agents sync")
 	if err != nil {
 		return false
 	}
@@ -278,7 +278,7 @@ func agentMarker(root string) (*extstate.Document, error) {
 	if err != nil || layout == nil {
 		return nil, err
 	}
-	return extstate.New(root, filepath.Join(layout.Directory, "agents-changed"), 64, "tmt colab agents sync")
+	return extstate.New(root, filepath.Join(layout.Directory, "agents-changed"), 64, "tmt page agents sync")
 }
 
 // MarkAgents records a lifecycle observation without reading Core identities.
@@ -326,7 +326,7 @@ func (s *Server) watchAgents(parent context.Context) func() {
 				if agentPagesEnabled(s.root) {
 					report, err := SyncAgents(ctx, s.root, s.exe, s.core)
 					if ctx.Err() == nil && (err != nil || syncFailed(report)) {
-						fmt.Fprintln(os.Stderr, "Some agent pages could not be synced. Run tmt colab agents sync to retry.")
+						fmt.Fprintln(os.Stderr, "Some agent pages could not be synced. Run tmt page agents sync to retry.")
 					}
 				}
 			}

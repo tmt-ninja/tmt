@@ -1,13 +1,13 @@
 {
   "id": "QA-151",
   "title": "A link reaches its own page and nothing else",
-  "area": "colab",
+  "area": "page",
   "severity": "high",
   "origin": [
     8980
   ],
   "start": [
-    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Pages app, and two browser profiles. No provider account is used.",
     "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
     "The case knows the service by SHARE alone and never looks into its process, folder or computer. So it runs in the same way against a service on this computer and a deployed one.",
     "The page has a subpage, a link to another page, a block that shows another page, a Chat, older versions and an agent's lock.",

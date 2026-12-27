@@ -34,7 +34,7 @@ export { BUILT_IN_SYSTEM } from './design-system.js';
  * Each system is its own top-level page tree that the Design tab shows: the owner makes its root
  * with `page.new`, so an empty space can hold one. Every page of it holds the reserved, never-shown
  * owner-store project `tmt:design-system` (colab-v1: Projects), which is how the Colab list, the
- * Design tab and `tmt colab design` all find design-system pages without reading sources.
+ * Design tab and `tmt page design` all find design-system pages without reading sources.
  */
 
 /** `annotates` marks the page that holds a built-in tmt GUI page's discussion (design-built-in.ts). */

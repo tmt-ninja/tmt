@@ -376,7 +376,7 @@ func readReleaseSkillFile(active *os.File, path, expected string) ([]byte, error
 func readExtensionReceipt(active *os.File, prefix, id, product, binary string) (installedExtensionReceipt, error) {
 	var result installedExtensionReceipt
 	limit := extensionReceiptLimit
-	if product == "colab" {
+	if product == "page" || product == "colab" {
 		limit += hostedReceiptEntries * (hostedReceiptPathLimit + 64 + 16)
 	}
 	file, err := sys.OpenEntryNoFollow(active, nativeReceiptName, os.O_RDONLY, 0)
@@ -598,7 +598,7 @@ func extensionInventoryPaths(paths map[string]bool, product, binary string) ([]s
 		switch {
 		case strings.HasPrefix(path, "skills/"):
 			skillPaths = append(skillPaths, path)
-		case product == "colab" && strings.HasPrefix(path, "dist-hosted/") && path != "dist-hosted/":
+		case (product == "page" || product == "colab") && strings.HasPrefix(path, "dist-hosted/") && path != "dist-hosted/":
 			hostedPaths = append(hostedPaths, path)
 		}
 	}

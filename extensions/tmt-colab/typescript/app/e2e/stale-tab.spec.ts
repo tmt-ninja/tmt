@@ -142,7 +142,7 @@ test('a serve older than the installed release says to restart it, with no Reloa
   });
   await page.goto(mount);
   await expect(notice(page)).toHaveText(
-    'Work 0.1.0-alpha.731 is installed, but 0.1.0-alpha.730 is still running. Run tmt colab stop, then tmt colab serve --background.',
+    'Work 0.1.0-alpha.731 is installed, but 0.1.0-alpha.730 is still running. Run tmt page stop, then tmt page serve --background.',
   );
   await expect(notice(page).locator('code')).toHaveText([
     text.serveOlder.command,
@@ -182,7 +182,7 @@ test('a page store that stopped by itself says which command tells more', async 
   );
   await page.goto(mount);
   await expect(notice(page)).toHaveText(
-    'Colab stopped using the page store for new pages, because something in it was wrong. Run tmt colab settings to see what.',
+    'Colab stopped using the page store for new pages, because something in it was wrong. Run tmt page settings to see what.',
   );
   await expect(notice(page)).toHaveAttribute('role', 'status');
   for (const theme of ['light', 'dark']) {

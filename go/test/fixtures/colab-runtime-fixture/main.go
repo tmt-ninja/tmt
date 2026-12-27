@@ -1,4 +1,4 @@
-// Command colab-runtime-fixture is the tiny Colab archive peer for the
+// Command colab-runtime-fixture is the tiny Pages archive peer for the
 // public-install and upgrade proof scripts. It has no product asset dependency.
 package main
 
@@ -72,10 +72,10 @@ func run(args []string) error {
 	out.SetEscapeHTML(false)
 	switch {
 	case slices.Equal(args, []string{"skill"}):
-		_, err := fmt.Println("Colab fixture skill")
+		_, err := fmt.Println("Pages fixture skill")
 		return err
 	case slices.Equal(args, []string{"--version"}):
-		_, err := fmt.Println("colab 0.1.0-alpha.1")
+		_, err := fmt.Println("page 0.1.0-alpha.1")
 		return err
 	case slices.Equal(args, []string{"hosting-bundle", "--json"}):
 		exe, err := os.Executable()

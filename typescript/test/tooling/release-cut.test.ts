@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import history from '../fixtures/release-cut-history.json' with { type: 'json' };
-import { parseComponentMap } from '../../scripts/ci-scope.mjs';
+import { componentMap as repositoryMap, parseComponentMap } from '../../scripts/ci-scope.mjs';
 import { versionOfTag } from '../../scripts/release-versions.mjs';
 import { createReleaseReader, readCutMetadata } from '../../scripts/release-cut-read.mjs';
 import { createCutClient } from '../../scripts/release-cut-live.mjs';
@@ -477,6 +477,43 @@ describe('immutable plans and independent cuts', () => {
       commits: [sha(1), sha(2)],
     });
   });
+  it('inherits published Colab numbers until the first Pages publication, then uses only page', () => {
+    const legacy = {
+      tag_name: 'tmt-colab-v0.1.0-alpha.809',
+      draft: false,
+      target_commitish: sha(1),
+    };
+    const current = {
+      tag_name: 'tmt-page-v0.1.0-alpha.810',
+      draft: false,
+      target_commitish: sha(2),
+    };
+    const releases = [legacy];
+    const git = vi.fn((args: string[]) => {
+      if (args[0] === 'tag')
+        return releases
+          .filter((row) => args[2] === row.tag_name.split('0.1.0')[0] + '*')
+          .map((row) => `${row.tag_name}\tcommit\t${row.target_commitish}`)
+          .join('\n');
+      if (args[0] === 'rev-list') return [sha(3), sha(2), sha(1)].join('\n');
+      throw new Error(args.join(' '));
+    });
+    const input = { map: repositoryMap(), releases, product: 'page', cut: sha(3), git };
+    const first = releaseCutHistory(input);
+    expect(first.previous).toEqual({ tag: legacy.tag_name, sha: sha(1) });
+    expect(nextAlphaVersion(first.highestVersion!)).toBe('0.1.0-alpha.810');
+    expect(git.mock.calls.filter(([args]) => args[0] === 'tag').map(([args]) => args[2])).toEqual([
+      'tmt-page-v*',
+      'tmt-colab-v*',
+    ]);
+    git.mockClear();
+    releases.push(current);
+    expect(releaseCutHistory(input).previous).toEqual({ tag: current.tag_name, sha: sha(2) });
+    expect(git.mock.calls.filter(([args]) => args[0] === 'tag').map(([args]) => args[2])).toEqual([
+      'tmt-page-v*',
+    ]);
+  });
+
   it('resolves lightweight tags in one fresh listing per plan, independent of catalogue targets', () => {
     const releases = Array.from({ length: 500 }, (_, index) => ({
       tag_name: `v5.0.0-alpha.${index + 1}`,

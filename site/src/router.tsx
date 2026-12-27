@@ -5,7 +5,7 @@ import {
   createRouter,
   redirect,
 } from "@tanstack/react-router";
-import { ColabLanding } from "./colab/ColabLanding";
+import { PagesLanding } from "./page/PagesLanding";
 import { HomePage } from "./home/HomePage";
 import { Layout } from "./components/Layout";
 import { languages, splitLang, withLang } from "./lang/languages";
@@ -16,8 +16,8 @@ const homeAnchors = new Set([
   "workflow",
   "squad",
   "squad-demo",
-  "colab",
-  "colab-demo",
+  "page",
+  "page-demo",
   "start",
 ]);
 
@@ -28,17 +28,26 @@ const root = createRootRoute({
     const pathname = location.pathname.replace(/^\/zh(?=\/|$)/, "/zh-hant");
     const { lang, path } = splitLang(pathname);
     const home = withLang(lang, "/");
-    const isColab = pathname.replace(/\/+$/, "") === "/colab";
-    if ((path !== "/" && !isColab) || pathname !== location.pathname) {
+    const route = pathname.replace(/\/+$/, "");
+    if (route === "/colab") {
+      throw redirect({ to: "/page/", search: location.search, hash: location.hash, replace: true });
+    }
+    const hash = location.hash.replace(/^colab(?=-demo$|$)/, "page");
+    const isPagesLanding = route === "/page";
+    if (
+      (path !== "/" && !isPagesLanding) ||
+      pathname !== location.pathname ||
+      (path === "/" && hash !== location.hash)
+    ) {
       throw redirect({
         to: home,
         hash:
-          path === "/" && homeAnchors.has(location.hash)
-            ? location.hash
+          path === "/" && homeAnchors.has(hash)
+            ? hash
             : path === "/extensions/squad"
               ? "squad"
               : path === "/extensions/colab"
-                ? "colab"
+                ? "page"
                 : undefined,
         search: location.search,
         replace: true,
@@ -55,7 +64,7 @@ export const routeTree = root.addChildren([
       component: HomePage,
     }),
   ),
-  createRoute({ getParentRoute: () => root, path: "/colab", component: ColabLanding }),
+  createRoute({ getParentRoute: () => root, path: "/page", component: PagesLanding }),
 ]);
 
 // A preview hosted at an unknown path (SITE_BASE=./) routes in the hash
@@ -64,6 +73,7 @@ const hashed = import.meta.env.VITE_SITE_HISTORY === "hash";
 
 export const router = createRouter({
   routeTree,
+  trailingSlash: "preserve",
   history: hashed ? createHashHistory() : undefined,
   // Vite's base ("/tmt/" on GitHub Pages) without its trailing slash.
   basepath: hashed ? "/" : import.meta.env.BASE_URL.replace(/\/$/, "") || "/",

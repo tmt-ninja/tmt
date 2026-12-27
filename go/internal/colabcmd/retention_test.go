@@ -15,7 +15,7 @@ import (
 
 func TestRetentionReadSetAndReplay(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Keep", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Keep", "--no-open")["pageId"].(string)
 	if err := c.settings(t.Context(), []string{"page-expiry", "11"}); err != nil {
 		t.Fatal(err)
 	}
@@ -76,8 +76,8 @@ func TestRetentionReadSetAndReplay(t *testing.T) {
 
 func TestRetiredCloudRowsDoNotChangeListOrRetention(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Formerly synced", "--no-open")["pageId"].(string)
-	run("page", "create", "--title", "Local", "--no-open")
+	id := run("create", "--title", "Formerly synced", "--no-open")["pageId"].(string)
+	run("create", "--title", "Local", "--no-open")
 	run("retention", id, "7")
 	list := func() []any { return run("ls")["pages"].([]any) }
 	before, retention := list(), run("retention", id)["page"].(object)

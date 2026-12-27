@@ -75,6 +75,8 @@ func (s *Server) guestView(ctx context.Context, page string) (object, error) {
 	meta, _ := v.Content["meta"].(object)
 	if meta["pageType"] != "blocks" {
 		view["unavailable"] = "blocks-only"
+	} else if meta["board"] != nil {
+		view["unavailable"] = "board"
 	}
 	for _, g := range list {
 		switch {
@@ -112,6 +114,8 @@ func (s *Server) inviteGuest(ctx context.Context, page, name string) (string, er
 		return "", colabstore.ErrDenied
 	case view["person"] != nil || view["unavailable"] == "other-page":
 		return "", pagestore.ErrGuestTaken
+	case view["unavailable"] == "board":
+		return "", errBoardPage
 	case view["unavailable"] != nil, !remoteprotocol.ValidDeviceName(name), strings.HasPrefix(name, "-"):
 		return "", colabstore.ErrInvalid
 	}

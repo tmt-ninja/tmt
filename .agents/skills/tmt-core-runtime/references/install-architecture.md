@@ -145,7 +145,7 @@ or optional `paneRenameHints` JSON array, never upgrade failure, retirement, re-
 
 - `native_install::Product` is fixed policy with no filesystem or network effect: identity,
   inventory, namespace and links for the CLI and the official extensions (Ops with the sole `tmt-ops`
-  link, Remote, Colab and Digest). Archive data never adds a product. Every product uses one
+  link, Remote, Page and Digest). Archive data never adds a product. Every product uses one
   acquisition, receipt and atomic-publication path with independent links, lock and current
   release. Manifest selection uses product and target together and rejects ambiguous or multiply
   owned artifacts.
@@ -312,17 +312,17 @@ the move is a bootstrap reinstall.
 
 - The facade `extension_install_command` keeps dispatch, consent, errors, interruption, rendering
   and uninstall; private modules own install, repair, list/upgrade and skills settlement. Names
-  come from the fixed product table. Ops, Remote, Colab and Digest are registered for installation;
+  come from the fixed product table. Ops, Remote, Page and Digest are registered for installation;
   an unavailable channel pointer is an acquisition failure, never confirmation that no release exists,
   and changes nothing.
 - Guided setup composes this owner through `extension_install_command::setup`: verify
   installed releases read-only, skip healthy binaries without upgrade, and retry missing
   bundled skills from that verified release. Missing installations reuse the consented
   install composition and progress. The setup owner controls the visible fixed selection,
-  Remote-before-Colab order and independent outcomes; it adds no archive or receipt policy.
+  Remote-before-Page order and independent outcomes; it adds no archive or receipt policy.
   This planner owns the official inventory consumed by setup and `extension ls --json`: each
   row retains `name`, `installed` and active `version`, and adds `official: true`, `missing`
-  and `dependencies` (Colab lists `remote`; the others list none). `missing` means no command
+  and `dependencies` (Page lists `remote`; the others list none). `missing` means no command
   or activation exists in the selected prefix; damaged, unmanaged and partially removed entries remain non-missing
   with their existing recovery diagnostics. Inventory reads neither settle skills nor run
   extensions, probe services, acquire releases or change provider settings. Third-party PATH
@@ -348,9 +348,17 @@ the move is a bootstrap reinstall.
   other unreadable activation as `invalid`, each with its path and a repair that never points back
   at `ls`. One bad entry never fails the listing or changes its exit status; install and upgrade
   still refuse on it.
-- Remote and Colab use the same manifest and receipt under independent `lib/tmt-remote` and
-  `lib/tmt-colab` namespaces; installation/removal never run `serve` or open private data roots.
+- Remote and Page use the same manifest and receipt under independent `lib/tmt-remote` and
+  `lib/tmt-page` namespaces; installation/removal never run `serve` or open private data roots.
   Remote’s separate post-upgrade lifecycle command owns any replacement serve.
+- While Page is absent, `extension ls` shows the verified Colab command in its slot.
+  Before the first Page release on that channel, `ls --check`, upgrade and guided setup report
+  [`unpublished`](../../../../contracts/native-install-handoff-v1.md#whole-upgrade-plan-v2) and leave Colab in place. With no predecessor, selecting Page reports
+  the same availability without claiming an installation. Setup leaves replacement to upgrade.
+- With consent, root upgrade replaces a verified unpinned Colab installation with Page on
+  its existing channel. It verifies Page under its lock before moving recorded managed skills
+  and deactivating Colab. A retry with both installed reuses Page. Edited skills, foreign
+  links and the data directory stay in place. A pin keeps Colab at the named version.
 - `install --repair` (`native_install::repair`) admits only safe owned layouts with no-follow
   regular files, re-acquires the exact recorded artifact with matching provenance and digests and
   keeps version, channel and pin; `RepairRequired` carries the single quoted hint to the CLI.
@@ -381,7 +389,7 @@ the move is a bootstrap reinstall.
   is uncertain and asks the user to inspect before retrying.
 - Root upgrade freezes CLI/extension targets and setup's missing inventory before one
   human approval (`[Y/n]`: Enter agrees, EOF declines). Missing extensions and detected new
-  provider scopes are selectable; Remote precedes Colab. Declines are invocation-local.
+  provider scopes are selectable; Remote precedes Page. Declines are invocation-local.
   `--yes` installs missing official extensions/bundled skills but never a new provider's
   hooks or Core skill scope, even at a human terminal. JSON/pipes/agents never prompt;
   without `--yes` they retain CLI update and recorded refresh but only report missing items.
@@ -414,7 +422,7 @@ the move is a bootstrap reinstall.
   are pinned, wait for approval or failed (`from → to`, installed versions read before the
   upgrade), one muted `Up to date` line, one summary and one `Next:` list, required lines first and
   optional ones muted and each said once; the JSON document is built apart from it.
-  Changed products link to their release notes (PR candidates to their PR). Pending Ops/Colab
+  Changed products link to their release notes (PR candidates to their PR). Pending Ops/Page
   rows show a conditional restart-needed notice, retained in the result only if they changed;
-  there is no public liveness claim, private-state read or automatic Ops/Colab restart.
+  there is no public liveness claim, private-state read or automatic Ops/Page restart.
   Remote retains its existing observed restart owner.

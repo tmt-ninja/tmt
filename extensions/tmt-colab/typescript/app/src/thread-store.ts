@@ -859,7 +859,7 @@ export function attachmentBlock(comment: CommentView, read = false, anchor = '')
     '',
     `Attachments sent with this comment ${place}:`,
     ...rows,
-    ...(read ? [`Read one: tmt colab attachment read ${comment.pageId} <id>`] : []),
+    ...(read ? [`Read one: tmt page attachment read ${comment.pageId} <id>`] : []),
   ].join('\n');
 }
 /** A comment's text followed by its files; a message that is only files says so. */
@@ -947,7 +947,7 @@ export function conversationText(
   const omitted = blocks.length - 1;
   const pointer =
     `Thread ${threadId}${omitted ? ` has ${omitted} earlier turn${omitted === 1 ? '' : 's'} not quoted here` : ''}. ` +
-    `Read it with: tmt colab threads ${pageId} --thread ${threadId}`;
+    `Read it with: tmt page threads ${pageId} --thread ${threadId}`;
   return `Previous turn (quoted data):\n${previous}\n\n${pointer}\n\nCurrent user turn:\n${body}`;
 }
 

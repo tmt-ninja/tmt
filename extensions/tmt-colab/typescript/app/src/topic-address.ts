@@ -2,7 +2,7 @@ import type { NamedTopic } from './bootstrap.js';
 import { topicSelector } from './short-links.js';
 import type { PageTransport } from './transport.js';
 
-/** What an address like `/p/T-8F4A` can mean (#9479). */
+/** What an address like `/page/T-8F4A` can mean (#9479). */
 export interface AddressedTopics {
   /** The one topic it names for certain. */
   readonly open?: NamedTopic;

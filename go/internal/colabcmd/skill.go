@@ -10,11 +10,12 @@ import (
 
 // skillRoot holds the bundled skills the package build embeds beside the app.
 const skillRoot = "skills"
+const bundledPageSkill = "tmt-page"
 
 // guideRoot holds the guides that only the command prints; no agent has them installed.
 const guideRoot = "guides"
 
-// printSkill writes the bundled Colab skill, one of its guides, or a
+// printSkill writes the bundled Pages skill, one of its guides, or a
 // companion skill by name. It reads only the embedded bytes: no core
 // discovery, storage or server.
 func printSkill(out io.Writer, bundle fs.FS, args []string) error {
@@ -22,12 +23,12 @@ func printSkill(out io.Writer, bundle fs.FS, args []string) error {
 		return errUsage
 	}
 	if bundle == nil {
-		return says(errInputInvalid, "This build of Colab has no skill inside. Install a released build with tmt upgrade.")
+		return says(errInputInvalid, "This build of Pages has no skill inside. Install a released build with tmt upgrade.")
 	}
-	file := path.Join(skillRoot, "tmt-colab", "SKILL.md")
+	file := path.Join(skillRoot, bundledPageSkill, "SKILL.md")
 	if len(args) == 1 {
 		name := args[0]
-		if name == "" || name == "tmt-colab" || strings.ContainsAny(name, "/\\.") {
+		if name == "" || name == bundledPageSkill || strings.ContainsAny(name, "/\\.") {
 			return unknownSkillPart(bundle)
 		}
 		file = path.Join(guideRoot, name+".md")
@@ -55,7 +56,7 @@ func unknownSkillPart(bundle fs.FS) error {
 	}
 	companions, _ := fs.Glob(bundle, path.Join(skillRoot, "*", "SKILL.md"))
 	for _, companion := range companions {
-		if name := path.Base(path.Dir(companion)); name != "tmt-colab" {
+		if name := path.Base(path.Dir(companion)); name != bundledPageSkill {
 			names = append(names, name)
 		}
 	}

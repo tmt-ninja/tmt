@@ -222,7 +222,7 @@ func TestAFullPageThatCannotBeCombinedNamesTheCommand(t *testing.T) {
 	f.write(t, f.local, 60, half, nil)
 	before := f.read(t)
 	_, err := f.PrepareContent(t.Context(), before, f.local, id(61), colabdecoder.ContentEdit{Source: strings.Repeat("z", len(half))})
-	if !errors.Is(err, colabstore.ErrCapacity) || !strings.Contains(err.Error(), "4 MiB") || !strings.Contains(err.Error(), "tmt colab page compact "+id(1)) || !strings.Contains(err.Error(), "tmt colab export "+id(1)) {
+	if !errors.Is(err, colabstore.ErrCapacity) || !strings.Contains(err.Error(), "4 MiB") || !strings.Contains(err.Error(), "tmt page compact "+id(1)) || !strings.Contains(err.Error(), "tmt page export "+id(1)) {
 		t.Fatal(err)
 	}
 	if f.read(t).Revision != before.Revision {

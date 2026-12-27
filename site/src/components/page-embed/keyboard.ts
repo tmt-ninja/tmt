@@ -7,7 +7,7 @@ export function isImeConfirmation(
 }
 
 /** Keep the single-key shortcut out of text entry and modified key combinations. */
-export function isColabShortcut(
+export function isPagesShortcut(
   event: {
     code: string;
     altKey: boolean;

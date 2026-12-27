@@ -181,7 +181,7 @@ func registersExternalHosts(inv invocation) bool {
 }
 
 func shippedHostApprovalEligible(inv invocation) bool {
-	if inv.help || inv.version || len(inv.path) == 0 || strings.HasPrefix(inv.path[0], "__") {
+	if isHostList(inv.path) || inv.help || inv.version || len(inv.path) == 0 || strings.HasPrefix(inv.path[0], "__") {
 		return false
 	}
 	switch inv.path[0] {

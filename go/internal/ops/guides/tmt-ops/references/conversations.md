@@ -121,11 +121,11 @@ scroll the preview. With the list focused, `x` unpins the selected reply.
 Right followed by Enter also unpins it.
 Click Checklist to open the member's checklist with the draft intact.
 The shortcut and its label share one click target, including in compact layouts.
-In Talk, `#` searches Colab Work numbers and titles and this conversation's Checklist.
+In Talk, `#` searches work numbers and titles and this conversation's Checklist.
 Enter inserts a work number such as `#TUI-12`. The agent receives its number and
 title. In the transcript, select a known work number and press Enter to open it in
-Colab or copy the number. If Colab is missing or stopped, the footer shows
-`tmt extension install colab` or `tmt colab serve`. If the page has no browser
+Pages or copy the number. If Pages is missing or stopped, the footer shows
+`tmt extension install page` or `tmt page serve`. If the page has no browser
 link, check `tmt remote status`. Ops leaves setup and pairing to you.
 
 Checklist choices insert `#Title (id)`. In the dialog, `#`
@@ -191,7 +191,7 @@ keeping the draft. Copied text keeps the raw reference, so an agent can read it 
 `tmt terminal read`. Arrows select a candidate; Enter/Tab inserts it, Esc dismisses, and a
 click selects it. Mentions are plain text only. The displayed direct recipient stays
 unchanged; `@squad` never broadcasts or chooses a lead. Cron stores the literal text,
-and later renames do not rewrite it. Colab addressing has its own semantics; a page
+and later renames do not rewrite it. A page
 link in the conversation does not authorize native page/thread writes.
 
 `l` in the Talk pane swaps the chat for the selected agent's live screen: its

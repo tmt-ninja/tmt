@@ -29,7 +29,7 @@ import (
 // the files. Then one transaction moves the text. Cut off before it, the topic is
 // still open on its page, and the empty page waits for the next try.
 
-// TopicsPath takes what a person's tmt colab topic asks for, and
+// TopicsPath takes what a person's tmt page topic asks for, and
 // browserTopicsPath the same from the owner's browser.
 const (
 	TopicsPath        = local + "topics"

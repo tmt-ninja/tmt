@@ -155,6 +155,9 @@ type DigestLaunchFence struct {
 	Expected        Binding
 	Driver          DriverName
 	ProviderSession string
+	// BeforeFirstTurn: TMT started this process and no turn of it is known.
+	// It has reported nothing, so only its screen can show that it is ready.
+	BeforeFirstTurn bool
 }
 type DigestSettlement struct {
 	ReminderResult string

@@ -805,7 +805,7 @@ markup and behavior; shared component metrics remain owned by the [browser leaf]
 - **Confirmation:** no modal confirm. A risky action states its consequence
   inline and asks for a second press or `--yes` on the CLI side; the message
   names its own consequence, never a shared generic one.
-- **Errors:** say what failed and the next step (`Run tmt colab serve`), in the
+- **Errors:** say what failed and the next step (`Run tmt page serve`), in the
   component that failed. A failed send keeps the text.
 - **Empty states:** one sentence of what will appear and how to make it appear.
 - **Waiting and held:** `◆` with the reason (`held · waiting for approval on

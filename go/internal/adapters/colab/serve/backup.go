@@ -127,7 +127,7 @@ func writeBackup(ctx context.Context, from, exe, core, to string, snapshot func(
 		return nil, err
 	}
 	if noBoards == nil && copied.Boards == nil {
-		return nil, errors.New("the running Colab does not copy whiteboards; restart it with tmt colab stop and tmt colab serve")
+		return nil, errors.New("the running Colab does not copy whiteboards; restart it with tmt page stop and tmt page serve")
 	}
 	// The list is later than the pages that name attachments, and the files are
 	// later than the list, so neither misses any.
@@ -197,7 +197,7 @@ func copyStores(ctx context.Context, root, exe, folder string) (storeCopy, error
 		}
 		_ = json.Unmarshal(raw, &refused)
 		if refused.Message == "" {
-			return storeCopy{}, errors.New("the running Colab does not know backups; restart it with tmt colab stop and tmt colab serve")
+			return storeCopy{}, errors.New("the running Colab does not know backups; restart it with tmt page stop and tmt page serve")
 		}
 		return storeCopy{}, errors.New(refused.Message)
 	}

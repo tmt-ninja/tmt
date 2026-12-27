@@ -3,7 +3,11 @@ package codex
 import (
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/rivo/uniseg"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -95,12 +99,50 @@ func embeddedByDefault(extra []string) bool {
 
 var screenRules = drivers.ScreenRules{
 	Prompts:   []string{"›", "› Ask Codex to do anything"},
-	Busy:      regexp.MustCompile(`(?i)(?:^|[ (·•])esc to interrupt\)?$`),
+	Busy:      regexp.MustCompile(`(?i)(?:^|[ (·•])esc to interrupt(?:\)|$| ⚠ )`),
 	Questions: []string{"do you trust the contents of this directory?", "would you like to run the following command?"},
 	Footer: func(line string) bool {
-		return line == "? for shortcuts" || line == "← for agents · ? for shortcuts" ||
-			(strings.Count(line, " · ") >= 2 && strings.Contains(line, " · Context "))
+		return shortcutsRow(line) || (strings.Count(line, " · ") >= 2 && strings.Contains(line, " · Context "))
 	},
+	Unwrap: unwrapStatus,
+}
+
+// shortcutsRow is the last row below an empty input line of an idle Codex. A
+// draft removes its left side and a running turn puts its interrupt hint there.
+// Codex appends its warnings to it.
+func shortcutsRow(line string) bool {
+	line, _, _ = strings.Cut(line, " ⚠ ")
+	return line == "? for shortcuts" || line == "← for agents · ? for shortcuts"
+}
+
+var statusContext = regexp.MustCompile(` · Context [0-9]+% `)
+
+// unwrapStatus joins the status row that a narrow window broke over two to four
+// lines. All that stands between the rule below the input line and the shortcuts
+// row must be that one row: the rule gives the window's width, and Codex breaks
+// a line only where the next word no longer fits. Any other text stays as it is.
+func unwrapStatus(lines []string) []string {
+	last := len(lines) - 1
+	rule := last - 1
+	for rule >= 0 && (strings.TrimSpace(lines[rule]) == "" || strings.Trim(strings.TrimSpace(lines[rule]), "─") != "") {
+		rule--
+	}
+	status := lines[max(rule, 0)+1 : max(last, 1)]
+	if rule < 1 || len(status) < 2 || len(status) > 4 || !shortcutsRow(strings.Join(strings.Fields(lines[last]), " ")) {
+		return lines
+	}
+	width := utf8.RuneCountInString(strings.TrimSpace(lines[rule]))
+	for i, line := range status {
+		words := strings.Fields(line)
+		if len(words) == 0 || i > 0 && uniseg.StringWidth(strings.TrimRight(status[i-1], " "))+1+uniseg.StringWidth(words[0]) < width {
+			return lines
+		}
+	}
+	joined := strings.Join(strings.Fields(strings.Join(status, " ")), " ")
+	if !statusContext.MatchString(joined) {
+		return lines
+	}
+	return append(slices.Clone(lines[:rule+1]), joined, lines[last])
 }
 
 func (Driver) Classify(screen ports.Screen) ports.DriverState {

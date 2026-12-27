@@ -140,7 +140,7 @@ if (method === 'POST') {
     base_commit: { sha: base }, merge_base_commit: { sha: ancestor } });
 } else if (/\\/actions\\/runs\\/\\d+\\/attempts\\/\\d+\\/jobs\\?/.test(args[1])) {
   out({ total_count: state.colabJobs.length, jobs: state.colabJobs });
-} else if (joined.includes('/actions/workflows/colab-browser.yml/runs?')) {
+} else if (joined.includes('/actions/workflows/page-browser.yml/runs?')) {
   const query = new URL('https://api.github.com/' + args[1]).searchParams;
   out({ workflow_runs: state.colabRuns.filter((run) => run.head_branch === query.get('branch') && !query.has('head_sha') && run.event === query.get('event')) });
 } else if (args[1] === 'graphql') {
@@ -185,7 +185,7 @@ interface Scenario {
   draftCommit?: 'candidate' | 'branch';
   published?: boolean;
   draftTag?: string;
-  colab?: { status?: string; conclusion?: string | null; attempt?: number }[];
+  page?: { status?: string; conclusion?: string | null; attempt?: number }[];
   /** The one cut job that did not succeed in those runs. */
   colabSkippedJob?: string;
 }
@@ -233,7 +233,7 @@ function scenario(options: Scenario = {}) {
       );
     writeReleaseWorkspace(repo, [
       'remote',
-      'colab',
+      'page',
       'driver-herdr',
       ...(options.predecessor ? ['fixture-new'] : []),
     ]);
@@ -359,14 +359,14 @@ function scenario(options: Scenario = {}) {
       name,
       conclusion: name === options.colabSkippedJob ? 'skipped' : 'success',
     })),
-    // The candidate's release-dispatched Colab browser runs, oldest first.
-    colabRuns: (options.colab ?? [{}]).map((run, index) => ({
+    // The candidate's release-dispatched Pages browser runs, oldest first.
+    colabRuns: (options.page ?? [{}]).map((run, index) => ({
       id: 9000 + index,
       head_sha: 'b'.repeat(40), // main advanced after capture
       head_branch: 'main',
       event: 'workflow_dispatch',
-      display_title: `Colab pinned release cut ${candidate}`,
-      path: '.github/workflows/colab-browser.yml',
+      display_title: `Pages pinned release cut ${candidate}`,
+      path: '.github/workflows/page-browser.yml',
       status: run.status ?? 'completed',
       conclusion: run.conclusion === undefined ? 'success' : run.conclusion,
       run_attempt: run.attempt ?? 1,
@@ -431,7 +431,7 @@ function scenario(options: Scenario = {}) {
   writeFileSync(summary, '');
   const run = (args: string[], environment: NodeJS.ProcessEnv = process.env) => {
     const entry =
-      args[0] === 'colab' || args[0] === 'finish'
+      args[0] === 'page' || args[0] === 'finish'
         ? decisionScript
         : (digestScript ?? (options.predecessor ? predecessorScript : script));
     const evidence = args[0] === 'finish' && !args.includes('--sha') ? ['--sha', candidate] : [];
@@ -521,9 +521,9 @@ const finish = (result: string, outcome: string, more: string[] = []) => [
   'cli',
   '--tag',
   'v5.0.0-alpha.9',
-  '--colab-result',
+  '--page-result',
   'success',
-  '--colab-reason',
+  '--page-reason',
   'https://github.test/wkh237/tmt/actions/runs/9000 (attempt 1) passed',
   '--upgrade-result',
   result,
@@ -561,7 +561,7 @@ describe('publication-gates.mjs early', () => {
     const { run, uploaded, calls } = scenario({ hold: null });
     const result = run(early);
     expect(result.status, result.stderr).toBe(0);
-    expect(result.output).toMatch(/^held=\nskip=\ncolab_sha=[a-f0-9]{40}\ncolab_started=\d{13}\n$/);
+    expect(result.output).toMatch(/^held=\nskip=\npage_sha=[a-f0-9]{40}\npage_started=\d{13}\n$/);
     for (const gate of ['channel', 'commit', 'immutability', 'monotonic', 'migration']) {
       expect(result.summary).toContain(`- passed \`${gate}\``);
     }
@@ -579,7 +579,7 @@ describe('publication-gates.mjs early', () => {
     const { run, uploaded, calls } = scenario({ checkRuns, hold: null });
     const result = run(early);
     expect(result.status, result.stderr).toBe(0);
-    expect(result.output).toMatch(/^held=\nskip=\ncolab_sha=[a-f0-9]{40}\ncolab_started=\d{13}\n$/);
+    expect(result.output).toMatch(/^held=\nskip=\npage_sha=[a-f0-9]{40}\npage_started=\d{13}\n$/);
     expect(result.summary).toContain('- passed `commit`');
     expect(uploaded('publication-held.json')).toBeNull();
     expect(calls()).toContainEqual([
@@ -596,7 +596,7 @@ describe('publication-gates.mjs early', () => {
     const { run, uploaded, calls } = scenario({ hold: null });
     const result = run(early, { ...process.env, CARGO_HOME: callerCargo });
     expect(result.status, result.stderr).toBe(0);
-    expect(result.output).toMatch(/^held=\nskip=\ncolab_sha=[a-f0-9]{40}\ncolab_started=\d{13}\n$/);
+    expect(result.output).toMatch(/^held=\nskip=\npage_sha=[a-f0-9]{40}\npage_started=\d{13}\n$/);
     expect(result.summary).toContain('- passed `migration`');
     expect(uploaded('publication-held.json')).toBeNull();
     expect(calls().filter(isWrite)).toEqual([]);
@@ -690,7 +690,7 @@ describe('publication-gates.mjs early', () => {
   it('publishes an alpha draft that adds migrations and reports the count in the summary', () => {
     const migration = scenario({ migrations: 3, hold: null });
     const result = migration.run(early);
-    expect(result.output).toMatch(/^held=\nskip=\ncolab_sha=[a-f0-9]{40}\ncolab_started=\d{13}\n$/);
+    expect(result.output).toMatch(/^held=\nskip=\npage_sha=[a-f0-9]{40}\npage_started=\d{13}\n$/);
     expect(result.summary).toContain(`${MIGRATIONS} has 3 migrations, 2 in v5.0.0-alpha.8`);
     expect(migration.uploaded('publication-held.json')).toBeNull();
   });
@@ -712,7 +712,7 @@ describe('publication-gates.mjs early', () => {
     const fixture = scenario({ failedCut: 'migration', draftTag: 'v5.0.0-alpha.10', hold: null });
     const result = fixture.run(['early', '--product', 'cli', '--tag', 'v5.0.0-alpha.10']);
     expect(result.status, result.stderr).toBe(0);
-    expect(result.output).toMatch(/^held=\nskip=\ncolab_sha=[a-f0-9]{40}\ncolab_started=\d{13}\n$/);
+    expect(result.output).toMatch(/^held=\nskip=\npage_sha=[a-f0-9]{40}\npage_started=\d{13}\n$/);
     expect(result.summary).toContain(`${MIGRATIONS} has 3 migrations, 2 in v5.0.0-alpha.8`);
     expect(fixture.uploaded('publication-held.json')).toBeNull();
   });
@@ -798,15 +798,15 @@ describe('publication-gates.mjs dry', () => {
     [[{}], 'would pass: https://github.test/wkh237/tmt/actions/runs/9000 (attempt 1) passed'],
     [[{ conclusion: 'failure' }], 'would hold: https://github.test/wkh237/tmt/actions/runs/9000'],
     [[{ status: 'in_progress', conclusion: null }], 'still running: https://github.test/'],
-    [[], 'would hold: no release-dispatched Colab browser run exists'],
+    [[], 'would hold: no release-dispatched Pages browser run exists'],
   ] as const)(
-    'reports the Colab lookup for runs %j and never holds a rehearsal on it',
+    'reports the Pages lookup for runs %j and never holds a rehearsal on it',
     (runs, line) => {
-      const fixture = scenario({ hold: null, colab: [...runs] });
+      const fixture = scenario({ hold: null, page: [...runs] });
       publishAfterCheckout(fixture);
       const result = fixture.run(dry(fixture.candidate));
       expect(result.status, result.stderr).toBe(0);
-      expect(result.summary).toContain(`- reported, never held in a rehearsal: \`colab\` ${line}`);
+      expect(result.summary).toContain(`- reported, never held in a rehearsal: \`page\` ${line}`);
       expect(fixture.calls().filter(isWrite)).toEqual([]);
     }
   );
@@ -972,7 +972,7 @@ describe('publication-gates.mjs early --release-hold', () => {
     const result = run([...early, '--release-hold']);
     expect(result.status, result.stderr).toBe(0);
     expect(result.output).toMatch(
-      /^held=\nskip=migration\ncolab_sha=[a-f0-9]{40}\ncolab_started=\d{13}\n$/
+      /^held=\nskip=migration\npage_sha=[a-f0-9]{40}\npage_started=\d{13}\n$/
     );
     expect(result.summary).toContain('- skipped `migration`');
     expect(uploaded('publication-held.json')).toBeNull();
@@ -992,7 +992,7 @@ describe('publication-gates.mjs early --release-hold', () => {
   it('reports the upgrade gate as the one to skip, without running a gate of its own', () => {
     const { run } = scenario({ hold: { gate: 'upgrade', reason: 'predates' } });
     expect(run([...early, '--release-hold']).output).toMatch(
-      /^held=\nskip=upgrade\ncolab_sha=[a-f0-9]{40}\ncolab_started=\d{13}\n$/
+      /^held=\nskip=upgrade\npage_sha=[a-f0-9]{40}\npage_started=\d{13}\n$/
     );
   });
 
@@ -1004,16 +1004,16 @@ describe('publication-gates.mjs early --release-hold', () => {
   });
 });
 
-describe('publication-gates.mjs colab', () => {
-  const colab = ['colab', '--product', 'cli', '--tag', 'v5.0.0-alpha.9'];
+describe('publication-gates.mjs page', () => {
+  const page = ['page', '--product', 'cli', '--tag', 'v5.0.0-alpha.9'];
 
   it('holds a successful run in which a cut job was skipped', () => {
     const { run, candidate } = scenario({
       hold: null,
-      colabSkippedJob: 'Colab native served specs (Chromium)',
+      colabSkippedJob: 'Pages native served specs (Chromium)',
     });
-    const outcome = run([...colab, '--sha', candidate, '--started', String(Date.now())]);
-    expect(outcome.output).toContain('colab_result=failure');
+    const outcome = run([...page, '--sha', candidate, '--started', String(Date.now())]);
+    expect(outcome.output).toContain('page_result=failure');
     expect(outcome.output).toContain('concluded skipped');
   });
 
@@ -1021,8 +1021,8 @@ describe('publication-gates.mjs colab', () => {
     'rejects a missing, malformed or future early timestamp %s without reading GitHub',
     (started) => {
       const { run, calls, candidate } = scenario({ hold: null });
-      const outcome = run([...colab, '--sha', candidate, '--started', started]);
-      expect(outcome.output).toContain('colab_result=failure');
+      const outcome = run([...page, '--sha', candidate, '--started', started]);
+      expect(outcome.output).toContain('page_result=failure');
       expect(calls()).toEqual([]);
     }
   );
@@ -1034,14 +1034,14 @@ describe('publication-gates.mjs colab', () => {
     [[{ attempt: 3 }], 'failure', 'passed only after more than the one rerun'],
     [[{ conclusion: 'failure' }], 'failure', '/runs/9000 (attempt 1) concluded failure'],
     [[{ conclusion: 'cancelled' }], 'failure', 'concluded cancelled'],
-    [[], 'failure', 'no release-dispatched Colab browser run exists'],
+    [[], 'failure', 'no release-dispatched Pages browser run exists'],
     // The newest run decides.
     [[{}, { conclusion: 'failure' }], 'failure', '/runs/9001 (attempt 1) concluded failure'],
   ] as const)('reads the draft commit runs %j as %s', (runs, result, reason) => {
-    const { run, calls, candidate } = scenario({ hold: null, colab: [...runs] });
+    const { run, calls, candidate } = scenario({ hold: null, page: [...runs] });
     // Even if upgrade proof outlasts the wait window, a completed verdict still decides.
     const outcome = run([
-      ...colab,
+      ...page,
       '--sha',
       candidate,
       '--started',
@@ -1050,7 +1050,7 @@ describe('publication-gates.mjs colab', () => {
     // One run listing; only a run that would pass has its jobs read, once.
     expect(calls()).toHaveLength(result === 'success' ? 2 : 1);
     expect(outcome.status, outcome.stderr).toBe(0);
-    expect(outcome.output).toMatch(new RegExp(`^colab_result=${result}\ncolab_reason=.*\n$`));
+    expect(outcome.output).toMatch(new RegExp(`^page_result=${result}\npage_reason=.*\n$`));
     expect(outcome.output).toContain(reason);
     // It only reads: no run is started, rerun or cancelled.
     const workflowCalls = calls().filter((call) => call.join(' ').includes('/actions/'));
@@ -1065,34 +1065,34 @@ describe('publication-gates.mjs finish', () => {
     'holds even a passing verdict for missing or changed draft SHA %s',
     (sha) => {
       const { run, uploaded, publication } = scenario({ hold: null });
-      expect(run(finish('success', 'proved', ['--sha', sha])).output).toBe('held=colab\n');
+      expect(run(finish('success', 'proved', ['--sha', sha])).output).toBe('held=page\n');
       expect(uploaded('publication-held.json')).toMatchObject({
-        gate: 'colab',
+        gate: 'page',
         reason: expect.stringContaining('draft commit'),
       });
       expect(publication).toThrow('is held');
     }
   );
 
-  it('holds at the Colab gate before the upgrade gate, naming the run', () => {
+  it('holds at the Pages gate before the upgrade gate, naming the run', () => {
     const { run, uploaded } = scenario({ hold: null });
     const reason = 'https://github.test/wkh237/tmt/actions/runs/9000 (attempt 1) concluded failure';
     const result = run(
-      finish('success', 'proved', ['--colab-result', 'failure', '--colab-reason', reason])
+      finish('success', 'proved', ['--page-result', 'failure', '--page-reason', reason])
     );
-    expect(result.output).toBe('held=colab\n');
-    expect(uploaded('publication-held.json')).toMatchObject({ gate: 'colab', reason });
-    expect(result.summary).toContain(`- FAILED \`colab\`: ${reason}`);
+    expect(result.output).toBe('held=page\n');
+    expect(uploaded('publication-held.json')).toMatchObject({ gate: 'page', reason });
+    expect(result.summary).toContain(`- FAILED \`page\`: ${reason}`);
     expect(result.summary).not.toContain('`upgrade`');
   });
 
-  it('holds when the Colab gate did not run, and skips only the gate a released hold names', () => {
+  it('holds when the Pages gate did not run, and skips only the gate a released hold names', () => {
     const { run, uploaded } = scenario({ hold: null });
-    expect(run(finish('success', 'proved', ['--colab-result', ''])).output).toBe('held=colab\n');
-    expect(uploaded('publication-held.json')?.reason).toBe('the Colab browser gate did not run');
-    const released = run(finish('success', 'proved', ['--colab-result', '', '--skip', 'colab']));
+    expect(run(finish('success', 'proved', ['--page-result', ''])).output).toBe('held=page\n');
+    expect(uploaded('publication-held.json')?.reason).toBe('the Pages browser gate did not run');
+    const released = run(finish('success', 'proved', ['--page-result', '', '--skip', 'page']));
     expect(released.output).toContain('held=\n');
-    expect(released.summary).toContain('- skipped `colab`');
+    expect(released.summary).toContain('- skipped `page`');
     expect(released.summary).toContain('- passed `upgrade`');
   });
 
@@ -1153,16 +1153,16 @@ describe('publication-gates.mjs finish', () => {
 // Planner selection and gate effects are separate evidence: a planned rerun cannot publish
 // until early and upgrade proof pass, and failure must not rewrite the original marker.
 describe('held-draft rerun publication decisions', () => {
-  it('retains the original hold on a rerun without Colab evidence', () => {
+  it('retains the original hold on a rerun without Pages evidence', () => {
     const { run, calls, publication } = scenario({
-      hold: { gate: 'colab', reason: 'original failure' },
+      hold: { gate: 'page', reason: 'original failure' },
     });
     const planned = run([...early, '--rerun']);
-    expect(planned.output).toContain('rerun_gate=colab\ncolab_sha=');
+    expect(planned.output).toContain('rerun_gate=page\npage_sha=');
     const decision = run(
-      finish('success', 'proved', ['--rerun-gate', 'colab', '--colab-result', ''])
+      finish('success', 'proved', ['--rerun-gate', 'page', '--page-result', ''])
     );
-    expect(decision.output).toContain('held=colab\n');
+    expect(decision.output).toContain('held=page\n');
     expect(calls().filter(isWrite)).toEqual([]);
     expect(publication).toThrow('is held');
   });

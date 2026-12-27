@@ -18,7 +18,7 @@ const app = process.env.COLAB_SERVE_APP_DIR ?? checkout;
 const embedded = process.env.COLAB_SERVE_EMBEDDED === '1';
 const binary =
   process.env.COLAB_SERVE_EXECUTABLE ??
-  fileURLToPath(new URL('../../../../../go/bin/tmt-colab', import.meta.url));
+  fileURLToPath(new URL('../../../../../go/bin/tmt-page', import.meta.url));
 const mount = '/r/abcd/x/colab/';
 // Component-only hosts may skip; the PR-selected native lane must fail if its binary is missing.
 test.beforeEach(() => {

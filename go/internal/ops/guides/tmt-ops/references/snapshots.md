@@ -176,7 +176,7 @@ recipient, with the recipient and source rechecked at submission. Esc returns to
 the list with the message draft kept; empty input sends nothing.
 Every workspace message input completes acquired agent and squad references with
 the shared fuzzy matcher. Matching characters are bold; accepting a reference
-inserts text only and never changes the recipient. Colab pages are not candidates.
+inserts text only and never changes the recipient. Pages are not candidates.
 Member Rename defaults to `r` in the Agents list only;
 its reviewed UUID and exact current name must still match before Core changes the name.
 

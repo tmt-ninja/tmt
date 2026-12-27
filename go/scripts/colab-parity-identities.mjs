@@ -10,11 +10,11 @@ import {
 
 const app = fileURLToPath(new URL('../../extensions/tmt-colab/typescript/app/', import.meta.url));
 export function acceptanceCasesPerShard(count) {
-  // go.yml's four-shard split uses colab-browser.yml's weights, refitted for its eight shards
+  // go.yml's four-shard split uses page-browser.yml's weights, refitted for its eight shards
   // (#7481). Counts come from Playwright discovery including agent pages and Related navigation.
   if (count === 4) return [110, 39, 58, 52];
   if (count === 6) return [63, 14, 43, 37, 68, 34];
-  throw new Error('Expected four or six Colab acceptance shards');
+  throw new Error('Expected four or six Pages acceptance shards');
 }
 
 export function acceptancePartitions(count) {

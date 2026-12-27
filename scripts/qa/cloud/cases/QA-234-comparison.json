@@ -2,7 +2,7 @@
   "id": "QA-234",
   "title": "A comparison without a decision becomes one table",
   "group": "understanding",
-  "area": "colab",
+  "area": "page",
   "severity": "medium",
   "origin": [
     8858

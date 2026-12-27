@@ -1,5 +1,5 @@
-name: Colab browser verification
-run-name: ${{ inputs.release_cut && format('Colab pinned release cut {0}', inputs.release_cut) || '' }}
+name: Pages browser verification
+run-name: ${{ inputs.release_cut && format('Pages pinned release cut {0}', inputs.release_cut) || '' }}
 
 # Advisory evidence for L1 acceptance and the app component specs; never part of the required CI aggregates.
 # Release cuts dispatch the Linux suite for the exact cut SHA, isolated by run ID. An alpha cut runs
@@ -27,7 +27,7 @@ permissions: {}
 
 jobs:
   changes:
-    name: Select affected Colab browser checks
+    name: Select affected Pages browser checks
     # Adding the acceptance label reads the selection too, so a selected head never runs twice.
     if: github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance')
     concurrency:
@@ -97,7 +97,7 @@ jobs:
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   colab-browser:
-    name: Colab browser (${{ github.event_name == 'pull_request' && 'Chromium' || 'Chromium, Firefox; WebKitGTK refusal' }})
+    name: Pages browser (${{ github.event_name == 'pull_request' && 'Chromium' || 'Chromium, Firefox; WebKitGTK refusal' }})
     needs: changes
     concurrency:
       group: colab-browser-interop-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}
@@ -221,7 +221,7 @@ jobs:
           key: ${{ steps.browsers.outputs.cache-primary-key }}
 
   colab-webkit-macos:
-    name: Colab WebKit conformance (macOS)
+    name: Pages WebKit conformance (macOS)
     if: github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
     concurrency:
       group: colab-browser-webkit-macos-${{ github.ref }}
@@ -280,7 +280,7 @@ jobs:
           key: ${{ steps.browsers.outputs.cache-primary-key }}
 
   colab-app:
-    name: Colab app component specs (Chromium, shard ${{ matrix.shard }}/${{ strategy.job-total }})
+    name: Pages app component specs (Chromium, shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: changes
     concurrency:
       group: colab-browser-app-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}-${{ matrix.shard }}
@@ -359,7 +359,7 @@ jobs:
 
   # One job builds what the served and acceptance jobs run; they download it and check its digests.
   colab-binaries:
-    name: Colab real executables (built once)
+    name: Pages real executables (built once)
     needs: changes
     if: >-
       !cancelled() && (!inputs.release_cut || needs.changes.result == 'success') && (
@@ -395,12 +395,12 @@ jobs:
       - name: Build all three real executables once
         # The release and its acceptance shards use the same Go products.
         run: |
-          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
-          sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab-unpackaged-page-store-on "$(cat go/internal/colabcmd/VERSION)"
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-page "$(cat go/internal/colabcmd/VERSION)"
+          sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-colab/typescript/app/dist go/bin/tmt-page-unpackaged-page-store-on "$(cat go/internal/colabcmd/VERSION)"
           sh go/scripts/build-cli.sh go/bin/tmt
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,networkcolab -o bin/tmt-remote-unpackaged-network-colab ./cmd/tmt-remote)
-          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,colabshare -o bin/tmt-colab-unpackaged-share ./cmd/tmt-colab)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,colabshare -o bin/tmt-page-unpackaged-share ./cmd/tmt-colab)
       - name: Build Core's interpreted provider fixture and the proxy stand-in
         working-directory: go
         run: |
@@ -411,8 +411,8 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/colab-binaries"
           mkdir -p "$out/real-binaries/examples"
-          cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab "$out/real-binaries/"
-          cp go/bin/tmt-colab-unpackaged-page-store-on go/bin/tmt-colab-unpackaged-share go/bin/tmt-remote-unpackaged-network-colab "$out/real-binaries/"
+          cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-page "$out/real-binaries/"
+          cp go/bin/tmt-page-unpackaged-page-store-on go/bin/tmt-page-unpackaged-share go/bin/tmt-remote-unpackaged-network-colab "$out/real-binaries/"
           cp go/bin/examples/provider-script-fixture go/bin/examples/serve-proxy-fixture "$out/real-binaries/examples/"
           cp -R extensions/tmt-colab/typescript/app/dist "$out/app-dist"
           (cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"
@@ -425,7 +425,7 @@ jobs:
           retention-days: 1
 
   colab-served:
-    name: Colab native served specs (Chromium)
+    name: Pages native served specs (Chromium)
     needs: [changes, colab-binaries]
     if: >-
       !cancelled() && needs.colab-binaries.result == 'success' &&
@@ -442,7 +442,7 @@ jobs:
       TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
       # The isolated door runs the verified executables from the shared artifact.
       TMT_REMOTE_BINARY: ${{ github.workspace }}/go/bin/real-binaries/tmt-remote
-      TMT_COLAB_BINARY: ${{ github.workspace }}/go/bin/real-binaries/tmt-colab
+      TMT_COLAB_BINARY: ${{ github.workspace }}/go/bin/real-binaries/tmt-page
     steps:
       - uses: actions/checkout@v4
         with:
@@ -482,11 +482,11 @@ jobs:
           cp -R "$src/real-binaries" go/bin/real-binaries
           cp -R "$src/app-dist" extensions/tmt-colab/typescript/app/dist
           # Artifacts drop the executable bit.
-          chmod 0755 go/bin/real-binaries/tmt go/bin/real-binaries/tmt-remote go/bin/real-binaries/tmt-colab go/bin/real-binaries/tmt-colab-unpackaged-page-store-on go/bin/real-binaries/tmt-colab-unpackaged-share go/bin/real-binaries/tmt-remote-unpackaged-network-colab go/bin/real-binaries/examples/provider-script-fixture go/bin/real-binaries/examples/serve-proxy-fixture
+          chmod 0755 go/bin/real-binaries/tmt go/bin/real-binaries/tmt-remote go/bin/real-binaries/tmt-page go/bin/real-binaries/tmt-page-unpackaged-page-store-on go/bin/real-binaries/tmt-page-unpackaged-share go/bin/real-binaries/tmt-remote-unpackaged-network-colab go/bin/real-binaries/examples/provider-script-fixture go/bin/real-binaries/examples/serve-proxy-fixture
       # The share service is behind a build tag (#8980), so it has an executable of its own.
       - name: Run the browser against the real share service
         env:
-          COLAB_SHARE_BIN: ${{ github.workspace }}/go/bin/real-binaries/tmt-colab-unpackaged-share
+          COLAB_SHARE_BIN: ${{ github.workspace }}/go/bin/real-binaries/tmt-page-unpackaged-share
           COLAB_SHARE_APP: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match test:share --output "$RUNNER_TEMP/colab-served-results/share-traces"
@@ -497,7 +497,7 @@ jobs:
           BROWSER: /usr/bin/true
           COLAB_SERVE_REQUIRED: '1'
           COLAB_SERVE_EMBEDDED: '1'
-          COLAB_SERVE_EXECUTABLE: ${{ github.workspace }}/go/bin/real-binaries/tmt-colab
+          COLAB_SERVE_EXECUTABLE: ${{ github.workspace }}/go/bin/real-binaries/tmt-page
           COLAB_SERVE_APP_DIR: ${{ runner.temp }}/colab-served-app
           COLAB_CAPTURE_DIR: ${{ runner.temp }}/colab-served-results/captures
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/colab-served-results/results.json
@@ -525,7 +525,7 @@ jobs:
           retention-days: 7
 
   colab-acceptance:
-    name: Colab real-binary ${{ matrix.shard == 'smoke' && 'smoke (Chromium)' || format('acceptance (Chromium, shard {0}/8)', matrix.shard) }}
+    name: Pages real-binary ${{ matrix.shard == 'smoke' && 'smoke (Chromium)' || format('acceptance (Chromium, shard {0}/8)', matrix.shard) }}
     needs: [changes, colab-binaries]
     if: >-
       !cancelled() && needs.colab-binaries.result == 'success' && (
@@ -593,7 +593,7 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           printf 'pr-head: %s\ntested-merge: %s\n' "$PR_HEAD_SHA" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/colab-acceptance-results/tested-head.txt"
-          (cd go/bin/real-binaries && sha256sum tmt tmt-remote tmt-colab examples/provider-script-fixture) > "$RUNNER_TEMP/colab-acceptance-results/binaries.sha256"
+          (cd go/bin/real-binaries && sha256sum tmt tmt-remote tmt-page examples/provider-script-fixture) > "$RUNNER_TEMP/colab-acceptance-results/binaries.sha256"
           find extensions/tmt-colab/typescript/app/dist -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/colab-acceptance-results/assets.sha256"
       - name: Run this shard of the real-binary suite with one worker
         working-directory: typescript
@@ -629,7 +629,7 @@ jobs:
           retention-days: 7
 
   colab-stress:
-    name: Colab nightly real-binary stress (Chromium)
+    name: Pages nightly real-binary stress (Chromium)
     needs: colab-binaries
     if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04

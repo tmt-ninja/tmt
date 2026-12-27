@@ -87,7 +87,7 @@ function references(path, bytes, info) {
 }
 
 // Keep the team site, all generated blog routes/data and only their reachable shared assets.
-// Home, locale Homes, chapter redirects and Colab never become traversal roots.
+// Home, locale Homes, chapter redirects and the landing page for Pages never become traversal roots.
 function reachableFiles(files, info) {
   const kept = new Set(Object.keys(files).filter((path) => path.startsWith("blog/")));
   kept.add("index.html");

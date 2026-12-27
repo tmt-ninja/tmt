@@ -95,6 +95,6 @@ test('a chunk that is gone leaves the text and says to reload', async ({ page })
   const frame = await start(page);
   await expect(frame.getByRole('heading', { name: 'Pinned page' })).toBeVisible();
   await expect(frame.getByRole('alert')).toHaveText(
-    'This page’s components could not load. Reload Colab to show them.',
+    'This page’s components could not load. Reload Pages to show them.',
   );
 });

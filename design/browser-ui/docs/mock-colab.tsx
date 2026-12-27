@@ -26,7 +26,7 @@ import { colabMockBase, guiRoot } from './routes.js';
 const base = colabMockBase;
 const colab: ShellModule = {
   extension: 'colab',
-  rail: { label: 'Colab', icon: 'file-text', path: `${base}`, order: 100 },
+  rail: { label: 'Pages', icon: 'file-text', path: `${base}`, order: 100 },
   menu: [],
   settings: [],
   needsYou: 4,
@@ -109,7 +109,7 @@ function buildMenu(current: string, withShortcuts: boolean, needs: boolean): She
     icon: entry.id === 'all' ? 'list' : 'bookmark',
   });
   return {
-    title: 'Colab',
+    title: 'Pages',
     groups: [
       { items: [item({ id: 'all', label: 'All pages', href: base, total: 99, needsYou: 16 })] },
       {
@@ -120,7 +120,7 @@ function buildMenu(current: string, withShortcuts: boolean, needs: boolean): She
     ],
     settings: {
       id: 'settings',
-      label: 'Colab settings',
+      label: 'Pages settings',
       icon: 'settings',
       href: `${base}/settings`,
       current: current === 'settings',

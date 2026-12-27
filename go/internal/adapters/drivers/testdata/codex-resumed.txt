@@ -1,0 +1,13 @@
+› Do not use any tool. Answer with exactly this and nothing else: example
+
+• example
+
+  Worked for 2s • 07:17
+
+  Local  ⌃x b cycle
+
+──────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+──────────────────────────────────────────────────────────────────────
+  GPT-6.3 Astra low fast · ~/dev/example · Approve for me · Context 0% used · weekly 45% left
+  ← for agents · ? for shortcuts                                                              ⚠ 8 warnings · f2 to view

@@ -17,7 +17,7 @@ on:
           - ops
           - driver-herdr
           - remote
-          - colab
+          - page
           - digest
       tag:
         description: Exact allocated draft tag to build and publish (turn prepare off)
@@ -119,7 +119,7 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     permissions:
       # Granted to the jobs of the called workflow that upload to the draft, hold it, read its
-      # commit's checks and the Colab dispatch. Publication and everything after it are below.
+      # commit's checks and the Pages dispatch. Publication and everything after it are below.
       contents: write
       actions: read
       pull-requests: read

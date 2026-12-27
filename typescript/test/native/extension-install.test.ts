@@ -61,8 +61,8 @@ function storeInsideHome(sandbox: { home: string; env: NodeJS.ProcessEnv }): str
   return path.join(config, 'tmt');
 }
 
-const CANONICAL_COLAB_SKILL = readFileSync(
-  new URL('../../../extensions/tmt-colab/skills/tmt-colab/SKILL.md', import.meta.url),
+const CANONICAL_PAGE_SKILL = readFileSync(
+  new URL('../../../extensions/tmt-colab/skills/tmt-page/SKILL.md', import.meta.url),
   'utf8'
 );
 
@@ -79,13 +79,13 @@ let sharedArtifacts!: {
   remoteV009: ArtifactFixture;
   remoteMinTooNew: ArtifactFixture;
   remoteMinOk: ArtifactFixture;
-  colabV1: ArtifactFixture;
-  colabV2: ArtifactFixture;
-  colabUses: ArtifactFixture;
-  colabCanonicalV1: ArtifactFixture;
-  colabCanonicalV2: ArtifactFixture;
-  colabCanonicalV3: ArtifactFixture;
-  colabCanonicalV4: ArtifactFixture;
+  pageV1: ArtifactFixture;
+  pageV2: ArtifactFixture;
+  pageUses: ArtifactFixture;
+  pageCanonicalV1: ArtifactFixture;
+  pageCanonicalV2: ArtifactFixture;
+  pageCanonicalV3: ArtifactFixture;
+  pageCanonicalV4: ArtifactFixture;
 };
 
 beforeAll(async () => {
@@ -94,7 +94,7 @@ beforeAll(async () => {
     key: string,
     version: string,
     suffix: Uint8Array,
-    product: 'ops' | 'remote' | 'colab',
+    product: 'ops' | 'remote' | 'page',
     skills: Record<string, string> = {},
     uses?: string
   ) => {
@@ -117,7 +117,7 @@ beforeAll(async () => {
             },
       ],
     });
-  const updatedBytes = `${CANONICAL_COLAB_SKILL}\nUpdated installation fixture.\n`;
+  const updatedBytes = `${CANONICAL_PAGE_SKILL}\nUpdated installation fixture.\n`;
   const [
     opsV1,
     opsV009,
@@ -129,13 +129,13 @@ beforeAll(async () => {
     remoteV009,
     remoteMinTooNew,
     remoteMinOk,
-    colabV1,
-    colabV2,
-    colabUses,
-    colabCanonicalV1,
-    colabCanonicalV2,
-    colabCanonicalV3,
-    colabCanonicalV4,
+    pageV1,
+    pageV2,
+    pageUses,
+    pageCanonicalV1,
+    pageCanonicalV2,
+    pageCanonicalV3,
+    pageCanonicalV4,
   ] = await Promise.all([
     build('ops-v1', '0.1.0-alpha.1', new Uint8Array(), 'ops'),
     build('ops-v009', '0.0.9-alpha.1', new Uint8Array(), 'ops'),
@@ -162,20 +162,20 @@ beforeAll(async () => {
       usesDecl('>=999.0.0')
     ),
     build('remote-min-ok', '0.1.0-alpha.2', new Uint8Array(), 'remote', {}, usesDecl('>=0.0.1')),
-    build('colab-v1', '0.1.0-alpha.1', new Uint8Array(), 'colab'),
-    build('colab-v2', '0.1.0-alpha.2', new Uint8Array([1]), 'colab'),
-    build('colab-uses', '0.1.0-alpha.1', new Uint8Array(), 'colab', {}, usesDecl()),
-    build('colab-canon-1', '0.1.0-alpha.1', new Uint8Array(), 'colab', {
-      'tmt-colab/SKILL.md': CANONICAL_COLAB_SKILL,
+    build('page-v1', '0.1.0-alpha.1', new Uint8Array(), 'page'),
+    build('page-v2', '0.1.0-alpha.2', new Uint8Array([1]), 'page'),
+    build('page-uses', '0.1.0-alpha.1', new Uint8Array(), 'page', {}, usesDecl()),
+    build('page-canon-1', '0.1.0-alpha.1', new Uint8Array(), 'page', {
+      'tmt-page/SKILL.md': CANONICAL_PAGE_SKILL,
     }),
-    build('colab-canon-2', '0.1.0-alpha.2', new Uint8Array(), 'colab', {
-      'tmt-colab/SKILL.md': updatedBytes,
+    build('page-canon-2', '0.1.0-alpha.2', new Uint8Array(), 'page', {
+      'tmt-page/SKILL.md': updatedBytes,
     }),
-    build('colab-canon-3', '0.1.0-alpha.3', new Uint8Array(), 'colab', {
-      'tmt-colab/SKILL.md': CANONICAL_COLAB_SKILL,
+    build('page-canon-3', '0.1.0-alpha.3', new Uint8Array(), 'page', {
+      'tmt-page/SKILL.md': CANONICAL_PAGE_SKILL,
     }),
-    build('colab-canon-4', '0.1.0-alpha.4', new Uint8Array(), 'colab', {
-      'tmt-colab/SKILL.md': updatedBytes,
+    build('page-canon-4', '0.1.0-alpha.4', new Uint8Array(), 'page', {
+      'tmt-page/SKILL.md': updatedBytes,
     }),
   ]);
   sharedArtifacts = {
@@ -189,13 +189,13 @@ beforeAll(async () => {
     remoteV009,
     remoteMinTooNew,
     remoteMinOk,
-    colabV1,
-    colabV2,
-    colabUses,
-    colabCanonicalV1,
-    colabCanonicalV2,
-    colabCanonicalV3,
-    colabCanonicalV4,
+    pageV1,
+    pageV2,
+    pageUses,
+    pageCanonicalV1,
+    pageCanonicalV2,
+    pageCanonicalV3,
+    pageCanonicalV4,
   };
   sharedHashes = Object.values(sharedArtifacts).flatMap((artifact) =>
     [artifact.archive, artifact.manifest].map((filePath) => ({
@@ -420,9 +420,9 @@ describe('tmt extension install surface', () => {
       };
       expect(listed.extensions.every((extension) => !extension.installed)).toBe(true);
       expect(listed.extensions.map((extension) => extension.name).sort()).toEqual([
-        'colab',
         'digest',
         'ops',
+        'page',
         'remote',
       ]);
       expectError(
@@ -432,16 +432,17 @@ describe('tmt extension install surface', () => {
     });
   });
 
-  it.each(['remote', 'colab'] as const)(
+  it.each(['remote', 'page'] as const)(
     'installs and upgrades %s without starting it or modifying its private state',
     async (name) => {
       await withSandbox(async (sandbox) => {
         const prefix = path.join(sandbox.root, `${name} prefix`);
-        const extensionState = path.join(sandbox.globalDir, name);
+        const dataName = name === 'page' ? 'colab' : name;
+        const extensionState = path.join(sandbox.globalDir, dataName);
         mkdirSync(extensionState, { recursive: true });
         writeFileSync(path.join(extensionState, 'machine.key'), 'retained key');
-        writeFileSync(path.join(extensionState, `${name}.db`), 'retained grants');
-        const first = name === 'remote' ? sharedArtifacts.remoteV1 : sharedArtifacts.colabV1;
+        writeFileSync(path.join(extensionState, `${dataName}.db`), 'retained grants');
+        const first = name === 'remote' ? sharedArtifacts.remoteV1 : sharedArtifacts.pageV1;
         const cli = (args: string[]) =>
           runCli(sandbox, [...args, '--json'], { deadlineMs: INSTALL_PROCESS_BUDGET_MS });
         const install = (artifact: ArtifactFixture, yes: boolean) =>
@@ -474,7 +475,7 @@ describe('tmt extension install surface', () => {
         );
         expect(parseWholeStdout(await install(first, true))).toMatchObject({ changed: false });
         const oldRelease = realpathSync(path.join(prefix, `lib/tmt-${name}/current`));
-        const candidate = name === 'remote' ? sharedArtifacts.remoteV2 : sharedArtifacts.colabV2;
+        const candidate = name === 'remote' ? sharedArtifacts.remoteV2 : sharedArtifacts.pageV2;
         const upgraded = await install(candidate, true);
         expect(upgraded.status, upgraded.stdout + upgraded.stderr).toBe(0);
         expect(parseWholeStdout(upgraded)).toMatchObject({
@@ -495,7 +496,7 @@ describe('tmt extension install surface', () => {
           name,
           official: true,
           missing: false,
-          dependencies: name === 'colab' ? ['remote'] : [],
+          dependencies: name === 'page' ? ['remote'] : [],
           installed: true,
           version: '0.1.0-alpha.2',
           channel: 'alpha',
@@ -514,7 +515,7 @@ describe('tmt extension install surface', () => {
         expect(existsSync(path.join(prefix, `bin/tmt-${name}`))).toBe(false);
         expect(existsSync(path.join(prefix, `lib/tmt-${name}/releases`))).toBe(true);
         expect(readFileSync(path.join(extensionState, 'machine.key'), 'utf8')).toBe('retained key');
-        expect(readFileSync(path.join(extensionState, `${name}.db`), 'utf8')).toBe(
+        expect(readFileSync(path.join(extensionState, `${dataName}.db`), 'utf8')).toBe(
           'retained grants'
         );
         expect(existsSync(path.join(extensionState, 'control.sock'))).toBe(false);
@@ -610,7 +611,7 @@ describe('tmt extension install surface', () => {
             shadowedBy: [],
           },
           {
-            name: 'colab',
+            name: 'page',
             official: true,
             missing: true,
             dependencies: ['remote'],
@@ -618,7 +619,7 @@ describe('tmt extension install surface', () => {
             version: null,
             channel: null,
             pinned: null,
-            commands: ['tmt-colab'],
+            commands: ['tmt-page'],
             shadowedBy: [],
           },
           {
@@ -878,10 +879,10 @@ describe('tmt extension install surface', () => {
           },
         ],
       });
-      const install = async (product: 'colab' | 'remote', version: string, declared?: string) => {
+      const install = async (product: 'page' | 'remote', version: string, declared?: string) => {
         const artifact =
-          product === 'colab'
-            ? sharedArtifacts.colabUses
+          product === 'page'
+            ? sharedArtifacts.pageUses
             : version === '0.0.9-alpha.1'
               ? sharedArtifacts.remoteV009
               : declared === undefined && version === '0.1.0-alpha.1'
@@ -915,7 +916,7 @@ describe('tmt extension install surface', () => {
           name: string;
           uses?: UseRow[];
         }[];
-        return rows.find((row) => row.name === 'colab')!.uses![0];
+        return rows.find((row) => row.name === 'page')!.uses![0];
       };
       const answer = async (extension: string) =>
         JSON.parse(
@@ -930,7 +931,7 @@ describe('tmt extension install surface', () => {
           ).stdout
         );
 
-      await install('colab', '0.1.0-alpha.1', uses);
+      await install('page', '0.1.0-alpha.1', uses);
       expect(await listed()).toMatchObject({
         feature: 'browser-access',
         extension: 'remote',
@@ -939,7 +940,7 @@ describe('tmt extension install surface', () => {
         reason: 'missing',
         installed: null,
       });
-      expect(await answer('colab')).toMatchObject({
+      expect(await answer('page')).toMatchObject({
         available: false,
         reason: 'missing',
         hint: 'Browser access needs the Remote extension: tmt extension install remote --yes',
@@ -951,7 +952,7 @@ describe('tmt extension install surface', () => {
 
       await install('remote', '0.1.0-alpha.0');
       expect(await listed()).toMatchObject({ available: false, reason: 'tooOld' });
-      expect((await answer('colab')).hint).toContain('tmt extension upgrade remote --yes');
+      expect((await answer('page')).hint).toContain('tmt extension upgrade remote --yes');
 
       await install('remote', '0.1.0-alpha.2');
       expect(await listed()).toMatchObject({
@@ -959,7 +960,7 @@ describe('tmt extension install surface', () => {
         reason: null,
         installed: '0.1.0-alpha.2',
       });
-      expect(await answer('colab')).toMatchObject({ available: true, reason: null, hint: '' });
+      expect(await answer('page')).toMatchObject({ available: true, reason: null, hint: '' });
       expect((await answer('remote')).error.code).toBe('EXTENSION_USE_UNDECLARED');
 
       // Removal warns about what stops working and still needs consent.
@@ -967,11 +968,11 @@ describe('tmt extension install surface', () => {
       const message = (
         expectError(refused, 'EXTENSION_CONSENT_REQUIRED').error as { message: string }
       ).message;
-      expect(message).toContain("colab's Browser access");
+      expect(message).toContain("page's Browser access");
       const removed = await cli(['extension', 'rm', 'remote', '--yes']);
       expect(removed.status).toBe(0);
       expect(parseWholeStdout(removed)).toMatchObject({
-        affects: [{ extension: 'colab', feature: 'browser-access', label: 'Browser access' }],
+        affects: [{ extension: 'page', feature: 'browser-access', label: 'Browser access' }],
       });
       expect(await listed()).toMatchObject({ available: false, reason: 'missing' });
     });
@@ -1082,7 +1083,7 @@ describe('tmt extension install surface', () => {
         sandbox,
         '0.1.0-alpha.1',
         new Uint8Array(),
-        'colab',
+        'page',
         {},
         undefined,
         '{"version":1,"uses":[{"feature":"Browser Access"}]}'
@@ -1090,7 +1091,7 @@ describe('tmt extension install surface', () => {
       const refused = await cli([
         'extension',
         'install',
-        'colab',
+        'page',
         '--yes',
         '--channel',
         'alpha',
@@ -1104,7 +1105,7 @@ describe('tmt extension install surface', () => {
         name: string;
         installed: boolean;
       }[];
-      expect(rows.find((row) => row.name === 'colab')?.installed).toBe(false);
+      expect(rows.find((row) => row.name === 'page')?.installed).toBe(false);
     });
   }, 120_000);
 
@@ -1204,18 +1205,18 @@ describe('tmt extension install surface', () => {
     });
   }, 90_000);
 
-  it('installs canonical Colab skill bytes and replaces existing published names', async () => {
+  it('installs canonical Pages skill bytes and replaces existing published names', async () => {
     await withSandbox(async (sandbox) => {
-      const canonical = CANONICAL_COLAB_SKILL;
+      const canonical = CANONICAL_PAGE_SKILL;
       storeInsideHome(sandbox);
-      const prefix = path.join(sandbox.root, 'Colab skill prefix');
+      const prefix = path.join(sandbox.root, 'Pages skill prefix');
       const install = (input: ArtifactFixture, skills = true) =>
         runCli(
           sandbox,
           [
             'extension',
             'install',
-            'colab',
+            'page',
             '--yes',
             '--archive',
             input.archive,
@@ -1228,7 +1229,7 @@ describe('tmt extension install surface', () => {
           ],
           { deadlineMs: INSTALL_PROCESS_BUDGET_MS }
         );
-      const first = sharedArtifacts.colabCanonicalV1;
+      const first = sharedArtifacts.pageCanonicalV1;
       const accepted = await install(first);
       expect(accepted.status, accepted.stdout + accepted.stderr).toBe(0);
       expect((parseWholeStdout(accepted).skills as { status: string }).status).toBe('current');
@@ -1239,7 +1240,7 @@ describe('tmt extension install surface', () => {
       };
       expect(published.length).toBeGreaterThan(0);
       for (const item of published) {
-        expect(item.name).toBe('tmt-colab');
+        expect(item.name).toBe('tmt-page');
         expect(item.target.startsWith(sandbox.home)).toBe(true);
         expect(lstatSync(item.target).isSymbolicLink()).toBe(true);
         expect(readFileSync(path.join(item.target, 'SKILL.md'), 'utf8')).toBe(canonical);
@@ -1248,7 +1249,7 @@ describe('tmt extension install surface', () => {
         {
           ...sandbox,
           cli: {
-            executable: path.join(prefix, 'bin/tmt-colab'),
+            executable: path.join(prefix, 'bin/tmt-page'),
             args: [],
           },
         },
@@ -1258,7 +1259,7 @@ describe('tmt extension install surface', () => {
       expect(readout.stdout).toBe(canonical);
       expect(readout.stderr).toBe('');
       const updatedBytes = canonical + '\nUpdated installation fixture.\n';
-      const updated = await install(sharedArtifacts.colabCanonicalV2);
+      const updated = await install(sharedArtifacts.pageCanonicalV2);
       expect(updated.status, updated.stdout + updated.stderr).toBe(0);
       for (const item of published)
         expect(readFileSync(path.join(item.target, 'SKILL.md'), 'utf8')).toBe(updatedBytes);
@@ -1266,12 +1267,12 @@ describe('tmt extension install surface', () => {
       const conflict = published[0]!.target;
       unlinkSync(conflict);
       mkdirSync(conflict);
-      writeFileSync(path.join(conflict, 'SKILL.md'), 'User-owned Colab instructions.\n');
+      writeFileSync(path.join(conflict, 'SKILL.md'), 'User-owned Pages instructions.\n');
       const personal = path.join(path.dirname(conflict), 'personal-guidance');
       mkdirSync(personal);
       writeFileSync(path.join(personal, 'SKILL.md'), 'Personal instructions.');
       symlinkSync(personal, path.join(conflict, 'nested'));
-      const replaced = await install(sharedArtifacts.colabCanonicalV3);
+      const replaced = await install(sharedArtifacts.pageCanonicalV3);
       expect(replaced.status, replaced.stdout + replaced.stderr).toBe(0);
       expect(readFileSync(path.join(conflict, 'SKILL.md'), 'utf8')).toBe(canonical);
       const { backup } = (
@@ -1283,26 +1284,26 @@ describe('tmt extension install surface', () => {
         path.join(path.dirname(path.dirname(conflict)), '.tmt-skill-backups')
       );
       expect(readFileSync(path.join(backup!, 'SKILL.md'), 'utf8')).toBe(
-        'User-owned Colab instructions.\n'
+        'User-owned Pages instructions.\n'
       );
       expect(readFileSync(path.join(personal, 'SKILL.md'), 'utf8')).toBe('Personal instructions.');
       unlinkSync(conflict);
       symlinkSync(personal, conflict);
-      const relinked = await install(sharedArtifacts.colabCanonicalV4);
+      const relinked = await install(sharedArtifacts.pageCanonicalV4);
       expect(relinked.status, relinked.stdout + relinked.stderr).toBe(0);
       expect(readFileSync(path.join(conflict, 'SKILL.md'), 'utf8')).toBe(updatedBytes);
       expect(readFileSync(path.join(personal, 'SKILL.md'), 'utf8')).toBe('Personal instructions.');
       expect(
         readdirSync(path.join(path.dirname(path.dirname(conflict)), '.tmt-skill-backups'))
       ).toEqual([path.basename(backup!)]);
-      expect(readlinkSync(path.join(prefix, 'bin/tmt-colab'))).toBe(
-        '../lib/tmt-colab/current/tmt-colab'
+      expect(readlinkSync(path.join(prefix, 'bin/tmt-page'))).toBe(
+        '../lib/tmt-page/current/tmt-page'
       );
       const listed = await runCli(sandbox, ['extension', 'ls', '--prefix', prefix, '--json']);
       expect(listed.status, listed.stdout + listed.stderr).toBe(0);
       expect(parseWholeStdout(listed)).toMatchObject({
         extensions: expect.arrayContaining([
-          expect.objectContaining({ name: 'colab', installed: true, version: '0.1.0-alpha.4' }),
+          expect.objectContaining({ name: 'page', installed: true, version: '0.1.0-alpha.4' }),
         ]),
       });
       expect(existsSync(path.join(sandbox.globalDir, 'colab', 'door.sock'))).toBe(false);
@@ -1467,7 +1468,7 @@ describe('aggregate official upgrades', () => {
         const prefix = path.join(sandbox.root, 'native install prefix with spaces');
         const install = async (
           artifact: ArtifactFixture,
-          product: 'cli' | 'ops' | 'remote' | 'colab' | 'digest'
+          product: 'cli' | 'ops' | 'remote' | 'page' | 'digest'
         ) => {
           const result = await runCli(
             sandbox,
@@ -1496,7 +1497,7 @@ describe('aggregate official upgrades', () => {
         const cliArtifact = await createArtifact(sandbox, version);
         const cli = await install(cliArtifact, 'cli');
         const extensionReceipts = new Map<string, Buffer>();
-        for (const product of ['ops', 'remote', 'colab', 'digest'] as const) {
+        for (const product of ['ops', 'remote', 'page', 'digest'] as const) {
           const artifact = await createArtifact(
             sandbox,
             '0.1.0-alpha.1',
@@ -1525,9 +1526,9 @@ describe('aggregate official upgrades', () => {
             hint: 'tmt extension upgrade remote --unpin',
           },
           {
-            product: 'colab',
+            product: 'page',
             status: 'skippedPinned',
-            hint: 'tmt extension upgrade colab --unpin',
+            hint: 'tmt extension upgrade page --unpin',
           },
           {
             product: 'digest',
@@ -1548,7 +1549,7 @@ describe('aggregate official upgrades', () => {
           { product: 'cli', status: 'skippedPinned' },
           { product: 'ops', status: 'skippedPinned' },
           { product: 'remote', status: 'skippedPinned' },
-          { product: 'colab', status: 'skippedPinned' },
+          { product: 'page', status: 'skippedPinned' },
           { product: 'digest', status: 'skippedPinned' },
         ]);
         expect(readFileSync(retiredOffice, 'utf8')).toBe('not a managed installation');
@@ -1738,7 +1739,7 @@ describe('upgrade new-provider consent', () => {
       await withReleaseSandbox(async (sandbox) => {
         const prefix = path.join(sandbox.root, 'custom upgrade prefix');
         const version = (await runCli(sandbox, ['--version'])).stdout.trim();
-        for (const product of ['cli', 'ops', 'remote', 'colab', 'digest'] as const) {
+        for (const product of ['cli', 'ops', 'remote', 'page', 'digest'] as const) {
           const artifact = await createArtifact(
             sandbox,
             product === 'cli' ? version : '0.1.0-alpha.1',
@@ -1767,7 +1768,7 @@ describe('upgrade new-provider consent', () => {
           expect(installed.status, installed.stdout + installed.stderr).toBe(0);
         }
         const receipts = new Map(
-          ['cli', 'ops', 'remote', 'colab', 'digest'].map((product) => {
+          ['cli', 'ops', 'remote', 'page', 'digest'].map((product) => {
             const file = path.join(
               prefix,
               'lib',

@@ -1,3 +1,4 @@
+import { pageHome, pagePath } from '@tmt/browser-ui/shell';
 import { generatedId, requireValue } from '@tmt/colab-client';
 /** Parent chrome supplies only the mount address. Display hints and reader fragments
  * are never Ask inputs. The admitted page ID determines the signed short link. */
@@ -34,6 +35,8 @@ export function topicSelector(value: string): string | undefined {
   const upper = value.toUpperCase();
   return /^T-[0-9A-F]{4,32}$/.test(upper) ? upper : undefined;
 }
+/** What an address may name, in its canonical form: a page or a topic. */
+export const addressName = (value: string) => pageSelector(value) ?? topicSelector(value);
 /** The code that names one topic for certain: with all of its ID. */
 export const longTopicCode = (id: string) => `T-${id.replaceAll('-', '').toUpperCase()}`;
 /** What a listed page is called in an address. */
@@ -73,30 +76,31 @@ export function listedPage(pages: readonly ListedPage[], selector: string): stri
       : page.pageId.startsWith(selector) && selector.length >= (page.shortLength ?? 8),
   )?.pageId;
 }
-/** The short location of a page: `/p/<selector>` on its own origin, `/colab/p/<selector>` as a route
- * of the one TMT web app, where a click stays in the open document. */
-export function shortLocation(selector: string, shell: boolean): string {
-  requireValue([pageSelector, topicSelector].some((names) => names(selector) === selector));
-  return `${shell ? '/colab' : ''}/p/${selector}`;
+/** Named routes never enter the selector lookup. */
+export function addressSelector(pathname: string): string | undefined {
+  if (!pathname.startsWith(pageHome)) return undefined;
+  const raw = pathname.slice(pageHome.length);
+  if (pageHome === '/colab/' && raw.startsWith('p/')) return addressName(raw.slice(2));
+  return addressName(raw) ? raw : undefined;
 }
-/** The selector a short location names, as written: `/p/<selector>` anywhere, `/colab/p/<selector>`
- * only in the app. Callers canonicalize it with `pageSelector`. */
+
+export function shortLocation(selector: string): string {
+  requireValue(addressName(selector) === selector);
+  return pagePath(selector);
+}
+
+/** Authored links can predate the public address. Only the door redirects. */
 export function shortLocationPrefix(pathname: string, shell: boolean): string | undefined {
-  const match = (shell ? /^(?:\/colab)?\/p\/([0-9A-Za-z-]+)$/ : /^\/p\/([0-9A-Za-z-]+)$/).exec(
-    pathname,
+  return (
+    addressSelector(pathname) ??
+    (shell ? /^(?:\/colab)?\/p\/([0-9A-Za-z-]+)$/ : /^\/p\/([0-9A-Za-z-]+)$/).exec(pathname)?.[1]
   );
-  return match?.[1];
 }
-/** Whether a location may carry a thread in its fragment (`#t=`): the short location, which stays
- * in the address bar on a page's own origin, and inside the app either form of a page's address: its
- * work number (`/colab/p/W-116`) or its ID route. */
+
 export function carriesThreadFragment(pathname: string, shell: boolean): boolean {
+  if (addressSelector(pathname)) return true;
   return shell
-    ? /^\/colab\/(?:pages|short)\/[0-9a-f-]+$/.test(pathname) ||
-        (pathname.startsWith('/colab/p/') &&
-          [workNumber, topicSelector].some((names) =>
-            names(shortLocationPrefix(pathname, true) ?? ''),
-          ))
+    ? /^\/(?:page|colab)\/(?:pages|short)\/[0-9a-f-]+$/.test(pathname)
     : shortLocationPrefix(pathname, false) !== undefined;
 }
 export function shortPageUrl(origin: string, page: string, prefix: string): string {
@@ -106,5 +110,5 @@ export function shortPageUrl(origin: string, page: string, prefix: string): stri
   );
   const url = new URL(origin);
   requireValue(['http:', 'https:'].includes(url.protocol) && !url.username && !url.password);
-  return new URL(`/p/${prefix}`, url.origin).href;
+  return new URL(shortLocation(prefix), url.origin).href;
 }

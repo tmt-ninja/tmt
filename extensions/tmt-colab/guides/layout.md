@@ -1,6 +1,6 @@
 # Page layout
 
-Colab owns a page's frame: the column width, the side gutters and the vertical gap between
+The app controls each page's frame: the column width, the side gutters and the vertical gap between
 top-level blocks. You own the content: colours, type and the layout inside each block.
 
 ## Layouts
@@ -13,8 +13,8 @@ top-level blocks. You own the content: colours, type and the layout inside each 
 ## Choose at creation
 
 Follow the [HTML walkthrough](legacy-html.md). `canvas` needs `--reason`, one line saying why the
-page draws its own frame. Use `tmt colab page layout PAGE column` to change an existing page,
-and `tmt colab show PAGE --json` to inspect it. There is no way back to `freeform`.
+page draws its own frame. Use `tmt page layout PAGE column` to change an existing page,
+and `tmt page show PAGE --json` to inspect it. There is no way back to `freeform`.
 
 ## The frame
 
@@ -44,12 +44,12 @@ Both go on a top-level block. They are the only way to change the frame.
 </div>
 ```
 
-A `data-width="full"` block gets its horizontal padding from Colab, which puts its text on the
+A `data-width="full"` block gets its horizontal padding from Pages, which puts its text on the
 column. Put your own horizontal padding on a child element.
 
 ## What CSS may change
 
-Colab overrides these, even with `!important` in a stylesheet. On a top-level block: `width`,
+The app overrides these, even with `!important` in a stylesheet. On a top-level block: `width`,
 `min-width`, `max-width`, margins and the gap between blocks, plus the horizontal padding and
 borders of a `full` block. On `<html>` and `<body>`: horizontal margin, padding and borders, and
 the `body`'s `display` and width. Do not set them; they have no effect.
@@ -58,11 +58,11 @@ Everything else stays yours: colours, backgrounds, type, a column block's paddin
 vertical `<body>` spacing, and any layout inside a block (grid, flex, tables).
 
 An inline `style` attribute with `!important` can still win, and then the block no longer sits on
-the column or lines up with Colab's own controls. The frame is a cosmetic projection, so use the
+the column or lines up with the app's controls. The frame is a cosmetic projection, so use the
 two declarations instead.
 
 The `body` rule in the [page-style](page-style.md) starter (`max-width`, centred) is for `canvas`
 and `freeform` pages; a framed page ignores it.
 
 For the markup that fits inside a block, read [components](components.md)
-(`tmt colab skill components`).
+(`tmt page skill components`).

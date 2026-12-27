@@ -68,7 +68,7 @@ no new cut, preparation or publication; retaining a retired map record requires 
 Immutable source readers preserve historical activation fields, while cut planning still excludes retired products.
 
 For an owner-authorized explicit version, dispatch `release.yml` on main with
-`product=cli|ops|remote|colab`, `version=<canonical stable or alpha version>` and
+`product=cli|ops|remote|page`, `version=<canonical stable or alpha version>` and
 `dry_run=true` first. Review the exact cut, notes, tag and native holds before the
 owner chooses `dry_run=false`. Without a version, released alpha products advance
 their current prerelease number. The draft starts tagless at the captured main
@@ -90,6 +90,11 @@ native hosts on main pushes and scheduled runs. Callers provide pinned Node thro
 `setup-tooling`; the injection action uses that Node as provided. The proof checks the
 source snapshot, archive plan, build manifest and extracted binary. Tagless
 preparation uses the shared synthetic version and retains the same gates.
+The injection matrix captures one verified selection per extension. If no published
+CLI meets an extension's minimum, every host for that product fails with
+`minimum-cli-unpublished`. Other products still run every selected host.
+Git or API errors, invalid metadata and unknown products fail the shared capture.
+Single-product preparation still requires its verified declaration before injection.
 The CLI producer injects the selected version as Go linker metadata.
 The TOML helper for historical cuts reads stdin through a temporary file
 descriptor and logs each call’s input bytes and duration
@@ -130,26 +135,28 @@ archive extraction, `artifact <checkout> <snapshot> <plan.json> <build.json>
 Both routes require exact tag/plan/build/binary equality. Recheck `verify` after each stage.
 Keep the checkout at its captured cut. Never broaden the allowed diff after failure.
 
-## Remote and Colab products
+## Remote and Pages products
 
-Both products start at `0.1.0-alpha.1`; main keeps `0.1.0-dev`. The component map
-owns `bootstrapSha` (the permanent pre-component history boundary), `initialVersion`
-(the approved first alpha) and `requiresCliSha` (the supporting CLI registration).
-The first-cut planner resolves the newest published CLI tag and requires that
-registration in its ancestry. Missing or older supporting releases produce a
+Pages continues the retired `tmt-colab-v*` line as `tmt-page-v*`. Published tags, records,
+signatures and archives keep their original identity. Main keeps `0.1.0-dev`. The component map
+owns the supporting CLI registration (`requiresCliSha`) for each product. Remote
+has its own `bootstrapSha` and `initialVersion`. Pages inherits the predecessor's
+number and history boundary and has no bootstrap version. Its first proof needs
+the signed predecessor, a published CLI from before the registration to install it
+and a published CLI containing the registration to drive the candidate. Missing or older supporting releases produce a
 non-failing blocked row with a clear reason and no product draft; CLI and Ops
 cuts continue independently. The hourly minute-17 cut allocates both products
 automatically once a supporting CLI is published; retain its public-smoke
 acceptance before product publication. No manual dispatch is needed.
 
 Use the same three-host archive, installation, upgrade and public-smoke gates as
-other extensions. The first release has no previous version to upgrade; later
-cuts use the newest lower published product version. Both remain prereleases
+other extensions. The first Pages proof uses the last published predecessor. Later
+cuts use the newest lower published Pages version. Both remain prereleases
 with `latest=false`. Remote archives carry its executable and the three shared
-files, with embedded pairing HTML, SDK and wordlist. Colab carries its executable
+files, with embedded pairing HTML, SDK and wordlist. Pages carries its executable
 and the same files, embedding the frozen Vite app and its used client code.
 The builder requires an absolute `TMT_COLAB_APP_DIR`, keeps it through compilation
-and appends frontend notices. The final Colab verifier installs `@tmt/colab-app`
+and appends frontend notices. The final Pages verifier installs `@tmt/colab-app`
 dependencies with the pinned pnpm, frozen lockfile and disabled lifecycle scripts
 in the tooling checkout, then builds and moves the complete `dist` outside that
 checkout for independent byte comparison. Public smoke uses its installed CLI and
@@ -157,13 +164,13 @@ proves representative assets, notices and foreground cleanup. Tiny fixture asset
 prove verifier sensitivity rather than actual product delivery. Cleanup requires direct
 child close, drained stdio and confirmed process-group absence before deleting state;
 unconfirmed absence retains it. Accepted fixture HTTP sockets use blocking I/O with
-bounded read/write timeouts, including Darwin. Only Colab loads the app proof,
+bounded read/write timeouts, including Darwin. Only Pages loads the app proof,
 keeping the minimal CLI verifier image independent. Preserve complete readiness JSON
 publication and fixture-owned GitHub output/summary destinations.
 
 For wiring changes, build the nativecompat Go CLI and the Go helper above.
 Stage the Go Herdr driver at `rust/target/debug/tmt-driver-herdr` as in CI and
-build the [Colab verifier peer](installation-fixtures.md#process-fixture-builds). Then run:
+build the [Pages verifier peer](installation-fixtures.md#process-fixture-builds). Then run:
 
 ```sh
 (cd typescript && corepack pnpm@10.33.0 exec vp test run --config vitest.config.ts test/tooling/native-release-policy.test.ts test/tooling/release-cut.test.ts test/tooling/release-cut-live.test.ts test/tooling/release-version-injection.test.ts test/tooling/project-release.test.ts test/tooling/native-artifact-stdout.test.ts test/tooling/native-artifact-policy.test.ts test/tooling/native-runtime-proof.test.ts test/tooling/colab-runtime-proof.test.ts test/tooling/native-cargo.test.ts test/tooling/plan-release-builds.test.ts test/tooling/verify-public-install.test.ts test/tooling/release-workflow.test.ts)
@@ -173,13 +180,14 @@ sh -n scripts/build-native-artifact.sh
 sh -n scripts/native-cargo.sh
 ```
 
-For an actual Colab archive, pass an independent expected app directory:
+For an actual Pages archive, pass an independent expected app directory:
 
 ```sh
-node typescript/scripts/verify-native-artifact.mjs --product colab \
-  --manifest /absolute/colab-manifest.json \
-  --archive /absolute/tmt-colab-aarch64-apple-darwin.tar.gz \
-  --target aarch64-apple-darwin --app-dir /absolute/expected-colab-app \
+node typescript/scripts/verify-native-artifact.mjs --product page \
+  --manifest /absolute/page-manifest.json \
+  --archive /absolute/tmt-page-aarch64-apple-darwin.tar.gz \
+  --target aarch64-apple-darwin --app-dir /absolute/expected-page-app \
+  --skills extensions/tmt-colab/skills --version-state /absolute/release-version-state.json \
   --notices /absolute/combined-notices.txt --license LICENSE
 ```
 
@@ -225,12 +233,12 @@ dispatch are never retried inside the cut. An empty or invalid answer to the dra
 POST means unknown: the cut reads that exact tag once through the shared reader and continues with
 the draft only when its tag, target and body match; with no draft, or a failed read, the row is
 `failed` and the next cut decides. A push rechecks main immediately
-before Colab dispatch. If main moved, it skips the POST and exits as
+before Pages dispatch. If main moved, it skips the POST and exits as
 `superseded` without drafts only when the new head is still main, descends
 from the cut and has a newer pending or successful main push of `release.yml`.
 Otherwise it fails closed. After POST, up to eight GETs of the returned run ID
 within 15 seconds allow the title and other identity fields to settle. The
-[Colab gate](#publication-gates-and-recovery) binds the captured cut even if
+[Pages gate](#publication-gates-and-recovery) binds the captured cut even if
 main advances during dispatch. A native dispatch transport timeout, HTTP
 5xx or unreadable answer remains uncertain: bounded GETs must prove the unchanged exact draft and
 exactly one native workflow-dispatch run on main for that tag created between
@@ -354,23 +362,23 @@ publication remains newer than every published release of its product), `migrati
 `BREAKING CHANGE:` footer; outside the alpha channel the component's migration list, named in
 `.github/components.json`, also has no more entries than at the product's last published
 release, while an alpha publishes new entries and the gate's summary only reports them),
-`colab` (the newest release-dispatched Colab browser run for the draft SHA passed on attempt one
+`page` (the newest release-dispatched Pages browser run for the draft SHA passed on attempt one
 or two, and every [job a cut runs](ci-selection.md#advisory-browser-selection) is there and
 succeeded, and no newer
 [full run of main](ci-selection.md#batch-runs-on-main) is red) and
 `upgrade` (three-host installation and real-archive acceptance, including CLI adapter
-state migration under #575; the first release of a product has nothing to upgrade from).
+state migration under #575; only a new product without a predecessor has no upgrade source).
 A live cut with proposed products dispatches one shared Linux browser run on main
 before drafting; a cut without component specs reuses a
 running or green (attempt one or two) full run of its commit instead. Both returned-ID readback and publication require the exact
-`Colab pinned release cut <draft SHA>` title, workflow path, dispatch event and main
+`Pages pinned release cut <draft SHA>` title, workflow path, dispatch event and main
 branch. The run's `head_sha` identifies the workflow revision. When it differs,
 the workflow verifies that the cut is its ancestor. Every release build and test
 checks out `release_cut` and verifies HEAD before using it. Publication searches
 the latest 100 main dispatches and fails closed without matching evidence.
 Early and dry migration checks load the release-cut parser from the frozen workspace.
-Decide runs `colab` and `finish` with pinned Node and checked-in scripts alone.
-Upgrade proof overlaps the browser run. Decide always reads the Colab verdict, even
+Decide runs `page` and `finish` with pinned Node and checked-in scripts alone.
+Upgrade proof overlaps the browser run. Decide always reads the Pages verdict, even
 after a long upgrade. Only pending waits are bounded to 30 minutes from early-gate
 completion. Missing, mismatched, failed or still-pending evidence at that decision
 holds the draft. Rehearsals only report that lookup. A failed gate does
@@ -414,7 +422,7 @@ markers without dispatching a release workflow; they grant no recovery authoriza
 For release parsing, publication gates and native verification, scope the frozen,
 script-disabled pnpm install to the `tmt` tooling package with `--fail-if-no-match`.
 Keep the full workspace install in source checkouts at a different SHA and in
-Colab’s final verification checkout for its independent app build.
+Pages’ final verification checkout for its independent app build.
 
 Within one upgrade fetch, targets sharing a digest-bearing GitHub asset get separate
 copies from one download. Each copy is checked against the recorded digest during
@@ -474,7 +482,7 @@ unchanged. An extension alpha uses the newest published CLI's `tmt extension ins
 --yes --json --channel alpha --to <version> --prefix P` into a separate prefix. The exact release
 record selects the published cut without a channel pointer, including a product's first release.
 Product and version must match that cut exactly; a newer alpha stays red. The extension list and
-Colab app proof use that exact version, and no CLI link may appear. Other product/version and
+Pages app proof use that exact version, and no CLI link may appear. Other product/version and
 installation failures stay red.
 A Herdr driver alpha downloads its exact tag’s
 `dist-manifest.json` and matching standalone archive through public versioned URLs,

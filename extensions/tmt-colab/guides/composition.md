@@ -2,7 +2,7 @@
 
 A valid page is not yet a good one. This guide is about how a page of blocks reads: its order, which
 block carries what, and how much colour it uses. Commands, props and the Markdown syntax are in
-[blocks](blocks.md) (`tmt colab skill blocks`); `tmt colab block types` lists every prop.
+[blocks](blocks.md) (`tmt page skill blocks`); `tmt page block types` lists every prop.
 
 ## Page rhythm
 
@@ -32,7 +32,7 @@ block carries what, and how much colour it uses. Commands, props and the Markdow
 | `question` | One decision, next to the context it needs | Several decisions in one block, or a question the page answers itself |
 | `todo` | Work that someone checks off. It drives the section's progress | Status words in a list |
 | `image` | Evidence: screenshots before and after, each with a caption that says what to look at | Decoration |
-| `mockup` | A UI proposal made of design-system tags (`tmt colab skill tmt-design-system`). Leave `preset` out for a part of a UI; `390` or `1440` only for a whole screen; `theme: both` for light and dark from one markup; a `data-tmt-ds-scope` stage sets its width with its height, so Auto scales it whole | A screenshot of something that already ships |
+| `mockup` | A UI proposal made of design-system tags (`tmt page skill tmt-design-system`). Leave `preset` out for a part of a UI; `390` or `1440` only for a whole screen; `theme: both` for light and dark from one markup; a `data-tmt-ds-scope` stage sets its width with its height, so Auto scales it whole | A screenshot of something that already ships |
 | `code` | Commands, configuration and output a reader copies | One identifier in a sentence (use inline code) |
 
 ## Inline formatting and colour
@@ -61,8 +61,8 @@ block carries what, and how much colour it uses. Commands, props and the Markdow
 
 ## Recipes
 
-Each recipe is one `block batch` file (`tmt colab block batch PAGE --file ops.json --json`) for a
-new page made with `page create`. On a page that has blocks, [lock](blocks.md#lock-before-you-change) first. Text is written as Markdown, which the command line converts.
+Each recipe is one `block batch` file (`tmt page block batch PAGE --file ops.json --json`) for a
+new page made with `tmt page create`. On a page that has blocks, [lock](blocks.md#lock-before-you-change) first. Text is written as Markdown, which the command line converts.
 Replace every `id` with a fresh UUID (`uuidgen | tr A-Z a-z`).
 
 ### Status page
@@ -124,16 +124,16 @@ Put optional verification details in a Toggle beside the proposal.
 ```
 
 Then add the screenshots under What changed. The page draws only attached images, never an
-`https:` source. Attach each file with `tmt colab attachment attach PAGE before.png --json`,
+`https:` source. Attach each file with `tmt page attachment attach PAGE before.png --json`,
 then insert one image block with both attachment IDs:
 
 ```sh
-tmt colab block insert PAGE --type image --after 40000000-0000-4000-8000-000000000002 --props '{"layout":"grid","images":[{"src":"colab-attachment:BEFORE-ID","alt":"Settings before","caption":"Before: two stacked panels"},{"src":"colab-attachment:AFTER-ID","alt":"Settings after","caption":"After: one sheet"}]}' --json
+tmt page block insert PAGE --type image --after 40000000-0000-4000-8000-000000000002 --props '{"layout":"grid","images":[{"src":"colab-attachment:BEFORE-ID","alt":"Settings before","caption":"Before: two stacked panels"},{"src":"colab-attachment:AFTER-ID","alt":"Settings after","caption":"After: one sheet"}]}' --json
 ```
 
 ## Before you hand the page over
 
-Read the page back with `tmt colab block ls PAGE --json` and check:
+Read the page back with `tmt page block ls PAGE --json` and check:
 
 - Every H2 has content, and heading levels never skip.
 - Callouts: at most one per section and three per page, each with a `tone` that matches its words.

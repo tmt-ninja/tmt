@@ -27,7 +27,7 @@ export const settingsText = {
     `${n} ${n === 1 ? 'page' : 'pages'} did not match or could not be read.`,
   storeWaiting: (n: number) =>
     `Text on ${n} ${n === 1 ? 'page' : 'pages'} could not be written back yet.`,
-  storeCheck: 'Stopped taking new pages. Run tmt colab settings to see why.',
+  storeCheck: 'Stopped taking new pages. Run tmt page settings to see why.',
   storeRestart: 'Before changing the page store, run',
   restartThen: 'and after the change run',
   open: 'Open in browser',

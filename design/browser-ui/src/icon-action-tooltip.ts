@@ -162,6 +162,18 @@ function guardEscapeFocus(document: Document) {
   document.defaultView?.requestAnimationFrame(clear);
 }
 
+const givenFocus = new WeakSet<Document>();
+/** Runs `give`, and the focus that a surface gives in it opens no help: nobody moved there, and the
+ * help would cover what the surface says. Moving to the control afterwards shows it as always. */
+export function giveFocusWithoutHelp(document: Document, give: () => void): void {
+  givenFocus.add(document);
+  try {
+    give();
+  } finally {
+    givenFocus.delete(document);
+  }
+}
+
 /** Internal binding shared by icon renderers; activation and its busy fence stay with the caller. */
 export function bindIconActionTooltip(
   wrapper: HTMLElement,
@@ -266,7 +278,7 @@ export function bindIconActionTooltip(
     if (!button.matches(':focus-visible')) return;
     focused = true;
     expanded = button.getAttribute('aria-expanded') === 'true';
-    dismissed = expanded || returnGuard || escapeFocus.has(document);
+    dismissed = expanded || returnGuard || escapeFocus.has(document) || givenFocus.has(document);
     paint();
   };
   const blur = () => {

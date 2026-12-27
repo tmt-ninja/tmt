@@ -87,7 +87,7 @@ test('a page of blocks over one update renders after its epoch advances', async 
         string,
         unknown
       >;
-    const created = colab(['page', 'create', '--structured', '--title', 'Large', '--no-open']);
+    const created = colab(['create', '--structured', '--title', 'Large', '--no-open']);
     const pageId = created.pageId as string;
     const label = (index: number) => `Block ${String(index).padStart(3, '0')}`;
     // 400 KiB of text, in batches that each fit one update.
@@ -183,7 +183,7 @@ test('an open page shows edits on the same connection while other pages are crea
     const colab = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as Record<string, unknown>;
     const create = (title: string) =>
-      colab(['page', 'create', '--structured', '--title', title, '--no-open']);
+      colab(['create', '--structured', '--title', title, '--no-open']);
     const created = create('Open page');
     const pageId = created.pageId as string;
     const page = await browser.context.newPage();

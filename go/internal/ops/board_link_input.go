@@ -244,10 +244,10 @@ func (a *boardApp) openWorkLink(number string, anchor tui.Rect) {
 		title = "#" + number
 	}
 	copyLabel := "Copy number"
-	if strings.HasPrefix(number, "colab://") || strings.HasPrefix(number, "tmt/colab/") {
+	if strings.HasPrefix(number, "colab://") || strings.HasPrefix(number, pageTokenPrefix) || strings.HasPrefix(number, legacyPageTokenPrefix) {
 		copyLabel = "Copy reference"
 	}
-	a.menu = &boardMenu{title: title, entries: []boardMenuEntry{{label: "Open in Colab", work: reference},
+	a.menu = &boardMenu{title: title, entries: []boardMenuEntry{{label: "Open in Pages", work: reference},
 		{label: copyLabel, kind: choiceLinkCopy, id: "link-copy:" + number}}, anchor: &anchor}
 }
 

@@ -141,7 +141,7 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 		path := filepath.Join(world, name)
 		caps := map[string]any{
 			"kind": "host", "name": name, "version": "1.2.3", "protocols": []int{1},
-			"ops": []string{"snapshot"}, "paneId": map[string]string{"prefix": state + "-"},
+			"title": "Fixture", "ops": []string{"snapshot", "host-status"}, "paneId": map[string]string{"prefix": state + "-"},
 			"callerEnv": []string{"FIXTURE_PANE_" + strings.ToUpper(state)}, "target": state + "{n}",
 			"launch": []string{"fixture-open", "{session}", "{command}"},
 		}
@@ -160,7 +160,11 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		script := "#!/bin/sh\n: > " + core.CommandWord(marker) + "\n" +
+		script := "#!/bin/sh\n" + `printf '%s\n' "$3" >> ` + core.CommandWord(marker) + "\n" + `if [ "$3" = host-status ]; then
+printf '%s\n' '{"ok":{"installed":true,"running":true,"version":null,"sessions":[{"id":"one","name":"work"}],"truncated":false,"keys":null}}'
+exit 0
+fi
+` +
 			`case "$3" in` + "\n" +
 			"capabilities) printf '%s\\n' " + core.CommandWord(string(declaration)) + ";;\n" +
 			"locations) printf '%s\\n' " + core.CommandWord(string(locations)) + ";;\nesac\n"
@@ -256,6 +260,30 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 					}
 				}
 			})
+		}
+	})
+	t.Run("host status", func(t *testing.T) {
+		out := runGo(t, 0, "host", "ls", "--json")
+		if calls, err := os.ReadFile(marker); err != nil || string(calls) != "host-status\n" {
+			t.Fatalf("expected exactly one read: %q (%v)", calls, err)
+		}
+		if err := os.Remove(marker); err != nil {
+			t.Fatal(err)
+		}
+		var got hostStatusReport
+		if err := json.Unmarshal(out, &got); err != nil || got.Version != 1 || len(got.Hosts) != 7 {
+			t.Fatalf("host list: %s (%v)", out, err)
+		}
+		for i, name := range []string{"tmux", "pty", "inventory-changed", "inventory-missing", "inventory-ok", "herdr", "rex"} {
+			row := got.Hosts[i]
+			if row.Host != name || row.Title == "" ||
+				row.State != []string{"builtin", "builtin", "changed", "missing", "ok", "unapproved", "unapproved"}[i] ||
+				(row.Status == nil) == (row.Error == nil) || (row.Status != nil) != (i < 2 || i == 4) {
+				t.Fatalf("row %d: %s", i, out)
+			}
+		}
+		if row := got.Hosts[4]; row.Title != "Fixture" || !row.Status.Running || len(row.Status.Sessions) != 1 || row.Status.Sessions[0].Name != "work" {
+			t.Fatalf("driver status: %s", out)
 		}
 	})
 	t.Run("invalid stored launch", func(t *testing.T) {
@@ -431,7 +459,7 @@ func TestExtensionListingUsesPrivatePrefixReceipts(t *testing.T) {
 	link(filepath.Join(bin, "tmt-ops"), filepath.Join(alias, "tmt-ops"))
 	link(filepath.Join("releases", id), filepath.Join(remoteRoot, "current"))
 	write(filepath.Join(foreign, "tmt-ops"), script, 0700)
-	write(filepath.Join(bin, "tmt-colab"), script, 0700)
+	write(filepath.Join(bin, "tmt-page"), script, 0700)
 	search := strings.Join([]string{bin, alias, foreign, foreign}, string(os.PathListSeparator))
 	t.Setenv("HOME", world)
 	t.Setenv(flavor.EnvHome, coreRoot)
@@ -446,7 +474,7 @@ func TestExtensionListingUsesPrivatePrefixReceipts(t *testing.T) {
 			return opsLatest, nil
 		case "remote":
 			return "", errors.New("fixture publisher unavailable")
-		case "colab", "digest":
+		case "page", "digest":
 			return "1.9.0-alpha.1", nil
 		default:
 			t.Fatalf("unexpected publisher product %q", product)
@@ -468,13 +496,13 @@ func TestExtensionListingUsesPrivatePrefixReceipts(t *testing.T) {
 	if err := json.Unmarshal(goJSON, &report); err != nil || len(report.Extensions) != 4 {
 		t.Fatalf("listing = %s (%v)", goJSON, err)
 	}
-	ops, remote, colab, digest := report.Extensions[0], report.Extensions[1], report.Extensions[2], report.Extensions[3]
+	ops, remote, page, digest := report.Extensions[0], report.Extensions[1], report.Extensions[2], report.Extensions[3]
 	if !ops.Installed || ops.Missing || ops.Version == nil || *ops.Version != version || ops.Channel == nil || *ops.Channel != "alpha" ||
 		ops.Pinned == nil || *ops.Pinned != version || !slices.Equal(ops.ShadowedBy, []string{filepath.Join(foreign, "tmt-ops")}) ||
 		len(ops.Uses) != 1 || ops.Uses[0].Available {
 		t.Fatalf("managed row = %+v", ops)
 	}
-	if remote.Status != "partiallyRemoved" || remote.Missing || colab.Status != "unmanaged" || colab.Missing ||
+	if remote.Status != "partiallyRemoved" || remote.Missing || page.Status != "unmanaged" || page.Missing ||
 		!digest.Missing || digest.Installed {
 		t.Fatalf("unexpected prefix inventory: %s", goJSON)
 	}
@@ -490,7 +518,7 @@ func TestExtensionListingUsesPrivatePrefixReceipts(t *testing.T) {
 	check := append(slices.Clone(args), "--check")
 	checked := runGo(append(slices.Clone(check), "--json"))
 	if err := json.Unmarshal(checked, &report); err != nil ||
-		!slices.Equal(publisherCalls, []string{"ops/alpha", "remote/alpha", "colab/alpha", "digest/alpha"}) {
+		!slices.Equal(publisherCalls, []string{"ops/alpha", "remote/alpha", "page/alpha", "digest/alpha"}) {
 		t.Fatalf("checked inventory requests %q: %s (%v)", publisherCalls, checked, err)
 	}
 	var updates []string

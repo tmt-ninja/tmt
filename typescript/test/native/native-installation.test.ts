@@ -466,7 +466,7 @@ describe('native installation process contract', () => {
           pinned_version: fixture.version,
         });
         // Keep this CLI pin-transition proof independent of live missing-extension offers.
-        for (const product of ['ops', 'remote', 'colab', 'digest'] as const) {
+        for (const product of ['ops', 'remote', 'page', 'digest'] as const) {
           const artifact = await createArtifact(
             sandbox,
             '0.1.0-alpha.1',
@@ -498,7 +498,7 @@ describe('native installation process contract', () => {
               { product: 'cli', status: 'skippedPinned', version: fixture.version, error: null },
               { product: 'ops', status: 'skippedPinned' },
               { product: 'remote', status: 'skippedPinned' },
-              { product: 'colab', status: 'skippedPinned' },
+              { product: 'page', status: 'skippedPinned' },
               { product: 'digest', status: 'skippedPinned' },
             ],
             skills: null,

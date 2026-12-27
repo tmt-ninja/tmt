@@ -34,6 +34,9 @@ func GrammarFromCapabilities(capabilities *Capabilities) (*Grammar, error) {
 	if err != nil {
 		return nil, err
 	}
+	if title := capabilities.Title; title != nil && (*title == "" || !plain(*title, 32)) {
+		return nil, hostgrammar.NewGrammarError("title must be 1-32 bytes of text")
+	}
 	if len(capabilities.CallerEnv) > envMax {
 		return nil, hostgrammar.NewGrammarError("callerEnv names at most 4 variables")
 	}

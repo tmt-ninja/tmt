@@ -22,11 +22,14 @@ type askState struct {
 	busy       bool // its turn runs, so it can be stopped
 	stands     bool // it goes on only when the person does something
 	mayWait    bool // its command runs so long that it may wait for a key
+	leave      bool // its line names the terminal, so the way there is beside it
 }
 
 const (
 	// waitsForKey is how Core ends the line of a command that runs for long.
-	waitsForKey  = " · If it waits for a key, continue in a terminal"
+	waitsForKey = " · If it waits for a key, continue in a terminal"
+	// inTerminal is how Core ends a line that only a terminal helps with.
+	inTerminal   = " Continue in a terminal."
 	stateGoOn    = "Send “Go on”"
 	stateStop    = "Stop this turn"
 	stateStart   = "Start it again"
@@ -82,10 +85,14 @@ func (a *boardApp) stateOf(identity string) *askState {
 		state.stands = !state.busy
 		// Core adds this after minutes: nobody can press a key without a terminal.
 		state.line, state.mayWait = strings.CutSuffix(state.line, waitsForKey)
+		state.leave = state.mayWait
 	case "notice", "updated", "mcpFailed", "mcpSignIn":
 		if lost {
 			return lostQuestion() // what only informs does not hide it
 		}
+		// The button beside the line says it, also where the line is cut.
+		state.line, state.leave = strings.CutSuffix(state.line, inTerminal)
+		state.leave = state.leave || state.kind == "updated"
 	default:
 		state.stands = true
 	}

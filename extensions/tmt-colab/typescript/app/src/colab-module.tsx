@@ -1,6 +1,6 @@
 /**
  * Colab as a route of the one TMT web app (#3937): the host imports this from Colab's own mount
- * and mounts it into its shell at `/colab/...`. The host owns the rail; Colab renders its header
+ * and mounts it into its shell at `/page/...`. The host owns the rail; Colab renders its header
  * into the host's slot and gives the host its module menu. Leaving the route suspends it (the
  * shell keeps it); releasing it closes the page bindings and the React root.
  */
@@ -126,7 +126,7 @@ export function mountSearchSession(
           ? options.session
             ? sharedMountedTransport(signal, { mount, session: options.session })
             : mountedTransport(signal, { mount })
-          : Promise.reject(new Error('Colab was not loaded from its mount'));
+          : Promise.reject(new Error('The Pages app was not loaded from its mount'));
       },
       mountEntry: mountSearchEntry,
       page: window,
@@ -161,7 +161,7 @@ export async function mount(slot: ShellSlot): Promise<ShellMounted | (() => void
   const paired = pairedMount(slot);
   hostInShell(paired);
   shellLocation();
-  slot.setTitle('Colab');
+  slot.setTitle('Pages');
   // The paired runtime outlives a rail switch: the shell keeps this module suspended, so coming
   // back shows the last page without opening the session, registering or discovering again
   // (#5954). It uses the shell's one session for this tab.

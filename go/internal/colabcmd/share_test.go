@@ -18,7 +18,7 @@ import (
 func TestShareRequiresConfirmationAtObservedRevision(t *testing.T) {
 	c, run := testLocalCommand(t)
 	buf := c.out.(*bytes.Buffer)
-	id := run("page", "create", "--title", "Review", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Review", "--no-open")["pageId"].(string)
 	refuse := func(kind, mode string) {
 		t.Helper()
 		buf.Reset()
@@ -62,7 +62,7 @@ func TestShareRequiresConfirmationAtObservedRevision(t *testing.T) {
 
 func TestRetiredMemberSharingCannotAdvanceTheHead(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Review", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Review", "--no-open")["pageId"].(string)
 	s := serveLocalCommand(t, c)
 	before, err := s.Catalog(t.Context())
 	if err != nil {
@@ -106,7 +106,7 @@ func TestRetiredMemberSharingCannotAdvanceTheHead(t *testing.T) {
 
 func TestArchiveAndRetryAcrossServe(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Review", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Review", "--no-open")["pageId"].(string)
 	original := run("unarchive", id)
 	if original["changed"] != false {
 		t.Fatal(original)
@@ -127,11 +127,11 @@ func TestArchiveAndRetryAcrossServe(t *testing.T) {
 		}
 	}
 	verify(true, first)
-	if got := run("page", "read", id); got["meta"].(object)["title"] != "Review" {
+	if got := run("read", id); got["meta"].(object)["title"] != "Review" {
 		t.Fatal(got)
 	}
 	for _, bad := range [][]string{
-		{"page", "title", id, "Forbidden"}, {"share", "mode", id, "link", "--yes"}, {"share", "history", id, "current"},
+		{"title", id, "Forbidden"}, {"share", "mode", id, "link", "--yes"}, {"share", "history", id, "current"},
 		{"unarchive", id, "--operation-id", op, "--expected-revision", rev},
 		{"unarchive", id, "--operation-id", newID(), "--expected-revision", rev},
 	} {
@@ -154,8 +154,8 @@ func TestArchiveAndRetryAcrossServe(t *testing.T) {
 	if run("unarchive", id)["changed"] != false {
 		t.Fatal("unarchive repeated")
 	}
-	run("page", "title", id, "Restored")
-	if run("page", "read", id)["meta"].(object)["title"] != "Restored" {
+	run("title", id, "Restored")
+	if run("read", id)["meta"].(object)["title"] != "Restored" {
 		t.Fatal("not writable after unarchive")
 	}
 }

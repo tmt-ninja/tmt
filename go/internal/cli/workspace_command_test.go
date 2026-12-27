@@ -3,7 +3,7 @@ package cli
 import "testing"
 
 func TestARestoreStartsOnlyExtensionsAgain(t *testing.T) {
-	for name, starts := range map[string]bool{"ops": true, "colab": true, "run": false, "resume": false, "api": false, "workspace": false} {
+	for name, starts := range map[string]bool{"ops": true, "page": true, "run": false, "resume": false, "api": false, "workspace": false} {
 		if got := refuseSavedCommand([]string{"tmt", name, "x"}) == ""; got != starts {
 			t.Errorf("%s starts = %t", name, got)
 		}

@@ -74,31 +74,31 @@ describe('the route page environment', () => {
 
   it('carries a thread in the page route of the app and keeps its search', () => {
     const { environment, calls } = host({
-      pathname: `/colab/pages/${page}`,
+      pathname: `/page/${page}`,
       hash: '#t=thread-1',
       shell: true,
     });
     const fragment = routePageEnvironment(environment).threadFragment();
     expect(fragment?.read()).toBe('thread-1');
     fragment?.write('thread-2');
-    expect(calls).toEqual([['kept', '', `/colab/pages/${page}?read=1#t=thread-2`]]);
+    expect(calls).toEqual([['kept', '', `/page/${page}?read=1#t=thread-2`]]);
   });
 
   it('carries a thread on a numbered page’s address in the app', () => {
-    const { environment, calls } = host({ pathname: '/colab/p/W-116', shell: true });
+    const { environment, calls } = host({ pathname: '/page/W-116', shell: true });
     routePageEnvironment(environment).threadFragment()?.write('thread-4');
-    expect(calls).toEqual([['kept', '', '/colab/p/W-116?read=1#t=thread-4']]);
+    expect(calls).toEqual([['kept', '', '/page/W-116?read=1#t=thread-4']]);
   });
 
   it('carries a thread in the short location of a page’s own origin, without its search', () => {
-    const { environment, calls } = host({ pathname: '/p/12345678', shell: false });
+    const { environment, calls } = host({ pathname: '/page/12345678', shell: false });
     routePageEnvironment(environment).threadFragment()?.write('thread-3');
-    expect(calls).toEqual([['kept', '', '/p/12345678#t=thread-3']]);
+    expect(calls).toEqual([['kept', '', '/page/12345678#t=thread-3']]);
   });
 
   it('carries no thread where the location is neither', () => {
     expect(
-      routePageEnvironment(host({ pathname: '/colab/', shell: true }).environment).threadFragment(),
+      routePageEnvironment(host({ pathname: '/page/', shell: true }).environment).threadFragment(),
     ).toBeUndefined();
     expect(
       routePageEnvironment(host({ pathname: '/', shell: false }).environment).threadFragment(),

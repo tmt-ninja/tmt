@@ -91,7 +91,7 @@ for (const [kb, count] of [
         const bert = await pairBrowser(world, 'large-bert');
         const json = (...args: string[]) =>
           JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
-        const made = json('page', 'create', '--title', 'Large', '--no-open') as {
+        const made = json('create', '--title', 'Large', '--no-open') as {
           pageId: string;
           path: string;
         };
@@ -108,7 +108,7 @@ for (const [kb, count] of [
           `Part ${n} `.padEnd(size - 1, `some words of ${n}, `).replace(/ $/, '.'),
         );
         const stored = () => {
-          const { blocks } = json('page', 'read', made.pageId) as {
+          const { blocks } = json('read', made.pageId) as {
             blocks: Record<string, { deleted?: number; text?: { s: string } }>;
           };
           return Object.values(blocks)
@@ -237,7 +237,7 @@ for (const [name, pageStore, most] of [
         const anna = await pairBrowser(world, 'large-old-serve');
         const json = (...args: string[]) =>
           JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
-        const made = json('page', 'create', '--title', 'Old serve', '--no-open') as {
+        const made = json('create', '--title', 'Old serve', '--no-open') as {
           pageId: string;
           path: string;
         };
@@ -270,7 +270,7 @@ for (const [name, pageStore, most] of [
         await page.keyboard.type(' before');
         // Stored, so the tab knows what one change can take here.
         await expect
-          .poll(() => run(world, world.binaries.colab, ['page', 'read', made.pageId, '--json']))
+          .poll(() => run(world, world.binaries.colab, ['read', made.pageId, '--json']))
           .toContain('Anna before');
         const paste = (text: string) =>
           page.evaluate((text) => {
@@ -304,7 +304,7 @@ for (const [name, pageStore, most] of [
         await page.keyboard.type(' after');
         await expect(block).toHaveText('Anna before after');
         await expect
-          .poll(() => run(world, world.binaries.colab, ['page', 'read', made.pageId, '--json']))
+          .poll(() => run(world, world.binaries.colab, ['read', made.pageId, '--json']))
           .toContain('Anna before after');
         expect(older > 0).toBe(pageStore);
         await expect(page.locator('[data-block-id]')).toHaveCount(1);
@@ -341,7 +341,7 @@ for (const inParts of [true, false])
         const anna = await pairBrowser(world, 'large-early');
         const json = (...args: string[]) =>
           JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
-        const made = json('page', 'create', '--title', 'Early', '--no-open') as {
+        const made = json('create', '--title', 'Early', '--no-open') as {
           pageId: string;
           path: string;
         };
@@ -393,7 +393,7 @@ for (const inParts of [true, false])
         holds = false;
         for (const answer of answers) answer();
         const stored = () => {
-          const { blocks } = json('page', 'read', made.pageId) as {
+          const { blocks } = json('read', made.pageId) as {
             blocks: Record<string, { deleted?: number; text?: { s: string } }>;
           };
           return Object.values(blocks)
@@ -436,7 +436,7 @@ for (const pageStore of [true, false])
         const anna = await pairBrowser(world, 'large-marks');
         const json = (...args: string[]) =>
           JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
-        const made = json('page', 'create', '--title', 'Marks', '--no-open') as {
+        const made = json('create', '--title', 'Marks', '--no-open') as {
           pageId: string;
           path: string;
         };
@@ -447,7 +447,7 @@ for (const pageStore of [true, false])
         await expect(block).toHaveText('Anna');
         /** How many blocks are stored with their one bold word. */
         const stored = () => {
-          const { blocks } = json('page', 'read', made.pageId) as {
+          const { blocks } = json('read', made.pageId) as {
             blocks: Record<string, { deleted?: number; text?: { marks: { mark: string }[] } }>;
           };
           return Object.values(blocks).filter(
@@ -478,7 +478,7 @@ for (const pageStore of [true, false])
             const all = `Anna${parts.join('\n\n')}`;
             await expect
               .poll(() => {
-                const { blocks } = json('page', 'read', made.pageId) as {
+                const { blocks } = json('read', made.pageId) as {
                   blocks: Record<string, { text?: { s: string } }>;
                 };
                 return Object.values(blocks).some(({ text }) => text?.s === all);
@@ -494,7 +494,7 @@ for (const pageStore of [true, false])
         await page.keyboard.press('End');
         await page.keyboard.type(' after');
         await expect
-          .poll(() => run(world, world.binaries.colab, ['page', 'read', made.pageId, '--json']))
+          .poll(() => run(world, world.binaries.colab, ['read', made.pageId, '--json']))
           .toContain('Anna after');
         if (pageStore) return;
         // Over selected blocks what the clipboard cannot hold stays, also for one plain block.
@@ -546,7 +546,7 @@ for (const kind of ['plain text', 'HTML'] as const)
         const half = await breaks(anna.context);
         page.on('dialog', (dialog) => void dialog.accept());
         for (const count of [201, 257, 1000, 2000]) {
-          const made = json('page', 'create', '--title', `Many ${count}`, '--no-open') as {
+          const made = json('create', '--title', `Many ${count}`, '--no-open') as {
             pageId: string;
             path: string;
           };
@@ -627,7 +627,7 @@ test('one paragraph of 200 KB goes on in the next ones, and one Undo takes it ba
       const anna = await pairBrowser(world, 'long-paragraph');
       const json = (...args: string[]) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
-      const made = json('page', 'create', '--title', 'Long', '--no-open') as {
+      const made = json('create', '--title', 'Long', '--no-open') as {
         pageId: string;
         path: string;
       };
@@ -637,7 +637,7 @@ test('one paragraph of 200 KB goes on in the next ones, and one Undo takes it ba
       const block = page.locator('[data-block-id]').first();
       await expect(block).toHaveText('Anna');
       const stored = () => {
-        const { blocks } = json('page', 'read', made.pageId) as {
+        const { blocks } = json('read', made.pageId) as {
           blocks: Record<string, { pos: string; deleted?: number; text?: { s: string } }>;
         };
         return Object.values(blocks)

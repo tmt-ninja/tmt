@@ -315,11 +315,11 @@ describe('release gate parity inventory', () => {
     expect(JSON.stringify(value)).not.toContain('followUp');
   });
 
-  it('keeps Colab in Decide after upgrade and only publishes a successful unheld decision', () => {
+  it('keeps Pages in Decide after upgrade and only publishes a successful unheld decision', () => {
     const { workflows } = manifest();
     const jobs = workflows['native-release-bundle.yml'];
-    expect(jobs.gates.steps).not.toContain('id:colab');
-    expect(jobs.decide.steps.slice(-2)).toEqual(['id:colab', 'id:finish']);
+    expect(jobs.gates.steps).not.toContain('id:page');
+    expect(jobs.decide.steps.slice(-2)).toEqual(['id:page', 'id:finish']);
     expect(workflows['native-release.yml'].publish.steps.slice(-3)).toEqual([
       'name:Set up Go for the pinned index key list',
       'id:sign',

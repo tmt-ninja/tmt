@@ -10,9 +10,9 @@ export const workLanding = (scope: Page | Locator) =>
 /** The page list's own address in the preview (#7113): a bare address opens Work. */
 export const listUrl = (base: string) => `${base}#/work/list`;
 /** The list's public address on a mount (#7113), which a mounted owner's address becomes. */
-export const LIST_ADDRESS = /\/colab\/\?work=list$/;
+export const LIST_ADDRESS = /\/page\/\?work=list$/;
 /** A mounted owner enters through Work and uses the admitted catalog on the shell’s List route. */
-export async function openMountedList(page: Page, mount: string, listPath = '/colab/?work=list') {
+export async function openMountedList(page: Page, mount: string, listPath = '/page/?work=list') {
   const [catalog] = await Promise.all([
     page.waitForResponse(
       (response) =>

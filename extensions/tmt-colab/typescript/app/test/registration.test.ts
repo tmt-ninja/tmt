@@ -8,7 +8,7 @@ import {
 } from '../src/registration.js';
 import { SessionLimitError } from '../src/session-limit-error.js';
 
-const mount = new URL('https://example.test/colab/');
+const mount = new URL('https://example.test/page/');
 // The SDK's class arrives at run time from /sdk/remote-v1.js, so it is recognised by name.
 class SdkReopenError extends Error {
   constructor(readonly reason: string) {
@@ -51,7 +51,7 @@ describe('HTTP registration admission refusals', () => {
 
   it('keeps the response byte bound for a refusal too', async () => {
     await expect(jsonResponse(new Response('x'.repeat(9), { status: 403 }), 8)).rejects.toThrow(
-      'Colab response exceeds limit',
+      'Response from Pages exceeds limit',
     );
   });
 });

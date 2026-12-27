@@ -78,6 +78,7 @@ import {
 } from './save.js';
 import type { BlockOp } from './block-model.js';
 import { hunksOf } from './save-hunks.js';
+import { copyOfBoard } from './board/boards.js';
 import { lateCode } from './code-unavailable.js';
 import type { ExportBundle } from './export.js';
 import { hex } from './hex.js';
@@ -1340,8 +1341,10 @@ export class Live implements PageBinding {
       (selector) => this.discussion.attachments.read(selector),
     );
     const standalone = await standaloneRequest(page, designSystems);
+    const boardCopy = page.board && (await copyOfBoard(page.pageId));
     return prepareExport({
       ...page,
+      ...(boardCopy && { boardCopy }),
       attachmentEntries: attachments,
       ...(standalone === undefined ? {} : { standalone }),
     });

@@ -127,8 +127,8 @@ func (c *command) local(ctx context.Context, args []string) error {
 		}
 		return c.print(object{"spaces": spaces})
 	}
-	if len(args) >= 2 && args[0] == "page" && args[1] == "create" {
-		return c.create(ctx, args[2:], "blocks")
+	if len(args) > 0 && args[0] == "create" {
+		return c.create(ctx, args[1:], "blocks")
 	}
 	if len(args) == 4 && args[0] == "dashboard" && args[1] == "create" && args[2] == "--title" {
 		return c.create(ctx, args[2:], "shell")
@@ -148,32 +148,29 @@ func (c *command) local(ctx context.Context, args []string) error {
 	if args[0] == "storage" {
 		return c.storage(ctx, args[1:])
 	}
-	if args[0] == "page" {
-		args = args[1:]
-		if len(args) >= 2 {
-			switch args[0] {
-			case "lock", "unlock":
-				return c.pageLock(ctx, args[0], args[1], args[2:])
-			case "layout", "write":
-				return c.pageEdit(ctx, args[0], args[1], args[2:])
-			case "compact":
-				if len(args) != 2 {
-					return colabstore.ErrInvalid
-				}
-				id, err := c.expandPageID(ctx, args[1])
-				if err != nil {
-					return err
-				}
-				result, err := serve.Compact(ctx, c.root, c.exe, id)
-				if err != nil {
-					return err
-				}
-				return c.print(result)
-			case "convert", "title", "icon", "set", "state", "creator":
-				return c.metadata(ctx, args[0], args[1], args[2:])
-			case "reclaim":
-				return c.reclaim(ctx, args[1], args[2:])
+	if len(args) >= 2 {
+		switch args[0] {
+		case "lock", "unlock":
+			return c.pageLock(ctx, args[0], args[1], args[2:])
+		case "layout", "write":
+			return c.pageEdit(ctx, args[0], args[1], args[2:])
+		case "compact":
+			if len(args) != 2 {
+				return colabstore.ErrInvalid
 			}
+			id, err := c.expandPageID(ctx, args[1])
+			if err != nil {
+				return err
+			}
+			result, err := serve.Compact(ctx, c.root, c.exe, id)
+			if err != nil {
+				return err
+			}
+			return c.print(result)
+		case "convert", "title", "icon", "set", "state", "creator":
+			return c.metadata(ctx, args[0], args[1], args[2:])
+		case "reclaim":
+			return c.reclaim(ctx, args[1], args[2:])
 		}
 	}
 	if len(args) >= 2 && args[0] == "patch" {
@@ -181,9 +178,6 @@ func (c *command) local(ctx context.Context, args []string) error {
 	}
 	if len(args) >= 2 && args[0] == "check" {
 		return c.pageCheck(ctx, args[1:])
-	}
-	if len(args) == 0 {
-		return errUsage
 	}
 	if args[0] == "ls" || args[0] == "list" {
 		return c.listPages(ctx, args[1:])
@@ -219,6 +213,9 @@ func (c *command) local(ctx context.Context, args []string) error {
 	if subpages || dashboard {
 		args = args[1:]
 	}
+	if len(args) != 2 || !subpages && args[0] != "read" && args[0] != "show" && args[0] != "threads" {
+		return errUsage
+	}
 	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
 		// These also read sub-pages, so they take the catalog with the page.
 		if len(args) == 2 && (subpages || args[0] == "show") {
@@ -227,9 +224,6 @@ func (c *command) local(ctx context.Context, args []string) error {
 		catalog, err := o.Store.Catalog(ctx, o.Key)
 		if err != nil {
 			return err
-		}
-		if len(args) != 2 || !subpages && args[0] != "read" && args[0] != "show" && args[0] != "threads" {
-			return errUsage
 		}
 		id, err := resolvePage(ctx, o, args[1])
 		if err != nil {
@@ -273,9 +267,9 @@ func (c *command) local(ctx context.Context, args []string) error {
 		}
 		if !c.json && args[0] == "read" {
 			if meta, _ := v.Content["meta"].(object); !selection.legacy && meta["pageType"] == "blocks" {
-				return fmt.Errorf("%w: This is a page of blocks, so it has no HTML source to print. Read it with `tmt colab page read %s --json`, or list its blocks with `tmt colab block ls %[2]s --json`.", errInputInvalid, id)
+				return fmt.Errorf("%w: This is a page of blocks, so it has no HTML source to print. Read it with `tmt page read %s --json`, or list its blocks with `tmt page block ls %[2]s --json`.", errInputInvalid, id)
 			} else if meta["pageType"] == "shell" {
-				return fmt.Errorf("%w: This is a dashboard, so it has no HTML source to print. Read it with `tmt colab dashboard read %s --json`.", errInputInvalid, id)
+				return fmt.Errorf("%w: This is a dashboard, so it has no HTML source to print. Read it with `tmt page dashboard read %s --json`.", errInputInvalid, id)
 			}
 			_, err = io.WriteString(c.out, source)
 			return err
@@ -380,7 +374,7 @@ func (c *command) pageEdit(ctx context.Context, verb, selector string, args []st
 		if _, err := c.pageID(ctx, selector); err != nil {
 			return err
 		}
-		return fmt.Errorf("%w: Existing pages must use `tmt colab page patch`. Read `tmt colab skill editing` for anchored edits; create a new page with `page create --html --file`. Nothing was written.", errInputInvalid)
+		return fmt.Errorf("%w: Existing pages must use `tmt page patch`. Read `tmt page skill editing` for anchored edits; create a new page with `tmt page create --title TITLE --html --reason TEXT --file FILE`. Nothing was written.", errInputInvalid)
 	}
 	reason, given := flags["--reason"]
 	reason = strings.TrimSpace(reason)
@@ -423,7 +417,7 @@ func (c *command) setLayout(ctx context.Context, id, kind, reason, revision stri
 		case "blocks":
 			return nil, errors.New("COLAB_STRUCTURED_PAGE")
 		case "shell":
-			return nil, fmt.Errorf("%w: This is a dashboard. Read it with `tmt colab dashboard read PAGE --json`.", errInputInvalid)
+			return nil, fmt.Errorf("%w: This is a dashboard. Read it with `tmt page dashboard read PAGE --json`.", errInputInvalid)
 		}
 		source, ok := v.Content["html"].(string)
 		if !ok {
@@ -501,7 +495,7 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 	}
 	if fields["--html"] != "" {
 		if !colabschema.ValidMetaValue("layoutReason", reason) {
-			return fmt.Errorf("%w: For a block page, omit --html and add content with tmt colab block batch. To create HTML, give --reason with one line of text (at most 1024 bytes).", errInputInvalid)
+			return fmt.Errorf("%w: For a block page, omit --html and add content with tmt page block batch. To create HTML, give --reason with one line of text (at most 1024 bytes).", errInputInvalid)
 		}
 		if fields["--structured"] != "" || (named && (file != "" || kind != "")) {
 			return invalid
@@ -556,7 +550,7 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 	} else {
 		for _, name := range []string{"--template", "--file", "--layout", "--creator", "--reason", "--strict"} {
 			if _, given := fields[name]; given {
-				return says(errInputInvalid, "The page was not created: %s goes with an HTML page. For one, add --html --reason TEXT. For a page of blocks, leave %s out and add content with tmt colab block batch.", name, name)
+				return says(errInputInvalid, "The page was not created: %s goes with an HTML page. For one, add --html --reason TEXT. For a page of blocks, leave %s out and add content with tmt page block batch.", name, name)
 			}
 		}
 	}
@@ -628,7 +622,7 @@ func (c *command) commitCreation(ctx context.Context, req serve.Create, door ser
 		}
 		return e
 	})
-	path := "/colab/p/" + id
+	path := pageAddress(pageHome(ctx, door.Origin), id, number)
 	out := object{"spaceId": space, "pageId": req.Page, "title": req.Title, "path": path, "operationId": m.ID, "membershipHead": ack.MembershipHead, "opened": false, "link": nil, "shortLink": nil, "paired": nil, "next": []string{}}
 	if number != "" {
 		out["workNumber"] = number
@@ -845,7 +839,7 @@ func (c *command) confirmDelete(ctx context.Context, args []string) (done bool, 
 		_, err = fmt.Fprintln(c.out, "The page was not deleted.")
 		return true, err
 	}
-	return false, says(errConfirm, "The page was not deleted. A delete also removes its comments and attachments, and cannot be undone.%s To do it, run tmt colab delete %s --yes.", stay, selector)
+	return false, says(errConfirm, "The page was not deleted. A delete also removes its comments and attachments, and cannot be undone.%s To do it, run tmt page delete %s --yes.", stay, selector)
 }
 
 // pageName is a page's title in quotes, or its ID while it cannot be read.

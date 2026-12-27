@@ -117,7 +117,7 @@ const (
 	hitResume
 	hitRelaunch
 	hitActivate
-	hitColab
+	hitPages
 	hitMember
 	hitChecklist
 	hitAddItem

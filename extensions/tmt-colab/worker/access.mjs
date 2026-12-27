@@ -1,4 +1,4 @@
-// Only one person and two service tokens enter. Cloudflare Access signs who it
+// Only one person and the service token of one Mac enter. Cloudflare Access signs who it
 // let in, and each request proves it here again: without it nothing is answered.
 const host = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/;
 const client = /^[a-f0-9]{32}\.access$/;
@@ -14,9 +14,7 @@ export function guarded(env) {
     host.test(env.ACCESS_TEAM) &&
     /^[a-f0-9]{64}$/.test(env.ACCESS_AUD) &&
     /^[^\s@]+@[^\s@]+$/.test(env.ACCESS_PERSON) &&
-    client.test(env.ACCESS_OWNER) &&
-    client.test(env.ACCESS_AGENT) &&
-    env.ACCESS_OWNER !== env.ACCESS_AGENT
+    client.test(env.ACCESS_OWNER)
   );
 }
 
@@ -27,6 +25,22 @@ function read(part) {
   const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(decode(part)));
   if (value === null || typeof value !== 'object') throw Error('not an object');
   return value;
+}
+
+/** How a page knows the person of these settings. Another one is somebody else. */
+export async function personHash(env) {
+  const said = encoder.encode('tmt-colab-person-v1\n' + env.ACCESS_PERSON.toLowerCase());
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', said)).toHex();
+}
+/** What was let in under these settings stands only as long as they do. */
+export function settings(env) {
+  return JSON.stringify([
+    env.ACCESS_TEAM,
+    env.ACCESS_AUD,
+    env.ACCESS_PERSON,
+    env.OWNER_SHA256,
+    env.REGISTRATION,
+  ]);
 }
 
 async function fetched(team, now) {
@@ -56,7 +70,7 @@ async function key(team, kid, now) {
   return fresh() ? known.keys.get(kid) : undefined;
 }
 
-/** Who sent this request, 'person', 'owner' or 'agent', and until when that
+/** Who sent this request, 'person' or 'owner', and until when that
  * stands, in milliseconds. Nothing for everybody else, and when in doubt. */
 export async function entered(req, env, now = Date.now()) {
   try {
@@ -87,7 +101,6 @@ export async function entered(req, env, now = Date.now()) {
     if (service !== undefined) {
       if (email !== undefined || sub) return;
       if (service === env.ACCESS_OWNER) return { who: 'owner', until };
-      if (service === env.ACCESS_AGENT) return { who: 'agent', until };
       return;
     }
     if (typeof email === 'string' && email.toLowerCase() === env.ACCESS_PERSON.toLowerCase())

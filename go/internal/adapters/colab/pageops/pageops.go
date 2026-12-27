@@ -1,5 +1,5 @@
 // Package pageops has the operations on a page's blocks that every way in uses:
-// the block commands of tmt colab, and the tools of a shared page. It knows
+// the block commands of tmt page, and the tools of a shared page. It knows
 // blocks and nothing of where they are kept or who asks: no database, no file and
 // no HTTP.
 package pageops

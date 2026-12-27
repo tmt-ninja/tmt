@@ -66,7 +66,7 @@ export function SharedNotice({
               onActivate={() => {
                 setFailed(false);
                 void port.copy(pageId, link.id, shared.hosted).then(
-                  ({ url }) => window.open(url, '_blank', 'noopener,noreferrer'),
+                  (url) => window.open(url, '_blank', 'noopener,noreferrer'),
                   () => setFailed(true),
                 );
               }}

@@ -193,16 +193,18 @@ let shareState: ShareView = {
     shares?.startsWith('stop-') ||
     shares?.startsWith('working')
       ? {
-          workspace: 'Home',
+          workspace: shares === 'hosted-shared' ? 'Trial' : 'Home',
           reachable: shares !== 'away',
           addresses:
             shares === 'closed' || shares?.startsWith('working')
               ? []
-              : [
-                  address(OPEN.edit, 'edit'),
-                  address(OPEN.view, 'view'),
-                  address(3, 'edit', 'Scout'),
-                ],
+              : shares === 'hosted-shared'
+                ? [{ ...address(OPEN.edit, 'edit', 'Robin'), client: 'person' as const }]
+                : [
+                    address(OPEN.edit, 'edit'),
+                    address(OPEN.view, 'view'),
+                    address(3, 'edit', 'Scout'),
+                  ],
         }
       : null,
   workspaces:
@@ -286,19 +288,17 @@ const sharePort: SharePort = {
   },
   copy: async (_page, id) => {
     shareCalls.push('copy');
-    const secret = id.slice(-1).repeat(43);
-    return shares === 'hosted-shared' && id === address(3, 'edit').id
-      ? { url: 'https://pages.example.dev/mcp/P', bearer: secret }
-      : { url: `http://127.0.0.1:7444/#${secret}` };
+    if (shares === 'hosted-shared') return 'https://pages.example.dev/P';
+    return `http://127.0.0.1:7444/#${id.slice(-1).repeat(43)}`;
   },
   end: async (_page, id) => {
     shareCalls.push('end');
-    if (shares === 'hosted-shared') throw new Error('fixture answer lost');
+    if (shares === 'stop-unsure') throw new Error('fixture answer lost');
     return shareAddresses(shareState.shared!.addresses.filter((one) => one.id !== id));
   },
   stop: async () => {
     shareCalls.push('stop');
-    if (shares === 'hosted-shared') throw new Error('fixture answer lost');
+    if (shares === 'stop-unsure') throw new Error('fixture answer lost');
     if (shares === 'working-stop') await goesOn();
     if (shares === 'stop-slow' && shareCalls.length <= 61)
       throw new ShareRefused('COLAB_SHARE_UNFINISHED');

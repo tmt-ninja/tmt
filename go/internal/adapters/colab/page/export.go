@@ -9,6 +9,7 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -82,6 +83,17 @@ type ExportAssets struct {
 	Standalone   func([]byte) ([]byte, error)
 	Attachments  []ExportAttachment
 	Bytes        map[string][]byte
+	Board        *ExportBoard // of a page that keeps a whiteboard
+}
+
+// ExportBoard is a kept whiteboard: its things as JSON, by ID, and its pictures.
+type ExportBoard struct {
+	Items    []byte
+	Pictures map[string]ExportPicture
+}
+type ExportPicture struct {
+	Kind  string
+	Bytes []byte
 }
 
 func (v *View) Conversations() Conversations {
@@ -137,11 +149,30 @@ func capture(content Object, c Conversations, at uint64, assets ExportAssets) (B
 		if err != nil {
 			return Bundle{}, err
 		}
+		add("blocks.json", raw, "")
+		if meta["board"] != nil { // it has no blocks to render
+			if assets.Board == nil {
+				return Bundle{}, ErrInvalid
+			}
+			things := jsontext.Value(bytes.Clone(assets.Board.Items))
+			if err := things.Canonicalize(); err != nil {
+				return Bundle{}, err
+			}
+			add("board.json", things, "")
+			for _, id := range slices.Sorted(maps.Keys(assets.Board.Pictures)) {
+				picture := assets.Board.Pictures[id]
+				kind, image := strings.CutPrefix(picture.Kind, "image/")
+				if !image {
+					return Bundle{}, ErrInvalid
+				}
+				add("board/"+id+"."+kind, bytes.Clone(picture.Bytes), "")
+			}
+			break
+		}
 		html, err := assets.RenderBlocks(bytes.Clone(raw))
 		if err != nil {
 			return Bundle{}, err
 		}
-		add("blocks.json", raw, "")
 		add("page.html", bytes.Clone(html), "blocks.json")
 		if meta["convertedAt"] != nil {
 			add("legacy.html", source, "")
@@ -222,13 +253,12 @@ func (b Bundle) Publish(parent string) (string, error) {
 		return dir, err
 	}
 	defer root.Close()
-	// The attachments folder exists only when the export includes a file.
-	for name := range b.files {
-		if strings.HasPrefix(name, "attachments/") {
-			if err = root.Mkdir("attachments", 0700); err != nil {
+	// A folder exists only when the export includes a file for it.
+	for _, folder := range []string{"attachments", "board"} {
+		if slices.ContainsFunc(b.order, func(name string) bool { return strings.HasPrefix(name, folder+"/") }) {
+			if err = root.Mkdir(folder, 0700); err != nil {
 				return dir, err
 			}
-			break
 		}
 	}
 	for name, raw := range b.files {

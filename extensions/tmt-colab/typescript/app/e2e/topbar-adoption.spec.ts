@@ -166,7 +166,7 @@ test('hosted Colab adopts the host bar and does not add another shortcut or cont
   await page.goto('/');
   await page.evaluate(async () => {
     const fixture = '/test/spa-links-browser.tsx';
-    (await import(/* @vite-ignore */ fixture)).mountHostApp('/colab/', undefined, true);
+    (await import(/* @vite-ignore */ fixture)).mountHostApp('/page/', undefined, true);
   });
   await expect(page.locator('.tmt-ui-topbar')).toHaveCount(1);
   const menu = await openShellMenu(page);

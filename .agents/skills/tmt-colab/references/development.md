@@ -4,10 +4,10 @@ Run from the repository root unless a command gives another directory.
 
 ## Shipped agent skill
 
-`extensions/tmt-colab/skills/tmt-colab/SKILL.md` is the canonical user-facing agent
+`extensions/tmt-colab/skills/tmt-page/SKILL.md` is the canonical user-facing agent
 skill, short rules that the archive installs alone; this development skill remains the
-repository guide. The executable embeds the root and `extensions/tmt-colab/guides`, which nothing installs. `tmt colab skill` prints the exact root bytes;
-`tmt colab skill <name>` reads a compile-time key, never a path (an unknown name lists them). Both work without core, state or a checkout.
+repository guide. The executable embeds the root and `extensions/tmt-colab/guides`, which nothing installs. `tmt page skill` prints the exact root bytes;
+`tmt page skill <name>` reads a compile-time key, never a path (an unknown name lists them). Both work without core, state or a checkout.
 The Page look starter in `guides/page-style.md` is generated from `design/tokens/tokens.json`. After changing
 those tokens or the starter generator, run
 `node extensions/tmt-colab/scripts/generate-page-style.mjs --write`, then `--check`.
@@ -76,7 +76,7 @@ python3 extensions/tmt-colab/contracts/vectors/send-preview-reference.py
 
 ```bash
 sh go/scripts/build-cli.sh go/bin/tmt
-sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab
+sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-page
 PATH="$PWD/go/bin:$PATH" tmt colab spaces --json
 PATH="$PWD/go/bin:$PATH" tmt colab serve --json
 ```
@@ -146,7 +146,7 @@ corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app install --frozen-
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match check
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match test
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match build
-sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab
+sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-page
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app exec playwright install chromium
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match test:browser
 ```
@@ -156,7 +156,7 @@ corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-matc
 `COLAB_APP_UNAVAILABLE` before creating state). Rebuild the binary to adopt new
 embedded assets; restart serve to adopt disk builds.
 
-- For a native `test:browser` run, build `go/bin/tmt-colab` or set
+- For a native `test:browser` run, build `go/bin/tmt-page` or set
   `COLAB_SERVE_EXECUTABLE` to its absolute path. For an embedded relocation run set
   `COLAB_SERVE_EMBEDDED=1` and `COLAB_SERVE_APP_DIR` to a separate expected-byte copy,
   and make the checkout `dist` unavailable.

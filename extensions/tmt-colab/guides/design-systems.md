@@ -56,8 +56,8 @@ When a component needs a package the system lacks, propose it; the owner adds or
 the browser, and nothing is downloaded until they do:
 
 ```sh
-tmt colab design library propose <system> <package>@<version> [--alias <alias>] --json
-tmt colab design library proposals <system> --json   # pending, added or declined
+tmt page design library propose <system> <package>@<version> [--alias <alias>] --json
+tmt page design library proposals <system> --json   # pending, added or declined
 ```
 
 A locked release requires its recorded built-in versions and the original added-library bytes.

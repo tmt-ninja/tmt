@@ -62,7 +62,7 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 	}
 	name := inv.operands[0]
 	if !slices.ContainsFunc(officialExtensions, func(product extensionProduct) bool { return product.name == name }) {
-		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, colab, digest.", name), 1)
+		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, page, digest.", name), 1)
 	}
 	// Native installs its interrupt for every extension install
 	// (extension_install_command.rs :248-250): Ctrl-C is noticed at the
@@ -148,6 +148,17 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 		result, err = install.InstallPublishedExtension(ctx, name, prefix, selected, channel, Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
 	}
 	if err != nil {
+		if name == "page" && !repair && !local && !inv.has("to") && errors.Is(err, release.ErrNativePointerMissing) && install.ReadExtensionInstallation(prefix, name, Version).Missing {
+			if inv.json {
+				err = output.EncodeJSON(stdout, orderedDocument{{"extension", "page"}, {"installed", false}, {"changed", false}, {"status", "unpublished"}, {"message", pagesUnpublished}}, "")
+			} else {
+				err = clistyle.WriteHint(stdout, outputTerminal(stdout), pagesUnpublished)
+			}
+			if err != nil {
+				return fail("EXTENSION_INSTALL_FAILED", err.Error(), 1)
+			}
+			return 0
+		}
 		return publish(stdout, stderr, extensionInstallFailure(code, result, err, repair), inv.json)
 	}
 	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version,
@@ -454,7 +465,7 @@ func (app application) runExtensionRemove(ctx context.Context, inv invocation, s
 	}
 	name := inv.operands[0]
 	if !slices.ContainsFunc(officialExtensions, func(product extensionProduct) bool { return product.name == name }) {
-		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, colab, digest.", name))
+		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, page, digest.", name))
 	}
 	var prefix string
 	if !flavor.NativeCompatible {
@@ -621,7 +632,7 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 	}
 	name := inv.operands[0]
 	if !slices.ContainsFunc(officialExtensions, func(product extensionProduct) bool { return product.name == name }) {
-		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, colab, digest.", name), 1)
+		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, page, digest.", name), 1)
 	}
 	unpin := inv.has("unpin")
 	// Native takes any --to, the empty one included, and refuses it in the

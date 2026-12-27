@@ -30,12 +30,12 @@ export const COMPONENT_SHARDS = 15;
 
 /**
  * The smoke group of a Core-only PR (#8829): existing cases for pair and open, edit and save,
- * comment, Ask with its answer, and the page again after Colab restarts.
+ * comment, Ask with its answer, and the page again after Pages restarts.
  */
 export const SMOKE_CASES = [
   [
     'open-launch.spec.ts',
-    'tmt colab open connects an unpaired browser through Remote and prints only the short link',
+    'tmt page open connects an unpaired browser through Remote and prints only the short link',
   ],
   [
     'page-save.spec.ts',

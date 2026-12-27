@@ -227,6 +227,11 @@ func checkMissing(run *conformanceRun, grammar *Grammar, fixture Fixture, op Op)
 		if ok && (drvErr != nil || len(val.Panes) != 0) {
 			run.found(op.String(), fmt.Sprintf("a missing pane lists nothing, got val=%+v err=%v", val, drvErr))
 		}
+	case OpHostStatus:
+		val, drvErr, ok := runAnswer[*Grammar, HostStatusResponse](run, grammar, HostStatusRequest{Socket: &socket})
+		if ok && (drvErr != nil || !val.Running) {
+			run.found(op.String(), fmt.Sprintf("expected the fixture's running server, got %+v, %v", val, drvErr))
+		}
 	case OpLayout:
 		_, drvErr, ok := runAnswer[*Grammar, LayoutResponse](run, grammar, LayoutRequest{Socket: socket})
 		if ok && drvErr != nil {

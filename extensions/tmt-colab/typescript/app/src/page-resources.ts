@@ -104,11 +104,11 @@ function webResourceIdentity(authoredHref: string): string {
 
 function links(body: string, context: ResourceContext): Candidate[] {
   // The rail count and related pages need this index even with Resources closed. Every
-  // supported URL or citation contains a literal :// or /p/ before Markdown parsing.
-  if (!body.includes('://') && !/\/p\//iu.test(body)) return [];
+  // supported URL or citation contains a literal :// or a page path before Markdown parsing.
+  if (!body.includes('://') && !/\/(?:page|p)\//iu.test(body)) return [];
   const found: Candidate[] = [];
   const classify = (raw: string) => {
-    if (/[\s\p{Cc}\\]/u.test(raw) || !/^(?:https?:\/\/|\/(?:colab\/)?p\/)/iu.test(raw))
+    if (/[\s\p{Cc}\\]/u.test(raw) || !/^(?:https?:\/\/|\/(?:page|(?:colab\/)?p)\/)/iu.test(raw))
       return { kind: 'refused' } as const;
     // A reader link is a bearer credential, not a resource: its seed never enters a row (#7354).
     if (colabLink(raw)?.kind === 'reader') return { kind: 'refused' } as const;

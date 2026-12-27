@@ -833,7 +833,7 @@ describe('browser slot', () => {
   });
 
   it('leaves a door that ran before the run alone, but not one the run started', async () => {
-    const file = path.join(root, 'go', 'bin', 'tmt-colab');
+    const file = path.join(root, 'go', 'bin', 'tmt-page');
     const standing = spawn('sleep', ['600'], { argv0: file, cwd: root, stdio: 'ignore' });
     await once(standing, 'spawn');
     strays.push(standing.pid!);
@@ -847,9 +847,9 @@ describe('browser slot', () => {
 
   it('takes an installed door for a leftover only when the run started it', async () => {
     env.HOME = path.join(root, 'home');
-    const release = path.join(env.HOME, '.local', 'lib', 'tmt-colab', 'releases', 'r1');
+    const release = path.join(env.HOME, '.local', 'lib', 'tmt-page', 'releases', 'r1');
     mkdirSync(release, { recursive: true });
-    const file = path.join(release, 'tmt-colab');
+    const file = path.join(release, 'tmt-page');
     writeExecutable(file, '', 0o755);
     const fifo = path.join(root, 'hold');
     expect(spawnSync('mkfifo', [fifo]).status).toBe(0);
@@ -916,6 +916,64 @@ describe('browser slot', () => {
     expect(await run.exit).toBe(3);
     expect(run.out()).toContain('pid 4242:');
     expect(existsSync(path.join(root, 'order'))).toBe(false);
+  });
+
+  describe('beside a live window that a person keeps open (#9611)', () => {
+    const chrome = '/x/ms-playwright/chromium-1/chrome-mac/Chromium';
+    /** Each command with its parent, 1 unless one is named. */
+    const showing = (...commands: (string | [string, number])[]) => {
+      env.HOME = root;
+      const rows = commands.map((entry, n) => {
+        const [command, parent] = typeof entry === 'string' ? [entry, 1] : entry;
+        return `${4242 + n} ${parent} 4242 ${command}`;
+      });
+      writeFileSync(path.join(root, 'rows'), ['1 0 1 init', ...rows, ''].join('\n'));
+      executable('ps', `cat "${root}/rows"`);
+    };
+    const live = () => `${chrome} --user-data-dir=${root}/.tmt-live-ui/browser --no-first-run`;
+    // As Chromium starts it: without the profile.
+    const helper = `${chrome} Helper --type=renderer --lang=en`;
+
+    it('runs, and does not take the window for a leftover', async () => {
+      showing(live(), [helper, 4242]);
+      for (const seat of ['a', 'b']) expect(await slot(seat, ['true']).exit).toBe(0);
+    });
+
+    it('takes a window that a run itself left behind for its leftover', async () => {
+      env.HOME = root;
+      const profile = `--user-data-dir=${root}/.tmt-live-ui/browser`;
+      // Found by the environment it inherited, which macOS hides only for its own binaries.
+      const wait = 'setTimeout(() => {}, 600_000)';
+      const pid = await leak(process.execPath, [chrome, '-e', wait, '--', profile]);
+      const blocked = held('next');
+      expect(await blocked.exit).toBe(3);
+      expect(blocked.out()).toContain(`pid ${pid}:`);
+    });
+
+    it('refuses while any other browser runs beside it', async () => {
+      const another = `${chrome} --headless`;
+      showing(live(), another, [helper, 4243], helper, [another, 4242]);
+      const run = held('a');
+      expect(await run.exit).toBe(3);
+      expect(run.out()).not.toContain('pid 4242:');
+      for (const pid of [4243, 4244, 4245, 4246]) expect(run.out()).toContain(`pid ${pid}:`);
+    });
+
+    it('refuses while a browser with a look-alike profile runs', async () => {
+      const home = `${root}/.tmt-live-ui`;
+      const others = [
+        ...[home, `${home}/`, `${home}-copy/browser`, `${home}/../browser`, `/tmp${home}/browser`]
+          .concat('~/.tmt-live-ui/browser')
+          .map((profile) => `${chrome} --user-data-dir=${profile}`),
+        `${live()} --user-data-dir=/tmp/other`,
+        `${chrome} --note=--user-data-dir=${home}/browser`,
+        `${chrome} ${home}/browser`,
+      ];
+      showing(...others);
+      const run = held('a');
+      expect(await run.exit).toBe(3);
+      others.forEach((command, n) => expect(run.out(), command).toContain(`pid ${4242 + n}:`));
+    });
   });
 
   it('keeps its place while another browser runs, and starts when that one has ended', async () => {

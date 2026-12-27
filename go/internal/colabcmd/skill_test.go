@@ -37,7 +37,8 @@ func TestSkillPrintsTheBundledSkillAndEveryGuideWithoutState(t *testing.T) {
 		}
 		return string(raw)
 	}
-	if run("skill") != want("skills/tmt-colab/SKILL.md") {
+	skill := run("skill")
+	if !strings.HasPrefix(skill, "---\nname: tmt-page\n") || skill != want("skills/tmt-page/SKILL.md") {
 		t.Fatal("skill bytes differ")
 	}
 	refs, err := os.ReadDir(guides)
@@ -53,7 +54,7 @@ func TestSkillPrintsTheBundledSkillAndEveryGuideWithoutState(t *testing.T) {
 	if run("skill", "tmt-design-system") != want("skills/tmt-design-system/SKILL.md") {
 		t.Fatal("companion skill differs")
 	}
-	for _, bad := range []string{"missing", "../tmt-colab/SKILL", "tmt-colab"} {
+	for _, bad := range []string{"missing", "../tmt-page/SKILL", "tmt-page", "tmt-colab"} {
 		var out, errs bytes.Buffer
 		if Run([]string{"skill", bad}, nil, &out, &errs, bundle) == 0 || out.Len() != 0 {
 			t.Fatal("accepted", bad)

@@ -678,7 +678,7 @@ export const moreComponents: ComponentDoc[] = [
                   One Lexical editing lifetime over the host's own value: the document reads and
                   replaces it, a changed <code>resetKey</code> starts a fresh undo history, and a
                   replacement in an input the user is not in never moves a caret. RichInput is built
-                  on it; Colab's composer and page-list filter are hosts.
+                  on it. In Pages, the composer and page list filter use it.
                 </td>
               </tr>
               <tr>
@@ -744,7 +744,7 @@ export const moreComponents: ComponentDoc[] = [
     slug: 'page-list',
     name: 'Page list',
     description:
-      'Pinned page cards and project and stage chips for the Colab page list. The host owns links, data and actions.',
+      'Pinned page cards and project and stage chips for the page list. The host owns links, data and actions.',
     preview: () => (
       <PageListPins
         label="Pinned pages"
@@ -796,7 +796,7 @@ export const moreComponents: ComponentDoc[] = [
     slug: 'data-table',
     name: 'Data table',
     description:
-      'The dense table for lists such as the Colab page list: declared columns with a role and widths, a reserved actions column so hover actions never cover a cell, every cell on the first line so a sub-line never moves the menu, a sticky sortable header, selection with a bulk bar, loading, empty and error rows, and two-line cards under 760px (dataTablePhoneWidth). It ships in its own entry with its stylesheet.',
+      'The dense table for lists such as the page list: declared columns with a role and widths, a reserved actions column so hover actions never cover a cell, every cell on the first line so a sub-line never moves the menu, a sticky sortable header, selection with a bulk bar, loading, empty and error rows, and two-line cards under 760px (dataTablePhoneWidth). It ships in its own entry with its stylesheet.',
     preview: () => <PageTable rows={samplePages.slice(0, 5)} />,
     usage: `${importLine('data-table', 'DataTable')}<DataTable label="Pages" rows={pages} rowKey={(page) => page.id} rowLabel={(page) => page.title}
   columns={[{ id: 'title', header: 'Title', role: 'primary', min: 220, text: (page) => page.title, sub: progress },

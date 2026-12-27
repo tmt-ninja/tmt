@@ -290,7 +290,7 @@ test('Resources indexes admitted messages and retains owner removals across devi
           .epoch as string,
       );
     const beforeRotation = epoch();
-    run(world, world.binaries.colab, ['page', 'compact', created.pageId, '--json']);
+    run(world, world.binaries.colab, ['compact', created.pageId, '--json']);
     for (const mode of ['link', 'private'])
       run(world, world.binaries.colab, ['share', 'mode', created.pageId, mode, '--yes', '--json']);
     expect(epoch()).toBe(beforeRotation + 1n);

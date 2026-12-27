@@ -351,6 +351,7 @@ function guardEscapeFocus(document) {
 	document.addEventListener("keydown", nextKey, true);
 	document.defaultView?.requestAnimationFrame(clear);
 }
+var givenFocus = /* @__PURE__ */ new WeakSet();
 /** Internal binding shared by icon renderers; activation and its busy fence stay with the caller. */
 function bindIconActionTooltip(wrapper, button, tooltip, placement) {
 	const document = button.ownerDocument;
@@ -442,7 +443,7 @@ function bindIconActionTooltip(wrapper, button, tooltip, placement) {
 		if (!button.matches(":focus-visible")) return;
 		focused = true;
 		expanded = button.getAttribute("aria-expanded") === "true";
-		dismissed = expanded || returnGuard || escapeFocus.has(document);
+		dismissed = expanded || returnGuard || escapeFocus.has(document) || givenFocus.has(document);
 		paint();
 	};
 	const blur = () => {
@@ -1562,6 +1563,10 @@ async function loadShellAnswer(address) {
 		return;
 	}
 }
+/** Public page addresses are independent of the paired extension mount. */
+var pageBase = /^\/colab(?:\/|$)/.test(globalThis.location?.pathname ?? "") ? "/colab" : "/page";
+var pageHome = pageBase + "/";
+var pagePath = (selector) => pageHome + (pageBase === "/colab" ? "p/" : "") + encodeURIComponent(selector);
 /**
 * The one rail (spec c5ccd17a): the same items in the same order on every page, whatever module
 * hosts it. A module the composed answer does not describe stays, dimmed, with the reason. Each
@@ -1573,13 +1578,13 @@ var RAIL = [
 		id: "colab",
 		label: "Work",
 		icon: "file-text",
-		path: "/colab/"
+		path: pageHome
 	},
 	{
 		id: "design",
 		label: "Design",
 		icon: "palette",
-		path: "/colab/design/"
+		path: pageHome + "design/"
 	},
 	{
 		id: "remote",
@@ -4704,7 +4709,7 @@ function linkTo(href) {
 }
 /**
 * Where this app opens `href`: a path under a module's mount opens the same path under that
-* module's route (`…/x/colab/pages/<id>` is `/colab/pages/<id>`), and a rail item `id` the app
+* module's route (`…/x/colab/pages/<id>` is `/page/<id>`), and a rail item `id` the app
 * has a route for opens that route. Anything else is left as it is.
 */
 function appHref(routes, href, id) {
@@ -4713,6 +4718,10 @@ function appHref(routes, href, id) {
 	const base = routes.find((route) => route.rail === (mounted?.module ?? id))?.paths.at(-1);
 	if (!base) return href;
 	if (!mounted) return `${url.origin}${base}`;
+	if (base === "/page/" && mounted.module === "colab") {
+		const rest = mounted.rest.replace(/^(?:pages|short|p)\/([^/]+)$/, "$1");
+		return `${url.origin}${base}${rest}${url.search}${url.hash}`;
+	}
 	return `${url.origin}${base.replace(/\/?$/, "/")}${mounted.rest}${url.search}${url.hash}`;
 }
 /**
@@ -8412,6 +8421,7 @@ function moduleLoad(rail, entry, here, fallback) {
 /** One bounded root segment cannot shadow the door's route families. */
 function rootAppFamily(family) {
 	return /^\/[a-z0-9-]{1,32}$/.test(family) && ![
+		"page",
 		"colab",
 		"remote",
 		"digest",
@@ -11499,15 +11509,14 @@ var RootSearch = class {
 			if (!current() || !opener.isConnected) return;
 			if (!this.session) {
 				this.host = this.options.container();
-				const pageHref = (id) => `/colab/pages/${encodeURIComponent(id)}`;
 				const go = async (href) => this.options.navigate(href);
 				this.session = module.mountSearchSession(this.host, {
 					registry: this.registry,
 					session: this.options.session,
-					navigate: (id) => go(pageHref(id)),
-					pageHref,
+					navigate: (id) => go(pagePath(id)),
+					pageHref: pagePath,
 					go,
-					projectHref: (name) => `/colab/?scope=${encodeURIComponent(name)}`,
+					projectHref: (name) => `${pageHome}?scope=${encodeURIComponent(name)}`,
 					placeholder: "Search TMT…"
 				});
 			}
@@ -12094,7 +12103,7 @@ var routes = [
 	},
 	{
 		id: "colab",
-		paths: ["/colab", "/colab/"],
+		paths: [pageBase, pageHome],
 		rail: "colab",
 		keep: true,
 		load: colabRouteLoad("Work", colabLoad)
@@ -13241,7 +13250,7 @@ async function networkWayIn(address, status, signal) {
 	if (signal.aborted) return true;
 	const entry = element("entry-link");
 	const link = entry.querySelector("a");
-	link.href = "/colab/";
+	link.href = pageHome;
 	link.className = "tmt-ui-action";
 	link.dataset.variant = "primary";
 	link.style.textDecoration = "none";
@@ -13356,7 +13365,7 @@ async function automaticPairingPage(link, lifetime) {
 		const offered = await resolveAutomaticLink(link, network);
 		code = offered.code;
 		const { descriptor, target } = offered;
-		if (target === "/colab" || target.startsWith("/colab/") || target.startsWith("/p/") || target.startsWith("/read/")) openCommand = "tmt colab open";
+		if (target === pageBase || target.startsWith(pageHome) || target === "/colab" || target.startsWith("/colab/") || target.startsWith("/p/") || target.startsWith("/read/")) openCommand = "tmt colab open";
 		const record = await existingPairing(lifetime.signal);
 		enrollmentAllowed = record === void 0;
 		lifetime.signal.throwIfAborted();

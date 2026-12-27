@@ -57,7 +57,7 @@ func TestExtensionRemoveFollowsNativeFailureAndQuestionShapes(t *testing.T) {
 		" and its agent skills a-skill from /h/.claude/skills/a-skill, /h/.claude-work/skills/a-skill"; got != want {
 		t.Errorf("question = %q, want %q", got, want)
 	}
-	if got := extensionOwnedSkillsWarning(owners, "colab"); got != "" {
+	if got := extensionOwnedSkillsWarning(owners, "page"); got != "" {
 		t.Errorf("an owner without skills adds %q", got)
 	}
 }

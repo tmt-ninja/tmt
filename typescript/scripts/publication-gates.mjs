@@ -6,8 +6,8 @@
 //   monotonic     the release is newer than every published release of its product
 //   migration     no breaking change since the last published release, and outside the alpha channel
 //                 no new SQLite migration (an alpha publishes its migrations, which are forward-only)
-//   colab         the release commit's release-dispatched Colab browser run passed, on its first attempt or the
-//                 one rerun a tracked flake gets, and every job a cut runs succeeded in it (colab-browser.yml;
+//   page         the release commit's release-dispatched Pages browser run passed, on its first attempt or the
+//                 one rerun a tracked flake gets, and every job a cut runs succeeded in it (page-browser.yml;
 //                 read only, never started or rerun), and no newer full run of main is red
 //   upgrade       the upgrade from the last published release was proven (native-release-upgrade.yml)
 // A failed gate holds the draft: `publication-held.json` on the draft says which gate, why and
@@ -18,12 +18,12 @@
 //        evaluates the early gates for a rehearsal's candidate without a draft: it reads published
 //        releases and git history only, records no hold and publishes nothing. `commit` runs only
 //        with --on-main (a pull request's merge commit is not on main yet).
-//        A rehearsal also looks up and reports the candidate's Colab browser run, never holding on it.
+//        A rehearsal also looks up and reports the candidate's Pages browser run, never holding on it.
 //   node publication-gates.mjs early --product P --tag TAG [--release-hold]
-//   node publication-gates.mjs colab --product P --tag TAG --sha SHA --started EARLY_COMPLETION_MS
-//        waits, to a bounded deadline, for the draft commit's release-dispatched Colab browser run to finish
-//        and writes its verdict as `colab_result` and `colab_reason` for `finish`.
-//   node publication-gates.mjs finish --product P --tag TAG --sha SHA --colab-result R --colab-reason TEXT \
+//   node publication-gates.mjs page --product P --tag TAG --sha SHA --started EARLY_COMPLETION_MS
+//        waits, to a bounded deadline, for the draft commit's release-dispatched Pages browser run to finish
+//        and writes its verdict as `page_result` and `page_reason` for `finish`.
+//   node publication-gates.mjs finish --product P --tag TAG --sha SHA --page-result R --page-reason TEXT \
 //        --upgrade-result R --upgrade-outcome O [--upgrade-reason TEXT] [--skip GATE]
 // Both run with a token that can see drafts, so they run this repository's main and only read the
 // release commit's data through git and the API, never its code.
@@ -64,7 +64,7 @@ export const EARLY_GATES = ['channel', 'commit', 'immutability', 'monotonic', 'm
 /** The gate a hold release never skips: publishing a non-alpha release is the owner's act. */
 export const UNSKIPPABLE_GATE = 'channel';
 /** The gates `finish` decides, from the outcomes of the jobs that ran them. */
-export const FINISH_GATES = ['colab', 'upgrade'];
+export const FINISH_GATES = ['page', 'upgrade'];
 export const GATES = [...EARLY_GATES, ...FINISH_GATES];
 
 const pass = (reason = '') => ({ ok: true, reason });
@@ -246,10 +246,10 @@ export function checkUpgrade({ result, outcome, reason = '', url = '' }) {
   return fail(`the upgrade proof ${result}${detail ? `: ${detail}` : ''}`);
 }
 
-export const COLAB_WORKFLOW = '.github/workflows/colab-browser.yml';
+export const COLAB_WORKFLOW = '.github/workflows/page-browser.yml';
 /** A tracked flake gets one rerun (attempt 2); a run that needed more does not publish. */
 export const COLAB_MAX_ATTEMPT = 2;
-/** How long the gate waits for a Colab run still going; the window starts when early gates finish. */
+/** How long the gate waits for a Pages run still going; the window starts when early gates finish. */
 export const COLAB_WAIT_MS = 30 * 60_000;
 
 // The pinned title identifies the input checked against HEAD in every release job.
@@ -264,7 +264,7 @@ export function isColabCutRun(run, sha) {
     run.path === COLAB_WORKFLOW &&
     typeof run.head_sha === 'string' &&
     /^[a-f0-9]{40}$/.test(run.head_sha) &&
-    run.display_title === `Colab pinned release cut ${sha}`
+    run.display_title === `Pages pinned release cut ${sha}`
   );
 }
 
@@ -287,17 +287,17 @@ export function latestFullRun(runs) {
 }
 
 /**
- * The jobs every release cut runs (colab-browser.yml), by their check names. A run can conclude
+ * The jobs every release cut runs (page-browser.yml), by their check names. A run can conclude
  * `success` with a skipped job, so each must be there and have succeeded. The app component specs
  * are not one of them: an alpha cut does not run them.
  */
 export const COLAB_CUT_JOBS = [
-  'Select affected Colab browser checks',
-  'Colab browser (Chromium, Firefox; WebKitGTK refusal)',
-  'Colab real executables (built once)',
-  'Colab native served specs (Chromium)',
+  'Select affected Pages browser checks',
+  'Pages browser (Chromium, Firefox; WebKitGTK refusal)',
+  'Pages real executables (built once)',
+  'Pages native served specs (Chromium)',
   ...[1, 2, 3, 4, 5, 6, 7, 8].map(
-    (shard) => `Colab real-binary acceptance (Chromium, shard ${shard}/8)`
+    (shard) => `Pages real-binary acceptance (Chromium, shard ${shard}/8)`
   ),
 ];
 
@@ -312,13 +312,13 @@ export function colabJobProblem(jobs) {
 }
 
 /**
- * The newest release-dispatched Colab browser run of the release commit decides. `pending` means it is
+ * The newest release-dispatched Pages browser run of the release commit decides. `pending` means it is
  * still going; the caller waits or gives up at its deadline. `readJobs` lists the jobs of the
  * attempt that is being judged.
  */
 export function checkColabRun({ runs, sha, readJobs }) {
   const own = runs.filter((run) => isColabCutRun(run, sha)).sort((a, b) => b.id - a.id);
-  if (!own.length) return fail(`no release-dispatched Colab browser run exists for ${short(sha)}`);
+  if (!own.length) return fail(`no release-dispatched Pages browser run exists for ${short(sha)}`);
   const run = own[0];
   const attempt = Number(run.run_attempt);
   const named = `${run.html_url} (attempt ${attempt})`;
@@ -359,24 +359,24 @@ export function waitForColabRun({
   }
 }
 
-/** The verdict `finish` receives from the preceding Colab step. */
+/** The verdict `finish` receives from the preceding Pages step. */
 export function checkColab({ result, reason = '' }) {
   if (result === 'success') return pass(reason);
-  if (result === 'failure') return fail(reason || 'the Colab browser run did not pass');
-  return fail('the Colab browser gate did not run');
+  if (result === 'failure') return fail(reason || 'the Pages browser run did not pass');
+  return fail('the Pages browser gate did not run');
 }
 
 const readColabRuns = (repository) =>
   ghJson([
     'api',
-    `repos/${repository}/actions/workflows/colab-browser.yml/runs?branch=main&event=workflow_dispatch&per_page=100`,
+    `repos/${repository}/actions/workflows/page-browser.yml/runs?branch=main&event=workflow_dispatch&per_page=100`,
   ]).workflow_runs;
 const readColabJobs = (repository) => (run) => {
   const page = ghJson([
     'api',
     `repos/${repository}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`,
   ]);
-  if (page.total_count !== page.jobs.length) throw new Error('Incomplete Colab job listing.');
+  if (page.total_count !== page.jobs.length) throw new Error('Incomplete Pages job listing.');
   return page.jobs;
 };
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -417,7 +417,7 @@ export function renderGateSummary({ tag, results, held, dry = false }) {
         : 'Every gate passed; nothing was recorded or published.'
       : held
         ? `**Held** at \`${held.gate}\`: ${held.reason}. It carries \`${HOLD_ASSET}\` until it is published by hand or the hold is released by dispatch.`
-        : results.some(({ gate }) => gate === 'colab')
+        : results.some(({ gate }) => gate === 'page')
           ? 'Every gate passed. The next step publishes the release.'
           : 'Early gates passed. Publication still requires the final decision.'
   );
@@ -607,8 +607,8 @@ async function main(argv, environment) {
       'rerun-gate': { type: 'string', default: '' },
       'release-hold': { type: 'boolean', default: false },
       started: { type: 'string' },
-      'colab-result': { type: 'string', default: '' },
-      'colab-reason': { type: 'string', default: '' },
+      'page-result': { type: 'string', default: '' },
+      'page-reason': { type: 'string', default: '' },
       'upgrade-result': { type: 'string', default: '' },
       'upgrade-outcome': { type: 'string', default: '' },
       'upgrade-reason': { type: 'string', default: '' },
@@ -638,25 +638,25 @@ async function main(argv, environment) {
     });
     report(environment, renderGateSummary({ tag: values.tag, results, held, dry: true }));
     // A rehearsal's candidate has no release dispatch of its own: report the lookup, never hold on it.
-    let colab;
+    let page;
     try {
-      colab = checkColabRun({
+      page = checkColabRun({
         runs: readColabRuns(repository),
         sha: values.sha,
         readJobs: readColabJobs(repository),
       });
     } catch (error) {
-      colab = fail(`the run lookup failed: ${error.message}`);
+      page = fail(`the run lookup failed: ${error.message}`);
     }
     report(
       environment,
-      `- reported, never held in a rehearsal: \`colab\` ${colab.ok ? 'would pass' : colab.pending ? 'still running' : 'would hold'}: ${colab.reason}\n`
+      `- reported, never held in a rehearsal: \`page\` ${page.ok ? 'would pass' : page.pending ? 'still running' : 'would hold'}: ${page.reason}\n`
     );
     if (held)
       throw new Error(`The rehearsal would hold ${values.tag} at ${held.gate}: ${held.reason}`);
     return;
   }
-  if (command === 'colab') {
+  if (command === 'page') {
     // Use the early gate's draft identity instead of enumerating releases a second time.
     // Finish independently re-reads the draft before accepting a pass.
     const sha = values.sha;
@@ -666,7 +666,7 @@ async function main(argv, environment) {
       !Number.isSafeInteger(started) ||
       started <= 0 ||
       started > Date.now()
-        ? fail('missing or invalid early Colab gate evidence')
+        ? fail('missing or invalid early Pages gate evidence')
         : waitForColabRun({
             read: () => readColabRuns(repository),
             readJobs: readColabJobs(repository),
@@ -676,11 +676,11 @@ async function main(argv, environment) {
           });
     report(
       environment,
-      `Colab browser gate for \`${values.tag}\` (${short(sha)}): ${outcome.ok ? 'passed' : 'FAILED'}: ${outcome.reason}\n`
+      `Pages browser gate for \`${values.tag}\` (${short(sha)}): ${outcome.ok ? 'passed' : 'FAILED'}: ${outcome.reason}\n`
     );
     output(environment, {
-      colab_result: outcome.ok ? 'success' : 'failure',
-      colab_reason: oneLine(outcome.reason),
+      page_result: outcome.ok ? 'success' : 'failure',
+      page_reason: oneLine(outcome.reason),
     });
     return;
   }
@@ -749,7 +749,7 @@ async function main(argv, environment) {
       held: held?.gate ?? '',
       skip,
       ...(values.rerun ? { rerun_gate: rerunGate } : {}),
-      ...(!held && skip !== 'colab' ? { colab_sha: sha, colab_started: Date.now() } : {}),
+      ...(!held && skip !== 'page' ? { page_sha: sha, page_started: Date.now() } : {}),
     });
   } else if (command === 'finish') {
     const rerunGate = values['rerun-gate'];
@@ -760,10 +760,10 @@ async function main(argv, environment) {
     const { held, results } = runGates({
       order: FINISH_GATES,
       checks: {
-        colab: () =>
+        page: () =>
           values.sha !== sha || !/^[0-9a-f]{40}$/.test(sha)
-            ? fail('Colab evidence does not match the draft commit')
-            : checkColab({ result: values['colab-result'], reason: values['colab-reason'] }),
+            ? fail('Pages evidence does not match the draft commit')
+            : checkColab({ result: values['page-result'], reason: values['page-reason'] }),
         upgrade: () =>
           checkUpgrade({
             result: values['upgrade-result'],
@@ -780,9 +780,7 @@ async function main(argv, environment) {
     report(environment, renderGateSummary({ tag: values.tag, held, results }));
     output(environment, { held: held?.gate ?? '' });
   } else {
-    throw new Error(
-      'Usage: publication-gates.mjs dry|early|colab|finish --product P --tag TAG ...'
-    );
+    throw new Error('Usage: publication-gates.mjs dry|early|page|finish --product P --tag TAG ...');
   }
 }
 

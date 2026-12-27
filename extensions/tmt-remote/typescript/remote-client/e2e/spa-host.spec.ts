@@ -91,10 +91,10 @@ const APP_ROUTES = [
   '/remote/settings',
   '/digest',
   '/digest/',
-  '/colab',
-  '/colab/',
-  '/colab/p/abc123',
-  '/colab/a/b',
+  '/page',
+  '/page/',
+  '/page/abc123',
+  '/page/a/b',
 ];
 /** Near misses and neighbours the shell must not claim. */
 const NOT_APP_ROUTES = [
@@ -105,8 +105,8 @@ const NOT_APP_ROUTES = [
   '/ops/x',
   '/digest/x',
   '/settings/x',
-  '/colab/a.b',
-  `/colab/${'a'.repeat(161)}`,
+  '/page/a.b',
+  `/page/${'a'.repeat(161)}`,
   '/read',
   '/read/x',
   '/x',
@@ -138,12 +138,12 @@ test.describe('the door', () => {
     for (const path of NOT_APP_ROUTES)
       for (const method of ['GET', 'HEAD'])
         expect((await get(path, { method })).status, `${method} ${path}`).toBe(404);
-    for (const path of ['/', '/colab/p/abc123', '/settings', '/remote/settings'])
+    for (const path of ['/', '/page/abc123', '/settings', '/remote/settings'])
       for (const method of ['POST', 'PUT', 'DELETE', 'PATCH'])
         expect((await get(path, { method, body: '{}' })).status, `${method} ${path}`).toBe(404);
   });
 
-  test('keeps /sdk, /x, /p, /read and /pair as they were', async () => {
+  test('keeps SDK, mount and reader paths separate from pairing and page redirects', async () => {
     const shell = await (await get('/')).text();
     // The SDK and its assets are served by name, not by the fallback.
     for (const [path, type] of [
@@ -167,7 +167,7 @@ test.describe('the door', () => {
       const short = await get('/p/abcd1234', { method });
       expect([short.status, short.headers.get('location')], `${method} /p`).toEqual([
         308,
-        '/colab/p/abcd1234',
+        '/page/abcd1234',
       ]);
     }
     expect((await get('/pair', { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status).toBe(403);
@@ -187,15 +187,19 @@ test.describe('the door', () => {
     for (const path of [
       '/settings?section=%G1',
       '/colab/pages/abcd?read=a/b',
-      '/colab/pages/abcd?tmt-session=x',
+      '/colab/p/abcd?tmt-session=x',
       '/colab/a%2Fb',
       '/colab//x',
+      '/page/abcd?read=a/b',
+      '/page/abcd?tmt-session=x',
+      '/page/a%2Fb',
+      '/page//x',
     ])
       for (const method of ['GET', 'HEAD'])
         expect((await get(path, { method })).status, `${method} ${path}`).toBe(400);
     // The app writes its own keys and opaque values onto its routes, so a
     // reload of such an address is the shell.
-    for (const path of ['/colab/pages/abcd?read=x', '/colab/p/abcd?open=1&a=b'])
+    for (const path of ['/page/abcd?read=x', '/page/abcd?open=1&a=b'])
       expect((await get(path)).status, path).toBe(200);
   });
 
@@ -204,16 +208,18 @@ test.describe('the door', () => {
       const short = await get('/p/abcd1234?open=1&a=b', { method });
       expect([short.status, short.headers.get('location')], method).toEqual([
         308,
-        '/colab/p/abcd1234?open=1&a=b',
+        '/page/abcd1234?open=1&a=b',
       ]);
     }
     for (const method of ['GET', 'HEAD']) {
       for (const query of ['project=%5B%22blog%22%5D', 'project=%E6%96%87&read=%2f%2F']) {
-        const short = await get(`/p/abcd1234?${query}`, { method });
-        expect([short.status, short.headers.get('location')], `${method} ${query}`).toEqual([
-          308,
-          `/colab/p/abcd1234?${query}`,
-        ]);
+        for (const path of ['/p/abcd1234', '/colab/p/abcd1234', '/colab/pages/abcd1234']) {
+          const short = await get(`${path}?${query}`, { method });
+          expect([short.status, short.headers.get('location')], `${method} ${path}`).toEqual([
+            308,
+            `/page/abcd1234?${query}`,
+          ]);
+        }
       }
     }
     for (const path of [
@@ -236,7 +242,7 @@ test.describe('the door', () => {
     expect(projectQuery).toBe('project=%5B%22Q4+plan*%28a%29%21%7E%22%2C%22%E6%96%87%22%5D');
     const spacedName = new URLSearchParams({ project: JSON.stringify(['Q4 plan']) }).toString();
     for (const method of ['GET', 'HEAD']) {
-      for (const path of ['/', '/colab/', '/colab/p/abcd', '/remote/']) {
+      for (const path of ['/', '/page/', '/page/abcd', '/remote/']) {
         for (const query of [
           'project=%5B%22blog%22%5D',
           projectQuery,
@@ -263,8 +269,8 @@ test.describe('the door', () => {
         'tmt-session=11111111-1111-4111-8111-111111111111',
         'a=b=c',
       ])
-        expect((await get(`/colab/?${query}`, { method })).status, `${method} ${query}`).toBe(400);
-      expect((await get('/colab/a%2Fb?project=%5B%5D', { method })).status).toBe(400);
+        expect((await get(`/page/?${query}`, { method })).status, `${method} ${query}`).toBe(400);
+      expect((await get('/page/a%2Fb?project=%5B%5D', { method })).status).toBe(400);
     }
   });
 
@@ -277,7 +283,7 @@ test.describe('the door', () => {
       { headers: { Cookie: 'tmt-session=a; tmt-device=b' } },
       { headers: { 'tmt-device-context': 'x' } },
     ]) {
-      const again = await get('/colab/p/xyz', init);
+      const again = await get('/page/xyz', init);
       expect(await again.text()).toBe(body);
       expect(again.headers.get('set-cookie')).toBeNull();
       expect(again.headers.get('cache-control')).toBe('no-store');
@@ -309,7 +315,7 @@ test.describe('the door', () => {
       "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
     const shell =
       "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'";
-    for (const path of ['/', '/remote/', '/settings', '/colab/', '/colab/pages/x'])
+    for (const path of ['/', '/remote/', '/settings', '/page/', '/page/x'])
       expect((await get(path)).headers.get('content-security-policy'), path).toBe(shell);
     // Pairing keeps its own document and the page policy, with its bootstrap's hash only.
     const pairing = (await get('/remote/pair')).headers.get('content-security-policy')!;
@@ -548,7 +554,7 @@ test.describe('the app in a browser', () => {
   });
 
   test('loads no Colab chunk on the Colab route unpaired', async () => {
-    for (const path of ['/colab', '/colab/p/abc123']) {
+    for (const path of ['/page', '/page/abc123']) {
       const { page, requests } = await openApp(path);
       await expect(page.locator('.tmt-ui-shell-main[data-route="colab"]')).toContainText(
         'Pair this browser with Remote to open Work',
@@ -559,7 +565,7 @@ test.describe('the app in a browser', () => {
       for (const entry of beyondAssets(requests))
         expect(entry, path).toMatch(/^(POST \/sdk\/mount|GET \/r\/[a-z0-9]+\/x\/-\/shell)$/);
       expect(requests.map((request) => request.url()).join('\n')).not.toMatch(
-        /\/x\/colab\/|\/colab\/assets\//,
+        /\/x\/colab\/|\/(?:colab|page)\/assets\//,
       );
       await page.close();
     }
@@ -1192,10 +1198,10 @@ function composed(rail: string, entry?: string) {
 const PREFIX = '/r/abcdefghijklmnop';
 const MOUNT = `${PREFIX}/x/colab/`;
 
-/** Open /colab/ as a paired browser would, with the door's mount and shell answers faked. */
+/** Open /page/ as a paired browser would, with the door's mount and shell answers faked. */
 async function openColab(answer: unknown) {
   const stub = `export function mount(slot) { slot.main.textContent = 'colab stub mounted'; }`;
-  return openApp('/colab/', async (page) => {
+  return openApp('/page/', async (page) => {
     await page.route('**/sdk/mount', (route) =>
       route.fulfill({ json: { address: `${origin}${PREFIX}` } }),
     );
@@ -1252,7 +1258,7 @@ test.describe('a module entry', () => {
   test('shows the busy mark while the module loads, then the module in its place', async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
-    const { page } = await openApp('/colab/', async (page) => {
+    const { page } = await openApp('/page/', async (page) => {
       await page.route('**/sdk/mount', (route) =>
         route.fulfill({ json: { address: `${origin}${PREFIX}` } }),
       );
@@ -1299,7 +1305,7 @@ test.describe('a module entry', () => {
   });
 
   test('opens an older Colab, which names no entry and has no module, by its own link', async () => {
-    const { page } = await openApp('/colab/', async (page) => {
+    const { page } = await openApp('/page/', async (page) => {
       await page.route('**/sdk/mount', (route) =>
         route.fulfill({ json: { address: `${origin}${PREFIX}` } }),
       );
@@ -1328,7 +1334,7 @@ test.describe('a module entry', () => {
     let up = false;
     // Then the door answers without Colab at all, as with Colab never started.
     let answer: unknown = composed(MOUNT);
-    const { page, requests } = await openApp('/colab/', async (page) => {
+    const { page, requests } = await openApp('/page/', async (page) => {
       await page.route('**/sdk/mount', (route) =>
         route.fulfill({ json: { address: `${origin}${PREFIX}` } }),
       );
@@ -1359,7 +1365,7 @@ test.describe('a module entry', () => {
     // Colab not running at all: the card says so and opens Colab once the door describes it.
     up = true;
     answer = { version: 1, modules: [] };
-    const second = await openApp('/colab/', async (page) => {
+    const second = await openApp('/page/', async (page) => {
       await page.route('**/sdk/mount', (route) =>
         route.fulfill({ json: { address: `${origin}${PREFIX}` } }),
       );
@@ -1392,7 +1398,7 @@ test.describe('a module entry', () => {
     await second.page.close();
 
     // An entry that answers but cannot start reloads once, then leaves Colab's own page.
-    const broken = await openApp('/colab/', async (page) => {
+    const broken = await openApp('/page/', async (page) => {
       await page.route('**/sdk/mount', (route) =>
         route.fulfill({ json: { address: `${origin}${PREFIX}` } }),
       );

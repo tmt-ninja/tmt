@@ -8,8 +8,8 @@ vi.mock('../src/design-system.js', () => ({}));
 
 const space = 'a'.repeat(32);
 const mount = '/r/abcdefghijklmnop/x/colab/';
-for (const start of ['/colab/?work=list', `${mount}#space=${space}`])
-  test(`the list search never reaches the address (${start.startsWith('/colab/') ? 'public' : 'owner'})`, () => {
+for (const start of ['/page/?work=list', `${mount}#space=${space}`])
+  test(`the list search never reaches the address (${start.startsWith('/page/') ? 'public' : 'owner'})`, () => {
     const initial = { url: location.href, state: history.state };
     const meta = document.createElement('meta');
     meta.name = 'tmt-colab-mount';
@@ -24,7 +24,7 @@ for (const start of ['/colab/?work=list', `${mount}#space=${space}`])
     try {
       const address = (path: string) => router.history.createHref(path);
       const bare = address('/work/list');
-      expect(bare).toBe(start.startsWith('/colab/') ? start : `${start}&path=%2Fwork%2Flist`);
+      expect(bare).toBe(start.startsWith('/page/') ? start : `${start}&path=%2Fwork%2Flist`);
       expect(address('/work/list?stage=all')).toBe(bare);
       expect(address('/work/list?archived=true&q=notes&project=design')).toBe(bare);
     } finally {

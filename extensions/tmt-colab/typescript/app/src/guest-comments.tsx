@@ -54,7 +54,7 @@ function Composer({
   onDraft(value: string): void;
   blocked: boolean;
   name: string;
-  onName(name: string): void;
+  onName?(name: string): void;
   send(body: string): Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
@@ -75,7 +75,7 @@ function Composer({
     setBusy(true);
     setFailed(false);
     if (naming) {
-      onName(called.trim());
+      onName?.(called.trim());
       setNaming(false);
     }
     void send(draft)
@@ -109,12 +109,14 @@ function Composer({
       ) : (
         <div className="guest-name">
           <span>{guestText.commentAs(name)}</span>
-          <BrowserAction
-            type="button"
-            variant="text"
-            label={guestText.changeName}
-            onActivate={() => setNaming(true)}
-          />
+          {onName && (
+            <BrowserAction
+              type="button"
+              variant="text"
+              label={guestText.changeName}
+              onActivate={() => setNaming(true)}
+            />
+          )}
         </div>
       )}
       <MessageComposer
@@ -168,7 +170,8 @@ export function GuestComments({
   onDraft(key: string, value: string): void;
   blocked: boolean;
   name: string;
-  onName(name: string): void;
+  /** Without it the name is the one that the page was shared with. */
+  onName?(name: string): void;
   /** This address only reads. */
   viewing: boolean;
   title: string;

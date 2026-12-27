@@ -12,7 +12,7 @@ stated. Raw runtime proof is in the
 prove archives or public installation.
 Archive, installer, upgrade and public smoke verifiers share `native-runtime-proof.mjs`
 for linkage, exact embedded skills and SQLite reopen behavior; each caller retains
-its independent inventory/checksum/notices and failure/cleanup checks. Colab release
+its independent inventory/checksum/notices and failure/cleanup checks. Pages release
 builds embed the freshly built app with `go/scripts/build-colab.sh`. The release proof checks the embedded
 app over the local socket against the expected inventory and verifies its notices.
 Historical archives declaring a plain hosted tree still undergo archive inventory
@@ -204,7 +204,7 @@ This mode checks target-specific Go dependencies without frontend installation o
 Inventories, diagnostics and timings remain under `rust/target/native-notices/verified/` and
 are uploaded as CI evidence. This performs no native compilation and proves notices only.
 
-Colab's Vite notice output retains private JSON under
+Pages’ Vite notice output retains private JSON under
 `rust/target/bundled-notices/`, outside the served and embedded app inventories.
 Code quality evaluates the default build's JSON after `build:bundles` with
 `bundled-license-policy.mjs`; failure names the package at that step, not inside Vite.
@@ -248,20 +248,23 @@ Compare large executable buffers with `Buffer.equals`, not structural matchers (
 exhaustion), and verify the comparator detects a changed byte. Installation cases use an
 explicit 15 s subprocess budget for debug archive hashing.
 
-### Colab archives
+### Pages archives
 
-Go Colab uses the `tmt-colab-v` tag and `go/internal/colabcmd/VERSION`.
-Build the frozen Colab app before passing `--colab` to `go-native-artifact.sh`
+Go Pages uses the `tmt-page-v` tag and `go/internal/colabcmd/VERSION`.
+Build the frozen Pages app before passing `--page` to `go-native-artifact.sh`
 and `go-dist-plan.py`. The builder embeds the app and skills, injects the version,
 and appends the browser notices to the target's Go notices. Verify the complete
 skills tree and `TMT-USES.json`, then compare the mounted app with an independent
-build. A historical cut without the Colab Go version file keeps its Cargo producer.
+build. A historical cut without the Pages Go version file keeps its Cargo producer.
 
+The first Pages proof uses the newest published CLI before registration for the signed
+predecessor and a supporting rehearsal CLI for the candidate. The old manifest cannot
+install as `page` and the supporting CLI refuses the retired name. Later cuts use one CLI
+and test same-product downgrade refusal. Core owns the ordinary upgrade and removal.
 On each upgrade host, the installed predecessor writes a block page. The candidate
 reads it and appends a block. Run the retained predecessor directly to read both
 edits and append a third, then reopen with the candidate. Check exact revisions,
-block IDs and text at each handoff. The candidate stays selected throughout and
-the installer must still refuse a downgrade.
+block IDs and text at each handoff. The candidate stays selected throughout.
 
 ### Remote archives
 
@@ -432,11 +435,11 @@ native_prefix=$(mktemp -d)
 `--pin`/`--unpin` change pin state, omission preserves it, and neither authorizes a downgrade.
 Receipt provenance accepts `pj-tmt/tmt` and the former organization name `wkh237/tmt`.
 
-### Remote and Colab installer registration
+### Remote and Pages installer registration
 
-Core recognizes `remote`, `colab` and `digest` separately from archive publication.
+Core recognizes `remote`, `page` and `digest` separately from archive publication.
 From `go/`, run `go test -tags nativecompat ./internal/adapters/install ./internal/cli`.
-Use the Go CLI with the independently built Ops, Remote and Colab extension
+Use the Go CLI with the independently built Ops, Remote and Pages extension
 executables in the `extension-install.test.ts` process fixture. A channel-pointer
 404 reports "No published <product> release in the <channel> channel yet. Nothing
 was changed."
@@ -784,7 +787,7 @@ name a never-shipped product. Browser-addon publication remains deferred by the 
 platform, `readGoTmtSources` checks the mapped commands with
 `go list -deps -tags nativecompat`, including embedded inputs. A missing command
 or a project package reported outside the module fails the check.
-Colab lists the release input `go/scripts/build-colab.sh` in `go.files`
+Pages lists the release input `go/scripts/build-colab.sh` in `go.files`
 and the command package `./cmd/tmt-colab` in `go.commands`.
 
 `neverShippedPaths` excludes only the declared roots from Project attribution.

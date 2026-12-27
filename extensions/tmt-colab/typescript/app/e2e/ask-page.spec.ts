@@ -4237,10 +4237,10 @@ test('Resources asks the page agent through one Chat send (#7322)', async ({ pag
   const [sent] = (await run(page, 'proof')).sends;
   expect(sent.agentId).toBe(destination().agent);
   expect(sent.message).toContain(
-    'Update titles and statuses with `tmt colab resource update` when you can verify them.',
+    'Update titles and statuses with `tmt page resource update` when you can verify them.',
   );
   expect(sent.message).toContain(
-    "Review this page's Resources using the `tmt colab resource` commands.",
+    "Review this page's Resources using the `tmt page resource` commands.",
   );
 });
 

@@ -252,9 +252,9 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, selector strin
 			return err
 		}
 	}
-	path := "/colab/p/" + catalog.ShortID(id)
-	out["path"], out["link"], out["shortLink"], out["paired"], out["next"] = path, nil, nil, nil, []string{}
 	door := serve.CreationDoor(c.core, c.stop.Load)
+	path := pageAddress(pageHome(ctx, door.Origin), catalog.ShortID(id), catalog.Number(id))
+	out["path"], out["link"], out["shortLink"], out["paired"], out["next"] = path, nil, nil, nil, []string{}
 	if door.Origin != "" {
 		out["link"], out["shortLink"] = door.Origin+path, door.Origin+path
 		if door.Devices != nil {
@@ -347,7 +347,7 @@ func (c *command) work(ctx context.Context, group, verb, selector string, args [
 			}
 			full, err := resolvePage(ctx, o, named)
 			if err != nil {
-				return says(serve.ErrLinkRefused, "%q is not a page of this space, or it cannot be read now, so nothing was changed. tmt colab ls lists the pages.", named)
+				return says(serve.ErrLinkRefused, "%q is not a page of this space, or it cannot be read now, so nothing was changed. tmt page ls lists the pages.", named)
 			}
 			resolved[name] = full
 		}
@@ -416,7 +416,7 @@ func (c *command) createSubpage(ctx context.Context, parent, title string, html 
 	c.out = out
 	if err != nil {
 		_, why := c.refusal([]string{"subpage", "attach", parent, req.Page}, err)
-		return says(err, "%s The page %s was created; finish with: tmt colab subpage attach %s %s", why, req.Page, parent, req.Page)
+		return says(err, "%s The page %s was created; finish with: tmt page subpage attach %s %s", why, req.Page, parent, req.Page)
 	}
 	result := object{}
 	if err := json.Unmarshal(receipt.Bytes(), &result); err != nil {

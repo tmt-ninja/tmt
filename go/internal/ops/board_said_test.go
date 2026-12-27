@@ -151,3 +151,37 @@ func TestWhatOthersAskAChatOnlyMember(t *testing.T) {
 		f.shows("the answer-other", true)
 	}
 }
+
+// A plan is no message of the agent, and the person is asked to review it: it
+// is in the chat, above what the agent says, also when Core has that answer.
+func TestThePlanOfAChatOnlyMemberIsInItsChat(t *testing.T) {
+	plan := func(id string) *Object {
+		return Obj("kind", "work", "id", id, "state", "done", "work", Obj("kind", "plan", "title", "Plan", "output", "1. Read the cart\n2. Write the test"))
+	}
+	for _, only := range []bool{false, true} {
+		f := chatOnlyFilm(t, only)
+		frozenNowMS += 1000
+		f.phase(PhaseWorking)
+		f.asks("one", timelineViewer, "Ben", "question-one")
+		events := turnEvents("1", "question-one", "This is my way.")
+		f.says("run", 3, events[0], events[1], plan("p"))
+		f.order("question-one", "Read the cart", "Write the test")
+		f.phase(PhaseIdle)
+		f.says("run", 5, events[2:]...)
+		f.order("question-one", "Read the cart", "Write the test", "This is my way.")
+
+		f.answer("one", "This is my way.")
+		f.responses[len(f.responses)-1].(*Object).Set("endedMs", Num(frozenNowMS+10))
+		f.read()
+		f.draw()
+		f.order("question-one", "Read the cart", "Write the test", "This is my way.")
+
+		// A plan alone, in a turn that was stopped.
+		frozenNowMS += 5000
+		f.asks("two", timelineViewer, "Ben", "question-two")
+		f.says("run-2", 4, Obj("kind", "turnStarted", "id", "2"), Obj("kind", "message", "id", "m2", "text", "question-two"),
+			Obj("kind", "work", "id", "p2", "state", "done", "work", Obj("kind", "plan", "title", "Plan", "output", "Only a plan")),
+			Obj("kind", "turnEnded", "id", "2", "state", "interrupted"))
+		f.order("This is my way.", "question-two", "Only a plan")
+	}
+}

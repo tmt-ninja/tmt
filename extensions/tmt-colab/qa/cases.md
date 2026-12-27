@@ -23,7 +23,7 @@ IDs are never reused. A removed case leaves a gap.
 - **Severity:** high
 - **Steps:**
   1. Open a page and its Chat, and choose an agent.
-  2. From a terminal, create another page, then edit the open page with `tmt colab page patch`.
+  2. From a terminal, create another page, then edit the open page with `tmt page patch`.
   3. Send a message in Chat right after the edit.
 - **Expected:** The message is recorded once and reaches the agent once. Chat does not say "Not
   sent", and the text is not lost.
@@ -133,8 +133,8 @@ IDs are never reused. A removed case leaves a gap.
      question. Load the page again and repeat.
   3. Open a page of a version before this one that has only a creator, one whose creator and Owner
      differ, and one with neither. Send a Chat message on each.
-  4. Set the Owner to Unassigned and write in Chat. Set it with `tmt colab page set PAGE --owner A`, then
-     with `tmt colab page creator PAGE B`.
+  4. Set the Owner to Unassigned and write in Chat. Set it with `tmt page set PAGE --owner A`, then
+     with `tmt page creator PAGE B`.
   5. Keep a tab of the version before open, upgrade, and change the creator there.
 - **Expected:** The page names one agent, the Owner, in each place, and More and Info offer no creator.
   About still says who made the page. After step 2 each message goes to B and none to A; what was sent
@@ -178,8 +178,8 @@ IDs are never reused. A removed case leaves a gap.
 - **Severity:** high
 - **Steps:**
   1. Open a page of blocks and wait until it shows its content.
-  2. Stop Colab with `tmt colab stop`, and type in a block.
-  3. Start Colab again with `tmt colab serve --background`.
+  2. Stop Colab with `tmt page stop`, and type in a block.
+  3. Start Colab again with `tmt page serve --background`.
 - **Expected:** Within 15 seconds after the stop, the page says that it is reconnecting and that what
   you type is kept. After the start it reconnects without a click or a reload, and the typed text is
   saved once.
@@ -190,8 +190,8 @@ IDs are never reused. A removed case leaves a gap.
 - **Severity:** high
 - **Steps:**
   1. Open a page of blocks and leave it open.
-  2. Create two other pages with `tmt colab page create --title Other --no-open`.
-  3. Insert a block into the open page with `tmt colab block insert PAGE --type paragraph --text Hello`.
+  2. Create two other pages with `tmt page create --title Other --no-open`.
+  3. Insert a block into the open page with `tmt page block insert PAGE --type paragraph --text Hello`.
   4. In the open page, add a comment, and send a Chat message with an image.
 - **Expected:** The new block appears within a second, and the page never says that it is reconnecting.
   The comment and the message are sent the first time.
@@ -202,8 +202,8 @@ IDs are never reused. A removed case leaves a gap.
 - **Severity:** medium
 - **Steps:**
   1. Start Colab in a private store. Make eight pages at the same moment:
-     `for n in 1 2 3 4 5 6 7 8; do tmt colab page create --title "P$n" & done; wait`
-  2. Add eight paragraphs to one page at the same moment, with `tmt colab block insert`.
+     `for n in 1 2 3 4 5 6 7 8; do tmt page create --title "P$n" & done; wait`
+  2. Add eight paragraphs to one page at the same moment, with `tmt page block insert`.
   3. Stop Colab and do both again.
 - **Expected:** Every command succeeds. There are eight new pages each time, and each paragraph is on
   the page once.
@@ -297,7 +297,7 @@ IDs are never reused. A removed case leaves a gap.
 - **Kind:** functional
 - **Severity:** high
 - **Covers:** #9118, #9069. Text of 70 KB or more in one paste stopped the page, and all of it was lost.
-- **Setup:** `tmt colab settings page-store on`. It is off by default, and without it one paste holds 64 KB:
+- **Setup:** `tmt page settings page-store on`. It is off by default, and without it one paste holds 64 KB:
   see step 7.
 - **Steps:**
   1. Make text of paragraphs of 5,000 characters, with an empty line between them: 50, 70, 120 and 600 KB.
@@ -306,9 +306,9 @@ IDs are never reused. A removed case leaves a gap.
   3. After each paste press Undo once, then Redo. Load the page again.
   4. Paste 600 KB on a slow connection. Turn the network off while "Saving your change…" shows, then on.
   5. Paste it once more and load the page again before it is saved. Leave when the browser asks.
-  6. Send one `tmt colab block batch` of ten paragraphs with 45 KB each, then one of more than 4 MiB.
+  6. Send one `tmt page block batch` of ten paragraphs with 45 KB each, then one of more than 4 MiB.
   7. In a space with the page store off, type a few words, paste 70 KB, and type on.
-- **Expected:** Each paste is there whole and once: for both people, for `tmt colab page read` and after
+- **Expected:** Each paste is there whole and once: for both people, for `tmt page read` and after
   loading. One Undo takes it back and nothing else. The words typed before and meanwhile stay. After
   step 4 the paste is there once. After step 5 all of it is there or nothing, never a part. The batch of
   450 KB is taken, and the last one is refused with the limit and what to do. The page never stops. In
@@ -319,13 +319,13 @@ IDs are never reused. A removed case leaves a gap.
 - **Kind:** functional
 - **Severity:** high
 - **Covers:** #9122. More than 200 paragraphs went in as one block of plain text, or not at all.
-- **Setup:** `tmt colab settings page-store on`, except in step 8.
+- **Setup:** `tmt page settings page-store on`, except in step 8.
 - **Steps:**
   1. Make text of 200, 257, 1,000, 2,000 and 2,100 short numbered rows, each twice: as plain text with an
      empty line between the rows, and as HTML with one `<p>` for each row. Make a Markdown list of 1,000
      items too.
   2. For each up to 2,000 rows, on a new page with two blocks: put the caret at the end of the first
-     block and paste. Read the page with `tmt colab block ls`. Load it again. Then type a word.
+     block and paste. Read the page with `tmt page block ls`. Load it again. Then type a word.
   3. On another new page paste the same text, press Undo once and Redo once, with `block ls` and a reload
      after each.
   4. Paste the 2,000 rows on a new page and load it again before the paste is saved. Leave when the
@@ -364,9 +364,9 @@ IDs are never reused. A removed case leaves a gap.
 - **Steps:**
   1. At 1440 px, click between two letters in an unlocked paragraph. Type `NEW` and reload.
      Check that the letters stayed where you clicked before testing the locked paragraph.
-  2. On a fresh copy, have an agent lock the paragraph with `tmt colab block lock PAGE BLOCK`.
+  2. On a fresh copy, have an agent lock the paragraph with `tmt page block lock PAGE BLOCK`.
      Click in the same place, click Edit anyway and type `NEW` immediately without clicking again.
-  3. Check the paragraph on screen, with `tmt colab block get PAGE BLOCK --json` and after reload.
+  3. Check the paragraph on screen, with `tmt page block get PAGE BLOCK --json` and after reload.
   4. Repeat on a fresh copy with Enter on Edit anyway. Repeat all steps at 390 px.
   5. At both widths, open a shared page as a visitor with an edit link. Click inside a paragraph,
      type `NEW` immediately and reload. Visitors see no agent lock question.
@@ -556,7 +556,7 @@ IDs are never reused. A removed case leaves a gap.
   16. Press Enter at the end of a text, Command+Z (Ctrl+Z on Windows and Linux) and type on at once.
       Then type a word, press Command+Z at once and type another word. Empty the page (Command+A twice,
       Delete) and type a word at once; undo, empty it again and paste a word.
-  17. Click into a text and let an agent delete that block (`tmt colab block delete`), then type a word.
+  17. Click into a text and let an agent delete that block (`tmt page block delete`), then type a word.
       Repeat, but press Down instead. Repeat with the caret in a table, and with the block selected
       (Escape). Then make a divider from the menu ("/divider") and one with "--- ", and type a word
       after each.
@@ -747,7 +747,7 @@ IDs are never reused. A removed case leaves a gap.
   step 4 "changed 1 of yours". Undo takes back only what the agent drew: your line stays, and so does the box that you
   moved. After it the board shows what is left, never an empty screen while there is something on it. After
   Keep the bar does not come again. Step 5 is refused and draws nothing.
-- **Reproduce:** New with #9466. A version without it has no `tmt colab board`.
+- **Reproduce:** New with #9466. A version without it has no `tmt page board`.
 - **Automated by:** `acceptance/whiteboard-agent.spec.ts` for Chat's board, and "an agent draws beside it in blue",
   "on a phone, Undo goes back to what the person drew" and "a closed board shows that an agent drew on it" in
   `e2e/whiteboard.spec.ts`.
@@ -1108,15 +1108,15 @@ IDs are never reused. A removed case leaves a gap.
   1. Open a page on two devices. On one, type in a paragraph for a minute, with short pauses, and
      leave a Chat draft. On the other, open a comment and type in it without sending.
   2. Upgrade Colab with `tmt upgrade` while both pages stay open. Type on during the upgrade.
-  3. Wait until `tmt colab ls` names no difference between the installed and the running release.
-  4. With three pages open, type in one and restart `tmt colab serve` ten times, a minute apart.
+  3. Wait until `tmt page ls` names no difference between the installed and the running release.
+  4. With three pages open, type in one and restart `tmt page serve` ten times, a minute apart.
      Before every second restart open one more page and restart while it still opens.
 - **Expected:** Colab moves to the new release by itself within about ten seconds. Neither page shows
   "Preview stopped" or needs a reload, and both show every letter that was typed, once. The Chat
   draft and the open comment are kept. In step 4 every page says "Reconnecting…" or that it tries
   again, and is Live within a minute after Colab is back, without a click.
 - **Reproduce:** On a version without the fix, type in a page for 45 seconds, then restart
-  `tmt colab serve`. The page ends with "Preview stopped". With little typing it does not happen.
+  `tmt page serve`. The page ends with "Preview stopped". With little typing it does not happen.
 - **Verify:** 3 upgrades out of 3 as expected.
 - **Automated by:** "a page with many changes stays open over a restart and keeps every typed text"
   in `acceptance/connection-reconnect.spec.ts`. It restarts the serve and does not upgrade it. "a page
@@ -1374,12 +1374,12 @@ IDs are never reused. A removed case leaves a gap.
 - **Kind:** functional
 - **Severity:** high
 - **Steps:**
-  1. Make a block page. Stop Colab, run `tmt colab settings page-store dry-run`, then
-     `tmt colab settings page-store on`. Check that both report the same hash and start Colab.
+  1. Make a block page. Stop Colab, run `tmt page settings page-store dry-run`, then
+     `tmt page settings page-store on`. Check that both report the same hash and start Colab.
   2. Open it on two devices and type in the same paragraph at the same time, once with Chinese input.
      On each device, also jump back and forth between two places a few words apart while typing.
   3. Stop Colab while one device types on, and start it again.
-  4. Make another block page. Stop Colab, run `tmt colab settings page-store off`, start Colab and open both pages.
+  4. Make another block page. Stop Colab, run `tmt page settings page-store off`, start Colab and open both pages.
 - **Expected:** Each device shows the other's letters within a second. No letter is lost, doubled or
   out of its word, and letters being composed are not disturbed. With the page store off again
   both pages have the same text as before step 4's stop.
@@ -1389,7 +1389,7 @@ IDs are never reused. A removed case leaves a gap.
 - **Kind:** functional
 - **Severity:** high
 - **Steps:**
-  1. On a space with attachments, comments and answers, run `tmt colab backup FOLDER` while
+  1. On a space with attachments, comments and answers, run `tmt page backup FOLDER` while
      somebody types on a page.
   2. Put the folder on a machine without Colab data, as the contract's "Backups" says, with the key
      file that the command named. Pair a browser there.
@@ -1416,11 +1416,11 @@ IDs are never reused. A removed case leaves a gap.
 - **Steps:**
   1. Through a slow tunnel, type a sentence in a paragraph and click another block before it is saved.
      Click back at once and type on.
-  2. Type, stop `tmt colab serve`, press Enter in the middle of the text, and type on at its end.
+  2. Type, stop `tmt page serve`, press Enter in the middle of the text, and type on at its end.
      Start the serve again.
   3. Recover a draft whose first words already reached the page. Choose Keep and continue
      once and reload. Check the stored paragraph, including the last space.
-  4. Type on without a pause, with Enter after every few words, while `tmt colab serve` stops, starts
+  4. Type on without a pause, with Enter after every few words, while `tmt page serve` stops, starts
      again and for some seconds after. Compare the stored page with what was typed.
 - **Expected:** The saved words appear once. Every letter stays on the page after reload. Enter while
   the page reconnects is refused at once with a notice, and the caret stays where the person types.
@@ -1432,7 +1432,7 @@ IDs are never reused. A removed case leaves a gap.
 - **Severity:** high
 - **Steps:**
   1. In a space used since October 2026, open a page that nobody has edited since then. Change a word.
-  2. Run `tmt colab page read PAGE --json` for it, and `tmt colab backup FOLDER`.
+  2. Run `tmt page read PAGE --json` for it, and `tmt page backup FOLDER`.
 - **Expected:** The page opens with its content and takes the edit. Both commands succeed.
 
 ### QA-041 Remove a device or a link while people write
@@ -1454,8 +1454,8 @@ IDs are never reused. A removed case leaves a gap.
 - **Severity:** high
 - **Steps:**
   1. In a test space with 1,000 pages, archived ones included, make a page from New page and one with
-     `tmt colab page create`. Add a new sub-page from a page's Status details.
-  2. Reload, open a page, archive one, export one and run `tmt colab backup FOLDER`.
+     `tmt page create`. Add a new sub-page from a page's Status details.
+  2. Reload, open a page, archive one, export one and run `tmt page backup FOLDER`.
   3. Delete one page and make a page again.
 - **Expected:** Step 1 makes nothing, and each refusal says that the space holds at most 1,000 pages and
   that deleting pages makes room. Everything in step 2 works. Step 3 makes the page.
@@ -1468,7 +1468,7 @@ IDs are never reused. A removed case leaves a gap.
   1. In a space of its own, make a page and copy its short link. Delete the page.
   2. Make and delete pages until the space has had more than 4,000 of them (the test does this with
      prepared rows). Keep the page list open in a browser meanwhile.
-  3. Make one more page in the browser and one with `tmt colab page create`.
+  3. Make one more page in the browser and one with `tmt page create`.
   4. Open the short link of step 1.
 - **Expected:** The list never shows a deleted page, also after the browser was offline while one was
   deleted. Both new pages are made. The old link says "This page was deleted" and never opens
@@ -1499,8 +1499,8 @@ IDs are never reused. A removed case leaves a gap.
 - **Severity:** high
 - **Steps:**
   1. Share one page with a guest and open it in the guest's browser. The owner has it open too.
-  2. The owner sends comments one after another. While they arrive, run `tmt colab stop`, then
-     `tmt colab serve --background`. Do this 20 times.
+  2. The owner sends comments one after another. While they arrive, run `tmt page stop`, then
+     `tmt page serve --background`. Do this 20 times.
   3. After each round, compare the comments on both screens with the ones that were sent.
 - **Expected:** Every stop ends without an error, and nothing in the Colab log says "panic". After each
   start both screens connect again by themselves. No comment that was sent is missing or doubled.
@@ -1519,7 +1519,7 @@ IDs are never reused. A removed case leaves a gap.
      the network of that browser, for example with Offline in its developer tools.
   2. Answer the first question and choose Send. Look at its line.
   3. Reload within five seconds, with the network on again.
-  4. Answer the question again. Then run `tmt colab threads PAGE --json`.
+  4. Answer the question again. Then run `tmt page threads PAGE --json`.
 - **Expected:** In step 2 the line says that the answer is not sent yet, or the card opens again with
   the answer and Retry. It never says Answered. After step 3 the page says that a message is
   unconfirmed, and Open shows the whole answer. If the browser asked before it left, that is right
@@ -1539,7 +1539,7 @@ IDs are never reused. A removed case leaves a gap.
 - **Steps:**
   1. Open one page in a paired browser. Make 300 changes in it: comments, replies and answers, and
      some typing.
-  2. Run `tmt colab show PAGE --json` and look at `usage.updates`.
+  2. Run `tmt page show PAGE --json` and look at `usage.updates`.
   3. As an agent, lock the page, edit it, and release the lock.
   4. In the browser, reload and compare the comments with the ones that were made.
 - **Expected:** In step 2 fewer than 100 changes wait, of the 200 that a page can hold. Step 3 works
@@ -1562,7 +1562,7 @@ IDs are never reused. A removed case leaves a gap.
   3. In the first browser press Enter in the middle of the sentence, ten times, each time in the
      paragraph where the other person types.
   4. Stop typing, wait two seconds, and read the page in both browsers and with
-     `tmt colab block ls PAGE --json`.
+     `tmt page block ls PAGE --json`.
 - **Expected:** Every word is on the page once, and all three show the same. A letter typed in the
   moment of an Enter may stay in the paragraph before it.
 - **Reproduce:** On a version without the fix, the part after the caret sometimes stays in the old
@@ -1689,13 +1689,13 @@ IDs are never reused. A removed case leaves a gap.
 - **Steps:**
   1. Open a page whose messages need 250 ms to the server and 250 ms back. Click at the end of a text and
      at once type 70 keys, 30 ms apart: letters, and now and then Enter, Home and End.
-  2. After about 30 keys let an agent delete the block that has the caret (`tmt colab block delete`).
+  2. After about 30 keys let an agent delete the block that has the caret (`tmt page block delete`).
   3. When all is stored, reload. Repeat with 0 and 150 ms, and with other keys.
   4. Repeat, and cut the connection twice for a moment while you type: with no agent, with the agent of
      step 2, and with an agent that deletes only blocks you are not in.
   5. Type a sentence into a block while an agent deletes it. Reload at once and press "Keep as a new block".
 - **Expected:** Each letter that was typed in a line stands on the page, or in the deleted block
-  (`tmt colab block ls --all`), or is offered back, and none stands twice. A letter typed while no line
+  (`tmt page block ls --all`), or is offered back, and none stands twice. A letter typed while no line
   has the caret counts as lost. The lines typed after the deleted one never leave the page. When the agent
   deletes only other blocks, every letter stands on the page. In step 5 the page offers
   every word, before and after the reload, and keeps each once.
@@ -1716,7 +1716,7 @@ IDs are never reused. A removed case leaves a gap.
      type at once: letters, two or three times Enter, one key about every 35 ms.
   2. Cut the connection 0 to 10 ms after the answer to the page's first change. Type on for two seconds, and
      let the connection come back. A person cannot do this by hand: use a script.
-  3. Repeat with `tmt colab settings page-store off`, with the cut after a later change.
+  3. Repeat with `tmt page settings page-store off`, with the cut after a later change.
 - **Expected:** The lines made before the cut stay on the screen and the caret stays in its line, while the
   connection is away and while the page catches up. Every letter is stored once.
 - **Reproduce:** On a version without the fix, the page goes back to the text from before the typing until the

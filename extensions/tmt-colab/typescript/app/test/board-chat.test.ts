@@ -22,7 +22,7 @@ let undo: (() => void)[] = [];
 function start(chat: string | undefined) {
   vi.stubGlobal('matchMedia', () => ({ matches: false }));
   const show = vi.fn();
-  undo = [onPage('page', show), () => setChat(undefined)];
+  undo = [onPage('page', show, () => {}), () => setChat(undefined)];
   setChat(chat);
   return show;
 }
