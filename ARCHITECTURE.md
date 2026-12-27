@@ -12,9 +12,9 @@ run explicit developer fixtures and verifiers, never serve as a product fallback
 Published releases are immutable. Source changes do not publish replacements
 or migrate application data.
 TMT remains an invocation-owned local CLI, without a remote MCP server, identity
-memory or a separate inbox service. The one MCP server it ships is the hidden
-`__channel-server`, a stdio server that an opted-in Claude launch starts as its own
-child; it listens on no network port.
+memory or a separate inbox service. It ships two stdio MCP servers: `tmt mcp` and the
+hidden `__channel-server`, which an opted-in Claude launch starts as its own child.
+Neither listens on a network port.
 
 `better-sqlite3` is a private tooling oracle, outside the product and never a native state owner.
 
