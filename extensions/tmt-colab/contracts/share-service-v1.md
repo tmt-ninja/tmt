@@ -29,6 +29,9 @@ same folder does not start, nor does one that cannot write there, and each says 
   many addresses are open. The list of a shared page shows each address that the service holds open, also one that is no longer known at home; it can be ended, but not copied. While the service does not answer, the list says that it may not be whole.
 - **Backup:** `tmt page backup TO --service DIR`, also while the service runs, or a copy of the whole `DIR` while it is stopped.
   Both hold keys, addresses and files. The first is checked as [a backup](colab-v1.md#backups-8101) is.
+- **`pages.db-wal` and `pages.db-shm` are part of `pages.db` while they exist.** A clean stop leaves `pages.db` alone, but after a kill the
+  log holds the last changes. A copy of `pages.db` without it misses them, and an older `pages.db` beside it loses its own pages without
+  an error. So move both away before an older copy takes the place.
 - **Without `pages.db`** the service does not start where a key or a file is left, and changes nothing there. Files that no page has
   are removed at a start, but not while the page store never had a page.
 - `tmt page serve` refuses the folder. The service refuses the folder of a Colab, and one with a `space.db` from an unreleased build. It

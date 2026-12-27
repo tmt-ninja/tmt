@@ -92,9 +92,16 @@ func refuseLost(root string) error {
 	if _, err = os.Lstat(filepath.Join(folder, pagestore.DatabaseName)); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	log := ""
+	if _, err = os.Lstat(filepath.Join(folder, pagestore.DatabaseName+"-wal")); err == nil {
+		log = fmt.Sprintf(`
+colab/%[1]s-wal is there too. It has the last changes of the %[1]s that is missing, and belongs to no other. Before you put an older copy back, move %[1]s-wal and %[1]s-shm away, or the copy loses its pages.`, pagestore.DatabaseName)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	return fmt.Errorf(`the share service did not start, and nothing in %[1]s was changed: colab/%[2]s with its pages is missing, while colab/%[3]s is still there.
-Put %[2]s back, or start from a backup: tmt page share-service BACKUP
-To begin without those pages, name a new folder: tmt page share-service '%[1]s-new'`, root, pagestore.DatabaseName, left)
+Put %[2]s back, or start from a backup: tmt page share-service BACKUP%[4]s
+To begin without those pages, name a new folder: tmt page share-service '%[1]s-new'`, root, pagestore.DatabaseName, left, log)
 }
 
 // fileFolder is a folder with one file for each.
