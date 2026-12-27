@@ -412,10 +412,6 @@ main, and never saves it. Every selected job runs the full build, including on a
 
 Tooling jobs warm the historical Cargo pin from `typescript/test/fixtures/cargo/`
 before parallel tests copy it into synthetic workspaces. Pinned peers retain their own manifests.
-`ci.yml` installs no Rust toolchain, and no workflow calls
-[install-ci-rust.sh](../../../../scripts/install-ci-rust.sh) now. It retains the requested host
-toolchain, preserving components, targets and manifest MSRV, and removes runner-image extras only on
-disposable Actions VMs.
 The upgrade proof keeps its `RUSTUP_TOOLCHAIN` and source-scoped `CARGO_TARGET_DIR`.
 `project-release.yml` and `native-release-bundle.yml` restore the shared `native-rust`
 cache without saving. [Workflow definitions](../../../../.github/workflows) own these

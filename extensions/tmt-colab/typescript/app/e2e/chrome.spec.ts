@@ -74,7 +74,9 @@ test.beforeAll(async () => {
   // Only core's storage-root answer is simulated: `node api` stands in for `tmt api`.
   await writeFile(
     `${root}/api`,
-    `console.log(${JSON.stringify(JSON.stringify({ dataRoot: root }))})`,
+    `const request = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+if (request.version !== 1 || request.operation !== 'storage.root') process.exit(9);
+console.log(JSON.stringify({ dataRoot: ${JSON.stringify(root)} }));`,
   );
   const server = (nativeServer = spawn(executable, ['serve', '--json'], {
     cwd: root,
@@ -103,7 +105,7 @@ test.beforeAll(async () => {
   for (const [name, response] of Object.entries(native)) expect(response.status, name).toBe(200);
   server.kill('SIGTERM');
   expect(await exited, stderr).toEqual([0, null]);
-  await expect(access(socket)).rejects.toThrow();
+  await expect(access(socket)).rejects.toMatchObject({ code: 'ENOENT' });
   await mkdir(captureDirectory, { recursive: true });
 });
 test.afterAll(async () => {
@@ -131,6 +133,7 @@ async function serveNative(page: Page, path: string, response: NativeResponse) {
 async function nativeScreen(page: Page) {
   await serveNative(page, '/native-chrome/', native.private);
   await page.goto('/native-chrome/');
+  await expect(page.locator('.guidance-card')).toBeVisible();
   await expect(page.locator('#colab-guidance')).toBeVisible();
   await expect(page.locator('#colab-guidance')).toHaveText('Reopen the page to try again.');
   await expect(page.locator('#colab-recovery-status')).toBeHidden();
