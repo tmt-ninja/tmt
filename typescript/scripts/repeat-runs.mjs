@@ -11,37 +11,12 @@ import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { goEvents } from './hosted-test.mjs';
 import { selectRepeats } from './repeat-select.mjs';
+import { QUEUE_LIMIT, startCommand, waitingJobs } from './runner-queue.mjs';
 
 export const RUNS = 10;
-/** The job waits for no one: at this many queued jobs the runners belong to others. */
-export const QUEUE_LIMIT = 60;
-const STALE_MS = 24 * 60 * 60 * 1000;
-const RUNS_READ = 80;
 const RUN_TIMEOUT_MS = 10 * 60 * 1000;
 /** The build with Pages page sharing, which no release has yet (#8980). */
 const SHARING = 'nativecompat,colabshare';
-
-/** Queued jobs of queued and running workflow runs, counted only up to the limit. */
-export function waitingJobs(api, now) {
-  const runs = ['queued', 'in_progress']
-    .flatMap((status) => api(`actions/runs?status=${status}&per_page=100`).workflow_runs)
-    // GitHub leaves dead runs `queued` for weeks.
-    .filter((run) => now - Date.parse(run.created_at) <= STALE_MS);
-  let waiting = 0;
-  for (const run of runs.slice(0, RUNS_READ)) {
-    if (waiting >= QUEUE_LIMIT) break;
-    const { jobs } = api(`actions/runs/${run.id}/jobs?per_page=100`);
-    waiting += jobs.filter((job) => job.status === 'queued').length;
-    if (!jobs.length && run.status === 'queued') waiting += 1;
-  }
-  return waiting;
-}
-
-/** The command that starts the runs at once. A branch name is a stranger's text: only a plain one. */
-export function startCommand(branch = '') {
-  const ref = /^\w[\w./-]*$/.test(branch) ? branch : '<branch>';
-  return `gh workflow run repeat-runs.yml --repo tmt-ninja/tmt --ref ${ref} -f ignore_queue=true`;
-}
 
 export function describePlan(selection, waiting, branch) {
   const count = selection.go.length + selection.ts.length;
@@ -55,7 +30,7 @@ export function describePlan(selection, waiting, branch) {
   let skipped = '';
   if (!count) skipped = 'No added or changed process test was found. Nothing was run.';
   else if (!run)
-    skipped = `Skipped, not passed: ${waiting} or more jobs wait for a runner (limit ${QUEUE_LIMIT}). To run it now: ${startCommand(branch)}`;
+    skipped = `Skipped, not passed: ${waiting} or more jobs wait for a runner (limit ${QUEUE_LIMIT}). To run it now: ${startCommand('repeat-runs.yml', branch)}`;
   if (skipped) lines.push(skipped);
   return { run, skipped, lines };
 }

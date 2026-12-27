@@ -6618,7 +6618,8 @@ describe('required CI gate', () => {
     const macos = job('colab-webkit-macos');
     expect(macos).toContain('runs-on: macos-latest');
     expect(macos).not.toContain('COLAB_EXPECT_REFUSED_ENGINES');
-    expect(macos).not.toContain('needs:');
+    // It waits for the job that can end an experiment run (runner-queue.test.ts), not for its result.
+    expect(macos).toContain('\n    needs: changes\n');
     expect(macos).toContain('permissions:\n      contents: read');
     expect(macos).toContain('playwright install webkit');
     expect(macos).toContain('test:browser --engines webkit 2>&1 | tee');
@@ -6640,9 +6641,13 @@ describe('required CI gate', () => {
     expect(macos).toContain('name: colab-webkit-macos-results');
     const admission = macos.match(/^ {4}if: (.+)$/m)?.[1];
     expect(admission).toBe(
-      "github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)"
+      "(github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)) && !cancelled()"
     );
-    const admitted = new Function('github', 'inputs = {}', `return (${admission})`);
+    const admitted = new Function(
+      'github',
+      'inputs = {}',
+      `const cancelled = () => false; return (${admission})`
+    );
     expect(
       admitted({ event_name: 'workflow_dispatch', event: {} }, { release_cut: 'a'.repeat(40) })
     ).toBe(false);

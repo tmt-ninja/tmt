@@ -1,6 +1,5 @@
 import type { Selection } from './repeat-select.mjs';
 export const RUNS: number;
-export const QUEUE_LIMIT: number;
 export interface Command {
   build: 'nativecompat' | 'standalone' | 'nativecompat,colabshare';
   once: boolean;
@@ -18,8 +17,6 @@ export interface Work {
   list: Command[];
   unbuilt: string[];
 }
-export function waitingJobs(api: (route: string) => any, now: number): number;
-export function startCommand(branch?: string): string;
 export function describePlan(
   selection: Selection,
   waiting: number,

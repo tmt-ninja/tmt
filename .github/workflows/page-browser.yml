@@ -22,6 +22,11 @@ on:
         required: false
         default: false
         type: boolean
+      ignore_queue:
+        description: Run however many jobs wait for a runner
+        required: false
+        default: false
+        type: boolean
 
 permissions: {}
 
@@ -37,6 +42,11 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      # Only the step that ends an experiment run uses it.
+      actions: write
+    env:
+      # A run started by hand on a side branch. Release cuts, main and pull requests never give way.
+      EXPERIMENT: ${{ github.event_name == 'workflow_dispatch' && !inputs.release_cut && github.ref != 'refs/heads/main' && !inputs.ignore_queue }}
     outputs:
       colab_harness: ${{ steps.scope.outputs.colab_harness || 'false' }}
       colab_app: ${{ steps.scope.outputs.colab_app || 'false' }}
@@ -60,6 +70,29 @@ jobs:
             base=$(gh api "repos/$GITHUB_REPOSITORY/compare/$CUT...$GITHUB_SHA" --jq '.merge_base_commit.sha')
             test "$base" = "$CUT"
           fi
+      - if: env.EXPERIMENT == 'true'
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: env.EXPERIMENT == 'true'
+        uses: ./.github/actions/setup-node-toolchain
+        with:
+          node-version: 26.15.1
+      - name: Read the runner queue for an experiment run
+        if: env.EXPERIMENT == 'true'
+        id: queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node typescript/scripts/runner-queue.mjs give-way page-browser.yml
+      # Every other job needs this one. Cancelled is neither passed nor failed; the step above said why.
+      - name: Runners are busy, so end this run before any test
+        if: steps.queue.outputs.busy == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The cancellation stops this step while it waits.
+          if gh api --silent -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"; then sleep 60; fi
+          echo "::warning title=Not cancelled::GitHub did not cancel this run, so its tests run after all."
       - if: github.event_name == 'pull_request'
         uses: actions/checkout@v4
         with:
@@ -222,7 +255,9 @@ jobs:
 
   colab-webkit-macos:
     name: Pages WebKit conformance (macOS)
-    if: github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
+    # Waits only so that an experiment run can end before it starts.
+    needs: changes
+    if: (github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)) && !cancelled()
     concurrency:
       group: colab-browser-webkit-macos-${{ github.ref }}
       cancel-in-progress: false
