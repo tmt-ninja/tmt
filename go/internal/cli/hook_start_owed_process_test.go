@@ -68,6 +68,12 @@ const notBeforeTheTest = 30*time.Second - hookBudget
 // differs: each file named slow in the gate directory ends the time of one, and
 // the others have time enough on a slow computer.
 func runSlowStartHookCLI(gate string, args []string) int {
+	if len(args) > 0 && args[0] == "__digest-hook" {
+		// The race detector holds each process for a second at its exit. A digest
+		// hook waits 1.4 seconds for its worker to end, so the worker, which
+		// inherits this, ends when its work does. The last value of an option counts.
+		_ = os.Setenv("GORACE", os.Getenv("GORACE")+" atexit_sleep_ms=0")
+	}
 	if gate == "" || len(args) == 0 || args[0] != "__hook" {
 		return ProcessMain(args, os.Stdout, os.Stderr)
 	}
