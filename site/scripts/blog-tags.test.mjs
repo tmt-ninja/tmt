@@ -26,7 +26,7 @@ test("tags use a closed small vocabulary without mutating approved metadata", ()
   assert.equal(metadata(legacy), legacy);
   assert.equal(JSON.stringify(legacy), before);
   assert.equal(Object.hasOwn(legacy, "tags"), false);
-  for (const tags of [[], ...postTags.map((tag) => [tag]), ["design", "colab", "workflow"]]) {
+  for (const tags of [[], ...postTags.map((tag) => [tag]), ["design", "page", "workflow"]]) {
     const tagged = { ...meta, tags };
     assert.equal(metadata(tagged), tagged);
     assert.equal(tagged.tags, tags);
@@ -51,12 +51,12 @@ test("tags are part of the exact approved artifact while legacy hashes stay unch
   assert.notEqual(artifactHash({ ...meta, tags: ["design"] }, article, {}), legacy);
   assert.notEqual(
     artifactHash({ ...meta, tags: ["design"] }, article, {}),
-    artifactHash({ ...meta, tags: ["colab"] }, article, {}),
+    artifactHash({ ...meta, tags: ["page"] }, article, {}),
   );
 });
 
 test("article tags are separate links and RSS categories", async () => {
-  const tagged = { meta: { ...meta, tags: ["design", "colab"] }, html: article, assets: {} };
+  const tagged = { meta: { ...meta, tags: ["design", "page"] }, html: article, assets: {} };
   const site = { title: "Journal", description: "Notes" };
   for (const base of ["/", "/tmt/", "/custom/path/"]) {
     const location = locationConfig({ base, origin: "https://example.com" });
@@ -64,7 +64,7 @@ test("article tags are separate links and RSS categories", async () => {
     for (const tag of tagged.meta.tags)
       assert.ok(html.includes(`href="${base}blog/tags/${tag}/">#${tag}</a>`));
     const feed = rss([tagged], site, location);
-    assert.match(feed, /<category>design<\/category><category>colab<\/category>/);
+    assert.match(feed, /<category>design<\/category><category>page<\/category>/);
   }
 });
 
@@ -79,7 +79,7 @@ async function taggedWorld(run) {
       "<!doctype html><html><body><h1>Site home</h1></body></html>",
     );
     for (const post of [
-      { ...meta, tags: ["announcements", "design", "colab"] },
+      { ...meta, tags: ["announcements", "design", "page"] },
       { ...meta, slug: "other-post", title: "Other post", tags: ["workflow"] },
       { ...meta, language: "ja", title: "Japanese fixture", tags: ["design", "engineering"] },
     ]) {

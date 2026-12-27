@@ -1,8 +1,8 @@
 import { Check, MousePointer2, PanelRightOpen, RotateCcw, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import "./colab-embed.css";
-import { isColabShortcut, isImeConfirmation } from "./keyboard";
+import "./page-embed.css";
+import { isPagesShortcut, isImeConfirmation } from "./keyboard";
 import { definitelyNotSent, restoreSendOperation, retainSendOperation } from "./send-operation";
 import type { SendOperation } from "./send-operation";
 
@@ -80,7 +80,7 @@ async function api(path: string, data?: unknown): Promise<Record<string, unknown
     );
   return value;
 }
-export function ColabEmbed() {
+export function PagesEmbed() {
   const [threads, setThreads] = useState<Thread[]>(load);
   const [mode, setMode] = useState(false);
   const [setup, setSetup] = useState(false);
@@ -123,7 +123,7 @@ export function ColabEmbed() {
       const editing =
         target instanceof HTMLElement &&
         (target.isContentEditable || !!target.closest('input, textarea, select, [role="textbox"]'));
-      if (event.defaultPrevented || !isColabShortcut(event, editing)) return;
+      if (event.defaultPrevented || !isPagesShortcut(event, editing)) return;
       event.preventDefault();
       toggleMode();
     };
@@ -212,7 +212,7 @@ export function ColabEmbed() {
     if (!mode) return;
     const select = (event: MouseEvent) => {
       const target = event.target instanceof Element ? event.target : null;
-      if (!target || target.closest("#tmt-colab-embed") || busy || submission.current?.pending)
+      if (!target || target.closest("#tmt-page-embed") || busy || submission.current?.pending)
         return;
       const selection = window.getSelection();
       const quote = selection?.toString().trim().slice(0, 2000) ?? "";
@@ -461,21 +461,21 @@ export function ColabEmbed() {
           event.preventDefault();
       }}
     >
-      <div className="ce-controls" role="group" aria-label="Colab controls">
+      <div className="ce-controls" role="group" aria-label="Pages controls">
         <button
           ref={fab}
           className={`ce-icon-action ${mode ? "ce-on" : ""}`}
-          aria-label="Colab mode"
+          aria-label="Pages mode"
           aria-pressed={mode}
           aria-keyshortcuts="c"
           onClick={toggleMode}
         >
           <MousePointer2 size={18} strokeWidth={1.75} />
-          <span className="ce-tooltip">Colab mode · C</span>
+          <span className="ce-tooltip">Pages mode · C</span>
         </button>
         <button
           className={`ce-icon-action ${setup ? "ce-on" : ""}`}
-          aria-label="Colab details"
+          aria-label="Pages details"
           aria-expanded={setup}
           onClick={() => {
             if (busy || submission.current?.pending) return;
@@ -519,9 +519,9 @@ export function ColabEmbed() {
             ),
         )}
       {setup && (
-        <section className="ce-panel ce-setup" role="dialog" aria-label="Colab connection">
+        <section className="ce-panel ce-setup" role="dialog" aria-label="Pages connection">
           <header>
-            <strong>◇ Colab · Connection</strong>
+            <strong>◇ Pages · Connection</strong>
             <button onClick={() => setSetup(false)}>Close</button>
           </header>
           <p role="status">{status}</p>
@@ -600,7 +600,7 @@ export function ColabEmbed() {
           aria-label="Annotation discussion"
         >
           <header>
-            <strong>◇ Colab · Annotation</strong>
+            <strong>◇ Pages · Annotation</strong>
             <div className="ce-header-actions">
               <button
                 className="ce-icon-action"
@@ -776,19 +776,19 @@ export function ColabEmbed() {
   );
 }
 let root: ReturnType<typeof createRoot> | undefined = import.meta.hot?.data.root;
-export function mountColabEmbed() {
+export function mountPagesEmbed() {
   if (root) return;
   const host = document.createElement("div");
-  host.id = "tmt-colab-embed";
+  host.id = "tmt-page-embed";
   document.body.append(host);
   root = createRoot(host);
-  root.render(<ColabEmbed />);
+  root.render(<PagesEmbed />);
 }
 if (import.meta.hot) {
   import.meta.hot.dispose((data) => {
     data.root = root;
   });
   import.meta.hot.accept((module) => {
-    if (module) root?.render(<module.ColabEmbed />);
+    if (module) root?.render(<module.PagesEmbed />);
   });
 }

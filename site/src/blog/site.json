@@ -4,7 +4,7 @@
   "published": {
     "product": false,
     "journal": true,
-    "colab": false,
+    "page": false,
     "github": true
   },
   "xHandle": "tmtTofu"
