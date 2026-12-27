@@ -31,6 +31,9 @@ func (app application) workspaceReport(ctx context.Context, root home.Root, inv 
 	if len(inv.path) != 2 {
 		return nil
 	}
+	if inv.combinedRestore() {
+		return app.combinedWorkspace(ctx, root, inv, stderr)
+	}
 	if failure := workspaceValueFailure(inv); failure != nil {
 		return failure
 	}

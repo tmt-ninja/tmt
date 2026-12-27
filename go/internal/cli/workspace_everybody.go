@@ -745,11 +745,20 @@ func (d joinedDocument) MarshalJSON() ([]byte, error) {
 // restoreEverybody opens each part in its own host, or all of them in target.
 // One part that is refused does not stop the others.
 func (app application) restoreEverybody(ctx context.Context, root home.Root, inv invocation, found everybody, target *templateHost, progress func(name, message string), stderr io.Writer) output.Report {
+	found = found.arranged(ctx, target)
+	return app.openEverybody(ctx, root, inv, found, target, progress, stderr)
+}
+
+func (found everybody) arranged(ctx context.Context, target *templateHost) everybody {
 	if target != nil && target.name != "tmux" {
 		// Another host opens members only.
 		found.parts = slices.DeleteFunc(slices.Clone(found.parts), func(part restorePart) bool { return part.plain() })
 	}
 	found.arrange(ctx, target)
+	return found
+}
+
+func (app application) openEverybody(ctx context.Context, root home.Root, inv invocation, found everybody, target *templateHost, progress func(name, message string), stderr io.Writer) output.Report {
 	var members []workspace.SourceMember
 	for _, part := range found.parts {
 		members = append(members, part.members...)
