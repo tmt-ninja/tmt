@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs the owner-line suite and its cut test (#9453) against the hosted service
-# on the local Worker runtime, then the Worker's own checks: smoke.mjs and
-# sign-in.mjs. A case that was skipped or is missing fails it.
+# on the local Worker runtime, then the Worker's own checks: smoke.mjs,
+# comments.mjs and sign-in.mjs. A case that was skipped or is missing fails it.
 # Usage: WORKERD=/path/to/workerd go/scripts/colab-worker-suite.sh
 set -eu
 cd "$(dirname -- "$0")/.."
@@ -48,6 +48,8 @@ says() {
 }
 own smoke.mjs
 says '^Hosted sharing smoke passed$'
+own comments.mjs
+says '^comments of what the page shows: ok$'
 own sign-in.mjs
 for name in 'all who come at a cold start wait for the same keys' \
   'closing stays closed, however late an earlier opening comes' \

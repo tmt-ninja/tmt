@@ -254,7 +254,8 @@ and confirmation marks without sampling.
 
 `colab-worker` builds the hosted share Worker and runs
 [`go/scripts/colab-worker-suite.sh`](../../../../go/scripts/colab-worker-suite.sh) against it on
-a `workerd` pinned by digest. The script then runs the Worker's own `smoke.mjs` and `sign-in.mjs`.
+a `workerd` pinned by digest. The script then runs the Worker's own `smoke.mjs`, `comments.mjs`
+and `sign-in.mjs`.
 `colab_worker` selects the Worker, the Pages Go packages, the suite
 and their build inputs. A skipped or missing case fails the script; selection failure keeps the
 job. Every admitted main push runs it again, and Native package matrix requires success when

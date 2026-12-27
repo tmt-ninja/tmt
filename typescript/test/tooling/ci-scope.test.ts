@@ -1226,7 +1226,7 @@ describe('native dependency notices selection', () => {
     expect(script).toContain('--- PASS: $name ');
     // So do the Worker's own checks, when they fail or end without their last case.
     expect(script).toContain(
-      "own smoke.mjs\nsays '^Hosted sharing smoke passed$'\nown sign-in.mjs\n"
+      "own smoke.mjs\nsays '^Hosted sharing smoke passed$'\nown comments.mjs\nsays '^comments of what the page shows: ok$'\nown sign-in.mjs\n"
     );
     const gate = job('native-install-gate');
     expect(gate).toContain('colab-worker,');
