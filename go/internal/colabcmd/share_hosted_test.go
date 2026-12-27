@@ -775,6 +775,77 @@ func TestTheToolIsFetchedOnlyAfterAYes(t *testing.T) {
 
 // A second computer never puts something over a service in use before a person
 // said so, and the first one then changes nothing there any more.
+func TestEnterKeepsWhatThisComputerHasForTheHost(t *testing.T) {
+	c, s, run := hostedTest(t)
+	made(t, c, run)
+	// The first services kept no person and no name.
+	if _, err := shares.Change(t.Context(), c.root, func(list *shares.Workspaces) error {
+		return list.Hosting("trial", func(w *shares.Workspace) { w.Access.Person, w.Access.Name = "", "" })
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var asked []string
+	answer := func(answers ...string) {
+		types(t, c, answers...)
+		reads, hidden := c.reads, c.hidden
+		note := func(ask func(string) (string, error)) func(string) (string, error) {
+			return func(q string) (string, error) { asked = append(asked, q); return ask(q) }
+		}
+		asked, c.reads, c.hidden = nil, note(reads), note(hidden)
+	}
+	offers := func(want ...bool) {
+		t.Helper()
+		if len(asked) != len(want) {
+			t.Fatalf("asked: %q", asked)
+		}
+		for i, q := range asked {
+			if strings.Contains(q, "Enter keeps") != want[i] || strings.Contains(q, macSecret) {
+				t.Errorf("question %d: %s", i, q)
+			}
+		}
+	}
+
+	// Nothing stands in for the email address, nor for a name that was not kept.
+	key, put := workspaceNow(t, c).Key, s.put
+	for _, missing := range [][]string{{"", "", ""}, {"", "", signIn[2], ""}} {
+		answer(missing...)
+		if text, err := run("access", "trial"); err == nil || !strings.HasPrefix(text, "Nothing was changed") || s.put != put {
+			t.Fatalf("without a person: %v %s", err, text)
+		}
+	}
+	answer("", "", signIn[2], signIn[3], "", "")
+	if text, err := run("access", "trial"); err != nil || strings.Contains(text, macSecret) {
+		t.Fatalf("%v %s", err, text)
+	}
+	offers(true, true, false, false, true, true)
+	w := workspaceNow(t, c)
+	if a := w.Access; w.Key != key || a.Team != "team.cloudflareaccess.com" || a.Audience != signIn[1] || a.Client != macToken || a.Secret != macSecret || a.Name != signIn[3] || a.Person == "" || !a.Proven || s.who.Person != signIn[2] || s.who.Owner != macToken {
+		t.Fatalf("kept: %+v", a)
+	}
+
+	// With another token, its secret is asked for, and Enter is none.
+	put = s.put
+	answer("", "", signIn[2], "", strings.Repeat("2", 32)+".access", "")
+	if text, err := run("access", "trial"); err == nil || !strings.Contains(text, "a Client Secret") || s.put != put || workspaceNow(t, c).Access.Client != macToken {
+		t.Fatalf("another token with the kept secret: %v %s", err, text)
+	}
+	offers(true, true, false, true, true, false)
+
+	// The secret stays with the host it was made for.
+	if text, err := run("deploy", "trial", "--host", "other.example.com"); err == nil || s.put != put || workspaceNow(t, c).Host() != trialHost {
+		t.Fatalf("moved to another host: %v %s", err, text)
+	}
+	s.hash, s.registration = "", "" // that host has an empty Worker
+	if text, err := run("deploy", "second", "--host", "other.example.com"); err != nil {
+		t.Fatalf("%v %s", err, text)
+	}
+	answer(signIn[0], signIn[1], signIn[2], signIn[3], macToken, "")
+	if text, err := run("access", "second"); err == nil || !strings.Contains(text, "a Client Secret") {
+		t.Fatalf("the secret of another host: %v %s", err, text)
+	}
+	offers(false, false, false, false, false, false)
+}
+
 func TestAnotherComputerTakesAServiceOverOnlyAfterAYes(t *testing.T) {
 	c, s, run := hostedTest(t)
 	made(t, c, run)
