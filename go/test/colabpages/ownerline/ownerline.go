@@ -30,6 +30,9 @@ type object = map[string]any
 type Carrier struct {
 	shares.Workspace
 	Restart func() shares.Workspace
+	// UsedUp does the same, and the day's limits are used up then. It is nil for a
+	// service that has none. Restart brings the next day.
+	UsedUp func() shares.Workspace
 }
 
 // States of a page as the service tells them.

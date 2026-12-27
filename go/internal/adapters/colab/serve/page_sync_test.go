@@ -486,8 +486,13 @@ func (f *fixture) crashed(t *testing.T) string {
 	must(t, err)
 	root := filepath.Join(base, "data")
 	t.Cleanup(func() { must(t, os.RemoveAll(base)) })
-	for from, to := range map[string]string{f.root: root, f.root + ".keys": root + ".keys"} {
-		must(t, filepath.WalkDir(from, func(path string, entry fs.DirEntry, err error) error {
+	must(t, copySpace(f.root, root))
+	return root
+}
+
+func copySpace(from, to string) error {
+	for from, to := range map[string]string{from: to, from + ".keys": to + ".keys"} {
+		if err := filepath.WalkDir(from, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -503,9 +508,11 @@ func (f *fixture) crashed(t *testing.T) string {
 				return err
 			}
 			return os.WriteFile(target, raw, 0600)
-		}))
+		}); err != nil {
+			return err
+		}
 	}
-	return root
+	return nil
 }
 
 func formatOf(t *testing.T, root string) int {

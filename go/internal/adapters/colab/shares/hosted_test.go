@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -18,6 +19,7 @@ import (
 // page once they are all there.
 type hosted struct {
 	Workspace
+	sync.Mutex // held while a request is handled
 	asked      []string
 	publishing string
 	pageBytes  int
@@ -29,6 +31,8 @@ type hosted struct {
 func hostedService(t *testing.T) *hosted {
 	h := &hosted{publishing: `"publishing":"open"`, pageBytes: 4 << 20, files: map[string]string{}}
 	h.Workspace = served(t, func(w http.ResponseWriter, r *http.Request) {
+		h.Lock()
+		defer h.Unlock()
 		body, _ := io.ReadAll(r.Body)
 		asked := r.Method + " " + strings.TrimPrefix(r.URL.Path, "/owner/")
 		h.asked = append(h.asked, asked)
@@ -77,6 +81,16 @@ func hostedService(t *testing.T) *hosted {
 	return h
 }
 
+// publish returns once the handler is done with what it notes, also where it gave
+// no answer: a connection that just ends orders nothing for the race detector.
+func (h *hosted) publish(t *testing.T, p Page, text Text, files []File) error {
+	t.Helper()
+	err := h.Publish(t.Context(), p, text, files)
+	h.Lock()
+	defer h.Unlock()
+	return err
+}
+
 var (
 	plan  = Text{Title: "Plan", Blocks: map[string]any{fileID: map[string]any{"text": "a < b"}}}
 	other = strings.Replace(fileID, "3", "4", 1)
@@ -91,13 +105,13 @@ func TestAHostedPageGoesOutInPieces(t *testing.T) {
 	for _, silent := range append([]string{""}, whole[2:]...) {
 		h := hostedService(t)
 		h.silent = silent
-		err := h.Publish(t.Context(), p, plan, files)
+		err := h.publish(t, p, plan, files)
 		if silent == whole[len(whole)-1] { // the page is there, and says so
 			if err != nil || !slices.Equal(h.asked, append(slices.Clone(whole), state)) {
 				t.Fatal(silent, err, h.asked)
 			}
 			h.asked = nil
-			if err = h.Publish(t.Context(), p, plan, files); err != nil || !slices.Equal(h.asked, whole[:2]) {
+			if err = h.publish(t, p, plan, files); err != nil || !slices.Equal(h.asked, whole[:2]) {
 				t.Fatal("again:", err, h.asked)
 			}
 			h.asked = whole
@@ -106,7 +120,7 @@ func TestAHostedPageGoesOutInPieces(t *testing.T) {
 				t.Fatal(silent, err, h.asked)
 			}
 			h.asked = nil
-			err = h.Publish(t.Context(), p, plan, files) // nothing is known, so all of it again
+			err = h.publish(t, p, plan, files) // nothing is known, so all of it again
 		}
 		if err != nil || !slices.Equal(h.asked, whole) {
 			t.Fatal(silent, err, h.asked)
@@ -130,7 +144,7 @@ func TestAHostedPageGoesOutInPieces(t *testing.T) {
 		}
 		// Something else is under this ID.
 		var refused *Refused
-		if err = h.Publish(t.Context(), p, Text{Title: "Other", Blocks: plan.Blocks}, files); !errors.As(err, &refused) || refused.Code != "SHARE_EXISTS" {
+		if err = h.publish(t, p, Text{Title: "Other", Blocks: plan.Blocks}, files); !errors.As(err, &refused) || refused.Code != "SHARE_EXISTS" {
 			t.Fatal(err)
 		}
 	}
@@ -163,7 +177,7 @@ func TestAHostedServiceIsAskedBeforeAnythingIsSent(t *testing.T) {
 	} {
 		h := hostedService(t)
 		h.publishing, h.pageBytes = c.publishing, c.pageBytes
-		if err := h.Publish(t.Context(), Page{Remote: remotePage}, plan, c.files); !c.right(err) || !slices.Equal(h.asked, []string{"GET pages"}) {
+		if err := h.publish(t, Page{Remote: remotePage}, plan, c.files); !c.right(err) || !slices.Equal(h.asked, []string{"GET pages"}) {
 			t.Error(name, err, h.asked)
 		}
 	}
