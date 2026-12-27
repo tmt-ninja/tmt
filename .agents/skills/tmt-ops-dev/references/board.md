@@ -49,8 +49,8 @@ Workspace tree/detail and conversation chrome use shared Strip/Scrolls.
 board's ASCII glyph switch); other panes have light dim lines (`┌─┐ │ └─┘`) and a `muted` title.
 Content keeps full contrast. Panes under six rows keep only the top rule, and the Activity tab
 leaves the divider column between two framed panes blank (the drag handle stays). The Agents tab
-has no boxes: `pane_chrome::mark_focused_rule` makes the focused column's control rule heavy and
-bright with a leading bold `▸`, and its `▸` counts as part of the rule for the resize hit.
+has no boxes: `markFocusedRule` makes the focused column's control rule heavy and
+bright with a leading bold `━`, and its `━` counts as part of the rule for the resize hit.
 The Agents list is a squad tree without filter chips or pins. `T`, `M` and `C`
 open Talk, Measure and the selected member's Checklist. In a chat editor with a
 Checklist target, Ctrl+L opens Checklist without losing the draft or caret; Esc
@@ -135,7 +135,7 @@ member) opens the same form on AI tool; squad `S` remains Show squad.
 Measure's Observed values control and named action reuse the existing full
 monitor projection and scroll reader; they add no metric acquisition. The `rename` action opens the Edit form with Name focused and its caret at the end. Enter on Name submits through the same writer only for a name-only plan; with other kept changes it focuses Save for explicit review. The hint says Enter rename or Enter next, and Esc keeps the draft. Member session has no default key; it remains in Actions and Help, with authored bindings supported.
 
-`board/member_session` owns the selected member's public host/session projection and
+`board_member_session.go` owns the selected member's public host/session projection and
 Session dialog. It reuses the global identity inventory and typed activity. The target
 and resume-relevant observations fence a held confirmation; activity is read live
 from the current snapshot and does not invalidate it. Its bounded
@@ -159,7 +159,7 @@ handoff refuses named drafts or pending effects; the board restores its terminal
 stops workers before execing the public CLI with inherited stdio in this pane. Core
 alone revalidates and owns launch/move/refusal; no detached Run or new pane is used.
 
-`board/recovery` owns the saved-snapshot modal's selection, private public-JSON
+`recoveryController` owns the saved-snapshot modal's selection, private public-JSON
 projections, read coalescing, exact digest/mode confirmation and retained reports.
 Automatic rows use the published generation selector as their stable identity and
 pin preview/restore to that selector; only the first automatic entry is Latest.
@@ -220,8 +220,8 @@ The snapshot carries session state, never durable preferences.
   carries no section binding, and public JSON keeps it outside `sections`.
   The retired UI-only member rule/count is absent; workspace tree rows and counts
   derive from the acquired UUID roster instead of this document projection.
-- `workspace::render::tree` projects viewport UUID targets through `tree_row`.
-  `workspace::columns` owns fixed tracks and whole optional-column removal;
+- `paintTree` projects viewport UUID targets through `paintTreeRow`.
+  `board_columns.go` owns fixed tracks and whole optional-column removal;
   The saved TOK range is visible with STATE, the HELD count and a local lead marker when
   they fit; `Marks::tokens` paints the TOK heading as three controls with their own strip hits in
   the tree and flat headers: the window word (`Choice::TokRange`), the unit word
@@ -232,7 +232,7 @@ The snapshot carries session state, never durable preferences.
   cell; the hits join `workspace_strip_hits` through `App::control_choice`, and
   `App::header_hover` follows the pointer over any of them. Connectors follow filtered siblings. Selection fills the whole row
   at normal weight, including when the conversation has focus; attention belongs
-  to state glyphs. `agents_focus` owns selected member/squad projection through
+  to state glyphs. `renderMemberHeader` and `paintSquadBanner` own selected member/squad projection through
   shared identity/stat/usage/timer/exchange/input components. HELD uses the same Digest
   status observation as Activity. The selected recipient's unclaimed checklist and live
   receiving provenance are read on the action lane. Single send reuses Core's send-now
@@ -289,7 +289,7 @@ The snapshot carries session state, never durable preferences.
   selection and chat quote chips have no source authority; reading alone sends
   and acknowledges nothing.
 - Row composer and footer: member messages have one recipient and no Tab mode
-  cycle. `send::chat` consumes Core's `canPassthrough` on the ordered worker;
+  cycle. `sendChat` consumes Core's `canPassthrough` on the ordered worker;
   a person's eligible chat uses `dispatch.create` passthrough without a room or
   Ops preamble. Missing/unavailable capability or a non-person sender uses a
   request with the existing framing and a composer explanation. Capture is not
@@ -297,8 +297,8 @@ The snapshot carries session state, never durable preferences.
   a send-time refusal retains the draft, and uncertainty never starts a second
   send. Core alone settles the oldest open question after direct delivery.
   Notes and Status are explicit independent actions; `update-status` in Actions
-  opens the existing form through `start_status`, with no new default key.
-  `attach_row` retains the
+  opens the existing form through `openRowDialog`, with no new default key.
+  `composeTalk` retains the
   UUID draft owner; refresh does not bind the editor to a draft-start request.
   Workspace dispatch, help and footer resolve the same Config key table. Active
   text, search and completion keep their input; non-typing panes and overlays
@@ -317,7 +317,7 @@ The snapshot carries session state, never durable preferences.
   shown appears under its nearest visible ancestor until the parent is back, and only
   an explicit leave or move removes that member's place. The action lane writes the
   document and the tree paints the saved order or the lift's draft.
-  Footer fitting follows `view::footer::hints` below.
+  Footer fitting follows `fitHints` below.
   Opaque modals hide the base hints;
   notices/error precedence remains with the existing frame owner. Theme and Range
   reuse their existing Config writers, while Auto/Side/Stack writes
@@ -325,7 +325,7 @@ The snapshot carries session state, never durable preferences.
 
 ## Composition, folds and scrolling
 
-`workspace::render` places the tree and conversation/detail from Auto/Side/Stack
+`agentsTree` places the tree and conversation/detail from Auto/Side/Stack
 preferences and actual minimum usable sizes. Squad expansion is keyed by room
 UUID, not a per-tab pane fold. Retired factory/pane/tab settings remain authored
 configuration with located migration notices; they do not create a legacy UI.
@@ -344,7 +344,7 @@ Config setting admission/save/reset does not expose a factory-view picker.
 Pane title-fold hit maps and per-tab fold overrides are removed; current clipped
 workspace controls and response viewport owners alone publish pointer authority.
 
-`board::scroll::Scrolls` owns pane offsets, clamping, viewport reservation and
+`board_scroll.go` owns pane offsets, clamping, viewport reservation and
 pointer areas. Tree starts, reveal and clipped hits share that viewport. Following
 reveals the selected visual range or its first line when taller than the viewport;
 paging uses visual lines. Review/Result's shared ScrollState owns its read region.
@@ -368,7 +368,7 @@ UUID without a local roster mutation or readiness claim.
 
 ## Pane resizing
 
-`pane_resize` owns domain-named ratios and disposable painted boundaries; existing
+`paneResize` owns domain-named ratios and disposable painted boundaries; existing
 placement owners apply ratios before both paint and pointer focus consume their
 rectangles. Only admitted visible pairs publish clipped divider/rule targets.
 App routes a drag ahead of row activation, keeps its starting geometry until
@@ -378,29 +378,29 @@ if its boundary disappears. Drag ratios remain live previews until mouse-up;
 Esc discards the preview. Hover changes separator
 strokes only. Double-click identity belongs to a boundary, independently of row
 clicks. Hidden panels and space below usable minimums publish no drag target.
-`view_state::Controls` carries ratios through the existing named-layer writer and
+`viewControls` carries ratios through the existing named-layer writer and
 exec snapshot. Defaults keep exact original geometry; temporary resize clamps do
 not replace retained ratios. Effective bindings supply optional resize actions;
 no raw key interception or default binding is added.
 
 ## Workspace and retained identity
 
-`board::shell` selects Agents/Activity without loading a second roster.
-`board::keycap` projects effective configured keys through the shared style
+`selectTab` selects Agents/Activity without loading a second roster.
+`controlSpan` projects effective configured keys through the shared style
 keycap painter; tab, filter, search and Snapshots hosts retain their activation
 and geometry owners. Snapshots uses the existing recovery controller on every tab,
-after editor and modal key ownership. The top bar paints Snapshots and `Web` (Web yields first); `board::web` runs
-`tmt remote open --open` on the action lane through `Core::text` and shows Remote's own
+after editor and modal key ownership. The top bar paints Snapshots and `Web` (Web yields first); `openWeb` runs
+`tmt remote open --open` on the action lane through `Core.Text` and shows Remote's own
 result line, or its error line with the install or serve command. `--json` would skip
 opening until Remote #5713 lets `--open` win.
-`workspace::observe` projects the same acquired room/document/identity snapshots;
-`workspace::OpsWorkspace` owns UUID selection, expansion and filter/sort ordering.
+`board_home_load.go` projects the same acquired room/document/identity snapshots;
+`OpsWorkspace` owns UUID selection, expansion and filter/sort ordering.
 The [workspace reference](board-home.md) owns geometry, count truth and modal
 operation review. Public Config and `ls --tab` projections remain independent of
 interactive navigation; tab/pick/reorder and factory-view bindings report
 migration notices instead of providing a legacy UI.
 
-`board::work_references` owns one bounded `tmt page ls --work` read for Talk
+`board_work_references.go` owns one bounded `tmt page ls --work` read for Talk
 numbered references and the Agents ticket chips. The read retains the existing
 worker, deduplication and cancellation. The shared opener validates the chosen
 page or block on the action lane. Retired Work settings remain in user TOML,
@@ -436,7 +436,7 @@ The global Ops Config editor exposes this preference as `startup tab`.
 The first fresh Complete roster applies a pending hint; partial/failed views neither apply
 nor overwrite it. Before that restore, an admitted selection move, tab change, squad or
 Common pool expansion change, search text change or search commit retires the pending
-hint through `view_state::Session`; the person's
+hint through `viewSession`; the person's
 navigation wins. Keyboard, paste and pointer input share that decision; worker snapshots,
 paint and hover never retire a hint. No input preserves the ordinary delayed restore.
 Complete-proven removal uses the ordinary cold default; an existing hidden target
@@ -450,48 +450,48 @@ hidden/missing action refusal. Hidden squads, panels, keys, theme and the
 startup-tab default remain shared Config preferences. Authored Config sort is a
 cold default; interactive sort changes only the current layer.
 
-`member_links` owns the current-frame resolved-reference rectangles and conversation
+`linkState` owns the current-frame resolved-reference rectangles and conversation
 read-focus cursor. It reuses the existing action menu surface within an adjacent
 clipped rectangle; no separate popup/widget family or source authority is added.
 Command mentions use the same targets and source-byte occurrence map. The native test for
 `member_links::commands` verifies exact UTF-8 source and command byte ranges against
 `command-fixtures.json`.
-`command_popover` uses the link menu's 40-cell full-text
+`commandPopover` uses the link menu's 40-cell full-text
 chunks and 48-wide placement. Run choices exist only when the entire single-line command fits
 at once; resizing requires reopening. Display normalization cannot silently rewrite runnable
 command bytes. Confirmation queues the existing `member_terminals` lane, which calls Core's
 [terminal.run](../../../../contracts/extension-api.md#terminals-under-a-member) once, optionally
 after one confirmed open, and retains an opened terminal on refusal or uncertainty.
-The selected row's effective jump key uses `keycap::control_span`, yields to its name and
+The selected row's effective jump key uses `controlSpan`, yields to its name and
 shares strip admission, so loading, editors, search and overlays hide it;
 Agents footer legends omit redundant Talk/Measure/Checklist keys without unbinding them.
 See [member references and source](board-notebooks.md#inert-text-and-independent-notebooksource-utilities).
 
 ## Decisions and composers
 
-- `attention::waits_on_you` owns the acquired pending/request predicate. The
+- `waitsOnYou` owns the acquired pending/request predicate. The
   workspace tree does not disclose private waiting previews. Reply/annotation
   actions use the selected target's acquired row and exact source request; reading
   or annotating never clears pending data. Visible-clock admission belongs to the
   frame registry above, not unpainted request ages or retired continuation rows.
-- `view::footer::hints` uses the effective scoped Config table and typed action
+- `board_footer.go` uses the effective scoped Config table and typed action
   ranks, independently of menu ordering. The catalog excludes AgentsFilter and
   TalkMeasure from all whole-footer paths: their strips own the configured labels.
   The keycap owner retains a list-scope label while Reader focus makes that shortcut
   unavailable, without fabricating explicitly unbound keys. Shared button disabled
   styling and hit admission apply behind overlays/loading/search/editors, as for
   Snapshots; pointer tab choices can transfer pane focus independently of the key.
-  `row_allows` rejects unavailable member
-  actions; `hint_word` names compatible custom actions. Core hints drop from the
+  `rowAllows` rejects unavailable member
+  actions; `hintWord` names compatible custom actions. Core hints drop from the
   end, then the Help/quit tail; `Esc`, the way back, is the last hint any footer
   gives up. Authored one-line footers follow the same rule through `tui.FitFooter`.
   The optional note hint stays beside Chat only when it fits without evicting a
   core hint; Help always lists the action.
   Active input and modals use their own legend; an idle persistent composer keeps
   the effective list/reader hints.
-  `board::glyph_guard` checks authored HOME/cron typography.
-- `App::input` means active typing in the shared Talk/Reply/Annotate/Status
-  composer. `composer` projects the idle boxed editor at the conversation bottom
+  `TestBoardLabelGlyphs` checks authored HOME/cron typography.
+- `boardApp.input` means active typing in the shared Talk/Reply/Annotate/Status
+  composer. `composerProjection` projects the idle boxed editor at the conversation bottom
   without claiming input focus. Default Enter focuses a selected agent's editor;
   active Enter submits, and Esc returns to the list with the draft kept. Group
   Enter still inspects, and explicit compatible bindings retain their meaning.
@@ -517,7 +517,7 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
   feedback intact. Every send outcome releases the deferral through the existing
   snapshot refresh. No body text is used to merge requests. Acquired agent state
   and freshness remain independent of delivery; delivered means written to the pane.
-- Editable fields, search and picker queries use `tmt_tui::components::Editor`.
+- Editable fields, search and picker queries use `tui.Editor`.
   Home/End, Ctrl-A/E and reported Cmd-Left/Right move within the visual line;
   Alt/Ctrl-Left/Right and Alt-B/F move by Unicode word (CJK characters individually).
   Shift extends selection. Alt-Backspace/Ctrl-W and Alt-D/Delete remove words;
@@ -564,8 +564,8 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
 - Message fields use the same editor for grapheme-safe multiline
   editing, source-preserving bracketed paste and cached cell geometry. Enter
   submits; distinct Shift+Enter, Alt+Enter, Ctrl+J or retained Ctrl+N inserts a newline, and Escape
-  retains the draft. The input box is 1 to `MAX_TEXT_ROWS` (6) text rows plus one padding row above and
-  below (`input_field::padding`; `input_field::padded` drops them under 28 frame rows) and grows upward
+  retains the draft. The input box is 1 to 6 text rows plus one padding row above and
+  below (`composerPadding`; `composerPadded` drops them under 28 frame rows) and grows upward
   with its wrapped content while the info line and footer rows stay fixed. Inside tmux,
   Ops reads `extended-keys` and `extended-keys-format` once at start and requests
   `CSI > 4;1 m` only when extended-keys is on/always and the format is csi-u (popped with
@@ -575,7 +575,7 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
   keyboard enhancement or that request, otherwise `Alt+Enter`/`Alt+⏎`. Terminals own IME preedit; committed Unicode enters the same
   editor. In Talk, a ready run of unbracketed text keys with an interior newline or
   enough content to fold goes through the paste handler with its trailing newlines.
-  Enter alone or after a short typed line still submits. `composer::paste` owns the
+  Enter alone or after a short typed line still submits. `board_composer_paste.go` owns the
   shared message-field classification and label
   body: a paste folds when it exceeds 500 Unicode characters or 10 content lines.
   CRLF is one break; one terminal LF, CRLF or CR does not add a content line,
@@ -595,7 +595,7 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
   the existing notice; paste never submits.
   Quote insertion uses the same fold painter, preview and × removal path. It puts
   the normalized selected text after the caret's logical line, on its own line, with
-  an empty answer line following. Editor retains bytes; `composer::chat_quotes`
+  an empty answer line following. Editor retains bytes; `board_chat_quotes.go`
   keeps typed provenance by fold ID and formats quote ranges in place on send.
   The [source guide](board-notebooks.md#inert-text-and-independent-notebooksource-utilities)
   owns literal versus exact-response admission and send formats.
@@ -603,12 +603,12 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
   Ctrl-P selects the Editor's current fold even between paints; the next paint
   publishes its anchor or closes the preview request when it cannot fit.
   Painting does not mutate the Editor or the pending-send revision fence.
-  `composer::files` turns a paste of only existing regular files (shell-unquoted paths
+  `dropFiles` turns a paste of only existing regular files (shell-unquoted paths
   or `file://` URIs, at most 16, 16 KiB) into one such fold per file over the absolute
-  path; `App::paste` tries it before the long-paste rule. `stat` supplies the size on the
+  path; `talkPaste` tries it before the long-paste rule. `stat` supplies the size on the
   paste path; image dimensions (PNG, GIF, JPEG, WebP headers) and the popup's text head
-  come from `files::Probe`, a worker that reads at most 64 KiB and answers with
-  `BoardEvent::FileInfo`, which relabels the fold through `Editor::relabel_fold`. The
+  come from `probeFile`, a lane job that reads at most 64 KiB and answers with
+  `applyFileInfo`, which relabels the fold through `Editor.RelabelFold`. The
   table of file facts is session-only and bounded. Tests use synthetic paths in the
   oracle scenes so captures never depend on the machine.
   A combining mark joining a neighboring grapheme falls back to ordinary text,
@@ -620,14 +620,14 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
   lines and focus/scroll. Each wrapped field line reserves two columns for the `›`
   focus cue, independent of color and checked mutation choices. `SelectedRead::Status` acquires raw roster metadata through
   the existing cancellable worker, fenced by generation, read revision and exact
-  target/actor. No display/provider value becomes an expectation. `membership/status_update`
+  target/actor. No display/provider value becomes an expectation. `statusEdit`
   freezes UUID, room, namespace and full keys, validates the actor and occurrence,
   then calls unattributed public `identity.meta.apply` once for selected fields,
   including locally unchanged selections as expectation guards. A wholly unchanged
   submission refuses before applying; the announcement lists only changed fields.
   Exact old values and absence stay distinct; unsupported legacy values refuse.
   Conflict refresh retains context, clears field choices and needs a fresh submit; ambiguous output locks
-  out mutation replay and sends no announcement. Typed `ActionOutcome::Status`
+  out mutation replay and sends no announcement. Typed `statusOutcome`
   keeps Refused/Conflict/Unknown/Applied state rather than flattening it to a notice.
   Applied retains only a frozen announcement for explicit notification-only retry;
   focus returns to the first field so queued submit keys cannot retry a notification.
@@ -674,7 +674,7 @@ of the sentence and its Enter run nothing, and the footer goes on to say where t
 
 `App::overlay_event` synchronizes help/settings/theme/cron/checklist/discovery
 controllers and workspace forms with one caller-owned `FocusStack` before base dispatch. Controllers own saves,
-rollback and worker effects; `picker_surface::State` owns component cursor/query,
+rollback and worker effects; `pickerState` owns component cursor/query,
 admitted scenes and clipped frame maps. Refresh follows stable selected identity;
 resize/model replacement invalidates hits. Query edits select the first match;
 query/list and selection-only scope fields remain controller-specific.
@@ -696,7 +696,7 @@ owned by the TUI reference; preview/write contracts by the configuration referen
 
 `layout` checks a bounded authoring file before core/config/storage discovery, using
 TUI admission and eager `squad-projected-v1` binding. Field/source validity reuses
-`rows::field_name`, `OWN_FIELDS`, `ColumnSource` and `Format`; provider names are
+`configFieldName`, `ownFields`, `ColumnSource` and `Format`; provider names are
 checked syntactically, without configuration/data. It materializes nothing and the
 board never loads the file. The shipped skill owns the
 [schema and examples](../../../../go/internal/ops/guides/tmt-ops/references/markup.md#offline-markup-authoring).
@@ -711,7 +711,7 @@ the frozen parity approval/regeneration gate. Relevant tests live in `view/tests
 
 ## Terminal stream client
 
-`board/terminal_tab/` is the member frame's model for a built-in-host member; the wire is
+`board_terminal_tab.go` is the member frame's model for a built-in-host member; the wire is
 [terminal-stream-v1](../../../../contracts/terminal-stream-v1.md). `discovery` asks Core
 (`terminal.stream`, `{identityId}`) where the stream is and checks the answer, including whether
 the member is paused, whether its agent ended (`exit N`/`signal N`) and whether a shell runs in
@@ -726,7 +726,7 @@ publishes immediately, and later live output is combined until 33 ms after the l
 publication. When no output is waiting, a live input batch can bring forward one publication
 for the next output within that interval. Further output resumes the ordinary pace. Snapshots
 and resizes publish immediately. The board receives these updates and
-connection notices as `StreamEvent`s. A late event for an old frame is dropped by its epoch. `Exited` does
+connection notices as `streamEvent`s. A late event for an old frame is dropped by its epoch. `Exited` does
 not end the stream: a supervisor that keeps its terminal stays connected and the relaunched
 program's output follows; an older supervisor's close ends it. A lost connection or a `TooSlow`
 eviction reconnects with a fresh `Hello` and `Snapshot` after a bounded backoff; `TakenOver` and a
@@ -740,16 +740,16 @@ screen model. `board_keys.go` encodes member keys with `tui.TerminalKeyBytes`.
 
 ### Member frame
 
-`z` on a built-in-host member (`App::jump_to_terminal`), a
+`z` on a built-in-host member (`jumpToTerminal`), a
 clean built-in New member create, and Enter on a plain program open the frame
-(`App::open_member_frame`): the member's terminal fills the board under one TMT header row
-(`paint::frame`). `tab::Tab` (on `App`) holds the answer of `terminal.stream` per member
-(`SelectedRead::TerminalStream`, asked only for the framed member, again every second while it is
+(`openMemberFrame`): the member's terminal fills the board under one TMT header row
+(`renderMemberFrame`). `terminalTab` (on `boardApp`) holds the answer of `terminal.stream` per member
+(`memberStreamJob`, asked only for the framed member, again every second while it is
 framed; a member with no stream is asked again after 60 s, a failed answer after 10 s), the framed
-member, the one open `Stream` with the view it last drew, the dismissed dialog, the open header
-menu and the hit areas of the last draw. `Tab::sync`, called once per board-loop pass, opens,
+member, the one open `openStream` with the view it last drew, the dismissed dialog, the open header
+menu and the hit areas of the last draw. `terminalTab.sync`, called once per board-loop pass, opens,
 replaces or drops the stream so it matches the frame; every open takes a new epoch and
-`BoardEvent::Terminal` carries it. Core finding no stream for the framed member closes the frame
+`TerminalLink` carries it. Core finding no stream for the framed member closes the frame
 and says so, unless its supervisor ended with the program, as an older tmt's does: the frame then
 stays on the last screen, and a restart opens a new terminal. An answer to a pending open always
 paints a frame, also when it equals the last one, because the stream opens with the frame. Keys
@@ -768,13 +768,13 @@ The header shows the member's name and state (`◌ connecting…` before the fir
 waiting operation), its Digest backlog, the
 `▾ Members`, `▾ Session` and `▾ Checklist N` menus, Pages, and the back key on the right. The
 header and its menus answer the mouse; an open menu also takes ↑↓, ⏎, Esc and its rows' letters.
-Members lists the other roster members with the Agents tree's STATE dot (`state_cell::glyph`
-with `columns::activity_style`, ✕ in the Blocked role), then Back to board and `n` Next member
+Members lists the other roster members with the Agents tree's STATE dot (`stateGlyph`
+with `activityRole`, ✕ in the Blocked role), then Back to board and `n` Next member
 needing you (the first waiting or blocked member after the framed one); a member on another host
 closes the frame and selects its row. Checklist reads the framed member's list from the checklist
 service (the board reads that list while framed): open items with `☐`, a collapsed `Done N`, and
-`+ Add item`, which opens the checklist straight into a new item. Rows are `board::MenuRow`. The
-program gets the area below the header: the frame asks for that window (`Stream::resize`) when
+`+ Add item`, which opens the checklist straight into a new item. Rows are `frameMenuRow`. The
+program gets the area below the header: the frame asks for that window (`TerminalLink.Resize`) when
 it opens and whenever the board's size changes.
 
 Every key, a paste and the wheel go to the program through `tmt-tui`'s encoders (Esc, PageUp,
@@ -804,7 +804,7 @@ live, or opens a new stream when the supervisor closed the old one. An extra ter
 frame, and offers only the way back. A stream that ended (`Evicted`, `Refused`, `Lost`) keeps its
 last screen, dimmed, under a line that says why; `⏎` asks Core again and reconnects.
 
-`paint` lays the cells with the program's own colours (`foreign::style`): a bigger screen is cut
+`paintProgramCells` lays the cells with the program's own colours (`tui.ForeignStyle`): a bigger screen is cut
 at the edge (a wide character that would straddle it is left out), a smaller one leaves the rest
 blank. The terminal's real cursor stands at the program's cursor cell after every paint, shown or
 hidden as the program has it (`BoardSession.Cursor`, `boardOutput.finish`), so an input method
@@ -815,25 +815,25 @@ mouse.
 
 ### Member terminals
 
-`board/member_terminals/` shows the extra terminals of a member on any host (#5991, #6301; Core's
-`terminal.open`, `terminal.list`, `terminal.rename`, `terminal.close`). `Terminals` (on `App`)
+`board_member_terminals.go` shows the extra terminals of a member on any host (#5991, #6301; Core's
+`terminal.open`, `terminal.list`, `terminal.rename`, `terminal.close`). `memberTerminals` (on `boardApp`)
 holds, per member, the rows Core last listed, numbered "Terminal N" in the order the board first
 saw them. A live terminal's Core name replaces that label. A row Core no longer lists stays ended
 (`○ ended`) for this board session using its default label. A member Core reports unavailable
 (closed or removed) loses its rows. A member started there joins its owner's squad
 (`board_started_beside.go`): the board that removes Core's `startedBeside` mark decides, once.
-Every Core call is a `lane::Job::Terminals` task: `Terminals::offer` gives, one at a time, an
-open, rename or close the person asked for, then one list of every built-in member after start, then
-the selected member's list when it is 2 s old (a member with no terminals is asked again after
-60 s). `with_terminal_rows` puts the rows under their member in `workspace_rows` at depth + 1
-as `OpsTarget::Terminal`, which is never a recipient, room or Talk target; the member gets
-`▾`/`▸`, and ←/→ fold them. A terminal row has its own key scope (`OpsKeyScope::Terminal`):
+Every Core call is a `terminalTask`: `memberTerminals.offer` gives, one at a time, an
+open, rename or close the person asked for, then one list of every member with a pane after start, then
+the selected member's list when it is 2 s old (a member Core reports unavailable is asked again after
+60 s). `withTerminalRows` puts the rows under their member in `rows` at depth + 1
+as `TargetTerminal`, which is never a recipient, room or Talk target; the member gets
+`▾`/`▸`, and ←/→ fold them. A terminal row has its own key scope (`ScopeTerminal`):
 `t` `terminal-new` (also on member rows), `⏎` `terminal-type`, `z` `terminal-full-screen`,
 `e` `terminal-rename`, and `x` `terminal-close`. Rename uses the same form on the row and in
 the full-screen extra terminal. Saving a blank field clears the name. The full-screen header
 owns `e` only while its rename hint is drawn, and the PTY keeps its viewport size. `x` closes an idle terminal at once, asks first for a busy one (the
 board's confirm, Cancel first), and removes an ended row without asking Core. The right panel
-(`panel`) is the selected live terminal through `terminal_tab`'s one stream (keyed by the
+(`renderTerminalPanel`) is the selected live terminal through `terminalTab`'s one stream (keyed by the
 terminal id, with the address from the list; `terminal.stream` is never asked for it), under
 the rule `member · terminal name · directory`, a status line and a footer line. A click or `⏎`
 focuses the panel for typing until `member-back`; its focused pane rule carries `typing` and
@@ -877,7 +877,7 @@ frame. It says `sign-in` or `trust` while `pane.glance` reports that in `asks`.
 `,` → Workspace settings → Actions. It adds Checklist before
 member-row admission; no selected member exposes only context actions. Closing the action menu returns to its caller, either Settings or the board.
 
-`checklist::{controller,forms,surface,load}` owns one centered square modal and its
+`roomChecklist` owns one centered square modal and its
 room chooser, independent filters, item selection, authored fields and exact
 confirmation. A visible selected squad or its member in Agents/Activity freezes
 the acquired room UUID; Common pool and hidden/missing targets require an explicit
@@ -898,7 +898,7 @@ The existing refresh worker queues checklist jobs without collapsing writes. Its
 lane retains Service actor/context for a controller and exact room, with a separate
 shutdown cancellation token so board-read preemption cannot erase a started write.
 Controller/serial/room keys fence every result. UUID allocation reuses the same
-`id::new_v4` helper as explicit sends; each caller retains its own error mapping. Conflict/refusal retains intent and
+`newV4` helper as explicit sends; each caller retains its own error mapping. Conflict/refusal retains intent and
 fields; Refresh observes and Review explicitly adopts current expectations before
 fresh Confirm. Original Unknown targets remain unknown after reads and subsequent
 acknowledgements. Closing retains drafts and stable base return context; explicit
@@ -907,6 +907,6 @@ requests, member state, metadata or configuration. Storage/service invariants li
 in [data-and-state.md](data-and-state.md#checklist-storage-and-service).
 
 The scoped Timers modal never expands merely on selection or focus. Its ListState
-owns navigation, scrolling and hit geometry; `row_detail` paints into its reserved
+owns navigation, scrolling and hit geometry; `paintCronList` paints into its reserved
 inline detail lines. Scoped `e` toggles, `E` edits, and the single cron `KEYS` table
 owns footer words. `E edit` appears only when a job is selected.

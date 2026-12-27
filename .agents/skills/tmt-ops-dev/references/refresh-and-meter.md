@@ -192,7 +192,7 @@ seeds and samples the meter and selects its window.
 - Acquisition: `rateInput` in `board_rate.go` captures roster UUIDs and public `resume`
   values before section shaping. On named/HOME entry, the existing cancellable
   worker publishes the usable roster before acquiring history. It batches
-  `consumption.history` for at most 32 UUIDs per call, requesting a longest
+  `consumption.history` for at most 16 UUIDs per call, requesting a longest
   window capped at 1 h. The aggregate workspace requests that whole hour even
   when summary windows are shorter, for its independent chart controls; board
   meters retain at least one hour in their existing rings. An hour seed also
@@ -232,7 +232,7 @@ seeds and samples the meter and selects its window.
   Whole rollups crossing a shorter window boundary are excluded rather than
   prorated. Missing or failed acquisition means unavailable evidence, not zero,
   and cannot bridge current cumulative counters.
-- Chart intervals: `rate::series` projects whole source records into the
+- Chart intervals: `projectSeries` projects whole source records into the
   independent Range/Each choices documented in [board-home.md](board-home.md). Default
   is Each Auto / Range 1h; Auto resolves against the current plot width. The recent ring and a bounded retained tier (at most
   720 intervals per UUID) share one Rate owner; a chart selects one resolution and
@@ -270,7 +270,7 @@ seeds and samples the meter and selects its window.
   tabs; leaving a tab closes continuity. Meter state is separate from folds/panes.
 - Evidence: each reporting UUID owns a bounded ring of 5 s buckets sized by the
   longest configured window, up to 24 h. Receipt time advances monotonically from
-  a UTC anchor. `Rate` validates cumulative input/output/cache-subset,
+  a UTC anchor. `boardRate` validates cumulative input/output/cache-subset,
   driver/session/epoch and sequence/time order. A valid positive increment in a
   gap-free pair remains a lower bound even when either receipt is incomplete.
   Only a complete pair proves interval coverage and measured zero. Missing,
@@ -282,7 +282,7 @@ seeds and samples the meter and selects its window.
   evidence, not a heartbeat. Retained model attribution uses the current observed
   session model and is best effort.
 - Configuration: team preset, global `[board.token_rate]` and per-squad keys layer
-  through `config::TokenRate`; Team alone defaults on. `[board] tok` and per-squad
+  through `Config.TokenRate`; Team alone defaults on. `[board] tok` and per-squad
   `board.tok` select three distinct ascending whole m/h durations from 1m through
   24h, default 1m/5m/60m. Both layers validate even when masked. The config reader
   reports the winning setting path and preserves explicit column titles.
@@ -309,8 +309,8 @@ seeds and samples the meter and selects its window.
   member's model is not repeated. No readings means no usage row, including
   warmup; measured zero admits it without a share denominator. Narrow widths,
   disabled sampling and search with no shown sampling squads keep their height.
-- Provider limits: `board::limits` owns typed account evidence and sampled history;
-  `home::limits` and the shared quota projections paint held data. The existing
+- Provider limits: `board_limits*.go` owns typed account evidence and sampled history;
+  `board_quota.go` and the shared quota projections paint held data. The existing
   HOME usage receipt reads `consumption.limits` on its background API lane alongside
   `board.members`. Account entries take precedence by driver and account key,
   including short-only reports. Session-only accounts come from `board.members`.
@@ -388,7 +388,7 @@ seeds and samples the meter and selects its window.
   `ls` has no history: JSON keeps descriptors without usage values and text skips
   board-only columns. Policy changes start fresh observations. The default grid
   reserves a 20-cell TASK minimum. Sampling off hides usage tracks through
-  `Rows.hidden_columns` while retaining MODEL. With sampling on, authored
+  `Rows.HiddenColumns` while retaining MODEL. With sampling on, authored
   window-column priority ranks keep the active window longest: inactive windows
   step aside before PR, then model, then the active window. `Rows.select_window`
   reorders those ranks; App applies it and invalidates the grid immediately on
