@@ -192,10 +192,9 @@ await withNativeArtifact(values.archive, metadata, async (artifactRoot) => {
         : undefined,
     colabSkill:
       values.product === 'page'
-        ? fs.readFileSync(path.join(values.skills, 'tmt-colab', 'SKILL.md'), 'utf8')
+        ? fs.readFileSync(path.join(values.skills, 'tmt-page', 'SKILL.md'), 'utf8')
         : undefined,
-    colabReferences:
-      values.product === 'page' ? readColabReferences(artifactRoot, 'tmt-colab') : {},
+    colabReferences: values.product === 'page' ? readColabReferences(artifactRoot) : {},
     profileContent: 'Persisted by native archive',
     subject: 'Native archive',
     matchingHostMessage: 'Artifact requires a matching native host',

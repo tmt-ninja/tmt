@@ -374,7 +374,9 @@ export function assertRemoteCommands(help, subject = 'Native runtime') {
 
 export function assertColabReferences(skill, references, subject = 'Native runtime') {
   const names = [
-    ...new Set([...skill.matchAll(/`tmt page skill ([a-z][a-z0-9-]*)`/g)].map((match) => match[1])),
+    ...new Set(
+      [...skill.matchAll(/`tmt (?:page|colab) skill ([a-z][a-z0-9-]*)`/g)].map((match) => match[1])
+    ),
   ];
   for (const name of names)
     assert(Object.hasOwn(references, name), `${subject} missing skill reference: ${name}`);
@@ -421,9 +423,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   if (products.includes('page')) {
     const source = path.join(root, 'extensions/tmt-colab');
-    const references = readColabReferences(source, 'tmt-colab');
+    const references = readColabReferences(source);
     assertColabReferences(
-      fs.readFileSync(path.join(source, 'skills/tmt-colab/SKILL.md'), 'utf8'),
+      fs.readFileSync(path.join(source, 'skills/tmt-page/SKILL.md'), 'utf8'),
       references,
       'Source Pages'
     );

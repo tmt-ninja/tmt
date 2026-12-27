@@ -721,7 +721,7 @@ jobs:
             pnpm --filter @tmt/colab-app --fail-if-no-match build
           )
           sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist "$fixtures/tmt-page" "$(cat go/internal/colabcmd/VERSION)"
-          "$fixtures/tmt-page" skill | cmp - extensions/tmt-colab/skills/tmt-colab/SKILL.md
+          "$fixtures/tmt-page" skill | cmp - extensions/tmt-colab/skills/tmt-page/SKILL.md
       - name: Build Go Digest for TypeScript fixtures
         working-directory: go
         env:
