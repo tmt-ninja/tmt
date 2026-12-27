@@ -104,7 +104,8 @@ closes with code 1013.
 
 The service keeps confirmed edits, comments and files. An open tab shows the
 last page it received and holds unsent text in memory. Leave the tab open until
-it retries at midnight UTC. Reloading or closing it can lose unsent text.
+it retries at midnight UTC, which it shows in the visitor's own time zone.
+Reloading or closing it can lose unsent text.
 A new visitor sees the reset time instead of the page. The owner can still
 list pages, retrieve them and their files, end addresses and remove pages.
 The reset leaves ended addresses closed.

@@ -10,7 +10,7 @@ import {
   type ShareView,
 } from './share-port.js';
 import { size } from './storage-section.js';
-import { shareText } from './share-strings.js';
+import { nextShareDay, shareText } from './share-strings.js';
 
 const NAME_LENGTH = 64;
 const KINDS = ['browser edit', 'browser view', 'mcp edit', 'mcp view'] as const;
@@ -21,7 +21,7 @@ const kindOf = ({ client, right }: Omit<ShareAddress, 'id'>) =>
 const pageHref = (id: string) => new URL(pagePath(id), location.href).href;
 
 /** The refusals that a person can do something about. */
-const REASONS: Record<string, string> = {
+const REASONS: Record<string, string | (() => string)> = {
   COLAB_SHARE_TOO_LARGE: shareText.tooLarge,
   COLAB_SHARE_SERVICE_OLD: shareText.serviceOld,
   COLAB_SHARE_UNFINISHED: shareText.unfinished,
@@ -29,7 +29,7 @@ const REASONS: Record<string, string> = {
   COLAB_SHARE_LOST: shareText.lost,
   COLAB_SHARE_DISK: shareText.disk,
   COLAB_SHARE_CLOSED: shareText.shutDown,
-  COLAB_SHARE_DAILY: shareText.daily,
+  COLAB_SHARE_DAILY: () => shareText.daily(nextShareDay()),
   COLAB_SHARE_WORKSPACE_UNFINISHED: shareText.unfinishedWorkspace,
   COLAB_SHARE_NO_PERSON: shareText.noPerson,
   COLAB_SHARE_REPLACED: shareText.replaced,
@@ -113,11 +113,11 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
       setAsking(undefined);
     } catch (failure) {
       if (signal.aborted) return;
-      setError(
-        !(failure instanceof ShareRefused)
-          ? unknown
-          : (REASONS[failure.code ?? ''] ?? shareText.refused),
-      );
+      const reason =
+        failure instanceof ShareRefused
+          ? (REASONS[failure.code ?? ''] ?? shareText.refused)
+          : unknown;
+      setError(typeof reason === 'string' ? reason : reason());
       setAsking(undefined);
       // It may have been done all the same: show what is there now.
       await read(signal);

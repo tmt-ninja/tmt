@@ -20,7 +20,7 @@ import {
 } from './page-channel.js';
 import type { CommentView, ThreadAnchor, ThreadView } from './thread-records.js';
 import { attachmentDigest } from './hex.js';
-import { guestText } from './share-strings.js';
+import { guestText, nextShareDay } from './share-strings.js';
 import { text } from './strings.js';
 import type { PageBinding } from './transport.js';
 
@@ -202,7 +202,8 @@ export class GuestSession {
   /** It refused the last connection for that. */
   #noRoom = false;
   #stream = false;
-  #dailyMs = 0;
+  /** When a service that has used up its day answers again. */
+  #daily: number | undefined;
   /** A closed trial asks this person to sign in again before it answers. */
   #signedOut = false;
   #failures = 0;
@@ -266,9 +267,9 @@ export class GuestSession {
       }
       if (standing === 'open') await this.#connection();
       if (this.#closed) return;
-      if (this.#dailyMs) {
+      if (this.#daily) {
         this.#show();
-        await this.#pause(this.#dailyMs);
+        await this.#pause(this.#daily - Date.now());
         continue;
       }
       this.#show();
@@ -299,7 +300,7 @@ export class GuestSession {
 
   async #standing(): Promise<'open' | 'ended' | 'away'> {
     try {
-      this.#dailyMs = 0;
+      this.#daily = undefined;
       const response = await this.#fetch('', 10_000);
       const refusal = response.ok ? undefined : await code(response);
       // Only the service itself says that a link has ended. What stands before it can refuse too.
@@ -307,7 +308,7 @@ export class GuestSession {
       this.#signedOut = response.status === 401 || refusal === 'SIGN_IN';
       if (response.status === 429 && refusal === 'SHARE_DAILY_LIMIT') {
         const seconds = Number(response.headers.get('Retry-After'));
-        this.#dailyMs = 1000 * (seconds > 0 && seconds <= 86400 ? seconds : 60);
+        this.#daily = Date.now() + 1000 * (seconds > 0 && seconds <= 86400 ? seconds : 60);
         return 'away';
       }
       if (response.status !== 200) return 'away';
@@ -382,8 +383,7 @@ export class GuestSession {
       };
       socket.onclose = (event) => {
         if (event?.code === 1013 && event.reason === 'SHARE_DAILY_LIMIT') {
-          const day = 86_400_000;
-          this.#dailyMs = day - (Date.now() % day);
+          this.#daily = nextShareDay();
         }
         this.#texts.disconnect(line);
         this.#line = undefined;
@@ -578,9 +578,13 @@ export class GuestSession {
     const page = this.#shownPage;
     const told = this.#told;
     if (!page || !told)
-      return this.show({
-        kind: this.#signedOut ? 'signed-out' : this.#dailyMs ? 'daily' : 'opening',
-      });
+      return this.show(
+        this.#signedOut
+          ? { kind: 'signed-out' }
+          : this.#daily
+            ? { kind: 'daily', until: this.#daily }
+            : { kind: 'opening' },
+      );
     const { writer } = told;
     if (this.#discussed?.writer !== writer)
       this.#discussed = { writer, value: { writer, ...this.#discussion } };
@@ -596,7 +600,7 @@ export class GuestSession {
     this.show({
       kind: 'ready',
       held,
-      daily: this.#dailyMs > 0,
+      daily: this.#daily,
       signedOut: this.#signedOut,
       full: this.#full || this.#texts.full,
       frozen: this.#texts.frozen,
