@@ -46,6 +46,8 @@ with the drawing component, loads when somebody opens a board. Do not import
 - A page has one board on its connection at a time. A closed one keeps it until
   all that was drawn is stored, without a limit in time; the page's next board
   waits for that.
+- "Keep as a page" is in the list of areas (`KeepCard`). It asks over the board's own
+  connection (`serve/board_keep.go`), so a lost answer is asked for again.
 - A page can keep a board (`meta.board`). The board stays where it is stored, and
   its mark says which page keeps it. Every read or change by a page's name for a
   board goes through `placeOf` in `serve/boards.go`. On that page the board is
@@ -65,6 +67,8 @@ with the drawing component, loads when somebody opens a board. Do not import
   wrong place, so a test there proves nothing about it.
 - `acceptance/whiteboard-store.spec.ts` runs there too: two people, a reload, a
   killed serve, a lost connection, a picture and an archived page.
+- `acceptance/whiteboard-keep.spec.ts` keeps a board as a page there, and kills the
+  serve while it does.
 - `e2e/whiteboard.spec.ts` draws with each tool and compares the items after the
   board was drawn again from them. A new tool or field joins it.
 - `e2e/whiteboard-paste.spec.ts` pastes at each edge, twice at one place and on a

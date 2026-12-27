@@ -261,6 +261,8 @@ export async function exportedBoard() {
   };
 }
 /** Unmount the current React root and let its draft-session close flush settle before clearing storage. */
+export const boardHolds = (type: string) => boards.hold(type);
+export const boardReleases = () => boards.release();
 export function agentDraws(drawing: { by: string; items: Parameters<typeof boards.draw>[2] }) {
   boards.draw('chat', drawing.by, drawing.items);
 }

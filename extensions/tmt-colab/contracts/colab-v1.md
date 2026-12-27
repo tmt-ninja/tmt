@@ -2106,7 +2106,7 @@ A picture's type is what its bytes say. Cleaning gives the file's room back in s
 
 | Message              | From  | What it has                                                                                                              |
 | -------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------ |
-| `board-ready`        | Serve | The serve keeps boards                                                                                                   |
+| `board-ready`        | Serve | The serve keeps boards. `keeps` says whether this browser may give one a page; one over Remote may not                   |
 | `board-join`         | Tab   | `board` (`chat` or the thread's ID), `writer`, `fresh` and `from`, as `page-join`. One board at a time                   |
 | `board-joined`       | Serve | `revision`, `last`, `known`, and all `items` if `whole`, else the changes `missed`                                       |
 | `board-change`       | Tab   | `change`, or its parts, as `page-change`                                                                                 |
@@ -2120,6 +2120,9 @@ A picture's type is what its bytes say. Cleaning gives the file's room back in s
 | `board-file-read`    | Tab   | Asks for the part `index` of a picture                                                                                   |
 | `board-file`         | Serve | That part, with `kind` and `count`                                                                                       |
 | `board-file-refused` | Serve | `file`, `code` and `message`, for either                                                                                 |
+| `board-keep`         | Tab   | Gives the board a page of its own, by `title`. Only if `board-ready` said `keeps`                                        |
+| `board-kept`         | Serve | `kept` with `page` and `workNumber`, to every tab on the page of the conversation. `board-joined` has `kept` too         |
+| `board-keep-refused` | Serve | `code`, and `message` if there is one                                                                                    |
 | `board-leave`        | Tab   | The board was closed                                                                                                     |
 
 **An agent** uses a board with two commands. The running serve does both, over its local socket alone.
@@ -2156,9 +2159,13 @@ file until its place is used again. The board's key still opens that rest.
 
 **The page of a kept whiteboard** is a page of blocks without blocks. `meta.board` `{page, conversation}` says which board it is:
 that of the page's Chat (`chat`) or of the thread with this ID. Such a page has no text, no attachments, and neither `convertedAt`,
-`topicOf` nor `fromTemplate`. **This release reads it; nothing sets the field yet.** Sharing it by a link, with a person or on
+`topicOf` nor `fromTemplate`. **Only `board-keep` sets the field.** Sharing it by a link, with a person or on
 a share service is refused with `COLAB_SHARE_BOARD`, since they get no boards.
 
+- **To keep a board** a tab sends `board-keep` with `board` and `title`, the name of the page: one line
+  of at most 512 bytes, else `COLAB_INVALID`. The page gets a work number, the first project
+  of the page that it came from, and the same Owner. A board with nothing on it, the board of an archived page and that of a thread that is not there are
+  refused; a resolved thread's board can be kept. Asking again is safe: it answers with the page that there is.
 - **The board stays where it is stored** and gets a mark, sealed with its key, that names the page (`kept` in `boards.db`, made with
   the first mark; the file's version stays the same). So it is never empty in between. The page's `chat` board is then that board.
   A page that names a board whose mark does not name the page gets `COLAB_STATE_MISSING`.

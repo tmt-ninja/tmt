@@ -198,11 +198,16 @@ func inWords(items []map[string]any) *BoardShown {
 // tellDrawn tells the tabs on a page that an agent drew, also those that have
 // the board closed.
 func (s *Server) tellDrawn(page, board, agent string) {
+	s.tellBoards(page, "board-drawn", object{"board": board, "agent": agent})
+}
+
+// tellBoards sends to every tab on a page that has boards.
+func (s *Server) tellBoards(page, kind string, value object) {
 	s.hub.Lock()
 	defer s.hub.Unlock()
 	for p := range s.peers {
 		if p.boards && p.reader == "" && !p.pageMember() && p.scope.Page == page {
-			_ = p.send(p.scope, "board-drawn", object{"board": board, "agent": agent})
+			_ = p.send(p.scope, kind, value)
 		}
 	}
 }

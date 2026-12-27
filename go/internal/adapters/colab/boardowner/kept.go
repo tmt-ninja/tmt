@@ -48,10 +48,11 @@ func (s *Set) there(ctx context.Context, page string) (bool, error) {
 	return s.There(ctx, page)
 }
 
-// Keep makes a page that keeps a board, and returns its ID. make makes the page
-// with the ID by. A board is kept once: whoever comes second gets the page of
-// the first. The caller holds the lock that a page is made and deleted under.
-func (s *Set) Keep(ctx context.Context, page, conversation, by string, make func() error) (string, error) {
+// Keep makes a page that keeps a board, and returns its ID, also with an error
+// when only the mark that it was made is missing. make makes the page with the
+// ID by. A board is kept once: whoever comes second gets the page of the first.
+// The caller holds the lock that a page is made and deleted under.
+func (s *Set) Keep(ctx context.Context, page, conversation, by string, make func(id string) error) (string, error) {
 	s.keeping.Lock()
 	defer s.keeping.Unlock()
 	s.mu.Lock()
@@ -66,7 +67,7 @@ func (s *Set) Keep(ctx context.Context, page, conversation, by string, make func
 	if err != nil || kept != "" {
 		return kept, err
 	}
-	if err = make(); err != nil {
+	if err = make(by); err != nil {
 		return "", err
 	}
 	return by, b.mark(ctx, pagestore.Mark{Page: by, Made: true})

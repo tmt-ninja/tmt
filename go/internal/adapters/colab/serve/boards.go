@@ -280,7 +280,7 @@ func (p *peer) offerBoards(sc scope) error {
 	if !p.boards || p.reader != "" || p.pageMember() || p.server.boards.root == "" {
 		return nil
 	}
-	return p.send(sc, "board-ready", object{})
+	return p.send(sc, "board-ready", object{"keeps": p.keepsBoards()})
 }
 
 func (p *peer) leaveBoard() {
@@ -294,6 +294,8 @@ func (p *peer) leaveBoard() {
 
 type boardAnswer struct {
 	Board string `json:"board"`
+	// Kept is the page that keeps the board, for a tab of another page.
+	Kept *keptBoard `json:"kept,omitempty"`
 	boardowner.Joined
 }
 
@@ -339,7 +341,11 @@ func (p *peer) joinBoard(ctx context.Context, f frame) error {
 		return err
 	}
 	p.joinedBoard = joinedBoard{f.Board, board, sub}
-	if err = p.sendWhole(f.scope, "board-joined", boardAnswer{f.Board, joined}); err != nil {
+	var kept *keptBoard
+	if place == (boardPlace{f.Page, f.Board}) {
+		kept = p.server.keeperOf(ctx, set, f.Page, f.Board)
+	}
+	if err = p.sendWhole(f.scope, "board-joined", boardAnswer{f.Board, kept, joined}); err != nil {
 		return err
 	}
 	// Started like the package's other workers. It ends with the connection.

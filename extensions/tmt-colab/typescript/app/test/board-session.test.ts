@@ -22,7 +22,7 @@ vi.mock('../src/board/boards.js', () => ({
 }));
 const pause = (ms = 80) => new Promise((done) => setTimeout(done, ms));
 const offline = (page: string) => {
-  const line = { send: () => {} };
+  const line = { send: () => {}, keeps: true };
   boardLine(page, line);
   boardLine(page, line, true);
 };
@@ -34,7 +34,7 @@ it('keeps what waits on a closed board until it is stored, and the next board wa
   await first.channel.ready();
   offline('page-1');
   first.channel.draw(new Map([['a', box('a')]]));
-  closeSession(first, never);
+  closeSession(first, never, never);
   let second: Awaited<ReturnType<typeof openSession>>;
   void openSession(thread, watcher, always).then((session) => (second = session));
   await pause(200);
@@ -42,7 +42,7 @@ it('keeps what waits on a closed board until it is stored, and the next board wa
   serveBoards('page-1');
   await expect.poll(() => second?.key).toBe(thread);
   expect(first.channel.waits).toBe(false);
-  closeSession(second!, never);
+  closeSession(second!, never, never);
 });
 
 it('goes on with a board that is opened again, and one that nobody wants any more stays away', async () => {
@@ -51,7 +51,7 @@ it('goes on with a board that is opened again, and one that nobody wants any mor
   await first.channel.ready();
   offline('page-1');
   first.channel.draw(new Map([['a', box('a')]]));
-  closeSession(first, never);
+  closeSession(first, never, never);
   let wanted = true;
   const other = openSession(thread, watcher, () => wanted);
   wanted = false;
@@ -60,7 +60,7 @@ it('goes on with a board that is opened again, and one that nobody wants any mor
   expect(await other).toBeUndefined();
   serveBoards('page-1');
   await expect.poll(() => first.channel.waits).toBe(false);
-  closeSession(first, never);
+  closeSession(first, never, never);
 });
 
 it('does not wait for a board of another page', async () => {
@@ -69,11 +69,11 @@ it('does not wait for a board of another page', async () => {
   await first.channel.ready();
   offline('page-1');
   first.channel.draw(new Map([['a', box('a')]]));
-  closeSession(first, never);
+  closeSession(first, never, never);
   serveBoards('page-2');
   const second = (await openSession('chat:page-2', watcher, always))!;
   await second.channel.ready();
-  closeSession(second, never);
+  closeSession(second, never, never);
   // Back on the first page, what waited goes out.
   serveBoards('page-1');
   await expect.poll(() => first.channel.waits).toBe(false);
@@ -88,7 +88,7 @@ it('says what the serve did not take after the board was closed', async () => {
   offline('page-1');
   first.channel.draw(new Map([['a', box('a')]]));
   const heard = vi.fn();
-  closeSession(first, heard);
+  closeSession(first, heard, never);
   boardLine('page-1', {
     send: (type, fields) => {
       if (type === 'board-join') {
@@ -106,3 +106,89 @@ it('says what the serve did not take after the board was closed', async () => {
   await expect.poll(() => heard.mock.calls).toEqual([['COLAB_PAGE_ARCHIVED', undefined]]);
   expect(first.channel.waits).toBe(false);
 });
+
+it('keeps a board as a page though it was closed without a connection, and once', async () => {
+  const sent: string[] = [];
+  serveBoards('page-1');
+  const first = (await openSession(chat, watcher, always))!;
+  await first.channel.ready();
+  offline('page-1');
+  first.channel.draw(new Map([['a', box('a')]]));
+  first.channel.keep('Plan');
+  first.channel.keep('Another name');
+  expect(first.channel.keeps).toBe(true);
+  closeSession(first, never, never);
+  await pause();
+  // It is opened again before the serve is there: the card still says that it is on its way.
+  const again = (await openSession(chat, watcher, always))!;
+  expect(again.channel.keeping).toEqual({ title: 'Plan' });
+  closeSession(again, never, never);
+  serveBoards('page-1', { heard: (type) => sent.push(type) });
+  await expect.poll(() => first.channel.kept?.workNumber).toBe('TMT-321');
+  expect(sent.filter((type) => type === 'board-keep')).toHaveLength(1);
+  expect(first.channel.unfinished).toBe(false);
+  // The board of a comment is another one.
+  const other = (await openSession(thread, watcher, always))!;
+  await other.channel.ready();
+  expect(other.channel.kept).toBeUndefined();
+  closeSession(other, never, never);
+});
+
+it('says why a board was not kept after it was closed', async () => {
+  serveBoards('page-1');
+  const first = (await openSession(chat, watcher, always))!;
+  await first.channel.ready();
+  offline('page-1');
+  first.channel.keep('Plan');
+  const why = vi.fn();
+  closeSession(first, never, why);
+  serveBoards('page-1');
+  await expect.poll(() => why.mock.calls).toEqual([['Draw something first.']]);
+});
+
+it('does not wait with a picture for a comment that was deleted, and says why', async () => {
+  serveBoards('page-1');
+  const first = (await openSession(thread, watcher, always))!;
+  await first.channel.ready();
+  offline('page-1');
+  const why: string[] = [];
+  const add = (name: string) => first.channel.addFile(new Blob([name], { type: 'image/png' }));
+  const told = (error: Error) => void why.push(error.message);
+  const stored: Promise<void> = add('one')
+    .then(() => undefined, told)
+    .finally(() => first.pictures.delete(stored));
+  first.pictures.add(stored);
+  closeSession(first, never, never);
+  serveBoards('page-1', { gone: 't1' });
+  const next = (await openSession(chat, watcher, always))!;
+  await next.channel.ready();
+  // One that was still made smaller when the board ended.
+  await add('two').catch(told);
+  expect(why).toEqual(Array(2).fill('This comment is not there any more.'));
+  closeSession(next, never, never);
+});
+
+it.each(['a wish for a page', 'a drawing'])(
+  'does not wait with %s for a comment that was deleted',
+  async (what) => {
+    serveBoards('page-1');
+    const first = (await openSession(thread, watcher, always))!;
+    await first.channel.ready();
+    offline('page-1');
+    const [lost, notKept] = [vi.fn(), vi.fn()];
+    if (what === 'a drawing') first.channel.draw(new Map([['a', box('a')]]));
+    else first.channel.keep('Plan');
+    closeSession(first, lost, notKept);
+    serveBoards('page-1', { gone: 't1' });
+    // The next board of the page comes, and the person hears of what was lost, and only of that.
+    const next = (await openSession(chat, watcher, always))!;
+    await next.channel.ready();
+    const [codes, whys] = [lost.mock.calls.map(([code]) => code), notKept.mock.calls.flat()];
+    expect({ codes, whys }).toEqual(
+      what === 'a drawing'
+        ? { codes: ['COLAB_THREAD_GONE'], whys: [] }
+        : { codes: [], whys: ['This comment is not there any more.'] },
+    );
+    closeSession(next, never, never);
+  },
+);

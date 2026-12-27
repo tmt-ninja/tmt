@@ -94,11 +94,13 @@ export class BoardFiles {
   disconnect() {
     this.#line = undefined;
   }
-  close() {
+  close(why = new BoardFileRefused('COLAB_UNAVAILABLE')) {
+    this.#closed = why;
     this.disconnect();
-    for (const job of [...this.#adds.splice(0), ...this.#reads.splice(0)])
-      job.fail(new BoardFileRefused('COLAB_UNAVAILABLE'));
+    for (const job of [...this.#adds.splice(0), ...this.#reads.splice(0)]) job.fail(why);
   }
+  /** A picture that was still made smaller comes after that. */
+  #closed?: BoardFileRefused;
 
   receive(frame: Record<string, unknown>) {
     if (!this.#line) return;
@@ -136,6 +138,7 @@ export class BoardFiles {
   }
   #start(jobs: Job[], job: Pick<Job, 'id' | 'parts' | 'kind' | 'count'>) {
     return new Promise<Blob>((finish, fail) => {
+      if (this.#closed) return fail(this.#closed);
       jobs.push({ ...job, next: 0, done: 0, finish, fail });
       if (jobs.length === 1) this.#go(jobs);
     });

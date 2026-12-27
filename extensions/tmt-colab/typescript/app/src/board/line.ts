@@ -4,6 +4,8 @@
 /** The connection that the page is on, once its serve has said that it keeps boards. */
 export interface BoardLine {
   send(type: string, fields: Record<string, unknown>): void;
+  /** This browser may give a board a page of its own. One over Remote edits pages and makes none. */
+  readonly keeps?: boolean;
 }
 export interface BoardPort {
   connect(line: BoardLine): void;

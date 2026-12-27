@@ -51,7 +51,7 @@ func (f *fixture) keepAs(t *testing.T, n int, from, conversation string) {
 	t.Helper()
 	set, err := f.openBoards(t.Context())
 	must(t, err)
-	_, err = set.Keep(t.Context(), from, conversation, id(n), func() error { f.keepsBoard(t, n, from); return nil })
+	_, err = set.Keep(t.Context(), from, conversation, id(n), func(string) error { f.keepsBoard(t, n, from); return nil })
 	must(t, err)
 }
 

@@ -467,8 +467,12 @@ test('the board of a resolved comment is seen and not drawn on, until it is reop
       ann.getByText('This comment is resolved. Reopen it to draw on its board.'),
     ).toBeVisible({ timeout: 15_000 });
     await expect.poll(() => items(ann)).toEqual(before);
+    // The page hears of both a moment after the serve, and has the tools away in between.
+    const pen = button(ann, 'Pen');
+    await expect(pen).toHaveCount(0);
 
     run(world, world.binaries.colab, ['threads', 'reopen', pageId, threads[0]!.id]);
+    await expect(pen).toBeVisible();
     await draws(ann, '2', 200, 420);
     await expect(waits(ann)).toBeHidden();
     await expect.poll(async () => (await items(ann)).length).toBe(before.length + 1);

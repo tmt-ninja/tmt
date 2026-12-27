@@ -203,6 +203,10 @@ const viewOf = (api: ExcalidrawImperativeAPI): Box => {
     bottom: (height - 76) / zoom.value - scrollY,
   };
 };
+const meets = (one: ExcalidrawElement, sight: Box) => {
+  const { left, top, right, bottom } = reachOf(one);
+  return left < sight.right && right > sight.left && top < sight.bottom && bottom > sight.top;
+};
 /** Where the view has to go to show this, when it does not yet. */
 const follow = (api: ExcalidrawImperativeAPI, box: Box) => {
   const [across, down] = reveal(box, viewOf(api));
@@ -469,6 +473,11 @@ export function BoardCanvas({
 
   useEffect(() => {
     if (!api || !filled) return;
+    // Where the person looked last can have nothing on it, in a smaller window or after others drew.
+    const all = api.getSceneElements();
+    const sight = viewOf(api);
+    if (seen && all.length && sight.right > sight.left && !all.some((one) => meets(one, sight)))
+      api.scrollToContent(all, { fitToContent: true, animate: false });
     loadPictures(api, items);
     if (!readonly && !items.length) api.setActiveTool({ type: 'freedraw' });
     const view = (): BoardView => {

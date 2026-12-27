@@ -1804,7 +1804,7 @@ export const text = {
     confirmRestoreManyBody:
       'These pages return to your active list and can be edited again. Their expiry starts over from today.',
     confirmDeleteManyBody:
-      'The pages, their comments and their attachments are deleted. This cannot be undone.',
+      'The pages, their comments, attachments and whiteboards are deleted. A whiteboard that another page keeps stays. This cannot be undone.',
     moreTitles: (count: number) => `and ${count} more`,
     archivedMany: (count: number) => `Archived ${count} pages.`,
     restoredMany: (count: number) => `Restored ${count} pages.`,
@@ -1852,7 +1852,8 @@ export const text = {
     confirmRestore:
       'This page returns to your active list and can be edited again. Its expiry starts over from today.',
     confirmDeleteTitle: (title: string) => `Delete “${title}”?`,
-    confirmDelete: 'The page, its comments and its attachments are deleted. This cannot be undone.',
+    confirmDelete:
+      'The page, its comments, attachments and whiteboards are deleted. A whiteboard that another page keeps stays. This cannot be undone.',
     topicsStay: (count: number | undefined) =>
       count === undefined
         ? 'Archived topics stay. You find them under Archived.'
