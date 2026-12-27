@@ -22,7 +22,7 @@ const rows: {
 }[] = [
   {
     state: 'blocked',
-    number: 'COLAB-119',
+    number: 'WEB-119',
     title: 'Batch reads for large design pages',
     next: 'Blocked: waiting for Core to decide the protocol',
     owner: 'gui-2',
@@ -31,8 +31,8 @@ const rows: {
   },
   {
     state: 'needs-you',
-    number: 'COLAB-140',
-    title: 'A Colab page is the work',
+    number: 'WEB-140',
+    title: 'A page is the work',
     next: 'Needs you: answer 4 questions',
     owner: 'tmt-gui-lead',
     time: '10 min',
@@ -40,7 +40,7 @@ const rows: {
   },
   {
     state: 'working',
-    number: 'COLAB-143',
+    number: 'WEB-143',
     title: 'Mockup toolbar has no spacing',
     next: 'PR #6470 in review',
     owner: 'gui-3',
@@ -220,7 +220,7 @@ export function WorkSection() {
             </span>
             <span className="tmt-ui-field-chip">
               <span className="tmt-ui-field-chip-key">Parent</span>
-              <span>Colab stability</span>
+              <span>Pages stability</span>
             </span>
             <span className="tmt-ui-field-chip">
               <span>3 sub-pages</span>

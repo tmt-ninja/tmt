@@ -93,7 +93,7 @@ export const browserDocs: BrowserDoc[] = [
     Demo: () => (
       <WorkRow
         state="working"
-        number="COLAB-143"
+        number="WEB-143"
         title="Review the toolbar"
         owner="gui-3"
         time="3 min"

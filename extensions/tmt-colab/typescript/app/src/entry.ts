@@ -63,7 +63,7 @@ export function entryMount(): URL {
     url.search ||
     url.hash
   )
-    throw new Error('Invalid Colab mount');
+    throw new Error('Invalid Pages mount');
   return url;
 }
 

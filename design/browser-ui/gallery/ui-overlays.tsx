@@ -52,7 +52,7 @@ import {
 import { FramePair, Section } from './kit.js';
 
 const projects: SelectionOption[] = [
-  { id: 'release', label: 'Release planning', description: 'Colab' },
+  { id: 'release', label: 'Release planning', description: 'Pages' },
   { id: 'digest', label: 'Digest rollout', description: 'Remote' },
   { id: 'brand', label: 'Brand refresh' },
   { id: 'archive', label: 'Archived pages', disabled: true },

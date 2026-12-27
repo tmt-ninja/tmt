@@ -3,7 +3,7 @@
 // the pairing line (#7026). `open` shows that menu as the page draws it.
 export default ({ React, ui }) => {
   const common = { openSearch() {}, remote: { kind: 'unconfirmed', href: '#' } };
-  return function Shell({ items = 'Colab,Design', open = false, children }) {
+  return function Shell({ items = 'Pages,Design', open = false, children }) {
     // One view per item list: a new view redraws the shell, which closes an open menu.
     const view = React.useMemo(() => ({
       rail: {

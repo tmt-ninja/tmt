@@ -925,7 +925,7 @@ function ReaderTools({ selected, unread }: { selected: boolean; unread: boolean 
         <Turn
           who="sample-lead"
           time="10:15"
-          text="Ship B as the default once the Colab pages are swept."
+          text="Ship B as the default once the pages are reviewed."
         />
       </>
     ),
@@ -1260,7 +1260,7 @@ export function ReaderScreen({ globals }: { globals: ReactNode }) {
           <h2>Today</h2>
           <p className="reader-quiet">
             Reference captures of main&apos;s reader (chrome, chat-dock, comments-dock, annotation
-            look and badge, answer batch card, column bands) follow from the Colab e2e specs at
+            look and badge, answer batch card, column bands) follow from the Pages e2e specs at
             10:00 JST under the night rule.
           </p>
         </section>

@@ -51,7 +51,7 @@ describe('HTTP registration admission refusals', () => {
 
   it('keeps the response byte bound for a refusal too', async () => {
     await expect(jsonResponse(new Response('x'.repeat(9), { status: 403 }), 8)).rejects.toThrow(
-      'Colab response exceeds limit',
+      'Response from Pages exceeds limit',
     );
   });
 });

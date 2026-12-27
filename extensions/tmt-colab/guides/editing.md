@@ -112,9 +112,9 @@ discussions or sharing, and needs its own `--layout` (the export does not carry 
 ## Local storage and cleanup
 
 `tmt colab backup FOLDER [--json]` copies the whole space into a new folder, also while people work. Run it only
-when the user asks for a backup, and pass on its warning: the folder is as secret as Colab's data folder, and the
+when the user asks for a backup, and pass on its warning: the folder is as secret as the app's data folder, and the
 key file that it names has to be kept apart from it. Whiteboards are part of it, and the report names
-them. A Colab from before whiteboards leaves them out of its backup and does not say so.
+them. Versions of Pages released before whiteboards omit them from backups without warning.
 
 `tmt colab storage [--json]` lists this machine's retained page payloads. Preview one page with
 `tmt colab page reclaim PAGE --dry-run --json` or the space with
@@ -129,7 +129,7 @@ discards old content history for one eligible page and reports the local space r
 ## Design a page for agents
 
 - Keep generated blocks between stable, unique markers. Patch the generated area alone.
-- Keep the canonical source in git and generate the Colab copy from it. Do not regenerate the
+- Keep the canonical source in git and generate the copy in Pages from it. Do not regenerate the
   whole page over it: patch the generated blocks, and bring a person's edit to the page back
   into the source.
 

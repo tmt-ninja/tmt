@@ -22,7 +22,7 @@
   "examples": [
     {
       "title": "Shell",
-      "markup": "<tmt-ui-shell items=\"Colab,Design,Remote\">Content</tmt-ui-shell>",
+      "markup": "<tmt-ui-shell items=\"Pages,Design,Remote\">Content</tmt-ui-shell>",
       "widths": [
         1440,
         390
@@ -30,7 +30,7 @@
     },
     {
       "title": "Modules",
-      "markup": "<tmt-ui-shell items=\"Home,Colab,Design,Remote\">Your workspace</tmt-ui-shell>",
+      "markup": "<tmt-ui-shell items=\"Home,Pages,Design,Remote\">Your workspace</tmt-ui-shell>",
       "widths": [
         1440,
         390
@@ -38,7 +38,7 @@
     },
     {
       "title": "Menu open",
-      "markup": "<tmt-ui-shell items=\"Home,Colab,Design,Remote\" open>Your workspace</tmt-ui-shell>",
+      "markup": "<tmt-ui-shell items=\"Home,Pages,Design,Remote\" open>Your workspace</tmt-ui-shell>",
       "widths": [
         1440,
         390

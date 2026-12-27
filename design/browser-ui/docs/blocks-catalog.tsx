@@ -103,7 +103,7 @@ export const blockComponents: ComponentDoc[] = [
     slug: 'question-block',
     name: 'Question block',
     description:
-      'A presentational question: a one-line title, a description with the background, then choices or a short answer; Other provides a text answer. QuestionBlockEditor edits the title, description, kind and choices in the same box, with Other as the fixed last choice, and its Done asks for a missing description. In Colab, use a question block for persistent questions and answers.',
+      'A presentational question: a one-line title, a description with the background, then choices or a short answer; Other provides a text answer. QuestionBlockEditor edits the title, description, kind and choices in the same box, with Other as the fixed last choice, and its Done asks for a missing description. In Pages, use a question block for persistent questions and answers.',
     preview: () => <QuestionDemo />,
     usage: `${entry('QuestionBlock')}<QuestionBlock title="Which screen first?" description="Both are specified; pick the one to build this week." agent="gui-lead" choices={['Insert', 'Handle']} onSend={sendAnswer} />`,
     variants: [
@@ -269,7 +269,7 @@ ${entry('ImageViewer')}<Dialog open onOpenChange={(open) => !open && close()}>
         data={{
           title: 'Build the shared menu',
           href: '#',
-          summary: 'A responsive menu for the Colab workspace.',
+          summary: 'A responsive menu for the Pages workspace.',
           projects: ['gui'],
           stage: 'In progress',
           owner: 'gui-3',

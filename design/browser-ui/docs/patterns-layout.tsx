@@ -146,14 +146,14 @@ function sampleView(current: string): ShellView {
     rail: {
       main: [
         { ...row('home', 'Home'), icon: 'house' },
-        { ...row('colab', 'Colab'), icon: 'file-text', current: true, count: shellCount(3) },
+        { ...row('colab', 'Pages'), icon: 'file-text', current: true, count: shellCount(3) },
         { ...row('remote', 'Remote'), icon: 'monitor-smartphone' },
         { ...row('ops', 'Ops'), icon: 'users' },
       ],
       bottom: [{ ...row('settings', 'TMT settings'), icon: 'settings' }],
     },
     menu: {
-      title: 'Colab',
+      title: 'Pages',
       groups: [
         { items: [row('all', 'All pages', { icon: 'list', total: 38 })] },
         {
@@ -165,7 +165,7 @@ function sampleView(current: string): ShellView {
           ],
         },
       ],
-      settings: row('colab-settings', 'Colab settings', { icon: 'settings' }),
+      settings: row('colab-settings', 'Pages settings', { icon: 'settings' }),
     },
   } as ShellView;
 }
@@ -346,7 +346,7 @@ const breakpoints: [string, string][] = [
   ],
   [
     '≤ 640 px',
-    'Phone: drawers fill the width, top-bar search and chip move into menus, Colab pages switch to their phone layouts and block menus open as bottom sheets.',
+    'Phone: drawers fill the width, top-bar search and chip move into menus, pages switch to their phone layouts and block menus open as bottom sheets.',
   ],
   [
     '≤ 760 px',
