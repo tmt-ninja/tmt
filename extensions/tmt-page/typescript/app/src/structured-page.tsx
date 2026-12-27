@@ -113,6 +113,7 @@ import { text as strings } from './strings.js';
 import { blockWords } from './block-strings.js';
 import { clearRecentUpdate, markRecentUpdate } from './recent-update.js';
 import { DiagramBlock } from './diagram-block.js';
+import type { DropTarget } from './block-drop.js';
 import { type Drag, useBlockDrag } from './use-block-drag.js';
 import { ownPress, useBlockRange } from './use-block-range.js';
 import {
@@ -382,7 +383,7 @@ export interface StructuredPageProps {
   onOpenFirstPicker?(): void;
   /** Text from a refused first insert, kept so it can be retried. */
   failedFirstText?: string;
-  onMove?(id: string, parent: string, index: number): void;
+  onMove?(id: string, target: DropTarget): void;
   /** The @ menu open in the focused block (#6203), and its choice and pointer. */
   mention?: MentionMenu;
   onPickMention?(entry: string): void;
@@ -392,6 +393,8 @@ export interface StructuredPageProps {
   canCopyBlockLink?(id: string): boolean;
   /** The topic menu offers Archive. */
   canArchiveTopic?: boolean;
+  /** Whether a topic can be given another agent. */
+  canChangeAgent?: boolean;
   /** The block menu offers what a text block said before (#8101). */
   hasEarlier?: boolean;
   topicCodes?: ReadonlyMap<string, string>;
@@ -476,6 +479,7 @@ type BlockPage = Pick<
   | (typeof BLOCK_HANDLERS)[number]
   | 'blockPageHref'
   | 'canArchiveTopic'
+  | 'canChangeAgent'
   | 'drafts'
   | 'guest'
   | 'hasEarlier'
@@ -729,7 +733,7 @@ export function StructuredPage(props: StructuredPageProps) {
   // Whether the last press was a finger's: Safari's click does not tell.
   const touched = useRef(false);
   const drop = useCallback(
-    (id: string, parent: string, index: number) => props.onMove?.(id, parent, index),
+    (id: string, target: DropTarget) => props.onMove?.(id, target),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [props.onMove],
   );
@@ -928,6 +932,7 @@ export function StructuredPage(props: StructuredPageProps) {
       startDrag: start,
       topicCodes: props.topicCodes,
       canArchiveTopic: props.canArchiveTopic,
+      canChangeAgent: props.canChangeAgent,
       uploads: props.uploads,
       wasDrag,
     },
@@ -1563,6 +1568,7 @@ const PageBlock = memo(function PageBlock({
           canTopic={mayBeTopic(tree, block.id, rest.inTopic)}
           canOpen={rest.canOpenTopic}
           canArchive={rest.canArchiveTopic}
+          canAgent={rest.canChangeAgent}
           onAction={rest.onAction}
           onHoverAction={rest.onHoverAction}
           onClose={rest.onCloseBlockMenu}
@@ -1891,7 +1897,10 @@ function DragGhost({
   const box = body.getBoundingClientRect();
   return (
     <BlockGhost style={{ left: drag.x - box.left + 12, top: drag.y - box.top + 12 }}>
-      <span className="tmt-block-ghost-line">{(block.text ?? '').trim() || block.type}</span>
+      <span className="tmt-block-ghost-line">
+        {drag.target?.link && `${strings.topic.linkTo} `}
+        {(block.text ?? '').trim() || block.type}
+      </span>
     </BlockGhost>
   );
 }
@@ -2006,6 +2015,7 @@ function ActionsPopover({
   canTopic,
   canOpen,
   canArchive,
+  canAgent,
   onAction,
   onHoverAction,
   onClose,
@@ -2023,6 +2033,7 @@ function ActionsPopover({
   canTopic: boolean;
   canOpen?: boolean;
   canArchive?: boolean;
+  canAgent?: boolean;
   onAction?(action: BlockMenuAction, id: string): void;
   onHoverAction?(action: string): void;
   onClose?(): void;
@@ -2133,6 +2144,7 @@ function ActionsPopover({
             true,
             canOpen,
             canArchive,
+            canAgent,
           )
             .filter(
               (id) =>
@@ -2149,7 +2161,8 @@ function ActionsPopover({
                 id === 'turn-into' ||
                 id === 'earlier-text' ||
                 id === 'topic-off' ||
-                id === 'topic-archive'
+                id === 'topic-archive' ||
+                id === 'topic-agent'
                   ? {
                       comment: strings.blockActions.comment,
                       'copy-link':
@@ -2162,6 +2175,7 @@ function ActionsPopover({
                       'earlier-text': strings.blockActions.earlierText,
                       'topic-off': strings.topic.toHeading,
                       'topic-archive': strings.topic.archive,
+                      'topic-agent': strings.topic.agent,
                     }[id]
                   : action?.label;
               if (!label) return null;

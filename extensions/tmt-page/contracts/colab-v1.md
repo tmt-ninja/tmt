@@ -4511,6 +4511,10 @@ refuses every type that it does not know.
   page of blocks may have it, no block operation sets it or `archived`, and a guest does not get it.
 - Text, `move`, `delete` and `restore` work as for a card. `restore` and `move` of one topic in one batch put a cut topic to
   another place with its ID.
+- A topic that a person drags over the middle half of another one, or cuts and pastes there, stays on the page where it was. A
+  paragraph with its title and a `block` mark of its ID stands there instead, as one step with its Undo.
+- The browser's menu of a topic sets `owner` to an agent that the page can ask, or takes it off, which is the page's owner again.
+  A guest's menu does not have it.
 - Its Chat is an ordinary thread for each device, with `anchor: {block: <topic ID>}` and a `threadId` made of the writer's ID and
   the topic's: their digits, one XOR the other, as a version 4 UUID. It asks the topic's `owner`, else the page's. The topic on
   its own shows these threads as its Chat; the page and an older app show them as comments on the topic. As Chat, it makes no
@@ -4564,6 +4568,8 @@ pageGone}], unread}`, from the topics' own pages. A topic whose page or line was
   `unread` counts topics that cannot be read now. Deleting a page keeps its archived topics, and the question before it says so.
 - **Opening it.** `GET /api/pages` leaves the topic's page out; `GET /api/pages/with/<ID>` has it, for the
   owner's browser that opens that page after it did not find it in the list. It is shown as an archived page is: only to be read, with **Bring back** and a link to its place.
+  Its address in the app is the topic's, `/page/T-…`, by whatever name it was opened: the name it was opened by, else the code, or
+  six digits of the ID where the code is shorter.
   In Comments stands the record, as text of the owner's serve: it has no reply, status or recipient, and nothing of it is signed.
 - **A block and a page can have the same ID**, which is new. Whatever is kept by an ID names its page as well: locks and threads
   are records of one page, files are listed by page, boards are stored by page and conversation, grants and links name a page, and

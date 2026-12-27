@@ -610,6 +610,11 @@ a.work-row-title:hover {
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
+/* In a dialog, which has its own edge. */
+.page-meta-picker.topic-agent-picker {
+  width: auto;
+  padding: 0;
+}
 .page-meta-picker p,
 .page-meta-actions small {
   margin: 0;

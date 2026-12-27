@@ -25,3 +25,4 @@ export { prepareExport } from './export.js';
 export { gatherAttachments } from './export-attachments.js';
 export { standaloneRequest } from './export-runtime.js';
 export { TopicArchiving } from './topic-archive-dialog.js';
+export { TopicAgentDialog } from './topic-agent-dialog.js';

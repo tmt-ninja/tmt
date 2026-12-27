@@ -18,6 +18,9 @@ const plain = '30000000-0000-4000-8000-000000000003';
 const thread = '00000000-0000-4000-8000-000000000004';
 const numbers: Record<string, string> = { [plan]: 'W-116', [notes]: 'COLAB-7' };
 
+/** The pages of archived topics, which no list has: where the topic was, and its code there. */
+const archivedTopics: Record<string, { page: string; code: string }> = {};
+
 let router: ReturnType<typeof createAppRouter> | undefined;
 let reads: string[] = [];
 let catalogs = 0;
@@ -39,20 +42,24 @@ async function open(url: string, known = true, topics?: readonly NamedTopic[]) {
       workNumber: numbers[id],
     })),
   );
-  const listed = [plan, notes, plain].map((pageId) => ({ pageId, workNumber: numbers[pageId] }));
+  const listed = [plan, notes, plain]
+    .filter((id) => !archivedTopics[id])
+    .map((pageId) => ({ pageId, workNumber: numbers[pageId] }));
   const spaceHome = transport.spaceHome;
   transport.spaceHome = async () => {
     catalogs++;
     const home = await spaceHome();
     return {
       ...home,
-      pages: home.pages.map((page) => ({ ...page, workNumber: numbers[page.id] })),
+      pages: home.pages
+        .filter(({ id }) => !archivedTopics[id])
+        .map((page) => ({ ...page, workNumber: numbers[page.id] })),
     };
   };
   const page = transport.page;
   transport.page = async (id, signal) => {
     reads.push(id);
-    return { ...(await page(id, signal)), workNumber: numbers[id] };
+    return { ...(await page(id, signal)), workNumber: numbers[id], topicOf: archivedTopics[id] };
   };
   if (topics) {
     transport.namedTopics = async () => ({ topics, more: false });
@@ -321,5 +328,37 @@ it('a number that a topic also has asks which, whatever this window has opened b
     await at('/page/T-1234', plan);
   } finally {
     numbers[plan] = 'W-116';
+  }
+});
+
+it.each([
+  ['its code', 'T-200000', 'T-200000', 'T-200000'],
+  ['a code from before, which is shorter', 'T-2000', 'T-2000', 'T-2000'],
+  ['more of its ID', 't-20000000', 'T-200000', 'T-20000000'],
+  ['its page number', 'COLAB-7', 'T-2000', 'T-200000'],
+  ['its ID', notes, 'T-200000', 'T-200000'],
+])('an archived topic opened by %s keeps a topic address (#9479)', async (_, by, code, end) => {
+  archivedTopics[notes] = { page: plan, code };
+  const topic = { pageId: notes, topicId: notes, code, title: 'Launch', archived: true };
+  try {
+    await open(`/page/${by}`, true, [topic]);
+    await at(`/page/${end}`, notes);
+    expect(reads).toEqual([notes]);
+    // A place in it does not open it again, nor does the list that is read then change its name.
+    location.hash = 'risks';
+    await vi.waitFor(() => expect(router!.state.location.hash).toBe('risks'));
+    expect([location.pathname, shown(), reads]).toEqual([`/page/${end}`, notes, [notes]]);
+    await router!.navigate({ to: '/all' });
+    await router!.navigate({ to: '/pages/$pageId', params: { pageId: notes } });
+    await at(`/page/${end}`, notes);
+    // The address is one that a reload opens.
+    await open(address(), true, [topic]);
+    await at(`/page/${end}`, notes);
+    // Brought back as a page of its own, it is one with a number.
+    delete archivedTopics[notes];
+    await open(`/page/${notes}`, true, []);
+    await at('/page/COLAB-7', notes);
+  } finally {
+    delete archivedTopics[notes];
   }
 });

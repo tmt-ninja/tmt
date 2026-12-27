@@ -8,7 +8,7 @@ import {
   validMarkValue,
 } from './blocks.js';
 import { type BlockOp, type BlockType, PAGE_PARENT } from './block-model.js';
-import { insertBlock, MAX_INDENT, newTopics } from './block-ops.js';
+import { insertBlock, MAX_INDENT, newTopics, topicLink } from './block-ops.js';
 import type { BlockTree } from './block-tree.js';
 import { parseMarkdown, type Block, type Inline } from './markdown.js';
 import { inlineMarkdown } from './block-markdown.js';
@@ -534,9 +534,16 @@ export function flat({ topic, inside: _inside, ...block }: PastedBlock): PastedB
   return topic ? { ...block, type: 'heading', props: { level: 2 } } : block;
 }
 
+/** Whether a pasted block is a topic that was cut on this page and is not back yet. */
+export function isCutTopic(tree: BlockTree, { topic }: PastedBlock): boolean {
+  const was = topic?.cut ? tree.get(topic.id) : undefined;
+  return !!was?.deleted && was.type === 'topic';
+}
+
 /** New blocks after `after`, or first in the topic `into`, one for each pasted one, in one gesture
  * (#9057). A whole topic that was cut on this page comes back as itself, with all that is in it; a
- * copied one is a new topic. In a topic it is a heading and its blocks (#9479). */
+ * copied one is a new topic. In a topic a cut one is a link to it, back where it was, and a copied
+ * one is a heading and its blocks (#9479). */
 export function insertPasted(
   tree: BlockTree,
   after: string | undefined,
@@ -550,14 +557,23 @@ export function insertPasted(
   /** The topic that the blocks go into, and its last one; none for a topic that is whole again. */
   let topic: { id: string; last: string | null } | undefined;
   let whole = false;
-  const ops = (parent === PAGE_PARENT ? blocks : blocks.map(flat)).flatMap((given): BlockOp[] => {
-    let block = given;
-    if (block.inside && whole) return [];
+  const ops = blocks.flatMap((pasted): BlockOp[] => {
+    if (pasted.inside && whole) return [];
     whole = false;
     const last = ids.at(-1) ?? after ?? null;
+    if (parent !== PAGE_PARENT && isCutTopic(tree, pasted)) {
+      // It is back where it was, and its line leads there.
+      whole = true;
+      const id = newId();
+      ids.push(id);
+      const { id: topic } = pasted.topic!;
+      return [{ op: 'restore', id: topic }, ...topicLink(tree.get(topic)!, parent!, last, id)];
+    }
+    const given = parent === PAGE_PARENT ? pasted : flat(pasted);
+    let block = given;
     const was = block.topic && tree.get(block.topic.id);
     if (block.topic) {
-      if (block.topic.cut && was?.deleted && was.type === 'topic') {
+      if (was && isCutTopic(tree, block)) {
         whole = true;
         ids.push(was.id);
         return [

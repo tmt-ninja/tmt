@@ -1098,8 +1098,19 @@ export const text = {
     mark: 'Mark as topic',
     unmark: 'Remove topic',
     toHeading: 'Turn into a heading',
+    agent: 'Change agent…',
+    agentChanged: 'Agent changed',
     archive: 'Archive…',
     marked: 'Marked as topic',
+    /** Beside the pointer while a topic is over another one, before its title. */
+    linkTo: 'Link to',
+    linked: 'A topic holds no topic: this is a link to it',
+  },
+  topicAgent: {
+    title: (topic: string) => (topic ? `Agent of ${topic}` : 'Agent of this topic'),
+    hint: 'New questions and comments in this topic go to this agent. What was sent stays.',
+    page: (owner?: string) => (owner ? `As the page: ${owner}` : 'As the page'),
+    cancel: 'Cancel',
   },
   teamWorkPage: {
     item: 'Set as team Work page…',

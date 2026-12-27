@@ -89,6 +89,7 @@ import {
   shortLocation,
   addressName,
   addressSelector,
+  archivedTopicName,
   workNumber,
   topicSelector,
 } from './short-links.js';
@@ -358,7 +359,9 @@ type AppContext = {
   // The short-URL history resolves a prefix against the catalog the loaders last saw.
   rememberPages?: (pages: KnownPages) => void;
   // An opened page tells its own number: a page made after the last catalog read is not in it.
-  rememberPage?: (page: PageSnapshot) => void;
+  rememberPage?: (page: Pick<PageSnapshot, 'id' | 'workNumber' | 'topicOf'>) => void;
+  /** The name by which an archived topic was opened, which its address keeps. */
+  rememberTopic?: (pageId: string, name: string) => void;
   /** The live page a work number names in that catalog. */
   numberedPage?: (selector: string) => string | undefined;
   // The displayed catalog only while this router's list owns an open Manage page dialog.
@@ -1164,7 +1167,10 @@ const topicPage = createRoute({
         replace: true,
       });
     // An archived topic is a page of its own.
-    if (open.archived) throw openShortPage(open.pageId, location);
+    if (open.archived) {
+      context.rememberTopic?.(open.pageId, topicSelector(code)!);
+      throw openShortPage(open.pageId, location);
+    }
     const snapshot = await loadPage(context, open.pageId, signal);
     const { aloneSnapshot } = await lateCode('topic', import('./topic-alone.js')).catch(
       (error: unknown) => {
@@ -5714,11 +5720,17 @@ function shellHistory(pages: () => KnownPages) {
     const written = addressSelector(pathname);
     if (!written) return pathname;
     const topic = topicSelector(written);
-    if (topic) return `${pageHome}topics/${topic}`;
+    if (topic) {
+      // The archived topic that is open is a page of its own, and a step on it opens nothing anew.
+      const here = pages().find((page) => page.topicCode === topic);
+      const at = here && `${pageHome}pages/${here.pageId}`;
+      return at && last?.pathname === at ? at : `${pageHome}topics/${topic}`;
+    }
     // A complete page ID already names the page, even before the catalog arrives.
     const id = written.length === 36 ? written : listedPage(pages(), written);
     return id ? `${pageHome}pages/${id}` : `${pageHome}short/${workNumber(written) ?? written}`;
   };
+  let last: ReturnType<typeof createBrowserHistory>['location'] | undefined;
   const createHref = (path: string) =>
     path.replace(
       /^\/(?:page|colab)\/(pages|short|topics)\/([^/?#]+)(?=[?#]|$)/,
@@ -5726,10 +5738,11 @@ function shellHistory(pages: () => KnownPages) {
         const selector = addressName(id);
         if (!selector) return route;
         const row = kind === 'pages' && pages().find((page) => page.pageId === id);
-        return shortLocation(row && row.workNumber ? pageHandle(row) : selector);
+        return shortLocation(
+          row ? (row.topicCode ?? (row.workNumber ? pageHandle(row) : selector)) : selector,
+        );
       },
     );
-  let last: ReturnType<typeof createBrowserHistory>['location'] | undefined;
   const history = createBrowserHistory({
     createHref,
     parseLocation: () => {
@@ -5951,14 +5964,33 @@ export function createAppRouter(transport: PageTransport, space?: string, pages:
       transport,
       space,
       managedList: {},
-      rememberPages: (pages) => (knownPages = pages),
-      rememberPage: ({ id, workNumber }) => {
-        if (workNumber && !knownPages.some((row) => row.pageId === id && row.workNumber))
+      // No list has the page of an archived topic.
+      rememberPages: (pages) =>
+        (knownPages = [
+          ...pages,
+          ...knownPages.filter(
+            (row) => row.topicCode && !pages.some(({ pageId }) => pageId === row.pageId),
+          ),
+        ]),
+      rememberPage: ({ id, workNumber, topicOf }) => {
+        const known = knownPages.find((row) => row.pageId === id);
+        const name = topicOf && (known?.topicCode ?? archivedTopicName(id, topicOf.code));
+        if ((workNumber && !known?.workNumber) || known?.topicCode !== name)
           knownPages = [
-            ...knownPages.filter((row) => row.pageId !== id),
-            { ...knownPages.find((row) => row.pageId === id), pageId: id, workNumber },
+            ...knownPages.filter((row) => row !== known),
+            {
+              ...known,
+              pageId: id,
+              ...(!known?.workNumber && workNumber && { workNumber }),
+              topicCode: name,
+            },
           ];
       },
+      rememberTopic: (pageId, topicCode) =>
+        (knownPages = [
+          ...knownPages.filter((row) => row.pageId !== pageId),
+          { ...knownPages.find((row) => row.pageId === pageId), pageId, topicCode },
+        ]),
       numberedPage: (selector) => numberedPage(knownPages, selector),
     },
   });
