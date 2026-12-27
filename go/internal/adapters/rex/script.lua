@@ -108,6 +108,10 @@ function ops.input()
   return {}
 end
 
+function ops.overview()
+  return { version = call("server.version", {}).rex_version, sessions = call("session.list", {}).sessions or {} }
+end
+
 function ops.focus()
   local session = find(a.block)
   if a.caller and a.caller ~= "" then

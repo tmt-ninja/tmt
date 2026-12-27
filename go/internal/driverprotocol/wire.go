@@ -68,6 +68,7 @@ func (p *PaneIDSyntax) UnmarshalJSON(data []byte) error {
 
 // Capabilities is what a host driver answers to capabilities.
 type Capabilities struct {
+	Title              *string      `json:"title,omitempty"`
 	Protocols          []uint32     `json:"protocols"`
 	Kind               string       `json:"kind"`
 	Name               string       `json:"name"`

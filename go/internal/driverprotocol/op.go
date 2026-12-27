@@ -19,8 +19,9 @@ const (
 	// MaxHookPayloadBytes is the most a provider hook's payload may be for core to decode it.
 	MaxHookPayloadBytes = 64 * 1024
 
-	smallOutputBytes = 4 * 1024
-	largeOutputBytes = 1024 * 1024
+	smallOutputBytes  = 4 * 1024
+	statusOutputBytes = 64 * 1024
+	largeOutputBytes  = 1024 * 1024
 )
 
 // Op is one driver operation: a host driver's, or a runtime driver's from OpLocations on.
@@ -43,13 +44,14 @@ const (
 	OpClose         Op = "close"
 	OpNameAgent     Op = "name-agent"
 	OpLayout        Op = "layout"
+	OpHostStatus    Op = "host-status"
 	OpLocations     Op = "locations"
 	OpResume        Op = "resume"
 	OpUsage         Op = "usage"
 )
 
 // AllOps lists every protocol-1 operation in canonical order.
-var AllOps = [18]Op{
+var AllOps = [19]Op{
 	OpCapabilities,
 	OpCaller,
 	OpServer,
@@ -65,6 +67,7 @@ var AllOps = [18]Op{
 	OpClose,
 	OpNameAgent,
 	OpLayout,
+	OpHostStatus,
 	OpLocations,
 	OpResume,
 	OpUsage,
@@ -120,6 +123,8 @@ func (op Op) Bounds() OpLimits {
 		return OpLimits{Deadline: 2000 * time.Millisecond, MaxOutputBytes: largeOutputBytes}
 	case OpInput, OpPrompt, OpNameAgent:
 		return OpLimits{Deadline: 2000 * time.Millisecond, MaxOutputBytes: smallOutputBytes}
+	case OpHostStatus:
+		return OpLimits{Deadline: 1000 * time.Millisecond, MaxOutputBytes: statusOutputBytes}
 	default:
 		return OpLimits{Deadline: 1000 * time.Millisecond, MaxOutputBytes: smallOutputBytes}
 	}

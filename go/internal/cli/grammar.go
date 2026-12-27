@@ -192,6 +192,7 @@ var grammar = commandSpec{
 		}},
 		{name: approveCommand, summary: "Review the drivers, extension hooks and checks that wait for you, and allow them (you, in your own terminal)"},
 		{name: "host", summary: "Inspect the terminal hosts TMT can drive", children: []commandSpec{
+			{name: "ls", aliases: []string{"list"}, summary: "List terminal hosts and their status"},
 			{name: "templates", summary: "Show the default launch templates"},
 		}},
 		{name: "learn", summary: "Read agent guidance", humanOnly: true, options: []string{"skill", "topics"}, operands: []operandSpec{optional("TOPIC")}},
