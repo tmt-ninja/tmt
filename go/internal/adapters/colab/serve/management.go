@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -74,8 +75,7 @@ func (s *Server) browserManage(ctx context.Context, w http.ResponseWriter, devic
 				return nil, colabstore.ErrCapacity
 			}
 		} else if r.Operation == "project.manage" {
-			// A late retry must not undo what was done to the project since.
-			defer s.edits.lock(colabmodel.SpaceScopePage)()
+			return s.projectRequest(ctx, r, payload, sha256.Sum256(body))
 		} else if r.ExpectedRevision == "" {
 			// New pages and display-only requests replay through their own state.
 			return s.applyManagement(ctx, r, payload)
@@ -497,6 +497,55 @@ func (s *Server) newPage(ctx context.Context, operation string, payload []byte) 
 		return s.owner.PrepareContent(ctx, v, s.local, colabmodel.NewGeneratedID(), edit)
 	}) == nil
 	return reply(attached)
+}
+
+// projectRequest answers a repeated request as the first time, also when that
+// was a refusal: by then the project's name can be in use again.
+func (s *Server) projectRequest(ctx context.Context, r colabmodel.ManagementRequest, payload []byte, transport [32]byte) (any, error) {
+	defer s.edits.lock(colabmodel.SpaceScopePage)()
+	now := uint64(time.Now().UnixMilli())
+	if now >= r.ExpiresAt { // it waited for the lock
+		return nil, errExpired
+	}
+	maps.DeleteFunc(s.projects, func(_ string, old projectReply) bool { return now >= old.until })
+	if old, ok := s.projects[r.OperationID]; ok {
+		if old.transport != transport {
+			return nil, colabstore.ErrConflict
+		}
+		return old.ack, old.err
+	}
+	var read struct {
+		Action string `json:"action"`
+	}
+	if json.Unmarshal(payload, &read) == nil && read.Action == "order-show" {
+		return s.applyManagement(ctx, r, payload)
+	}
+	if len(s.projects) >= managedReplyLimit {
+		return nil, colabstore.ErrCapacity
+	}
+	ack, err := s.applyManagement(ctx, r, payload)
+	settled := err == nil
+	for _, refusal := range []error{colabstore.ErrInvalid, colabstore.ErrProjectNotFound, colabstore.ErrWorkItemNotFound, colabstore.ErrPrefixIssued, colabstore.ErrConflict, colabstore.ErrCapacity} {
+		settled = settled || errors.Is(err, refusal)
+	}
+	if settled {
+		if s.projects == nil {
+			s.projects = projectReplies{}
+		}
+		s.projects[r.OperationID] = projectReply{transport, r.ExpiresAt, ack, err}
+	}
+	return ack, err
+}
+
+// projectReplies keeps the answer of every change of projects until its signed
+// request expires. The edit lock of the space's scope guards it.
+type projectReplies map[string]projectReply
+
+type projectReply struct {
+	transport [32]byte
+	until     uint64
+	ack       any
+	err       error
 }
 
 // managedReplies holds the acknowledgments of recent committed management

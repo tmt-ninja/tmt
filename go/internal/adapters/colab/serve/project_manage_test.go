@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 )
@@ -164,8 +165,45 @@ func TestARepeatedProjectRequestChangesNothingAgain(t *testing.T) {
 		if got := projects(); got != before || !strings.Contains(got, "[notes]") {
 			t.Fatalf("%v again: %s, before it %s", payload, got, before)
 		}
+		// Reads in between do not push the answer out.
+		for n := range managedReplyLimit {
+			show := f.signedSpaceRequest(t, "project.manage", id(1000+i*1000+n), object{"action": "order-show", "name": "notes"})
+			f.request(t, "POST", BrowserManagementPath, show, device(t, 2), 200)
+		}
+		f.request(t, "POST", BrowserManagementPath, body, device(t, 2), 200)
+		if got := projects(); got != before {
+			t.Fatalf("%v after many reads: %s, before it %s", payload, got, before)
+		}
 		// Another request under the same ID is refused.
 		other := f.signedSpaceRequest(t, "project.manage", id(100+i), object{"action": "create", "name": "new"})
 		f.request(t, "POST", BrowserManagementPath, other, device(t, 2), 409)
 	}
+
+	// A refusal stays a refusal.
+	late := f.signedSpaceRequest(t, "project.manage", id(110), object{"action": "delete", "name": "late"})
+	f.request(t, "POST", BrowserManagementPath, late, device(t, 2), 400)
+	assign("late")
+	before := projects()
+	f.request(t, "POST", BrowserManagementPath, late, device(t, 2), 400)
+	if got := projects(); got != before {
+		t.Fatalf("the refused delete again: %s, before it %s", got, before)
+	}
+
+	// Without room for one more answer, nothing is changed.
+	keep := f.projects
+	defer func() { f.projects = keep }()
+	full := projectReplies{}
+	until := uint64(time.Now().Add(time.Hour).UnixMilli())
+	for n := range managedReplyLimit {
+		full[id(5000+n)] = projectReply{until: until}
+	}
+	f.projects = full
+	body := f.signedSpaceRequest(t, "project.manage", id(111), object{"action": "delete", "name": "late"})
+	f.request(t, "POST", BrowserManagementPath, body, device(t, 2), 503)
+	if got := projects(); got != before {
+		t.Fatalf("a delete without room: %s, before it %s", got, before)
+	}
+	// An expired answer makes room.
+	full[id(5000)] = projectReply{until: 1}
+	f.request(t, "POST", BrowserManagementPath, body, device(t, 2), 200)
 }

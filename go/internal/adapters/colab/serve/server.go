@@ -52,6 +52,7 @@ type Server struct {
 	writer       writeLock
 	links        map[string]workLinks // guarded by writer
 	managed      managedReplies
+	projects     projectReplies
 	hub          broadcastLock
 	peers        map[*peer]bool
 	guests       map[*guestPeer]bool // under hub; nil unless this serve is a hub

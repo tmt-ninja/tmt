@@ -8016,9 +8016,10 @@ gate beyond the paired owner device or local CLI that every management write alr
   `{action:"order-show", name}` answers `{operationId, projectOrder}`, and
   `{action:"order-move", name, revision, item, position}` answers `{operationId, projectOrder, conflict}`, with
   `position` `"last"`, `"unrank"` or `{before}`. A move from an old `revision` changes nothing and has
-  `conflict` true. The same `project.manage` request sent again gets its first answer and changes nothing,
-  so it cannot undo what was done to the project since. The serve keeps these answers in memory, not as
-  operation receipts.
+  `conflict` true. A change of projects sent again with the same bytes gets its first answer, also when that
+  was a refusal, and changes nothing, so it cannot undo what was done to the project since. The serve keeps
+  these answers in memory until the signed request expires, not as operation receipts. It holds 256; a
+  further change is `CAPACITY` and changes nothing.
 
 The CLI keeps the commands below to those two operations. `project create <name>` is
 idempotent and reports `changed:false` for an existing name. `project add <page> <name>…` and
