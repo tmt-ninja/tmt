@@ -1,3 +1,5 @@
+import type { BlockEntry } from './blocks.js';
+
 /** A heading, or another block, as a topic sees it (#7243). */
 export interface TopicItem {
   id: string;
@@ -69,6 +71,17 @@ export function topicCodes(
   }
   return codes;
 }
+
+/** A topic's code on its page. */
+export const topicCode = (blocks: Readonly<Record<string, BlockEntry>>, id: string) =>
+  topicCodes(
+    Object.entries(blocks).map(([at, { type, props, deleted }]) => ({
+      id: at,
+      type,
+      props,
+      deleted: deleted !== undefined,
+    })),
+  ).get(id)!;
 
 /** Topic trigger and query, in the editor's UTF-16 offsets. */
 export function topicQuery(value: string, caret: number) {
