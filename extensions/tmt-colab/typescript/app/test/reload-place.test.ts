@@ -1,0 +1,67 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it } from 'vite-plus/test';
+import { keepForReload, LeftPages, takeReload } from '../src/left-pages.js';
+
+const blocks = {
+  order: ['a', 'b'],
+  sizes: new Map([['a', [40, 32]]] as const),
+  anchor: { id: 'b', top: -12 },
+};
+const visit = (key: string, hash = '') => history.replaceState({ __TSR_key: key }, '', '/' + hash);
+
+afterEach(() => sessionStorage.clear());
+
+it('gives a reloaded page its place, once', () => {
+  visit('k1');
+  keepForReload('page', { depth: 900, blocks });
+  const pages = new LeftPages();
+  takeReload(pages);
+  expect(pages.back('other')).toBeUndefined();
+  expect(pages.back('page')).toEqual({ depth: 900, blocks });
+  const again = new LeftPages();
+  takeReload(again);
+  expect(again.back('page')).toBeUndefined();
+});
+
+it('keeps nothing for another visit, for the top or where the address names a place', () => {
+  const taken = () => {
+    const pages = new LeftPages();
+    takeReload(pages);
+    return pages.back('page');
+  };
+  visit('k1');
+  keepForReload('page', { depth: 900, blocks });
+  visit('k2');
+  expect(taken()).toBeUndefined();
+  keepForReload('page', { depth: 0, blocks });
+  expect(taken()).toBeUndefined();
+  visit('k2', '#t=1');
+  keepForReload('page', { depth: 900, blocks });
+  expect(taken()).toBeUndefined();
+  visit('k2', '?anchor=block-1');
+  keepForReload('page', { depth: 900, blocks });
+  expect(taken()).toBeUndefined();
+  visit('k2');
+  sessionStorage.setItem('tmt-colab-reload-place', '{');
+  expect(taken()).toBeUndefined();
+});
+
+it('keeps the place until both the router and the page have settled', () => {
+  const page = { depth: 900, blocks };
+  // The page comes first: the router still moves the window.
+  const early = new LeftPages();
+  early.reloaded('page', page);
+  early.placed('page');
+  expect(early.back('page')).toEqual(page);
+  early.routed();
+  early.placed('page');
+  expect(early.back('page')?.depth).toBeUndefined();
+  expect(early.back('page')?.blocks).toBeUndefined();
+  // The router comes first: the page still finds its place, once.
+  const late = new LeftPages();
+  late.reloaded('page', page);
+  late.routed();
+  expect(late.back('page')).toEqual(page);
+  late.placed('page');
+  expect(late.back('page')?.depth).toBeUndefined();
+});

@@ -32,7 +32,7 @@ import { SharedTopBar } from './shared-top-bar.js';
 import { text } from './strings.js';
 import type { PageSummary } from './transport.js';
 
-const openPageId = (pathname = '') => /^\/pages\/([^/]+)$/.exec(pathname)?.[1];
+export const openPageId = (pathname = '') => /^\/pages\/([^/]+)$/.exec(pathname)?.[1];
 
 /** Where in a page a link points. */
 type PageHint = ReturnType<typeof pageSearch>;
@@ -93,15 +93,19 @@ export function useDocumentTabs(
         if (!pathChanged) return;
         const id = openPageId(fromLocation?.pathname);
         if (id) leftPages.note(id, { depth: window.scrollY, blocks: readPlaces() });
-        leftPages.shown(openPageId(toLocation.pathname));
+        // A work number is on its way to its page: a reload passes here first.
+        if (!toLocation.pathname.startsWith('/short/'))
+          leftPages.shown(openPageId(toLocation.pathname));
       }),
       // The router has placed the new page by now, in this same task.
       router.subscribe('onRendered', ({ toLocation }) => {
         const id = openPageId(toLocation.pathname);
-        const depth = id ? leftPages.take(id, 'depth') : undefined;
-        const blocks = id ? leftPages.take(id, 'blocks') : undefined;
+        const { depth, blocks } = (id && leftPages.back(id)) || {};
         if (depth !== undefined) window.scrollTo(0, depth);
-        if (depth && blocks) placeBack(blocks);
+        leftPages.routed();
+        // After a reload the page may still be on its way: it takes its place as it comes (#9599).
+        const stands = blocks ? !depth || placeBack(blocks) : Math.abs(scrollY - (depth ?? 0)) < 1;
+        if (id && stands) leftPages.placed(id);
       }),
     ];
     const focused = ({ target }: FocusEvent) => {
