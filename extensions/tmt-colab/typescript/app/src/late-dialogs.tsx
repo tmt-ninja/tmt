@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType } from 'react';
+import { useEffect, useState, type ComponentProps, type ComponentType } from 'react';
 import { BrowserAction, BrowserDialog } from '@tmt/browser-ui/react';
 import { text } from './strings.js';
 import { whenIdle } from './when-idle.js';
@@ -149,3 +149,28 @@ export const ShortcutDialog = late(
   () => true,
   (props) => props.onClose(),
 );
+export const PageOperationDialog = late(
+  (dialogs) => dialogs.PageOperationDialog,
+  (props) => props.operation !== undefined,
+  (props) => props.onCancel(),
+);
+export const StructuredConversionDialog = late(
+  (dialogs) => dialogs.StructuredConversionDialog,
+  () => true,
+  (props) => props.onCancel(),
+);
+export const StructuredRevertDialog = late(
+  (dialogs) => dialogs.StructuredRevertDialog,
+  () => true,
+  (props) => props.onCancel(),
+);
+
+/** The list of archived topics. What reads it is in the same chunk, so there is a list only after
+ * that has loaded; without it, the read has failed. */
+export function ArchivedTopicsList(props: ComponentProps<Dialogs['ArchivedTopicsList']>) {
+  return loaded ? (
+    <loaded.ArchivedTopicsList {...props} />
+  ) : (
+    <p role="alert">{text.lateDialog.failed}</p>
+  );
+}

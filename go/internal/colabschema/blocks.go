@@ -188,8 +188,8 @@ func inArchivedTopic(block, all fieldsMap) bool {
 // validTopicOf admits where the topic of an archived topic's page stood: the page
 // that has its line, and its code there.
 func validTopicOf(value any) bool {
-	of, ok := closedObject(value, []string{"page", "code"}, nil)
-	if !ok {
+	of, ok := closedObject(value, []string{"page", "code"}, []string{"empty"})
+	if !ok || has(of, "empty") && of["empty"] != true {
 		return false
 	}
 	_, page := generatedProjectionID(of["page"])

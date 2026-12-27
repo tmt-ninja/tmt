@@ -4504,7 +4504,7 @@ refuses every type that it does not know.
   `{id, name}`, as a page's owner; `archived` `{at, by}`, a time in milliseconds and a name.
 - With `archived` it is the line that is left on the page, and the page and the export show it so. Its blocks are on a page with
   the topic's ID, so it holds no block that is not deleted: a page with one is refused, and so is an insert, a move or a
-  restore into it. That page has `meta.topicOf` `{page, code}`: the page with the line, and the topic's code there. Only a
+  restore into it. That page has `meta.topicOf` `{page, code, empty?}`: the page with the line, and the topic's code there. Only a
   page of blocks may have it, no block operation sets it or `archived`, and a guest does not get it.
 - Text, `move`, `delete` and `restore` work as for a card. `restore` and `move` of one topic in one batch put a cut topic to
   another place with its ID.
@@ -4523,6 +4523,7 @@ refuses every type that it does not know.
 or the ID. The owner's serve does it: `POST /.tmt/colab/local/topics`, and `POST /api/topics` for an owner's browser, with
 `{version: 1, operation, pageId, topicId, by, check?}`. The answer is `{pageId, topicId, title, archived, changed, blocks, files,
 threads, questions, record, apart}`; a repeat answers `changed: false`.
+For a browser the serve sets `by` to the name of its device, whatever the request says.
 
 - **Archive.** The topic's page is made first, empty, with `meta.topicOf`. It gets the files that the topic shows and a file
   `conversations.json`. Then one transaction of the space writes both pages: the blocks are on the topic's page with their IDs,
@@ -4546,6 +4547,12 @@ threads, questions, record, apart}`; a repeat answers `changed: false`.
 - **The topic's page** takes no edit, comment, file, lock, board or share (`COLAB_TOPIC_ARCHIVED`), and it is not archived itself.
   It can be deleted. It counts toward the pages of the space, and no list names it. `topic_pages` in `space.db` says which
   pages these are, only so that a list need not open them; `meta.topicOf` is what counts.
+- **Whether it is archived** is said by the topic's page. `meta.topicOf` has `empty: true` on a page that an archive has just made
+  and on one that the topic left. Bringing back a topic whose page is gone, when somebody else did so already, answers
+  `changed: false` with the topic's ID as the page.
+- **The list.** `topic ls` and `GET /api/topics` (an owner's browser) answer `{topics: [{topicId, pageId, code, title, pageTitle,
+pageGone}], unread}`, from the topics' own pages. A topic whose page or line was deleted is in it, one that is back is not.
+  `unread` counts topics that cannot be read now. Deleting a page keeps its archived topics, and the question before it says so.
 - **A block and a page can have the same ID**, which is new. Whatever is kept by an ID names its page as well: locks and threads
   are records of one page, files are listed by page, boards are stored by page and conversation, grants and links name a page, and
   work numbers have separate rows for a page and for a to-do, which a topic is not.

@@ -127,7 +127,7 @@ export interface Projection {
    * alone has it. */
   convertedAt?: number;
   /** On the page of an archived topic: the page that has its line, and its code there (#9479). */
-  topicOf?: { page: string; code: string };
+  topicOf?: { page: string; code: string; empty?: true };
   /** The page keeps this whiteboard: that of a page's Chat (`chat`) or of a thread (#9466). */
   board?: { page: string; conversation: string };
   legacyLayout?: { layout: 'column' | 'full' | 'canvas'; layoutReason?: string };
@@ -303,7 +303,9 @@ export function validateProjection(value: unknown): asserts value is Projection 
   }
   if (Object.hasOwn(value, 'topicOf')) {
     const of = (value as Projection).topicOf;
-    exactKeys(of, ['page', 'code']);
+    const empty = Object.hasOwn(of as object, 'empty');
+    exactKeys(of, ['page', 'code', ...(empty ? ['empty'] : [])]);
+    requireValue(!empty || of.empty === true);
     generatedId(of.page);
     requireValue(blocksPage && validTopicCode(of.code));
   }
