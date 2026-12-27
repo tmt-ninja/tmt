@@ -289,3 +289,40 @@ func TestAStartWaitsForAnotherWriter(t *testing.T) {
 		})
 	}
 }
+
+// #9688: a prompt gave up on another writer after 500 ms, though most of its
+// time was left. No later event repeats it, so the whole turn was shown as
+// idle, and a restart that waits for a turn did not wait.
+func TestAPromptWaitsForAnotherWriter(t *testing.T) {
+	tmt, bin := slowStartTools(t, "claude", "codex", "agy", "pi")
+	for _, tool := range []string{"claude", "codex", "agy", "pi"} {
+		t.Run(tool, func(t *testing.T) {
+			t.Parallel()
+			w := newRestartWorld(t, tmt, bin)
+			pane := w.terminal()
+			w.say(pane, w.tmt+" run --save worker "+tool)
+			w.until("the agent started", func() bool { return len(w.starts()) == 1 })
+			state := func() string { return w.member("worker").Session.Activity.State }
+			w.say(pane, "first")
+			w.until("the first turn ended", func() bool { return state() == "idle" })
+			w.mode(tool+"-work", true)
+			conn, err := w.database().Conn(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if _, err := conn.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
+				t.Fatal(err)
+			}
+			w.say(pane, "work")
+			// The other writer is busy for longer than an ordinary hook write waits.
+			time.Sleep(1500 * time.Millisecond)
+			if _, err := conn.ExecContext(t.Context(), "ROLLBACK"); err != nil {
+				t.Fatal(err)
+			}
+			w.until("the member works", func() bool { return state() == "working" })
+			w.mode(tool+"-work", false)
+			w.until("its turn ended", func() bool { return state() == "idle" })
+		})
+	}
+}

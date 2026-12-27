@@ -673,7 +673,8 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   silent. External caller discovery and server-incarnation verification use the earlier of
   the hook's absolute deadline and each operation's existing cap.
   Hook storage opens wait at most 500 ms. Verified managed Claude SessionStart,
-  Pi start and embedded Codex lifecycle writes, before or after launch admission, can use the
+  Pi start and embedded Codex lifecycle writes, before or after launch admission, and every
+  write of a prompt, which no later event repeats, can use the
   remaining worker budget less 100 ms for commit and context completion. A start that waited
   through its own launch admission is learned on that admitted binding, and an admission takes
   its time only once it holds the writer, so a start staged before it is never later. Budget exhaustion

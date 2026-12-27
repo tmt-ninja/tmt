@@ -296,7 +296,7 @@ func observePiPrompt(ctx context.Context, root home.Root, store ports.Store, tar
 		}
 	}
 	var observed bool
-	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
+	err := hookCommit(promptWriter(ctx), store, func(tx ports.StoreTx) error {
 		var err error
 		observed, err = tx.Bindings().ObservePiPrompt(observation)
 		return err
