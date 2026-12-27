@@ -170,9 +170,12 @@ func (s *Slots) Sweep(ctx context.Context, c *Client, page Page, now uint64) err
 			continue
 		}
 		x, err := s.load(id)
-		if err != nil {
+		if errors.Is(err, ErrInvalid) || errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrDenied) {
+			// There is no valid record; what is no slot folder of ours stays. A
+			// record that could not be read now stays too, and is reported: it can
+			// hold a repair that still has to be made.
 			err = s.sweepOrphan(id, now)
-		} else if !x.repairPending() {
+		} else if err == nil && !x.repairPending() {
 			switch {
 			case x.Done != nil:
 				if aged(now, *x.Done, shortAge) {

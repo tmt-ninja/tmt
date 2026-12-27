@@ -9281,6 +9281,7 @@ at version 4 (`objects.list` and `objects.remove`); on an older Remote it record
   default `shared` history mode, public pages, archived pages and deleted pages keep every object, and
   a visit forgets their clocks, so the wait starts over if a page becomes eligible. A deleted page's
   namespace is removed whole: at the deletion, or within minutes of Remote being connected again.
+  A removal that fails is tried again after an hour and delays no other page's.
 - **Reference set.** Every descriptor in the current page source (on a page of blocks, the ones a block
   on the page still references, [live or deleted and not yet purged](#attachments-on-a-page-of-blocks);
   all of them while the page holds a frozen legacy HTML source), every message revision of every

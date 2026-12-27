@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -116,7 +117,45 @@ func TestADeletedPagesFilesGoWhenRemoteIsBack(t *testing.T) {
 	if left := charged(client); left != 0 {
 		t.Fatal(left)
 	}
-	if after := f.files.after; after == 0 || f.files.failed != 0 {
+	if after := f.files.after; after == 0 || len(f.files.failed) != 0 {
 		t.Fatalf("%+v", f.files)
 	}
+}
+
+// One page whose files cannot go does not hold up a page that is deleted later.
+func TestAFailedRemovalDelaysOnlyItsOwnPage(t *testing.T) {
+	f, _ := withFiles(t)
+	drop := func(n int) {
+		t.Helper()
+		must(t, f.owner.Create(t.Context(), id(n), f.local, object{"html": "", "meta": object{"title": "Other", "pageType": "blocks"}, "blocks": object{}}))
+		c, err := f.Catalog(t.Context())
+		must(t, err)
+		_, err = f.commitManagement(t.Context(), wire(t, Management{Space: f.Space(), Page: id(n), Revision: c.Revision, ID: newTestID(t), Operation: "page.delete", Payload: encode(wire(t, object{"pageId": id(n)}))}), "")
+		must(t, err)
+	}
+	now, stuck := time.Now(), true
+	pass := func(after time.Duration, want ...string) {
+		t.Helper()
+		asked := []string{}
+		must(t, f.freeDeleted(t.Context(), now.Add(after), func(_ context.Context, page string) string {
+			asked = append(asked, page)
+			if page == id(61) && stuck {
+				return "unknown"
+			}
+			return "freed"
+		}))
+		if !slices.Equal(asked, want) {
+			t.Fatalf("after %v: %v, want %v", after, asked, want)
+		}
+	}
+	drop(61)
+	pass(0, id(61))
+	drop(62)
+	pass(time.Minute, id(62))
+	pass(2 * time.Minute)
+	pass(freeAgain, id(61))
+	stuck = false
+	pass(freeAgain + time.Minute)
+	pass(2*freeAgain, id(61))
+	pass(4 * freeAgain)
 }

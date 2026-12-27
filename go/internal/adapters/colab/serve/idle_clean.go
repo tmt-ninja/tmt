@@ -87,10 +87,10 @@ const (
 
 // fileTending is what this serve did about files since it started.
 type fileTending struct {
-	after  uint64 // the deletions up to this one had their turn
-	failed uint64 // the first of them whose files did not go
-	wait   time.Time
-	said   string // the last failure in the log
+	after  uint64    // the deletions up to this one had their first turn
+	failed []string  // the pages of those whose files did not go
+	wait   time.Time // until failed has its next turn
+	said   string    // the last failure in the log
 }
 
 // tendFiles removes what stopped attaches left on this computer, and in Remote
@@ -107,8 +107,8 @@ func (s *Server) tendFiles(ctx context.Context, now time.Time) {
 	if err == nil {
 		err = slots.Sweep(ctx, client, nativePage{s}, uint64(now.UnixMilli()))
 	}
-	if client != nil && !now.Before(s.files.wait) {
-		err = errors.Join(err, s.freeDeleted(ctx, now))
+	if client != nil {
+		err = errors.Join(err, s.freeDeleted(ctx, now, s.removePageFiles))
 	}
 	said := ""
 	if err != nil {
@@ -120,35 +120,53 @@ func (s *Server) tendFiles(ctx context.Context, now time.Time) {
 	s.files.said = said
 }
 
-// freeDeleted takes the next deleted pages in the order of the log.
-func (s *Server) freeDeleted(ctx context.Context, now time.Time) error {
+// freeDeleted takes the next deleted pages in the order of the log, then the
+// ones that failed before. These have their own wait, so they delay no other.
+func (s *Server) freeDeleted(ctx context.Context, now time.Time, remove func(context.Context, string) string) error {
 	t := &s.files
 	listed, err := s.owner.Store.DeletedPages(ctx, s.owner.Key, t.after)
 	if err != nil {
 		return err
 	}
-	for i, d := range listed.Deleted {
-		if i == freedAtOnce {
-			return nil
-		}
+	left := freedAtOnce
+	for _, d := range listed.Deleted[:min(left, len(listed.Deleted))] {
 		revision, err := strconv.ParseUint(d.Revision, 10, 64)
 		if err != nil {
 			return err
 		}
-		switch s.removePageFiles(ctx, d.PageID) {
-		case "pending":
-			return nil
-		case "unknown":
-			if t.failed == 0 {
-				t.failed = revision
+		if remove(ctx, d.PageID) != "freed" {
+			if s.filesAway(ctx) {
+				return nil
 			}
+			if len(t.failed) == 0 {
+				t.wait = now.Add(freeAgain)
+			}
+			t.failed = append(t.failed, d.PageID)
 		}
 		t.after = revision
+		left--
 	}
-	if t.failed != 0 {
-		t.after, t.failed, t.wait = t.failed-1, 0, now.Add(freeAgain)
+	if now.Before(t.wait) {
+		return nil
+	}
+	for range min(left, len(t.failed)) {
+		if remove(ctx, t.failed[0]) != "freed" {
+			if s.filesAway(ctx) {
+				return nil
+			}
+			t.failed = append(t.failed, t.failed[0])
+			t.wait = now.Add(freeAgain)
+		}
+		t.failed = t.failed[1:]
 	}
 	return nil
+}
+
+// filesAway reports that a removal says nothing about its page: Remote went
+// away, or this look has no time left.
+func (s *Server) filesAway(ctx context.Context) bool {
+	client, _ := s.objects.Current()
+	return client == nil || ctx.Err() != nil
 }
 
 // idlePass visits the page that has waited longest, if any is due. It
