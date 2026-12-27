@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs the owner-line suite and its cut test (#9453) against the hosted service
+# Runs the owner-line suite and its cut tests (#9453) against the hosted service
 # on the local Worker runtime, then the Worker's own checks: smoke.mjs,
 # comments.mjs and sign-in.mjs. A case that was skipped or is missing fails it.
 # Usage: WORKERD=/path/to/workerd go/scripts/colab-worker-suite.sh
@@ -17,7 +17,7 @@ node ../extensions/tmt-colab/qa/worker/rows.mjs "$work/bundle"
 status=0
 TMT_COLAB_WORKER="$work/bundle" env -u TMUX -u TMUX_PANE \
   go test -count=1 -v -timeout 8m -tags nativecompat,colabshare \
-  -run '^(TestOwnerLine|TestAPageGoesAndComesHomeThroughACutAtEachStep|TestAPageOfAnotherComputerComesHomeAsANewOne|TestOnlyPagesOfAnotherComputerComeHomeAsNewOnes)$/Hosted' \
+  -run '^(TestOwnerLine|TestAPageGoesAndComesHomeThroughACutAtEachStep|TestAPageOfAnotherComputerComesHomeAsANewOne|TestOnlyPagesOfAnotherComputerComeHomeAsNewOnes|TestAStartThatFailsAgainKeepsThePageOnTheList|TestAPageThatWasStillBeingSharedComesHomeWithItsChanges|TestAPageThatArrivesLateIsNotDeletedUnread)$/Hosted' \
   ./internal/adapters/colab/serve > "$work/log" 2>&1 || status=$?
 cat "$work/log"
 [ "$status" = 0 ] || exit "$status"
@@ -28,7 +28,11 @@ fi
 for name in TestOwnerLine/Hosted/Freeze \
   TestAPageGoesAndComesHomeThroughACutAtEachStep/Hosted/the-answer-does-not-arrive \
   TestAPageOfAnotherComputerComesHomeAsANewOne/Hosted/the-answer-does-not-arrive \
-  TestOnlyPagesOfAnotherComputerComeHomeAsNewOnes/Hosted; do
+  TestOnlyPagesOfAnotherComputerComeHomeAsNewOnes/Hosted \
+  TestAStartThatFailsAgainKeepsThePageOnTheList/Hosted/cancelled \
+  TestAPageThatWasStillBeingSharedComesHomeWithItsChanges/Hosted/retry \
+  TestAPageThatWasStillBeingSharedComesHomeWithItsChanges/Hosted/stop \
+  TestAPageThatArrivesLateIsNotDeletedUnread/Hosted; do
   grep -q -- "--- PASS: $name " "$work/log" || {
     echo "colab-worker-suite: $name did not run." >&2
     exit 1

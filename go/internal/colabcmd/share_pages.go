@@ -705,7 +705,7 @@ func workspaceRefusal(err error) error {
 		shares.ErrAddress:  "The workspace was not added: for now a share service runs on this computer only. Give its address with the port, such as http://127.0.0.1:7420.",
 		shares.ErrKey:      "The workspace was not added: this is not the owner key of a share service. Use the key file that the service made at its first start.",
 		shares.ErrTaken:    "The workspace was not added: another one has this name. Choose another name, or remove that one first.",
-		shares.ErrUnknown:  "There is no share workspace with this name, so nothing was changed. tmt colab share workspace ls lists them.",
+		shares.ErrUnknown:  "There is no share workspace with this name, so nothing was changed. tmt page share workspace ls lists them.",
 	} {
 		if errors.Is(err, cause) {
 			return says(errInputInvalid, "%s", text)
