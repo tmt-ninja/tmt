@@ -341,7 +341,7 @@ test('QA826 release marker after a layout change',async()=>{
   await page.setViewportSize({...size,height:size.height+5});
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   await page.mouse.up();
-  await expect(discussionThread(page)).toHaveAttribute('data-thread-id',id!);
+  await expect(discussionThread(page)).toHaveAttribute('data-thread-id',id!.split(':').at(-1)!);
   await page.screenshot({path:path.join(process.env.COLAB_CAPTURE_DIR!,'pressed-marker.png')});
  });
 });

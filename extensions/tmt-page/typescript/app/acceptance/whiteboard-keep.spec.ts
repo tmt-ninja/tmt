@@ -268,7 +268,7 @@ for (const phone of [true,false]) test('QA826 keep '+(phone?'empty then phone':'
   const row=made()[0]!;
   expect(row.workNumber).toMatch(/^[A-Z]+-\d+$/);
   if(phone){
-    await expect(p.getByText('Kept as '+row.workNumber).first()).toBeVisible();
+    await expect(p.locator('.board-keep').getByText('Kept as '+row.workNumber)).toBeVisible();
     await p.getByRole('link',{name:'Open the page'}).click();
   } else await p.goto(new URL(pageAddress(row),link).href);
   await isOpen(p);

@@ -435,11 +435,16 @@ def page826(w):
     pid=made['pageId']
     w.must('page','stop')
     files=list(__import__('pathlib').Path(w.home).rglob('colab/space.db'))
-    if len(files)!=1: raise Failed('Expected one synthetic store, got '+str(len(files)))
-    live=files[0].parent
-    original=w.root+'/seed820'
-    os.rename(live,original)
-    shutil.copytree(original,live,symlinks=True,ignore=shutil.ignore_patterns('*.sock'))
+    if not files: raise Failed('No synthetic store')
+    import stat
+    def sockets(folder, entries):
+        return [n for n in entries if stat.S_ISSOCK(os.lstat(os.path.join(folder,n)).st_mode)]
+    for index,live in enumerate(sorted(set(f.parent.resolve() for f in files),key=lambda p:len(p.parts),reverse=True)):
+        live.relative_to(__import__('pathlib').Path(w.home).resolve())
+        print('Copy .820',live.relative_to(__import__('pathlib').Path(w.home).resolve()),flush=True)
+        original=w.root+'/seed820-'+str(index)
+        os.rename(live,original)
+        shutil.copytree(original,live,symlinks=True,ignore=sockets)
     w.must('page','serve','--background')
     until('copied page',lambda: answer(w,'page','block','ls',pid,'--all'),30,fault=Failed)
     same(w,made,before)

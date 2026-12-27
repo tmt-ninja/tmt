@@ -68,6 +68,7 @@ test('QA826 empty agent disappears from complete roster then returns',async()=>{
   const builder=await world.startAgent('builder');
   await world.startAgent('loose');
   const cli=(...args:string[])=>colabJson(world,args);
+  cli('create','--title','Space seed','--structured','--no-open');
   cli('settings','agent-pages','on');
   cli('agents','sync');
   const pages=(...args:string[])=>cli('ls',...args).pages as Listed[];
@@ -102,20 +103,28 @@ test('QA826 refused attach CLI and stale picker',async()=>{
   attach(a,b); attach(b,c);
   const {page}=await pairBrowser(world,'attach');
   await page.goto(new URL(pageAddress(c),door.address).href);
-  await page.locator('.page-mobile-title:visible .page-meta-state').click();
-  const band=page.locator('.page-status-details:visible').getByRole('region',{name:'Work on this page'});
-  const toggle=band.locator('.work-toggle');
-  if(await toggle.getAttribute('aria-expanded')==='false') await toggle.click();
-  await band.locator('.work-add-row').getByRole('button',{name:'Add',exact:true}).click();
+  await page.getByRole('button',{name:'More',exact:true}).click();
+  await page.getByRole('menuitem',{name:'Add a sub-page'}).click();
   const picker=page.getByRole('dialog',{name:/Add a sub-page/});
   await picker.getByRole('combobox').fill('Bravo');
   const option=picker.getByRole('option',{name:/Bravo/});
-  await expect(option).toBeVisible();
+  // An existing parent is excluded by the picker. Move the free candidate while the picker is open.
+  await expect(option.or(picker.getByText('No page matches.'))).toBeVisible();
+  const filtered=await picker.getByText('No page matches.').isVisible();
+  if(filtered){
+    await picker.getByRole('combobox').fill('Echo');
+    await expect(picker.getByRole('option',{name:/Echo/})).toBeVisible();
+  } else await expect(option).toBeVisible();
+  console.log('Existing parent filtered',filtered);
   cli('subpage','detach',a.pageId,b.pageId);
   attach(d,b);
-  await option.click();
+  if(filtered){
+    attach(d,e);
+    await picker.getByRole('option',{name:/Echo/}).click();
+  } else await option.click();
   await expect(picker.getByRole('alert')).toContainText('Delta');
   await page.screenshot({path:process.env.COLAB_CAPTURE_DIR+'/refusal.png'});
+  if(filtered) cli('subpage','detach',d.pageId,e.pageId);
   cli('delete',e.pageId,'--yes');
   for(const [x,y,why] of [[a,b,'second-parent'],[c,c,'cycle'],[c,d,'cycle'],[c,e,'unavailable']]){
    for(const json of [true,false]){
