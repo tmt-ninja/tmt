@@ -1,10 +1,12 @@
-/** When a day ends, on the reader's own clock. The weekday stays true past their midnight. */
+/** When a day ends, on the reader's own clock. The weekday stays true past their midnight,
+ * and no line breaks inside. */
 const local = new Intl.DateTimeFormat('en-US', {
   weekday: 'short',
   hour: 'numeric',
   minute: '2-digit',
 });
-const clock = (at: number) => local.format(Math.round(at / 60_000) * 60_000);
+const clock = (at: number) =>
+  local.format(Math.round(at / 60_000) * 60_000).replaceAll(/\s/g, '\u00a0');
 /** A share service counts its days in UTC. */
 const DAY_MS = 86_400_000;
 export const nextShareDay = (now = Date.now()) => now - (now % DAY_MS) + DAY_MS;

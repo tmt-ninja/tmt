@@ -220,7 +220,7 @@ test.describe('share by link', () => {
     await expect(links(page).getByRole('button', { name: 'Share page' })).toBeDisabled();
     expect(await shareCalls(page)).toEqual([]);
     for (const [state, reason] of [
-      ['hosted-daily', /Try again after \w{3} \d+:00\s[AP]M\. /],
+      ['hosted-daily', /Try again after \w{3}\u00a0\d+:00\u00a0[AP]M\. /],
       ['hosted-shut', 'is shut down'],
     ] as const) {
       await pick(state);
