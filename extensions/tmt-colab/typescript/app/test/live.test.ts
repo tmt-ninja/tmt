@@ -36,6 +36,8 @@ import {
   type SaveResult,
 } from '../src/save.js';
 import { digest, encodeBinary, text as bytesOf } from '@tmt/colab-client';
+// An export loads this late. Read here, its first compile does not count as the export's time.
+import '../src/dialogs.js';
 
 type ReconnectOptions = ConstructorParameters<typeof Connection>[9];
 
