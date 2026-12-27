@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it } from 'vite-plus/test';
 import { keepForReload, LeftPages, takeReload } from '../src/left-pages.js';
+import { ownerReadingHref } from '../src/reading-link.js';
 
 const blocks = {
   order: ['a', 'b'],
@@ -44,6 +45,23 @@ it('keeps nothing for another visit, for the top or where the address names a pl
   visit('k2');
   sessionStorage.setItem('tmt-colab-reload-place', '{');
   expect(taken()).toBeUndefined();
+});
+
+it('tells the page in the fragment of an owner route from a place in it', () => {
+  const taken = (path: string) => {
+    visit('k1', ownerReadingHref(path, '', 'S'));
+    keepForReload('page', { depth: 900, blocks });
+    const pages = new LeftPages();
+    takeReload(pages);
+    return pages.back('page')?.depth;
+  };
+  const route = '/pages/00000000-0000-4000-8000-000000000001';
+  expect(taken(route)).toBe(900);
+  expect(taken(`${route}?anchor=block-1`)).toBeUndefined();
+  expect(taken(`${route}?read=00000000-0000-4000-8000-000000000002`)).toBeUndefined();
+  visit('k1', '#block-1');
+  keepForReload('page', { depth: 900, blocks });
+  expect(sessionStorage).toHaveLength(0);
 });
 
 it('keeps the place until both the router and the page have settled', () => {

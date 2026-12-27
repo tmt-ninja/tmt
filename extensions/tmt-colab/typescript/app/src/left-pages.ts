@@ -83,10 +83,12 @@ export const leftPages = new LeftPages();
 
 const RELOAD = 'tmt-colab-reload-place';
 type Entry = { __TSR_key?: string } | null;
-/** The address says where in the page it opens: at a thread, a block or a reading. */
+/** The address says where in the page it opens: at a thread, a block or a reading. An owner route
+ * without a public address has the page itself in its fragment too (`ownerReadingHref`). */
 const namesPlace = () =>
-  !!location.hash ||
-  Object.keys(pageSearch(Object.fromEntries(new URLSearchParams(location.search)))).length > 0;
+  [...new URLSearchParams(location.hash.slice(1)).keys()].some(
+    (key) => key !== 'space' && key !== 'path',
+  ) || Object.keys(pageSearch(Object.fromEntries(new URLSearchParams(location.search)))).length > 0;
 
 /** Keeps where the page stands for a reload of this history entry (#9599). An address that names a
  * place opens there again instead. */
