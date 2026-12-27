@@ -265,14 +265,25 @@ func parse(raw []byte) (w Workspaces, err error) {
 	return w, err
 }
 
-// Raise prepares a change of the whole service, and returns the number that it
-// puts there. Cut off, the next run goes on with the same one. The clock is in it,
-// so that another computer's is higher without asking for this one.
-func (w *Workspace) Raise(now time.Time) uint64 {
-	if w.Raised == 0 {
-		w.Raised = max(w.Registration+1, uint64(now.Unix()))
-	}
+// Raise prepares a change of the whole service where the number there holds now, and
+// returns the number that the change puts there. No two changes have the same one, so
+// a slow one never passes for a later one. The clock is in it, so that another
+// computer's is higher without asking for this one.
+func (w *Workspace) Raise(now time.Time, there uint64) uint64 {
+	w.Registration = max(w.Registration, there)
+	w.Raised = max(w.Registration, w.Raised, uint64(now.Unix())-1) + 1
 	return w.Raised
+}
+
+// Took notes that the service answered to a number, and reports whether no later
+// change has begun here since.
+func (w *Workspace) Took(number uint64) bool {
+	w.Registration = max(w.Registration, number)
+	if w.Raised > number {
+		return false
+	}
+	w.Raised = 0
+	return w.Registration == number
 }
 
 // Number is what the next deployment puts there.

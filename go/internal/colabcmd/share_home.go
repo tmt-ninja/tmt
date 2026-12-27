@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 )
 
 // takesHome asks the serve for one page that another computer shared.
@@ -45,7 +46,7 @@ func (c *command) homeHosted(ctx context.Context, w shares.Workspace) error {
 	}
 	names := make([]string, len(pages))
 	for i, p := range pages {
-		if names[i] = shownTitle(p.Title); names[i] == "" {
+		if names[i] = colabstore.DisplayTitle(p.Title); names[i] == "" {
 			names[i] = p.ID
 		}
 	}
@@ -61,17 +62,24 @@ func (c *command) homeHosted(ctx context.Context, w shares.Workspace) error {
 		return says(errConfirm, "Nothing was changed: the pages are still online.")
 	}
 	var failed error
-	left := 0
+	left, deleted := 0, 0
+	untouched := true // so far every page was refused before anything was deleted
 	for i, p := range pages {
 		out, err := cloudflare.home(ctx, c, w, p.ID)
 		line := fmt.Sprintf("%s: home, as the page %s.", names[i], out.Saved)
 		if err != nil {
 			failed, left = cmp.Or(failed, err), left+1
+			var refused refusal
+			untouched = untouched && errors.As(err, &refused)
 			line = fmt.Sprintf("%s: not home yet. %s", names[i], whyNotHome(err))
 		} else if len(out.Comments) > 0 {
 			line += " Its comments are in a page of their own: " + strings.Join(out.Comments, ", ") + "."
 		}
-		if err == nil && out.Undeleted {
+		if err == nil && !out.Undeleted {
+			deleted++
+			untouched = false
+		} else if err == nil {
+			untouched = false
 			line += " The online copy is not deleted yet, and nobody can open it. To delete it, run: tmt page share stop " + out.Saved
 		}
 		if _, err = fmt.Fprintln(c.out, line); err != nil {
@@ -79,7 +87,13 @@ func (c *command) homeHosted(ctx context.Context, w shares.Workspace) error {
 		}
 	}
 	if left > 0 {
-		return says(failed, "%s not home. Nothing was deleted online, and nobody writes there any more where it had begun. Run tmt page share hosted home %s again: it goes on where this ended, and makes no page twice.", isOrAre(left), w.Name)
+		online := ""
+		if untouched {
+			online = " Nothing was deleted online."
+		} else if deleted > 0 {
+			online = fmt.Sprintf(" Deleted online, once it was home: %s.", count(deleted, "page"))
+		}
+		return says(failed, "%s not home.%s What is not home may still be open there, so people may still write in it. Run tmt page share hosted home %s again: it goes on where this ended, and makes no page twice.", isOrAre(left), online, w.Name)
 	}
 	_, err = fmt.Fprintln(c.out, "All are home. On the other computer the old pages stay read-only; there tmt page share stop PAGE --keep-local opens one again, with its text from before it was shared.")
 	return err
@@ -105,9 +119,4 @@ func isOrAre(n int) string {
 		return "1 page is"
 	}
 	return fmt.Sprintf("%d pages are", n)
-}
-
-// shownTitle is a title as a line of a terminal.
-func shownTitle(title string) string {
-	return strings.Join(strings.FieldsFunc(title, func(r rune) bool { return r < ' ' || r >= 0x7f && r < 0xa0 || r == '\u2028' || r == '\u2029' }), " ")
 }

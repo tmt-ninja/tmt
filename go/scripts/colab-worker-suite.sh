@@ -15,7 +15,7 @@ sh ../extensions/tmt-colab/worker/build.sh "$work/bundle"
 status=0
 TMT_COLAB_WORKER="$work/bundle" env -u TMUX -u TMUX_PANE \
   go test -count=1 -v -timeout 8m -tags nativecompat,colabshare \
-  -run '^(TestOwnerLine|TestAPageGoesAndComesHomeThroughACutAtEachStep)$/Hosted' \
+  -run '^(TestOwnerLine|TestAPageGoesAndComesHomeThroughACutAtEachStep|TestAPageOfAnotherComputerComesHomeAsANewOne|TestOnlyPagesOfAnotherComputerComeHomeAsNewOnes)$/Hosted' \
   ./internal/adapters/colab/serve > "$work/log" 2>&1 || status=$?
 cat "$work/log"
 [ "$status" = 0 ] || exit "$status"
@@ -24,7 +24,9 @@ if grep -q -- '--- SKIP' "$work/log"; then
   exit 1
 fi
 for name in TestOwnerLine/Hosted/Freeze \
-  TestAPageGoesAndComesHomeThroughACutAtEachStep/Hosted/the-answer-does-not-arrive; do
+  TestAPageGoesAndComesHomeThroughACutAtEachStep/Hosted/the-answer-does-not-arrive \
+  TestAPageOfAnotherComputerComesHomeAsANewOne/Hosted/the-answer-does-not-arrive \
+  TestOnlyPagesOfAnotherComputerComeHomeAsNewOnes/Hosted; do
   grep -q -- "--- PASS: $name " "$work/log" || {
     echo "colab-worker-suite: $name did not run." >&2
     exit 1
@@ -48,6 +50,7 @@ own smoke.mjs
 says '^Hosted sharing smoke passed$'
 own sign-in.mjs
 for name in 'all who come at a cold start wait for the same keys' \
+  'closing stays closed, however late an earlier opening comes' \
   'a person closes everything without the Mac, and only the Mac opens it'; do
   says "$name"
 done

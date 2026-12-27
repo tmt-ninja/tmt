@@ -160,6 +160,8 @@ type listed struct {
 type there struct {
 	Version int      `json:"version"`
 	Pages   []listed `json:"pages"`
+	// Decision is the number of the last one about being open, see Decided.
+	Decision uint64 `json:"decision"`
 	offer
 }
 

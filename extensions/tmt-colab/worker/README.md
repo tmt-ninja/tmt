@@ -49,7 +49,8 @@ through the bridge and metered page SQL rows. The local isolate has a separate
   reads current permissions.
   Ending an address closes its sockets. Bytes already queued can still arrive.
 - `limits.mjs` also asks all pages at once, for the two lists and for whatever
-  holds for the whole service, and names those that did not answer in time.
+  holds for the whole service, and tells the owner which did not answer in time.
+  It numbers each decision to close or open, so that a late one changes nothing.
 - `mac.mjs` holds the one line from the owner's Mac in the index object and asks
   over it whether the Mac answers. It has no timer while no question is open, so
   the object sleeps.

@@ -148,18 +148,23 @@ async function request(req, env) {
   if (isOwner && req.headers.get('X-Colab-Registration') !== env.REGISTRATION)
     return refuse(409, 'SHARE_REPLACED');
   const r = route(url.pathname, req.method);
+  // Only the index tells a page what holds for the whole service.
+  if (r?.op === 'apply' || r?.op === 'shut') return refuse(404, 'NOT_FOUND');
   if (!r?.op) return !isOwner && req.method === 'GET' ? app(env, url) : refuse(404, 'NOT_FOUND');
   if (!recovery.has(r.op) && env.CLOSED === 'true') return refuse(503, 'SHARE_CLOSED');
-  if (r.op === 'pages' || r.op === 'mac' || r.op === 'close') return index(env, r.op);
+  if (r.op === 'pages' || r.op === 'mac') return index(env, r.op);
+  if (r.op === 'close') return index(env, 'close/person');
   if (r.op === 'settle') {
-    let open;
+    let said;
     try {
-      const said = JSON.parse(new TextDecoder().decode(await body(req, 256, () => {})));
-      open = said.open === true;
+      said = JSON.parse(new TextDecoder().decode(await body(req, 256, () => {})));
     } catch {
       return refuse(400, 'INVALID');
     }
-    return index(env, open ? 'open' : 'apply');
+    if (said?.shut === true) return index(env, 'close');
+    if (said?.open !== true) return index(env, 'apply');
+    if (!Number.isSafeInteger(said.after) || said.after < 0) return refuse(400, 'INVALID');
+    return index(env, 'open/' + said.after);
   }
   if (r.op === 'home') {
     const h = { 'X-Colab-Person': await personHash(env), 'X-Colab-Until': String(guest.until) };
@@ -276,9 +281,12 @@ export class Page {
   get older() {
     return Number(this.env.REGISTRATION) < (this.ctx.storage.kv.get('registration') ?? 0);
   }
-  // Takes over what holds for the whole service, and ends what came in before.
-  apply(op, open) {
+  // Takes over what holds for the whole service, and ends what came in before. What was
+  // decided before the last thing that it heard comes too late.
+  apply(op, open, decision) {
     const { kv } = this.ctx.storage;
+    if (!(decision >= (kv.get('decision') ?? 0))) return refuse(409, 'SHARE_SUPERSEDED');
+    kv.put('decision', decision);
     kv.put('registration', Number(this.env.REGISTRATION));
     if (op === 'shut') kv.put('shut', true);
     else if (open) kv.delete('shut');
@@ -321,7 +329,11 @@ export class Page {
     // One of the two has newer settings than the other.
     if (this.older || entry.settings !== settings(this.env)) return refuse(503, 'UNAVAILABLE');
     if (r.op === 'apply' || r.op === 'shut')
-      return this.apply(r.op, req.headers.get('X-Colab-Open') === '1');
+      return this.apply(
+        r.op,
+        req.headers.get('X-Colab-Open') === '1',
+        Number(req.headers.get('X-Colab-Decision') ?? NaN)
+      );
     const ws = r.op === 'check' && req.headers.get('Upgrade') === 'websocket';
     if (ws) {
       if (

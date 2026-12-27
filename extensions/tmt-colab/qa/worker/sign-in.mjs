@@ -189,7 +189,7 @@ test('taking a page back ends whoever has it open', async () => {
   await check(401, guest);
 });
 
-test('the list has every page, also when some do not answer', async () => {
+test('a list shows only what answered, and the Mac hears that it is incomplete', async () => {
   const { pages: before } = await check(200, '/api/pages');
   const shared = [];
   for (const title of ['One', 'Two', 'Three', 'Four']) shared.push(await publish(title, by));
@@ -200,20 +200,20 @@ test('the list has every page, also when some do not answer', async () => {
   const started = Date.now();
   const { pages } = await check(200, '/api/pages');
   assert.ok(Date.now() - started < 4000);
-  assert.equal(pages.length, before.length + 4);
+  assert.equal(pages.length, before.length + 2);
   const row = (at) => pages.find(({ id }) => id === shared[at].id);
   const { at, ...first } = row(0);
   assert.deepEqual(first, { id: shared[0].id, title: 'One', state: 'live', ...by });
   assert.ok(Math.abs(Date.now() - at) < 60000);
-  assert.deepEqual(row(1), { id: shared[1].id });
-  assert.deepEqual(row(2), { id: shared[2].id });
+  assert.equal(row(1), undefined);
+  assert.equal(row(2), undefined);
   assert.equal(row(3).title, 'Four');
-  // The Mac's own list is no worse.
-  const { pages: all } = await check(200, '/owner/pages', 'GET', admin);
+  const { pages: all, incomplete } = await check(200, '/owner/pages', 'GET', admin);
   const told = (at) => all.find(({ page }) => page === shared[at].id);
   assert.equal(told(0).title, 'One');
   assert.equal(told(3).addresses.length, 1);
   for (const at of [1, 2]) assert.deepEqual(told(at), { page: shared[at].id });
+  assert.equal(incomplete, true);
   await mode(2, 'well');
 });
 
@@ -318,6 +318,79 @@ test('a change for the whole service is done when every page has it', async (t) 
   await check(503, pages[0].path, 'GET', admin);
 });
 
+const decision = async () => (await check(200, '/owner/pages', 'GET', admin)).decision;
+const opens = (after, status = 200) =>
+  check(status, '/owner/apply', 'POST', admin, JSON.stringify({ open: true, after }));
+
+test('closing stays closed, however late an earlier opening comes', async (t) => {
+  const service = await alone(t);
+  const pages = [await publish('One'), await publish('Two')];
+  const mode = (value) => check(204, pages[1].path, 'GET', { ...admin, 'X-Trial-Mode': value });
+  const arrives = () => check(200, pages[1].path, 'GET', { ...admin, 'X-Trial-Arrive': '1' });
+  const byPerson = () => check(200, '/api/close', 'POST');
+  const byMac = () => check(200, '/owner/apply', 'POST', admin, '{"shut":true}');
+  const closed = async () => {
+    for (const { guest } of pages) assert.equal((await check(503, guest)).code, 'SHARE_CLOSED');
+    assert.equal((await check(503, '/api/pages')).code, 'SHARE_CLOSED');
+    assert.equal((await check(200, '/owner/pages', 'GET', admin)).publishing, 'closed');
+  };
+  for (const close of [byPerson, byMac]) {
+    // One page does not hear of the opening before the service gave up waiting for it.
+    await close();
+    let before = await decision();
+    await mode('held');
+    assert.deepEqual((await opens(before)).pending, [pages[1].id]);
+    assert.deepEqual((await close()).pending, []);
+    assert.equal(await arrives(), 409);
+    await closed();
+    // The same opening once more, also after a restart.
+    assert.equal((await opens(before, 409)).code, 'SHARE_SUPERSEDED');
+    await service.restart();
+    assert.equal((await opens(before, 409)).code, 'SHARE_SUPERSEDED');
+    await closed();
+    // Closed while the opening still waits: it does not say that it is done.
+    before = await decision();
+    await mode('held');
+    const waits = opens(before, 409);
+    while ((await decision()) === before) await wait(20);
+    assert.deepEqual((await close()).pending, []);
+    assert.equal(await arrives(), 409);
+    assert.equal((await waits).code, 'SHARE_SUPERSEDED');
+    await closed();
+    // A restart in the middle of an opening that nothing overtook: it goes on.
+    before = await decision();
+    await mode('broken');
+    assert.deepEqual((await opens(before)).pending, [pages[1].id]);
+    await service.restart();
+    assert.deepEqual((await opens(before)).pending, []);
+    assert.equal(await decision(), before + 1);
+    for (const { guest } of pages) await check(200, guest);
+    assert.equal((await check(200, '/owner/pages', 'GET', admin)).incomplete, false);
+  }
+  // Nothing but the service itself tells a page to open.
+  await check(404, pages[0].path + '/apply', 'POST', { ...admin, 'X-Colab-Open': '1' });
+});
+
+test('what was asked under other settings changes nothing', async (t) => {
+  await alone(t);
+  const { guest } = await publish('One');
+  const next = { REGISTRATION: '8' };
+  const now = { ...admin, 'X-Trial-Env': JSON.stringify(next), 'X-Colab-Registration': '8' };
+  const line = (value) => server.ask('/', 'GET', { 'X-Trial-Line': JSON.stringify(value) });
+  const shut = (status, who) => check(status, '/owner/apply', 'POST', who, '{"shut":true}');
+  await shut(503, now); // the index has not heard of it
+  await check(200, guest);
+  await line(next);
+  await shut(503, admin); // and here it is the other way round
+  await check(503, '/api/close', 'POST');
+  await check(200, guest);
+  await check(200, '/owner/pages', 'GET', now);
+  // The index goes back to no earlier number either.
+  await line({ REGISTRATION: '7' });
+  await check(503, '/owner/pages', 'GET', admin);
+  await shut(503, admin);
+});
+
 test('a person closes everything without the Mac, and only the Mac opens it', async (t) => {
   const service = await alone(t);
   const pages = [await publish('One'), await publish('Two')];
@@ -352,7 +425,8 @@ test('a person closes everything without the Mac, and only the Mac opens it', as
   const apply = (body) => check(200, '/owner/apply', 'POST', admin, body);
   assert.deepEqual(await apply('{}'), { registration: 7, pending: [] });
   await check(503, pages[0].guest);
-  assert.deepEqual(await apply('{"open":true}'), { registration: 7, pending: [] });
+  await check(400, '/owner/apply', 'POST', admin, '{"open":true}');
+  assert.deepEqual(await opens(await decision()), { registration: 7, pending: [] });
   for (const { guest } of pages) await check(200, guest);
   await check(204, path, 'POST', admin, raw);
 });

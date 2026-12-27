@@ -48,6 +48,10 @@ type standIn struct {
 	// that a person closed there.
 	pending []string
 	shut    bool
+	// decision is the number of the last one there, and between runs before a change
+	// reaches the pages.
+	decision uint64
+	between  func()
 	// online is what another computer left there.
 	online []shares.Online
 	brings func(remote string) (sharing, error)
@@ -170,11 +174,27 @@ func hostedTest(t *testing.T) (*command, *standIn, func(args ...string) (string,
 			}
 			return s.enters
 		},
-		func(_ context.Context, w shares.Workspace, open bool) ([]string, error) {
+		func(_ context.Context, w shares.Workspace) (uint64, error) {
+			if strconv.FormatUint(w.Registration, 10) != s.registration {
+				return 0, &shares.Refused{Status: 409, Code: "SHARE_REPLACED"}
+			}
+			return s.decision, nil
+		},
+		func(_ context.Context, w shares.Workspace, d shares.Decision) ([]string, error) {
+			if s.between != nil {
+				s.between()
+			}
 			if strconv.FormatUint(w.Registration, 10) != s.registration {
 				return nil, &shares.Refused{Status: 409, Code: "SHARE_REPLACED"}
 			}
-			s.shut = s.shut && !open
+			switch {
+			case d.Shut:
+				s.shut, s.decision = true, s.decision+1
+			case d.Open && d.After == s.decision:
+				s.shut, s.decision = len(s.pending) > 0, s.decision+1
+			case d.Open && (d.After+1 != s.decision || s.shut):
+				return nil, &shares.Refused{Status: 409, Code: shares.Superseded}
+			}
 			return s.pending, nil
 		},
 		func(context.Context, shares.Workspace, shares.Workspaces) ([]shares.Online, error) {
@@ -628,6 +648,51 @@ func TestOpenSaysSoOnlyWhenTheServiceDoes(t *testing.T) {
 	}
 }
 
+// However late an opening is, what was closed since stays closed, here and there.
+func TestAnOpeningNeverUndoesALaterClose(t *testing.T) {
+	c, s, run := hostedTest(t)
+	made(t, c, run)
+	if _, err := run("close", "trial"); err != nil {
+		t.Fatal(err)
+	}
+	stays := func(text string, err error) {
+		t.Helper()
+		if err == nil || !strings.HasPrefix(text, "Not opened:") || !s.shut || !workspaceNow(t, c).Closed {
+			t.Fatalf("shut there %v, here %+v: %v %s", s.shut, workspaceNow(t, c), err, text)
+		}
+	}
+	// A person closes it at the service itself.
+	s.between = func() { s.between, s.shut, s.decision = nil, true, s.decision+1 }
+	stays(run("open", "trial"))
+	if now := workspaceNow(t, c); now.Raised != 0 || strconv.FormatUint(now.Registration, 10) != s.registration {
+		t.Fatalf("after an overtaken opening: %+v", now)
+	}
+	// Another terminal of this computer closes it. Its number is another one.
+	var first, second string
+	s.between = func() {
+		s.between, first = nil, s.registration
+		out := c.out
+		if text, err := run("close", "trial"); err != nil {
+			t.Errorf("close: %v %s", err, text)
+		}
+		c.out, second = out, s.registration
+	}
+	if text, err := run("open", "trial"); err == nil || !s.shut || !workspaceNow(t, c).Closed {
+		t.Fatalf("closed by another terminal: %v %s", err, text)
+	}
+	if first == second || second != s.registration {
+		t.Fatal("two changes with the same number:", first, second)
+	}
+	// The upload of the opening arrives last. The service is still this computer's.
+	s.registration, s.closed = first, false
+	if text, err := run("close", "trial"); err != nil || !s.shut || !s.closed {
+		t.Fatalf("close after a late upload: %v %s", err, text)
+	}
+	if text, err := run("open", "trial"); err != nil || s.shut || workspaceNow(t, c).Closed {
+		t.Fatalf("a new opening: %v %s", err, text)
+	}
+}
+
 func TestAnUnconfirmedEndSaysWhatStaysOpen(t *testing.T) {
 	for operation, want := range map[string]string{"share.end": "it may still open", "share.stop": "addresses may still open. The page stays read-only here."} {
 		here, there := silent(shares.Workspace{Name: "home"}, operation), silent(shares.Workspace{Name: "trial", Hosted: true}, operation)
@@ -740,7 +805,7 @@ func takesPagesHome(t *testing.T, c *command, s *standIn, run func(...string) (s
 	}
 	asked := []string{}
 	silent := true
-	s.online = []shares.Online{{ID: "first", Title: "Plan\x1b[2J\nof May"}, {ID: "second"}}
+	s.online = []shares.Online{{ID: "first", Title: "Plan\x1b[2J\nof \u202eMay\u2067"}, {ID: "second"}}
 	s.brings = func(remote string) (sharing, error) {
 		asked = append(asked, remote)
 		if remote == "first" && silent {
@@ -764,6 +829,26 @@ func takesPagesHome(t *testing.T, c *command, s *standIn, run func(...string) (s
 	if text, err := run("home", "trial"); err == nil || !strings.HasPrefix(text, "1 page is not home") || !strings.Contains(text, "tmt page share hosted home trial") || !slices.Equal(asked, []string{"first", "second"}) {
 		t.Fatalf("one does not answer: %v %s %v", err, text, asked)
 	}
+	brings := s.brings
+	for _, x := range []struct {
+		second error
+		want   string
+	}{
+		{refusal{503, "COLAB_SHARE_NO_ROOM"}, "2 pages are not home. Nothing was deleted online. What is not home may still be open there"},
+		{errors.New("the line was cut"), "2 pages are not home. What is not home"},
+		{nil, "1 page is not home. Deleted online, once it was home: 1 page. What is not home"},
+	} {
+		s.brings = func(remote string) (sharing, error) {
+			if remote == "first" {
+				return brings(remote)
+			}
+			return sharing{Saved: "here-" + remote}, x.second
+		}
+		if text, err := run("home", "trial"); err == nil || !strings.HasPrefix(text, x.want) {
+			t.Fatalf("%v: %v %s", x.second, err, text)
+		}
+	}
+	s.brings = brings
 	silent, s.online = false, s.online[:1]
 	text, err := run("home", "trial")
 	if err != nil || !strings.Contains(text, "as the page here-first") || !strings.Contains(text, "All are home") || !strings.Contains(text, "tmt page share stop PAGE --keep-local") {

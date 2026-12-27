@@ -77,6 +77,7 @@ const certs = JSON.stringify({
 const adapter = `
 import worker,{Page as LivePage,Index as LiveIndex} from "./worker.mjs";
 import door from "./door.mjs";
+import {settings} from "./access.mjs";
 // Settings that a deployment changed. They outlive an instance, as there.
 let changed={};
 export class Index extends LiveIndex{
@@ -158,6 +159,18 @@ export class Page extends LivePage {
  if(req.headers.has("X-Colab-List")){
  if(this.trial==="broken")return new Response(null,{status:500});
  if(this.trial==="silent")await new Promise((resolve)=>setTimeout(resolve,20000));
+ // Holds the next change, which arrives after what is asked later.
+ if(this.trial==="held" && req.method==="POST"){
+ this.trial="well";
+ const arrives=new Promise((resolve)=>(this.arrive=resolve));
+ this.held=arrives.then(()=>super.fetch(req)).then(({status})=>status);
+ const status=await this.held;
+ return new Response(null,{status});
+ }
+ }
+ if(req.headers.has("X-Trial-Arrive")){
+ this.arrive();
+ return Response.json(await this.held);
  }
  if(req.headers.has("X-Trial-Schema")){
  const storage=this.ctx.storage;
@@ -268,6 +281,7 @@ export default {fetch(req,env){
  const request=new Request(url,new Request(req,{headers:h}));
  if(h.has("X-Trial-Index")){
  const test=env.INDEX.get(env.INDEX.idFromName("test-"+h.get("X-Trial-Index")));
+ request.headers.set("X-Colab-Settings",settings(env));
  return test.fetch(request);
  }
  if(h.has("X-Trial-Line"))return env.INDEX.get(env.INDEX.idFromName("workspace")).fetch(request);

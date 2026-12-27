@@ -6,12 +6,12 @@ import { NoticeCard } from './notice-card.js';
 import { guestText } from './share-strings.js';
 import './guest-home.css';
 
-/** One shared page in the list. One that did not answer in time has its ID alone. */
+/** One shared page in the list, which has only what answered in time. */
 interface HomeRow {
   readonly id: string;
   readonly title?: string;
   readonly icon?: unknown;
-  readonly state?: 'live' | 'frozen';
+  readonly state: 'live' | 'frozen';
   readonly sharedBy?: string;
   readonly at?: number;
 }
@@ -44,10 +44,8 @@ async function load(): Promise<Home> {
 
 function Row({ row, now }: { row: HomeRow; now: number }) {
   const { id, title, icon, state, sharedBy, at } = row;
-  const known = state !== undefined;
-  const note = !known
-    ? guestText.homeSilentNote
-    : state === 'frozen'
+  const note =
+    state === 'frozen'
       ? guestText.homeLocked
       : sharedBy && at !== undefined && guestText.homeBy(sharedBy, relativeTime(at, now));
   return (
@@ -55,7 +53,7 @@ function Row({ row, now }: { row: HomeRow; now: number }) {
       <a className="guest-home-row" href={`/${id}`}>
         <span className="guest-home-title">
           {typeof icon === 'string' && <span aria-hidden="true">{icon} </span>}
-          {known ? title || guestText.tab : guestText.homeSilent}
+          {title || guestText.tab}
         </span>
         {note && <span className="guest-home-note">{note}</span>}
       </a>

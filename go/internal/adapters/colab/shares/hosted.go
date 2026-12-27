@@ -117,11 +117,29 @@ func listing(files []File) []any {
 	return list
 }
 
-// Apply has every page of a hosted service take over what was deployed, and opens
-// the service again if a person closed it there. It returns the pages that did not
-// say so; until they do, the change is not done, and it can be asked for again.
-func (w Workspace) Apply(ctx context.Context, open bool) (pending []string, err error) {
-	body, err := json.Marshal(map[string]bool{"open": open})
+// Decision is what a change of a hosted service says about guests: nothing, that it
+// is shut down, or that it opens. Opening names the number of the last decision there
+// that it knew of, and is refused with Superseded once there is a later one.
+type Decision struct {
+	Shut  bool   `json:"shut,omitempty"`
+	Open  bool   `json:"open,omitempty"`
+	After uint64 `json:"after"`
+}
+
+// Superseded is the refusal of a decision that a later one overtook.
+const Superseded = "SHARE_SUPERSEDED"
+
+// Decided returns the number of the last decision at a hosted service.
+func (w Workspace) Decided(ctx context.Context) (uint64, error) {
+	answer, err := w.list(ctx)
+	return answer.Decision, err
+}
+
+// Apply has every page of a hosted service take over what was deployed or decided.
+// It returns the pages that did not say so; until they do, the change is not done,
+// and the same can be asked for again.
+func (w Workspace) Apply(ctx context.Context, d Decision) (pending []string, err error) {
+	body, err := json.Marshal(d)
 	if err != nil {
 		return nil, err
 	}
