@@ -346,7 +346,17 @@ func TestAMemberGoesHeadlessAndComesBack(t *testing.T) {
 	if fallback.Error.Code != "MEMBER_UNAVAILABLE" || fallback.Error.Fix != flavor.Binary+" "+move {
 		t.Fatalf("no terminal fallback: %+v", fallback)
 	}
+	// Losing folder trust also prevents the reviewer lookup. The same
+	// conversation must still reach the terminal without an inferred option.
+	w.mode("codex-untrusted", true)
 	confirmMove(strings.TrimPrefix(fallback.Error.Fix, flavor.Binary+" "), unreachable.Operation.ID)
+	w.mode("codex-untrusted", false)
+	if got := w.starts()[len(w.starts())-1]; got.Reviewer != "" {
+		t.Fatalf("unexpected reviewer override: %+v", got)
+	}
+	if screen := w.run(0, "check", "--capture-only", "worker"); strings.Count(screen, "Could not confirm the Codex reviewer") != 1 {
+		t.Fatalf("missing reviewer warning: %s", screen)
+	}
 	w.run(0, "talk", "--detach", "--no-reply", "worker", "in a terminal again")
 	w.until("the message in the terminal", func() bool {
 		return slices.ContainsFunc(w.records(), func(r fakeAgentRecord) bool {

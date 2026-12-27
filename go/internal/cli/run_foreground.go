@@ -123,7 +123,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		_, _ = fmt.Fprintln(stderr, startsInText(entry.identity.Name, folder))
 	}
 	if plan.resume != nil && plan.resume.Driver == core.DriverCodex && !app.headless() && plan.codexChannel == nil {
-		if failure := returnCodexReviewer(ctx, store, plan.resume, &plan.command); failure != nil {
+		if failure := returnCodexReviewer(ctx, store, plan.resume, &plan.command, stderr); failure != nil {
 			return refuse(failure)
 		}
 	}

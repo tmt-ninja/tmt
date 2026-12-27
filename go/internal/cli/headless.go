@@ -149,7 +149,7 @@ func headlessCommand(pane string, command ports.ProcessSpec, resume *core.Resume
 // A resumed thread remembers the previous review mode. On return to a
 // terminal use the same source as the runner, without recording an inherited
 // value as one of the member's own options.
-func returnCodexReviewer(ctx context.Context, store ports.Store, resume *core.ResumeExpectation, command *ports.ProcessSpec) *output.Failure {
+func returnCodexReviewer(ctx context.Context, store ports.Store, resume *core.ResumeExpectation, command *ports.ProcessSpec, stderr io.Writer) *output.Failure {
 	var returning bool
 	if err := store.Read(ctx, func(tx ports.StoreTx) error {
 		m, err := tx.Identities().ReadMetadata(resume.IdentityID)
@@ -171,7 +171,8 @@ func returnCodexReviewer(ctx context.Context, store ports.Store, resume *core.Re
 	}
 	reviewer, err := headless.CheckCodex(ctx, runtime.Observer{Process: process.Runner{}}, launch.Server, "")
 	if err != nil {
-		return headlessStartFailure(err, "No agent was launched.")
+		_, _ = fmt.Fprintln(stderr, "Could not confirm the Codex reviewer. Returning to the terminal without an override.")
+		return nil
 	}
 	command.Args = slices.Insert(command.Args, 1, "-c", `approvals_reviewer="`+reviewer+`"`)
 	return nil

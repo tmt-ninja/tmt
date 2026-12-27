@@ -95,7 +95,8 @@ and session flags. Pass through `user`, `auto_review` or `guardian_subagent` as 
 A successful `member.headlessCheck` and `member.stream` expose `approvalsReviewer`.
 TMT checks that Codex took the reviewer it was given. The two automatic names are equivalent.
 On return to a terminal, the launcher passes the reviewer as a Codex option for that process.
-An inherited value stays out of the member's saved options.
+An inherited value stays out of the member's saved options. If Codex cannot confirm that value,
+TMT warns once and resumes in the terminal without adding a reviewer option.
 Codex decides automatic reviews. Requests referred to a person follow the usual form path.
 TMT changes no provider file. A folder without trust
 is a question for the person: TMT asks the provider with a read, records nothing and refuses. Only
