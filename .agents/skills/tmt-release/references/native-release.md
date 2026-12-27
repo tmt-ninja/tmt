@@ -257,10 +257,25 @@ and appends the browser notices to the target's Go notices. Verify the complete
 skills tree and `TMT-USES.json`, then compare the mounted app with an independent
 build. A historical cut without the Pages Go version file keeps its Cargo producer.
 
-The first Pages proof uses the newest published CLI before registration for the signed
-predecessor and a supporting rehearsal CLI for the candidate. The old manifest cannot
-install as `page` and the supporting CLI refuses the retired name. Later cuts use one CLI
-and test same-product downgrade refusal. Core owns the ordinary upgrade and removal.
+The first Pages proof installs the signed last Colab archive with `--skills` using
+the newest published CLI before registration. The supporting rehearsal CLI must
+refuse a separate Pages install while Colab is active. To exercise an interrupted
+upgrade, `go/scripts/page-upgrade.go` uses Core's signed `InstallLocalExtension`
+to activate the staged candidate without publishing skills. It is built from the
+release source with the same throwaway public key as the rehearsal CLI.
+It runs `PageReplacement.Apply` in resume mode on both real installations.
+It checks the managed links, ownership and contents of `tmt-page` and
+`tmt-design-system`. The verifier checks the old activation
+is gone and the old executable remains available by release path.
+The old manifest cannot install as `page` and the supporting CLI refuses the
+retired name. Later cuts use one CLI and test same-product downgrade refusal.
+
+The pre-publication proof covers replacement after activation. Verify discovery
+through `tmt upgrade` after the Pages channel is published. For a pinned Colab
+installation, `tmt extension upgrade page --to VERSION --yes` selects a published
+release explicitly and `--unpin` follows the channel. Those paths require Remote
+and are separate from this offline archive proof.
+
 On each upgrade host, the installed predecessor writes a block page. The candidate
 reads it and appends a block. Run the retained predecessor directly to read both
 edits and append a third, then reopen with the candidate. Check exact revisions,

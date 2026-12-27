@@ -21,6 +21,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { runPackedCommand } from './packed-command.mjs';
 import { generateNativeBootstrap } from './native-bootstrap.mjs';
 import { archivePrefix, productOfTag } from './native-release-policy.mjs';
 import {
@@ -229,6 +230,41 @@ export function recordUnrecordedReleases({ directory, target, releases, key }) {
   }
 }
 
+// The first Pages verifier uses the same throwaway public key as its driver.
+// Its output stays in the private rehearsal directory alongside that driver.
+function buildPageProof({ sourceRoot, out, key }) {
+  const proof = path.resolve(out, 'page-upgrade');
+  runPackedCommand(
+    'go',
+    [
+      'build',
+      '-trimpath',
+      '-mod=readonly',
+      '-p',
+      '2',
+      '-tags',
+      'nativecompat,releaseproof,releaserehearsal',
+      '-ldflags',
+      `-X github.com/tmt-ninja/tmt/go/internal/adapters/release.rehearsalIndexKey=${key.publicKey}`,
+      '-o',
+      proof,
+      './scripts',
+    ],
+    {
+      cwd: path.resolve(sourceRoot, 'go'),
+      env: {
+        ...process.env,
+        CGO_ENABLED: '0',
+        GOWORK: 'off',
+        GOPROXY: 'off',
+        GOTOOLCHAIN: 'local',
+      },
+      timeoutMs: 60_000,
+    }
+  );
+  return proof;
+}
+
 /**
  * What the staged cut proof of `product` uses in place of its unpublished candidate or published
  * driver, built under `<directory>/<target>/rehearsal-build/`. A CLI candidate is rebuilt as a
@@ -302,6 +338,9 @@ export async function rehearseStaged({
     key,
   });
   return {
+    ...(product === 'page' && previousTag && productOfTag(previousTag) === 'colab'
+      ? { pageProof: buildPageProof({ sourceRoot, out, key }) }
+      : {}),
     candidate: {
       archive: path.join(candidateOut, archive),
       manifest: path.join(candidateOut, 'dist-manifest.json'),
