@@ -62,8 +62,8 @@ export type PageLinkTarget =
 const PAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 /** The page link forms remote-channel-v1 names (#7353): `/page/<id>`, `/p/<id>`, `/colab/p/<id>` and the
- * reader entry `/read/<linkId>`, each 4 to 64 of [A-Za-z0-9_-], with no query or credentials. */
-const COLAB_PATH = /^\/(?:(read)|page|(?:colab\/)?p)\/([A-Za-z0-9_-]{4,64})$/u;
+ * reader entry `/read/<linkId>`, with a page selector or a legacy ID of 4 to 64 characters, with no query or credentials. */
+const COLAB_PATH = /^\/(?:(read)|(?:colab\/)?p)\/([A-Za-z0-9_-]{4,64})$/u;
 
 export interface ColabLink {
   origin: string;
@@ -82,9 +82,11 @@ export function colabLink(value: string): ColabLink | undefined {
   } catch {
     return;
   }
+  if (url.username || url.password || url.search) return;
+  const id = addressSelector(url.pathname);
+  if (id) return { origin: url.origin, kind: 'page', id, hash: url.hash };
   const match = COLAB_PATH.exec(url.pathname);
-  if (url.pathname.startsWith(pageHome) && !addressSelector(url.pathname)) return;
-  if (!match || url.username || url.password || url.search) return;
+  if (!match) return;
   return { origin: url.origin, kind: match[1] ? 'reader' : 'page', id: match[2]!, hash: url.hash };
 }
 

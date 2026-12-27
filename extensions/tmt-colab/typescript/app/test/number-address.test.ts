@@ -93,6 +93,10 @@ it.each([
   ['an ID prefix', '/page/10000000', '/page/W-116', plan],
   ['an ID without a number', `/page/${plain}`, `/page/${plain}`, plain],
   ['a prefix without a number', '/page/30000000', `/page/${plain}`, plain],
+  ['a plain heading', '/page/W-116#r%69sks', '/page/W-116?anchor=risks', plan],
+  ['a bare block', `/page/${plan}#block-${thread}`, `/page/W-116?anchor=block-${thread}`, plan],
+  ['a malformed escape', '/page/W-116#%zz', '/page/W-116', plan],
+  ['an invalid anchor', '/page/W-116#bad%2Fpath', '/page/W-116', plan],
   ['a number with a hint', '/page/W-116#anchor=risks', '/page/W-116?anchor=risks', plan],
   ['an ID with a hint', `/page/${plan}?anchor=risks`, '/page/W-116?anchor=risks', plan],
   ['a number with a thread', `/page/W-116#t=${thread}`, `/page/W-116#t=${thread}`, plan],
@@ -146,6 +150,12 @@ it('a known number opens without reading the catalog', async () => {
   await router!.navigate({ to: '/short/$prefix', params: { prefix: 'COLAB-7' }, search: {} });
   await at('/page/COLAB-7', notes);
   expect(catalogs).toBe(0);
+});
+
+it('keeps query parameters when translating a plain block fragment at startup', () => {
+  history.replaceState(null, '', `/page/${plan}?read=1#block-${thread}`);
+  shellLocation();
+  expect(address()).toBe(`/page/${plan}?read=1&anchor=block-${thread}`);
 });
 
 it('opening a block link on the current page applies the hint without a reload', async () => {

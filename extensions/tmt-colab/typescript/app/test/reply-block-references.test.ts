@@ -235,6 +235,34 @@ it('chips a bare short link on the app own origin, and leaves any other as a lin
     expect(pageReference(value, pageScope)).toBeUndefined();
 });
 
+it('chips only bare numbered links to a unique page on this origin', () => {
+  vi.stubGlobal('location', { origin: 'https://lan.example' });
+  const scope = {
+    ...pageScope,
+    pages: new Map([
+      [listed(1), { title: 'Plan', workNumber: 'W-1' }],
+      [listed(2), { title: 'Notes', workNumber: 'W-116' }],
+    ]),
+  };
+  for (const [selector, n, label] of [
+    ['W-1', 1, 'Plan'],
+    ['w-116', 2, 'Notes'],
+  ] as const) {
+    const href = 'https://lan.example/page/' + selector;
+    const result = projectReplyBlockReferences(
+      parseMarkdown(href, 'https://lan.example'),
+      undefined,
+      scope,
+    );
+    expect(result.pages).toEqual([{ pageId: listed(n), label }]);
+    for (const other of [href + '#heading', href + '?read=1', href.replace('lan.', 'other.')])
+      expect(pageReference(other, scope)).toBeUndefined();
+  }
+  scope.pages.set(listed(3), { title: 'Duplicate', workNumber: 'W-1' });
+  expect(pageReference('https://lan.example/page/W-1', scope)).toBeUndefined();
+  expect(pageReference('https://lan.example/page/W-2', scope)).toBeUndefined();
+});
+
 it('shares one budget of sixteen distinct references between block and page citations', () => {
   const blocks = Array.from({ length: 15 }, (_, index) => token(index + 1));
   const source = [...blocks, `colab://page/${listed(1)}`, `colab://page/${listed(2)}`].join('\n\n');

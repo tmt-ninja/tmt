@@ -12,6 +12,7 @@ import type { BlockRecord } from './block-model.js';
 import { validMarkValue } from './blocks.js';
 import type { Block, Inline } from './markdown.js';
 import { classifyPageLink, colabLink } from './page-link-request.js';
+import { workNumber } from './short-links.js';
 import { text } from './strings.js';
 import { isTopic, topicLabel, validTopicCode } from './topics.js';
 import { PAGE_READ_MS, type MentionPages } from './mention-pages.js';
@@ -93,7 +94,7 @@ export interface ReplyRemoteReference {
 export interface ReplyPageScope {
   /** The pages a citation may name, by full ID: the list the space home last loaded, and the open
    * page. Any other ID stays the text its author wrote. */
-  pages: ReadonlyMap<string, { title: string; icon?: string }>;
+  pages: ReadonlyMap<string, { title: string; icon?: string; workNumber?: string }>;
   /** The owner's page list from the gated catalogue, read on demand (#7542), so a page opened
    * directly still names the pages its citations cite. Absent until read. */
   catalogue?: ReadonlyMap<string, string>;
@@ -297,8 +298,8 @@ export function blockReference(
 
 /**
  * The page a bare citation names (#7354): a token, or a Colab page link on the app's own origin,
- * which is the space's only Colab origin (#7353). A `/p/` or `/colab/p/` link with no fragment
- * names the one listed page its ID starts; a reader link names the listed page its fragment's
+ * which is the space's only Colab origin (#7353). A bare page link
+ * names one listed page by ID prefix or work number; a reader link names the listed page its fragment's
  * `page=` names. Only the page ID leaves here, never the reader link's fragment.
  */
 function citedPageId(value: string, scope: ReplyPageScope): string | undefined {
@@ -311,7 +312,10 @@ function citedPageId(value: string, scope: ReplyPageScope): string | undefined {
     return pageId !== null && scope.pages.has(pageId) ? pageId : undefined;
   }
   if (link.hash) return;
-  const named = [...scope.pages.keys()].filter((id) => id.startsWith(link.id));
+  const number = workNumber(link.id);
+  const named = [...scope.pages.keys()].filter((id) =>
+    number ? scope.pages.get(id)?.workNumber === number : id.startsWith(link.id),
+  );
   return named.length === 1 ? named[0] : undefined;
 }
 

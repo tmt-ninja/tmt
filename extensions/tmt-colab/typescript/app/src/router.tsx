@@ -40,6 +40,7 @@ import { subpages } from './work.js';
 import type { CommentView } from './thread-records.js';
 import { useLinkedPages } from './work-stages.js';
 import { documentLinks, relatedPages } from './related-pages.js';
+import { shortLinkRoute } from './page-link-request.js';
 import { OutsideLinkContext, usePageLinks } from './page-link-bar.js';
 import { usePageLayers } from './page-layers.js';
 import { restorable, type BlockDraftStore } from './block-drafts.js';
@@ -3248,13 +3249,15 @@ function OpenPage({
     };
   }, [snapshot.id]);
   const replyPageScope = useMemo(() => {
-    const pages = new Map<string, { title: string; icon?: string }>();
+    const pages = new Map<string, { title: string; icon?: string; workNumber?: string }>();
     for (const page of listedPages ?? [])
       pages.set(page.id, {
+        workNumber: page.workNumber,
         title: page.titleMissing ? text.unknownPageTitle : page.title,
         ...(page.summary?.icon ? { icon: page.summary.icon } : {}),
       });
     pages.set(snapshot.id, {
+      workNumber: snapshot.workNumber ?? pages.get(snapshot.id)?.workNumber,
       title: view.title || snapshot.title || text.unknownPageTitle,
       ...(view.icon ? { icon: view.icon } : {}),
     });
@@ -3263,14 +3266,7 @@ function OpenPage({
       catalogue,
       readCatalogue,
       // A cited page is linked by its work number when the owner's list knows one (#7677).
-      hrefForPage: (id: string) =>
-        shortLocation(
-          workNumber(
-            (id === snapshot.id ? snapshot.workNumber : undefined) ??
-              listedPages?.find((page) => page.id === id)?.workNumber ??
-              '',
-          ) ?? id,
-        ),
+      hrefForPage: (id: string) => shortLocation(workNumber(pages.get(id)?.workNumber ?? '') ?? id),
       remotes: registeredRemotes,
       openOutside: (href: string, trigger: HTMLElement) =>
         requestPageLink(
@@ -5610,6 +5606,7 @@ export function shellLocation() {
   // An owner link names its space; the router checks it once it knows this space.
   linkSpace = fragment.get('space') ?? undefined;
   const short = addressSelector(location.pathname);
+  const keys = new URLSearchParams(location.search);
   let path: string | undefined;
   let keep = '';
   if (hash.startsWith('/')) path = hash;
@@ -5617,9 +5614,12 @@ export function shellLocation() {
   else if (short) {
     path = '/' + (workNumber(short) ?? short);
     if (fragment.has('t')) keep = location.hash;
+    else if (hash && !hash.includes('=')) {
+      const link = shortLinkRoute(location.pathname, location.hash, true);
+      if (link && link !== 'refused' && link.anchor) keys.set('anchor', link.anchor);
+    }
   }
   if (!path) return;
-  const keys = new URLSearchParams(location.search);
   const question = path.indexOf('?');
   if (question >= 0 && /^\/(?:work(?:\/list)?)?$/.test(path.slice(0, question))) {
     const routeSearch = new URLSearchParams(path.slice(question));
