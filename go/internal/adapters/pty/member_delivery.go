@@ -74,7 +74,17 @@ func pasteMember(ctx context.Context, root home.Root, identity core.Identity, bi
 	} else if headless {
 		return messageHeadless(whole, root, binding.PaneID, text)
 	}
-	return ports.DeliveryUncertain, sendMemberInput(ctx, client, ptyprotocol.Control{Tag: ptyprotocol.ControlPaste, Data: []byte(text)})
+	return sendPaste(ctx, client, ptyprotocol.Control{Tag: ptyprotocol.ControlPaste, Data: []byte(text)})
+}
+
+// Only the explicit, whole-paste refusal proves that no byte reached the
+// agent. Losing the reply or failing after paste still leaves uncertainty.
+func sendPaste(ctx context.Context, client *TerminalConnection, paste ptyprotocol.Control) (ports.DeliveryOutcome, error) {
+	err := sendMemberInput(ctx, client, paste)
+	if errors.Is(err, ErrHeadlessKeys) {
+		return ports.DeliveryNotStarted, err
+	}
+	return ports.DeliveryUncertain, err
 }
 
 func openMemberInput(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, asWritten bool) (*TerminalConnection, error) {
@@ -102,6 +112,9 @@ func sendMemberInput(ctx context.Context, client *TerminalConnection, control pt
 		reply, err := client.control(control)
 		if err != nil {
 			return err
+		}
+		if control.Tag == ptyprotocol.ControlPaste && reply.Tag == ptyprotocol.ReplyError && reply.Text == headlessInputRefused {
+			return ErrHeadlessKeys
 		}
 		if reply.Tag != ptyprotocol.ReplyApplied || !reply.Applied {
 			return errMemberInputRefused

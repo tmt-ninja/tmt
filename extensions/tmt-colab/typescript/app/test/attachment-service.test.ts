@@ -10,6 +10,12 @@ import {
   AttachmentStaleError,
   AttachmentUploadError,
 } from '../src/attachment-service.js';
+import {
+  AdmittedAttachmentRead,
+  attachmentNamespace,
+  readFailure,
+  type CommittedObjectVerifier,
+} from '../src/attachments.js';
 import type { Connection } from '../src/connection.js';
 
 const space = 'a'.repeat(32);
@@ -43,6 +49,7 @@ async function fixture(
   let current = first.connection;
   const service = new AttachmentService({
     connection: async () => current,
+    line: () => current,
     available: () => true,
     sharing: 'private',
     ...(replacement && {
@@ -128,6 +135,7 @@ function connect(
     active: true,
     admission,
     attachmentObjects: channel,
+    objects: { hasUnseenCut: () => false },
     attachmentSnapshot: async () => ({
       admission,
       revision: options.revision?.() ?? `v1:${hex(64)}`,
@@ -612,5 +620,112 @@ it('a status question on a connection with no object channel reopens once too', 
     expect(replacement!.calls[0]!.method).toBe('status');
   } finally {
     vi.useRealTimers();
+  }
+});
+
+// A read finds the same (#9560): a page opened just after Colab started has pictures to draw.
+async function reading(script: Script, replacement?: Script) {
+  const uploaded = await fixture();
+  const { original } = await uploaded.service.upload(
+    input(10),
+    { kind: 'message', messageId },
+    () => {},
+  );
+  const { descriptor } = original;
+  const [bytes] = uploaded.calls.flatMap((call) => (call.method === 'part' ? [call.bytes] : []));
+  // Who may read what is not the subject here. The channel and its refusals are the real ones.
+  vi.spyOn(AdmittedAttachmentRead, 'capture').mockResolvedValue({
+    descriptor,
+    disclose: async (objects: CommittedObjectVerifier) =>
+      objects.readCommitted(
+        await attachmentNamespace(descriptor.space, descriptor.page),
+        Uint8Array.from(descriptor.objectId.match(/../g)!, (byte) => parseInt(byte, 16)),
+        Infinity,
+      ),
+  } as unknown as AdmittedAttachmentRead);
+  const answers: Script = () => ({
+    ok: {
+      result: 'read',
+      offset: 0,
+      totalBytes: Number(descriptor.payloadBytes),
+      bytes,
+    },
+  });
+  const made = await fixture({ script, replacement: replacement ?? answers });
+  const open = () =>
+    made.service.open({ kind: 'document' }, descriptor).then(
+      (read) => read.length,
+      (error) => readFailure(error),
+    );
+  return { ...made, open, size: Number(descriptor.payloadBytes) };
+}
+
+/** Until a read waits for the cool-down: what comes before it is not on the clock. */
+async function cooling() {
+  while (!vi.getTimerCount()) await new Promise(setImmediate);
+}
+
+it('pictures read on a connection with no object channel share one reopening', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    const { open, reopened, size } = await reading(() => noChannel);
+    const all = Promise.all([open(), open(), open()]);
+    await cooling();
+    await vi.advanceTimersByTimeAsync(COOLDOWN - 1);
+    expect(reopened).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await all).toEqual([size, size, size]);
+    expect(reopened).toHaveLength(1);
+    expect(await open()).toBe(size);
+    expect(reopened).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  }
+});
+
+it('pictures that the new connection refuses too do not reopen it again, a later Retry does', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    const { open, reopened, replacement } = await reading(
+      () => noChannel,
+      () => noChannel,
+    );
+    const first = open();
+    await cooling();
+    await vi.advanceTimersByTimeAsync(COOLDOWN);
+    expect(await first).toBe('unavailable');
+    expect([await open(), await open()]).toEqual(['unavailable', 'unavailable']);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reopened).toHaveLength(1);
+    expect(replacement!.calls).toHaveLength(3);
+    const retry = open();
+    await cooling();
+    await vi.advanceTimersByTimeAsync(COOLDOWN);
+    expect(await retry).toBe('unavailable');
+    expect(reopened).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  }
+});
+
+it('a read refused for another reason reopens nothing', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    for (const [code, reason] of [
+      ['unavailable', 'unavailable'],
+      ['denied', 'denied'],
+      ['not-found', 'not-found'],
+      ['conflict', 'changed'],
+    ]) {
+      const { open, reopened } = await reading(() => ({ error: { code } }));
+      expect(await open()).toBe(reason);
+      await vi.advanceTimersByTimeAsync(COOLDOWN * 5);
+      expect(reopened).toHaveLength(0);
+    }
+  } finally {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   }
 });

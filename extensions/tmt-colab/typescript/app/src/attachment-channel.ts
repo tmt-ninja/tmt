@@ -14,21 +14,23 @@ import {
 import type { AttachmentHistorySource } from './attachment-history.js';
 import {
   AttachmentReadError,
+  NoObjectChannelError,
   attachmentNamespace,
   type CommittedObjectVerifier,
-  type ReadFailure,
 } from './attachments.js';
 
 /** The person-facing reason for a wire error on a read; a retry cannot help `denied` or
  * `not-found`, may help `changed`, and `unavailable` is everything else. */
-const readCodeReason = (code: string): ReadFailure =>
-  code === 'denied'
-    ? 'denied'
-    : code === 'not-found'
-      ? 'not-found'
-      : code === 'conflict'
-        ? 'changed'
-        : 'unavailable';
+const refusedRead = (code: string): AttachmentReadError =>
+  code === 'no-object-channel'
+    ? new NoObjectChannelError()
+    : new AttachmentReadError(
+        code === 'denied' || code === 'not-found'
+          ? code
+          : code === 'conflict'
+            ? 'changed'
+            : 'unavailable',
+      );
 
 const POLICY_BYTES = 2048;
 export const ATTACHMENT_CHUNK_BYTES = 32 * 1024;
@@ -562,7 +564,7 @@ export class AttachmentObjectChannel {
               : await this.call({ method: 'httpread', selector }, deadline);
         requireValue(!http.signal.aborted && performance.now() < deadline);
         if (mint) {
-          if ('error' in mint) throw new AttachmentReadError(readCodeReason(mint.error.code));
+          if ('error' in mint) throw refusedRead(mint.error.code);
           if (mint.ok.result === 'minted-read')
             return readCiphertext(http, mint.ok, descriptor, deadline);
           requireValue(mint.ok.result === 'http-unavailable');
@@ -597,8 +599,7 @@ export class AttachmentObjectChannel {
           },
           async (answer, index) => {
             const outcome = await answer;
-            if ('error' in outcome)
-              throw new AttachmentReadError(readCodeReason(outcome.error.code));
+            if ('error' in outcome) throw refusedRead(outcome.error.code);
             const ok = outcome.ok;
             exactKeys(ok, ['result', 'offset', 'totalBytes', 'bytes']);
             requireValue(
