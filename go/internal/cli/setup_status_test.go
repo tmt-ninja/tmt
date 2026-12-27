@@ -560,7 +560,7 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 			}
 			// Go only from here.
 			// A linked or unowned entry INSIDE TMT's own
-			// copy is still an error (labelled in PORTING).
+			// copy is still an error.
 			before := read(record)
 			if err := os.Mkdir(allowance, 0700); err != nil {
 				t.Fatal(err)

@@ -24,7 +24,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// CLI-14: talk to a member bound on an external host routes through the
+// Talk to a member bound on an external host routes through the
 // binding's host driver (native delivery.rs send_messages with
 // Host::for_server), in both flavors against the same fixture driver.
 func TestTalkDeliversToExternalHostMember(t *testing.T) {
@@ -182,7 +182,7 @@ esac
 	}
 }
 
-// CLI-14 slice 3: talk to a target in an approved external host's syntax
+// Talk to a target in an approved external host's syntax
 // resolves it like channel (native talk_command/preparation.rs -> target.rs
 // resolve, pane branch). The bound pane takes the member's Inbox route and
 // one prompt through the driver; an unknown target is no pane. A pane with no

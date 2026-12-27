@@ -264,7 +264,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		}
 		// Native observe_bound_main_event_with never compares launch_owner:
 		// an unscoped callback is admitted on the exact runtime and session
-		// whether or not the launch owner is retained (CLI-29g).
+		// whether or not the launch owner is retained.
 		if session.RuntimeState != "running" || session.PlainProgram != nil ||
 			session.Runtime == nil || *session.Runtime != incarnation ||
 			session.ProviderSessionID == nil || *session.ProviderSessionID != eventSession {
@@ -1242,7 +1242,7 @@ func publishAgyPrompt(ctx context.Context, root home.Root, store agyPromptStore,
 		owner = &launch.Owner
 	}
 	// An owner-scoped prompt needs its exact owner; an unscoped one is
-	// admitted with a retained owner, as native (CLI-29g).
+	// admitted with a retained owner, as native.
 	if state.RuntimeState != "running" || owner != nil && !reflect.DeepEqual(state.LaunchOwner, owner) || state.PlainProgram != nil ||
 		state.Runtime == nil || *state.Runtime != runtime || state.ProviderSessionID == nil || *state.ProviderSessionID != event.Session {
 		return hookReport{}

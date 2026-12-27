@@ -17,7 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
-// GO1-15 step 6 (PORTING (6)): a value option followed by a token that starts
+// A value option followed by a token that starts
 // with '-'. Native clap parses that token as the next argument, so an unknown
 // one is "unexpected argument", while a known flag leaves the option without
 // its value ("a value is required for '--x <x>' but none was supplied", with

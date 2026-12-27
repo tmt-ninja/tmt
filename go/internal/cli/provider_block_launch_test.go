@@ -14,7 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// An in-process product launch (the route GO1-17's resume pair took) runs a
+// An in-process product launch (the route of the resume channel pair) runs a
 // pane whose PATH comes from this test process. A real provider CLI on a host
 // directory must resolve to the blocker there, never run.
 func TestInProcessLaunchReachesTheProviderBlockerNotARealCLI(t *testing.T) {

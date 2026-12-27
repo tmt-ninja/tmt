@@ -47,7 +47,7 @@ func TestRegistersExternalHostsLikeNativeMain(t *testing.T) {
 }
 
 // TestApprovedHostTargetIsNoNameMatchesNative pins native validate_name and
-// identity resolution through the registered hosts (CLI-42): with a herdr
+// identity resolution through the registered hosts: with a herdr
 // driver approved whose target is h{n}, 'run h1 claude' and 'stop h1' read
 // h1 in that host's syntax.
 func TestApprovedHostTargetIsNoNameMatchesNative(t *testing.T) {

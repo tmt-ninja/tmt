@@ -854,8 +854,8 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 		row, ok := decodeRow(line, 13)
 		// A row that is not a row is tmux answering unexpectedly (native
 		// inspect_live, :744-773). Native skips such a row and refuses only
-		// when every row is shapeless; Go refuses at the first one, a
-		// labelled divergence (PORTING CLI-34).
+		// when every row is shapeless; Go refuses at the first one,
+		// and that is kept.
 		if !ok || !workspaceTopologyID(row[2], '$') || !workspaceTopologyID(row[4], '@') || !validPane(row[6]) {
 			return nil, ErrWorkspaceSessionListUnexpected
 		}

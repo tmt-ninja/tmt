@@ -38,7 +38,7 @@ func (app application) bindRememberedStart(ctx context.Context, root home.Root, 
 		return err
 	})
 	if err != nil || candidate == nil || candidate.Selected == nil ||
-		// The Agy port keeps its default-mode selection (CLI-29b2).
+		// The Agy port keeps its default-mode selection.
 		harness == core.DriverAgy && candidate.Selected.Mode != "default" ||
 		pane.Incarnation == nil || !commitWindowOpen(ctx, time.Now()) {
 		return nil

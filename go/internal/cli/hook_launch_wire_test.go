@@ -8,7 +8,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
 
-// GO2-25: launch coordinates use native runtime/hook_protocol.rs HookLaunch
+// Launch coordinates use native runtime/hook_protocol.rs HookLaunch
 // byte for byte (serde field order, startup_input only when true,
 // deny_unknown_fields, 1024-byte cap) under the flavor's environment name, so
 // either runtime's hooks read the other's launches. The literal is the shape

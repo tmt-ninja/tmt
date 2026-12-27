@@ -271,7 +271,7 @@ func TestCodexHookEarlyEndAdmitsUnknownAndKeepsTheThread(t *testing.T) {
 	assertCodexHookBinding(t, resumeFixtureSnapshot(t, store, bindingOwnerID).PriorBinding, subsequent, "running", "started")
 }
 
-// GO2-23: native learns a resumed Codex hook that names another thread
+// Native learns a resumed Codex hook that names another thread
 // (TestCodexResumeHookForAnotherThreadMatchesNative pairs it end to end); the
 // launch row carries only the preferences fingerprint, not the saved thread.
 func TestCodexHookExactResumeLearnsDifferentThreadLikeNative(t *testing.T) {
@@ -832,7 +832,7 @@ func TestCodexCorrelatedTurnStartAndCaptureShareTheLaunchFence(t *testing.T) {
 	}
 }
 
-// GO2-23: the resumed hook for another thread may land before the foreground
+// The resumed hook for another thread may land before the foreground
 // admission; native admission learns the staged thread (preferences_match
 // only), so the admitted key is that thread.
 func TestCodexHookStagedForeignThreadIsAdmittedLikeNative(t *testing.T) {

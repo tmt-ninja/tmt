@@ -21,8 +21,7 @@ import (
 // With a Claude record present native goes on to remove it; Go still
 // requires the directory to be exactly 0700 before it unlinks and refuses.
 // Native's own operation does not write a Claude record under such a parent
-// (channel.rs :436), so that row holds a divergence labelled in PORTING, not
-// native's answer.
+// (channel.rs :436), so that row holds Go's own answer, not native's.
 func TestRecoverReadsTheNativeChannelsParent(t *testing.T) {
 	const absentGeneration = "50000000-0000-4000-8000-000000000002"
 	for _, row := range []struct {

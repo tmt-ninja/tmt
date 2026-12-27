@@ -22,8 +22,8 @@ import (
 )
 
 // TestRememberedProviderSessionStartRebindsMatchesNative pins native
-// provider_hook_command.rs bind_remembered for Claude, Codex and Pi
-// (CLI-29b2): a provider started by hand in an unmarked tmux pane with no
+// provider_hook_command.rs bind_remembered for Claude, Codex and Pi:
+// a provider started by hand in an unmarked tmux pane with no
 // binding sends SessionStart for the session a saved identity remembers.
 // The hook binds that identity to the pane instead of printing the unbound
 // hint, and the callback continues as Bound. The outcome compares the hint,

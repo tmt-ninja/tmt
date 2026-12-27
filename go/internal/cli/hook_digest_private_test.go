@@ -274,7 +274,7 @@ func privateClaudeTurn(t *testing.T, rebind bool) {
 	})
 	// Hold the fake provider's real startup hook until foreground admission
 	// has recorded its exact runtime with no provider session.
-	// Native prints the verified SessionStart identity context (GO2-22).
+	// Native prints the verified SessionStart identity context.
 	if raw, want := readStage("startup"), wantWorkerStartContext(t, worker, false); raw != want {
 		t.Fatalf("startup output = %q, want %q", raw, want)
 	}

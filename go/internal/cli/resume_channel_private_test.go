@@ -24,7 +24,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// GO1-17: native run.rs resume channel policy for Claude and Codex. A saved
+// Native run.rs resume channel policy for Claude and Codex. A saved
 // Claude channel makes a flagless resume require it, so its failed preflight
 // refuses with the --no-channel suggestion (channel_preflight_failure); an
 // explicit --no-channel resumes a saved Codex channel plainly and records the
@@ -65,17 +65,17 @@ func TestResumeChannelPolicyMatchesNative(t *testing.T) {
 	if got := results["go"]["codex"]; !strings.HasPrefix(got, "status=0 ") || !strings.Contains(got, " channel=0 presets=") {
 		t.Fatalf("Go --no-channel resume of a saved Codex channel = %s", got)
 	}
-	// GO1-17b: a resumed provider that exits before admission still records
+	// A resumed provider that exits before admission still records
 	// the explicit choice (native admission.rs:173 and :295).
 	if got := results["go"]["codex exited"]; !strings.HasPrefix(got, "status=0 ") || !strings.Contains(got, " channel=0 presets=") {
 		t.Fatalf("Go --no-channel resume whose provider exits at once = %s", got)
 	}
-	// GO1-15 step 3: a resumed session with no launch preset launches the
+	// A resumed session with no launch preset launches the
 	// registered driver command with native's run.rs:312-319 warning.
 	if got := results["go"]["claude unassociated"]; !strings.HasPrefix(got, "status=0 warning: "+flavor.Binary+": no launch preset is associated with this session; using its registered driver command channel=0 presets=") {
 		t.Fatalf("Go resume of a Claude session without its launch preset = %s", got)
 	}
-	// GO1-15 step 3a: native LaunchPreset::capture records the launcher as
+	// Native LaunchPreset::capture records the launcher as
 	// typed (a bare word resolving to the fake), then associate ties it to the
 	// learned session in the starting commit.
 	for provider, got := range results["go"] {

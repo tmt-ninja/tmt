@@ -36,7 +36,7 @@ func main() {
 	}
 
 	// A resumed provider that exits as soon as it starts, before its launch is
-	// admitted (GO1-17b); every other invocation runs as usual.
+	// admitted; every other invocation runs as usual.
 	if os.Getenv("TMT_GO_CODEX_EXIT_ON_RESUME") == "1" && slices.Contains(os.Args[1:], "resume") {
 		os.Exit(0)
 	}

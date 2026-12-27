@@ -14,8 +14,8 @@ import (
 // lone pane an agent lives in, a lone pane running a recorded command, a
 // window of two panes and a session a restore made are not fresh. Native's
 // sixth row (a name with a control character, dropped by native) and Go's
-// extra condition (the lone pane's process is alive) are labelled
-// divergences in PORTING and have no row here; every pane is this test's
+// extra condition (the lone pane's process is alive) are kept
+// differences from native and have no row here; every pane is this test's
 // own process.
 func TestWorkspaceRestoreLiveSessionsAreToldApartByWhatIsInThem(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "socket")

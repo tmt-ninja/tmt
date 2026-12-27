@@ -293,7 +293,7 @@ func (r bindingRows) adoptLateLaunchSession(observation ports.LaunchActivityObse
 	// session from the hook alone. The caller matched the exact binding,
 	// runtime and launch owner; this transaction is the binding and
 	// preferences CAS. The launch row is not consulted, so a native launch's
-	// row, still at intent, is continued like Go's own (GO2-23).
+	// row, still at intent, is continued like Go's own.
 	if !matches {
 		var stored *storedLaunchIntent
 		stored, err = r.findLaunchIntent(ports.LaunchIntent{Expected: binding, Owner: owner})

@@ -33,7 +33,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// GO1-15 step 5a: native run.rs resume --move with move_session::move_binding.
+// Native run.rs resume --move with move_session::move_binding.
 // Worker's fake Claude runs in pane A; resume --move from pane B stops it with
 // one TERM through the verified stop, moves the binding and resumes the same
 // session in B. The refusals: the identity's own pane, a destination with an
@@ -76,14 +76,14 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 	}
 	want := map[string][]string{
 		"move": {"move=0 ", "pane=B resumed=true", "markerA=none", "replied=false"},
-		// GO1-15 5b: a switch from another pane asks the old agent once to
+		// A switch from another pane asks the old agent once to
 		// save its notes (it answers through the runtime under test), then
 		// moves and launches the selected driver here.
 		"switch": {"move=0 ", "pane=B resumed=false", "markerA=none", "replied=true", "codex=launched"},
 		// --driver always moves (native parser.rs move_running): with --move
 		// it is the same switch.
 		"move-driver": {"move=0 ", "pane=B resumed=false", "markerA=none", "replied=true", "codex=launched"},
-		// CLI-29b2: native move_binding returns None and run.rs:518-523 binds
+		// Native move_binding returns None and run.rs:518-523 binds
 		// through bind_existing_identity. With no current binding
 		// (move_session.rs:114-115) the move is an ordinary resume here.
 		"move-unbound": {"move=0 ", "pane=B resumed=true"},

@@ -36,13 +36,13 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// CLI-14: check reads a pane on an approved external host like native
+// Check reads a pane on an approved external host like native
 // check_command.rs: a name bound there (target.rs resolve_identity) and a
 // target in the host's syntax (target.rs resolve, pane branch) are captured
 // through the driver's `capture` (Host::capture), and a refused capture reads
 // as native capture_failure. Go and native run against the same fixture
 // driver; plain sleepers stand in for the host server and panes, no tmux.
-// binding list of the same targets (GO1-03) reports native's Report::Pane:
+// binding list of the same targets reports native's Report::Pane:
 // the pane observation with only the host as its location, and the
 // identity only for an active binding.
 func TestExternalHostPaneReadsMatchNative(t *testing.T) {
@@ -209,7 +209,7 @@ esac
 		for _, target := range []string{"fx1", "fx2", "fx9"} {
 			lines = append(lines, "ls "+target+": "+run("ls", target, "--json"))
 		}
-		// CLI-14: a pinned capture (native target.rs resolve_capture).
+		// A pinned capture (native target.rs resolve_capture).
 		for _, name := range []string{"Worker", "Other"} {
 			lines = append(lines, "pinned "+name+": "+run("check", identityID, "--expect-name", name, "--lines", "7", "--capture-only", "--json"))
 		}

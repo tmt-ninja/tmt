@@ -69,7 +69,7 @@ func TestDigestLaunchHooksRefuseUnsupportedSettings(t *testing.T) {
 	}
 }
 
-// GO2-05: native drivers/claude/digest/tests.rs
+// Native drivers/claude/digest/tests.rs
 // launches_add_no_plugin_dir_and_keep_the_users_own. The launch adds only
 // inline settings: no plugin directory, the user's own --plugin-dir kept,
 // and the provider's settings file untouched.

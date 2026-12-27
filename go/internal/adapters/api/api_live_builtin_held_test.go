@@ -18,7 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
-// TestUnmanagedBuiltInMemberHeldDigestCheckMatchesNative is the CLI-14
+// TestUnmanagedBuiltInMemberHeldDigestCheckMatchesNative is the check
 // row for an unmanaged built-in member: `tmt run --host pty -- Worker sh`
 // starts Worker's shell on the built-in host with no provider. Held
 // Digest work for Worker (a non-owner dispatch, marked due) stays held on

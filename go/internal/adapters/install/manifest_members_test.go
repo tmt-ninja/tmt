@@ -31,7 +31,7 @@ func TestManifestMembersRefuseWithTheirOwnSentenceAsNative(t *testing.T) {
 		{":205-216, another package", entry(good) + strings.Replace(release, "tmt-ops", "tmt-cli", 1), "Native archive must belong to exactly one TMT release."},
 		{":217-219", entry(good) + strings.Replace(release, `"1.2.3"`, `7`, 1), "Native release version is missing."},
 		{":220-221", entry(good) + strings.Replace(release, "1.2.3", "1.2", 1), "Native release version is invalid."},
-		// Go only (PORTING): native passes serde_json's own error on.
+		// Go only: native passes serde_json's own error on.
 		{"not JSON", `{"artifacts":`, "Invalid native release manifest."},
 	} {
 		_, _, _, err := localNativeArchiveMetadata([]byte(row.body), "tmt-ops", name, target)

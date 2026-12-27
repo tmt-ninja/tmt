@@ -195,7 +195,7 @@ func rootHelpWithExtensions(page, searchPath string) (string, error) {
 	}
 	slices.SortFunc(entries, func(a, b clistyle.HelpEntry) int { return cmp.Compare(a.Name, b.Name) })
 	entries = append(entries, ignored...)
-	// CLI-40 owns managed receipt guidance. Keep the existing install hints.
+	// Every official product keeps its install hint, whatever its receipt says.
 	for _, product := range officialExtensions {
 		entries = append(entries, clistyle.HelpEntry{Name: product.name,
 			Description: "not installed; " + flavor.Binary + " extension install " + product.name + " --yes"})

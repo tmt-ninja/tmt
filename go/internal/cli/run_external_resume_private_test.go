@@ -21,7 +21,7 @@ import (
 )
 
 // TestResumeInHerdrPaneMatchesNative pins native resume through
-// Host::for_caller in an approved herdr pane (CLI-25 R3). A member records
+// Host::for_caller in an approved herdr pane. A member records
 // its Claude session in an ordinary tmux pane of a private server, then a
 // fake herdr pane on the same server resumes it: by name with --host
 // herdr, with no name and no host (the herdr pane's own identity, after
@@ -174,7 +174,7 @@ func TestClaudeCallbacksInHerdrPaneMatchNative(t *testing.T) {
 
 // TestRememberedClaudeStartInHerdrPaneRebindsMatchesNative pins native
 // bind_remembered through Host::for_verified_caller on an approved external
-// host (CLI-29b2): Member runs Claude in the herdr pane and remembers its
+// host: Member runs Claude in the herdr pane and remembers its
 // session, the pane is unbound (no marker, no binding), and a Claude
 // started by hand in it with that session rebinds Member there instead of
 // printing the unbound hint.
@@ -197,7 +197,7 @@ func TestRememberedClaudeStartInHerdrPaneRebindsMatchesNative(t *testing.T) {
 		// '!' runs the word after it instead of tmt: Claude started by hand.
 		{tag: "herdr", argv: "! claude", steps: []string{"startup"}},
 	}
-	// CLI-29b1: the same steps through a driver without conditionalPublish.
+	// The same steps through a driver without conditionalPublish.
 	for _, legacy := range []bool{false, true} {
 		results := map[string][]string{}
 		for _, rt := range runtimes {
@@ -467,7 +467,7 @@ func herdrActiveBinding(t *testing.T, ctx context.Context, root home.Root) strin
 }
 
 // TestResumeMoveIntoHerdrPaneMatchesNative pins native move_session through
-// Host::for_caller (CLI-25 R3): a Claude member still running in a tmux pane
+// Host::for_caller: a Claude member still running in a tmux pane
 // is stopped and resumed in the herdr pane by resume --move.
 func TestResumeMoveIntoHerdrPaneMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)

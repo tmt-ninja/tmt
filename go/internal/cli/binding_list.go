@@ -1660,8 +1660,8 @@ func (b bindingCLI) listPaneTarget(ctx context.Context, target, socket string) o
 // external host's syntax: preflight resolve_target, then pane_presence
 // (shared resolveExternalTarget), reported as Report::Pane with the host's
 // pane observation (an external host's location names only the host).
-// NOT PORTED (GO1-03): the remembered session native reads for the human
-// view of an identified pane.
+// It leaves out the remembered session that native reads for the human view of
+// an identified pane.
 func (b bindingCLI) listExternalTarget(ctx context.Context, approvals host.ExternalApprovals, name, target string) output.Report {
 	presence, failure := resolveExternalTarget(ctx, b.root, b.store, approvals, name, target)
 	if failure != nil {

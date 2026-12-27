@@ -19,7 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
-// TestExtensionPRChannelRefusalWithoutCredentials pins the CLI-41a divergence
+// TestExtensionPRChannelRefusalWithoutCredentials pins Go's own refusal of a PR channel
 // where it can be pinned without a network: no invocation token, and every
 // proxy variable pointing at a loopback listener that only counts.
 //

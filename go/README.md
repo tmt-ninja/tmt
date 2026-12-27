@@ -1,7 +1,6 @@
 # TMT CLI and Go runtime (#6938)
 
-The shipped CLI and its isolated development build share Go sources. The
-[porting record](PORTING.md) maps historical Rust checks to their Go owners.
+The shipped CLI and its isolated development build share Go sources.
 
 ## Development build isolation
 
@@ -40,8 +39,7 @@ against the recorded migration history. Returning to a Rust CLI after a Go write
 
 ## Go-only checks
 
-No CI job runs Core against a Rust binary. `PORTING.md` records the source
-revisions and test mappings of the port.
+No CI job runs Core against a Rust binary.
 
 ### Herdr companion
 

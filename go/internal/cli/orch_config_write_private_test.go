@@ -30,7 +30,7 @@ var (
 )
 
 // TestOrchConfigWriteMatchesNative pins native orch_command/write.rs for orch
-// focus and orch leads set (CLI-33), and the CLI rows of the earlier route
+// focus and orch leads set, and the CLI rows of the earlier route
 // allow and talks resume ports, step by step on one private world each: the
 // preview, the consented apply, the human output and the refusals. Instants
 // and digests are masked; identity IDs are replaced by their names.

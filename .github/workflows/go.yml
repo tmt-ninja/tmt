@@ -188,7 +188,7 @@ jobs:
               env.write(f"PARITY_CLI_VERSION={version}\n")
           PY
       - name: fish completion
-        # CLI-43: fish has no local runner; check syntax and one runtime
+        # Fish has no local runner; check syntax and one runtime
         # completion of the nativecompat script in a private home.
         if: runner.os == 'Linux' && (matrix.shard == 'all' || matrix.shard == 'cli-0')
         run: |

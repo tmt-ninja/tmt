@@ -54,7 +54,7 @@ func exitedRows(t *testing.T, store *Storage, bindingID string, owner core.Proce
 	return out
 }
 
-// GO1-17b: native admission.rs:173 records a resumed provider that exited
+// Native admission.rs:173 records a resumed provider that exited
 // before admission (lifecycle.client_exit -> record_launched_exit), settles
 // staged learning as LaunchEnded, and records only an explicit channel
 // (admission.rs:295); resume.rs settle_resume then marks the session stale

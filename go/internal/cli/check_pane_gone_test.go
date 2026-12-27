@@ -108,14 +108,14 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 			serverPID: uint64(os.Getpid()),
 			code:      "RECONCILIATION_FAILED", message: "tmux endpoint snapshot contains conflicting pane evidence.", status: 1,
 			restore: true, present: true, bound: true},
-		// Go only, an open PORTING line: a server start that is not a number
+		// Go only: a server start that is not a number
 		// is refused by Go's parser and taken by native's (evidence.rs :79-83
 		// asks only that it is not empty), so there is no native sentence.
 		{name: "a server start that is not a number", lifetime: core.LifetimeTemporary,
 			list:      "{socket}\t11111111-1111-4111-8111-111111111111\t{pid}\tboot-7\t%9\t433\t\n",
 			serverPID: uint64(os.Getpid()),
 			code:      "RECONCILIATION_FAILED", message: endpoint, status: 1, present: true, bound: true},
-		// Go only, an open PORTING line: a valid row for a pane outside the
+		// Go only: a valid row for a pane outside the
 		// scope is refused by Go's parser and has no native sentence (native
 		// accepts the row), so check keeps its own sentence.
 		{name: "a row outside the scope", lifetime: core.LifetimeTemporary, list: "{server}\t%77\t433\t\n",

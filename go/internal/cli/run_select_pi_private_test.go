@@ -19,7 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// CLI-26's open row: a bare registered Pi ('run pi', no name) launches under
+// A bare registered Pi ('run pi', no name) launches under
 // an automatic temporary name like native run.rs naming and select_command,
 // reports it before the spawn (run.rs:688-695) and records the started
 // session on that automatic identity.

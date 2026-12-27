@@ -25,7 +25,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// GO1-15 step 5c: native run.rs resume --new (fresh). Worker's fake Claude
+// Native run.rs resume --new (fresh). Worker's fake Claude
 // ran in pane A with a launch preset (--model first-m) and ended; resume --new
 // starts a fresh session of the remembered driver with the preset's model,
 // or the --model override, and the identity's handoff context as its first

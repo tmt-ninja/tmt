@@ -2827,7 +2827,7 @@ func TestWorkspaceRefreshDoesNotTrustInheritedPaneCoordinatesFromAProcessOutside
 // (tmux/workspace_restore.rs:846-848, :862) with one server-fenced command
 // (release_window_size, :983-998). Decided (Ben, 2026-12-07): per native.
 // A respawned pane cannot be a pair: native's read is fenced on window_id
-// only and succeeds there, Go's also on the pane (open divergence, PORTING).
+// only and succeeds there, Go's also on the pane.
 func TestWorkspaceRestoreReleasesTheWindowSizeAfterItsLayoutReadIsRefused(t *testing.T) {
 	input := restoreLayoutInputs[0]
 	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {

@@ -115,7 +115,7 @@ IFS= read -r keep
 	// observe runs one worker stage and normalizes its Observation: the
 	// server is compared with the test's own tmux server, and the context,
 	// which names private paths, only by presence (its text is paired
-	// elsewhere, GO2-22).
+	// elsewhere).
 	observe := func(stage string) string {
 		send("worker:" + stage)
 		path := filepath.Join(codexDir, "worker-"+strings.ReplaceAll(stage, ":", "-"))

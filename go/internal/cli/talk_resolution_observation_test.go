@@ -84,7 +84,7 @@ func TestTalkResolutionRefusesWhatItCannotObserve(t *testing.T) {
 // Go only: when no tmux client can be built, resolution's read proves
 // nothing and is no error. Native has no such state (its host session
 // always exists). Talk goes on with the recorded binding and the send-time
-// checks decide; an open PORTING line.
+// checks decide.
 func TestTalkResolutionWithoutATmuxClientProvesNothing(t *testing.T) {
 	_, recipient, _ := requestIdentitiesFixture()
 	binding := core.Binding{ID: "owned-binding", IdentityID: recipient.ID, PaneID: "%7", PanePID: 20,

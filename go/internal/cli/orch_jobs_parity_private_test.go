@@ -20,7 +20,7 @@ import (
 )
 
 // TestOrchJobsAndReadsMatchNative pins native orch_command job writes and
-// reads (CLI-33): a job's add, list, show, pause, resume, reassign, edit
+// reads: a job's add, list, show, pause, resume, reassign, edit
 // and removal, each previewed and consented as native does, in JSON and
 // human form, on the config-write harness (private worlds, no tmux
 // server). Job UUIDs in id and jobId fields are numbered by first use; instants, digests and
@@ -659,7 +659,7 @@ func checkOrchTalkPages(t *testing.T, alice, bob, cara core.IdentityID, run func
 	return firstJSON + "\n" + secondJSON
 }
 
-// TestOrchJobSendMatchesNative pins native orch job send (CLI-33) to an
+// TestOrchJobSendMatchesNative pins native orch job send to an
 // owner with no binding, so the request is only queued: the preview, an
 // unknown and an ownerless job, a send under an exact operation id, its
 // receipt replay, and a second send. Request ids are numbered by first

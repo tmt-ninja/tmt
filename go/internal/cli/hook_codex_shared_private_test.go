@@ -137,7 +137,7 @@ IFS= read -r keep
 	} {
 		want := stage.output
 		if want == "" && stage.state == "running" {
-			// A committed start prints native SessionStart context (GO2-22).
+			// A committed start prints native SessionStart context.
 			want = wantWorkerStartContext(t, admitted.IdentityID, false)
 		}
 		if result := run(stage.name); result != want {

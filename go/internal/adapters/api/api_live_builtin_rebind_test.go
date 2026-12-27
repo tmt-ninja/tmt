@@ -16,7 +16,7 @@ import (
 
 // TestRememberedClaudeStartInBuiltInTerminalMatchesNative pins native
 // provider_hook_command.rs bind_remembered for a caller in a built-in
-// terminal (CLI-29b2): a Claude started by hand in the terminal's shell
+// terminal: a Claude started by hand in the terminal's shell
 // sends SessionStart. A session nobody remembers gets the unbound hint
 // (Caller::Unbound{marked: false}); the session saved Worker remembers
 // binds Worker to the terminal's pane on the pty host. A third row starts

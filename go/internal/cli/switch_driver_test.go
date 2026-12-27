@@ -21,8 +21,7 @@ import (
 // switch_refusals_preserve_the_selected_driver_options_and_actionable_remedy:
 // the retry repeats the driver, model, effort and channel choice, and
 // the channel refusal suggests the same launch without the channel. (The
-// launch_failure "old agent was stopped" wording belongs to the launch
-// effect, which the CLI-01 wiring ports.)
+// launch_failure "old agent was stopped" wording belongs to the launch effect.)
 func TestSwitchRefusalsPreserveSelectedDriverOptionsLikeNative(t *testing.T) {
 	model, effort := "model name", "high"
 	request := switchRequest{name: "-Saved agent", model: &model, effort: &effort, channel: channelRequired}
@@ -261,7 +260,7 @@ func TestSwitchLaunchFailureKeepsRemedyLikeNative(t *testing.T) {
 	}
 }
 
-// GO1-15 step 4: launchForeground reports its refusals through the plan's
+// A launch in launchForeground reports its refusals through the plan's
 // launchFailure (a switch), with the spawn state; without one (every other
 // launch) the refusal is unchanged. A switch is bound before the spawn
 // (run.rs:497) and Launched after it (run.rs:800).

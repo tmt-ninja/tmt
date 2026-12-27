@@ -17,7 +17,7 @@ import (
 
 // TestDefaultRootCutoverMatchesNative pairs how an ordinary command resolves
 // the DEFAULT Core root when the one-release cutover (native
-// config/rename.rs, CLI-48i) could apply: no TMT_HOME, TMT_GO_HOME or XDG_*
+// config/rename.rs) could apply: no TMT_HOME, TMT_GO_HOME or XDG_*
 // is set, only a private world HOME. Each row is a fresh world: nothing
 // there; the preferred former ~/.config/tmux-team; the legacy ~/.tmux-team;
 // a former database beside an existing current directory; an existing
@@ -68,7 +68,7 @@ func TestDefaultRootCutoverMatchesNative(t *testing.T) {
 		}},
 	}
 	// Each command family renders a refused discovery as its own native
-	// discover() site does (CLI-48i; go-3's site map in PORTING), every one in
+	// discover() site does, every one in
 	// a fresh preferred-former world.
 	families := [][]string{
 		{"ls", "--json"},
@@ -424,7 +424,7 @@ func TestExtensionInstallPathsBeforeTheDefaultRootCutover(t *testing.T) {
 // runs from a managed release, where the root's move is admitted instead of
 // refused. Each arm makes its own managed release offline: its own binary
 // packed as a private CLI archive and installed with the hidden
-// __native-install into <home>/prefix (CLI-48d; "managed" is decided from the
+// __native-install into <home>/prefix ("managed" is decided from the
 // running executable's place under an installed prefix,
 // native_install/managed.rs inspect, install.InspectNativeInstallation).
 // Then <home>/prefix/bin/tmt runs 'extension install ops --skills' from a
