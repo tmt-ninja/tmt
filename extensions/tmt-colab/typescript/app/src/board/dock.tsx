@@ -299,7 +299,7 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
   }, [open, ready]);
   if (!open) return null;
   const { conversation, aside, kept } = open;
-  const hands = conversation.key.startsWith('chat:') ? 'Give to agent' : 'Add to comment';
+  const hands = conversation.label === 'Chat' ? 'Give to agent' : 'Add to comment';
   const handOver = async (only: boolean) => {
     setAsking(false);
     const board = await ready!.give(only);

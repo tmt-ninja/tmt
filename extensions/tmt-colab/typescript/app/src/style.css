@@ -1086,7 +1086,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   [data-page-frame] .page-title-row[data-number] .page-title-number,
   .page-title-row[data-number]:has(> .page-header-actions) .page-title-number {
     min-height: 42px;
-    display: inline-flex;
+    display: flex;
     align-items: center;
     max-width: calc(100% - 132px);
   }

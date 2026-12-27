@@ -2,16 +2,18 @@
 import { Component, lazy, type ReactNode, Suspense, useEffect, useRef } from 'react';
 import { text } from '../strings.js';
 import {
+  chatOf,
   closeBoard,
   keepOpen,
   onPage,
+  setChat,
   type Show,
   tellMissed,
   useMissed,
   useOpenBoard,
 } from './boards.js';
 import { DrawOn } from './draw-on.js';
-import type { ThreadView } from '../thread-records.js';
+import { isChatThread, type ThreadView } from '../thread-records.js';
 
 const BoardDock = lazy(async () => {
   // A build gives the component its fonts (`board-assets.ts`). The dev server does not, and without
@@ -78,12 +80,18 @@ export function BoardPage({ page, archived }: { page: string; archived: boolean 
 
 export function Boards({
   page,
+  topic,
+  device,
   show,
   hide,
   archived,
   threads,
 }: {
   page: string;
+  /** The page is one topic of it, opened on its own (#9479). */
+  topic: string | undefined;
+  /** This browser's device: another one's Chat about the topic is not the Chat it writes in. */
+  device: string | undefined;
   show: Show;
   hide: () => void;
   archived: boolean | undefined;
@@ -93,16 +101,29 @@ export function Boards({
   const missed = useMissed();
   const latest = useRef({ show, hide });
   latest.current = { show, hide };
+  const threadsNow = useRef(threads);
+  threadsNow.current = threads;
   // Another page has other conversations, so its board does not stay open over this one.
   useEffect(
     () =>
       onPage(
         page,
-        (thread) => latest.current.show(thread),
+        (ref) =>
+          latest.current.show(
+            threadsNow.current?.some((one) => isChatThread(one) && one.ref.id === ref?.id)
+              ? undefined
+              : ref,
+          ),
         () => latest.current.hide(),
       ),
-    [page],
+    [page, topic],
   );
+  const own = threads?.find((one) => isChatThread(one) && one.ref.writer === device)?.ref;
+  const chat = topic ? own && `thread:${own.writer}:${own.id}` : chatOf(page).key;
+  useEffect(() => {
+    setChat(chat);
+    return () => setChat(undefined);
+  }, [chat]);
   const thread = threads?.find(
     ({ ref }) => open?.conversation.key === `thread:${ref.writer}:${ref.id}`,
   );
@@ -116,7 +137,8 @@ export function Boards({
         : undefined;
   return (
     <>
-      <DrawOn />
+      {/* Until this device's Chat about a topic has a message, there is no board to draw on. */}
+      {chat && <DrawOn />}
       {missed && (
         <p role="alert" className="board-opening board-missed">
           On the board that you closed: {missed}

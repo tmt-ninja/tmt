@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
+import type { NamedTopic } from '../src/bootstrap.js';
 import { documentIds, tabValue } from '../src/document-search.js';
 import { hostInShell } from '../src/entry.js';
 import { createAppRouter, shellLocation } from '../src/router.js';
@@ -23,7 +24,7 @@ let catalogs = 0;
 let stop: (() => void) | undefined;
 
 /** Opens an address as a fresh document does. `known` is the catalog the paired start hands over. */
-async function open(url: string, known = true) {
+async function open(url: string, known = true, topics?: readonly NamedTopic[]) {
   close();
   history.replaceState(history.state, '', url);
   hostInShell(new URL('/r/abcdefghijklmnop/x/colab/', location.href));
@@ -53,6 +54,15 @@ async function open(url: string, known = true) {
     reads.push(id);
     return { ...(await page(id, signal)), workNumber: numbers[id] };
   };
+  if (topics) {
+    transport.namedTopics = async () => ({ topics, more: false });
+    transport.namedPages = async (selector) => ({
+      pages: Object.entries(numbers).flatMap(([pageId, number]) =>
+        number === selector ? [{ pageId, deleted: false }] : [],
+      ),
+      more: false,
+    });
+  }
   reads = [];
   catalogs = 0;
   router = createAppRouter(transport, space, known ? listed : []);
@@ -203,4 +213,50 @@ it('an unknown number stays in the address and opens no page', async () => {
   await vi.waitFor(() => expect(router!.state.matches.at(-1)!.status).toBe('error'));
   expect(address()).toBe('/colab/p/W-999');
   expect(reads).toEqual([]);
+});
+
+// A project's letter can be T, so a work number can be a topic's code too (#9479).
+it('a number that a topic also has asks which, whatever this window has opened before', async () => {
+  const topic = {
+    pageId: notes,
+    topicId: thread,
+    code: 'T-1234',
+    title: 'A topic',
+    archived: false,
+  };
+  numbers[plan] = 'T-1234';
+  const asks = () =>
+    vi.waitFor(() => {
+      const match = router!.state.matches.at(-1)!;
+      expect([location.pathname, match.status, match.loaderData]).toMatchObject([
+        '/colab/p/T-1234',
+        'success',
+        { pages: [{ id: plan }], topics: [{ topicId: thread }] },
+      ]);
+    });
+  try {
+    for (const known of [true, false]) {
+      await open('/colab/p/T-1234', known, [topic]);
+      await asks();
+      expect(reads).toEqual([]);
+    }
+    // The page is known here, and still the address asks: on a link, after Back, and on a reload.
+    await router!.navigate({ to: '/pages/$pageId', params: { pageId: plan } });
+    await vi.waitFor(() => expect(shown()).toBe(plan));
+    await router!.navigate({ to: '/pages/$pageId', params: { pageId: plain } });
+    await at(`/colab/pages/${plain}`, plain);
+    await router!.navigate({ to: '/short/$prefix', params: { prefix: 'T-1234' }, search: {} });
+    await asks();
+    history.back();
+    await at(`/colab/pages/${plain}`, plain);
+    history.forward();
+    await asks();
+    await open(address(), true, [topic]);
+    await asks();
+    // Without such a topic the number opens its page.
+    await open('/colab/p/T-1234', true, []);
+    await at('/colab/p/T-1234', plan);
+  } finally {
+    numbers[plan] = 'W-116';
+  }
 });

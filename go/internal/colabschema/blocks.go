@@ -406,7 +406,7 @@ func ValidateBlocks(value any) error {
 		fields := block.(map[string]any)
 		props, _ := fields["props"].(map[string]any)
 		if code, ok := props["code"].(string); ok {
-			if !strings.HasPrefix(topicDigits(key), code[2:]) || codes[code] {
+			if !strings.HasPrefix(TopicDigits(key), code[2:]) || codes[code] {
 				return ErrInvalid
 			}
 			codes[code] = true
@@ -951,7 +951,8 @@ func validTopicCode(value any) bool {
 	return true
 }
 
-func topicDigits(id string) string {
+// TopicDigits are what a code of the topic starts with.
+func TopicDigits(id string) string {
 	return strings.ToUpper(strings.ReplaceAll(id, "-", ""))
 }
 
