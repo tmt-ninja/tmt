@@ -53,7 +53,7 @@ func (f *fixture) blocksRead(t *testing.T) (blocks, text int) {
 	t.Helper()
 	exe, err := os.Executable()
 	must(t, err)
-	must(t, ReadLocal(t.Context(), f.root, exe, func(o *page.Owner) error {
+	must(t, ReadLocal(WithDecodeTime(t.Context(), batchWait), f.root, exe, func(o *page.Owner) error {
 		v, err := o.Read(t.Context(), id(1))
 		if err != nil {
 			return err
@@ -233,12 +233,18 @@ func TestAPartFromSomeoneWhoOnlyReadsIsNotKept(t *testing.T) {
 	}
 }
 
+// batchWait is how long a large batch, and each decode for it, may take where
+// other tests need the processors too. What a decode may take as shipped has
+// tests of its own.
+const batchWait = colabdecoder.RaceScale * 30 * time.Second
+
 // batch is a batch of blocks from the command line beside the serve.
 func (f *fixture) batch(t *testing.T, ops []any) error {
 	t.Helper()
 	exe, err := os.Executable()
 	must(t, err)
-	_, err = Edit(t.Context(), f.root, exe, id(1), colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
+	must(t, f.owner.Decoder.SetDeadline(batchWait))
+	_, err = Edit(WithDecodeTime(t.Context(), batchWait), f.root, exe, id(1), colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
 		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
 	})
 	return err
@@ -254,11 +260,17 @@ func TestALargeBatchOfACommandIsStoredWhole(t *testing.T) {
 			// The tab reads meanwhile, as a browser does.
 			done := make(chan error, 1)
 			time.AfterFunc(0, func() { done <- f.batch(t, pastedBlocks(size.kb, size.blocks)) })
+			// The command says why it failed; the tab could only say that nothing came.
+			select {
+			case err := <-done:
+				must(t, err)
+			case <-time.After(batchWait):
+				t.Fatal("the command did not end")
+			}
 			// The page store takes it as one change, so a tab never shows a part of it.
 			if c := tab.changed(); len(c.Ops) != size.blocks {
 				t.Fatal(len(c.Ops))
 			}
-			must(t, <-done)
 			if blocks, _ := f.blocksRead(t); blocks != size.blocks {
 				t.Fatal(blocks)
 			}
