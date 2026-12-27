@@ -58,7 +58,7 @@ def skills(w):
     return found
 
 
-def start(w, core, own, pinned=False):
+def start(w, core, own, pinned=False, pin_all=False):
     """An account with the old release, as its installer and `tmt extension install` make it."""
     for name in PRODUCTS:
         os.unlink(f'{w.bin}/{name}')
@@ -71,7 +71,7 @@ def start(w, core, own, pinned=False):
         raise NotTested(f'the installer of {core}: {said[-600:]}')
     for name, version in own.items():
         w.must('extension', 'install', name, '--to', version, '--yes', *(['--skills'] if name == 'colab' else []), timeout=120)
-        if not (pinned and name == 'colab'):
+        if not (pinned and (pin_all or name == 'colab')):
             unpin(w, name)
     now = extensions(w)
     if {name: one['version'] for name, one in now.items()} != own or bool(now['colab']['pinned']) != pinned:
@@ -319,6 +319,39 @@ def interrupted(w):
     renamed(w)
     w.must('page', 'serve')
     same(w, made, before)
+
+
+INITIAL = {'ops':'0.1.0-alpha.496','remote':'0.1.0-alpha.484','digest':'0.1.0-alpha.169','colab':'0.1.0-alpha.817'}
+
+def require_mix(w, expected):
+    now=extensions(w)
+    if {k:(r['version'],r['pinned']) for k,r in now.items()} != {k:(v,v) for k,v in expected.items()}:
+        raise Failed('Unexpected inventory or pin: '+str(now))
+
+def core1000(w):
+    if not hosted():
+        raise NotTested('Disposable hosted runner only')
+    core = '5.0.0-alpha.1000'
+    start(w, '5.0.0-alpha.985', INITIAL, pinned=True, pin_all=True)
+    require_mix(w, INITIAL)
+    if w.must('--version').strip() != '5.0.0-alpha.985':
+        raise NotTested('Wrong starting core')
+    made, before = fill(w)
+    installer = w.root + '/core-install.sh'
+    code, out = w.run('curl', '-fsSL', f'{RELEASES}/v{core}/install.sh', '-o', installer, timeout=90)
+    if code:
+        raise NotTested(out[-500:])
+    code, out = w.run('sh', installer, '--no-setup', '--no-skill', timeout=180)
+    if code or w.must('--version').strip() != core:
+        raise Failed(out[-500:])
+    require_mix(w, INITIAL)
+    w.check('tmt-colab' in skills(w), 'Colab skill retained')
+    w.check(content(w, 'colab', made['pageId']) == before, 'page and store unchanged under new Core')
+    w.must('colab', 'stop')
+    w.must('colab', 'serve')
+    restored = until('Colab after restart', lambda: (now := content(w, 'colab', made['pageId']))['blocks'] and now, 30, fault=Failed)
+    w.check(restored == before, 'page and store unchanged after restart')
+    require_mix(w, INITIAL)
 
 
 if __name__ == '__main__':

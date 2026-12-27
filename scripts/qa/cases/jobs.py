@@ -244,4 +244,5 @@ def comes_back(stop):
 
 
 if __name__ == '__main__':
-    main({'comes-back': comes_back(signal.SIGKILL), 'comes-back-after-a-hang': comes_back(signal.SIGSTOP), 'clock-gone': says_so(signal.SIGKILL), 'clock-hangs': says_so(signal.SIGSTOP), 'clock-crashed': clock_crashed, 'board-closed': board_closed, 'restarted': restarted, 'upgraded': upgraded(True), 'upgraded-mid-turn': upgraded(False)}, __doc__)
+    from page_upgrade import core1000
+    main({'core1000': core1000, 'comes-back': comes_back(signal.SIGKILL), 'comes-back-after-a-hang': comes_back(signal.SIGSTOP), 'clock-gone': says_so(signal.SIGKILL), 'clock-hangs': says_so(signal.SIGSTOP), 'clock-crashed': clock_crashed, 'board-closed': board_closed, 'restarted': restarted, 'upgraded': upgraded(True), 'upgraded-mid-turn': upgraded(False)}, __doc__)
