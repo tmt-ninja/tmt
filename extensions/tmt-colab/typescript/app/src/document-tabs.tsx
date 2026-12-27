@@ -102,7 +102,7 @@ export function useDocumentTabs(
         const id = openPageId(toLocation.pathname);
         const { depth, blocks } = (id && leftPages.back(id)) || {};
         if (depth !== undefined) window.scrollTo(0, depth);
-        leftPages.routed();
+        leftPages.routed(id);
         // After a reload the page may still be on its way: it takes its place as it comes (#9599).
         const stands = blocks ? !depth || placeBack(blocks) : Math.abs(scrollY - (depth ?? 0)) < 1;
         if (id && stands) leftPages.placed(id);

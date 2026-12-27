@@ -23,7 +23,7 @@ export class LeftPages {
   #open = new Set<string>();
   #pages = new Map<string, LeftPage>();
   #back?: { id: string; page: LeftPage };
-  #routed = false;
+  #routed?: string;
 
   /** The pages that have a tab now. What was kept of any other goes. */
   open(ids: readonly string[]) {
@@ -43,21 +43,22 @@ export class LeftPages {
   reloaded(id: string, page: LeftPage) {
     this.#back = { id, page };
   }
-  /** The router has placed the window for the shown page, and does not move it any more. */
-  routed() {
-    this.#routed = true;
+  /** The router has placed the window for this page, and does not move it any more. It can say so of
+   * the page before while the next one is on its way: that one keeps its place. */
+  routed(id: string | undefined) {
+    this.#routed = id;
   }
   /** The page has come and stands in its place. Before the router's turn that is not final: the
    * place is kept for it. */
   placed(id: string) {
-    if (!this.#routed) return;
+    if (this.#routed !== id) return;
     this.take(id, 'depth');
     this.take(id, 'blocks');
   }
   /** Another page than the one pressed for is shown: nothing is given back. */
   shown(id: string | undefined) {
     if (this.#back?.id !== id) this.#back = undefined;
-    this.#routed = false;
+    this.#routed = undefined;
   }
   /** The person went on elsewhere since the press: the page may not take the keyboard from there, so
    * its selection and caret stay behind. */
@@ -103,12 +104,18 @@ export function keepForReload(id: string, { depth, blocks, frameHeight }: LeftPa
   }
 }
 
+/** The same address opened again keeps its history entry, yet it is an opening, not a reload. */
+const openedAnew = () =>
+  performance
+    .getEntriesByType('navigation')
+    .some((entry) => (entry as PerformanceNavigationTiming).type === 'navigate');
+
 /** Gives the reloaded page back as it was left, once. */
 export function takeReload(pages: LeftPages = leftPages) {
   try {
     const kept = sessionStorage.getItem(RELOAD);
     sessionStorage.removeItem(RELOAD);
-    if (!kept || namesPlace()) return;
+    if (!kept || openedAnew() || namesPlace()) return;
     const { key, id, blocks, ...page } = JSON.parse(kept);
     if (key !== (history.state as Entry)?.__TSR_key) return;
     pages.reloaded(id, {

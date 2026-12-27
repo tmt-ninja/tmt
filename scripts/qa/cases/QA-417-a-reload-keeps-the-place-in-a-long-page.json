@@ -8,7 +8,8 @@
   "steps": [
     "Open the page by its address with a work number, scroll to its middle with the wheel and reload, twice, at 1440 and 390 wide.",
     "Reload once more while its pictures come late.",
-    "Do the same on the HTML page. Open an address that names a block, scroll away and reload."
+    "Do the same on the HTML page. Open an address that names a block, scroll away and reload.",
+    "Open the page by its owner route, the Remote mount with #space= and &path= only, scroll to its middle and reload."
   ],
   "expect": [
     "The same block stands at the same height of the window, within 2 pixels, and no frame shows the top of the page first.",

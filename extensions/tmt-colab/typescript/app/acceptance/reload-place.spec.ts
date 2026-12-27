@@ -208,6 +208,20 @@ for (const [width, height] of [
       await page.reload();
       await expect(named).toBeInViewport();
 
+      // An owner route has the page itself in its fragment, which is no place in it.
+      const { spaceId } = await colab('show', plan.pageId);
+      await page.goto('about:blank');
+      await page.goto(`${door.mounts}colab/#space=${spaceId}&path=%2Fpages%2F${plan.pageId}`);
+      await expect(last).toBeAttached();
+      await settle(page);
+      expect(await depth()).toBe(0);
+      await wheelTo(120);
+      const routed = await top();
+      await page.reload();
+      await expect(last).toBeAttached();
+      await settle(page);
+      expect(Math.abs((await top()) - routed), 'owner route').toBeLessThanOrEqual(2);
+
       // A page of HTML.
       await page.goto(new URL(article.path, door.origin).href);
       const passage = page.frameLocator('.frame-host iframe').locator('#p30');
