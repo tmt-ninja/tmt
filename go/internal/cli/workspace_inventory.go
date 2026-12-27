@@ -20,7 +20,7 @@ import (
 func registerWorkspaceGrammar() {
 	command := grammar.child("workspace")
 	restore := command.child("restore")
-	restore.options = []string{"socket", "host", "expect", "layout-only", "fresh"}
+	restore.options = []string{"socket", "host", "expect", "layout-only", "fresh", "plan"}
 	restore.operands = []operandSpec{optional("snapshot")}
 	options = append(options,
 		optionSpec{name: "layout-only", help: "Create only the saved layout and plain shells"},

@@ -374,6 +374,34 @@ saved member does not run at the end, whatever the reason. A member that was rem
 failed and every member was reached. `--layout-only` does not apply to the built-in host:
 a snapshot of it is refused with the command that starts its members.
 
+## Combined restore preview
+
+`tmt workspace restore --plan --json [--host HOST]` reads the noninteractive
+[restore without options](#a-restore-without-options) before opening anything.
+It observes hosts and current members without upgrading the store, recording a
+choice, starting a session or asking for consent. No selector, `--socket`,
+`--fresh`, `--layout-only` or `--expect` accompanies this read.
+
+- `digest` is an opaque `plan:` token for this selection, destination, member
+  decisions, conversations and saved start options.
+- `hosts[]` lists `host`, `title`, `available` and, when unavailable, `reason`.
+- `members[]` lists each `identityId` once with `name`, `from`, `to` and
+  `outcome`. Both places contain `host` and `session`. An empty string means
+  there is no known host or session. A built-in member without a terminal uses
+  `headless`. Choosing `pty` explicitly gives it a terminal.
+- `starts` means eligible to start, `stays` keeps a running member where it is,
+  and `missing` gives the `reason` and `nextStep` for a member left out.
+- `plainWindows` counts planned windows without a member. `total` counts all
+  listed members and `truncated` is false.
+
+Confirm with `tmt workspace restore --expect DIGEST --json [--host HOST]`
+using the same destination. Under the restore lock TMT computes the plan again.
+A mismatch returns `WORKSPACE_PLAN_CHANGED` before any start. Preview again.
+A matching plan runs the normal launch checks and returns the same fields with
+`started`, `stayed` or `failed` per member. A failure includes the reason and
+a next step when known. The token never grants permission to omit start options.
+A bare 64-digit digest from `workspace show` continues to select one snapshot.
+
 ## A restore without options
 
 `tmt workspace restore` brings back everybody, each on the host and in the place where they were.
