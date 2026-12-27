@@ -39,6 +39,19 @@ export function rememberWindowPanel(value: WindowPanel | null) {
   }
 }
 
+/** At this width an open panel lies over the whole page. */
+const PANEL_COVERS = '(max-width: 760px)';
+const uncovers = new Set<() => void>();
+
+/** The reader goes on to a page or a place in one: what they opened is what they see, so on a phone
+ * the window's panel does not follow them there. `here` is a place on the page that is open, whose
+ * panel closes now; another page opens without one. Back, Forward and a reload keep the panel. */
+export function uncoverPage(here: boolean) {
+  if (typeof matchMedia !== 'function' || !matchMedia(PANEL_COVERS).matches) return;
+  rememberWindowPanel(null);
+  if (here) for (const uncover of uncovers) uncover();
+}
+
 /** A request for the Chat composer to take focus once the panel is open. */
 export interface ChatActivation {
   id: string;
@@ -87,6 +100,14 @@ export function usePagePanels(pageId: string, binding: unknown, embedded: boolea
         discussion: shown.current === 'comments' ? discussion.current : undefined,
       });
   }, [pageId, embedded]);
+
+  useEffect(() => {
+    if (embedded) return;
+    const uncover = () =>
+      setPanel((open) => (open === 'chat' || open === 'comments' ? null : open));
+    uncovers.add(uncover);
+    return () => void uncovers.delete(uncover);
+  }, [embedded]);
 
   const actions = useMemo(() => {
     function remember(value: WindowPanel | null) {

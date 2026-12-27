@@ -54,10 +54,10 @@ const pagesOf = (world: AcceptanceWorld) =>
       pages: { pageId: string; title: string; workNumber?: string }[];
     }
   ).pages;
-async function drawn(world: AcceptanceWorld, link: string) {
+async function drawn(world: AcceptanceWorld, link: string, width = 1440) {
   const { context } = await pairBrowser(world, 'ann', { talk: true });
   const page = await context.newPage();
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
   await page.goto(link);
   await page.getByRole('button', { name: /^Chat/ }).first().click();
   await button(page, 'Whiteboard').click();
@@ -203,6 +203,40 @@ test('a board that is kept has a page, a number and one drawing', async () => {
     });
   });
 });
+
+for (const width of [390, 1440])
+  test(`the page of a kept board is in sight as it opens at ${width}`, async () => {
+    test.setTimeout(120_000);
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const link = boardPage(world, door.address);
+      const ann = await drawn(world, link, width);
+      await areas(ann).click();
+      await ann.getByRole('textbox', { name: 'Name of the page' }).fill('Checkout, first idea');
+      await button(ann, 'Keep').click();
+      await ann.getByRole('link', { name: 'Open the page' }).click();
+      await expect(ann).toHaveTitle(/Checkout, first idea/);
+      await isOpen(ann);
+      for (const colorScheme of ['dark', 'light'] as const) {
+        if (!process.env.COLAB_CAPTURE_DIR) break;
+        await ann.emulateMedia({ colorScheme });
+        await ann.screenshot({
+          path: capturePath(`whiteboard-keep-opened-${width}-${colorScheme}.png`),
+          animations: 'disabled',
+        });
+      }
+      // A phone's Chat covers the whole page, so it stays behind; a wide screen keeps it beside.
+      const chat = ann.locator('.tmt-side-panel:visible');
+      await expect(chat).toHaveCount(width === 390 ? 0 : 1);
+      expect(await kinds(ann)).toEqual(['box']);
+      const seen = () =>
+        ann.locator('.board-surface').evaluate((board) => {
+          const { left, top, width, height } = board.getBoundingClientRect();
+          return board.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+        });
+      await expect.poll(seen).toBe(true);
+    });
+  });
 
 test('a serve that is killed while a board is kept leaves one board and at most one page', async () => {
   test.setTimeout(240_000);
