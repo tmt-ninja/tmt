@@ -94,14 +94,15 @@ export function readPlaces(): BlockPlaces | undefined {
 }
 
 /** Puts the block that the page was left with back in its place in the window. */
-export function placeBack(places: BlockPlaces) {
+export function placeBack(places: BlockPlaces): boolean {
   const body = shown?.body();
-  if (!body) return;
+  if (!body) return false;
   const drawn = new Map(rows(body).map((node) => [node.dataset.blockId!, node]));
   const now = anchorNow(places, (id) => drawn.has(id));
-  if (!now) return;
+  if (!now) return false;
   const delta = drawn.get(now.id)!.getBoundingClientRect().top - now.top;
   if (delta) scrollBy({ top: delta, behavior: 'instant' });
+  return true;
 }
 
 export const LATER = 'tmt-block-later';
@@ -274,6 +275,16 @@ export function useLaterBlocks(
       removeEventListener('scroll', near);
     };
   }, [open, root]);
+
+  // Blocks that came after the router placed the page go to their place before they are painted. In
+  // the same commit the router still comes after this, and takes the place then.
+  useLayoutEffect(() => {
+    const left = pageId ? leftPages.back(pageId) : undefined;
+    if (left?.blocks && left.depth) placeBack(left.blocks);
+  }, [pageId]);
+  useEffect(() => {
+    if (pageId) leftPages.placed(pageId);
+  }, [pageId]);
 
   // One piece, a frame, the next piece: below the window first, then above it.
   useEffect(() => {
