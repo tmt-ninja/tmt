@@ -158,6 +158,8 @@ test('a file sealed under an earlier epoch says it is being secured and stays av
   // The page's epoch advances: each file stays listed and downloadable, and says so itself.
   await page.evaluate(async (path) => (await import(path)).rotateEpoch(), fixture);
   await expect(rows).toHaveCount(names.length);
+  // One label per file: the rows below would accept a second one.
+  await expect(panel.getByText(text.filesResealing)).toHaveCount(names.length);
   for (const [index, name] of names.entries()) {
     await expect(rows.nth(index)).toContainText(name);
     await expect(rows.nth(index)).toContainText(text.filesResealing);
