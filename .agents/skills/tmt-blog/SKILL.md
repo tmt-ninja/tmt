@@ -28,7 +28,7 @@ Read before you start:
 4. **Pictures.** Pick the two to four facts that are easier to see than to read, and draw those. The rest stays text or a list.
 5. **Cut.** Remove what the reader already knows, what is said twice, and captions that explain an obvious drawing.
 6. **Check.** Every number against its source, every link, both widths, then the list below.
-7. **Owner.** Show Ben a local or Colab preview. He approves each post's exact content; publishing needs his explicit word.
+7. **Owner.** Show Ben a preview locally or in Pages. He approves each post's exact content; publishing needs his explicit word.
 
 ## Before you show it
 

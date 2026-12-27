@@ -16,9 +16,9 @@ import { useStrings } from "../lang/useStrings";
 import { themeAtom } from "../state/theme";
 import { SiteHeader, SiteFooter } from "../shared/SiteChrome.js";
 import { landingChrome } from "../shared/landing-chrome.js";
-import "./colab-landing.css";
+import "./page-landing.css";
 
-// The feature sections, in order; their words are `colabLanding.features` in the strings.
+// The feature sections, in order; their words are `pageLanding.features` in the strings.
 const features = ["annotate", "agents", "collaborate", "organize"] as const;
 const featureVisuals = {
   annotate: AnnotationVisual,
@@ -355,20 +355,20 @@ function OrganizationVisual() {
   );
 }
 
-// The install commands, in order; their labels are `colabLanding.install.steps` in the strings.
+// The install commands, in order; their labels are `pageLanding.install.steps` in the strings.
 const install = [
   "curl -fsSL https://github.com/pj-tmt/tmt/releases/latest/download/install.sh | sh",
-  "tmt extension install colab --skills",
-  "tmt colab serve",
-  'tmt colab page create --title "Launch plan" --layout column',
+  "tmt extension install page --skills",
+  "tmt page serve",
+  'tmt page create --title "Launch plan" --layout column',
 ];
 
-export function ColabLanding() {
-  const { colabLanding: words } = useStrings();
-  const chrome = landingChrome("~/colab");
+export function PagesLanding() {
+  const { pageLanding: words } = useStrings();
+  const chrome = landingChrome("~/page");
   const [theme, setTheme] = useAtom(themeAtom);
   return (
-    <div className="colab-landing">
+    <div className="page-landing">
       <SiteHeader config={chrome}>
         <button
           type="button"

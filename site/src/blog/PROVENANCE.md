@@ -15,7 +15,7 @@ served as pose references and were redrawn by hand. The way to draw more of it i
   squad's own Lottie exports. The player is our own code; no Lottie runtime ships.
 - `site/src/blog/mark.svg` is the hand-built Wrapped ninja selected by Ben for #5945.
   Its hood, rounded terminal prompt, oval face and scarf were redrawn from the
-  selected image-generation concept and refined in the shared Colab page. The
+  selected image-generation concept and refined on the shared page. The
   fixed rice-paper fill makes the external SVG visible on the dark blog header.
   Its square viewBox adds the equivalent of #5979's 11.5-unit inset around a
   73-unit artwork viewport in a 96-unit tile (Ben's 12% choice, #5983). The
@@ -44,7 +44,7 @@ served as pose references and were redrawn by hand. The way to draw more of it i
   - `what-one-percent-buys.png`: `8d5c4683e50c73e423292371230f6206043dd6b3b801a37d4e8e0ae7e97d79cd`
   - `when-should-you-wake-an-agent.png`: `f1b0f008e1d8013cad350f341ff2a89e44581d3e3181c2b435a547443d901baa`
 
-The Colab landing loads canonical design tokens but uses its own layout CSS, and it shares
+The landing page for Pages loads canonical design tokens but uses its own layout CSS, and it shares
 the prefixed chrome tokens with Home. The blog and team site use neither. Builds never fetch
 another repository.
 

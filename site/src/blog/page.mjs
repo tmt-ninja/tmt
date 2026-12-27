@@ -26,7 +26,7 @@ const execute = promisify(execFile);
 export async function tmt(...args) {
   const executable = process.env.TMT_EXECUTABLE || "tmt";
   try {
-    const { stdout } = await execute(executable, ["colab", ...args, "--json"], {
+    const { stdout } = await execute(executable, ["page", ...args, "--json"], {
       timeout: 30_000,
       maxBuffer: 10 * 1024 * 1024,
     });
@@ -37,7 +37,7 @@ export async function tmt(...args) {
       detail = JSON.parse(error.stdout).error?.message ?? detail;
     } catch {}
     throw new Error(
-      `Colab command failed (${executable}): ${detail}. Verify the native CLI with tmt colab --help, or set TMT_EXECUTABLE to its absolute path. Do not fall back to the retired runtime.`,
+      `Pages command failed (${executable}): ${detail}. Verify the native CLI with tmt page --help, or set TMT_EXECUTABLE to its absolute path. Do not fall back to the retired runtime.`,
       { cause: error },
     );
   }
@@ -64,7 +64,6 @@ export async function draft({ root, sourcePath, meta, call = tmt }) {
   const path = join(directory, randomUUID() + ".html");
   await writeFile(path, source, { mode: 0o600, flag: "wx" });
   const created = await call(
-    "page",
     "create",
     "--title",
     meta.title,
@@ -79,20 +78,20 @@ export async function draft({ root, sourcePath, meta, call = tmt }) {
     "--strict",
   );
   if (!uuid.test(created.pageId))
-    throw new Error("Uncertain Colab creation; inspect page list before retrying");
+    throw new Error("The page may have been created. Check the page list before retrying.");
   await call("project", "add", created.pageId, "blog");
   return created;
 }
 
 export async function capture(pageId, call = tmt) {
-  const snapshot = await call("page", "read", pageId);
+  const snapshot = await call("read", pageId);
   if (
     snapshot.pageId !== pageId ||
     typeof snapshot.revision !== "string" ||
     typeof snapshot.source !== "string" ||
     typeof snapshot.epoch !== "string"
   )
-    throw new Error("Invalid Colab source response");
+    throw new Error("Invalid page source response");
   const raw = articleFromSource(snapshot.source);
   const references = new Set();
   walk(parse(raw), (node) => {
@@ -106,7 +105,7 @@ export async function capture(pageId, call = tmt) {
     for (const reference of references) {
       const attachmentId = reference?.replace(/^colab-attachment:/, "");
       if (!reference?.startsWith("colab-attachment:") || !uuid.test(attachmentId))
-        throw new Error("Use full verified Colab attachment IDs for images");
+        throw new Error("Use full verified Pages attachment IDs for images");
       const image = await call("attachment", "read", pageId, attachmentId, "--output", temporary);
       if (
         typeof image.path !== "string" ||
@@ -220,7 +219,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     });
   else
     throw new Error(
-      "Usage: pnpm blog:colab draft source.html metadata.json | pnpm blog:colab import PAGE_UUID metadata.json APPROVED_BY INSTRUCTION",
+      "Usage: pnpm blog:page draft source.html metadata.json | pnpm blog:page import PAGE_UUID metadata.json APPROVED_BY INSTRUCTION",
     );
   console.log(stableJson(result));
 }

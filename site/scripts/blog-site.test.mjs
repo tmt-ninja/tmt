@@ -23,7 +23,7 @@ const meta = {
 const site = {
   title: "TMT Journal",
   description: "Notes",
-  published: { product: false, journal: true, colab: false, github: true },
+  published: { product: false, journal: true, page: false, github: true },
 };
 const origin = "https://example.com";
 test("blog URLs derive from the site base and escape metadata", () => {
@@ -189,7 +189,7 @@ test("generation validates the actual root's committed stats before writing outp
 
 test("blog chrome requires explicit publication decisions from build configuration", () => {
   const location = locationConfig({ base: "/" });
-  for (const published of [undefined, {}, { ...site.published, colab: "false" }])
+  for (const published of [undefined, {}, { ...site.published, page: "false" }])
     assert.throws(
       () =>
         layout({
