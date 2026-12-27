@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Push cuts have hourly admission; schedule and owner dispatch retain their modes.
+// Cuts after a green main run have hourly admission; schedule and owner dispatch retain their modes.
 // Publication authorization remains in the native gates and the release skill.
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -31,7 +31,7 @@ function requireMain(ref) {
   }
 }
 
-/** `dryRun` is the dispatch input; it is unset on push and schedule. */
+/** `dryRun` is the dispatch input; it is unset on the other events. */
 export function releaseMode({ event, ref, dryRun }) {
   if (event === 'workflow_dispatch') {
     if (dryRun !== 'true' && dryRun !== 'false') {
@@ -41,11 +41,11 @@ export function releaseMode({ event, ref, dryRun }) {
     requireMain(ref);
     return { live: true, reason: 'a live run was requested' };
   }
-  if (event === 'schedule' || event === 'push') {
+  if (event === 'schedule' || event === 'workflow_run') {
     requireMain(ref);
     return {
       live: true,
-      reason: event === 'schedule' ? 'hourly cuts and recovery' : 'push cadence elapsed',
+      reason: event === 'schedule' ? 'hourly cuts and recovery' : 'cadence elapsed',
     };
   }
   throw new Error(`A release run does not start on the ${event} event.`);
@@ -232,8 +232,8 @@ function pendingDeferred(history, dispatchedId, lastRead = false) {
 export async function enqueueDeferred(input, execute = runPackedCommand, delay = pause) {
   const { event, ref, runId, attempt, now = Date.now() } = input;
   requireMain(ref);
-  if (event !== 'push' || !POSITIVE_ID.test(attempt ?? ''))
-    throw new Error('Only a main push with an exact attempt can enqueue a deferred release.');
+  if (event !== 'workflow_run' || !POSITIVE_ID.test(attempt ?? ''))
+    throw new Error('Only a green main run with an exact attempt can enqueue a deferred release.');
   const history = releaseHistory({ ...input, now }, execute);
   requireDeferredEnvironment(history);
   const pending = pendingDeferred(history);
@@ -291,23 +291,23 @@ export function resumeDeferred(input, execute = runPackedCommand) {
     current.display_title !== `Release cut (deferred ${origin})`
   )
     throw new Error('Deferred release run does not match its origin.');
-  const push = history.api(`actions/runs/${originId}/attempts/${originAttempt}`);
+  const first = history.api(`actions/runs/${originId}/attempts/${originAttempt}`);
   if (
-    String(push?.id) !== originId ||
-    String(push.run_attempt) !== originAttempt ||
-    push.path !== WORKFLOW_PATH ||
-    push.event !== 'push' ||
-    push.head_branch !== 'main' ||
-    push.status !== 'completed' ||
-    push.conclusion !== 'success'
+    String(first?.id) !== originId ||
+    String(first.run_attempt) !== originAttempt ||
+    first.path !== WORKFLOW_PATH ||
+    first.event !== 'workflow_run' ||
+    first.head_branch !== 'main' ||
+    first.status !== 'completed' ||
+    first.conclusion !== 'success'
   )
-    throw new Error('Deferred release origin is not a successful main push attempt.');
-  const job = cutJob(history, push);
+    throw new Error('Deferred release origin is not a successful main attempt.');
+  const job = cutJob(history, first);
   const mode = job?.steps.filter((step) => step.name === MODE_STEP);
   const admission = job?.steps.filter((step) => step.name === LIVE_ADMISSION);
   const enqueue = job?.steps.filter((step) => step.name === ENQUEUE_STEP);
   const skippedAt = Date.parse(mode?.[0]?.completed_at);
-  const created = Date.parse(push.created_at);
+  const created = Date.parse(first.created_at);
   const dispatchedAt = Date.parse(current.created_at);
   if (
     job?.conclusion !== 'success' ||
@@ -327,7 +327,7 @@ export function resumeDeferred(input, execute = runPackedCommand) {
     throw new Error('Deferred release origin has no successful cadence-skip evidence.');
   if (now - skippedAt < CADENCE_MS)
     throw new Error('Deferred release resumed before the 55-minute cadence floor.');
-  // Leave a full cadence window in which a later push can see this run's admission.
+  // Leave a full cadence window in which a later run can see this run's admission.
   if (now - created >= HISTORY_WINDOW_MS - CADENCE_MS)
     throw new Error('Deferred release origin is too old for the bounded cadence history.');
 
@@ -339,7 +339,7 @@ export function resumeDeferred(input, execute = runPackedCommand) {
     throw new Error('Deferred release origin or dispatch is missing from cadence history.');
   for (const run of runs) {
     if (String(run.id) === runId) continue;
-    if (!['push', 'schedule', 'workflow_dispatch'].includes(run.event)) continue;
+    if (!['workflow_run', 'schedule', 'workflow_dispatch'].includes(run.event)) continue;
     if (run.event === 'workflow_dispatch' && run.display_title === 'Release cut (dry dispatch)')
       continue;
     const lastAttempt = attemptCount(run);
@@ -358,17 +358,17 @@ export function resumeDeferred(input, execute = runPackedCommand) {
       if (at !== undefined && at >= skippedAt) return { live: false, reason: 'superseded' };
     }
   }
-  return { live: true, reason: 'deferred push cadence elapsed' };
+  return { live: true, reason: 'deferred cadence elapsed' };
 }
 
 /** REST run titles distinguish dry/live inputs; deferred cuts use their actual admission time. */
-export function pushCadence(input, execute = runPackedCommand) {
+export function mainCadence(input, execute = runPackedCommand) {
   const { runId, now = Date.now() } = input;
   try {
     const history = releaseHistory({ ...input, now }, execute);
     for (const run of history.runs()) {
       if (String(run.id) === runId) continue;
-      if (!['push', 'schedule', 'workflow_dispatch'].includes(run.event)) continue;
+      if (!['workflow_run', 'schedule', 'workflow_dispatch'].includes(run.event)) continue;
       if (isDeferred(run)) {
         if (NOT_STARTED.includes(run.status) && attemptCount(run) === 1) continue;
         const admission = deferredAdmission(history, run);
@@ -387,17 +387,17 @@ export function pushCadence(input, execute = runPackedCommand) {
           throw new Error(`Recent dispatch ${run.id} has no dry/live mode evidence.`);
         live = true;
       }
-      if (run.event === 'push') {
+      if (run.event === 'workflow_run') {
         live = cutJob(history, run)?.steps.some(
           (step) => step.name === LIVE_ADMISSION && step.conclusion === 'success'
         );
       }
       if (live) return { live: false, reason: 'cadence' };
     }
-    return { live: true, reason: 'push cadence elapsed' };
+    return { live: true, reason: 'cadence elapsed' };
   } catch (error) {
     throw new Error(
-      `Release cadence history unavailable; refusing live push cut: ${error.message}`,
+      `Release cadence history unavailable; refusing live main cut: ${error.message}`,
       { cause: error }
     );
   }
@@ -426,8 +426,8 @@ async function main(environment) {
     ref: environment.REF,
     dryRun: environment.DRY_RUN,
   });
-  if (environment.EVENT === 'push') {
-    mode = pushCadence(input);
+  if (environment.EVENT === 'workflow_run') {
+    mode = mainCadence(input);
   } else if (environment.DEFERRED_ORIGIN) {
     requireMain(input.ref);
     if (
