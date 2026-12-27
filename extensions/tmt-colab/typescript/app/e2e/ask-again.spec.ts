@@ -39,7 +39,6 @@ for (const surface of ['chat', 'thread'])
       await again.focus();
       await expect(again).toBeFocused();
       await expect(again).toHaveAccessibleName(surface === 'chat' ? 'Retry' : 'Ask again');
-      await expect(again).toHaveAccessibleName(/^(?:Ask again|Retry)$/);
       await again.press('Enter');
       await expect
         .poll(async () => (await run(page, 'proof')).sends.length)
