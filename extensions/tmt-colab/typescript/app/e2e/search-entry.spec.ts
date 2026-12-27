@@ -142,7 +142,7 @@ test('a Colab page opens through Colab navigation, never the host route', async 
   await opener(page).click();
   await expect(options(page).filter({ hasText: 'Alpha brief' })).toHaveAttribute(
     'href',
-    '/colab/p/c0000001-1111-4111-8111-000000000001',
+    '/page/c0000001-1111-4111-8111-000000000001',
   );
   await expect(options(page).filter({ hasText: 'Home' })).toHaveAttribute('href', '/home/');
 });
@@ -158,7 +158,7 @@ test('the project filter scopes Colab only and the text names projects and modul
     'Project · 2 pages',
   );
   await options(page).last().click();
-  expect((await proof(page)).went).toEqual(['/colab/?scope=design']);
+  expect((await proof(page)).went).toEqual(['/page/?scope=design']);
   await opener(page).click();
   await dialog(page).getByRole('button', { name: 'Filter search by project', exact: true }).click();
   await page.getByRole('menuitemcheckbox', { name: 'ops', exact: true }).click();

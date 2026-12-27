@@ -28,7 +28,7 @@ test('Remote keeps concurrent sessions per device and reports the evicted limit'
     const door = await startDoor(world);
     await world.startAgent('ask-recipient');
     const browser = await pairBrowser(world, 'one-device');
-    await browser.context.route('**/colab/assets/*.js', (route) => route.abort());
+    await browser.context.route('**/page/assets/*.js', (route) => route.abort());
     const tabs = await Promise.all(Array.from({ length: 9 }, () => browser.context.newPage()));
     for (const tab of tabs) await tab.goto(`${door.mounts}colab/`);
 

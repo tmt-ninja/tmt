@@ -61,7 +61,7 @@ func TestServedBytesTypesPolicyAndSharedPresentation(t *testing.T) {
 			t.Error(path, h)
 		}
 	}
-	for _, path := range []string{"/", "/settings", "/settings/", "/remote", "/remote/", "/remote/overview", "/remote/members", "/remote/my-devices", "/remote/settings", "/digest", "/digest/", "/colab/p/abcd?open=1", "/colab/pages/abcd?read=%26tmt-session%3Dopaque", "/colab/pages/abcd?project=%5B%22Q4+plan*%28a%29%21%7E%22%5D", "/colab/p/W-116", "/remote/pair", "/read/abcd", "/p/abc", "/p/a-0", "/p/1-1", "/pair/join"} {
+	for _, path := range []string{"/", "/settings", "/settings/", "/remote", "/remote/", "/remote/overview", "/remote/members", "/remote/my-devices", "/remote/settings", "/digest", "/digest/", "/page/abcd?open=1", "/page/abcd?read=%26tmt-session%3Dopaque", "/page/abcd?project=%5B%22Q4+plan*%28a%29%21%7E%22%5D", "/page/W-116", "/remote/pair", "/read/abcd", "/p/abc", "/p/a-0", "/p/1-1", "/pair/join"} {
 		status, want, policy := 200, shellPage, ShellPolicy
 		switch path {
 		case "/remote/pair":
@@ -90,7 +90,20 @@ func TestRedirectsAndRetiredRoutes(t *testing.T) {
 	start(t, d, s)
 	// Work numbers are syntax only: an issued and a never-issued number get
 	// the same 308, since the door has no page catalog to look them up in.
-	for path, location := range map[string]string{"/pair?code=secret": "/remote/pair", "/p/abcd?open=%2F": "/colab/p/abcd?open=%2F", "/p/W-7": "/colab/p/W-7", "/p/w-7": "/colab/p/w-7", "/p/ZZZZZZ-999999": "/colab/p/ZZZZZZ-999999"} {
+	for path, location := range map[string]string{
+		"/colab":                     "/page/",
+		"/colab/":                    "/page/",
+		"/colab/p/W-7?read=%2f%2F":   "/page/W-7?read=%2f%2F",
+		"/colab/pages/abcd?x=1&y=2":  "/page/abcd?x=1&y=2",
+		"/colab/work/list?scope=a+b": "/page/work/list?scope=a+b",
+		"/colab/short/1234abcd":      "/page/1234abcd",
+		"/colab/pages/a/b":           "/page/pages/a/b",
+		"/pair?code=secret":          "/remote/pair",
+		"/p/abcd?open=%2F":           "/page/abcd?open=%2F",
+		"/p/W-7":                     "/page/W-7",
+		"/p/w-7":                     "/page/w-7",
+		"/p/ZZZZZZ-999999":           "/page/ZZZZZZ-999999",
+	} {
 		for _, method := range []string{"HEAD", "GET"} {
 			h, b := split(t, exchange(t, d, request(d, method, path, "", ""), 308))
 			if b != "" || !strings.Contains(h, "location: "+location+"\r\n") || strings.Contains(h, "secret") {
@@ -111,13 +124,13 @@ func TestMountLookupAndPublicOfferLifetime(t *testing.T) {
 	s.Pages.WithPairing(service)
 	start(t, d, s)
 	fields := "Origin: " + d.Origin + "\r\n"
-	for _, path := range []string{"/colab", "/colab/pages/abcd?x=y", prefix + "/x/colab/", "/design", "/unknown", "/settings"} {
+	for _, path := range []string{"/colab", "/page/abcd?x=y", prefix + "/x/colab/", "/design", "/unknown", "/settings"} {
 		_, b := split(t, exchange(t, d, request(d, "POST", "/sdk/mount", fields+jsonType, `{"path":"`+path+`"}`), 200))
 		var v map[string]any
 		if json.Unmarshal([]byte(b), &v) != nil || v["machineId"] != "machine" || v["windowId"] != "window" || v["address"] != d.Origin+prefix || len(v) != 5 {
 			t.Fatal(b)
 		}
-		if strings.Contains(path, "colab") {
+		if strings.Contains(path, "colab") || strings.HasPrefix(path, "/page/") {
 			if v["extension"] != "colab" || v["mount"] != prefix+"/x/colab/" {
 				t.Error(b)
 			}

@@ -35,7 +35,7 @@ describe('untrusted page link admission', () => {
       kind: 'internal',
       route: '/short/20000000',
       anchor: 'details',
-      label: '/p/20000000#details',
+      label: '/page/20000000#details',
     });
     expect(classifyPageLink('/p/20000000', base, space)).toMatchObject({
       kind: 'internal',
@@ -50,7 +50,11 @@ describe('untrusted page link admission', () => {
     ).toMatchObject({ kind: 'internal', route: `/pages/${page}`, anchor: 'details' });
   });
   it('routes the app short location only inside the one TMT web app', () => {
-    for (const href of ['/colab/p/20000000#details', '/p/20000000#details'])
+    for (const href of [
+      '/page/20000000#details',
+      '/colab/p/20000000#details',
+      '/p/20000000#details',
+    ])
       expect(classifyPageLink(href, base, space, true)).toMatchObject({
         kind: 'internal',
         route: '/short/20000000',

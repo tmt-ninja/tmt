@@ -124,7 +124,7 @@ test('Related links a team Work page and its sub-lead in both directions (#7314 
     await expect(related.getByRole('link')).toHaveAccessibleName('Side panel and Chat Sub-page');
     // The team tree follows the shared Work header: 24 px below the pill on desktop
     // and flush with the bottom of the bar on a phone.
-    await page.goto(new URL('/colab/?view=team', page.url()).href);
+    await page.goto(new URL('/page/?view=team', page.url()).href);
     const tree = page.locator('[data-team-tree]');
     await expect(tree.locator('.team-work-name > a')).toHaveText(['tmt-gui']);
     for (const width of [1440, 390])
@@ -309,7 +309,7 @@ test('#7570 Back from a Related page restores the exact scroll position through 
     const origin = createPage(
       world,
       'Reading list',
-      `<a href="/p/${target.pageId}">Notes</a>${'<p>Reading list entry</p>'.repeat(100)}`,
+      `<a href="/page/${target.pageId}">Notes</a>${'<p>Reading list entry</p>'.repeat(100)}`,
     );
     const door = await startDoor(world);
     const browser = await pairBrowser(world, 'related-owner');

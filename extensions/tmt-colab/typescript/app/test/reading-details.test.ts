@@ -339,7 +339,7 @@ it('reads a moved page again, and sends a change of the exclusions once (#9224)'
     const facts = { pageId, known: true, state: 'working', pulls: [], activity: null, asOfMs: 0 };
     return Promise.resolve(new Response(status === 200 ? JSON.stringify(facts) : '', { status }));
   });
-  const mount = new URL('https://example.test/colab/');
+  const mount = new URL('https://example.test/page/');
   try {
     expect((await readWorkFacts(mount, pageId)).state).toBe('working');
     expect(sent).toBe(2);

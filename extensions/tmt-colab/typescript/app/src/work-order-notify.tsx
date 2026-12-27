@@ -1,3 +1,4 @@
+import { pageHome } from '@tmt/browser-ui/shell';
 import {
   Button,
   Checkbox,
@@ -29,7 +30,7 @@ export function WorkOrderNotify({
   const [talkDenied, setTalkDenied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const url = new URL('/colab/', window.location.origin);
+  const url = new URL(pageHome, window.location.origin);
   url.searchParams.set('view', 'pages');
   url.searchParams.set('project', project);
   url.searchParams.set('order', 'true');

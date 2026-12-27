@@ -29,7 +29,7 @@ export function storedListSearch(state: unknown): string {
 }
 
 /**
- * The public address names the list as `/colab/?work=list` and no more, so its tab and filters have no place
+ * The public address names the list as `/page/?work=list` and no more, so its tab and filters have no place
  * in it. Each entry keeps them in its own state instead: Back, Forward and a reload return to the
  * list as it was left, and a fresh visit to the bare list still opens the default tab.
  */

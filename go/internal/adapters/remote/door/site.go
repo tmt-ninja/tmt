@@ -119,7 +119,7 @@ func (s *Site) Admit(r *http.Request) (int, *Reply) {
 			if !s.cfg.OwnerOnly || r.Method != "GET" || Upgrade(r) {
 				return s.Routes.Admit(r)
 			}
-			return 0, &Reply{Status: http.StatusFound, Header: [][2]string{{"location", "/colab/"}}}
+			return 0, &Reply{Status: http.StatusFound, Header: [][2]string{{"location", s.shell.pageRoot(r.Context()) + "/"}}}
 		case n.Prefix + "/join":
 			if r.Method != "GET" || Upgrade(r) || foreign(r, n.Origin) {
 				return 0, Empty(403)
@@ -285,7 +285,7 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case PageServes(p):
-		respond(w, s.Pages.serve(r, body, s.extension))
+		respond(w, s.Pages.serve(r, body, s.extension, s.shell))
 	case s.ExtraAppRoute(p):
 		respond(w, page("text/html; charset=utf-8", shellPage, ShellPolicy))
 	default:

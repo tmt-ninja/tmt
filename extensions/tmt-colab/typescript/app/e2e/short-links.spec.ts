@@ -138,14 +138,14 @@ test('public aliases resolve a freshly loaded catalog and disambiguate without a
   await expect(
     page.frameLocator('iframe').getByRole('heading', { name: 'Original content' }),
   ).toBeVisible();
-  await expect(page).toHaveURL(/\/p\/12345678-0$/);
+  await expect(page).toHaveURL(/\/page\/12345678-0$/);
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Choose a page' })).toBeVisible();
   await page.getByRole('link', { name: /Later proposal/ }).click();
   await expect(
     page.frameLocator('iframe').getByRole('heading', { name: 'Later content' }),
   ).toBeVisible();
-  await expect(page).toHaveURL(/\/p\/12345678-1$/);
+  await expect(page).toHaveURL(/\/page\/12345678-1$/);
 });
 test('a unique public alias resolves after startup without turning the address into a full page route', async ({
   page,
@@ -158,7 +158,7 @@ test('a unique public alias resolves after startup without turning the address i
   await expect(
     page.frameLocator('iframe').getByRole('heading', { name: 'Original content' }),
   ).toBeVisible();
-  await expect(page).toHaveURL(/\/p\/12345678$/);
+  await expect(page).toHaveURL(/\/page\/12345678$/);
 });
 for (const collision of [false, true])
   test(`a public reading hint survives ${collision ? 'the prefix chooser' : 'unique prefix resolution'} and only highlights its passage`, async ({
@@ -177,7 +177,9 @@ for (const collision of [false, true])
     }
     const frame = page.frameLocator('#short-fixture iframe');
     await expect(frame.getByRole('heading', { name: 'Recommended passage' })).toBeVisible();
-    await expect(page).toHaveURL(new RegExp(`/p/12345678${collision ? '-0' : ''}#read=${read}$`));
+    await expect(page).toHaveURL(
+      new RegExp(`/page/12345678${collision ? '-0' : ''}#read=${read}$`),
+    );
     await expect
       .poll(() => frame.locator('body').evaluate(() => CSS.highlights.has('colab-reading')))
       .toBe(true);

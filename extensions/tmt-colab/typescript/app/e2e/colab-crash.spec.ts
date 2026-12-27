@@ -47,7 +47,7 @@ const slot = (page: Page) =>
 
 test('a route that throws keeps Colab’s header in the host’s header slot', async ({ page }) => {
   await start(page);
-  await call(page, 'mountModule', '/colab/', true);
+  await call(page, 'mountModule', '/page/', true);
   await expect(page.getByRole('alert')).toContainText('Page unavailable');
   // The header is in the host's bar, once, and not inside the content area.
   expect(await slot(page)).toMatchObject({ barHeaders: 1, mainHeaders: 0 });
@@ -56,10 +56,10 @@ test('a route that throws keeps Colab’s header in the host’s header slot', a
 
 test('leaving a crashed route and coming back mounts a clean root', async ({ page }) => {
   await start(page);
-  await call(page, 'mountModule', '/colab/', true);
+  await call(page, 'mountModule', '/page/', true);
   await expect(page.getByRole('alert')).toBeVisible();
   await call(page, 'unmountModule');
-  await call(page, 'mountModule', '/colab/');
+  await call(page, 'mountModule', '/page/');
   await expect(page.getByRole('alert')).toHaveCount(0);
   await expect.poll(async () => (await slot(page)).barHeaders).toBe(1);
 });
@@ -89,7 +89,7 @@ test('Try again that fails again stays on the error view', async ({ page }) => {
 
 test('inside the TMT app a crash keeps the rail and the header bar', async ({ page }) => {
   await start(page);
-  await call(page, 'mountHostApp', '/colab/', 'route');
+  await call(page, 'mountHostApp', '/page/', 'route');
   await expect(page.getByRole('alert')).toContainText('Page unavailable');
   expect(await hostState(page)).toMatchObject({ rail: true, barHeaders: 1, mainHeaders: 0 });
   expect((await hostState(page)).brand).toMatch(/tmt/i);
@@ -106,7 +106,7 @@ test('inside the TMT app a crash keeps the rail and the header bar', async ({ pa
 
 test('inside the TMT app a crash above the router keeps the rail too', async ({ page }) => {
   await start(page);
-  await call(page, 'mountHostApp', '/colab/', 'boundary');
+  await call(page, 'mountHostApp', '/page/', 'boundary');
   await expect(page.getByRole('alert')).toContainText('Work stopped');
   expect(await hostState(page)).toMatchObject({ rail: true, barHeaders: 1, mainHeaders: 0 });
   await capture(page, 'host-boundary');
@@ -114,7 +114,7 @@ test('inside the TMT app a crash above the router keeps the rail too', async ({ 
 
 test('the error view paints no focus frame on the header title', async ({ page }) => {
   await start(page);
-  await call(page, 'mountHostApp', '/colab/', 'route');
+  await call(page, 'mountHostApp', '/page/', 'route');
   await expect(page.getByRole('alert')).toBeVisible();
   // Focus moves to the heading so a screen reader reads it, and nothing is drawn around it.
   await expect
@@ -131,7 +131,7 @@ test('the error view paints no focus frame on the header title', async ({ page }
 
 test('the route error view offers Try again, which loads the route again', async ({ page }) => {
   await start(page);
-  await call(page, 'mountHostApp', '/colab/', 'route');
+  await call(page, 'mountHostApp', '/page/', 'route');
   const view = page.locator('#spa-slot');
   await expect(view.getByRole('alert')).toContainText('Page unavailable');
   await call(page, 'healCrash');
