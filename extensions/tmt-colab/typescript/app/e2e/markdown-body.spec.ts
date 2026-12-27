@@ -192,7 +192,7 @@ async function rendersSafely(
     await page.screenshot({ path: capturePath(`markdown-${surface}-${width}-${theme}.png`) });
 }
 
-const wideCommand = `tmt colab block batch ${'long-page-id-'.repeat(8)} --file ops.json`;
+const wideCommand = `tmt page block batch ${'long-page-id-'.repeat(8)} --file ops.json`;
 const mixedBlocks = [
   '- Bullet root',
   '  1. Ordered child',

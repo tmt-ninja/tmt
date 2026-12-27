@@ -47,7 +47,7 @@ func propertySummary(p colabschema.BlockProperty) string {
 
 // exampleCommand inserts the example of a block type.
 func exampleCommand(spec colabschema.BlockSpec) string {
-	cmd := "tmt colab block insert PAGE --type " + spec.Name
+	cmd := "tmt page block insert PAGE --type " + spec.Name
 	if spec.ExampleProps != "" {
 		cmd += " --props '" + spec.ExampleProps + "'"
 	}
@@ -134,7 +134,7 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 		}
 		ops, ok := v.([]any)
 		if !ok || len(ops) == 0 || len(ops) > colabschema.BlockBatchOps {
-			return nil, says(colabstore.ErrInvalid, "A batch file is a JSON list of 1 to %d operations, so nothing was changed. tmt colab skill blocks shows them.", colabschema.BlockBatchOps)
+			return nil, says(colabstore.ErrInvalid, "A batch file is a JSON list of 1 to %d operations, so nothing was changed. tmt page skill blocks shows them.", colabschema.BlockBatchOps)
 		}
 		return ops, nil
 	}
@@ -306,7 +306,7 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 	case "insert":
 		kind, _ := op["type"].(string)
 		if !colabschema.InsertableBlock(kind) {
-			return nil, says(errInputInvalid, "No block was inserted: --type is one of %s. tmt colab block types shows what each one takes.", strings.Join(blockTypeNames(), ", "))
+			return nil, says(errInputInvalid, "No block was inserted: --type is one of %s. tmt page block types shows what each one takes.", strings.Join(blockTypeNames(), ", "))
 		}
 	case "retype":
 		switch op["type"] {
@@ -466,7 +466,7 @@ var errNotStructured = errors.New("COLAB_NOT_STRUCTURED")
 
 // noBlock refuses a word that names no block of the page.
 func noBlock(name string) error {
-	return says(pageops.ErrNoBlock, "The page has no block %q, so nothing was changed. tmt colab block ls PAGE --json lists the blocks with their IDs.", name)
+	return says(pageops.ErrNoBlock, "The page has no block %q, so nothing was changed. tmt page block ls PAGE --json lists the blocks with their IDs.", name)
 }
 
 func blockTypeNames() []string {
@@ -480,7 +480,7 @@ func blockTypeNames() []string {
 // errInputInvalid is the native CLI's refusal of an argument it can check.
 var errInputInvalid = errors.New("COLAB_INPUT_INVALID")
 
-var errBlockUsage = fmt.Errorf("%w: Name a block command and a page: tmt colab block <COMMAND> PAGE; tmt colab block --help lists them.", errInputInvalid)
+var errBlockUsage = fmt.Errorf("%w: Name a block command and a page: tmt page block <COMMAND> PAGE; tmt page block --help lists them.", errInputInvalid)
 
 // markFormat turns --mark, --from, --to and --value or --clear into one
 // format step: a flag mark is set or cleared, a valued mark takes a checked

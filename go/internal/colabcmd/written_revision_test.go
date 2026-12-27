@@ -17,10 +17,10 @@ func TestALargeWriteReturnsTheRevisionThatTheNextChangeNames(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			c, run := testLocalCommand(t)
-			blocks := run("page", "create", "--structured", "--title", "Blocks", "--no-open")["pageId"].(string)
+			blocks := run("create", "--structured", "--title", "Blocks", "--no-open")["pageId"].(string)
 			source := "<p>Small</p>"
 			c.stdin = strings.NewReader(source)
-			html := run("page", "create", "--html", "--layout", "full", "--reason", "Large source", "--title", "Source", "--file", "-", "--no-open")["pageId"].(string)
+			html := run("create", "--html", "--layout", "full", "--reason", "Large source", "--title", "Source", "--file", "-", "--no-open")["pageId"].(string)
 			if serving {
 				serveLocalCommand(t, c)
 			}
@@ -28,7 +28,7 @@ func TestALargeWriteReturnsTheRevisionThatTheNextChangeNames(t *testing.T) {
 			// then finds that revision refused.
 			changeAt := func(id string, revision any, change, late []string) {
 				t.Helper()
-				if now := run("page", "read", id)["revision"]; now != revision {
+				if now := run("read", id)["revision"]; now != revision {
 					t.Errorf("the write returned %v and the page is at %v", revision, now)
 					return
 				}
@@ -50,13 +50,13 @@ func TestALargeWriteReturnsTheRevisionThatTheNextChangeNames(t *testing.T) {
 			}
 			c.stdin = strings.NewReader(string(raw))
 			batch := run("block", "batch", blocks, "--file", "-")
-			changeAt(blocks, batch["revision"], []string{"page", "title", blocks, "Next"}, []string{"page", "title", blocks, "Late"})
+			changeAt(blocks, batch["revision"], []string{"title", blocks, "Next"}, []string{"title", blocks, "Late"})
 
 			mark := newID()
 			next := "<p>" + mark + strings.Repeat("a", 1100<<10) + "</p>"
 			c.stdin = strings.NewReader("@@ -1 +1 @@\n-" + source + "\n\\ No newline at end of file\n+" + next + "\n\\ No newline at end of file\n")
-			patch := run("page", "patch", html, "--diff", "-")
-			changeAt(html, patch["revision"], []string{"page", "patch", html, "--find", mark, "--replace", "Next"}, []string{"page", "layout", html, "column"})
+			patch := run("patch", html, "--diff", "-")
+			changeAt(html, patch["revision"], []string{"patch", html, "--find", mark, "--replace", "Next"}, []string{"layout", html, "column"})
 		})
 	}
 }

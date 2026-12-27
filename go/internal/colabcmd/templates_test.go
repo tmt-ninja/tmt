@@ -57,7 +57,7 @@ func TestTemplateDefaultAndRemoval(t *testing.T) {
 		t.Fatal(got)
 	}
 	c.stdin = bytes.NewBufferString("<p>Weekly</p>")
-	id := run("page", "create", "--html", "--layout", "column", "--reason", "Weekly plan", "--file", "-", "--title", "Planning", "--no-open")["pageId"].(string)
+	id := run("create", "--html", "--layout", "column", "--reason", "Weekly plan", "--file", "-", "--title", "Planning", "--no-open")["pageId"].(string)
 	mark := func(name string) {
 		t.Helper()
 		_, err := serve.Edit(t.Context(), root, exe, id, newID(), func(*page.View) (colabdecoder.ContentEdit, error) {
@@ -91,10 +91,10 @@ func TestTemplateSaveAndList(t *testing.T) {
 	c, run := testLocalCommand(t)
 	create := func(title string) string {
 		c.stdin = bytes.NewBufferString("<!-- Keep\n this --><p>Weekly</p><!-- --><!-- Next -->")
-		return run("page", "create", "--html", "--layout", "column", "--reason", "Weekly plan", "--file", "-", "--title", title, "--no-open")["pageId"].(string)
+		return run("create", "--html", "--layout", "column", "--reason", "Weekly plan", "--file", "-", "--title", title, "--no-open")["pageId"].(string)
 	}
 	id, other := create("Planning"), create("Other")
-	block := run("page", "create", "--title", "Block", "--no-open")["pageId"].(string)
+	block := run("create", "--title", "Block", "--no-open")["pageId"].(string)
 	first := run("template", "save", id[:8], "--name=weekly")
 	if first["pageId"] != id || first["rules"] != float64(2) || first["layout"] != "column" || first["description"] != "Planning" || first["changed"] != true {
 		t.Fatal(first)
@@ -144,7 +144,7 @@ func TestTemplateSaveCompetingNames(t *testing.T) {
 	c, run := testLocalCommand(t)
 	create := func(title string) string {
 		c.stdin = strings.NewReader("<p>Original</p>")
-		return run("page", "create", "--html", "--layout", "column", "--reason", "Report", "--file", "-", "--title", title, "--no-open")["pageId"].(string)
+		return run("create", "--html", "--layout", "column", "--reason", "Report", "--file", "-", "--title", title, "--no-open")["pageId"].(string)
 	}
 	a, b := create("First"), create("Second")
 	type result struct {
@@ -168,7 +168,7 @@ func TestTemplateSaveCompetingNames(t *testing.T) {
 		t.Fatal(won.err, lost.err)
 	}
 	for _, id := range []string{a, b} {
-		read := run("page", "read", id)
+		read := run("read", id)
 		mark, _ := read["template"].(object)
 		if (mark["name"] == "weekly") != (won.id == id) || read["source"] != "<p>Original</p>" {
 			t.Fatal(id, read)
@@ -230,14 +230,14 @@ func TestTemplateShowSaved(t *testing.T) {
 	c, run := testLocalCommand(t)
 	source := "<!-- Keep\n this --><p>Weekly</p><!-- --><!-- Next -->"
 	c.stdin = strings.NewReader(source)
-	id := run("page", "create", "--html", "--layout", "column", "--reason", "Planning", "--file", "-", "--title", "Notes", "--no-open")["pageId"].(string)
+	id := run("create", "--html", "--layout", "column", "--reason", "Planning", "--file", "-", "--title", "Notes", "--no-open")["pageId"].(string)
 	run("template", "save", id, "--name", "weekly")
 	run("template", "default", "weekly")
 	got := run("template", "show", id[:8])
 	if got["id"] != id || got["default"] != true || got["source"] != "space" || got["summary"] != "Notes" || got["revision"] != fmt.Sprintf("v1:%x", sha256.Sum256([]byte(source))) || !reflect.DeepEqual(got["rules"], []any{"Keep this", "Next"}) || got["lastUpdateAtMs"] == nil {
 		t.Fatal(got)
 	}
-	run("page", "patch", id, "--find", "Next", "--replace", "Updated")
+	run("patch", id, "--find", "Next", "--replace", "Updated")
 	changed := run("template", "show", "weekly")
 	if changed["revision"] == got["revision"] || changed["rules"].([]any)[1] != "Updated" {
 		t.Fatal(changed)
@@ -248,13 +248,13 @@ func TestCreateFromTemplate(t *testing.T) {
 	c, run := testLocalCommand(t)
 	c.app = templateAssets(t)
 	const agent = "10000000-0000-4000-8000-000000000777"
-	base := []string{"page", "create", "--title", "Copy", "--html", "--reason", "Weekly", "--no-open"}
+	base := []string{"create", "--title", "Copy", "--html", "--reason", "Weekly", "--no-open"}
 	first := run(append(base, "--creator", agent)...)
 	if first["template"] != "starter" || first["templateDefault"] != true || first["layout"] != "column" {
 		t.Fatal(first)
 	}
 	id := first["pageId"].(string)
-	original := run("page", "read", id)
+	original := run("read", id)
 	mark, _ := original["fromTemplate"].(object)
 	qs, _ := original["questions"].([]any)
 	if mark["name"] != "starter" || len(qs) == 0 || !strings.Contains(original["source"].(string), agent) {
@@ -271,7 +271,7 @@ func TestCreateFromTemplate(t *testing.T) {
 	serveLocalCommand(t, c)
 	for _, args := range [][]string{nil, {"--template", id[:8]}} {
 		got := run(append(base, args...)...)
-		read := run("page", "read", got["pageId"].(string))
+		read := run("read", got["pageId"].(string))
 		from, _ := read["fromTemplate"].(object)
 		entries, _ := read["questions"].([]any)
 		if got["template"] != "weekly" || from["revision"] != page.TemplateRevision(original["source"].(string)) || read["template"] != nil || strings.Contains(read["source"].(string), agent) || len(entries) != len(qs) {
@@ -289,7 +289,7 @@ func TestCreateFromTemplate(t *testing.T) {
 func TestTemplateOwnerRechecksCopy(t *testing.T) {
 	c, run := testLocalCommand(t)
 	c.app = templateAssets(t)
-	id := run("page", "create", "--html", "--title", "Report", "--reason", "Test", "--template", "report", "--no-open")["pageId"].(string)
+	id := run("create", "--html", "--title", "Report", "--reason", "Test", "--template", "report", "--no-open")["pageId"].(string)
 	run("template", "save", id, "--name", "mine")
 	for _, name := range []string{"starter", "mine"} {
 		req := serve.Create{Page: newID(), Title: "Copy"}
@@ -305,7 +305,7 @@ func TestTemplateOwnerRechecksCopy(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{{"--template", "starter"}, {"--html", "--reason", "Test", "--template", "starter", "--layout", "column"}, {"--html", "--reason", "Test", "--template", "starter", "--file", "-"}} {
-		if err := c.local(t.Context(), append([]string{"page", "create", "--title", "Invalid"}, args...)); err == nil {
+		if err := c.local(t.Context(), append([]string{"create", "--title", "Invalid"}, args...)); err == nil {
 			t.Fatal(args)
 		}
 	}

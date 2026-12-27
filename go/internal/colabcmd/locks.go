@@ -162,7 +162,7 @@ func (c *command) pageLock(ctx context.Context, verb, selector string, args []st
 	result, err := c.publishLocks(ctx, id, func(v *page.View, local string) (lockChange, error) {
 		edit := change
 		if meta, _ := v.Content["meta"].(object); verb == "lock" && meta["pageType"] == "blocks" {
-			return edit, fmt.Errorf("%w: This is a page of blocks. Lock the blocks you change: tmt colab block lock %s BLOCK...", errInputInvalid, id)
+			return edit, fmt.Errorf("%w: This is a page of blocks. Lock the blocks you change: tmt page block lock %s BLOCK...", errInputInvalid, id)
 		}
 		if find != "" {
 			source, _ := v.Content["html"].(string)
@@ -195,7 +195,7 @@ func (c *command) pageLock(ctx context.Context, verb, selector string, args []st
 		}
 		if prefix != "" {
 			if matches != 1 {
-				return edit, says(errInputInvalid, "No lock was given up: the page has no lock %s, or more than one that starts so. tmt colab show PAGE --json lists them under editLocks.", prefix)
+				return edit, says(errInputInvalid, "No lock was given up: the page has no lock %s, or more than one that starts so. tmt page show PAGE --json lists them under editLocks.", prefix)
 			}
 			if foreign {
 				return edit, errLockHeld
@@ -325,7 +325,7 @@ func (c *command) patchLocks(ctx context.Context, v *page.View, local, id, calle
 			if exact, ok := target["exact"].(string); ok {
 				region = fmt.Sprintf("the quote %q", exact)
 			}
-			return nil, fmt.Errorf("%w: %s is editing %s. Wait for it to save, patch a different part, or run tmt colab page unlock %s %s --stale if the holder is gone; then retry the patch.", errRegionLocked, lock["holder"].(object)["name"], region, id, lockID)
+			return nil, fmt.Errorf("%w: %s is editing %s. Wait for it to save, patch a different part, or run tmt page unlock %s %s --stale if the holder is gone; then retry the patch.", errRegionLocked, lock["holder"].(object)["name"], region, id, lockID)
 		}
 	}
 	return release, nil
@@ -373,11 +373,11 @@ func (c *command) releasePatch(ctx context.Context, id string, ids []string, rec
 			message = "The automatic lock release was not confirmed."
 		}
 		for _, lockID := range ids {
-			unlock := "page unlock"
+			unlock := "unlock"
 			if c.caller.as != "" {
 				unlock = "block unlock"
 			}
-			message += fmt.Sprintf(" If the lock remains, run tmt colab %s %s %s%s.", unlock, id, lockID, c.caller.as)
+			message += fmt.Sprintf(" If the lock remains, run tmt page %s %s %s%s.", unlock, id, lockID, c.caller.as)
 		}
 		report["warning"] = message + " Do not repeat the change."
 		if cause != nil {

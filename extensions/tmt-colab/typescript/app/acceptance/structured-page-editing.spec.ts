@@ -36,14 +36,10 @@ test('Keep and continue only adds the unsaved end of a partially landed insertio
     world.linkExtensions();
     const cli = (...args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const created = cli(
-      'page',
-      'create',
-      '--title',
-      'Partial save',
-      '--structured',
-      '--no-open',
-    ) as { pageId: string; path: string };
+    const created = cli('create', '--title', 'Partial save', '--structured', '--no-open') as {
+      pageId: string;
+      path: string;
+    };
     const id = (
       cli('block', 'insert', created.pageId, '--type', 'paragraph', '--text', 'Plan') as {
         blockIds: string[];
@@ -95,7 +91,7 @@ test('a page whose code is missing when Colab stops opens by itself once Colab i
     const { page } = await pairBrowser(world, 'late-code');
     const colab = world.binaries.colab;
     const { pageId, path } = JSON.parse(
-      run(world, colab, ['page', 'create', '--title', 'Late code', '--no-open', '--json']),
+      run(world, colab, ['create', '--title', 'Late code', '--no-open', '--json']),
     ) as { pageId: string; path: string };
     run(world, colab, ['block', 'insert', pageId, '--type', 'paragraph', '--text', 'Here']);
     let asked = 0;
@@ -140,7 +136,7 @@ for (const [request, nth] of [
       const { page } = await pairBrowser(world, 'late-read');
       const colab = world.binaries.colab;
       const { pageId, path } = JSON.parse(
-        run(world, colab, ['page', 'create', '--title', 'Late read', '--no-open', '--json']),
+        run(world, colab, ['create', '--title', 'Late read', '--no-open', '--json']),
       ) as { pageId: string; path: string };
       run(world, colab, ['block', 'insert', pageId, '--type', 'paragraph', '--text', 'Here']);
       // Nothing comes back for that request until Colab stops.
@@ -173,7 +169,7 @@ test('a replacement owner pairing offers the old device’s kept typing without 
     const colab = world.binaries.colab;
     world.linkExtensions();
     const create = JSON.parse(
-      run(world, colab, ['page', 'create', '--title', 'Re-pair draft', '--no-open', '--json']),
+      run(world, colab, ['create', '--title', 'Re-pair draft', '--no-open', '--json']),
     ) as { pageId: string; path: string };
     run(world, colab, ['share', 'mode', create.pageId, 'link', '--yes', '--json']);
     const { readerPath } = JSON.parse(
@@ -324,7 +320,7 @@ test('undo and redo beside another tab’s typing keep the link on its words and
     world.linkExtensions();
     const cli = (...args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const created = cli('page', 'create', '--title', 'Two people', '--no-open');
+    const created = cli('create', '--title', 'Two people', '--no-open');
     const link = 'https://example.org';
     const id: string = cli(
       'block',
@@ -415,15 +411,7 @@ test('a structured page draws CLI blocks and keeps typing and an agent edit of t
     const colab = world.binaries.colab;
     world.linkExtensions();
     const created = JSON.parse(
-      run(world, colab, [
-        'page',
-        'create',
-        '--title',
-        'Structured',
-        '--structured',
-        '--json',
-        '--no-open',
-      ]),
+      run(world, colab, ['create', '--title', 'Structured', '--structured', '--json', '--no-open']),
     ) as { pageId: string; path: string };
     const insert = (type: string, text: string) =>
       (
@@ -631,15 +619,7 @@ for (const departure of ['reload', 'navigate'] as const) {
       const browser = await pairBrowser(world, `block-recovery-${departure}`);
       const colab = world.binaries.colab;
       const created = JSON.parse(
-        run(world, colab, [
-          'page',
-          'create',
-          '--title',
-          'Recovery',
-          '--structured',
-          '--json',
-          '--no-open',
-        ]),
+        run(world, colab, ['create', '--title', 'Recovery', '--structured', '--json', '--no-open']),
       ) as { pageId: string; path: string };
       const paragraph = (
         JSON.parse(
@@ -827,7 +807,6 @@ test('a reload after a landed join offers no stale draft, and still offers one n
     world.linkExtensions();
     const created = JSON.parse(
       run(world, colab, [
-        'page',
         'create',
         '--title',
         'Join with Backspace',
@@ -966,7 +945,6 @@ test('a page of blocks keeps typing while Colab is stopped, says so, and sends i
     world.linkExtensions();
     const created = JSON.parse(
       run(world, colab, [
-        'page',
         'create',
         '--title',
         'Offline typing',
@@ -1088,7 +1066,6 @@ for (const pageStore of [false, true])
         world.linkExtensions();
         const created = JSON.parse(
           run(world, colab, [
-            'page',
             'create',
             '--title',
             'Archived meanwhile',
@@ -1193,7 +1170,6 @@ for (const pageStore of [false, true])
         world.linkExtensions();
         const created = JSON.parse(
           run(world, colab, [
-            'page',
             'create',
             '--title',
             'Archived and deleted meanwhile',
@@ -1297,15 +1273,7 @@ test('#6741 warns before leaving while a draft write is pending', async () => {
     const browser = await pairBrowser(world, 'block-draft-guard');
     const colab = world.binaries.colab;
     const created = JSON.parse(
-      run(world, colab, [
-        'page',
-        'create',
-        '--title',
-        'Guard',
-        '--structured',
-        '--json',
-        '--no-open',
-      ]),
+      run(world, colab, ['create', '--title', 'Guard', '--structured', '--json', '--no-open']),
     ) as { pageId: string; path: string };
     const paragraph = (
       JSON.parse(
@@ -1404,7 +1372,7 @@ test('one press asks once about leaving while text is not stored (#9068)', async
     const cli = (...args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
     const make = (title: string) =>
-      cli('page', 'create', '--title', title, '--structured', '--no-open') as {
+      cli('create', '--title', title, '--structured', '--no-open') as {
         pageId: string;
         path: string;
       };
@@ -1503,7 +1471,6 @@ pageTest('a comment on a structured block survives reopening', async ({ runPage 
         world,
         colab,
         [
-          'page',
           'create',
           '--title',
           'Review notes',
@@ -1520,7 +1487,7 @@ pageTest('a comment on a structured block survives reopening', async ({ runPage 
         '<p>Legacy review page.</p>',
       ),
     ) as { pageId: string; path: string };
-    run(world, colab, ['page', 'convert', created.pageId, '--yes', '--json']);
+    run(world, colab, ['convert', created.pageId, '--yes', '--json']);
     const paragraph = (
       JSON.parse(
         run(world, colab, [
@@ -1711,7 +1678,7 @@ pageTest('a comment on a structured block survives reopening', async ({ runPage 
     );
     await expect(block).toContainText('Review this release before launch.');
     const target = threads.find((thread) => thread.anchor?.block === mockup)!;
-    run(world, colab, ['page', 'convert', created.pageId, '--revert', '--yes', '--json']);
+    run(world, colab, ['convert', created.pageId, '--revert', '--yes', '--json']);
     await page.reload();
     await expect(page.locator('iframe')).toBeVisible();
     // The reload restores Comments on the thread the address names (#t=), as it did above.
@@ -1741,7 +1708,6 @@ for (const width of [1440, 1280]) {
       const cli = (args: string[], input?: string) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
       const created = cli([
-        'page',
         'create',
         '--title',
         'Comment pointer crossing',
@@ -1909,14 +1875,7 @@ test('whole-block comments open from the gutter and grip without selecting text'
     world.linkExtensions();
     const cli = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
-    const created = cli([
-      'page',
-      'create',
-      '--title',
-      'Release review',
-      '--structured',
-      '--no-open',
-    ]);
+    const created = cli(['create', '--title', 'Release review', '--structured', '--no-open']);
     const paragraph = crypto.randomUUID();
     const card = crypto.randomUUID();
     const table = crypto.randomUUID();
@@ -2159,15 +2118,7 @@ test('an agent edit keeps focus in Chat and never moves it into the page', async
     world.linkExtensions();
     const colab = world.binaries.colab;
     const created = JSON.parse(
-      run(world, colab, [
-        'page',
-        'create',
-        '--title',
-        'Focus',
-        '--structured',
-        '--json',
-        '--no-open',
-      ]),
+      run(world, colab, ['create', '--title', 'Focus', '--structured', '--json', '--no-open']),
     ) as { pageId: string; path: string };
     const id = (
       JSON.parse(
@@ -2258,15 +2209,7 @@ test('a person writes, rearranges and edits a table while an agent edits the sam
       ]),
     ) as Record<'plan' | 'first' | 'second' | 'work' | 'w1' | 'w2' | 'w3' | 'note', string>;
     const { pageId, path } = JSON.parse(
-      run(world, colab, [
-        'page',
-        'create',
-        '--title',
-        'Together',
-        '--structured',
-        '--json',
-        '--no-open',
-      ]),
+      run(world, colab, ['create', '--title', 'Together', '--structured', '--json', '--no-open']),
     ) as { pageId: string; path: string };
     const batch = (ops: unknown[]) =>
       run(world, colab, ['block', 'batch', pageId, '--file', '-', '--json'], JSON.stringify(ops));
@@ -2446,15 +2389,7 @@ test('an attached image draws on a page of blocks and comes back on undo', async
     const colab = world.binaries.colab;
     world.linkExtensions();
     const { pageId, path: pagePath } = JSON.parse(
-      run(world, colab, [
-        'page',
-        'create',
-        '--title',
-        'Images',
-        '--structured',
-        '--json',
-        '--no-open',
-      ]),
+      run(world, colab, ['create', '--title', 'Images', '--structured', '--json', '--no-open']),
     ) as { pageId: string; path: string };
     run(world, colab, [
       'block',
@@ -2576,15 +2511,7 @@ test('a dropped image and a pasted file upload, list and come back on undo', asy
     const colab = world.binaries.colab;
     world.linkExtensions();
     const { pageId, path: pagePath } = JSON.parse(
-      run(world, colab, [
-        'page',
-        'create',
-        '--title',
-        'Files',
-        '--structured',
-        '--json',
-        '--no-open',
-      ]),
+      run(world, colab, ['create', '--title', 'Files', '--structured', '--json', '--no-open']),
     ) as { pageId: string; path: string };
     const anchor = (
       JSON.parse(
@@ -2776,15 +2703,7 @@ test('@ marks a block on another page and opens it in the viewport', async () =>
     world.linkExtensions();
     const create = (title: string) =>
       JSON.parse(
-        run(world, colab, [
-          'page',
-          'create',
-          '--title',
-          title,
-          '--structured',
-          '--json',
-          '--no-open',
-        ]),
+        run(world, colab, ['create', '--title', title, '--structured', '--json', '--no-open']),
       ) as { pageId: string; path: string };
     const insert = (pageId: string, type: string, text: string) =>
       (
@@ -2923,7 +2842,7 @@ for (const pageStore of [false, true])
         world.linkExtensions();
         const cli = (...args: string[]) =>
           JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-        const created = cli('page', 'create', '--title', 'Cut and paste', '--no-open') as {
+        const created = cli('create', '--title', 'Cut and paste', '--no-open') as {
           pageId: string;
           path: string;
         };

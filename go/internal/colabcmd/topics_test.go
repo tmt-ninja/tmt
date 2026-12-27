@@ -28,7 +28,7 @@ func TestADeleteSaysWhichTopicsStay(t *testing.T) {
 
 func TestTopicLsNamesTheWayBack(t *testing.T) {
 	_, run := testLocalCommand(t)
-	run("page", "create", "--title", "Plan", "--no-open")
+	run("create", "--title", "Plan", "--no-open")
 	if got := run("topic", "ls"); len(got["topics"].([]any)) != 0 || got["unread"] != 0.0 {
 		t.Fatal(got)
 	}

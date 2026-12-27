@@ -4,13 +4,13 @@ Use HTML for grouped questions or layouts blocks cannot express.
 
 ## Create and frame an HTML page
 
-Run `tmt colab template show NAME` before using a [template](templates.md), or pass
-`--html --reason REASON --layout column --file page.html` to `page create`. Use
+Run `tmt page template show NAME` before using a [template](templates.md), or pass
+`--html --reason REASON --layout column --file page.html` to `tmt page create`. Use
 [layout](layout.md) for `full` or `canvas`. Group related content in one top-level block.
 For bare HTML, use the [starter](page-style.md) and [component samples](components.md).
 For live questions, register before writing. New questions belong in question blocks, which require
 a description; on an HTML page a question's background goes in one `<p data-question-description>`
-child (plain text) under its title, and `page check` hints at a question without one.
+child (plain text) under its title, and `tmt page check` hints at a question without one.
 
 ## Add grouped questions
 
@@ -19,20 +19,20 @@ for every question and group. Register each question before writing its block (g
 are not registrations):
 
 ```sh
-tmt colab page create --html --reason 'Grouped decision' --title 'Decision' --layout column --creator NAME
-tmt colab question add PAGE --id 10000000-0000-4000-8000-000000000001 --agent NAME --title 'Which option fits this passage?'
-tmt colab page read PAGE --lines 1:1 --json
-tmt colab page patch PAGE --lines 1:1 --range-sha256 HASH --file page.html
+tmt page create --html --reason 'Grouped decision' --title 'Decision' --layout column --creator NAME
+tmt page question add PAGE --id 10000000-0000-4000-8000-000000000001 --agent NAME --title 'Which option fits this passage?'
+tmt page read PAGE --lines 1:1 --json
+tmt page patch PAGE --lines 1:1 --range-sha256 HASH --file page.html
 ```
 
 Use the new page ID, resolved identity and `rangeSha256`. Register every other
 question ID in the examples before writing them. Built-in `--template` creation fills the Owner
 and registers its compiled questions in the same commit. User-authored templates do not get that exception.
-`page create` uses its invoking stable identity when available and otherwise creates with no
+`tmt page create` uses its invoking stable identity when available and otherwise creates with no
 Owner. Anonymous review/compare templates register unassigned questions: answers remain on
 the page without Ask. Omit `--agent` to register an unassigned question; it follows the page's Owner
 for new drafts once one is set. Explicit assignments keep their target when the Owner changes.
-Change future drafts with `tmt colab page set PAGE --owner NAME`; this never rewrites sent messages.
+Change future drafts with `tmt page set PAGE --owner NAME`; this never rewrites sent messages.
 Unavailable lookup is unverified, not unknown. New names without lookup need a canonical UUID
 or a retry; never guess their IDs.
 
@@ -70,9 +70,9 @@ Use **Follow up** after an answer. **Dismiss** removes the markup and **Undo** r
 step is reported with Retry; it does not reverse a successful page edit. HTML names grant no routing
 authority.
 
-Read answers with `tmt colab threads PAGE --json`. A failed recipient retries its same recorded batch without republishing comments.
+Read answers with `tmt page threads PAGE --json`. A failed recipient retries its same recorded batch without republishing comments.
 
-Run `tmt colab page check FILE` before publishing; it is markup-only and offline. Add `--page
+Run `tmt page check FILE` before publishing; it is markup-only and offline. Add `--page
 PAGE` to compare against that page's registry and Owner. New or changed blocks refuse
 `COLAB_QUESTION_UNREGISTERED`, `COLAB_QUESTION_AGENT_MISMATCH`,
 `COLAB_QUESTION_AGENT_UNKNOWN` with a line and a command repair, without a partial source write.
@@ -109,13 +109,13 @@ child has `data-title`; its normalized text is 1–200 code points. The agent na
 1–64 code points, and must resolve uniquely in the agent directory for notification. The reason
 is required, 1–200 code points. Do not put control characters in those fields. Keep at most
 50 anchors per page. Do not nest them with reading anchors, questions, question groups or review
-sections. Run `tmt colab page check page.html --json` before publishing.
+sections. Run `tmt page check page.html --json` before publishing.
 
 The app draws the band and its trusted `Mark read` action. Page HTML, scroll position and your own
 thread resolution cannot mark a passage read. The person's action records an ordinary anchored
 thread comment and a person Resolve, then attempts to notify only the named agent once. A
 notification can be unavailable or uncertain; do not infer delivery from the read state, and do
-not automatically resend. Read the ordinary thread with `tmt colab threads PAGE --json`.
+not automatically resend. Read the ordinary thread with `tmt page threads PAGE --json`.
 Use `&read=<full UUID>` after the path in an owner/paired fragment.
 This is only navigation, never admission. Do not put it into a shared reader link or remove a
 reader seed to manufacture an owner link.
@@ -137,15 +137,15 @@ When authorized, wrap each part of the page the reader must confirm:
 Use a unique canonical UUID (one namespace with question and group IDs) and exactly one direct
 `data-title` child (at most 200 characters, no control characters). `data-agent` names who is
 told; it must match one directory entry. At most 50 per page. Sections do not nest and do not
-sit inside a question or group. Run `tmt colab page check` before publishing.
+sit inside a question or group. Run `tmt page check` before publishing.
 
 The app draws the controls under the section; page HTML cannot confirm, close or count anything.
 `✓ Confirm and close` resolves the section's thread and tells you once. `✎ Needs change…` adds a
 comment, asks you, and leaves the thread open.
-Read results with `tmt colab threads PAGE --json`. Only a
-person's resolve closes a section: your own `tmt colab threads resolve` leaves it waiting. After
+Read results with `tmt page threads PAGE --json`. Only a
+person's resolve closes a section: your own `tmt page threads resolve` leaves it waiting. After
 you edit for a change request, answer with `tmt reply`; the section goes back to waiting for the
-reader. To ask again after a close, run `tmt colab threads reopen PAGE THREAD`.
+reader. To ask again after a close, run `tmt page threads reopen PAGE THREAD`.
 
 Grammar, limits and rules live in
 [the review-section contract](https://github.com/tmt-ninja/tmt/blob/main/extensions/tmt-colab/contracts/colab-v1.md#review-sections).
@@ -153,4 +153,4 @@ Grammar, limits and rules live in
 ## Edit and check existing HTML
 
 Use [editing](editing.md) to patch a passage. Verify the saved source.
-`page create` and `page patch` run the markup check; `--strict` refuses findings.
+`tmt page create` and `tmt page patch` run the markup check; `--strict` refuses findings.

@@ -3,7 +3,7 @@
  *
  * The asking browser picks the to-do's block ID before Send, from the page and the comment thread,
  * so a retried Ask of the same thread names the same to-do and never makes a second one. The
- * request text names the page, that block ID and the to-do text: the exact `tmt colab block props`
+ * request text names the page, that block ID and the to-do text: the exact `tmt page block props`
  * call that checks it. Only after Remote's settled send outcome (`accepted`) does the page insert
  * the block; its work number is issued by the ordinary publish. Done is the to-do being checked.
  */
@@ -56,10 +56,10 @@ export interface AskTodo {
 
 /** The request's to-do section, appended after the comment. */
 export function todoSection(page: string, todo: AskTodo): string {
-  return section(page, todo, `tmt colab block lock ${page} ${todo.block} && `);
+  return section(page, todo, `tmt page block lock ${page} ${todo.block} && `);
 }
 const section = (page: string, todo: AskTodo, lock = '') =>
-  `\n\nTo-do: ${todo.text}\nCheck it when done: ${lock}tmt colab block props ${page} ${todo.block} --set checked=true`;
+  `\n\nTo-do: ${todo.text}\nCheck it when done: ${lock}tmt page block props ${page} ${todo.block} --set checked=true`;
 
 /**
  * The to-do an accepted Ask became, derived from its record, never read out of its text: the block

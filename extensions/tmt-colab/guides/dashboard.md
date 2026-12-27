@@ -7,8 +7,8 @@ CSS or layout. HTML source commands refuse dashboards with `COLAB_INPUT_INVALID`
 ## Read and choose references
 
 ```sh
-tmt colab dashboard create --title Index --json
-tmt colab dashboard read DASHBOARD --json
+tmt page dashboard create --title Index --json
+tmt page dashboard read DASHBOARD --json
 ```
 
 Create returns `pageId` and never opens a browser. Read returns `pageType:"shell"`, `shell`, and
@@ -47,7 +47,7 @@ otherwise it appends:
 ```
 
 ```sh
-tmt colab dashboard item-add DASHBOARD --expected-revision REVISION --file action.json --json
+tmt page dashboard item-add DASHBOARD --expected-revision REVISION --file action.json --json
 ```
 
 `reading.suggest` adds a reading reference, with optional `beforeId`, `note` and
@@ -59,7 +59,7 @@ person's Mark read action belong to the source page.
 ```
 
 ```sh
-tmt colab dashboard reading-suggest DASHBOARD --expected-revision REVISION --file action.json --json
+tmt page dashboard reading-suggest DASHBOARD --expected-revision REVISION --file action.json --json
 ```
 
 Move with `beforeId` (omit for last):
@@ -72,7 +72,7 @@ Move with `beforeId` (omit for last):
 ```
 
 ```sh
-tmt colab dashboard item-move DASHBOARD --expected-revision REVISION --file action.json --json
+tmt page dashboard item-move DASHBOARD --expected-revision REVISION --file action.json --json
 ```
 
 Replace an item in place; omitted note and audience clear:
@@ -85,7 +85,7 @@ Replace an item in place; omitted note and audience clear:
 ```
 
 ```sh
-tmt colab dashboard item-set DASHBOARD --expected-revision REVISION --file action.json --json
+tmt page dashboard item-set DASHBOARD --expected-revision REVISION --file action.json --json
 ```
 
 `summary.set` writes both lines. The system records authenticated writer and
@@ -96,13 +96,13 @@ owner time, plus available display-only agent metadata; never supply attribution
 ```
 
 ```sh
-tmt colab dashboard summary-set DASHBOARD --expected-revision REVISION --file action.json --json
+tmt page dashboard summary-set DASHBOARD --expected-revision REVISION --file action.json --json
 ```
 
 Clear both summary lines:
 
 ```sh
-tmt colab dashboard summary-clear DASHBOARD --expected-revision REVISION --json
+tmt page dashboard summary-clear DASHBOARD --expected-revision REVISION --json
 ```
 
 `item.remove` removes only the reference and its order entry, never the source page:
@@ -112,7 +112,7 @@ tmt colab dashboard summary-clear DASHBOARD --expected-revision REVISION --json
 ```
 
 ```sh
-tmt colab dashboard item-remove DASHBOARD --expected-revision REVISION --file action.json --json
+tmt page dashboard item-remove DASHBOARD --expected-revision REVISION --file action.json --json
 ```
 
 ## Bounds and refusal recovery
@@ -131,4 +131,4 @@ Moving an existing item before itself returns `changed:false` and keeps its revi
 After timeout or uncertain publication, inspect the retained original operation
 and read back before another write; never resend or switch to an offline fallback.
 Caller-chosen item IDs let you check whether an add landed. Creation uncertainty
-requires inspecting `tmt colab ls --json`, not creating a duplicate dashboard.
+requires inspecting `tmt page ls --json`, not creating a duplicate dashboard.

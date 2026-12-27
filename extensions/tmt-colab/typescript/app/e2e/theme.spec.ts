@@ -15,7 +15,7 @@ const content = `<h1>Review notes</h1>
 <section><h2>Release readiness</h2><p>◆ Waiting — review the candidate before release.</p><ul><li>Verify the changed behaviour.</li><li>Record the reviewed head and evidence.</li></ul></section>
 <h2 id="checks">Checks</h2><table><thead><tr><th>Check</th><th>Result</th></tr></thead><tbody><tr><td>Token equality</td><td>✓ Passed</td></tr><tr><td>Narrow layout</td><td>✓ Passed</td></tr></tbody></table>
 <h2>Measured usage</h2><div id="sample-chart"><svg viewBox="0 0 320 64" role="img" aria-label="Sample usage chart" style="display:block;width:100%;height:80px"><rect x="0" y="32" width="96" height="32" fill="currentColor"/><rect x="112" y="16" width="96" height="48" fill="currentColor"/><rect x="224" y="0" width="96" height="64" fill="currentColor"/></svg></div>
-<h2>Next step</h2><p>Copy the inline starter into your page and write semantic content.</p><pre><code>tmt colab skill</code></pre><p><a href="#checks">Read the checks</a> and record the result.</p>`;
+<h2>Next step</h2><p>Copy the inline starter into your page and write semantic content.</p><pre><code>tmt page skill</code></pre><p><a href="#checks">Read the checks</a> and record the result.</p>`;
 const sample = `<!doctype html><html><head><meta charset="utf-8">${style}</head><body>${content}</body></html>`;
 const interactive = `${sample}<button onclick="this.textContent='Count: '+(++window.count)">Count: 0</button>
 <script>window.count=0;document.body.dataset.initialTheme=document.documentElement.dataset.theme;</script>`;

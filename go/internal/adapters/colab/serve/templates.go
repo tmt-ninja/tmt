@@ -42,7 +42,7 @@ func defaultTemplate(root string) string {
 	if err != nil || layout == nil {
 		return ""
 	}
-	doc, err := extstate.New(root, filepath.Join(layout.Directory, "settings.json"), 4096, "tmt colab template ls")
+	doc, err := extstate.New(root, filepath.Join(layout.Directory, "settings.json"), 4096, "tmt page template ls")
 	if err != nil {
 		return ""
 	}
@@ -250,7 +250,7 @@ func SetDefaultTemplate(ctx context.Context, root string, row TemplateRow, remov
 	if err != nil {
 		return false, err
 	}
-	doc, err := extstate.New(root, filepath.Join(layout.Directory, "settings.json"), 4096, "tmt colab template default")
+	doc, err := extstate.New(root, filepath.Join(layout.Directory, "settings.json"), 4096, "tmt page template default")
 	if err != nil {
 		return false, err
 	}

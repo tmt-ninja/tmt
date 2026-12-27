@@ -47,7 +47,7 @@ async function stroke(page: Page, points: readonly (readonly [number, number])[]
   for (const point of rest) await page.mouse.move(...point);
   await page.mouse.up();
 }
-/** As the serve has it: with the places and the colors that `tmt colab board draw` gave. */
+/** As the serve has it: with the places and the colors that `tmt page board draw` gave. */
 const agentDraws = (page: Page) => {
   const color = 'blue';
   return runAsk(page, 'agentDraws', {

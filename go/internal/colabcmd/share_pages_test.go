@@ -42,7 +42,7 @@ func TestOnlyAPersonChangesTheShareWorkspaces(t *testing.T) {
 	refuse("COLAB_INPUT_INVALID", "another one has this name", add...)
 	refuse("COLAB_INPUT_INVALID", "on this computer only", "share", "workspace", "add", "far", "https://share.example", "--key-file=-")
 	refuse("COLAB_INPUT_INVALID", "share workspace add NAME ADDRESS", "share", "workspace", "add", "far")
-	refuse("COLAB_INPUT_INVALID", "tmt colab share workspace ls", "share", "workspace", "default", "wrok")
+	refuse("COLAB_INPUT_INVALID", "tmt page share workspace ls", "share", "workspace", "default", "wrok")
 	if got := run("share", "workspace", "remove", "home")["workspaces"].([]any); len(got) != 0 {
 		t.Fatal(got)
 	}

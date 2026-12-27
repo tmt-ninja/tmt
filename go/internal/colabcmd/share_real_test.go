@@ -72,7 +72,7 @@ func until(t *testing.T, run func(context.Context) error) (end func()) {
 
 func TestAPersonSharesAPageAndTakesItHome(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Plan", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Plan", "--no-open")["pageId"].(string)
 	run("block", "insert", id, "--type", "paragraph", "--text", "Start.")
 
 	service, _ := shareServiceAt(t, c.exe, 0)
@@ -106,13 +106,13 @@ func TestAPersonSharesAPageAndTakesItHome(t *testing.T) {
 		t.Fatal(first)
 	}
 	refuse("COLAB_SHARE_EXISTS", "share address "+id, "share", "start", id, "--yes")
-	refuse("COLAB_SHARED", "tmt colab share stop "+id, "block", "insert", id, "--type", "paragraph", "--text", "No.")
-	refuse("COLAB_SHARED", "tmt colab share stop "+id, "delete", id, "--yes")
+	refuse("COLAB_SHARED", "tmt page share stop "+id, "block", "insert", id, "--type", "paragraph", "--text", "No.")
+	refuse("COLAB_SHARED", "tmt page share stop "+id, "delete", id, "--yes")
 	file := filepath.Join(t.TempDir(), "notes.txt")
 	if err := os.WriteFile(file, []byte("Notes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	refuse("COLAB_SHARED", "tmt colab share stop "+id, "attachment", "attach", id, file)
+	refuse("COLAB_SHARED", "tmt page share stop "+id, "attachment", "attach", id, file)
 	c.out.(*bytes.Buffer).Reset()
 	if err := c.local(t.Context(), []string{"attachment", "pending"}); err != nil || strings.Contains(c.out.(*bytes.Buffer).String(), id) {
 		t.Fatal("a refused file waits", err, c.out)
@@ -155,7 +155,7 @@ func TestAPersonSharesAPageAndTakesItHome(t *testing.T) {
 
 func TestAPersonOpensAPageWhoseServiceHasANewFolder(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Plan", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Plan", "--no-open")["pageId"].(string)
 	first, end := shareServiceAt(t, c.exe, 0)
 	colabRuns(t, c)
 	c.person = func() bool { return true }
@@ -171,7 +171,7 @@ func TestAPersonOpensAPageWhoseServiceHasANewFolder(t *testing.T) {
 			t.Errorf("%v: %s: %s", args, got, text)
 		}
 	}
-	refuse("COLAB_SHARE_STILL_THERE", "Run tmt colab share stop "+id+",", "share", "stop", id, "--keep-local", "--yes")
+	refuse("COLAB_SHARE_STILL_THERE", "Run tmt page share stop "+id+",", "share", "stop", id, "--keep-local", "--yes")
 	refuse("COLAB_INPUT_INVALID", "--keep-local", "share", "stop", id, "--yes")
 	port := first.Address()[strings.LastIndex(first.Address(), ":")+1:]
 	end()
@@ -212,7 +212,7 @@ func TestAPersonHearsWhenTheEndOfASharingIsNotConfirmed(t *testing.T) {
 	c.person = func() bool { return true }
 	run("share", "workspace", "add", "home", service.Address(), "--key-file", service.KeyPath())
 	share := func(title string) (id, url string) {
-		id = run("page", "create", "--title", title, "--no-open")["pageId"].(string)
+		id = run("create", "--title", title, "--no-open")["pageId"].(string)
 		return id, run("share", "start", id, "--yes")["url"].(string)
 	}
 	one, oneURL := share("One")
@@ -240,7 +240,7 @@ func TestAPersonHearsWhenTheEndOfASharingIsNotConfirmed(t *testing.T) {
 		t.Error(got)
 	}
 	text := say("share", "stop", two, "--keep-local", "--yes")
-	has(text, "open here again", "could not be reached", "an old address may still show the copy", "tmt colab share stop "+two)
+	has(text, "open here again", "could not be reached", "an old address may still show the copy", "tmt page share stop "+two)
 	if strings.Contains(text, "no longer shared") {
 		t.Error(text)
 	}
@@ -252,7 +252,7 @@ func TestAPersonHearsWhenTheEndOfASharingIsNotConfirmed(t *testing.T) {
 	} else if code, text := c.refusal(stop, err); code != "COLAB_SHARE_UNREACHABLE" || strings.Contains(text, "--keep-local") {
 		t.Error(code, text)
 	} else {
-		has(text, "open here already", "the workspace home, at "+service.Address(), "tmt colab share workspace remove home")
+		has(text, "open here already", "the workspace home, at "+service.Address(), "tmt page share workspace remove home")
 	}
 
 	port, err := strconv.Atoi(service.Address()[strings.LastIndex(service.Address(), ":")+1:])
@@ -296,8 +296,8 @@ func TestAPersonHearsWhenTheEndOfASharingIsNotConfirmed(t *testing.T) {
 		t.Error(got)
 	}
 	run("share", "start", one, "--workspace", "club", "--yes")
-	has(say("share", "stop", one), "no longer shared", "An earlier sharing", "tmt colab share stop "+one)
-	run("page", "read", one)
+	has(say("share", "stop", one), "no longer shared", "An earlier sharing", "tmt page share stop "+one)
+	run("read", one)
 	has(c.out.(*bytes.Buffer).String(), "Mine.")
 	run("delete", one, "--yes")
 	has(say("share", "ls", one), "did not say that it ended")
@@ -308,7 +308,7 @@ func TestAPersonHearsWhenTheEndOfASharingIsNotConfirmed(t *testing.T) {
 
 func TestTheListSaysThatAStartIsAtWork(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Plan", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Plan", "--no-open")["pageId"].(string)
 	service, _ := shareServiceAt(t, c.exe, 0)
 	colabRuns(t, c)
 	c.person = func() bool { return true }

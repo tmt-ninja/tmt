@@ -348,7 +348,7 @@ test('Tidy opens the To-dos tab, and only its trusted Send sends the fixed Chat 
       run(
         world,
         world.binaries.colab,
-        ['page', 'create', '--structured', '--title', 'Checklist board', '--no-open', '--json'],
+        ['create', '--structured', '--title', 'Checklist board', '--no-open', '--json'],
         '',
         creator.pane,
       ),
@@ -467,7 +467,7 @@ test('topic codes pick locally and copied references cite the admitted topic fro
     world.linkExtensions();
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const create = (title: string) => cli(['page', 'create', '--title', title, '--no-open']);
+    const create = (title: string) => cli(['create', '--title', title, '--no-open']);
     const ownerPage = create('Topic source');
     const otherPage = create('Reference destination');
     const first = 'abcd1000-0000-4000-8000-000000000001';
@@ -559,7 +559,7 @@ test('human and agent Chat and annotation citations follow a block through delet
     const cli = (args: string[], callerPane?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], undefined, callerPane));
     world.linkExtensions();
-    const created = cli(['page', 'create', '--title', 'Cited blocks', '--no-open'], agent.pane);
+    const created = cli(['create', '--title', 'Cited blocks', '--no-open'], agent.pane);
     const insert = (type: string, value: string) =>
       cli(['block', 'insert', created.pageId, '--type', type, '--text', value])
         .blockIds[0] as string;

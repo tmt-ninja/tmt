@@ -16,7 +16,7 @@ function ProseSample() {
       <ul>
         <li>List items sit a step apart.</li>
         <li>
-          Nested text wraps anywhere: <code>tmt colab page check --strict</code>
+          Nested text wraps anywhere: <code>tmt page check --strict</code>
         </li>
       </ul>
       <ol>
@@ -51,7 +51,7 @@ function ProseSample() {
       </figure>
       <h4>Code</h4>
       <pre>
-        <code>{`tmt colab page create --title Notes --layout column --file page.html\n# A long line wraps rather than scrolling sideways, so a phone never pans the block.`}</code>
+        <code>{`tmt page create --title Notes --layout column --file page.html\n# A long line wraps rather than scrolling sideways, so a phone never pans the block.`}</code>
       </pre>
       <hr />
       <p>

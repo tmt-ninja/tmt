@@ -25,16 +25,16 @@ const colabJson = (world: AcceptanceWorld, args: string[]) =>
 function teamPages(world: AcceptanceWorld) {
   world.linkExtensions();
   const colab = (args: string[]) => colabJson(world, args);
-  const lead = colab(['page', 'create', '--title', 'GUI squad', '--no-open']);
-  colab(['page', 'set', lead.pageId, '--team', 'tmt-gui']);
+  const lead = colab(['create', '--title', 'GUI squad', '--no-open']);
+  colab(['set', lead.pageId, '--team', 'tmt-gui']);
   const sub = colab(['subpage', 'create', lead.pageId, '--title', 'Side panel and Chat']);
   const subId = (sub.childPage?.pageId ?? sub.childPage ?? sub.pageId) as string;
-  colab(['page', 'set', subId, '--team', 'gui-4']);
+  colab(['set', subId, '--team', 'gui-4']);
   const note = colab(['subpage', 'create', subId, '--title', 'Composer notes']);
   const noteId = (note.childPage?.pageId ?? note.childPage ?? note.pageId) as string;
   colab(['block', 'insert', lead.pageId, '--type', 'todo', '--text', 'Review the team tree']);
   // A second Work page for the same team is refused by name.
-  expect(() => colab(['page', 'set', noteId, '--team', 'gui-4'])).toThrow(/COLAB_TEAM_TAKEN/);
+  expect(() => colab(['set', noteId, '--team', 'gui-4'])).toThrow(/COLAB_TEAM_TAKEN/);
   return { lead, subId, noteId };
 }
 
@@ -222,14 +222,13 @@ test('Related keeps the page rhythm above a plain first block and a first topic 
     fs.mkdirSync(captures, { recursive: true });
     const { lead } = teamPages(world);
     const colab = (args: string[]) => colabJson(world, args);
-    const heading = colab(['page', 'create', '--title', 'Heading first', '--no-open']);
+    const heading = colab(['create', '--title', 'Heading first', '--no-open']);
     colab(['subpage', 'create', heading.pageId, '--title', 'Details']);
     colab(['block', 'insert', heading.pageId, '--type', 'heading', '--text', 'First heading']);
-    const core = colab(['page', 'create', '--title', 'Core squad', '--no-open']);
-    colab(['page', 'set', core.pageId, '--team', 'tmt-core']);
+    const core = colab(['create', '--title', 'Core squad', '--no-open']);
+    colab(['set', core.pageId, '--team', 'tmt-core']);
     const review = colab(['subpage', 'create', core.pageId, '--title', 'Core review']);
     colab([
-      'page',
       'set',
       review.childPage?.pageId ?? review.childPage ?? review.pageId,
       '--team',

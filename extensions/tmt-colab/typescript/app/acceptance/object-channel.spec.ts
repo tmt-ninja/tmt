@@ -310,7 +310,7 @@ test('object channel: upload original recovers, commits and publishes through re
       await expect(call('read')).rejects.toThrow();
       // The next write after a device revocation rotates the page. The surviving owner
       // must establish the new epoch before reading the exact historical reference.
-      run(world, world.binaries.colab, ['page', 'compact', created.pageId, '--json']);
+      run(world, world.binaries.colab, ['compact', created.pageId, '--json']);
       const afterRevoke = (await otherCall('connect', `${door.mounts}colab/`, created.pageId)) as {
         epoch: string;
       };

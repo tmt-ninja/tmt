@@ -114,7 +114,6 @@ test('a short Colab page and a new Design system start below the hosted pill (#7
     const owner = await pairBrowser(world, 'design-content-alignment');
     const colab = JSON.parse(
       run(world, world.binaries.colab, [
-        'page',
         'create',
         '--title',
         'Colab content reference',
@@ -197,7 +196,6 @@ test('every remaining hosted route starts below the pill, and a centred notice k
     const create = (title: string, extra: string[] = []) =>
       JSON.parse(
         run(world, world.binaries.colab, [
-          'page',
           'create',
           '--title',
           title,
@@ -437,7 +435,7 @@ test('every remaining hosted route starts below the pill, and a centred notice k
 
 function createStructuredScrollPage(world: AcceptanceWorld, title: string) {
   return JSON.parse(
-    run(world, world.binaries.colab, ['page', 'create', '--title', title, '--no-open', '--json']),
+    run(world, world.binaries.colab, ['create', '--title', title, '--no-open', '--json']),
   ) as { pageId: string; path: string };
 }
 

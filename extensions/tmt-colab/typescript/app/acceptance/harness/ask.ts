@@ -55,13 +55,12 @@ export function patchArgs(
   const source =
     held ??
     (
-      JSON.parse(run(world, world.binaries.colab, ['page', 'read', page, '--json'])) as {
+      JSON.parse(run(world, world.binaries.colab, ['read', page, '--json'])) as {
         source: string;
       }
     ).source;
   const lines = Math.max(1, source.split('\n').length - Number(source.endsWith('\n')));
   return [
-    'page',
     'patch',
     page,
     '--lines',
@@ -167,7 +166,6 @@ export function createPage(
       world,
       world.binaries.colab,
       [
-        'page',
         'create',
         '--html',
         '--reason',

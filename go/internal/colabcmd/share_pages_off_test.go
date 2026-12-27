@@ -13,7 +13,7 @@ import (
 
 func TestAReleasedBuildHasNoCommandOfTheShareService(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Plan", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Plan", "--no-open")["pageId"].(string)
 	for _, args := range [][]string{
 		{"hosted", "deploy", "home"},
 		{"hosted", "access", "home"},

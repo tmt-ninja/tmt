@@ -50,7 +50,6 @@ test('confirmed history recovery keeps a dirty source draft on the old connectio
       await expect(page.locator('.status')).toContainText('Reconnecting…', { timeout: 60_000 });
       const report = JSON.parse(
         run(world, colab, [
-          'page',
           'reclaim',
           created.pageId,
           '--discard-content-history',
@@ -66,8 +65,7 @@ test('confirmed history recovery keeps a dirty source draft on the old connectio
     await expect(editor).toHaveValue(draft);
     await expect(page.frameLocator('iframe').getByText('Keep the current page.')).toBeVisible();
     await save(page);
-    const read = () =>
-      JSON.parse(run(world, colab, ['page', 'read', created.pageId, '--json'])).source;
+    const read = () => JSON.parse(run(world, colab, ['read', created.pageId, '--json'])).source;
     await expect.poll(read).toBe(draft);
     await page.reload();
     await expect(
@@ -179,8 +177,7 @@ test('capacity recovery shows the owner its dated audit and the page remains edi
     const next = `${source}<p>The next browser save works.</p>`;
     await editor.fill(next);
     await save(page);
-    const read = () =>
-      JSON.parse(run(world, colab, ['page', 'read', created.pageId, '--json'])).source;
+    const read = () => JSON.parse(run(world, colab, ['read', created.pageId, '--json'])).source;
     await expect.poll(read).toBe(next);
   });
 });
@@ -191,7 +188,7 @@ test('block capacity recovery preserves the document and the next browser edit',
     const door = await startDoor(world, await freePort());
     const cli = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
-    const created = cli(['page', 'create', '--title', 'Block recovery audit', '--no-open']);
+    const created = cli(['create', '--title', 'Block recovery audit', '--no-open']);
     const pageId: string = created.pageId;
     const marked = randomUUID();
     const editable = randomUUID();
@@ -381,9 +378,7 @@ test('an open owner page waits out a serve upgrade that outlasts the readmission
     await save(page);
     const read = () =>
       (
-        JSON.parse(
-          run(world, world.binaries.colab, ['page', 'read', created.pageId, '--json']),
-        ) as {
+        JSON.parse(run(world, world.binaries.colab, ['read', created.pageId, '--json'])) as {
           source: string;
         }
       ).source;

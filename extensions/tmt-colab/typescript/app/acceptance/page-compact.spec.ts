@@ -20,7 +20,7 @@ test('the owner browser shows the page size the CLI reports and compacts it with
       source += `<i>${String(i).padStart(2, '0')}</i>`;
       run(world, colab, patchArgs(world, created.pageId, ['--file', '-', '--json']), source);
     }
-    const before = json(['page', 'read', created.pageId, '--json']).usage;
+    const before = json(['read', created.pageId, '--json']).usage;
     expect(before.updates).toBeGreaterThanOrEqual(12);
 
     const page = await openPage(door, a, created);
@@ -33,14 +33,14 @@ test('the owner browser shows the page size the CLI reports and compacts it with
     await expect(section.getByRole('status')).toContainText('Content is unchanged.');
     await expect(section.getByRole('status')).toContainText(/^Combined \d+ changes? into one\./);
 
-    const after = json(['page', 'read', created.pageId, '--json']);
+    const after = json(['read', created.pageId, '--json']);
     expect(after.usage.updates).toBeLessThan(before.updates);
     expect(after.usage.checkpointBytes).toBeGreaterThan(0);
     expect(after.source === source).toBe(true);
     await expect(section.locator('dd').first()).toHaveText(`${after.usage.updates} of 200`);
 
     // Nothing is left on this device: the CLI says so, and the browser agrees on the next ask.
-    const again = json(['page', 'compact', created.pageId, '--json']);
+    const again = json(['compact', created.pageId, '--json']);
     expect(again.compacted).toBe(false);
     expect(again.skipped).toBe('nothing-to-combine');
     await page.reload();

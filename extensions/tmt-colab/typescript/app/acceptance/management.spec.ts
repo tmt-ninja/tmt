@@ -68,7 +68,7 @@ for (const template of ['report', 'weekly'] as const) {
       const mount = `${door.address}/x/colab/`;
       const cli = (...args: string[]) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-      const read = (id: string) => cli('page', 'read', id);
+      const read = (id: string) => cli('read', id);
       const builtIn = template === 'report';
       const weekly = '<h2>Monday review</h2><p>One action</p>';
       let original: string;
@@ -81,7 +81,6 @@ for (const template of ['report', 'weekly'] as const) {
         await page.reload();
         await expect(report).toBeChecked();
         original = cli(
-          'page',
           'create',
           '--title',
           'CLI report',
@@ -184,7 +183,7 @@ for (const action of ['manual state', 'source', 'Chat', 'block typing'] as const
         JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
       const created: CreatedPage =
         action === 'block typing'
-          ? cli('page', 'create', '--title', 'Notes', '--structured', '--no-open')
+          ? cli('create', '--title', 'Notes', '--structured', '--no-open')
           : createPage(world, 'Notes', '<h1>Plan</h1>');
       const { pageId } = created;
       const id =
@@ -227,7 +226,7 @@ for (const action of ['manual state', 'source', 'Chat', 'block typing'] as const
         await allowLinksInOtherTab(page);
         await expect(box).toHaveValue(edited);
         await page.getByRole('button', { name: 'Save source', exact: true }).click();
-        await expect.poll(() => cli('page', 'read', pageId).source).toBe(edited);
+        await expect.poll(() => cli('read', pageId).source).toBe(edited);
         await expect(page.frameLocator('iframe').locator('p')).toHaveText('New note');
       } else {
         await openChat(page);
@@ -559,7 +558,6 @@ test('a newly paired owner opens an archived block page on its first visit', asy
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
     const { pageId, path } = cli([
-      'page',
       'create',
       '--title',
       'Archived release plan',

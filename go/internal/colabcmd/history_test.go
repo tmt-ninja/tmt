@@ -23,13 +23,13 @@ import (
 func TestCapacityRecoveryAndReclaimKeepThePageEditable(t *testing.T) {
 	c, run := testLocalCommand(t)
 	c.stdin = strings.NewReader("<p>First source.</p>")
-	id := run("page", "create", "--html", "--reason", "Capacity", "--layout", "column", "--title", "Audit", "--file", "-", "--no-open")["pageId"].(string)
+	id := run("create", "--html", "--reason", "Capacity", "--layout", "column", "--title", "Audit", "--file", "-", "--no-open")["pageId"].(string)
 	source := "<p>First source.</p>"
 	replace := func(next string) object {
 		t.Helper()
 		lines := strings.Count(source, "\n") + 1
 		c.stdin = strings.NewReader(next)
-		out := run("page", "patch", id, "--lines", fmt.Sprintf("1:%d", lines), "--range-sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(source))), "--file", "-")
+		out := run("patch", id, "--lines", fmt.Sprintf("1:%d", lines), "--range-sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(source))), "--file", "-")
 		source = next
 		return out
 	}
@@ -37,7 +37,7 @@ func TestCapacityRecoveryAndReclaimKeepThePageEditable(t *testing.T) {
 		t.Helper()
 		lines := strings.Count(source, "\n") + 1
 		c.stdin = strings.NewReader(next)
-		return c.local(t.Context(), []string{"page", "patch", id, "--lines", fmt.Sprintf("1:%d", lines), "--range-sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(source))), "--file", "-"})
+		return c.local(t.Context(), []string{"patch", id, "--lines", fmt.Sprintf("1:%d", lines), "--range-sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(source))), "--file", "-"})
 	}
 	// Compaction frees old text by itself unless something depends on it. Pin a
 	// content checkpoint, so the page keeps its history and fills.
@@ -82,7 +82,7 @@ func TestCapacityRecoveryAndReclaimKeepThePageEditable(t *testing.T) {
 	if full == "" {
 		t.Fatal("the page never filled")
 	}
-	if blocked, _ := run("page", "reclaim", id, "--dry-run")["historyPreview"].(object)["blocked"].(string); !strings.Contains(blocked, "is pinned") {
+	if blocked, _ := run("reclaim", id, "--dry-run")["historyPreview"].(object)["blocked"].(string); !strings.Contains(blocked, "is pinned") {
 		t.Fatal("preview", blocked)
 	}
 	pin(false)
@@ -95,7 +95,7 @@ func TestCapacityRecoveryAndReclaimKeepThePageEditable(t *testing.T) {
 			t.Fatal("rewrites reached the limit again")
 		}
 	}
-	if got := run("page", "read", id)["source"]; got != source {
+	if got := run("read", id)["source"]; got != source {
 		t.Fatal("source changed")
 	}
 	listed := false
@@ -115,18 +115,18 @@ func TestCapacityRecoveryAndReclaimKeepThePageEditable(t *testing.T) {
 	}
 	replace(revision(200))
 	pin(false)
-	if err := c.local(t.Context(), []string{"page", "reclaim", id, "--discard-content-history"}); err == nil || err.Error() != "COLAB_CONFIRMATION_REQUIRED" {
+	if err := c.local(t.Context(), []string{"reclaim", id, "--discard-content-history"}); err == nil || err.Error() != "COLAB_CONFIRMATION_REQUIRED" {
 		t.Fatal(err)
 	}
-	report := run("page", "reclaim", id, "--discard-content-history", "--yes")
+	report := run("reclaim", id, "--discard-content-history", "--yes")
 	if report["page"] != id || report["freedGzipBytes"].(float64) < 337_500 {
 		t.Fatal(report)
 	}
 	// Nothing is left to discard, so the next one is refused.
-	if err := c.local(t.Context(), []string{"page", "reclaim", id, "--discard-content-history", "--yes"}); !errors.Is(err, page.ErrNoHistory) {
+	if err := c.local(t.Context(), []string{"reclaim", id, "--discard-content-history", "--yes"}); !errors.Is(err, page.ErrNoHistory) {
 		t.Fatal(err)
 	}
-	if got := run("page", "read", id)["source"]; got != source {
+	if got := run("read", id)["source"]; got != source {
 		t.Fatal("reclaim changed the source")
 	}
 }
@@ -134,7 +134,7 @@ func TestCapacityRecoveryAndReclaimKeepThePageEditable(t *testing.T) {
 func TestAWriteThePageMovedUnderIsRefusedAsStale(t *testing.T) {
 	c, run := testLocalCommand(t)
 	c.stdin = strings.NewReader("<p>Base.</p>")
-	id := run("page", "create", "--html", "--layout", "column", "--reason", "Stale", "--title", "Stale", "--file", "-", "--no-open")["pageId"].(string)
+	id := run("create", "--html", "--layout", "column", "--reason", "Stale", "--title", "Stale", "--file", "-", "--no-open")["pageId"].(string)
 	ctx := t.Context()
 	_, err := serve.Publish(ctx, c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
 		first, err := o.PrepareContent(ctx, v, w, newID(), colabdecoder.ContentEdit{Source: "<p>First.</p>"})
@@ -151,7 +151,7 @@ func TestAWriteThePageMovedUnderIsRefusedAsStale(t *testing.T) {
 	if !errors.Is(err, serve.ErrStaleBase) {
 		t.Fatalf("stale write: %v", err)
 	}
-	if got := run("page", "read", id)["source"]; got != "<p>Competing.</p>" {
+	if got := run("read", id)["source"]; got != "<p>Competing.</p>" {
 		t.Fatal("stale write landed", got)
 	}
 }
@@ -172,7 +172,7 @@ esac
 		t.Fatal(err)
 	}
 	c.stdin = strings.NewReader("<p>Open me.</p>")
-	out := run("page", "create", "--html", "--reason", "Open", "--layout", "column", "--title", "Opened", "--file", "-", "--open")
+	out := run("create", "--html", "--reason", "Open", "--layout", "column", "--title", "Opened", "--file", "-", "--open")
 	if out["opened"] != true || out["shortLink"] != origin+out["path"].(string) {
 		t.Fatal(out)
 	}
@@ -183,14 +183,14 @@ esac
 	if threads, ok := run("threads", out["pageId"].(string))["threads"].([]any); !ok || len(threads) != 0 {
 		t.Fatal("threads", threads)
 	}
-	if err := c.local(t.Context(), []string{"page", "create", "--title", "Both", "--open", "--no-open"}); err == nil {
+	if err := c.local(t.Context(), []string{"create", "--title", "Both", "--open", "--no-open"}); err == nil {
 		t.Fatal("--open with --no-open")
 	}
 }
 
 func TestAnUndrawableDiagramIsRefusedWithItsFinding(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Diagrams", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Diagrams", "--no-open")["pageId"].(string)
 	run("block", "insert", id, "--type", "diagram", "--text", "flowchart LR\n  A --> B")
 	err := c.local(t.Context(), []string{"block", "insert", id, "--type", "diagram", "--text", "pie\n  \"A\": 1"})
 	var refused *colabschema.DiagramRefused
@@ -212,24 +212,24 @@ func TestReadLiteralContextFeedsAnExactRangePatch(t *testing.T) {
 	c, run := testLocalCommand(t)
 	const source = "head\r\nélan\nmiddle\nélan\ntail\n"
 	c.stdin = strings.NewReader(source)
-	id := run("page", "create", "--html", "--reason", "Review", "--layout", "column", "--title", "Example", "--file", "-", "--no-open")["pageId"].(string)
-	found := run("page", "read", id, "--grep", "élan", "--context", "1")
+	id := run("create", "--html", "--reason", "Review", "--layout", "column", "--title", "Example", "--file", "-", "--no-open")["pageId"].(string)
+	found := run("read", id, "--grep", "élan", "--context", "1")
 	blocks := found["blocks"].([]any)
 	if len(blocks) != 1 || found["matches"] != float64(2) || found["source"] != nil || blocks[0].(object)["source"] != source {
 		t.Fatal(found)
 	}
-	match := run("page", "read", id, "--grep", "middle\nélan")["blocks"].([]any)[0].(object)
-	slice := run("page", "read", id, "--lines", "3:4")
+	match := run("read", id, "--grep", "middle\nélan")["blocks"].([]any)[0].(object)
+	slice := run("read", id, "--lines", "3:4")
 	const selected = "middle\nélan\n"
 	if slice["source"] != selected || match["lineStart"] != float64(3) || match["lineEnd"] != float64(4) || match["rangeSha256"] != slice["rangeSha256"] || slice["rangeSha256"] != fmt.Sprintf("%x", sha256.Sum256([]byte(selected))) {
 		t.Fatal(match, slice)
 	}
-	if literal := run("page", "read", id, "--grep", ".*"); literal["matches"] != float64(0) || len(literal["blocks"].([]any)) != 0 {
+	if literal := run("read", id, "--grep", ".*"); literal["matches"] != float64(0) || len(literal["blocks"].([]any)) != 0 {
 		t.Fatal(literal)
 	}
 	c.stdin = strings.NewReader("changed\n")
-	run("page", "patch", id, "--lines", "3:4", "--range-sha256", slice["rangeSha256"].(string), "--file", "-")
-	if got := run("page", "read", id)["source"]; got != "head\r\nélan\nchanged\ntail\n" {
+	run("patch", id, "--lines", "3:4", "--range-sha256", slice["rangeSha256"].(string), "--file", "-")
+	if got := run("read", id)["source"]; got != "head\r\nélan\nchanged\ntail\n" {
 		t.Fatal(got)
 	}
 }
@@ -249,14 +249,14 @@ func TestLayoutPreservesHTMLAndChecksRevision(t *testing.T) {
 	c, run := testLocalCommand(t)
 	const source = "<h1>Outline</h1>\n"
 	c.stdin = strings.NewReader(source)
-	created := run("page", "create", "--html", "--title", "Plan", "--file", "-", "--layout", "column", "--reason", "Custom table", "--no-open")
+	created := run("create", "--html", "--title", "Plan", "--file", "-", "--layout", "column", "--reason", "Custom table", "--no-open")
 	id := created["pageId"].(string)
-	read := func() object { return run("page", "read", id) }
+	read := func() object { return run("read", id) }
 	before := read()
 	if created["layoutReason"] != nil || before["meta"].(object)["layoutReason"] != nil {
 		t.Fatal(created)
 	}
-	canvas := run("page", "layout", id[:8], "canvas", "--reason", "  Board  ", "--expected-revision", before["revision"].(string))
+	canvas := run("layout", id[:8], "canvas", "--reason", "  Board  ", "--expected-revision", before["revision"].(string))
 	if canvas["pageId"] != id || canvas["layoutReason"] != "Board" || canvas["changed"] != true || canvas["revision"] == before["revision"] {
 		t.Fatal(canvas)
 	}
@@ -264,15 +264,15 @@ func TestLayoutPreservesHTMLAndChecksRevision(t *testing.T) {
 	if meta := stored["meta"].(object); stored["source"] != source || meta["layout"] != "canvas" || meta["layoutReason"] != "Board" || stored["revision"] != canvas["revision"] {
 		t.Fatal(stored)
 	}
-	if same := run("page", "layout", id, "canvas", "--reason=Board"); same["revision"] != canvas["revision"] || same["changed"] != false {
+	if same := run("layout", id, "canvas", "--reason=Board"); same["revision"] != canvas["revision"] || same["changed"] != false {
 		t.Fatal(same)
 	}
 	for _, args := range [][]string{{"canvas"}, {"canvas", "--reason", "x\ny"}, {"canvas", "--reason", strings.Repeat("é", 513)}, {"full", "--reason", ""}, {"column", "--reason", "Board"}, {"other"}, {"full", "--expected-revision", "bad"}} {
-		if err := c.local(t.Context(), append([]string{"page", "layout", id}, args...)); !errors.Is(err, errInputInvalid) {
+		if err := c.local(t.Context(), append([]string{"layout", id}, args...)); !errors.Is(err, errInputInvalid) {
 			t.Fatal(args, err)
 		}
 	}
-	if err := c.local(t.Context(), []string{"page", "layout", id, "canvas", "--reason", "Board", "--expected-revision", before["revision"].(string)}); err == nil || err.Error() != "COLAB_STALE_BASE" {
+	if err := c.local(t.Context(), []string{"layout", id, "canvas", "--reason", "Board", "--expected-revision", before["revision"].(string)}); err == nil || err.Error() != "COLAB_STALE_BASE" {
 		t.Fatal(err)
 	}
 	if read()["revision"] != canvas["revision"] {
@@ -290,12 +290,12 @@ func TestLayoutPreservesHTMLAndChecksRevision(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	full := run("page", "layout", id, "full", "--expected-revision="+canvas["revision"].(string))
+	full := run("layout", id, "full", "--expected-revision="+canvas["revision"].(string))
 	after := read()
 	if meta := after["meta"].(object); full["changed"] != true || after["source"] != source || meta["layout"] != "full" || meta["layoutReason"] != nil || after["revision"] != full["revision"] {
 		t.Fatal(full, after)
 	}
-	if compact := run("page", "compact", id[:8]); compact["pageId"] != id || read()["source"] != source {
+	if compact := run("compact", id[:8]); compact["pageId"] != id || read()["source"] != source {
 		t.Fatal(compact)
 	}
 }
@@ -305,26 +305,26 @@ func TestPageWriteRefusesBeforeInput(t *testing.T) {
 	input := strings.NewReader("never read")
 	c.stdin = input
 	for _, kind := range []string{"canvas", "full", "column"} {
-		err := c.local(t.Context(), []string{"page", "create", "--title", "Refused", "--html", "--layout", kind, "--file", "-"})
+		err := c.local(t.Context(), []string{"create", "--title", "Refused", "--html", "--layout", kind, "--file", "-"})
 		if !errors.Is(err, errInputInvalid) || !strings.Contains(err.Error(), "--reason") {
 			t.Fatal(kind, err)
 		}
 	}
-	id := run("page", "create", "--title", "Notes", "--no-open")["pageId"].(string)
-	before := run("page", "read", id)["revision"].(string)
+	id := run("create", "--title", "Notes", "--no-open")["pageId"].(string)
+	before := run("read", id)["revision"].(string)
 	for _, file := range []string{"-", filepath.Join(t.TempDir(), "absent")} {
-		err := c.local(t.Context(), []string{"page", "write", id[:8], "--file", file, "--strict", "--expected-revision", before})
-		if !errors.Is(err, errInputInvalid) || !strings.Contains(err.Error(), "tmt colab page patch") {
+		err := c.local(t.Context(), []string{"write", id[:8], "--file", file, "--strict", "--expected-revision", before})
+		if !errors.Is(err, errInputInvalid) || !strings.Contains(err.Error(), "tmt page patch") {
 			t.Fatal(err)
 		}
 	}
-	if err := c.local(t.Context(), []string{"page", "write", newID(), "--file=-"}); err == nil || err.Error() != "COLAB_PAGE_NOT_FOUND" {
+	if err := c.local(t.Context(), []string{"write", newID(), "--file=-"}); err == nil || err.Error() != "COLAB_PAGE_NOT_FOUND" {
 		t.Fatal(err)
 	}
-	if err := c.local(t.Context(), []string{"page", "layout", id, "column"}); err == nil || err.Error() != "COLAB_STRUCTURED_PAGE" {
+	if err := c.local(t.Context(), []string{"layout", id, "column"}); err == nil || err.Error() != "COLAB_STRUCTURED_PAGE" {
 		t.Fatal(err)
 	}
-	if input.Len() != len("never read") || run("page", "read", id)["revision"] != before {
+	if input.Len() != len("never read") || run("read", id)["revision"] != before {
 		t.Fatal("refusal consumed input or wrote the page")
 	}
 }
@@ -332,15 +332,15 @@ func TestPageWriteRefusesBeforeInput(t *testing.T) {
 func TestPageEnumsBeforePublication(t *testing.T) {
 	c, run := testLocalCommand(t)
 	id := newID()
-	for _, args := range [][]string{{"page", "state", id, "open"}, {"page", "state", id, " done "}, {"page", "set", id, "--priority", "urgent"}, {"page", "set", id, "--priority", " high "}} {
+	for _, args := range [][]string{{"state", id, "open"}, {"state", id, " done "}, {"set", id, "--priority", "urgent"}, {"set", id, "--priority", " high "}} {
 		if err := c.local(t.Context(), args); !errors.Is(err, errInputInvalid) {
 			t.Fatal(args, err)
 		}
 	}
-	id = run("page", "create", "--title", "Roadmap", "--no-open")["pageId"].(string)
-	run("page", "state", id[:8], "in-progress")
-	run("page", "set", id[:8], "--priority", "low")
-	if meta := run("page", "read", id)["meta"].(object); meta["pageState"] != "in-progress" || meta["priority"] != "low" {
+	id = run("create", "--title", "Roadmap", "--no-open")["pageId"].(string)
+	run("state", id[:8], "in-progress")
+	run("set", id[:8], "--priority", "low")
+	if meta := run("read", id)["meta"].(object); meta["pageState"] != "in-progress" || meta["priority"] != "low" {
 		t.Fatal(meta)
 	}
 }
@@ -349,8 +349,8 @@ func TestReadOutPublishesPrivateSource(t *testing.T) {
 	c, run := testLocalCommand(t)
 	const source = "<p>First</p>\r\n<p>界</p>\r\n<p>Last</p>"
 	c.stdin = strings.NewReader(source)
-	id := run("page", "create", "--html", "--layout", "column", "--reason", "Plan", "--title", "Private", "--file", "-", "--no-open")["pageId"].(string)
-	rev := run("page", "read", id)["revision"]
+	id := run("create", "--html", "--layout", "column", "--reason", "Plan", "--title", "Private", "--file", "-", "--no-open")["pageId"].(string)
+	rev := run("read", id)["revision"]
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -367,8 +367,8 @@ func TestReadOutPublishesPrivateSource(t *testing.T) {
 			t.Fatal(got, string(data), err)
 		}
 	}
-	check(run("page", "read", id[:8], "--out", full), full, source)
-	rangeRead := run("page", "read", id, "--lines=2:3", "--out="+part)
+	check(run("read", id[:8], "--out", full), full, source)
+	rangeRead := run("read", id, "--lines=2:3", "--out="+part)
 	check(rangeRead, part, "<p>界</p>\r\n<p>Last</p>")
 	if rangeRead["lineStart"] != float64(2) || rangeRead["lineEnd"] != float64(3) || rangeRead["rangeSha256"] != rangeRead["sha256"] {
 		t.Fatal(rangeRead)
@@ -382,7 +382,7 @@ func TestReadOutPublishesPrivateSource(t *testing.T) {
 		{"--out", dir + "/"}, {"--out", dir + "/."}, {"--out", dir + "/bad", "--grep", "界"},
 		{"--out", dir + "/bad", "--lines", "8:9"}, {"--out", dir + "/bad", "--out", dir + "/more"},
 	} {
-		if err := c.local(t.Context(), append([]string{"page", "read", id}, args...)); err == nil {
+		if err := c.local(t.Context(), append([]string{"read", id}, args...)); err == nil {
 			t.Fatal(args)
 		}
 	}
@@ -395,13 +395,13 @@ func TestReadOutPublishesPrivateSource(t *testing.T) {
 	var stdout, stderr strings.Builder
 	c.json, c.out, c.stderr = false, &stdout, &stderr
 	human := filepath.Join(dir, "human")
-	if err := c.local(t.Context(), []string{"page", "read", id, "--out", human}); err != nil {
+	if err := c.local(t.Context(), []string{"read", id, "--out", human}); err != nil {
 		t.Fatal(err)
 	}
 	if stdout.String() != human+"\n" || !strings.Contains(stderr.String(), exportDisclosure) || !strings.Contains(stderr.String(), rev.(string)) {
 		t.Fatal(stdout.String(), stderr.String())
 	}
-	if err := c.local(t.Context(), []string{"page", "read", id, "--out", human}); !errors.Is(err, page.ErrSourcePublication) || !errors.Is(err, os.ErrExist) {
+	if err := c.local(t.Context(), []string{"read", id, "--out", human}); !errors.Is(err, page.ErrSourcePublication) || !errors.Is(err, os.ErrExist) {
 		t.Fatal(err)
 	}
 }
@@ -424,7 +424,7 @@ esac
 	for _, name := range []string{"TMT_AGENT", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "DISPLAY", "WAYLAND_DISPLAY"} {
 		t.Setenv(name, "")
 	}
-	run("page", "create", "--title", "Space", "--no-open")
+	run("create", "--title", "Space", "--no-open")
 	lock, err := colabstore.AcquireServeLock(c.root)
 	if err != nil {
 		t.Fatal(err)

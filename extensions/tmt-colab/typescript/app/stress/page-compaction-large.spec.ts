@@ -19,7 +19,7 @@ test('a 2 MiB page keeps taking changes and reads back exact', async () => {
     const created = createPage(world, 'Big and busy', source);
     const readSource = () =>
       (
-        JSON.parse(run(world, colab, ['page', 'read', created.pageId, '--json'])) as {
+        JSON.parse(run(world, colab, ['read', created.pageId, '--json'])) as {
           source: string;
         }
       ).source;
@@ -35,7 +35,7 @@ test('a 2 MiB page keeps taking changes and reads back exact', async () => {
     }
     expect(readSource() === source).toBe(true);
     const compactStarted = Date.now();
-    const report = JSON.parse(run(world, colab, ['page', 'compact', created.pageId, '--json'])) as {
+    const report = JSON.parse(run(world, colab, ['compact', created.pageId, '--json'])) as {
       compacted: boolean;
       through: number;
       mergedObjects: number;

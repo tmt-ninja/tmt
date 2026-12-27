@@ -323,7 +323,7 @@ for (const pageStore of [true, false])
             JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
           for (const { name, texts, list, at = 0, go, leaves } of cases)
             await test.step(name, async () => {
-              const { pageId, path } = json(['page', 'create', '--title', 'Keys', '--no-open']) as {
+              const { pageId, path } = json(['create', '--title', 'Keys', '--no-open']) as {
                 pageId: string;
                 path: string;
               };
@@ -374,7 +374,7 @@ for (const pageStore of [true, false])
           JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
         for (const second of [400, 800, 1200, 1600])
           await test.step(`cut again after ${second} ms`, async () => {
-            const { pageId, path } = json(['page', 'create', '--title', 'Cut', '--no-open']) as {
+            const { pageId, path } = json(['create', '--title', 'Cut', '--no-open']) as {
               pageId: string;
               path: string;
             };
@@ -431,7 +431,7 @@ test('the lines and the caret stay when a cut comes between a save and its view 
       const { context } = await pairBrowser(world, 'between');
       const json = (args: string[]) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
-      const { pageId, path } = json(['page', 'create', '--title', 'Cut', '--no-open']) as {
+      const { pageId, path } = json(['create', '--title', 'Cut', '--no-open']) as {
         pageId: string;
         path: string;
       };

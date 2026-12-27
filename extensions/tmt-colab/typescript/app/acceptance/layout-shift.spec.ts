@@ -78,7 +78,7 @@ test('a structured page keeps the first block still through disconnect and recov
     world.linkExtensions();
     const cli = (...args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const created = cli('page', 'create', '--title', 'Connection', '--structured', '--no-open');
+    const created = cli('create', '--title', 'Connection', '--structured', '--no-open');
     const id = cli('block', 'insert', created.pageId, '--type', 'paragraph', '--text', 'One two')
       .blockIds[0];
     const page = await owner.context.newPage();
@@ -136,7 +136,7 @@ test('the side panel is seen on its way in and out', async () => {
     const owner = await pairBrowser(world, 'reader');
     const cli = (...args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const created = cli('page', 'create', '--title', 'Panel', '--structured', '--no-open');
+    const created = cli('create', '--title', 'Panel', '--structured', '--no-open');
     cli('block', 'insert', created.pageId, '--type', 'paragraph', '--text', 'Some words');
     const page = await owner.context.newPage();
     await page.setViewportSize(desktop);
@@ -219,7 +219,7 @@ test('typing at the end of a long paragraph stays above the phone toolbar', asyn
     const owner = await pairBrowser(world, 'typing');
     const cli = (...args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const doc = cli('page', 'create', '--title', 'Notes', '--structured', '--no-open');
+    const doc = cli('create', '--title', 'Notes', '--structured', '--no-open');
     const start =
       'Alpha ' + Array.from({ length: 215 }, (_, n) => 'Section ' + (n + 1) + ' reads.').join(' ');
     const id = cli('block', 'insert', doc.pageId, '--type', 'paragraph', '--text', start)
@@ -333,7 +333,6 @@ for (const viewport of [phone, desktop]) {
       await withWorld(async (world) => {
         const door = await startDoor(world, await freePort());
         run(world, world.binaries.colab, [
-          'page',
           'create',
           '--title',
           'Workspace',
@@ -379,7 +378,6 @@ for (const viewport of [phone, desktop]) {
       const owner = await pairBrowser(world, 'mockups');
       const created = JSON.parse(
         run(world, world.binaries.colab, [
-          'page',
           'create',
           '--title',
           'Thirty mockups',

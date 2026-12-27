@@ -30,7 +30,7 @@ test('live UI updates in one private window and saves to the original service', 
     const door = await startDoor(world, await freePort());
     const cli = (...args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const created = cli('page', 'create', '--title', 'Island', '--no-open');
+    const created = cli('create', '--title', 'Island', '--no-open');
     cli('block', 'insert', created.pageId, '--type', 'heading', '--text', 'First heading');
     const id = cli('block', 'insert', created.pageId, '--type', 'paragraph', '--text', 'Sample')
       .blockIds[0];

@@ -107,7 +107,7 @@ func (c *command) resource(ctx context.Context, args []string) error {
 			return nil, colabstore.ErrConflict
 		}
 		if !slices.ContainsFunc(v.Resources(base), func(row page.Resource) bool { return row.Key == body["key"] }) {
-			return nil, fmt.Errorf("%w: Resource key is not in the current index. Run tmt colab resource ls again.", errInputInvalid)
+			return nil, fmt.Errorf("%w: Resource key is not in the current index. Run tmt page resource ls again.", errInputInvalid)
 		}
 		edit := object{"kind": "resources", "action": "page.resource", "body": body}
 		if err := serve.AttributeResource(edit, w.ID, c.core, c.stop.Load); err != nil {

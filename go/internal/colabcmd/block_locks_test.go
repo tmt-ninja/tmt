@@ -24,7 +24,7 @@ func TestAgentLocksBlocksBeforeChangingThem(t *testing.T) {
 		return err.Error()
 	}
 	t.Setenv("TMT_AGENT", "")
-	id := run("page", "create", "--title", "Locks", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Locks", "--no-open")["pageId"].(string)
 	block := make([]string, 20)
 	for i := range block {
 		block[i] = run("block", "insert", id, "--type", "paragraph", "--text", fmt.Sprint("Text ", i))["blockIds"].([]any)[0].(string)
@@ -53,7 +53,7 @@ esac
 	t.Setenv("TMT_AGENT", "1")
 
 	message := refuse(errLockRequired, "block", "text", id, block[0], "--find", "Text", "--replace", "New")
-	if want := "tmt colab block lock " + id + " " + block[0]; !strings.HasSuffix(message, want) {
+	if want := "tmt page block lock " + id + " " + block[0]; !strings.HasSuffix(message, want) {
 		t.Fatalf("%q does not end with %q", message, want)
 	}
 	lock := run("block", "lock", id, block[0], block[1], block[3])
@@ -92,7 +92,7 @@ esac
 		t.Fatal(message)
 	}
 	message = refuse(errLockRequired, "block", "delete", id, block[1], "--as", "Job")
-	if want := "tmt colab block lock " + id + " " + block[1] + " --as 'Job'"; !strings.HasSuffix(message, want) {
+	if want := "tmt page block lock " + id + " " + block[1] + " --as 'Job'"; !strings.HasSuffix(message, want) {
 		t.Fatalf("%q does not end with %q", message, want)
 	}
 	run("block", "lock", id, block[1], "--as", "Job")
@@ -107,7 +107,7 @@ esac
 	if run("block", "unlock", id)["changed"] != true {
 		t.Fatal("unlock")
 	}
-	refuse(errInputInvalid, "page", "lock", id, "--whole")
+	refuse(errInputInvalid, "lock", id, "--whole")
 	// A person needs no lock.
 	t.Setenv("TMT_AGENT", "")
 	run("block", "text", id, block[4], "--find", "Text", "--replace", "Mine")

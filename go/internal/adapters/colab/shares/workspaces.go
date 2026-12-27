@@ -251,7 +251,7 @@ func Change(ctx context.Context, root string, change func(*Workspaces) error) (W
 }
 
 func document(root string, layout *extstate.Layout) (*extstate.Document, error) {
-	doc, err := extstate.New(root, filepath.Join(layout.Directory, fileName), fileBytes, "the same tmt colab share workspace command")
+	doc, err := extstate.New(root, filepath.Join(layout.Directory, fileName), fileBytes, "the same tmt page share workspace command")
 	if err == nil {
 		doc.PublishMode = 0600
 	}

@@ -67,7 +67,7 @@ func AskBoard(ctx context.Context, root string, command BoardCommand) (*BoardSho
 	case err != nil:
 		return nil, err
 	case code == http.StatusNotFound:
-		return nil, errors.New("the running page server has no whiteboards; restart it with tmt colab stop and tmt colab serve")
+		return nil, errors.New("the running page server has no whiteboards; restart it with tmt page stop and tmt page serve")
 	case code != http.StatusOK:
 		return nil, colabstore.ErrInvalid
 	}
@@ -116,7 +116,7 @@ func (s *Server) useBoard(ctx context.Context, c BoardCommand) (*BoardShown, err
 	if err != nil {
 		return nil, err
 	}
-	if rules.chats[c.Board] { // tmt colab threads lists Chat with an ID as well
+	if rules.chats[c.Board] { // tmt page threads lists Chat with an ID as well
 		c.Board = boardowner.Chat
 	}
 	if _, there := rules.threads[c.Board]; c.Board != boardowner.Chat && !there {

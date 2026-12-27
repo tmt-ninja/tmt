@@ -16,7 +16,7 @@ async function twoTabs(world: AcceptanceWorld, name: string) {
   const add = (id: string, words: string): string =>
     colab(['block', 'insert', id, '--type', 'paragraph', '--text', words]).blockIds[0];
   const make = (title: string) => {
-    const { pageId, path } = colab(['page', 'create', '--title', title, '--no-open']);
+    const { pageId, path } = colab(['create', '--title', title, '--no-open']);
     return { id: pageId as string, path: path as string, block: add(pageId, `${title} text`) };
   };
   const [plan, notes] = [make('Plan'), make('Notes')];

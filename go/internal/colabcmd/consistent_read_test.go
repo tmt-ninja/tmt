@@ -86,7 +86,7 @@ func (s *busySpace) run(args ...string) object {
 
 func (s *busySpace) create(title string) string {
 	s.t.Helper()
-	return s.run("page", "create", "--title", title, "--no-open")["pageId"].(string)
+	return s.run("create", "--title", title, "--no-open")["pageId"].(string)
 }
 
 func (s *busySpace) child(parent, title string) string {
@@ -149,19 +149,19 @@ func TestReadsAreOneStateWhileAnotherProcessWrites(t *testing.T) {
 		// read does not print.
 		gone, unseen bool
 	}{
-		{name: "show and another page", read: []string{"show", "PARENT"}, writes: []string{"page title OTHER R$$"}, unseen: true},
-		{name: "show and its sub-page", read: []string{"show", "PARENT"}, writes: []string{"page title CHILD R$$"}, unseen: true},
-		{name: "show and the page itself", read: []string{"show", "PARENT"}, writes: []string{"page title PARENT R$$"}},
+		{name: "show and another page", read: []string{"show", "PARENT"}, writes: []string{"title OTHER R$$"}, unseen: true},
+		{name: "show and its sub-page", read: []string{"show", "PARENT"}, writes: []string{"title CHILD R$$"}, unseen: true},
+		{name: "show and the page itself", read: []string{"show", "PARENT"}, writes: []string{"title PARENT R$$"}},
 		{name: "show and the membership log", read: []string{"show", "PARENT"}, writes: []string{"retention OTHER $$"}},
-		{name: "subpage ls and a sub-page", read: []string{"subpage", "ls", "PARENT"}, writes: []string{"page title CHILD R$$"}},
-		{name: "subpage ls and another page", read: []string{"subpage", "ls", "PARENT"}, writes: []string{"page title OTHER R$$"}, unseen: true},
+		{name: "subpage ls and a sub-page", read: []string{"subpage", "ls", "PARENT"}, writes: []string{"title CHILD R$$"}},
+		{name: "subpage ls and another page", read: []string{"subpage", "ls", "PARENT"}, writes: []string{"title OTHER R$$"}, unseen: true},
 		{name: "ls and a deleted page", read: []string{"ls"}, writes: []string{"delete LAST --yes"}, gone: true},
-		{name: "ls by state", read: []string{"ls", "--state", "todo"}, writes: []string{"page title PARENT A$$", "page title CHILD B$$", "page title OTHER C$$"}},
-		{name: "ls of work", read: []string{"ls", "--work"}, writes: []string{"page title PARENT A$$", "page title CHILD B$$", "page title OTHER C$$"}},
+		{name: "ls by state", read: []string{"ls", "--state", "todo"}, writes: []string{"title PARENT A$$", "title CHILD B$$", "title OTHER C$$"}},
+		{name: "ls of work", read: []string{"ls", "--work"}, writes: []string{"title PARENT A$$", "title CHILD B$$", "title OTHER C$$"}},
 		{name: "storage", read: []string{"storage"}, writes: []string{"delete LAST --yes"}, same: []string{"pages"}, gone: true},
 		{name: "storage cleanup preview", read: []string{"storage", "reclaim", "--dry-run"}, writes: []string{"delete LAST --yes"}, gone: true},
-		{name: "page reclaim preview and another page", read: []string{"page", "reclaim", "PARENT", "--dry-run"}, writes: []string{"page title OTHER R$$"}, unseen: true},
-		{name: "page reclaim preview and the page itself", read: []string{"page", "reclaim", "PARENT", "--dry-run"}, writes: []string{"page title PARENT R$$"}},
+		{name: "page reclaim preview and another page", read: []string{"reclaim", "PARENT", "--dry-run"}, writes: []string{"title OTHER R$$"}, unseen: true},
+		{name: "page reclaim preview and the page itself", read: []string{"reclaim", "PARENT", "--dry-run"}, writes: []string{"title PARENT R$$"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			s := newBusySpace(t)
@@ -273,7 +273,7 @@ func TestAFrozenPageIsStillRefused(t *testing.T) {
 		if _, err := s.call(s.idle, args...); !errors.Is(err, colabstore.ErrConflict) {
 			t.Fatal(args, err)
 		}
-		_, wrote, err := s.during(true, []string{"page title " + other + " Renamed"}, args...)
+		_, wrote, err := s.during(true, []string{"title " + other + " Renamed"}, args...)
 		if !errors.Is(err, colabstore.ErrConflict) || wrote > 1 {
 			t.Fatal(args, wrote, err)
 		}

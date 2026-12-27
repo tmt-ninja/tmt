@@ -28,7 +28,7 @@ func TestOffReportsRecoveryPagesOnlyToTheLocalCaller(t *testing.T) {
 	pageowner.ForTests = nil
 	t.Cleanup(func() { pageowner.ForTests = was })
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Keep this page", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Keep this page", "--no-open")["pageId"].(string)
 	run("block", "insert", id, "--type", "paragraph", "--text", "Keep these words")
 	dashboard := run("dashboard", "create", "--title", "Never moved")["pageId"].(string)
 	out := c.out.(*bytes.Buffer)
@@ -81,10 +81,10 @@ func TestBackupAndPageStoreCommands(t *testing.T) {
 		}
 		return decoded(t, out.Bytes())["pageStore"].(object)
 	}
-	if err := c.settings(t.Context(), []string{"page-store", "on"}); err == nil || !strings.Contains(err.Error(), "run tmt colab serve once") {
+	if err := c.settings(t.Context(), []string{"page-store", "on"}); err == nil || !strings.Contains(err.Error(), "run tmt page serve once") {
 		t.Fatal(err)
 	}
-	before := run("page", "create", "--title", "Before", "--no-open")["pageId"].(string)
+	before := run("create", "--title", "Before", "--no-open")["pageId"].(string)
 	run("block", "insert", before, "--type", "question", "--text", "Which day?", "--props", `{"kind":"short","description":"For the meeting."}`)
 	run("archive", before, "--yes")
 	dashboard := run("dashboard", "create", "--title", "Reading list")["pageId"].(string)
@@ -104,7 +104,7 @@ func TestBackupAndPageStoreCommands(t *testing.T) {
 	if on["move"].(object)["check"].(object)["contentHash"] != dry["contentHash"] || on["backup"] == nil || on["removeBackupAt"] == nil {
 		t.Fatal(on)
 	}
-	if !strings.Contains(out.String(), "Start Colab with tmt colab serve") {
+	if !strings.Contains(out.String(), "Start Colab with tmt page serve") {
 		t.Fatal(out)
 	}
 	key, _ := on["keyFile"].(string)
@@ -117,7 +117,7 @@ func TestBackupAndPageStoreCommands(t *testing.T) {
 	if again := setting("page-store", "on"); again["sinceMs"] != on["sinceMs"] {
 		t.Fatal("turning it on again replaced a verified switch", again)
 	}
-	run("page", "create", "--title", "After", "--no-open")
+	run("create", "--title", "After", "--no-open")
 
 	saved := filepath.Join(t.TempDir(), "saved")
 	for _, args := range [][]string{{}, {"a", "b"}, {"--all"}, {""}} {
@@ -147,7 +147,7 @@ func TestBackupAndPageStoreCommands(t *testing.T) {
 	if off := setting("page-store", "off"); off["state"] != "off" || !strings.Contains(out.String(), "Earlier texts and removed blocks") {
 		t.Fatal(off)
 	}
-	if run("dashboard", "read", dashboard)["title"] != "Reading list" || len(run("page", "read", before)["questionStates"].([]any)) != 1 {
+	if run("dashboard", "read", dashboard)["title"] != "Reading list" || len(run("read", before)["questionStates"].([]any)) != 1 {
 		t.Fatal("shell or archived question lost")
 	}
 	if err := c.settings(t.Context(), []string{"page-store", "maybe"}); !errors.Is(err, errInputInvalid) {
@@ -203,9 +203,9 @@ func TestBackupOfAnOldSpace(t *testing.T) {
 		t.Fatal(report)
 	}
 	const page = "36d3cbb2-38af-4081-8bd6-34ceda57300b"
-	run("page", "patch", page, "--find", "Written in October", "--replace", "Edited in December")
-	run("page", "compact", page)
-	if got := run("page", "read", page); !strings.Contains(got["source"].(string), "Edited in December") {
+	run("patch", page, "--find", "Written in October", "--replace", "Edited in December")
+	run("compact", page)
+	if got := run("read", page); !strings.Contains(got["source"].(string), "Edited in December") {
 		t.Fatal(got)
 	}
 }

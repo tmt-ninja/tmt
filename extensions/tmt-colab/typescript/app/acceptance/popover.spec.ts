@@ -318,7 +318,6 @@ for (const ending of [
       } else if (ending === 'source update') {
         const renderId = await page.locator('iframe').getAttribute('data-render-id');
         run(world, world.binaries.colab, [
-          'page',
           'patch',
           created.pageId,
           '--find',

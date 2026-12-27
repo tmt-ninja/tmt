@@ -158,7 +158,7 @@ func tellTopic(out io.Writer, ask serve.TopicAsk, m serve.TopicMoved) error {
 	case ask.Check:
 		say("Nothing was changed. This would bring back the topic %q: %d blocks and %d files.", m.Title, m.Blocks, m.Files)
 	case archive:
-		say("The topic %q is archived. Bring it back with: tmt colab topic unarchive %s %s", m.Title, m.Page, m.Topic)
+		say("The topic %q is archived. Bring it back with: tmt page topic unarchive %s %s", m.Title, m.Page, m.Topic)
 	default:
 		say("The topic %q is back on page %s.", m.Title, m.Page)
 	}

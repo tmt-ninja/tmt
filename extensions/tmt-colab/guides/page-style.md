@@ -1,6 +1,6 @@
 ## Block page look
 
-Use heading, paragraph, table and callout blocks for the document. Put product markup in a mockup block. Add the blocks together with `tmt colab block batch`.
+Use heading, paragraph, table and callout blocks for the document. Put product markup in a mockup block. Add the blocks together with `tmt page block batch`.
 
 ## Legacy HTML styling
 
@@ -57,7 +57,7 @@ its muted `Q:` prefix and the pinned light answer card are supplied by Pages.
   .waiting { color: var(--tmt-ui-color-waiting); }
 }
 </style>
-<!-- Examples to copy with fresh UUIDs (this comment is inert); see tmt colab skill legacy-html
+<!-- Examples to copy with fresh UUIDs (this comment is inert); see tmt page skill legacy-html
 <tmt-questions data-id="20000000-0000-4000-8000-000000000001">
   <p data-title>One decision</p>
   <tmt-question data-id="10000000-0000-4000-8000-000000000001" data-kind="single" data-agent="Your agent name">

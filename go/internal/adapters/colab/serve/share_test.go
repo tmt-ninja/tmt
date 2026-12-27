@@ -1145,7 +1145,7 @@ func TestAShareServiceTakesOnlyItsOwnFolder(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(s.dir, "colab", "space.db"), []byte("pages"), 0o600))
 	before, whole := tree(t, s.dir), must2(filepath.EvalSymlinks(s.dir))(t)
 	_, err = OpenShare(t.Context(), s.dir, exe, 0, app)
-	if err == nil || !strings.Contains(err.Error(), "tmt colab share-service '"+whole+"'") || !strings.Contains(err.Error(), "tmt colab share stop PAGE") {
+	if err == nil || !strings.Contains(err.Error(), "tmt page share-service '"+whole+"'") || !strings.Contains(err.Error(), "tmt page share stop PAGE") {
 		t.Fatal(err)
 	}
 	if after := tree(t, s.dir); !maps.Equal(before, after) {
@@ -1178,7 +1178,7 @@ func TestAShareServiceKeepsWhatIsLeftOfALostPageStore(t *testing.T) {
 			must(t, h.Close())
 			t.Fatal("it started without its pages")
 		}
-		for _, part := range []string{"nothing in", "colab/pages.db", "colab/" + left + " is still there", "tmt colab share-service BACKUP", "-new'"} {
+		for _, part := range []string{"nothing in", "colab/pages.db", "colab/" + left + " is still there", "tmt page share-service BACKUP", "-new'"} {
 			if !strings.Contains(err.Error(), part) {
 				t.Fatalf("%q is not in: %v", part, err)
 			}

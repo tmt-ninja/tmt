@@ -114,7 +114,7 @@ test('a page over the read limit offers export instead of retry', async () => {
   const { card, title, retry } = await failOpen('CAPACITY');
   expect(card?.textContent).toContain('This page is too large to open here.');
   expect(card?.textContent).toContain(
-    'Export it with tmt colab export and open the copy as a new page.',
+    'Export it with tmt page export and open the copy as a new page.',
   );
   expect(retry).toBeUndefined();
   expect(card?.querySelector('[data-failure-reference]')?.textContent).toBe('Page too large');

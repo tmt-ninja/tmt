@@ -12,7 +12,7 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
     const door = await startDoor(world, await freePort());
     const cli = (...args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const created = cli('page', 'create', '--title', 'Island', '--no-open');
+    const created = cli('create', '--title', 'Island', '--no-open');
     cli('block', 'insert', created.pageId, '--type', 'heading', '--text', 'First heading');
     const id = cli('block', 'insert', created.pageId, '--type', 'paragraph', '--text', 'Sample')
       .blockIds[0];
@@ -357,7 +357,6 @@ test('the outline moves independently of Chat and keeps drafts and the reading p
     });
     await test.step('Hold the panel in place while the next page loads', async () => {
       const other = cli(
-        'page',
         'create',
         '--title',
         'Slow opening · Outline and conversation review',

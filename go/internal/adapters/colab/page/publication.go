@@ -351,7 +351,7 @@ func (v *View) admit(updates [][]byte) error {
 	}
 	if u.Updates+len(updates) > u.UpdateLimit || u.TailBytes+added > u.TailBytesLimit {
 		id := v.snapshot.Authority.Page
-		return fmt.Errorf("%w: page %s can retain at most %d changes or %d MiB of recent data, and they could not be combined to make room. Nothing was written. Run tmt colab page compact %s, which says what it left, and try again. If that does not help, keep the text with tmt colab export %s", errTailFull, id, u.UpdateLimit, u.TailBytesLimit>>20, id, id)
+		return fmt.Errorf("%w: page %s can retain at most %d changes or %d MiB of recent data, and they could not be combined to make room. Nothing was written. Run tmt page compact %s, which says what it left, and try again. If that does not help, keep the text with tmt page export %s", errTailFull, id, u.UpdateLimit, u.TailBytesLimit>>20, id, id)
 	}
 	if u.StateBytes+added <= gzipLimit {
 		return nil

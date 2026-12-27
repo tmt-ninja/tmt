@@ -199,7 +199,7 @@ func (c *command) open(ctx context.Context, args []string) error {
 		}
 	}
 	if !running {
-		next = append(next, "tmt colab serve")
+		next = append(next, "tmt page serve")
 	}
 	facts["running"], facts["path"], facts["next"] = running, path, next
 	if c.json {

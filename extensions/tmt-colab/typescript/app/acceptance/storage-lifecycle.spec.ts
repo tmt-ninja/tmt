@@ -253,7 +253,7 @@ test('principals: owner, a second paired device and a read-only link read; a rev
     await expect(reader.page.getByTestId('file-row')).toHaveCount(0);
     // The next write advances the epoch: the owner's open page re-admits on its own (#2557)
     // and, without a reload, reads the file again once its new-epoch reference is published.
-    colab(['page', 'compact', created.pageId]);
+    colab(['compact', created.pageId]);
     await expect(first.locator('.status.live .status-label')).toHaveText('Live', {
       timeout: 60_000,
     });

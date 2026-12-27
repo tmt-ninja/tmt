@@ -137,7 +137,7 @@ test('an unpaired reader draws the shipped design system like the owner', async 
       await expect(viewer).toHaveCount(0);
       await expect(open).toBeFocused();
     });
-    const read = colab(world, ['page', 'read', created.pageId]);
+    const read = colab(world, ['read', created.pageId]);
     colab(
       world,
       patchArgs(world, created.pageId, [
@@ -283,7 +283,7 @@ test('reader link: opens unpaired, shows live edits read-only, and ends on Reset
     await expect(reader.page.locator('textarea, [data-testid=ask-action]')).toHaveCount(0);
 
     // A live edit by the owner's agent reaches the reader.
-    const read = colab(world, ['page', 'read', created.pageId]);
+    const read = colab(world, ['read', created.pageId]);
     colab(
       world,
       patchArgs(world, created.pageId, [
@@ -332,7 +332,7 @@ test('reader link: opens unpaired, shows live edits read-only, and ends on Reset
     ).toBeVisible({
       timeout: 30_000,
     });
-    await expect(older.page.getByText('tmt colab share link reset')).toBeVisible();
+    await expect(older.page.getByText('tmt page share link reset')).toBeVisible();
     expect(older.requests.filter((r) => r.url.includes('/api/'))).toEqual([]);
 
     // Reset ends the old link, live, and the replacement opens in another profile.
@@ -684,7 +684,7 @@ test('editor link: the reader offers the Source drawer, its edit request changes
     // owner's browser edit: the owner's page, read by the owner's CLI, has it, and the reader shows
     // the applied page, with no notice left.
     await expect
-      .poll(() => String(colab(world, ['page', 'read', created.pageId]).source), {
+      .poll(() => String(colab(world, ['read', created.pageId]).source), {
         timeout: 30_000,
       })
       .toContain('Edited through a link');
@@ -802,7 +802,7 @@ test('two sessions of one editor link race for its stream: the loser is told, se
     await first.page.locator('#source-edit').fill(source.replace('Alpha', 'Alpha by one'));
     await save(first).click();
     await expect
-      .poll(() => String(colab(world, ['page', 'read', created.pageId]).source), {
+      .poll(() => String(colab(world, ['read', created.pageId]).source), {
         timeout: 30_000,
       })
       .toContain('Alpha by one');
@@ -820,7 +820,7 @@ test('two sessions of one editor link race for its stream: the loser is told, se
     await expect(save(second)).toBeEnabled({ timeout: 30_000 });
     await save(second).click();
     await expect
-      .poll(() => String(colab(world, ['page', 'read', created.pageId]).source), {
+      .poll(() => String(colab(world, ['read', created.pageId]).source), {
         timeout: 30_000,
       })
       .toMatch(/Alpha by one[\s\S]*Bravo by two/);
@@ -844,7 +844,7 @@ test('public transport is read-only and both narrowing paths revoke two-page lin
     const second = createPage(world, 'Public second', source);
     for (const page of [first, second])
       colab(world, ['share', 'mode', page.pageId, 'link', '--yes']);
-    const before = colab(world, ['page', 'read', first.pageId]);
+    const before = colab(world, ['read', first.pageId]);
     const link = await twoPageLink(world, [first.pageId, second.pageId]);
     const otherPath = (readerPath: string) =>
       readerPath.replace(`page=${first.pageId}`, `page=${second.pageId}`);
@@ -1004,7 +1004,7 @@ test('public transport is read-only and both narrowing paths revoke two-page lin
     await expect(
       staleNext.page.getByRole('heading', { name: 'Access ended', exact: true, level: 2 }),
     ).toBeVisible();
-    expect(colab(world, ['page', 'read', first.pageId]).source).toBe(before.source);
+    expect(colab(world, ['read', first.pageId]).source).toBe(before.source);
     expect(world.coreCalls().filter((c) => c.operation === 'dispatch.create')).toHaveLength(0);
   });
 });
@@ -1022,7 +1022,7 @@ test('editor metadata: the owner applies handled/reopen requests, refuses a stal
       first.pane,
       [{ id: question }],
     );
-    const read = () => colab(world, ['page', 'read', created.pageId]);
+    const read = () => colab(world, ['read', created.pageId]);
     const source = read().source;
     colab(world, ['share', 'mode', created.pageId, 'link', '--yes']);
     const added = colab(world, [
@@ -1062,7 +1062,7 @@ test('editor metadata: the owner applies handled/reopen requests, refuses a stal
     await expect
       .poll(() => colab(world, ['question', 'ls', created.pageId]))
       .toMatchObject({ questions: [{ id: question, state: 'open' }] });
-    colab(world, ['page', 'creator', created.pageId, next.name]);
+    colab(world, ['creator', created.pageId, next.name]);
     await expect(attribution.locator('dd').first()).toHaveText(next.name);
     expect(read()).toMatchObject({ owner: { id: next.id }, source });
     // The question changes between the look and the press: the request is refused as stale.
@@ -1101,7 +1101,6 @@ test('a structured share link renders admitted blocks and follows owner edits', 
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
     const created = colab(world, [
-      'page',
       'create',
       '--structured',
       '--title',
@@ -1114,7 +1113,7 @@ test('a structured share link renders admitted blocks and follows owner edits', 
       { type: 'heading', text: 'Release handoff', props: { level: 2 } },
       { type: 'paragraph', text: 'Review the candidate with the delivery team.' },
       { type: 'todo', text: 'Confirm the smoke test' },
-      { type: 'code', text: 'tmt colab ls --json' },
+      { type: 'code', text: 'tmt page ls --json' },
     ].map((block) => ({ op: 'insert', id: randomUUID(), ...block }));
     colab(
       world,
@@ -1144,7 +1143,7 @@ test('a structured share link renders admitted blocks and follows owner edits', 
     await expect(body.getByText('Review the candidate with the delivery team.')).toBeVisible();
     await expect(body.getByText('Confirm the smoke test')).toBeVisible();
     await expect(body.getByRole('cell', { name: 'Verification' })).toBeVisible();
-    await expect(body.locator('code')).toHaveText('tmt colab ls --json');
+    await expect(body.locator('code')).toHaveText('tmt page ls --json');
     colab(world, ['block', 'insert', pageId, '--type', 'paragraph', '--text', 'Ready for review.']);
     await expect(body.getByText('Ready for review.')).toBeVisible();
     const captures = process.env.COLAB_READER_CAPTURE_DIR;
@@ -1205,7 +1204,6 @@ test('a structured share link opens its images full size and offers its files', 
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
     const created = colab(world, [
-      'page',
       'create',
       '--structured',
       '--title',

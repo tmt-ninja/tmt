@@ -33,7 +33,7 @@ test('a 1.5 MiB page takes a browser save, a CLI write and 80 small browser edit
     const browser = await pairBrowser(world, 'save-author');
     const colab = world.binaries.colab;
     const read = (id: string) =>
-      JSON.parse(run(world, colab, ['page', 'read', id, '--json'])) as { source: string };
+      JSON.parse(run(world, colab, ['read', id, '--json'])) as { source: string };
     const big = 1.5 * 1024 * 1024;
     const a = distinct(big, 'a');
     const created = createPage(world, 'Save big', a);

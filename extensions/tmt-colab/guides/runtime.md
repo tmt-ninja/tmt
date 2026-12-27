@@ -47,7 +47,7 @@ no network, forms or storage.
 ## Look
 
 Tailwind's utility classes and the token theme work as on every page: read
-[page-style](page-style.md#tailwind-utilities) (`tmt colab skill page-style`). A React page also gets
+[page-style](page-style.md#tailwind-utilities) (`tmt page skill page-style`). A React page also gets
 Tailwind's reset (preflight), so set list markers, heading sizes and margins with classes.
 
 A page frame is as tall as the page, so `position: fixed` with `inset: 0` covers the whole page,

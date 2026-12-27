@@ -1,7 +1,7 @@
 # Page components
 
 Use the samples on an HTML [column page](layout.md). Group related text in one block, and run
-`tmt colab page check FILE` before publishing.
+`tmt page check FILE` before publishing.
 
 ## Design system
 
@@ -41,7 +41,7 @@ Disclosure, field and code:
 ```html
 <details class="tmt-ui-disclosure"><summary>More detail</summary><p>Details</p></details>
 <div class="tmt-ui-field"><label class="tmt-ui-field-label" for="note">Note</label><input class="tmt-ui-field-control" id="note"></div>
-<p><tmt-icon name="circle-check"></tmt-icon> <code class="tmt-ui-code">tmt colab page check</code></p>
+<p><tmt-icon name="circle-check"></tmt-icon> <code class="tmt-ui-code">tmt page check</code></p>
 ```
 
 ## Text
@@ -77,7 +77,7 @@ The table fills its block; never set a width. Use the [design-system example](#d
 
 ```html
 <section>
-  <pre><code>tmt colab page check page.html</code></pre>
+  <pre><code>tmt page check page.html</code></pre>
 </section>
 ```
 
@@ -107,7 +107,7 @@ See [legacy HTML](legacy-html.md#add-grouped-questions) for grouped questions.
 
 ## Thread reference
 
-Use `tmt colab threads PAGE --json` to find a thread's exact `writer` and `id` in the
+Use `tmt page threads PAGE --json` to find a thread's exact `writer` and `id` in the
 `threads` array. Place those full UUIDs in the inline element:
 
 ```html
@@ -118,7 +118,7 @@ Clicking opens the discussion. Element content is ignored; only the two attribut
 
 ## Review
 
-Copy the markup and registration rules in [reviews](reviews.md) (`tmt colab skill reviews`).
+Copy the markup and registration rules in [reviews](reviews.md) (`tmt page skill reviews`).
 
 ## Images
 

@@ -207,12 +207,12 @@ func TestABackgroundServeMovesAfterACheckThatFailed(t *testing.T) {
 	w.until("the check did not fail", func() bool { _, failed := w.release(); return failed })
 
 	// The old serve keeps its lock and its pages, and every command says so.
-	created, _ := w.command("page", "create", "--title", "Written before the move", "--no-open", "--json")
+	created, _ := w.command("create", "--title", "Written before the move", "--no-open", "--json")
 	var page struct{ PageID string }
 	if err := json.Unmarshal([]byte(created), &page); err != nil || page.PageID == "" {
 		t.Fatal(created, err)
 	}
-	_, told := w.command("page", "read", page.PageID, "--json")
+	_, told := w.command("read", page.PageID, "--json")
 	_, again, err := w.run(filepath.Join(w.prefix, "bin", "tmt"), "serve", "--background")
 	if err == nil || !strings.Contains(again, "COLAB_ALREADY_SERVING") {
 		t.Fatal("the old serve lost its lock", again, err)
@@ -225,7 +225,7 @@ func TestABackgroundServeMovesAfterACheckThatFailed(t *testing.T) {
 		}
 	}
 	// A failure in JSON mode stays one JSON value.
-	_, refused, err := w.run(filepath.Join(w.prefix, "bin", "tmt"), "page", "read", "00000000", "--json")
+	_, refused, err := w.run(filepath.Join(w.prefix, "bin", "tmt"), "read", "00000000", "--json")
 	if err == nil || !json.Valid([]byte(refused)) {
 		t.Errorf("%v %q", err, refused)
 	}
@@ -237,7 +237,7 @@ func TestABackgroundServeMovesAfterACheckThatFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.until("the serve did not move", func() bool { running, _ := w.release(); return running == "2.0.0" })
-	read, told := w.command("page", "read", page.PageID, "--json")
+	read, told := w.command("read", page.PageID, "--json")
 	if !strings.Contains(read, "Written before the move") || told != "" {
 		t.Fatal(read, told)
 	}
@@ -273,7 +273,7 @@ func TestAReleaseThatCannotStartLeavesTheServeWorking(t *testing.T) {
 	w.installProgram("2.0.0", broken)
 	w.until("the check did not fail", func() bool { _, failed := w.release(); return failed })
 	cmd := exec.CommandContext(t.Context(), filepath.Join(w.prefix, "lib", "tmt-page", "releases", "1.0.0", "tmt-page"),
-		"page", "create", "--title", "Still here", "--no-open", "--json")
+		"create", "--title", "Still here", "--no-open", "--json")
 	cmd.Env = []string{"HOME=" + w.home, "TMT_HOME=" + w.root, "TMT_EXECUTABLE=" + w.serve, "PATH=", "LANG=C"}
 	if out, err := clitest.CombinedOutput(cmd); err != nil {
 		t.Fatalf("the old serve cannot create a page: %v %s", err, out)

@@ -293,7 +293,7 @@ func BlockCatalog() []BlockSpec {
 				textField("heading", 256),
 			}},
 		{Name: "code", Purpose: "Monospace code block with optional language and filename.",
-			HasText: true, ExampleProps: `{"language":"sh"}`, ExampleText: "tmt colab ls --json",
+			HasText: true, ExampleProps: `{"language":"sh"}`, ExampleText: "tmt page ls --json",
 			Props: []BlockProperty{
 				textField("language", 32),
 				textField("filename", 256),

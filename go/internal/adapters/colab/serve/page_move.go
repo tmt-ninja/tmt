@@ -170,13 +170,13 @@ func SwitchPages(ctx context.Context, root, exe, core, action string) (*Rollback
 
 func switchPages(ctx context.Context, root, exe, core, action string, progress func(int)) (_ *RollbackReport, err error) {
 	if _, err = os.Lstat(filepath.Join(root, "colab", "owner.key")); errors.Is(err, os.ErrNotExist) {
-		return nil, errors.New("there are no Colab pages here yet; run tmt colab serve once, then turn it on")
+		return nil, errors.New("there are no Colab pages here yet; run tmt page serve once, then turn it on")
 	} else if err != nil {
 		return nil, err
 	}
 	s, err := openOwner(ctx, root, exe, false, opening{move: true})
 	if errors.Is(err, colabstore.ErrAlreadyServing) {
-		return nil, fmt.Errorf("stop Colab with tmt colab stop before changing the page store: %w", err)
+		return nil, fmt.Errorf("stop Colab with tmt page stop before changing the page store: %w", err)
 	}
 	if err != nil {
 		return nil, err

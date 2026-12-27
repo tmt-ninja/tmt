@@ -1,4 +1,4 @@
-/** The owner's templates (#5077): the list `GET /api/templates` answers, as `tmt colab template ls
+/** The owner's templates (#5077): the list `GET /api/templates` answers, as `tmt page template ls
  * --json` prints it, and the orders the Templates page and the New page picker show. */
 import { exactKeys, requireValue } from '@tmt/colab-client';
 import { byteLength } from './closed.js';
@@ -135,7 +135,7 @@ export function createCommand(
   const quote = (value: string) => `"${value.replace(/(["\\$`])/g, '\\$1')}"`;
   // No template is a page of blocks, the CLI's default (#6707); a template names itself, since
   // the CLI's default page is blocks, not the default template.
-  return `tmt colab page create --title ${quote(title.trim() || 'Notes')}${
+  return `tmt page create --title ${quote(title.trim() || 'Notes')}${
     template ? ` --html --template ${template.name}` : html ? ' --html --layout column' : ''
   }${project ? ` --project ${quote(project)}` : ''}${
     // Single quotes: a shell expands nothing in them, not even a `!`.

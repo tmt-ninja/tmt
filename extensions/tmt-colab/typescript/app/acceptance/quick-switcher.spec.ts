@@ -21,7 +21,7 @@ test('served quick search crosses the Remote boundary, switches pages and keeps 
       '<p>Third source</p>',
     );
     const read = (id: string) =>
-      JSON.parse(run(world, world.binaries.colab, ['page', 'read', id, '--json'])) as {
+      JSON.parse(run(world, world.binaries.colab, ['read', id, '--json'])) as {
         revision: string;
         source: string;
       };

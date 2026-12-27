@@ -35,7 +35,7 @@ export const COMPONENT_SHARDS = 15;
 export const SMOKE_CASES = [
   [
     'open-launch.spec.ts',
-    'tmt colab open connects an unpaired browser through Remote and prints only the short link',
+    'tmt page open connects an unpaired browser through Remote and prints only the short link',
   ],
   [
     'page-save.spec.ts',

@@ -32,7 +32,7 @@ func TestThreadResolveAndReopenPublishOneStatusEach(t *testing.T) {
 		}
 		return out
 	}
-	id := run("page", "create", "--html", "--layout", "column", "--reason", "Review", "--title", "Threads", "--file", "-", "--no-open")["pageId"].(string)
+	id := run("create", "--html", "--layout", "column", "--reason", "Review", "--title", "Threads", "--file", "-", "--no-open")["pageId"].(string)
 	thread, chat := newID(), newID()
 	// A local-device annotation thread and a Chat thread (its ID is its writer's).
 	_, err = serve.Publish(t.Context(), c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
@@ -118,7 +118,7 @@ func TestResourceUpdateRequiresVisibleKeyCurrentRevisionAndCaller(t *testing.T) 
 		}
 		return result
 	}
-	id := run("page", "create", "--html", "--layout", "column", "--reason", "Review", "--title", "Resources", "--file", "-", "--no-open")["pageId"].(string)
+	id := run("create", "--html", "--layout", "column", "--reason", "Review", "--title", "Resources", "--file", "-", "--no-open")["pageId"].(string)
 	_, err = serve.Publish(t.Context(), c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
 		view := v.Conversations()
 		msg := newID()
