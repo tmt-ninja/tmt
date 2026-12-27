@@ -141,7 +141,7 @@ func (s *Snapshot) nameRecordedPanes(root home.Root) (found int, _ error) {
 			unnamed = true
 		}
 	}
-	if !unnamed || s.Server.ID == nil || *s.Server.ID == "" {
+	if !unnamed || s.Server.Host != "" || s.Server.ID == nil || *s.Server.ID == "" {
 		return 0, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), identityReadWithin)
@@ -206,7 +206,7 @@ func acquireSnapshot(store *os.File, socket, filename string) (Document, error) 
 	}
 	// Recorded-store discovery starts with an unknown socket; the caller
 	// must verify the decoded socket against the selected directory key.
-	if socket != "" && snapshot.Server.Socket != socket {
+	if socket != "" && snapshot.Server.address() != socket {
 		return Document{}, errSnapshot
 	}
 	return Document{Snapshot: snapshot, Bytes: bytes, Digest: digestHex(bytes)}, nil

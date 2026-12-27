@@ -293,7 +293,7 @@ func (app application) anotherMembersTerminal(ctx context.Context, root home.Roo
 	if err == nil && member.Shell {
 		return true, nil
 	}
-	command := memberLaunchArguments(inv, resume, name, "pty")
+	command := memberLaunchArguments(inv, resume, name, inv.builtinHostWord())
 	for i := range command {
 		command[i] = core.CommandWord(command[i])
 	}
@@ -336,6 +336,11 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 	if err != nil {
 		return publish(stdout, stderr, wrap(bindingFailure("PTY_LAUNCH_FAILED", "No member was launched: built-in host startup failed.", 1)), false)
 	}
+	if inv.headless && !resume {
+		if failure := app.checkHeadlessRun(ctx, dir, inv); failure != nil {
+			return publish(stdout, stderr, failure, false)
+		}
+	}
 	folder, failure := app.checkBuiltInStart(ctx, root, inv, resume, name, stderr)
 	if failure != nil {
 		return publish(stdout, stderr, wrap(failure), false)
@@ -343,7 +348,7 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 	if folder != "" {
 		dir = folder
 	}
-	args := memberLaunchArguments(inv, resume, name, "pty")
+	args := memberLaunchArguments(inv, resume, name, inv.builtinHostWord())
 	started, err := app.launchBuiltIn(ctx, root, executable, args, name, name, dir, resume && !inv.has("new"), stderr)
 	if late := app.startedLate(ctx, root, name, err); late != nil {
 		started, err = *late, nil
@@ -351,7 +356,7 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 	out, _ := stdout.(*os.File)
 	diagnostics, _ := stderr.(*os.File)
 	// A person who attaches sees the agent itself.
-	attach := clistyle.DetectInteraction(false, app.stdin, out, diagnostics).View() == clistyle.Interactive
+	attach := !inv.headless && clistyle.DetectInteraction(false, app.stdin, out, diagnostics).View() == clistyle.Interactive
 	if err == nil && !attach {
 		if exited := app.watchStart(ctx, root, started); exited != nil {
 			err = exited
@@ -413,7 +418,17 @@ func (app application) launchBuiltIn(ctx context.Context, root home.Root, execut
 		return app.askPerson(ctx, false, stderr)(question)
 	})
 	if !kept && err == nil {
+		// Its terminal may be too old to keep a headless agent. The new one
+		// takes its place.
+		var identity *core.Identity
+		var old *core.Binding
+		if pty.HeadlessProgram(args) {
+			identity, old, _ = app.builtInBinding(ctx, root, target)
+		}
 		started, err = pty.StartMember(ctx, root, executable, args, dir)
+		if err == nil && old != nil && old.PaneID != started.Pane {
+			_ = pty.CloseLeftMember(ctx, root, *identity, *old)
+		}
 	}
 	return started, err
 }

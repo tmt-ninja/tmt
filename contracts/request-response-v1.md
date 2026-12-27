@@ -1372,6 +1372,8 @@ next turn-boundary claim offers its items again as above, so nothing is lost. A 
 which cannot carry a replyable request, returns such an item to the held pool for the next idle
 opportunity. After a missed hand-over the recipient's next idle checklist is typed whole; once a prompt
 hook confirms an idle checklist again, wake lines resume. A channel recipient keeps the whole checklist.
+A verified [member without a terminal](headless-agents-v1.md#messages) also receives the full
+checklist directly. A prompt hook may be absent. The same capture footer and launch checks apply.
 
 A first item over the provider's bound is sealed alone. Its context shows the item's header, the exact
 command that prints the whole message (`tmt x show <id> --incoming --identity <uuid> --json`, or

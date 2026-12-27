@@ -1,7 +1,8 @@
 /**
  * Ten hosted runs of the process tests a pull request adds or changes (#8939), every other one
- * beside busy processes. `plan` selects them and reads the runner queue; `run` runs them. No retry:
- * one failed run is a red job. `.github/workflows/repeat-runs.yml` calls both.
+ * beside busy processes. `plan` selects them and reads the runner queue; `run` makes the runs that
+ * RUNS names, one job's share of the ten. No retry: one failed run is a red job.
+ * `.github/workflows/repeat-runs.yml` calls both and shares the runs out.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
@@ -192,15 +193,26 @@ export function commands(selection, root, env, temp, execute) {
   return { list: [...go, ...typescript], unbuilt };
 }
 
+/** The runs one job makes, like `2 4 6`. Anything else is an error: no runs would be a green job. */
+export function parseRuns(text = '') {
+  const runs = text.split(' ').map(Number);
+  const known = (run) => Number.isInteger(run) && run >= 1 && run <= RUNS;
+  if (!runs.every(known) || new Set(runs).size !== runs.length)
+    throw new Error(`RUNS names different runs from 1 to ${RUNS}, not: ${text}`);
+  return runs;
+}
+
 /**
- * Runs 1 to RUNS of every command, even runs under load; a `once` command only in run 1. A test that
+ * The given runs of every command, even runs under load; a `once` command only in run 1. A test that
  * skips itself here is no failure, but it is named: the check proved nothing about it.
  */
-export function repeat({ list, unbuilt }, { execute, load, print, now }) {
+export function repeat({ list, unbuilt }, runs, { execute, load, print, now }) {
   const failures = [];
   const unproved = new Set(unbuilt);
-  for (let run = 1; run <= RUNS; run += 1) {
-    const busy = run % 2 === 0;
+  const share = `runs ${runs.join(', ')} of ${RUNS}, ${runs.filter(underLoad).length} under load`;
+  print(`This job makes ${share}.`);
+  for (const run of runs) {
+    const busy = underLoad(run);
     const stop = busy ? load() : () => {};
     try {
       for (const command of list) {
@@ -229,10 +241,14 @@ export function repeat({ list, unbuilt }, { execute, load, print, now }) {
     print(`::warning title=Not proved, run these tests by hand::${name}`);
   print(
     failures.length
-      ? `Red: ${failures.length} failed: ${failures.join('; ')}`
-      : `Green: ${RUNS} runs, ${RUNS / 2} under load${unproved.size ? `, without the ${unproved.size} tests named above` : ''}.`
+      ? `Red: ${share}; ${failures.length} failed: ${failures.join('; ')}`
+      : `Green: ${share}${unproved.size ? `, without the ${unproved.size} tests named above` : ''}.`
   );
   return failures.length ? 1 : 0;
+}
+
+function underLoad(run) {
+  return run % 2 === 0;
 }
 
 function busyProcesses() {
@@ -310,12 +326,15 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         ].join('\n')
       );
   } else if (mode === 'run') {
+    const runs = parseRuns(env.RUNS);
     const testEnv = { ...env };
+    // This job's own settings, not the tests'.
+    delete testEnv.RUNS;
     delete testEnv.TMUX;
     delete testEnv.TMUX_PANE;
     const temp = env.RUNNER_TEMP ?? tmpdir();
     const work = commands(JSON.parse(env.SELECTION), root, testEnv, temp, execute);
-    process.exitCode = repeat(work, {
+    process.exitCode = repeat(work, runs, {
       execute,
       load: busyProcesses,
       print: (line) => console.log(line),

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -46,9 +47,9 @@ func (c savedChoice) origin(many bool) string {
 		return "built-in"
 	}
 	if many {
-		return "tmux " + c.socket
+		return c.host + " " + c.socket
 	}
-	return "tmux"
+	return c.host
 }
 
 // savedChoices lists what every store can restore: per store the default choice, the
@@ -60,13 +61,13 @@ func savedChoices(root home.Root) (choices []savedChoice, unread []string) {
 		entries      []workspace.SnapshotEntry
 	}
 	var stores []store
-	for _, socket := range workspace.RecordedSockets(root) {
-		entries, err := workspace.Inventory(root, socket)
+	for _, server := range workspace.AllServers(root) {
+		entries, err := workspace.Inventory(root, workspace.ServerAddress(server.Host, server.Socket))
 		if err != nil {
-			unread = append(unread, "tmux "+socket+": "+err.Error())
+			unread = append(unread, server.Host+" "+server.Socket+": "+err.Error())
 			continue
 		}
-		stores = append(stores, store{"tmux", socket, entries})
+		stores = append(stores, store{server.Host, server.Socket, entries})
 	}
 	if entries, err := workspace.InventoryBuiltin(root); err != nil {
 		unread = append(unread, "built-in: "+err.Error())
@@ -138,7 +139,9 @@ func (g guide) line() (string, error) {
 // choose returns the index of the picked row; Enter takes the marked one.
 func (g guide) choose(question string, count, marked int) (int, error) {
 	for {
-		fmt.Fprintf(g.out, "%s [%d, Enter = %d, q = stop] ", question, count, marked+1)
+		if err := process.WriteQuestion(g.in, g.out, fmt.Sprintf("%s [%d, Enter = %d, q = stop] ", question, count, marked+1)); err != nil {
+			return 0, err
+		}
 		answer, err := g.line()
 		if err != nil {
 			return 0, err
@@ -153,6 +156,26 @@ func (g guide) choose(question string, count, marked int) (int, error) {
 			return picked - 1, nil
 		}
 		fmt.Fprintf(g.out, "Type a number from 1 to %d, Enter, or q.\n", count)
+	}
+}
+
+// confirm asks whether to go on; Enter does.
+func (g guide) confirm(question string) error {
+	for {
+		if err := process.WriteQuestion(g.in, g.out, question+" [Enter = yes, q = stop] "); err != nil {
+			return err
+		}
+		answer, err := g.line()
+		if err != nil {
+			return err
+		}
+		switch strings.ToLower(answer) {
+		case "", "y", "yes":
+			return nil
+		case "q", "quit", "n", "no":
+			return errGuideStopped
+		}
+		question = "Press Enter to go on, or type q."
 	}
 }
 
@@ -188,8 +211,9 @@ func (app application) guidedSource(ask guide, root home.Root, inv invocation, s
 	if inv.selector() != "" || inv.has("expect") {
 		source, failure := app.restoreSource(root, inv)
 		if failure == nil && source.Document.RequiresConfirmation {
-			if source.Host == "pty" {
-				// A built-in snapshot has no socket to name in the retry.
+			describeHeadless(ask.out, source.Members(), inv.options["host"])
+			if source.Host != "tmux" && source.Host != "pty" {
+				// Only a tmux snapshot has a socket to name in the retry.
 				inv.options = map[string]string{"host": source.Host}
 			}
 			failure = app.confirmSmallerWorkspace(inv, source.Document, inv.selector(), source.Socket, ask.out)
@@ -220,6 +244,9 @@ func (app application) guidedSource(ask guide, root home.Root, inv invocation, s
 		}
 	}
 	fmt.Fprintln(ask.out, "Saved workspaces:")
+	if host := inv.options["host"]; host != "" {
+		fmt.Fprintf(ask.out, "Members saved without a terminal will start with a terminal in %s.\n", hostLabel(host))
+	}
 	for i, choice := range choices {
 		age := time.Duration(max(0, now-int64(choice.entry.CapturedAtMs))) * time.Millisecond
 		note := ""
@@ -249,12 +276,11 @@ func (app application) guidedSource(ask guide, root home.Root, inv invocation, s
 		source.Document.RequiresConfirmation = false
 		return source, nil
 	}
-	document, err := workspace.Acquire(root, choice.socket, selector, choice.entry.Digest)
+	source, err := workspace.AcquireSource(root, choice.host, choice.socket, selector, choice.entry.Digest)
 	if err != nil {
 		return workspace.Source{}, workspaceSnapshotFailure(err, "WORKSPACE_RESTORE_UNAVAILABLE", false)
 	}
-	document.RequiresConfirmation = false
-	source := workspace.Source{Host: "tmux", Socket: choice.socket, Document: document}
+	source.Document.RequiresConfirmation = false
 	if selector != "" {
 		source.Name = &selector
 	}

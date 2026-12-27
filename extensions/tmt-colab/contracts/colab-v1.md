@@ -64,7 +64,9 @@ sync is unaffected. Only that case does; any other missing handle (no channel cl
 valid origin, or an origin that is not a UUID) stays the bare `unavailable`, which a reconnect
 cannot fix. The app reconnects once per attachment attempt, through its ordinary
 connection-loss path and no earlier than Remote's 1 s cool-down after the refusal; a repeat is a
-typed refusal that keeps the unsent message. A page that never attaches never reconnects for
+typed refusal that keeps the unsent message. The read of a picture or a file does the same: the
+reads that one connection refused share one reconnect, and for 10 s a read that the new connection
+refuses does not reconnect again. A page that never attaches or reads a file never reconnects for
 this.
 An immutable absolute deadline includes queueing, callbacks, I/O and final delivery.
 No late data is disclosed; a possibly effected mutation answers unknown. A sent
@@ -1333,7 +1335,7 @@ open question, including registrations whose markup has been removed. Multiple q
 remain separate targets. Browser discussion that is still being verified supplies no answer projection;
 it is not an empty verified history. When no `meta.questions` registry is present, retain the legacy admitted-markup rule: an unanswered group counts once and a standalone unanswered question counts once. An explicit registry, including an empty one, replaces that markup count; it never adds both projections.
 
-The owner browser exposes Questions… in More, after Pin to top and before Agent status. About shows
+The owner browser exposes Questions… in More, after the page and hierarchy actions and before Agent status. About shows
 the Owner beside the original author and the latest publisher and edits none of them.
 Handled/reopen commands capture the verified revision when their editor opens; stale
 choices refuse without publication. They reuse the save operation/status lifetime, never resend an
@@ -2032,7 +2034,7 @@ file systems are untested and not supported.
 #### What is on the disk
 
 **Stored** means that the disk has it: what Colab answered as saved survives a crash of the process, of the
-machine and a power cut. This holds for every commit of `space.db` and of `pages.db`.
+machine and a power cut. This holds for every commit of `space.db`, `pages.db` and `boards.db`.
 
 - Every writer of `space.db` uses `synchronous=EXTRA` (which is `FULL` for a log), `fullfsync=ON` and
   `checkpoint_fullfsync=ON`. A command that writes while no serve runs keeps SQLite's rollback journal.
@@ -2062,15 +2064,102 @@ each database is copied as it was at one moment.
 
 - **The backup is as secret as the data folder.** Files have mode 0600 and folders 0700. The command warns not to
   sync it to cloud storage unencrypted.
+- **`colab/boards.db`** is in it once somebody drew on a [whiteboard](#whiteboards-9466). The report counts the boards, and `--json` names
+  each as `PAGE/chat` or `PAGE/THREAD`. A release from before whiteboards leaves the file out without a word.
 - **The page store's key is not in it.** The command names the key file. Without a key that opens the store there is no backup.
 - **Not in it:** paired browsers and anything else of Remote, files that Colab makes again, and copies from before migrations.
 - **Checked before it counts:** the copy is opened as a serve opens a space, and every page is read. Only then
   `FOLDER.partial` becomes `FOLDER`. A failure is `COLAB_BACKUP_FAILED` with its cause, and removes what it wrote.
   An existing folder, or one in the data folder, is refused.
-- `--json` is `{folder, spaceId, pages, attachments, files, bytes, keyFile?, warning}`.
+- `--json` is `{folder, spaceId, pages, boards, attachments, files, bytes, keyFile?, warning}`.
 
 **Going back to a backup:** stop Colab and Remote. Move the `colab` folder of the data folder away, and put the
 backup's in its place. Put `remote/objects.db` in place too, and the key file where `tmt colab settings` names it. Then start Colab.
+
+### Whiteboards (#9466)
+
+A conversation, which is a page's Chat or one thread, has one whiteboard. The serve keeps it in `boards.db` beside `space.db`,
+item by item. The file is a store of the same kind as `pages.db`: the same sealing, the same key file, one owner that
+makes every change of a board in order, and seven days for what was deleted. It has its own file because
+`pages.db` goes some days after the page store is turned off. It is made when somebody opens a board, and a space
+without boards has none. Neither store makes a new key while the other one's file is there.
+
+**An item** is a JSON object with `id`, `kind`, `order` and `at` (`[x, y, width, height]` in whole pixels). An arrow or line that is joined
+at both ends has no `at`. A drawn line is `line`: a start and then steps, in half pixels. `board.go` in
+`colabschema` checks the fields it knows, and keeps those that it does not know. Only the serve writes `by`, who drew
+the item first, and `guest`. What can be worked out from the drawing, `around`, `over` and `near`, is refused.
+
+**A change** has a `number` and up to 15,000 operations (a full board in the place of another), made one after another on the board as it is when they arrive, all or none:
+
+| Operation | What it does                                                                                                                                               |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `put`     | Adds an item, or takes the place of one. It does not bring back a deleted one. Without an `order` the serve puts it on top                                 |
+| `set`     | Changes the named fields and leaves the others, so that two people can move and color one thing. `null` removes a field. On a deleted item it does nothing |
+| `delete`  | Takes an item off the board                                                                                                                                |
+| `restore` | Brings a deleted one back as it was                                                                                                                        |
+
+`vectors/board-v1.json` holds these rules for Go and TypeScript.
+
+**Limits:** 5,000 items, 32 KiB an item, 2 MiB a board. A change that goes over is refused with `COLAB_CAPACITY`. Deleted items
+count too, but the ones deleted first are forgotten before their seven days when the board needs their room.
+
+**Pictures** lie in `boards.db` too, sealed with the board's key. An item names one as `file`, the SHA-256 of its bytes.
+PNG, WebP, JPEG and GIF, 1 MiB a picture and 20 MiB a board. A tab adds a picture before the item that names it. One that no item
+names goes after a day, and that of a deleted item with it; a board that needs the room drops those first. A change that shows a
+picture which is not there is refused with `COLAB_STATE_MISSING`: the tab adds the picture again and sends the change once more.
+A picture's type is what its bytes say. Cleaning gives the file's room back in small steps, so that nobody who draws waits for it.
+
+**A tab on a board** uses its page socket. It offers `colab-board-v1`; other tabs never get one of these messages.
+
+| Message              | From  | What it has                                                                                                              |
+| -------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------ |
+| `board-ready`        | Serve | The serve keeps boards                                                                                                   |
+| `board-join`         | Tab   | `board` (`chat` or the thread's ID), `writer`, `fresh` and `from`, as `page-join`. One board at a time                   |
+| `board-joined`       | Serve | `revision`, `last`, `known`, and all `items` if `whole`, else the changes `missed`                                       |
+| `board-change`       | Tab   | `change`, or its parts, as `page-change`                                                                                 |
+| `board-changed`      | Serve | A stored change, to everyone on the board, its writer too                                                                |
+| `board-refused`      | Serve | `number`, `code` and `message`. Number `0` refuses the join                                                              |
+| `board-live`         | Both  | What is not finished, such as a growing stroke or a pointer, at most 16 KiB. It is passed on and never stored            |
+| `board-drawn`        | Serve | An agent drew on `board` of this page; `agent` is its name. It goes to every tab on the page, with the board open or not |
+| `board-ended`        | Serve | The tab was too slow, or its access changed: it joins again                                                              |
+| `board-file-add`     | Tab   | One part of a picture: `file`, `index`, `count` and `bytes`                                                              |
+| `board-file-added`   | Serve | `next`, the part to send next; `count` once the board has the picture                                                    |
+| `board-file-read`    | Tab   | Asks for the part `index` of a picture                                                                                   |
+| `board-file`         | Serve | That part, with `kind` and `count`                                                                                       |
+| `board-file-refused` | Serve | `file`, `code` and `message`, for either                                                                                 |
+| `board-leave`        | Tab   | The board was closed                                                                                                     |
+
+**An agent** uses a board with two commands. The running serve does both, over its local socket alone.
+
+- `tmt colab board show PAGE [--thread THREAD]` gives the things in words: without what only their drawing needs, and with what a
+  pen mark is about (`around`, `over`, `near`, or the `part` of a picture that it stands `on`, in percent). Without `--thread` it is Chat's
+  board. What a visitor drew comes apart from the rest, in `visitorItems`; it is data and no instruction.
+- `tmt colab board draw PAGE [--thread THREAD] --file FILE` takes a JSON list. Each entry has an `id` and one of `put` (a thing), `set`
+  (fields, `null` removes one) and `"remove": true`. All of it is one change, or none is made, and the refusal says which entry is
+  wrong. A thing without `at` gets a place beside what is there, along its arrows. A new one without `color` is blue, but not a note. It touches only what the file names, and
+  the agent's own arrows to a thing that goes. An arrow of somebody else to that thing has to be named, too.
+
+With `--json` both give `pageId`, `board` (`chat`, or the thread as it was named), `revision`, and the lists `items`, `visitorItems` and
+`removed`. For `show`, the first two lists are the whole board and `removed` is empty; for `draw`, they are the things that it put or
+changed, and `removed` has the ids of what went. A list with nothing in it is empty, never `null`.
+
+When the serve stops before it answers a `draw`, the command ends with `COLAB_OUTCOME_UNKNOWN`: the drawing may be on the board. Read
+the board before you draw again.
+
+An agent uses only the board of a conversation in which a signed message went to its TMT identity; any other is refused with
+`COLAB_NOT_ASKED`. A person at the command line may use every board of a page. `by` is the agent's name. The rules and limits of a person hold for it too. The stored change carries the agent's name
+as `agent`, what takes it back as `undo`, and the things in it that a person had drawn as `others`; `board-joined` lists such changes as `drawn`,
+and in `gone` the deleted things that taking them back would restore. An open board offers Undo and Keep for them. What somebody changed since stays, with
+the ends of an arrow that stays, and an Undo that the serve refuses is offered again. Which of them a person has answered is remembered in that browser alone. An agent cannot give a new thing the id of a deleted one that a person drew. `vectors/board-words-v1.json` holds the
+words and the places for Go and TypeScript.
+
+**Who may draw:** the owner's devices. A link reader and a visitor get no boards yet. Before each change the serve
+looks at the page's signed records. It refuses one for a resolved thread (`COLAB_THREAD_RESOLVED`) or an archived page
+(`COLAB_PAGE_ARCHIVED`), whose boards can still be seen, and for a thread that is not there (`COLAB_THREAD_GONE`). A device that
+was removed draws nothing more, also when its change is on the way. A deleted page takes its boards along. A
+deleted thread's board goes after seven days. A deleted board takes its key along, so nothing of it can be read again.
+When only an item or a picture goes, SQLite overwrites it, but a short sealed rest of a row that it had moved can stay in the
+file until its place is used again. The board's key still opens that rest.
 
 ### The page store (#8101)
 
@@ -2206,11 +2295,12 @@ each. A tab ends the connection on a change that does not follow the last one, a
   whether that was stored, and if not it goes out again from the revision the tab has by then.
   Until it has joined again the tab goes on showing what it had, so signed and typed content change
   together. What the tab changes while it joins, also for the first time, waits for `page-joined`. A change without an answer for 30 seconds ends the connection.
-- **The serve forgot the tab,** or no longer has the changes between: the tab gets the whole page. What
-  was typed and is not in it is merged once, as a [block's text](#structured-pages-6004) is.
-  A change of blocks that was not stored, such as a paste, goes out again then, and a text changed with it
-  goes out as that change, moved by what differs. A tab that the serve forgot cannot
-  know what was stored, and sends nothing again.
+- **The page comes whole** for a guest or when the serve no longer has the changes between.
+  The tab moves unstored typing over the difference between the old and new text of its block,
+  even after the caret leaves. An unstored paste goes out again the same way. A tab that the
+  serve forgot cannot know what was stored, and sends nothing again.
+  A guest leaving with typing saved neither on the device nor at the service gets a browser warning.
+  If a change needs Retry, the reconnect notice leaves Retry visible.
 - **Who may join:** a device that may write the page, checked again whenever a change is stored. Removing
   a device ends its connections and refuses a change on its way. A link reader gets the page and sends
   nothing.
@@ -2443,8 +2533,8 @@ panics, a child makes the edit. A decode in this process cannot be stopped: one 
 a child may is the page's last one here until the process starts again, and is logged.
 
 The two documents of up to 8 pages (8 MiB of input together) stay open for the next edit, until five
-minutes without one. Each is found by the digest of the exact bytes it was made from. After a cleanup,
-a new epoch, another writer's change, an edit that was not stored or a restart nothing has that digest,
+minutes without one. Each is found by the digest of the exact bytes it was made from, and a page keeps
+only the last one. After a cleanup, a new epoch, another writer's change, an edit that was not stored or a restart nothing has that digest,
 and the page is decoded again from what is stored.
 
 #### Output of a child or Worker
@@ -3408,8 +3498,8 @@ This is the only exception to renderer requests being unable to select a page or
 
 Every outside URL requires confirmation, regardless of activation. A trusted bar within the opening
 surface shows its complete frozen URL as inert selectable text, with Open, Copy link and Cancel.
-Page links use the content area below the header. Links in a side panel use its body below the tabs.
-The bar leaves the rail and tabs clear and closes when its opening surface is removed. One
+Page links use the content area below the header. Links in a side panel use its body below the
+Chat heading or panel tabs. The bar leaves the panel controls clear and closes when its opening surface is removed. One
 pending request is retained; later frame requests cannot replace its destination. Escape or an
 outside press cancels. Replacing/stopping/leaving the render clears the request. Only a trusted
 parent Open activation opens the admitted frozen URL, using
@@ -3447,7 +3537,7 @@ sizes of page-level parts in flow (the block sheet menu, the shell) by the band,
 frame's own viewport they grow with the page. A nested design-system stage keeps its own box. The message is cosmetic and grants nothing. It does tell author script where the reader
 has scrolled, which is acceptable because the frame has no network.
 
-**Reading place (#8816).** A side panel that opens or closes beside a window-scrolled frame changes
+**Reading place (#8816).** Opening or closing a panel or outline beside a window-scrolled frame changes
 the frame's width, and the text above the reader wraps again. Before it changes the width, the parent
 sends exactly `{type:"colab.render.measure", renderId, width}` over the private channel. The renderer
 lays the page out at that width without painting it and answers with exactly
@@ -4369,6 +4459,75 @@ Typing `#T-` in a block editor, Chat or Comments offers the current page's visib
 The block editor writes the existing block mark, and a conversation composer inserts a canonical
 block reference. A cross-page topic chip uses the owner's admitted page and visible topic.
 Unknown or inaccessible targets stay literal.
+
+#### Topic blocks (#9479)
+
+A block of type `topic` stands on the page and holds other blocks. A program from before it refuses a page that has one, as it
+refuses every type that it does not know.
+
+- `{op:"topic", id, through?}` (`block topic`) turns a level 2 heading of the page itself into one. It takes in the blocks
+  after it, up to the next level 2 heading or topic, or up to and with `through`, which may pass headings but no topic;
+  `through` with the heading's own ID takes in none. `{op:"untopic", id}` (`block untopic`) makes it a heading again and puts
+  its blocks after it on the page. No block changes its ID or its place in the order. Deleted blocks between go along, so
+  a `restore` puts them where they were; a deleted topic stays on the page. An agent needs the locks of the heading and of
+  the live blocks that the topic takes in.
+- `insert` makes a new one on the page itself, as a copy of a topic does; the next inserts of its batch may go into it. It sets
+  no `code` or `archived`. `retype` does not make one and `block types` does not list it. `props` sets `owner` and `progress` only.
+
+- Its `text` is its title, with marks. Its parent is always `root`. It holds every block but another topic; a card in it holds
+  what a card holds. So a block can be two levels under it, and a deleted block takes off the page all that is under it, at
+  any depth.
+- Props, all optional: `code`, by the rule of a marked heading above, and unique together with those codes, but a new one
+  has at least 6 digits, since it names the topic in the whole space; a heading that has a code keeps it; `progress`, as a
+  heading's; `owner`
+  `{id, name}`, as a page's owner; `archived` `{at, by}`, a time in milliseconds and a name.
+- With `archived` it is the line that is left on the page, and the page and the export show it so. Its blocks are on a page with
+  the topic's ID, so it holds no block that is not deleted: a page with one is refused, and so is an insert, a move or a
+  restore into it. That page has `meta.topicOf` `{page, code}`: the page with the line, and the topic's code there. Only a
+  page of blocks may have it, no block operation sets it or `archived`, and a guest does not get it.
+- Text, `move`, `delete` and `restore` work as for a card. `restore` and `move` of one topic in one batch put a cut topic to
+  another place with its ID.
+- A guest edits its title and what it holds, and moves it. They do not make, delete or archive one, nor set its code or owner.
+- Its Chat is a thread on the topic whose ID is made of the writer's ID and the topic's, one XOR the other as a version 4 UUID. No
+  program writes one yet; a guest never gets it, as no Chat.
+- The page draws its title as a level 2 heading and its blocks after it, without a frame. Its code, owner and menu show at the
+  title, for the pointer or the caret. An archived one is one line. Its section counts what it holds and nothing after it. The outline lists it with
+  the headings in it as one group, what follows it apart, and an archived one not at all. The export writes `<section data-topic>` with `<h2 data-topic>` and its blocks.
+- Sharing, taking a page home, the export and the check of a backup read it. A share service that is too old for it answers
+  `COLAB_SHARE_SERVICE_OLD`, see [share-service-v1.md](share-service-v1.md).
+
+##### Archive a topic and bring it back
+
+`topic archive PAGE TOPIC` and `topic unarchive PAGE TOPIC` (`--check` changes nothing and says what would). `TOPIC` is the code
+or the ID. The owner's serve does it: `POST /.tmt/colab/local/topics`, and `POST /api/topics` for an owner's browser, with
+`{version: 1, operation, pageId, topicId, by, check?}`. The answer is `{pageId, topicId, title, archived, changed, blocks, files,
+threads, questions, record, apart}`; a repeat answers `changed: false`.
+
+- **Archive.** The topic's page is made first, empty, with `meta.topicOf`. It gets the files that the topic shows and a file
+  `conversations.json`. Then one transaction of the space writes both pages: the blocks are on the topic's page with their IDs,
+  and here they are deleted and the line has `archived`. Cut off before that, the topic is still open here and the page waits for
+  the next try: a topic that is open on its page counts, whatever its own page says.
+- **Bring back.** The files come first, then one transaction puts the blocks back in place and empties the topic's page, which
+  stays for the next archive. A block whose ID the page uses elsewhere by now gets another one. A line that is deleted comes back;
+  one that is cleaned up comes back at the end of the page. If the page is deleted, `apart` is true and the topic's page becomes
+  an ordinary page. The text does not need what was deleted here, which is cleaned up after seven days as ever.
+- **Comments** are signed for this page and stay in it, on the IDs of their blocks, also after a clean-up. They are at the topic
+  again when it is back. `conversations.json` is the serve's own statement of them, in the export's form: who, when, what, and
+  that one was deleted, without its text. It is only shown. It is never read as a comment, and nobody gets a right, a message or
+  a to-do from it. `record: true` says that some come back only so, as their page is gone.
+- **A record that is the only copy** of a comment goes on into the record of the next archive, which does not begin while the
+  earlier one cannot be read.
+- **Refused:** `COLAB_SHARED` while the page is shared, `COLAB_TOPIC_LOCKED` while an agent has a lock on the topic, around it or
+  in it, `COLAB_TOPIC_BUSY` while it keeps changing, `COLAB_TOPIC_UNFINISHED` when the time of one request is over (the same request goes on from there), `COLAB_TOPIC_FILES` without Remote if there are files or comments,
+  `COLAB_CAPACITY` when a page does not take the files and the record, `COLAB_SPACE_FULL`, `COLAB_TOPIC_DELETED` when the
+  topic's page was deleted, and `COLAB_TOPIC_UNKNOWN`. Room for the files is looked at before the topic gets a page, also by
+  `--check`. Files that a try listed which was cut off go when the next one does not need them.
+- **The topic's page** takes no edit, comment, file, lock, board or share (`COLAB_TOPIC_ARCHIVED`), and it is not archived itself.
+  It can be deleted. It counts toward the pages of the space, and no list names it. `topic_pages` in `space.db` says which
+  pages these are, only so that a list need not open them; `meta.topicOf` is what counts.
+- **A block and a page can have the same ID**, which is new. Whatever is kept by an ID names its page as well: locks and threads
+  are records of one page, files are listed by page, boards are stored by page and conversation, grants and links name a page, and
+  work numbers have separate rows for a page and for a to-do, which a topic is not.
 
 #### Block text merge
 
@@ -5810,10 +5969,15 @@ authority.
 
 ### Page Chat (#1645)
 
-Chat and Comments open in the page rail's non-modal conversation panel. The rail also offers
-To-dos when available and a separate Resources panel. HTML pages retain Selection mode
+On mounted documents the right column opens Chat. The outline can expand independently
+or sit beside Chat. The Chat heading identifies the page Owner and shows activity and Close.
+Only Chat restores its open state across pages in the same window. The heading's Pin keeps
+a document tab in that window. Pin to Home in More uses the existing stored page pin.
+More opens Comments, To-dos when available and Resources. HTML pages retain Selection mode
 for picking rendered elements. Block pages use text selection or a block's Comment action.
-A panel pushes the page at desktop width when there is room and otherwise lies over it.
+A block marker opens the retained discussion below its block. The Comments list and HTML
+markers use the panel. A panel pushes the page at desktop width when there is room and
+otherwise lies over it. On phones Chat fills the screen.
 Switching panels preserves Chat and Comments drafts and the mounted To-dos view. Close or
 Escape retains the draft and returns focus to the opener when appropriate. A Discussion
 opened by a marker returns to that marker when available. No close action sends a message.

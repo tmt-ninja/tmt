@@ -3,7 +3,7 @@ import { useId, useRef, useState, type ReactNode } from 'react';
 import { AnnotationInput } from '../annotation-input.js';
 import type { AskBinding, PageAsk } from '../ask-panel.js';
 import type { RegisteredAgent } from '../question-registry.js';
-import type { ComposerConnectionPresentation } from '../router.js';
+import type { ComposerConnectionPresentation } from '../page-notices.js';
 import type { ThreadBinding } from '../thread-store.js';
 import type { ThreadAnchor, ThreadView } from '../thread-records.js';
 

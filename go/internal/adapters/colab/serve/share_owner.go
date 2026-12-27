@@ -1,23 +1,21 @@
 package serve
 
 import (
-	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
@@ -29,29 +27,23 @@ const (
 	publishWithin = 5 * time.Minute
 	publishBytes  = 256 << 20 // a page with all its files
 	pageBytes     = colabschema.MaxStateBytes
-	nameLength    = 64
 )
-
-var (
-	errShareInvalid = errors.New("the request does not fit")
-	errShareUnknown = errors.New("no such page")
-	errShareOpen    = errors.New("an address of the page is still open")
-	errShareExists  = errors.New("the page's ID is taken")
-)
-
-type givenAddress struct {
-	ID   string `json:"id"`
-	Hash string `json:"hash"`
-	Edit bool   `json:"edit"`
-	Kind string `json:"kind"`
-	Name string `json:"name,omitempty"`
-}
 
 type givenPage struct {
-	Title     string         `json:"title"`
-	Icon      any            `json:"icon,omitempty"`
-	Blocks    object         `json:"blocks"`
-	Addresses []givenAddress `json:"addresses"`
+	Title     string                   `json:"title"`
+	Icon      any                      `json:"icon,omitempty"`
+	Blocks    object                   `json:"blocks"`
+	Addresses []sharepage.GivenAddress `json:"addresses"`
+	Files     []givenFile              `json:"files"`
+	receipt   string
+}
+
+// givenFile says which files come with a page, so that its receipt is of them too.
+type givenFile struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Bytes  int    `json:"bytes"`
+	SHA256 string `json:"sha256"`
 }
 
 func (h *ShareService) ownerRequest(w http.ResponseWriter, r *http.Request, rest string) {
@@ -60,28 +52,47 @@ func (h *ShareService) ownerRequest(w http.ResponseWriter, r *http.Request, rest
 		return
 	}
 	var out any
-	err := errShareUnknown
+	err := sharepage.ErrUnknown
 	parts := strings.Split(rest, "/")
 	valid := len(parts) > 1 && colabmodel.ValidGeneratedID(parts[1])
 	switch what := r.Method + " " + parts[0]; {
 	case what == "GET pages" && len(parts) == 1:
 		out, err = h.sharedPages(r.Context())
-	case what == "DELETE addresses" && len(parts) == 2 && valid:
-		err = h.change(func() error { return h.endAddresses(r.Context(), parts[1], "") })
 	case parts[0] != "pages" || !valid:
 	case len(parts) == 2 && r.Method == http.MethodPost:
 		err = h.change(func() error { return h.publishPage(w, r, parts[1]) })
 	case len(parts) == 2 && r.Method == http.MethodGet:
 		out, err = h.sharedPage(r.Context(), parts[1])
 	case len(parts) == 2 && r.Method == http.MethodDelete:
-		err = h.change(func() error { return h.removePage(r.Context(), parts[1]) })
+		err = h.change(func() error { return h.retire(r.Context(), parts[1]) })
+	case len(parts) == 3 && parts[2] == "state" && r.Method == http.MethodGet:
+		var at colabpage.Standing
+		at, err = h.pages.Standing(r.Context(), parts[1])
+		out = standing(at)
+	case len(parts) == 3 && parts[2] == "stage" && r.Method == http.MethodPost:
+		var given struct{ Receipt string }
+		if err = decodeOwner(http.MaxBytesReader(w, r.Body, 4096), &given); err == nil {
+			err = h.change(func() error {
+				at, err := h.pages.Stage(r.Context(), parts[1], given.Receipt)
+				out = standing(at)
+				return err
+			})
+		}
+	case len(parts) == 3 && parts[2] == "freeze" && r.Method == http.MethodPost:
+		err = h.change(func() error {
+			revision, err := h.pages.Freeze(r.Context(), parts[1])
+			out = object{"revision": revision}
+			return err
+		})
 	case len(parts) == 3 && parts[2] == "addresses" && r.Method == http.MethodPost:
 		err = h.change(func() error { return h.addAddress(w, r, parts[1]) })
 	case len(parts) == 3 && parts[2] == "addresses" && r.Method == http.MethodDelete:
 		err = h.change(func() error { return h.endAddresses(r.Context(), "", parts[1]) })
+	case len(parts) == 4 && parts[2] == "addresses" && r.Method == http.MethodDelete && colabmodel.ValidGeneratedID(parts[3]):
+		err = h.change(func() error { return h.endAddresses(r.Context(), parts[3], parts[1]) })
 	case len(parts) == 4 && parts[2] == "files" && r.Method == http.MethodGet && colabmodel.ValidGeneratedID(parts[3]):
 		var data []byte
-		if data, err = h.sharedFile(r.Context(), parts[1], parts[3]); err == nil {
+		if data, err = h.pages.File(r.Context(), parts[1], parts[3], false); err == nil {
 			sendFile(w, data)
 			return
 		}
@@ -94,6 +105,23 @@ func (h *ShareService) ownerRequest(w http.ResponseWriter, r *http.Request, rest
 	default:
 		respond(w, http.StatusOK, out)
 	}
+}
+
+func standing(at colabpage.Standing) object {
+	return object{"state": at.State, "receipt": at.Receipt, "revision": at.Revision}
+}
+
+// retire takes a frozen page away. Its addresses end first, with what is open
+// through them; a frozen page never goes back, so none can be made meanwhile.
+func (h *ShareService) retire(ctx context.Context, id string) error {
+	at, err := h.pages.Standing(ctx, id)
+	if err == nil && at.State == colabpage.Frozen {
+		err = h.endAddresses(ctx, "", id)
+	}
+	if err != nil {
+		return err
+	}
+	return h.pages.Remove(ctx, id)
 }
 
 // change runs a write that stopping waits for.
@@ -113,7 +141,7 @@ func decodeOwner(r io.Reader, into any) error {
 		return tooLarge(err)
 	}
 	if _, err := d.Token(); !errors.Is(err, io.EOF) {
-		return errShareInvalid
+		return sharepage.ErrInvalid
 	}
 	return nil
 }
@@ -123,25 +151,7 @@ func tooLarge(err error) error {
 	if errors.As(err, &most) {
 		return colabstore.ErrCapacity
 	}
-	return errors.Join(errShareInvalid, err)
-}
-
-// validPersonName admits what a person or an agent is called, on one line.
-func validPersonName(name string) bool {
-	return utf8.ValidString(name) && name != "" && strings.TrimSpace(name) == name && utf8.RuneCountInString(name) <= nameLength && !strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) })
-}
-
-func readAddresses(page string, given []givenAddress) (hashes [][32]byte, list []pagestore.Address, err error) {
-	now := uint64(time.Now().UnixMilli())
-	for _, g := range given {
-		hash, ok := colabmodel.Binary(g.Hash, 32)
-		if !ok || len(hash) != 32 || !colabmodel.ValidGeneratedID(g.ID) || g.Kind != pagestore.BrowserAddress && g.Kind != pagestore.MCPAddress || g.Name != "" && (g.Kind == pagestore.BrowserAddress || !validPersonName(g.Name)) {
-			return nil, nil, errShareInvalid
-		}
-		hashes = append(hashes, [32]byte(hash))
-		list = append(list, pagestore.Address{ID: g.ID, Page: page, Edit: g.Edit, Kind: g.Kind, Name: g.Name, Made: now})
-	}
-	return hashes, list, nil
+	return errors.Join(sharepage.ErrInvalid, err)
 }
 
 func (h *ShareService) publishPage(w http.ResponseWriter, r *http.Request, id string) error {
@@ -153,98 +163,20 @@ func (h *ShareService) publishPage(w http.ResponseWriter, r *http.Request, id st
 	r.Body = http.MaxBytesReader(w, r.Body, publishBytes)
 	form, err := r.MultipartReader()
 	if err != nil {
-		return errors.Join(errShareInvalid, err)
+		return errors.Join(sharepage.ErrInvalid, err)
 	}
 	given, files, err := readPublication(form)
 	if err != nil {
 		return err
 	}
-	hashes, addresses, err := readAddresses(id, given.Addresses)
+	hashes, addresses, err := sharepage.ReadAddresses(id, given.Addresses)
 	if err != nil || len(addresses) == 0 {
-		return errors.Join(errShareInvalid, err)
+		return errors.Join(sharepage.ErrInvalid, err)
 	}
-	meta := object{"title": given.Title, "pageType": "blocks"}
-	if given.Icon != nil {
-		meta["icon"] = given.Icon
-	}
-	content := object{"html": "", "meta": meta, "blocks": given.Blocks}
-	if err = colabschema.ValidateContent(content); err != nil {
-		return errors.Join(errShareInvalid, err)
-	}
-	var ids []string
-	for _, f := range files {
-		ids = append(ids, f.id)
-	}
-	if !colabschema.ShowsExactly(given.Blocks, ids) { // also when an ID comes twice
-		return errShareInvalid
-	}
-	known, err := h.sameAgain(r.Context(), id, content, addresses)
-	if err != nil {
-		return err
-	}
-	if !known {
-		seal, forget := h.sealFiles(files)
-		h.writer.Lock()
-		err = h.owner.CreateWithFiles(r.Context(), id, h.local, content, seal)
-		h.writer.Unlock()
-		if err != nil {
-			return errors.Join(err, forget())
-		}
-	}
-	return h.makeAddresses(r.Context(), hashes, addresses)
+	return h.pages.Publish(r.Context(), sharepage.Publication{Page: id, Title: given.Title, Icon: given.Icon, Blocks: given.Blocks, Files: files, Hashes: hashes, Addresses: addresses, Receipt: given.receipt}, time.Now())
 }
 
-// sameAgain reports whether this very request made the page before, perhaps
-// without its addresses. An ID that anything else has or had is taken.
-func (h *ShareService) sameAgain(ctx context.Context, id string, content object, given []pagestore.Address) (bool, error) {
-	if known, err := h.hasPage(ctx, id); err != nil {
-		return false, err
-	} else if !known {
-		had, err := h.owner.Store.PageDeleted(ctx, h.owner.Key, id)
-		if had {
-			err = errShareExists
-		}
-		return false, err
-	}
-	all, err := h.addresses().Addresses(ctx)
-	if err != nil {
-		return false, err
-	}
-	had := map[string]bool{}
-	for _, a := range all {
-		if a.Page == id {
-			had[a.ID] = true
-		}
-	}
-	if len(had) > 0 { // people may have changed the page since
-		if slices.ContainsFunc(given, func(a pagestore.Address) bool { return !had[a.ID] }) {
-			return false, errShareExists
-		}
-		return true, nil
-	}
-	v, err := h.owner.Read(ctx, id)
-	if err != nil {
-		return false, err
-	}
-	was, _ := v.Content["meta"].(object)
-	meta := content["meta"].(object)
-	for _, pair := range [][2]any{{was["title"], meta["title"]}, {was["icon"], meta["icon"]}, {v.Content["blocks"], content["blocks"]}} {
-		before, err := json.Marshal(pair[0])
-		if err != nil {
-			return false, err
-		}
-		now, err := json.Marshal(pair[1])
-		if err != nil {
-			return false, err
-		}
-		if !bytes.Equal(before, now) {
-			return false, errShareExists
-		}
-	}
-	return true, nil
-}
-
-func readPublication(form *multipart.Reader) (given givenPage, files []newFile, err error) {
+func readPublication(form *multipart.Reader) (given givenPage, files []sharepage.File, err error) {
 	for {
 		part, err := form.NextPart()
 		if errors.Is(err, io.EOF) {
@@ -256,18 +188,20 @@ func readPublication(form *multipart.Reader) (given givenPage, files []newFile, 
 		name := part.FormName()
 		if given.Blocks == nil {
 			if name != "page" {
-				return given, nil, errShareInvalid
+				return given, nil, sharepage.ErrInvalid
 			}
-			if err = decodeOwner(http.MaxBytesReader(nil, part, pageBytes), &given); err != nil {
+			sum := sha256.New()
+			if err = decodeOwner(io.TeeReader(http.MaxBytesReader(nil, part, pageBytes), sum), &given); err != nil {
 				return given, nil, err
 			}
+			given.receipt = hex.EncodeToString(sum.Sum(nil))
 			if given.Blocks == nil {
-				return given, nil, errShareInvalid
+				return given, nil, sharepage.ErrInvalid
 			}
 			continue
 		}
 		if !colabmodel.ValidGeneratedID(name) || part.FileName() == "" || len(files) == colabmodel.DocumentAttachments {
-			return given, nil, errShareInvalid
+			return given, nil, sharepage.ErrInvalid
 		}
 		data, err := io.ReadAll(io.LimitReader(part, colabmodel.AttachmentPlaintextBytes+1))
 		if err != nil {
@@ -276,144 +210,84 @@ func readPublication(form *multipart.Reader) (given givenPage, files []newFile, 
 		if len(data) > colabmodel.AttachmentPlaintextBytes {
 			return given, nil, colabstore.ErrCapacity
 		}
-		files = append(files, newFile{name, part.FileName(), data})
+		files = append(files, sharepage.File{ID: name, Name: part.FileName(), Data: data})
+	}
+	if len(given.Files) != len(files) {
+		return given, nil, sharepage.ErrInvalid
+	}
+	for i, f := range files {
+		sum := sha256.Sum256(f.Data)
+		if given.Files[i] != (givenFile{f.ID, f.Name, len(f.Data), hex.EncodeToString(sum[:])}) {
+			return given, nil, sharepage.ErrInvalid
+		}
 	}
 	if given.Blocks == nil {
-		return given, nil, errShareInvalid
+		return given, nil, sharepage.ErrInvalid
 	}
 	return given, files, nil
 }
 
 func (h *ShareService) addAddress(w http.ResponseWriter, r *http.Request, id string) error {
-	var given givenAddress
+	var given sharepage.GivenAddress
 	if err := decodeOwner(http.MaxBytesReader(w, r.Body, 4<<10), &given); err != nil {
 		return err
 	}
-	hashes, list, err := readAddresses(id, []givenAddress{given})
+	hashes, list, err := sharepage.ReadAddresses(id, []sharepage.GivenAddress{given})
 	if err != nil {
 		return err
 	}
-	return h.makeAddresses(r.Context(), hashes, list)
-}
-
-// makeAddresses takes the writer's turn, so that no page goes while it gets one.
-func (h *ShareService) makeAddresses(ctx context.Context, hashes [][32]byte, list []pagestore.Address) error {
-	h.writer.Lock()
-	defer h.writer.Unlock()
-	if _, err := h.readShared(ctx, list[0].Page); err != nil { // the page store has it from here on
-		return err
-	}
-	return h.addresses().MakeAddresses(ctx, hashes, list)
-}
-
-func (h *ShareService) hasPage(ctx context.Context, id string) (bool, error) {
-	catalog, err := h.Catalog(ctx)
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(catalog.Pages, func(p colabstore.CatalogPage) bool { return p.ID == id }), nil
-}
-
-func (h *ShareService) readShared(ctx context.Context, id string) (*page.View, error) {
-	if known, err := h.hasPage(ctx, id); err != nil {
-		return nil, err
-	} else if !known {
-		return nil, errShareUnknown
-	}
-	return h.readForGuest(ctx, id)
+	return h.pages.AddAddress(r.Context(), hashes[0], list[0])
 }
 
 func (h *ShareService) sharedPages(ctx context.Context) (any, error) {
-	catalog, err := h.Catalog(ctx)
-	if err != nil {
-		return nil, err
-	}
-	addresses, err := h.addresses().Addresses(ctx)
+	list, err := h.pages.List(ctx)
 	if err != nil {
 		return nil, err
 	}
 	pages := []object{}
-	for _, p := range catalog.Pages {
-		v, err := h.readForGuest(ctx, p.ID)
-		if err != nil {
-			return nil, err
-		}
+	for _, p := range list {
 		open := []object{}
-		for _, a := range addresses {
-			if a.Page == p.ID && a.Ended == 0 {
-				open = append(open, object{"id": a.ID, "edit": a.Edit, "kind": a.Kind, "name": a.Name, "made": a.Made})
-			}
+		for _, a := range p.Open {
+			open = append(open, object{"id": a.ID, "edit": a.Edit, "kind": a.Kind, "name": a.Name, "made": a.Made})
 		}
-		meta, _ := v.Content["meta"].(object)
-		pages = append(pages, object{"page": p.ID, "title": meta["title"], "addresses": open})
+		pages = append(pages, object{"page": p.ID, "title": p.Title, "addresses": open})
 	}
 	return object{"version": 1, "pages": pages}, nil
 }
 
 func (h *ShareService) sharedPage(ctx context.Context, id string) (any, error) {
-	v, err := h.readShared(ctx, id)
+	p, err := h.pages.Page(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	owner, err := h.owner.Pages.Open(ctx, id, time.Now())
+	state, revision := p.View()
+	listed, err := sharepage.FilesOf(p)
 	if err != nil {
 		return nil, err
 	}
-	state, _ := owner.View()
 	files := []object{}
-	for _, c := range v.AttachmentCandidates() {
-		d := c.Descriptor
-		if c.Source != "document" || !colabschema.GuestFile(state.Blocks, d.AttachmentID) {
+	for _, d := range listed {
+		if !colabschema.GuestFile(state.Blocks, d.AttachmentID) {
 			continue
 		}
 		size, err := strconv.ParseUint(d.PlaintextBytes, 10, 64)
 		if err != nil {
 			return nil, err
 		}
-		files = append(files, object{"id": d.AttachmentID, "name": d.Filename, "bytes": size})
+		data, err := h.pages.File(ctx, id, d.AttachmentID, false)
+		if err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256(data)
+		files = append(files, object{"id": d.AttachmentID, "name": d.Filename, "bytes": size, "sha256": hex.EncodeToString(sum[:])})
 	}
 	meta := object{"title": state.Meta["title"]}
 	if icon := state.Meta["icon"]; icon != nil {
 		meta["icon"] = icon
 	}
-	all := v.Conversations()
-	return object{"meta": meta, "blocks": state.Blocks, "threads": all.GuestThreads(), "replies": all.GuestReplies(), "files": files}, nil
-}
-
-func (h *ShareService) sharedFile(ctx context.Context, id, file string) ([]byte, error) {
-	v, err := h.readShared(ctx, id)
+	threads, err := p.Threads(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return h.shareFile(v, file)
-}
-
-// removePage takes a page out of the service once nobody can use it.
-func (h *ShareService) removePage(ctx context.Context, id string) error {
-	h.writer.Lock()
-	defer h.writer.Unlock()
-	list, err := h.addresses().Addresses(ctx)
-	if err != nil {
-		return err
-	}
-	if slices.ContainsFunc(list, func(a pagestore.Address) bool { return a.Page == id && a.Ended == 0 }) {
-		return errShareOpen
-	}
-	v, err := h.readShared(ctx, id)
-	if errors.Is(err, errShareUnknown) {
-		return nil // it is gone already
-	}
-	if err != nil {
-		return err
-	}
-	objects := pageObjects(v)
-	if _, err = h.owner.Transition(ctx, v, colabmodel.NewGeneratedID(), "page.delete", object{}, &colabstore.DeleteActor{Kind: "cli"}); err != nil {
-		return err
-	}
-	for _, o := range objects {
-		if err = h.files.Delete(o); err != nil {
-			return err // the page is gone, and the next start removes the rest
-		}
-	}
-	return nil
+	return object{"meta": meta, "blocks": state.Blocks, "threads": colabpage.GuestThreads(threads), "replies": []object{}, "files": files, "revision": revision}, nil
 }

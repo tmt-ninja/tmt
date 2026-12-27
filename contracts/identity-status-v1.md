@@ -185,6 +185,8 @@ While something is being done to a member, or its last result still stands, its
 | `done`      | the new agent reported itself ready                              |
 | `failed`    | it ended without its result; `reason` says why                   |
 
+A `done` operation has a `reason` only when the agent came back in another pane; it names both.
+
 `driver` is the agent afterwards and `from` the one before. `model` and `effort` are present
 only when they were asked to change; `fresh: true` marks a new conversation from the notes.
 `reason` is one plain line of untrusted display text, at most 320 bytes and an ellipsis.
@@ -199,8 +201,12 @@ anything else in progress becomes `failed`. The record is a description, never p
 every stop, handoff and launch makes its own checks.
 
 `tmt restart <identity> [--driver <driver>] [--model <model>] [--effort <effort>] [--new]
-[--when-idle] [--json]` records a restart and answers `{"identity": {"id", "name"},
-"operation"}`, the operation as recorded. What is known to fail refuses before anything is
+[--host headless|pty] [--when-idle|--now] [--json]` records a restart and answers `{"identity": {"id", "name"},
+"operation"}`, the operation as recorded. `notice` is there when the member may lose its pane: its
+launcher is older than the store, and its host or a program in its shell leaves no room to start there.
+In the built-in terminal it is there for every launcher older than the store: the member keeps its terminal, but one
+that shows it and is as old may leave it, and `notice` gives the `attach` that shows it again. A move and a
+member without a terminal have none. What is known to fail refuses before anything is
 recorded or stopped: a conversation that its provider does not have, or whose file TMT may
 not read (`RESUME_UNAVAILABLE`, `error.reason` `session_missing` or `session_unreadable`),
 and an agent without a conversation that TMT's launcher cannot prove (`RESTART_FAILED`).
@@ -216,7 +222,8 @@ state refuses with `OPERATION_NOT_WAITING`. A second restart of a member that is
 being replaced refuses with `OPERATION_CONFLICT`. When a hook changes the member's record
 between the read and the stop, the restart reads it again and tries up to five times, only
 while the same agent process runs in the same pane. Human `tmt ls` names a `failed` operation with
-its `reason` and the command that asks for the same change again. `tmt resume --show <identity>` adds
+its `reason` and the command that asks for the same change again. `--host` moves a member to or from
+[headless](headless-agents-v1.md#where-it-lives); the operation then has `host` and `fromHost`. `tmt resume --show <identity>` adds
 `remembered`, the drivers whose conversation a switch would continue, when there are any, and
 `startOptions`, a list of `{"driver", "kept", "names", "unknown"}` with the
 [start options](#start-options) of each driver for which they are known.

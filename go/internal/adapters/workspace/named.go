@@ -32,7 +32,7 @@ func SaveNamed(root home.Root, socket, name string) (SnapshotEntry, error) {
 	if socket == "" {
 		return SnapshotEntry{}, ErrInvalidSelector
 	}
-	return saveNamed(root, digestHex([]byte(socket)), name, socketNamedReader(socket))
+	return saveNamed(root, storeKey(socket), name, socketNamedReader(socket))
 }
 
 func SaveBuiltinNamed(root home.Root, name string) (SnapshotEntry, error) {
@@ -78,7 +78,7 @@ func RemoveNamed(root home.Root, socket, name string) error {
 	if socket == "" {
 		return ErrInvalidSelector
 	}
-	return removeNamed(root, digestHex([]byte(socket)), name, socketNamedReader(socket))
+	return removeNamed(root, storeKey(socket), name, socketNamedReader(socket))
 }
 
 func RemoveBuiltinNamed(root home.Root, name string) error {

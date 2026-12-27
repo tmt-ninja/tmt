@@ -5,48 +5,61 @@ export interface TopicItem {
   level?: number;
   /** Whether the heading is marked as a topic. */
   topic?: boolean;
+  /** The topic block that this is, or is in (#9479). */
+  within?: string;
 }
 
 /**
  * Each item inside a topic, mapped to its topic's heading: a topic is an H2 marked `topic`, and it
- * holds everything after it up to the next H2 (#7243). The page's blocks give the surface; its
+ * holds everything after it up to the next H2 (#7243). A topic block names its own members, and what
+ * follows it is in none (#9479). The page's blocks give the surface; its
  * headings give the outline's groups.
  */
 export function topicMembers(items: readonly TopicItem[]): Map<string, string> {
   const members = new Map<string, string>();
   let topic: string | undefined;
   for (const item of items) {
+    if (item.within) {
+      topic = undefined;
+      members.set(item.id, item.within);
+      continue;
+    }
     if (item.level === 2) topic = item.topic ? item.id : undefined;
     if (topic) members.set(item.id, topic);
   }
   return members;
 }
 
-/** Whether a heading block is a topic: an H2 marked `topic`. */
+/** Whether a block is a topic: a topic block (#9479), or an H2 marked `topic` until it is converted. */
 export function isTopic(block: { type: string; props: Record<string, unknown> }): boolean {
-  return block.type === 'heading' && block.props.level !== 3 && block.props.topic === true;
+  return (
+    block.type === 'topic' ||
+    (block.type === 'heading' && block.props.level !== 3 && block.props.topic === true)
+  );
 }
 
 export const topicDigits = (id: string) => id.replaceAll('-', '').toUpperCase();
 export const validTopicCode = (code: unknown): code is string =>
   typeof code === 'string' && /^T-[A-F0-9]{4,32}$/.test(code);
 
-/** Match the owner writer's legacy projection without requesting a write from the viewer. */
+/** Match the owner writer's legacy projection without requesting a write from the viewer. A topic block
+ * without a code gets at least six digits: its code is its address in the space (#9479). */
 export function topicCodes(
   blocks: Iterable<{ id: string; type: string; props: Record<string, unknown>; deleted?: boolean }>,
 ): Map<string, string> {
   const codes = new Map<string, string>();
-  const pending: string[] = [];
+  const pending = new Map<string, number>();
   for (const block of blocks) {
-    if (block.type !== 'heading') continue;
+    if (block.type !== 'heading' && block.type !== 'topic') continue;
     if (validTopicCode(block.props.code)) codes.set(block.id, block.props.code);
-    else if (!block.deleted && isTopic(block)) pending.push(block.id);
+    else if (!block.deleted && isTopic(block))
+      pending.set(block.id, block.type === 'topic' ? 6 : 4);
   }
   const used = new Set(codes.values());
-  for (const id of pending.sort()) {
+  for (const [id, shortest] of [...pending].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const digits = topicDigits(id);
     if (!/^[A-F0-9]{32}$/.test(digits)) continue;
-    for (let length = 4; length <= digits.length; length++) {
+    for (let length = shortest; length <= digits.length; length++) {
       const candidate = `T-${digits.slice(0, length)}`;
       if (used.has(candidate)) continue;
       codes.set(id, candidate);

@@ -89,6 +89,8 @@ func result(w http.ResponseWriter, data any, err error) {
 		respond(w, coded.status, object{"code": coded.code})
 	case errors.Is(err, pageowner.ErrShared):
 		respond(w, 409, object{"code": sharedCode})
+	case errors.Is(err, pageowner.ErrTopic):
+		respond(w, 409, object{"code": topicCode})
 	case errors.Is(err, colabstore.ErrDenied):
 		deny(w, 403)
 	case errors.Is(err, colabstore.ErrConflict), errors.Is(err, colabstore.ErrStaleEpoch):
@@ -447,6 +449,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST " + SharingPath:
 		data, err := s.sharingCommand(ctx, body)
 		result(w, data, err)
+	case "POST " + TopicsPath:
+		data, err := s.topicRequest(ctx, body)
+		result(w, data, err)
+	case "POST " + browserTopicsPath:
+		if !device.Owner {
+			deny(w, 403)
+			return
+		}
+		data, err := s.topicRequest(ctx, body)
+		result(w, data, err)
 	case "POST " + local + "page-publish":
 		data, err := s.publish(ctx, body)
 		result(w, data, err)
@@ -455,6 +467,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result(w, data, err)
 	case "POST " + commandEditPath:
 		data, err := s.commandEdit(ctx, body)
+		result(w, data, err)
+	case "POST " + boardCommandPath:
+		data, err := s.boardCommand(ctx, body)
 		result(w, data, err)
 	case "POST " + AttachStagePath:
 		data, err := s.attachStage(ctx, body)
@@ -504,12 +519,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			deny(w, 400)
 			return
 		}
-		key, err := s.copyStores(ctx, req.Folder)
+		copied, err := s.copyStores(ctx, req.Folder)
 		if err != nil {
 			respond(w, 409, object{"message": err.Error()})
 			return
 		}
-		respond(w, 200, storeCopy{key})
+		respond(w, 200, copied)
 	case "POST " + settlePath:
 		var req struct {
 			Version int    `json:"version"`

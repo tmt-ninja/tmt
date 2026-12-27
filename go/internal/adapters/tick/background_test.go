@@ -363,3 +363,44 @@ func TestBackgroundClockThatCannotWriteTheStoreGivesTheLeaseBack(t *testing.T) {
 		t.Fatalf("last error = %+v", status.LastError)
 	}
 }
+
+func TestUpgradeHonorsStopWhileTheOldClockDrains(t *testing.T) {
+	root := home.Root{Dir: t.TempDir()}
+	lease, err := Acquire(root, "run", "old", nil, Now().WallMs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
+	starter := Starter{Executable: fixtureProgram(t), Spawn: func(string, []string, []string) error { t.Error("started a replacement"); return nil }}
+	// A foreground clock stays even when its build differs.
+	if err := starter.ReplaceOlder(root, "new"); err != nil {
+		t.Fatal(err)
+	}
+	if adopted, err := adoptService(root, lease.holder.Token); err != nil || !adopted {
+		t.Fatal(adopted, err)
+	}
+	if err := starter.ReplaceOlder(root, "old"); err != nil {
+		t.Fatal(err)
+	}
+	if record, err := ReadService(root); err != nil || record.EndToken != "" {
+		t.Fatalf("same build was stopped: %+v, %v", record, err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- starter.ReplaceOlder(root, "new") }()
+	within(t, 5*time.Second, "drain request", func() bool {
+		r, err := ReadService(root)
+		return err == nil && r.EndToken == lease.holder.Token
+	})
+	if err := StopService(root, Now().WallMs); err != nil {
+		t.Fatal(err)
+	}
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if r, err := ReadService(root); err != nil || r.StoppedAtMs == nil {
+		t.Fatalf("lost stop: %+v, %v", r, err)
+	}
+}

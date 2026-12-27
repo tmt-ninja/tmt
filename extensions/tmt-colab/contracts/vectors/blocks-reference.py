@@ -68,11 +68,30 @@ ok("every type with its smallest value", {
     bid(15): block("diagram", pos="j", text=rich("flowchart LR\n  A --> B")),
     bid(16): block("quote", pos="k", text=rich("Quoted text", [{"from": 0, "to": 6, "mark": "bold"}])),
     bid(17): block("divider", pos="m"),
+    bid(18): block("topic", pos="n", text=rich("Topic")),
 })
 ok("a topic heading, an H2 by default or by level", {
     bid(1): block("heading", props={"topic": True}, text=rich("Topic")),
     bid(2): block("heading", pos="W", props={"level": 2, "topic": True, "progress": "off"}, text=rich("Another")),
     bid(3): block("heading", pos="X", props={"level": 3, "topic": False}, text=rich("Not a topic")),
+})
+ok("a topic holds every block but a topic, a card too", {
+    bid(1): block("topic", props={"code": "T-1000", "progress": "off", "owner": {"id": bid(700), "name": "n" * 128}}, text=rich("Launch", [{"from": 0, "to": 6, "mark": "bold"}])),
+    bid(2): para(parent=bid(1)),
+    bid(3): block("heading", parent=bid(1), pos="W", text=rich("An H2 in it")),
+    bid(4): block("card", parent=bid(1), pos="X"),
+    bid(5): block("table", parent=bid(4), props={"columns": [{"id": "a", "name": "A"}]}),
+    bid(6): block("row", parent=bid(5), cells={"a": rich("deep")}),
+    bid(7): block("question", parent=bid(1), pos="Y", text=rich("Which?")),
+})
+ok("an archived topic, the line that is left on the page", {
+    bid(1): block("topic", props={"code": "T-1000", "archived": {"at": 9007199254740991, "by": "Ben"}}, text=rich("Launch")),
+})
+ok("an archived topic with a deleted block in it", {
+    bid(1): block("topic", props={"archived": {"at": 1, "by": "Ben"}}, text=rich("Launch")),
+    bid(2): para(parent=bid(1), deleted=1),
+    bid(3): block("card", parent=bid(1), pos="W", deleted=1),
+    bid(4): para(parent=bid(3)),
 })
 ok("props at their edges", {
     bid(1): block("heading", props={"level": 3, "progress": "done"}, text=rich("h")),
@@ -155,6 +174,24 @@ bad("a block that is its own parent", {bid(1): para(parent=bid(1))})
 bad("a parent that is not on the page", {bid(1): para(parent=bid(2))})
 bad("a paragraph inside a paragraph", {bid(1): para(), bid(2): para(parent=bid(1), pos="W")})
 bad("a card inside a card", {bid(1): block("card"), bid(2): block("card", parent=bid(1), pos="W")})
+bad("a topic inside a topic", {bid(1): block("topic", text=rich("a")), bid(2): block("topic", parent=bid(1), text=rich("b"))})
+bad("a topic inside a card", {bid(1): block("card"), bid(2): block("topic", parent=bid(1), text=rich("b"))})
+bad("a row inside a topic", {bid(1): block("topic", text=rich("a")), bid(2): block("row", parent=bid(1), cells={})})
+bad("a topic without a title text", {bid(1): block("topic")})
+bad("a topic code that is not from its id", {bid(1): block("topic", props={"code": "T-ABCD"}, text=rich("a"))})
+bad("a topic code that a heading has", {
+    bid(1): block("topic", props={"code": "T-1000"}, text=rich("a")),
+    bid(2): block("heading", pos="W", props={"topic": True, "code": "T-1000"}, text=rich("b")),
+})
+bad("a topic owner without a name", {bid(1): block("topic", props={"owner": {"id": bid(700)}}, text=rich("a"))})
+bad("a topic owner that is not an id", {bid(1): block("topic", props={"owner": {"id": "ben", "name": "Ben"}}, text=rich("a"))})
+bad("an archive without a time", {bid(1): block("topic", props={"archived": {"by": "Ben"}}, text=rich("a"))})
+bad("an archive at a time that is a float", {bid(1): block("topic", props={"archived": {"at": 1.5, "by": "Ben"}}, text=rich("a"))})
+bad("an archive that is a boolean", {bid(1): block("topic", props={"archived": True}, text=rich("a"))})
+bad("a block in an archived topic", {
+    bid(1): block("topic", props={"archived": {"at": 1, "by": "Ben"}}, text=rich("Launch")),
+    bid(2): para(parent=bid(1)),
+})
 bad("a row inside a card", {bid(1): block("card"), bid(2): block("row", parent=bid(1), cells={})})
 for index, pos in enumerate(["", "a0", "a-b", "a b", "é", "1" * 65]):
     bad(f"a position that is not a sort key ({index})", {bid(1): para(pos=pos)})
@@ -769,6 +806,12 @@ page("a page of blocks made from a template", blocks_meta(fromTemplate={"name": 
 page("a page of blocks with a state", blocks_meta(pageState="done"), True)
 page("a page of blocks converted in place from an empty page: convertedAt, no legacy source", blocks_meta(convertedAt=CONVERTED_AT), True)
 page("a page of blocks converted at time zero", blocks_meta(convertedAt=0), True)
+topic_of = {"page": "50000000-0000-4000-8000-000000000001", "code": "T-8F4A"}
+page("the page of an archived topic", blocks_meta(topicOf=topic_of), True)
+page("an ordinary page that says it was a topic", {"topicOf": topic_of}, False)
+page("a page of an archived topic without its code", blocks_meta(topicOf={"page": topic_of["page"]}), False)
+page("a page of an archived topic with a code of another form", blocks_meta(topicOf={**topic_of, "code": "8F4A"}), False)
+page("a page of an archived topic of no page", blocks_meta(topicOf={**topic_of, "page": "root"}), False)
 page("a page of blocks holding the legacy source of a converted page", blocks_meta(), True, html=LEGACY)
 page(
     "a page of blocks with a legacy source, work, a state, attachments and fromTemplate",

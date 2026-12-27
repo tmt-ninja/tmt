@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -58,6 +59,53 @@ func TestOnlyTheNativeCompatibleTmtIsShipped(t *testing.T) {
 	for _, entry := range scripts {
 		if name := entry.Name(); strings.Contains(name, "prerelease") || name == "TMT-GO-INSTALL.md" {
 			t.Errorf("scripts/%s ships the isolated tmt-go", name)
+		}
+	}
+}
+
+// A build tag can open what a release keeps closed, such as sharing pages
+// online (colabshare), so a release has nativecompat alone. A rehearsal, which is
+// never published, adds its own.
+func TestAReleaseIsBuiltWithoutOtherTags(t *testing.T) {
+	flag := regexp.MustCompile(`-tags[ =]+(\S+)`)
+	set := regexp.MustCompile(`(?:^|\s)(tags=\S+)`)
+	for name, want := range map[string]struct {
+		tag  string
+		sets []string
+	}{
+		"build-colab.sh":        {tag: `nativecompat`},
+		"go-native-artifact.sh": {tag: `"$tags"`, sets: []string{`tags=nativecompat`, `tags="$tags,releaserehearsal"`}},
+	} {
+		source, err := os.ReadFile(filepath.Join(moduleRoot(t), "scripts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sets []string
+		builds := 0
+		for line := range strings.Lines(string(source)) {
+			if strings.HasPrefix(strings.TrimSpace(line), "#") {
+				continue
+			}
+			for _, found := range set.FindAllStringSubmatch(line, -1) {
+				sets = append(sets, found[1])
+			}
+			for _, found := range flag.FindAllStringSubmatch(line, -1) {
+				if found[1] != want.tag {
+					t.Errorf("%s builds with the tags %s, want %s", name, found[1], want.tag)
+				}
+			}
+			if strings.Contains(line, "go build ") {
+				builds++
+				if len(flag.FindAllString(line, -1)) != 1 {
+					t.Errorf("%s has a build that does not name its tags once: %s", name, strings.TrimSpace(line))
+				}
+			}
+			if strings.Contains(line, "GOFLAGS") {
+				t.Errorf("%s changes the flags of every build: %s", name, strings.TrimSpace(line))
+			}
+		}
+		if builds == 0 || !slices.Equal(sets, want.sets) {
+			t.Errorf("%s has %d builds and sets %q, want %q", name, builds, sets, want.sets)
 		}
 	}
 }

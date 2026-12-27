@@ -397,6 +397,48 @@ it('an open structured page counts its sections from the blocks it holds (#6687)
   );
 });
 
+it('a topic block counts what it holds, and nothing after it (#9479)', () => {
+  const block = (id: string, type: string, parent: string, props = {}, text = '') => ({
+    id,
+    type,
+    parent,
+    pos: id,
+    props,
+    text,
+    deleted: false,
+  });
+  const blocks = [
+    block('t', 'topic', 'root', {}, 'Launch'),
+    block('t1', 'todo', 't', { checked: true }, 'one'),
+    block('h', 'heading', 't', { level: 2 }, 'Plan'),
+    block('c', 'card', 't'),
+    block('c1', 'todo', 'c', {}, 'two'),
+    block('z', 'todo', 'root', {}, 'after it'),
+    block('n', 'heading', 'root', { level: 2 }, 'Next'),
+    block('n1', 'todo', 'root', {}, 'three'),
+  ] as unknown as Parameters<typeof liveSections>[0];
+  expect(
+    liveSections(blocks, undefined).map(({ id, level, done, total }) => [id, level, done, total]),
+  ).toEqual([
+    ['t', 2, 1, 2],
+    ['h', 2, 0, 1],
+    ['n', 2, 0, 1],
+  ]);
+  expect(outlineSectionCounts(blocks).map(({ id, total }) => [id, total])).toEqual([
+    ['t', 2],
+    ['h', 1],
+    ['n', 1],
+  ]);
+  expect(
+    pageTodoGroups(blocks).map(({ id, level, todos }) => [id, level, todos.map((todo) => todo.id)]),
+  ).toEqual([
+    [undefined, 0, ['z']],
+    ['t', 2, ['t1']],
+    ['h', 2, ['c1']],
+    ['n', 2, ['n1']],
+  ]);
+});
+
 it('the open page counts the shared section vectors as the serve does (#6687)', () => {
   for (const vector of sectionVectors.cases) {
     const blocks = blockTree(vector.blocks as unknown as Record<string, BlockEntry>).tree.flat();

@@ -30,12 +30,12 @@ func (r workspaceNamedReport) Human(w io.Writer) error {
 }
 
 func runWorkspaceNamed(ctx context.Context, root home.Root, inv invocation, builtin bool) output.Report {
-	socket := inv.options["socket"]
-	host := "tmux"
+	server := inv.server()
+	host, socket := server.Host, server.Socket
 	if builtin {
 		host = "pty"
 	} else if !filepath.IsAbs(socket) || strings.ContainsRune(socket, 0) {
-		return bindingFailure("USAGE_ERROR", "--socket requires an absolute tmux socket path.", 1)
+		return bindingFailure("USAGE_ERROR", "--socket requires the absolute path of a terminal server's socket.", 1)
 	}
 	name := inv.operands[0]
 	if inv.path[1] == "save" {
@@ -44,7 +44,7 @@ func runWorkspaceNamed(ctx context.Context, root home.Root, inv invocation, buil
 		if builtin {
 			entry, err = workspace.SaveBuiltinNamed(root, name)
 		} else {
-			entry, err = workspace.SaveNamed(root, socket, name)
+			entry, err = workspace.SaveNamed(root, server.Address(), name)
 		}
 		if err != nil {
 			return workspaceSnapshotFailure(err, "WORKSPACE_SAVE_UNAVAILABLE", false)
@@ -63,7 +63,7 @@ func runWorkspaceNamed(ctx context.Context, root home.Root, inv invocation, buil
 	if builtin {
 		err = workspace.RemoveBuiltinNamed(root, name)
 	} else {
-		err = workspace.RemoveNamed(root, socket, name)
+		err = workspace.RemoveNamed(root, server.Address(), name)
 	}
 	if err != nil {
 		return workspaceSnapshotFailure(err, "WORKSPACE_REMOVE_UNAVAILABLE", false)

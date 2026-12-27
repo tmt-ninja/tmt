@@ -489,6 +489,18 @@ func TestPrepareAgyResumeReplaysModelAndRefusesUnsupportedSettings(t *testing.T)
 	}
 	prepare(nil, "observed", "")
 	prepare(map[string]string{"model": "explicit"}, "explicit", "")
+	prepare(map[string]string{"move": ""}, "observed", "")
+	prepare(map[string]string{"driver": "agy"}, "observed", "")
+	prepare(map[string]string{"host": "rex"}, "observed", "")
+	prepare(map[string]string{"host": "pty"}, "observed", "")
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex, core.DriverAgy, "pi"} {
+		if failure := (moveTarget{builtin: true}).builtinDriverRefusal(driver); failure != nil {
+			t.Fatalf("%s in the built-in terminal = %+v", driver, failure)
+		}
+	}
+	if failure := (moveTarget{builtin: true}).builtinDriverRefusal(core.DriverGemini); failure == nil || failure.Suggestion == "" {
+		t.Fatalf("gemini in the built-in terminal = %+v", failure)
+	}
 	prepare(map[string]string{"effort": "high"}, "", "RESUME_SETTINGS_INVALID")
 	prepare(map[string]string{"channel": ""}, "", "CHANNEL_DISABLED")
 	if err := os.WriteFile(root.Config, []byte(`{"experimental":{"channel":true}}`), 0600); err != nil {

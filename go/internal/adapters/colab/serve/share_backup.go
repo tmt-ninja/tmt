@@ -8,13 +8,14 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 )
 
 // BackupShare copies the folder of a share service into a new one, which a
 // service can start from. It may run meanwhile.
-func BackupShare(ctx context.Context, dir, exe, to string) (_ *BackupReport, err error) {
+func BackupShare(ctx context.Context, dir, to string) (_ *BackupReport, err error) {
 	defer func() {
 		if err != nil && !errors.Is(err, context.Canceled) {
 			err = fmt.Errorf("%w: %w", ErrBackup, err)
@@ -58,27 +59,27 @@ func BackupShare(ctx context.Context, dir, exe, to string) (_ *BackupReport, err
 	if err = errors.Join(os.Mkdir(folder, 0o700), os.Mkdir(filepath.Join(folder, filesFolder), 0o700)); err != nil {
 		return nil, err
 	}
-	// A file never changes. What goes after the databases' moment is there from
+	// A file never changes. What goes after the page store's moment is there from
 	// the first round, and what came before it from the second.
 	if err = copyShareFiles(ctx, source, folder); err != nil {
 		return nil, err
 	}
-	if err = holdShare(ctx, from, exe, folder); err != nil {
+	if err = holdShare(ctx, from, folder); err != nil {
 		return nil, err
 	}
 	if err = copyShareFiles(ctx, source, folder); err != nil {
 		return nil, err
 	}
-	for _, name := range []string{"owner.key", pagesKeyName, shareKeyName} {
+	for _, name := range []string{pagesKeyName, shareKeyName} {
 		if err = copyFile(filepath.Join(source, name), filepath.Join(folder, name)); err != nil {
 			return nil, err
 		}
 	}
-	report, err := checkShareBackup(ctx, work, exe)
+	report, err := checkShareBackup(ctx, work)
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range []string{"serve.lock", "keyring.lock"} {
+	for _, name := range []string{"serve.lock"} {
 		if err = os.Remove(filepath.Join(folder, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
@@ -93,34 +94,23 @@ func BackupShare(ctx context.Context, dir, exe, to string) (_ *BackupReport, err
 	return report, syncFolder(parent)
 }
 
-// holdShare copies both databases as they were at one moment. A service that
-// runs goes on writing.
-func holdShare(ctx context.Context, from, exe, folder string) error {
-	s, err := openOwner(ctx, from, exe, false, opening{share: true})
-	if err == nil {
-		_, err = s.copyStores(ctx, folder)
-		return errors.Join(err, s.release())
-	}
-	if !errors.Is(err, colabstore.ErrAlreadyServing) {
+// holdShare copies the page store as it was at one moment. A service that runs
+// goes on writing.
+func holdShare(ctx context.Context, from, folder string) error {
+	if err := refuseSpace(from); err != nil {
 		return err
 	}
-	// space.db first: what it says is only in the page store has to be there.
-	for _, name := range []string{"space.db", pagestore.DatabaseName} {
-		m, err := colabstore.HoldFile(ctx, filepath.Join(from, "colab", name))
-		if err != nil {
-			return err
-		}
-		defer m.Close()
-		path := filepath.Join(folder, name)
-		file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			return err
-		}
-		if err = errors.Join(file.Close(), m.Copy(ctx, path)); err != nil {
-			return err
-		}
+	m, err := colabstore.HoldFile(ctx, filepath.Join(from, "colab", pagestore.DatabaseName))
+	if err != nil {
+		return err
 	}
-	return nil
+	defer m.Close()
+	path := filepath.Join(folder, pagestore.DatabaseName)
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	return errors.Join(file.Close(), m.Copy(ctx, path))
 }
 
 func copyShareFiles(ctx context.Context, from, to string) error {
@@ -143,39 +133,39 @@ func copyShareFiles(ctx context.Context, from, to string) error {
 	return nil
 }
 
-// checkShareBackup opens the copy as a service does, and reads every page and
-// every file.
-func checkShareBackup(ctx context.Context, work, exe string) (_ *BackupReport, err error) {
-	s, err := openOwner(ctx, work, exe, false, opening{share: true})
+// checkShareBackup opens the copy as a service does, and reads every page with
+// its comments and every file.
+func checkShareBackup(ctx context.Context, work string) (_ *BackupReport, err error) {
+	h := &ShareService{}
+	if err = h.open(ctx, work); err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, h.release()) }()
+	ids, err := h.store.Pages(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { err = errors.Join(err, s.release()) }()
-	checked, err := inspectPages(ctx, s.owner, nil, nil)
-	if err != nil {
-		return nil, err
-	}
-	if !checked.Ready {
-		return nil, &PageCheckError{checked}
-	}
-	report := &BackupReport{Space: s.Space(), Pages: checked.Pages}
-	catalog, err := s.Catalog(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, p := range catalog.Pages {
-		v, err := s.owner.Read(ctx, p.ID)
+	report := &BackupReport{Space: shareSpace, Pages: len(ids)}
+	for _, id := range ids {
+		p, err := h.pages.Page(ctx, id)
 		if err != nil {
 			return nil, err
 		}
-		for _, c := range v.AttachmentCandidates() {
-			data, err := s.shareFile(v, c.Descriptor.AttachmentID)
+		if _, err = p.Threads(ctx); err != nil {
+			return nil, fmt.Errorf("the comments of page %s: %w", id, err)
+		}
+		listed, err := sharepage.FilesOf(p)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range listed {
+			data, err := h.pages.File(ctx, id, d.AttachmentID, false)
 			if err != nil {
-				return nil, fmt.Errorf("a file of page %s: %w", p.ID, err)
+				return nil, fmt.Errorf("a file of page %s: %w", id, err)
 			}
 			clear(data)
 			report.Attachments++
 		}
 	}
-	return report, s.tidyFiles(ctx)
+	return report, h.tidyFiles(ctx)
 }

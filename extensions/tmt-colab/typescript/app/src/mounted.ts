@@ -325,7 +325,7 @@ export async function mountedTransport(
     read: (id) => sharing((port) => port.read(id)),
     start: (id, name) => sharing((port) => port.start(id, name)),
     add: (id, address) => sharing((port) => port.add(id, address)),
-    copy: (id, address) => sharing((port) => port.copy(id, address)),
+    copy: (id, address, hosted) => sharing((port) => port.copy(id, address, hosted)),
     end: (id, address) => sharing((port) => port.end(id, address)),
     stop: (id) => sharing((port) => port.stop(id)),
   };

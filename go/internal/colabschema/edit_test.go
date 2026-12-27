@@ -273,8 +273,9 @@ func TestResourceOverrides(t *testing.T) {
 
 func TestBlockCatalogAdmission(t *testing.T) {
 	catalog := BlockCatalog()
-	if len(catalog) != len(blockTypes) {
-		t.Fatal("duplicate block type")
+	// A page may have a topic, but nobody makes one yet.
+	if len(catalog)+1 != len(blockTypes) || blockTypes[blockTopic].props["owner"] == nil || InsertableBlock(blockTopic) {
+		t.Fatal("duplicate block type, or one that is not in the catalog")
 	}
 	for _, spec := range catalog {
 		admitted := blockTypes[spec.Name]

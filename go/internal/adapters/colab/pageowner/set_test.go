@@ -22,6 +22,7 @@ type follower struct {
 	t       *testing.T
 	at      time.Time
 	reports []string
+	keyPath string
 }
 
 func newFollower(t *testing.T) *follower {
@@ -29,7 +30,9 @@ func newFollower(t *testing.T) *follower {
 	pagestore.FastForTests = true
 	defer func() { pagestore.FastForTests = false }()
 	f := &follower{t: t, at: time.UnixMilli(int64(start))}
-	f.Set = NewSet(openStore(t, t.TempDir()+"/data"), alone{}, nil, func(err error) { f.reports = append(f.reports, err.Error()) })
+	local := openStore(t, t.TempDir()+"/data")
+	f.keyPath = local.KeyPath()
+	f.Set = NewSet(local, alone{}, nil, func(err error) { f.reports = append(f.reports, err.Error()) })
 	return f
 }
 
@@ -232,7 +235,7 @@ func TestUnusedPagesAreClosed(t *testing.T) {
 		t.Fatal("still open")
 	}
 	must(t, f.Close())
-	if _, err := os.Stat(f.store.KeyPath()); err != nil {
+	if _, err := os.Stat(f.keyPath); err != nil {
 		t.Fatal(err)
 	}
 }

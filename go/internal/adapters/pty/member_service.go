@@ -133,7 +133,11 @@ func (m *memberProcess) serveWithAdmission(ctx context.Context, size ptyprotocol
 					select {
 					case <-input.child.exited:
 					default:
-						_, _ = m.master.Write(input.data)
+						// The one write into a member's terminal. Whoever asked,
+						// also an older client, a headless agent gets none of it.
+						if !input.child.headless {
+							_, _ = m.master.Write(input.data)
+						}
 					}
 				}
 				m.inputMu.Unlock()
@@ -499,7 +503,7 @@ func (s *memberService) handle(request memberRequest, pending *[]byte) {
 		client.resized, client.size, s.active = true, message.Size, client
 		s.resize(message.Size)
 	case ptyprotocol.ClientInput:
-		if s.state.ended == nil {
+		if s.state.ended == nil && !s.member.child.headless {
 			s.state.lastKey = time.Now()
 			if s.active != client && client.resized {
 				s.active = client

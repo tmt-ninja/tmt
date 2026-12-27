@@ -3,44 +3,39 @@ import { PatternFrame } from './patterns-more.js';
 
 type Scene = ComponentType<{ params: URLSearchParams }>;
 const scene = (load: () => Promise<{ default: Scene }>) => lazy(load);
-// Each scene is loaded only when its preview mounts; no gallery registry is in the docs entry.
+// Each scene is loaded only when its preview mounts; no gallery registry is in the docs entry. What
+// `frames.tsx` holds already comes from there: a way of its own to it is one more file in each app.
 const scenes: Record<string, ReturnType<typeof scene>> = {
   'page-list': scene(() =>
-    import('../gallery/page-list-frame.js').then((m) => ({ default: m.PageListFrame })),
+    import('../gallery/frames.js').then((m) => ({ default: m.PageListFrame })),
   ),
   'data-table': scene(() =>
-    import('../gallery/data-table-frame.js').then((m) => ({ default: m.DataTableFrame })),
+    import('../gallery/frames.js').then((m) => ({ default: m.DataTableFrame })),
   ),
-  blocks: scene(() =>
-    import('../gallery/blocks-frame.js').then((m) => ({ default: m.BlocksFrame })),
-  ),
+  blocks: scene(() => import('../gallery/frames.js').then((m) => ({ default: m.BlocksFrame }))),
   'rich-input': scene(() =>
     import('../gallery/rich-input-frame.js').then((m) => ({ default: m.RichInputFrame })),
   ),
   'tabs-bar': scene(() =>
-    import('../gallery/tabs-bar-frame.js').then((m) => ({ default: m.TabsBarFrame })),
+    import('../gallery/frames.js').then((m) => ({ default: m.TabsBarFrame })),
   ),
   'compact-controls': scene(() =>
-    import('../gallery/compact-controls-frame.js').then((m) => ({
+    import('../gallery/frames.js').then((m) => ({
       default: m.CompactControlsFrame,
     })),
   ),
   'menu-host': scene(() =>
     import('../gallery/menu-host-frame.js').then((m) => ({ default: m.MenuHostFrame })),
   ),
-  rail: scene(() => import('../gallery/rail-frame.js').then((m) => ({ default: m.RailFrame }))),
-  topbar: scene(() =>
-    import('../gallery/topbar-frame.js').then((m) => ({ default: m.TopBarFrame })),
-  ),
-  'theme-b': scene(() => import('../gallery/theme-b.js').then((m) => ({ default: m.ThemeBFrame }))),
-  floating: scene(() =>
-    import('../gallery/floating-frame.js').then((m) => ({ default: m.FloatingFrame })),
-  ),
+  rail: scene(() => import('../gallery/frames.js').then((m) => ({ default: m.RailFrame }))),
+  topbar: scene(() => import('../gallery/frames.js').then((m) => ({ default: m.TopBarFrame }))),
+  'theme-b': scene(() => import('../gallery/frames.js').then((m) => ({ default: m.ThemeBFrame }))),
+  floating: scene(() => import('../gallery/frames.js').then((m) => ({ default: m.FloatingFrame }))),
   'ui-overlay': scene(() =>
-    import('../gallery/ui-overlays.js').then((m) => ({ default: m.UiOverlayFrame })),
+    import('../gallery/frames.js').then((m) => ({ default: m.UiOverlayFrame })),
   ),
   'ui-contrast': scene(() =>
-    import('../gallery/ui-contrast-frame.js').then((m) => ({ default: m.UiContrastFrame })),
+    import('../gallery/frames.js').then((m) => ({ default: m.UiContrastFrame })),
   ),
   tui: scene(() => import('./tui/frame-scene.js').then((m) => ({ default: m.TuiFramePreview }))),
   shell: scene(() => import('../gallery/frames.js').then((m) => ({ default: m.ShellFrame }))),

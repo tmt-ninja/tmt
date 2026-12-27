@@ -56,7 +56,6 @@ type Server struct {
 	peers        map[*peer]bool
 	guests       map[*guestPeer]bool // under hub; nil unless this serve is a hub
 	guestGone    chan struct{}       // a removal that Remote has to hear of
-	files        FileStore           // a share service's files; nil in any other serve
 	readers      readerSessions
 	attach       attachSlots
 	tunnels      sync.WaitGroup
@@ -73,6 +72,7 @@ type Server struct {
 	holds        chan struct{}
 	typed        typedPages
 	switched     pageSwitch
+	boards       boards
 	sharing      pageLocks
 	shareWork    shareWork
 	filesWithin  time.Duration // of one stop, see filesHome
@@ -87,12 +87,10 @@ func (s *Server) Catalog(ctx context.Context) (*colabstore.Catalog, error) {
 }
 
 // A checked copy uses the original's key. A move opens the stores itself
-// under the same lock, before applying either setting. A share service has a
-// space of its own kind.
+// under the same lock, before applying either setting.
 type opening struct {
-	key   *pagestore.KeyFile
-	move  bool
-	share bool
+	key  *pagestore.KeyFile
+	move bool
 }
 
 func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...opening) (*Server, error) {
@@ -111,6 +109,9 @@ func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...open
 			s.release()
 		}
 	}()
+	if err = refuseShared(root); err != nil {
+		return nil, err
+	}
 	s.owner.Decoder, err = colabdecoder.NewOwner(exe)
 	if err != nil {
 		return nil, err
@@ -119,24 +120,22 @@ func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...open
 	if err != nil {
 		return nil, err
 	}
-	if len(copy) > 0 && copy[0].share {
-		s.owner.Store, err = colabstore.OpenShared(ctx, root)
-	} else {
-		s.owner.Store, err = colabstore.Open(ctx, root, nil)
-	}
-	if err != nil {
+	if s.owner.Store, err = colabstore.Open(ctx, root, nil); err != nil {
 		return nil, err
 	}
 	s.local.ID, s.local.Seed, err = s.owner.Store.LocalWriter(ctx, s.owner.Key)
 	if err != nil {
 		return nil, err
 	}
-	s.owner.Folded = s.folded
+	s.owner.Folded, s.owner.Deleted = s.folded, s.deletedPage
 	if err = s.startPages(ctx, root, copy...); err != nil {
 		return nil, err
 	}
 	if len(copy) == 0 {
 		s.knowShared(root)
+	}
+	if len(copy) == 0 || copy[0].move { // a move copies them into its backup
+		s.startBoards(ctx, root)
 	}
 	ok = true
 	return s, nil
@@ -248,7 +247,7 @@ func (s *Server) cleanup() error {
 			err = os.ErrPermission
 		}
 	}
-	err = errors.Join(err, s.closePages())
+	err = errors.Join(err, s.closePages(), s.closeBoards())
 	clear(s.local.Seed[:])
 	if s.owner.Store != nil {
 		err = errors.Join(err, s.owner.Store.Close())

@@ -1170,11 +1170,18 @@ var separateSQLiteStores = map[string]string{
 
 	"go/internal/adapters/storage/colabstore/pagestore/guests.go":    "Colab pages.db, only on a hub; pagestore.TestOnlyAHubHasGrants",
 	"go/internal/adapters/storage/colabstore/pagestore/addresses.go": "Colab pages.db, only in a share service; pagestore.TestOnlyAShareServiceHasAddresses",
+	"go/internal/adapters/storage/colabstore/pagestore/files.go":     "Colab boards.db, the pictures on whiteboards; pagestore.TestOnlyTheBoardsHaveFiles",
+	"go/internal/adapters/storage/colabstore/pagestore/standing.go":  "Colab pages.db, only in a share service; pagestore.TestOnlyAShareServiceHasAddresses",
+	"go/internal/adapters/storage/colabstore/pagestore/comments.go":  "Colab pages.db, only in a share service; pagestore.TestOnlyAShareServiceHasAddresses",
 	"go/internal/adapters/storage/colabstore/page_usage.go":          "Colab space.db, optional derived table; colabstore.TestCountersFollowEveryRow",
 	"go/internal/adapters/storage/colabstore/page_usage.sql":         "Colab space.db, optional derived table; colabstore.TestCountersFollowEveryRow",
+	"go/internal/adapters/storage/colabstore/topic_pages.go":         "Colab space.db, optional derived table; colabstore.TestTopicPagesTakeNoSchemaStep",
 	"go/internal/adapters/storage/colabstore/unwritten.go":           "Colab space.db, a list that exists only with the page store; page.TestTypedTextIsWrittenBackBeforeAnyoneReadsThePage",
 	"go/internal/adapters/storage/colabstore/pagestore/schema.sql":   "Colab pages.db, a store of its own with its own version; pagestore.TestAVersionMeansItsTables",
 	"go/internal/adapters/storage/colabstore/pagestore/store.go":     "Colab pages.db, a store of its own with its own version; pagestore.TestAVersionMeansItsTables",
+
+	"go/internal/adapters/storage/colabstore/objectstore/schema.sql": "Colab page Durable Object SQLite; objectstore.TestPageObjectSchema",
+	"go/internal/adapters/storage/colabstore/objectstore/store.go":   "Colab page Durable Object SQLite; objectstore.TestPageObjectSchema",
 
 	"go/internal/adapters/storage/remotestore/migrations.go": "Remote remote.db; remotestore.TestRemoteMigrationSQLMatchesNative",
 	"go/internal/adapters/remote/objects/ledger.go":          "Remote objects.db; objects.TestRustWrittenReopen",

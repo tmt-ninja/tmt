@@ -60,6 +60,18 @@ type AttachedFile struct {
 	Reference      json.RawMessage `json:"reference"`
 }
 
+// takesFiles refuses a page whose text does not change here now.
+func (s *Server) takesFiles(ctx context.Context, page string) error {
+	if s.owner.Away.Has(page) {
+		return pageowner.ErrShared
+	}
+	topic, err := s.owner.Store.TopicPage(ctx, page)
+	if err == nil && topic {
+		err = pageowner.ErrTopic
+	}
+	return err
+}
+
 func (s *Server) attachStage(ctx context.Context, body []byte) (any, error) {
 	var req struct {
 		Version  int    `json:"version"`
@@ -74,8 +86,8 @@ func (s *Server) attachStage(ctx context.Context, body []byte) (any, error) {
 	if !ok {
 		return nil, colabstore.ErrCapacity
 	}
-	if s.owner.Away.Has(req.Page) {
-		return nil, pageowner.ErrShared
+	if err := s.takesFiles(ctx, req.Page); err != nil {
+		return nil, err
 	}
 	v, err := s.attachmentView(ctx, req.Page)
 	if err != nil {
@@ -126,8 +138,8 @@ func (s *Server) attachRun(ctx context.Context, body []byte) (any, error) {
 	if owner, ok := slots.PageOf(req.Slot); !ok || owner != req.Page {
 		return nil, codedError{404, "COLAB_STATE_MISSING", colabstore.ErrInvalid}
 	}
-	if s.owner.Away.Has(req.Page) {
-		return nil, pageowner.ErrShared
+	if err := s.takesFiles(ctx, req.Page); err != nil {
+		return nil, err
 	}
 	// A staged file is the serve's to finish: a caller that dies after
 	// staging leaves an attach that completes on its own, bounded here.
@@ -160,22 +172,6 @@ func (s *Server) attachRun(ctx context.Context, body []byte) (any, error) {
 // nativePage is the publication boundary for a root-local attach. Each write
 // takes the serve's single writer and commits under the broadcast hub.
 type nativePage struct{ s *Server }
-
-// heldPage is the page for a caller that has the writer and has the page wait,
-// so that nothing is written between its steps.
-type heldPage struct{ nativePage }
-
-func (h heldPage) Capture(ctx context.Context, id string) (objectchannel.Cut, error) {
-	return h.capture(ctx, id)
-}
-
-func (h heldPage) PublishProof(ctx context.Context, base string, proofs ...colabmodel.AttachmentPublication) error {
-	return h.publishProof(ctx, h.commitHeld, base, proofs)
-}
-
-func (h heldPage) PublishList(ctx context.Context, id, base string, source [32]byte, change colabmodel.DocumentAttachmentChange) error {
-	return h.publishList(ctx, h.commitHeld, id, base, source, change)
-}
 
 type committing func(context.Context, string, func(*page.View) (*page.Publication, error)) error
 

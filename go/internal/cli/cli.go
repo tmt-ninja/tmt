@@ -19,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/rex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -133,6 +134,9 @@ type application struct {
 	// held is set once a restore has asked about the start options of all its
 	// members, so that no part of it asks again.
 	held map[core.IdentityID]bool
+	// earlier is the file with the commands that go back to the conversations
+	// a restore with new ones leaves, once that restore has told them.
+	earlier *string
 	// declined takes the names of the members that a person then left out.
 	declined *[]string
 }
@@ -574,6 +578,8 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return publish(stdout, stderr, app.runRestart(ctx, root, invocation, stderr), invocation.json)
 	case "__member-operation":
 		return app.runMemberOperationWorker(ctx, root, invocation, stdout)
+	case takeOverCommand:
+		return app.runTakeOver(ctx, root, invocation, stdout)
 	case "__hook":
 		if invocation.has("caller-session") {
 			return app.runCallerSessionWorker(ctx, root, invocation, stderr)
@@ -589,6 +595,8 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "__pty-serve":
 		defer app.watchClock(ctx, root)()
 		return runPTYServe(ctx, root, invocation, stdout, stderr)
+	case runtime.HeadlessCommand:
+		return app.runHeadless(ctx, root, invocation, stdout, stderr)
 	case "__reply-notice-worker", "__request-observer":
 		return app.runNoticeWorker(ctx, root, invocation, stdout, stderr)
 	case "__flush":

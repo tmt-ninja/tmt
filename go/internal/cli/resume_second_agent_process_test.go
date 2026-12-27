@@ -152,8 +152,10 @@ func TestResumeNeverStartsASecondAgent(t *testing.T) {
 }
 
 // shell opens a window with a shell and answers its pane.
+// Without exec, tmux on Linux leaves `sh -c` above the shell, which a pane that
+// a person opens does not have.
 func (w *restartWorld) shell() string {
-	return strings.TrimSpace(w.server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-c", w.dir, "-e", "PATH="+w.path, "/bin/sh"))
+	return strings.TrimSpace(w.server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-c", w.dir, "-e", "PATH="+w.path, "exec /bin/sh"))
 }
 
 // recorded is the runtime state that the store has for the member's agent.

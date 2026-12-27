@@ -31,6 +31,7 @@ type builtinRestoreReport struct {
 	Failures   []string                      `json:"failures"`
 	NotOpened  int                           `json:"notOpened,omitempty"`
 	Stopped    bool                          `json:"stopped,omitempty"`
+	Earlier    *string                       `json:"earlierConversations,omitempty"`
 	Report     *string                       `json:"report"`
 	// document is what is printed once settle has run.
 	document json.RawMessage
@@ -84,6 +85,9 @@ func (r builtinRestoreReport) Human(w io.Writer) error {
 	if r.Report != nil && r.Status == "partial" {
 		fmt.Fprintf(&text, "  Full report: %s\n", *r.Report)
 	}
+	if r.Earlier != nil {
+		fmt.Fprintf(&text, "  The commands for the earlier conversations: %s\n", *r.Earlier)
+	}
 	if r.Stopped && r.named == nil {
 		text.WriteString(restoreStoppedText)
 	}
@@ -91,14 +95,10 @@ func (r builtinRestoreReport) Human(w io.Writer) error {
 	return err
 }
 
-func (app application) runBuiltinWorkspaceRestore(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) output.Report {
+func (app application) runBuiltinWorkspaceRestore(ctx context.Context, root home.Root, inv invocation, choice workspace.BuiltinRestoreChoice, stderr io.Writer) output.Report {
 	var selector string
 	if len(inv.operands) != 0 {
 		selector = inv.operands[0]
-	}
-	choice, err := workspace.PrepareBuiltinRestore(root, selector, inv.options["expect"])
-	if err != nil {
-		return workspaceSnapshotFailure(err, "WORKSPACE_RESTORE_UNAVAILABLE", false)
 	}
 	entry, baseline := choice.Selection()
 	fresh := inv.has("fresh")
@@ -110,8 +110,12 @@ func (app application) runBuiltinWorkspaceRestore(ctx context.Context, root home
 		if fresh {
 			freshFlag = " --fresh"
 		}
-		refusal := fmt.Sprintf("Selected %s has %d members; protected %s has %d. Nothing was restored. To choose the smaller set explicitly, run %s workspace restore %s --expect %s --host pty%s.",
-			selector, entry.Agents, baseline.ID, baseline.Agents, flavor.Binary, selector, entry.Digest, freshFlag)
+		hostFlag := ""
+		if inv.has("host") {
+			hostFlag = " --host pty"
+		}
+		refusal := fmt.Sprintf("Selected %s has %d members; protected %s has %d. Nothing was restored. To choose the smaller set explicitly, run %s workspace restore %s --expect %s%s%s.",
+			selector, entry.Agents, baseline.ID, baseline.Agents, flavor.Binary, selector, entry.Digest, hostFlag, freshFlag)
 		diagnostic, terminal := stderr.(*os.File)
 		if inv.json || app.stdin == nil || !terminal ||
 			clistyle.DetectInteraction(false, app.stdin, nil, diagnostic).Prompt() != clistyle.Interactive {
@@ -133,22 +137,25 @@ func (app application) runBuiltinWorkspaceRestore(ctx context.Context, root home
 // another host's snapshot that hold no member: this host has no plain panes.
 func (app application) restoreBuiltinChoice(ctx context.Context, root home.Root, choice workspace.BuiltinRestoreChoice, inv invocation, notOpened int, stderr io.Writer) output.Report {
 	fresh := inv.has("fresh")
-	choice.Held = app.heldStarts(ctx, root, inv, choice.Members(), stderr)
+	choice.Destination = inv.options["host"]
+	if app.held == nil {
+		app.held = app.heldStarts(ctx, root, inv, choice.Members(), stderr)
+		app.earlier = app.tellFresh(ctx, root, inv, choice.Members(), stderr)
+	}
+	choice.Held = app.held
 	ctx, end, failure := beginRestore(ctx, root)
 	if failure != nil {
 		return failure
 	}
 	defer end()
 	entry, _ := choice.Selection()
-	rows := choice.Restore(ctx, root, fresh, func(ctx context.Context, identity core.Identity, binding core.Binding) (bool, error) {
-		return app.observeWorkspaceRestoreBinding(ctx, root, identity, binding)
-	}, func(ctx context.Context, id core.IdentityID, folder string, fresh bool) workspace.BuiltinRestoreStart {
-		return startWorkspaceBuiltinMember(ctx, root, id, folder, fresh)
+	rows := choice.Restore(ctx, root, fresh, app.memberRunning(root), func(ctx context.Context, id core.IdentityID, folder string, fresh, headless bool) workspace.BuiltinRestoreStart {
+		return startWorkspaceBuiltinMember(ctx, root, id, folder, fresh, headless)
 	})
 	choice.Confirm(ctx, root, rows)
 	stopped := ctx.Err() != nil
 	report := builtinRestoreReport{Version: 1, Host: "pty", Name: entry.Name, Generation: entry.Generation,
-		Digest: entry.Digest, Fresh: fresh, Status: "completed", Members: rows, Failures: []string{}, NotOpened: notOpened, told: choice.Progress != nil, Stopped: stopped}
+		Digest: entry.Digest, Fresh: fresh, Status: "completed", Members: rows, Failures: []string{}, NotOpened: notOpened, told: choice.Progress != nil, Stopped: stopped, Earlier: app.earlier}
 	if stopped {
 		report.Status = "partial"
 	}
@@ -181,32 +188,25 @@ type builtinRestoreDocument struct {
 	Failures   []string                      `json:"failures"`
 	NotOpened  int                           `json:"notOpened,omitempty"`
 	Stopped    bool                          `json:"stopped,omitempty"`
+	Earlier    *string                       `json:"earlierConversations,omitempty"`
 }
 
 // settle writes the report file and fixes what is printed, as native does
 // (builtin.rs :456-457 and write_report, workspace_restore_command.rs
 // :30-48). The file is the document before `report` is assigned. What is
-// printed is the document as it was written, so without `members` and with
+// printed is the document as it was written, so with short `members` and
 // `truncated` when it was over the limit, ending with `report` (null when
 // the file could not be written).
 func (r *builtinRestoreReport) settle(write func(document any) (string, error)) {
-	data, err := restoreJSON(builtinRestoreDocument{Version: r.Version, Host: r.Host, Name: r.Name, Generation: r.Generation,
-		Digest: r.Digest, Fresh: r.Fresh, Status: r.Status, Members: r.Members, Failures: r.Failures, NotOpened: r.NotOpened, Stopped: r.Stopped})
-	if err == nil {
-		data, err = workspace.LimitRestoreReport(data)
-	}
+	data, err := limitedRestoreJSON(builtinRestoreDocument{Version: r.Version, Host: r.Host, Name: r.Name, Generation: r.Generation,
+		Digest: r.Digest, Fresh: r.Fresh, Status: r.Status, Members: r.Members, Failures: r.Failures, NotOpened: r.NotOpened, Stopped: r.Stopped, Earlier: r.Earlier})
 	if err != nil {
 		return
 	}
-	member := []byte("null")
-	if path, writeErr := write(json.RawMessage(data)); writeErr == nil {
+	if path, writeErr := write(data); writeErr == nil {
 		r.Report = &path
-		if quoted, quoteErr := restoreJSON(path); quoteErr == nil {
-			member = quoted
-		}
 	}
-	printed := append([]byte(nil), data[:len(data)-1]...)
-	r.document = append(append(append(printed, `,"report":`...), member...), '}')
+	r.document = withReportPath(data, r.Report)
 }
 
 func (app application) observeWorkspaceRestoreBinding(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) (bool, error) {

@@ -5,7 +5,7 @@ import {
   commentsRegion,
   openCard,
 } from '../test/comments-region.js';
-import { pageAction, commentsAction } from '../test/page-actions.js';
+import { pageAction, commentsAction, commentsStatus } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import fs, { mkdirSync } from 'node:fs';
@@ -25,7 +25,7 @@ import {
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 async function comments(page: Page) {
-  await expect(commentsAction(page)).toHaveAccessibleName(/^Comments \(\d+\)/);
+  await expect(commentsStatus(page)).toHaveAccessibleName(/^Comments \(\d+\)/);
   if (!(await commentsRegion(page).isVisible())) await (await pageAction(page, 'Comments')).click();
   await expect(commentsRegion(page)).toBeVisible();
 }
@@ -59,7 +59,7 @@ async function annotate(page: Page, body: string, selector = '#quote') {
  * nothing, so a new status stays unseen until its thread shows. */
 async function reopenSelected(page: Page) {
   await commentsClose(page, 'discussion').click();
-  await commentsAction(page).click();
+  await (await commentsAction(page)).click();
   await openCard(page);
 }
 
@@ -118,7 +118,7 @@ test('thread status reaches the other device and the CLI, and an agent resolutio
     await expect(state(second)).toContainText(text.threadResolvedBy(agent.name));
     await expect(markers(second)).toHaveCount(0);
     await expect(markers(first)).toHaveCount(0);
-    await expect(commentsAction(second)).toHaveAccessibleName(/New/);
+    await expect(commentsStatus(second)).toHaveAccessibleName(/New/);
     const again = JSON.parse(
       colab(['threads', 'resolve', created.pageId, threadId, '--json'], agent.pane),
     );
@@ -127,14 +127,14 @@ test('thread status reaches the other device and the CLI, and an agent resolutio
 
     // A fragment restores the selected discussion without acknowledging a new winning status.
     await second.reload();
-    await expect(commentsAction(second)).toHaveAccessibleName(/New/);
+    await expect(commentsStatus(second)).toHaveAccessibleName(/New/);
     await expect(commentsRegion(second)).toBeVisible();
     await expect(second.getByTestId('comment-thread')).toHaveAttribute('data-anchor', 'resolved');
     await reopenSelected(second);
-    await expect(commentsAction(second)).not.toHaveAccessibleName(/New/);
+    await expect(commentsStatus(second)).not.toHaveAccessibleName(/New/);
     await second.reload();
-    await expect(commentsAction(second)).toHaveAccessibleName('Comments (0)');
-    await expect(commentsAction(first)).toHaveAccessibleName(/New/);
+    await expect(commentsStatus(second)).toHaveAccessibleName('Comments (0)');
+    await expect(commentsStatus(first)).toHaveAccessibleName(/New/);
     const reopened = JSON.parse(
       colab(['threads', 'reopen', created.pageId, threadId, '--json'], agent.pane),
     );
@@ -187,7 +187,7 @@ test('status states captured for the UX look', async () => {
       await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
     };
     const second = await openPage(door, viewer, created);
-    await expect(commentsAction(second)).toHaveAccessibleName('Comments (0)');
+    await expect(commentsStatus(second)).toHaveAccessibleName('Comments (0)');
     await comments(second);
     await expect(second.getByTestId('comments-empty')).toBeVisible();
     await shoot(second, 'empty');
@@ -221,17 +221,17 @@ test('status states captured for the UX look', async () => {
     await threadAction(first, text.threadReopen).click();
     await commentsClose(first, 'discussion').click();
     await annotate(first, 'A second, open discussion.', '#quote2');
-    await expect(commentsAction(second)).toHaveAccessibleName('Comments (2)');
+    await expect(commentsStatus(second)).toHaveAccessibleName('Comments (2)');
     JSON.parse(colab(['threads', 'resolve', created.pageId, threadId, '--json']));
     await expect(state(second)).toContainText(text.threadResolvedBy(agent.name));
-    await expect(commentsAction(second)).toHaveAccessibleName('Comments (1) · New');
+    await expect(commentsStatus(second)).toHaveAccessibleName('Comments (1) · New');
     await shoot(second, 'agent-unseen');
     await commentsClose(second, 'discussion').click();
     await shoot(second, 'agent-unseen-dock');
     // Comments opens to its cards; the resolved thread's card shows it and acknowledges (#7089).
-    await commentsAction(second).click();
+    await (await commentsAction(second)).click();
     await openCard(second, 'Please check');
-    await expect(commentsAction(second)).toHaveAccessibleName('Comments (1)');
+    await expect(commentsStatus(second)).toHaveAccessibleName('Comments (1)');
     await shoot(second, 'agent-seen');
     for (const name of [text.threadReopen, text.discussionNext]) {
       await threadAction(second, name).focus();
@@ -443,7 +443,7 @@ test('Resolve all writes the fewest own updates that fit: 1, 10 and 50 open comm
         .getByRole('dialog', { name: text.threadResolveAllConfirm(count) })
         .getByRole('button', { name: 'Resolve all', exact: true })
         .click();
-      await expect(commentsAction(page)).toHaveAccessibleName('Comments (0)', {
+      await expect(commentsStatus(page)).toHaveAccessibleName('Comments (0)', {
         timeout: 120_000,
       });
       const ms = Date.now() - started;
@@ -481,7 +481,7 @@ test('an address naming a resolved thread opens that thread', async () => {
     const first = await annotate(page, 'First comment.');
     await annotate(page, 'Second comment.', '#quote2');
     run(world, world.binaries.colab, ['threads', 'resolve', created.pageId, first, '--json']);
-    await expect(commentsAction(page)).toHaveAccessibleName(/^Comments \(1\)/);
+    await expect(commentsStatus(page)).toHaveAccessibleName(/^Comments \(1\)/);
     await page.evaluate(() => localStorage.setItem('colab.comments.filter', 'open'));
     await page.evaluate(
       (thread) =>
@@ -537,7 +537,7 @@ test('a thread change after a thread was opened leaves Chat open and focused (#6
     await page.keyboard.type('Before');
     await expect(input).toBeFocused();
     run(world, world.binaries.colab, ['threads', 'resolve', created.pageId, first, '--json']);
-    await expect(commentsAction(page)).toHaveAccessibleName(/^Comments \(1\)/);
+    await expect(commentsStatus(page)).toHaveAccessibleName(/^Comments \(1\)/);
     await page.keyboard.type(' after');
     await expect(commentsRegion(page)).toBeHidden();
     await expect(input).toBeFocused();

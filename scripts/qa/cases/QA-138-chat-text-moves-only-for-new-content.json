@@ -4,7 +4,8 @@
   "area": "board",
   "severity": "high",
   "origin": [
-    9071
+    9071,
+    9364
   ],
   "start": [
     "The board shows a chat with twelve messages and answers, more than one screen, at 180 and at 100 columns.",
@@ -14,13 +15,13 @@
   "steps": [
     "Send a message and wait for the answer; the same with \"You + agent\" (Ctrl+O), and with a long message that fills several rows of the box.",
     "Send a message to an agent that works in steps, and two while it works for another agent.",
-    "With \"You + agent\", let the other agent send messages, also as the first one after an own message, and with a turn of several steps.",
+    "With \"You + agent\", let the other agent send three messages one after the other, one more as the first after an own message, and one that starts a turn of several steps. Look at each turn on its own.",
     "Scroll up with the wheel, and let messages and answers come in.",
     "With \"You + agent\", let a turn that the other agent asked for end; then switch the filter off and on, and close and open the board."
   ],
   "expect": [
     "The message takes its place once, each note of the agent once and the answer once. All text moves together and never goes back down.",
-    "With \"You + agent\", messages between agents and their turns move nothing. Only the count changes.",
+    "With \"You + agent\", each turn between agents moves the text once, up by one row, in the frame that has the row of its report; by two rows where a blank line is due, after an own answer. Its messages and steps move nothing.",
     "Further up, nothing that comes in moves the text that is being read.",
     "An own message is never there twice.",
     "Under \"You + agent\" no step of an ended turn of another agent stays in the chat."
@@ -29,15 +30,17 @@
     "The chat jumps when a message is sent: up by 4 rows, up by 1, down by 1, up by 3.",
     "With \"You + agent\" on, the Updates of the agent stay at the bottom of the chat after its turn."
   ],
-  "control": "The board counts each hidden message, says \"answered\" under each own one, and shows the steps of a turn without the filter.",
+  "control": "The board counts each hidden message, one for each turn between agents, says \"answered\" under each own one, and shows the steps of a turn without the filter.",
   "proof": {
     "fails_on": [
-      "b2107a169f for send, long, traffic and working, wide and stacked"
+      "b2107a169f for send, long, traffic and working, wide and stacked",
+      "01be755836^ (before #9443) for traffic and working, wide and stacked: no row of a report"
     ],
     "passes_on": [
       "b2107a169f for up, wide and stacked",
       "ops alpha.482 with Core alpha.966, all 16 variants, ten rounds in a row",
-      "main 09181defc2 with #9399 and #9416, all variants, one round"
+      "main 09181defc2 with #9399 and #9416, all variants, one round; it had no rows of reports yet",
+      "main eaefaa171a with #9488: traffic and working, wide and stacked, with the row of the report"
     ],
     "by": "qa-claude-2"
   },

@@ -22,9 +22,10 @@ func TestWorkspacePreviewUsesExactCurrentIdentityAndRememberedSession(t *testing
 	current := PreviewRecord{
 		Identity: core.Identity{ID: "replacement-uuid", Name: "worker", Lifetime: core.Lifetime("saved")},
 	}
+	refuse := RefuseCommand(func([]string) string { return "" })
 	build := func(sessions []string) Preview {
 		t.Helper()
-		preview, err := BuildPreview(document, nil, []PreviewRecord{current}, sessions)
+		preview, err := BuildPreview(document, nil, []PreviewRecord{current}, sessions, refuse)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -64,6 +65,11 @@ func TestWorkspacePreviewUsesExactCurrentIdentityAndRememberedSession(t *testing
 	if action := build(nil).Panes[0].Action; action != "relaunch_command" {
 		t.Fatalf("command action = %s", action)
 	}
+	refuse = nil
+	if action := build(nil).Panes[0].Action; action != "shell" {
+		t.Fatalf("refused command action = %s", action)
+	}
+	refuse = func([]string) string { return "" }
 	document.Snapshot.Windows[0].Layout = tmux38singleplusfloat
 	pane = build(nil).Panes[0]
 	if pane.Action != "floating" || pane.Identity == nil || pane.Resume == nil {
@@ -93,13 +99,13 @@ func TestWorkspaceRevivalRequiresCurrentIdentityAndUsableDirectory(t *testing.T)
 		{"exact", PreviewRecord{Identity: identity, Remembered: &remembered}, dir, "resume started"},
 		{"same name wrong UUID", PreviewRecord{Identity: core.Identity{ID: "replacement", Name: "Reviewed"}, Remembered: &remembered}, dir, "needs you (original identity is missing)"},
 		{"renamed", PreviewRecord{Identity: core.Identity{ID: "exact", Name: "Renamed"}, Remembered: &remembered}, dir, "resume started"},
-		{"no remembered conversation", PreviewRecord{Identity: identity}, dir, "needs you (no remembered conversation)"},
+		{"no remembered conversation", PreviewRecord{Identity: identity}, dir, "needs you (no remembered conversation; cd " + core.CommandWord(dir) + " && tmt resume --new -- Reviewed)"},
 		{"stale", PreviewRecord{Identity: identity, Remembered: &stale}, dir, "needs you (its last start failed; tmt resume -- Reviewed)"},
 		{"missing cwd", PreviewRecord{Identity: identity, Remembered: &remembered}, filepath.Join(dir, "missing"), "needs you (directory " + core.CommandWord(filepath.Join(dir, "missing")) + " is missing; recreate it, then tmt resume -- Reviewed)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			snapshot.Panes[0].Cwd = tc.cwd
-			row := prepareRevival(snapshot, []PreviewRecord{tc.record}, "/fixture/tmt")[0]
+			row := prepareRevival(snapshot, []PreviewRecord{tc.record}, "/fixture/tmt", "tmux")[0]
 			var argv []string
 			if tc.message == "resume started" {
 				argv = []string{"/fixture/tmt", "resume", "--", string(tc.record.Identity.Name)}
@@ -108,6 +114,25 @@ func TestWorkspaceRevivalRequiresCurrentIdentityAndUsableDirectory(t *testing.T)
 				t.Fatalf("revival = %+v, want %q and %v", row, tc.message, argv)
 			}
 		})
+	}
+}
+
+func TestWorkspaceTerminalOverride(t *testing.T) {
+	dir := t.TempDir()
+	for _, host := range []string{"tmux", "rex", "herdr"} {
+		for _, saved := range []bool{false, true} {
+			snapshot := Snapshot{Panes: []SnapshotPane{{Cwd: dir, Identity: &SnapshotIdentity{ID: "worker", Headless: saved}}}}
+			record := PreviewRecord{Identity: core.Identity{ID: "worker", Name: "current"}, Headless: !saved,
+				Remembered: &core.ResumeSession{Driver: core.DriverCodex, ProviderSession: "same"}}
+			rows := prepareRevival(snapshot, []PreviewRecord{record}, "/fixture/tmt", host)
+			if !slices.Equal(rows[0].argv, []string{"/fixture/tmt", "resume", "--host", host, "--", "current"}) {
+				t.Fatalf("%s: %q", host, rows[0].argv)
+			}
+			holdMembers(rows, map[core.IdentityID]bool{"worker": true})
+			if rows[0].RetryCommand() == nil || !strings.Contains(*rows[0].RetryCommand(), "resume --host "+host+" --accept-missing-options -- current") {
+				t.Fatalf("retry: %+v", rows[0])
+			}
+		}
 	}
 }
 
@@ -120,7 +145,7 @@ func TestWorkspaceRevivalLeavesAHeldMemberOut(t *testing.T) {
 		panes = append(panes, SnapshotPane{ID: fmt.Sprintf("%%%d", i+1), Cwd: dir, Identity: &SnapshotIdentity{ID: name, Name: name}})
 		records = append(records, PreviewRecord{Identity: core.Identity{ID: core.IdentityID(name), Name: core.Name(name)}, Remembered: remembered})
 	}
-	rows := prepareRevival(Snapshot{Panes: panes}, records, "/fixture/tmt")
+	rows := prepareRevival(Snapshot{Panes: panes}, records, "/fixture/tmt", "tmux")
 	holdMembers(rows, map[core.IdentityID]bool{"held": true})
 	command := "cd " + core.CommandWord(dir) + " && tmt resume --accept-missing-options -- held"
 	if held := rows[0]; held.Status != "needs_you" || held.argv != nil || held.RetryCommand() == nil || *held.RetryCommand() != command ||
@@ -129,6 +154,32 @@ func TestWorkspaceRevivalLeavesAHeldMemberOut(t *testing.T) {
 	}
 	if rows[1].Status != "started" || len(rows[1].argv) == 0 {
 		t.Fatalf("other = %+v", rows[1])
+	}
+}
+
+func TestWorkspaceRevivalStartsOnlyTheCommandsThatAreNotRefused(t *testing.T) {
+	dir := t.TempDir()
+	var panes []SnapshotPane
+	for i, name := range []string{"board", "run"} {
+		panes = append(panes, SnapshotPane{ID: fmt.Sprintf("%%%d", i+1), Cwd: dir, Command: &SnapshotCommand{Argv: []string{"tmt", name, "x"}}})
+	}
+	refuse := func(argv []string) string {
+		if argv[1] == "run" {
+			return "not this one"
+		}
+		return ""
+	}
+	rows := prepareRevival(Snapshot{Panes: panes}, nil, "/fixture/tmt", "tmux")
+	holdCommands(rows, refuse)
+	if row := rows[0]; row.Status != "relaunched" || !slices.Equal(row.argv, []string{"/fixture/tmt", "board", "x"}) {
+		t.Fatalf("allowed = %+v", row)
+	}
+	if row := rows[1]; row.argv != nil || row.Message != "needs you (not this one)" {
+		t.Fatalf("refused = %+v", row)
+	}
+	holdCommands(rows, nil)
+	if row := rows[0]; row.argv != nil || row.Status != "needs_you" {
+		t.Fatalf("a restore that checks nothing = %+v", row)
 	}
 }
 

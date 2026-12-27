@@ -87,6 +87,7 @@ func usernameSetting(value any) (any, bool) {
 
 var settingFields = []settingField{
 	{"experimental.channel", "experimental.channel", false, "true or false", boolSetting, false, true},
+	{headlessSetting, headlessSetting, false, "true or false", boolSetting, false, true},
 	{"workspace.snapshotEnabled", "workspace.snapshotEnabled", true, "true or false", boolSetting, false, true},
 	{"workspace.snapshotIntervalMs", "workspace.snapshotIntervalMs", uint64(60000), "an integer from 0 through 2147483647 milliseconds", integerSetting(0, math.MaxInt32), false, true},
 	{"notes.compactionReminder", "notes.compactionReminder", true, "true or false", boolSetting, false, true},
@@ -104,7 +105,7 @@ var settingFields = []settingField{
 	{"user.name", "user.name", "", "a name of 1 to 64 characters that is not a pane target", usernameSetting, false, true},
 }
 
-const editableSettings = "preambleMode, ui.paneBadge, user.name, preambleEvery, pasteEnterDelayMs, exchange.retentionDays, notifications.replyBatchWindowMs, notifications.typingQuietMs, experimental.channel, notes.compactionReminder, workspace.snapshotEnabled, workspace.snapshotIntervalMs, service.mode"
+const editableSettings = "preambleMode, ui.paneBadge, user.name, preambleEvery, pasteEnterDelayMs, exchange.retentionDays, notifications.replyBatchWindowMs, notifications.typingQuietMs, experimental.channel, experimental.headless, notes.compactionReminder, workspace.snapshotEnabled, workspace.snapshotIntervalMs, service.mode"
 
 func editableSetting(key string) (settingField, error) {
 	for _, field := range settingFields {

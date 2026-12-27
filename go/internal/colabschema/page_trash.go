@@ -64,7 +64,7 @@ func anyDeleted(blocks fieldsMap) bool {
 // DeletedFor says what a change needs from the page's trash, of which count
 // blocks are there and held tells that some have no end. Names are blocks the
 // change names and the page does not show. With all set, only the whole trash
-// can tell: for the codes of earlier topics, the rows of a full table, and
+// can tell: for the codes of earlier topics, what a topic holds, the rows of a full table, and
 // where a to-do that stays may hold its deleted card.
 func DeletedFor(p PageState, ops []PageOp, count int, held bool) (names []string, all bool) {
 	if count == 0 {
@@ -92,6 +92,7 @@ func DeletedFor(p PageState, ops []PageOp, count int, held bool) (names []string
 			for _, key := range []string{"props", "set"} {
 				all = all || hasAny(obj(o[key]), "topic", "level")
 			}
+			all = all || o["type"] == blockTopic || o["op"] == "topic" || o["op"] == "untopic" // they take deleted blocks along
 			all = all || has(o, "level") || held && (o["op"] == "delete" || o["action"] == "remove-row")
 			all = all || o["action"] == "add-row" && tableRows(p.Blocks, stringOf(o["id"]))+count >= blockTableRows
 		}

@@ -15,7 +15,7 @@ const shareBackupWarning = "This backup is as secret as the service's data folde
 const backupWarning = "This backup is as secret as your Colab data folder: whoever has it can read every page. Never sync it to cloud storage unencrypted."
 
 func (c *command) backupShare(ctx context.Context, to, service string) error {
-	report, err := serve.BackupShare(ctx, service, c.exe, to)
+	report, err := serve.BackupShare(ctx, service, to)
 	if err != nil {
 		return err
 	}
@@ -60,6 +60,9 @@ func (c *command) backup(ctx context.Context, args []string) error {
 		{Label: "pages", Value: strconv.Itoa(report.Pages)},
 		{Label: "attachments", Value: strconv.Itoa(report.Attachments)},
 		{Label: "size", Value: fmt.Sprintf("%s in %d files", storageSize(report.Bytes), report.Files)},
+	}
+	if len(report.Boards) > 0 {
+		fields = append(fields, clistyle.DetailField{Label: "whiteboards", Value: strconv.Itoa(len(report.Boards))})
 	}
 	if report.KeyFile != "" {
 		fields = append(fields, clistyle.DetailField{Label: "key file", Value: report.KeyFile})

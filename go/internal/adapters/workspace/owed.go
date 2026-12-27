@@ -97,17 +97,19 @@ func (s Snapshot) only(keep func(id string) bool) (Snapshot, bool) {
 
 // cut keeps these windows, and in them only the chosen members.
 func (s Snapshot) cut(windows map[string]bool, keep func(id string) bool) (Snapshot, bool) {
-	var panes []SnapshotPane
-	for _, pane := range s.Panes {
-		if !windows[pane.Window] {
-			continue
-		}
+	s = s.inWindows(windows)
+	for i := range s.Panes {
+		pane := &s.Panes[i]
 		if pane.Identity != nil && (pane.Command != nil || !keep(pane.Identity.ID)) {
 			pane.Identity = nil
 		}
 		pane.Command = nil
-		panes = append(panes, pane)
 	}
+	return s, len(s.Panes) != 0
+}
+
+// inWindows keeps these windows as they are.
+func (s Snapshot) inWindows(windows map[string]bool) Snapshot {
 	var sessions []SnapshotSession
 	for _, session := range s.Sessions {
 		session.Windows = slices.DeleteFunc(slices.Clone(session.Windows), func(link SnapshotLink) bool { return !windows[link.Window] })
@@ -120,8 +122,9 @@ func (s Snapshot) cut(windows map[string]bool, keep func(id string) bool) (Snaps
 		sessions = append(sessions, session)
 	}
 	s.Windows = slices.DeleteFunc(slices.Clone(s.Windows), func(window SnapshotWindow) bool { return !windows[window.ID] })
-	s.Panes, s.Sessions = panes, sessions
-	return s, len(panes) != 0
+	s.Panes = slices.DeleteFunc(slices.Clone(s.Panes), func(pane SnapshotPane) bool { return !windows[pane.Window] })
+	s.Sessions = sessions
+	return s
 }
 
 func (s Snapshot) endedBy(later Snapshot) Snapshot {
@@ -410,7 +413,7 @@ func ForgetMember(ctx context.Context, root home.Root, id core.IdentityID, nowMs
 	var failed []string
 	for _, entry := range entries {
 		key := entry.Name()
-		if key != builtinStoreKey && !validGenerationID("g:"+key) {
+		if !validStoreKey(key) {
 			continue
 		}
 		if err := forgetInStore(ctx, root, key, id, nowMs, nil); err != nil {
@@ -469,7 +472,7 @@ func finishMoves(ctx context.Context, root home.Root, key string) {
 	entries, _ := directory.ReadDir(captureRecordLimit)
 	for _, entry := range entries {
 		other := entry.Name()
-		if other == key || other != builtinStoreKey && !validGenerationID("g:"+other) {
+		if other == key || !validStoreKey(other) {
 			continue
 		}
 		for _, id := range owedSince(root, other).all {

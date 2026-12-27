@@ -644,8 +644,8 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 	page := &timelinePage{}
 	if s.paneOutput.kind == observationObserved {
 		page = &timelinePage{coverage: s.paneOutput.page.coverage, capture: s.paneOutput.page.capture}
-		if s.paneOutput.page.timeline != nil {
-			page = s.paneOutput.page.timeline
+		if joined := s.timeline(); joined != nil {
+			page = joined
 		}
 	}
 	context := s.context
@@ -661,7 +661,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 			paint.notice("○ older answers not kept")
 		}
 	}
-	if page.capture != nil && !*page.capture {
+	if page.capture != nil && !*page.capture && s.said == nil {
 		paint.notice("◆ answers are not captured for this agent: run tmt setup")
 	}
 	if s.paneFailure == answerOlder {
@@ -673,6 +673,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 	paint.readExchanges(page, context.viewer)
 	paint.turns = s.askedTurns(paint.whose)
 	paint.readTurns(page)
+	s.readClosed(paint)
 	if activity := context.activity; activity != nil {
 		for _, caption := range activity.captions {
 			paint.notice(caption)
@@ -992,6 +993,8 @@ func (s *convSession) paintCommittedAnswer(paint *convPaint, page *timelinePage,
 		if request != nil {
 			keepKey = *request
 		}
+	} else if strings.HasPrefix(keepKey, saidPrefix) {
+		keepKey = ""
 	}
 	// A passthrough capture can be pinned by its canonical request key.
 	for _, ack := range entry.acknowledgements {
@@ -1036,6 +1039,8 @@ func (s *convSession) paintCommittedAnswer(paint *convPaint, page *timelinePage,
 	reference := "response " + entry.responseID
 	if entry.kind != timelineFinal {
 		reference = "request " + *request
+	} else if strings.HasPrefix(entry.responseID, saidPrefix) {
+		reference = "chat"
 	}
 	bodyStart, bodyEnd := paint.body(*text, muted, "", noteSource{kind: "reply", author: context.name, atMS: at, reference: reference})
 	paint.bodies = append(paint.bodies, bodySpan{start: bodyStart, end: bodyEnd, acknowledgements: slices.Clone(entry.acknowledgements), kind: kind, source: source})
@@ -1247,42 +1252,21 @@ func newLegacyHistory(s *convSession, page *timelinePage) *legacyHistory {
 	var candidates []convReply
 	candidates = append(candidates, s.finals...)
 	candidates = append(candidates, s.localFinals()...)
-	for _, held := range []*convReply{s.beforeSend, s.tail, s.reply} {
-		if held != nil {
-			candidates = append(candidates, *held)
-		}
-	}
-	for _, entry := range s.outgoing {
-		if entry.leadIn != nil {
-			candidates = append(candidates, *entry.leadIn)
-		}
-	}
 	var seen []convReply
 	for _, reply := range candidates {
 		// A terminal send's request shows as its card, never as a plain question.
 		if reply.key != nil && reply.key.kind == exchangeQuestion && s.terminal.send(reply.key.request) != nil {
 			continue
 		}
-		linked := reply.key != nil && (reply.key.kind == exchangeReply && replies[reply.key.request] || reply.key.kind != exchangeReply && inputs[reply.key.request])
+		linked := reply.key != nil && (reply.key.kind == exchangeReply && replies[reply.key.request] || reply.key.kind == exchangeAsked && inputs[reply.key.request])
 		if linked || slices.ContainsFunc(seen, func(held convReply) bool { return sameReplySource(held, reply) }) {
 			continue
 		}
 		seen = append(seen, reply)
-		// Unknown clocks stay unknown; arrival boundaries only place a live
-		// question relative to the send around it.
+		// Unknown clocks stay unknown.
 		var placement *[3]uint64
 		if reply.atMS == nil {
-			for _, entry := range s.outgoing {
-				if entry.leadIn != nil && sameReplySource(*entry.leadIn, reply) {
-					placement = &[3]uint64{entry.startedMS, entry.ticket.sequence, 0}
-					break
-				}
-			}
-			if placement == nil && s.tail != nil && sameReplySource(*s.tail, reply) && len(s.outgoing) > 0 {
-				last := s.outgoing[len(s.outgoing)-1]
-				placement = &[3]uint64{last.startedMS, last.ticket.sequence, 2}
-			}
-			if placement == nil && reply.key != nil && reply.key.kind == exchangeReply {
+			if reply.key != nil && reply.key.kind == exchangeReply {
 				if at := slices.IndexFunc(s.outgoing, func(entry *outgoingEntry) bool { return entry.requestIs(reply.key.request) }); at >= 0 {
 					placement = &[3]uint64{s.outgoing[at].startedMS, s.outgoing[at].ticket.sequence, 2}
 				}
@@ -1399,7 +1383,7 @@ func (h *legacyHistory) leaveBefore(start uint64) bool {
 				return false
 			}
 		case legacyReply:
-			if event.reply.key == nil || event.reply.key.kind != exchangeReply {
+			if event.reply.closed == nil && (event.reply.key == nil || event.reply.key.kind != exchangeReply) {
 				return false
 			}
 		}
@@ -1572,6 +1556,9 @@ func (h *legacyHistory) paintAt(s *convSession, paint *convPaint, at int) {
 		anchor := "unlinked message"
 		if reply.key != nil {
 			anchor = "request " + reply.key.request
+			if asked {
+				anchor = "answer to " + reply.key.request
+			}
 		}
 		acquired := reply.acquired && reply.source
 		key := ""
@@ -1592,6 +1579,13 @@ func (h *legacyHistory) paintAt(s *convSession, paint *convPaint, at int) {
 			}
 		}
 		start, end := paint.body(reply.body, false, "", source)
+		if reply.closed != nil {
+			if asked {
+				paint.originals["answer "+closedAnswer(reply.key.request)] = [2]int{messageStart, len(paint.lines)}
+			} else {
+				s.closedState(paint, reply.closed)
+			}
+		}
 		if key != "" {
 			if asked {
 				s.sentMessage(paint, reply.key.request, messageStart)

@@ -64,6 +64,9 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 			inv.operands = []string{string(here.Marker.IdentityID)}
 		}
 	}
+	if failure := app.resumeHeadless(ctx, root, &inv); failure != nil {
+		return fail(failure)
+	}
 	member, failure := app.launchMember(ctx, root, inv.options["host"], strings.Join(inv.operands, ""))
 	if failure != nil {
 		return fail(failure)
@@ -85,7 +88,9 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	// before any state is read.
 	var external *host.ExternalFocusCaller
 	if selected := inv.options["host"]; !builtin {
-		external = app.launchCaller(ctx, root)
+		if external, failure = app.launchCaller(ctx, root); failure != nil {
+			return fail(failure)
+		}
 		if selected == "tmux" && (external != nil || app.callerOutsideAnyHost(root)) ||
 			selected != "" && selected != "tmux" && (external == nil || external.Server.Host != selected) {
 			return fail(externalHostRefused(selected))
@@ -904,8 +909,8 @@ func exactResumePlan(ctx context.Context, root home.Root, inv invocation, snapsh
 		dir = options.folder.path
 	}
 	if session.Driver == core.DriverAgy {
-		if inv.options["host"] == "pty" || inv.has("move") || inv.has("driver") {
-			return runPlan{}, resumeConflict()
+		if failure := (moveTarget{builtin: inv.options["host"] == "pty"}).builtinDriverRefusal(session.Driver); failure != nil {
+			return runPlan{}, failure
 		}
 		model, effort := resumeSettings(inv, snapshot, "agy")
 		if effort != "" {

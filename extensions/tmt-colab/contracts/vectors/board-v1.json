@@ -1,0 +1,2942 @@
+{
+  "changes": [
+    {
+      "name": "a pen line is put, with who drew it",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "p",
+          "put": {
+            "id": "p",
+            "kind": "mark",
+            "at": [
+              0,
+              0,
+              10,
+              10
+            ],
+            "order": "a4",
+            "line": [
+              0,
+              0,
+              4,
+              -3,
+              2,
+              1
+            ]
+          }
+        }
+      ],
+      "applied": [
+        {
+          "id": "p",
+          "put": {
+            "id": "p",
+            "kind": "mark",
+            "at": [
+              0,
+              0,
+              10,
+              10
+            ],
+            "order": "a4",
+            "line": [
+              0,
+              0,
+              4,
+              -3,
+              2,
+              1
+            ],
+            "by": "Bob"
+          }
+        }
+      ],
+      "result": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        },
+        "p": {
+          "id": "p",
+          "kind": "mark",
+          "at": [
+            0,
+            0,
+            10,
+            10
+          ],
+          "order": "a4",
+          "line": [
+            0,
+            0,
+            4,
+            -3,
+            2,
+            1
+          ],
+          "by": "Bob"
+        }
+      },
+      "deleted": {},
+      "restored": []
+    },
+    {
+      "name": "a move leaves the color that somebody else set",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann",
+          "color": "red"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "a",
+          "set": {
+            "at": [
+              5,
+              5,
+              100,
+              50
+            ]
+          }
+        }
+      ],
+      "applied": [
+        {
+          "id": "a",
+          "set": {
+            "at": [
+              5,
+              5,
+              100,
+              50
+            ]
+          }
+        }
+      ],
+      "result": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            5,
+            5,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann",
+          "color": "red"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "deleted": {},
+      "restored": []
+    },
+    {
+      "name": "null takes a field away, and what is the same already is not sent on",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "a",
+          "set": {
+            "text": null,
+            "at": [
+              0,
+              0,
+              100,
+              50
+            ]
+          }
+        }
+      ],
+      "applied": [
+        {
+          "id": "a",
+          "set": {
+            "text": null
+          }
+        }
+      ],
+      "result": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "deleted": {},
+      "restored": []
+    },
+    {
+      "name": "moving what somebody deleted does nothing",
+      "board": {
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        }
+      },
+      "trash": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        }
+      },
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "a",
+          "set": {
+            "at": [
+              9,
+              9,
+              9,
+              9
+            ]
+          }
+        }
+      ],
+      "applied": [],
+      "result": {
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        }
+      },
+      "deleted": {},
+      "restored": []
+    },
+    {
+      "name": "a deleted item goes, and an arrow keeps its last place",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "a",
+          "delete": true
+        },
+        {
+          "id": "c",
+          "set": {
+            "from": null,
+            "at": [
+              100,
+              25,
+              100,
+              0
+            ],
+            "line": [
+              0,
+              0,
+              200,
+              0
+            ]
+          }
+        }
+      ],
+      "applied": [
+        {
+          "id": "a",
+          "delete": true
+        },
+        {
+          "id": "c",
+          "set": {
+            "from": null,
+            "at": [
+              100,
+              25,
+              100,
+              0
+            ],
+            "line": [
+              0,
+              0,
+              200,
+              0
+            ]
+          }
+        }
+      ],
+      "result": {
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "to": "b",
+          "order": "a3",
+          "at": [
+            100,
+            25,
+            100,
+            0
+          ],
+          "line": [
+            0,
+            0,
+            200,
+            0
+          ]
+        }
+      },
+      "deleted": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        }
+      },
+      "restored": []
+    },
+    {
+      "name": "deleting twice does nothing",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "z",
+          "delete": true
+        }
+      ],
+      "applied": [],
+      "result": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "deleted": {},
+      "restored": []
+    },
+    {
+      "name": "restore brings an item back as it was",
+      "board": {
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        }
+      },
+      "trash": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        }
+      },
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "a",
+          "restore": true
+        }
+      ],
+      "applied": [
+        {
+          "id": "a",
+          "put": {
+            "id": "a",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              100,
+              50
+            ],
+            "order": "a1",
+            "text": "Order",
+            "by": "Ann"
+          }
+        }
+      ],
+      "result": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        }
+      },
+      "deleted": {},
+      "restored": [
+        "a"
+      ]
+    },
+    {
+      "name": "put does not bring back what was deleted",
+      "board": {
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        }
+      },
+      "trash": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        }
+      },
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "a",
+          "put": {
+            "id": "a",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              100,
+              50
+            ],
+            "order": "a1",
+            "text": "Order"
+          }
+        }
+      ],
+      "applied": [],
+      "result": {
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        }
+      },
+      "deleted": {},
+      "restored": []
+    },
+    {
+      "name": "restore of what nobody deleted does nothing",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "z",
+          "restore": true
+        }
+      ],
+      "applied": [],
+      "result": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "deleted": {},
+      "restored": []
+    },
+    {
+      "name": "a guest's hand in an item stays with it",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Eve",
+        "guest": true
+      },
+      "ops": [
+        {
+          "id": "a",
+          "set": {
+            "text": "Mine"
+          }
+        }
+      ],
+      "applied": [
+        {
+          "id": "a",
+          "set": {
+            "text": "Mine",
+            "guest": true
+          }
+        }
+      ],
+      "result": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Mine",
+          "by": "Ann",
+          "guest": true
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "deleted": {},
+      "restored": []
+    },
+    {
+      "name": "putting over an item keeps its first author and the guest",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann",
+          "guest": true
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "a",
+          "put": {
+            "id": "a",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              100,
+              50
+            ],
+            "order": "a1",
+            "text": "New"
+          }
+        }
+      ],
+      "applied": [
+        {
+          "id": "a",
+          "put": {
+            "id": "a",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              100,
+              50
+            ],
+            "order": "a1",
+            "text": "New",
+            "by": "Ann",
+            "guest": true
+          }
+        }
+      ],
+      "result": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "New",
+          "by": "Ann",
+          "guest": true
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "deleted": {},
+      "restored": []
+    },
+    {
+      "name": "a kind and a field of a later version are kept",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "k",
+          "put": {
+            "id": "k",
+            "kind": "chart",
+            "at": [
+              0,
+              0,
+              1,
+              1
+            ],
+            "order": "a4V",
+            "bars": [
+              1,
+              2.5
+            ]
+          }
+        }
+      ],
+      "applied": [
+        {
+          "id": "k",
+          "put": {
+            "id": "k",
+            "kind": "chart",
+            "at": [
+              0,
+              0,
+              1,
+              1
+            ],
+            "order": "a4V",
+            "bars": [
+              1,
+              2.5
+            ],
+            "by": "Bob"
+          }
+        }
+      ],
+      "result": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        },
+        "k": {
+          "id": "k",
+          "kind": "chart",
+          "at": [
+            0,
+            0,
+            1,
+            1
+          ],
+          "order": "a4V",
+          "bars": [
+            1,
+            2.5
+          ],
+          "by": "Bob"
+        }
+      },
+      "deleted": {},
+      "restored": []
+    },
+    {
+      "name": "put and delete in one change",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "p",
+          "put": {
+            "id": "p",
+            "kind": "mark",
+            "at": [
+              0,
+              0,
+              10,
+              10
+            ],
+            "order": "a4",
+            "line": [
+              0,
+              0,
+              4,
+              -3,
+              2,
+              1
+            ]
+          }
+        },
+        {
+          "id": "p",
+          "delete": true
+        }
+      ],
+      "applied": [
+        {
+          "id": "p",
+          "put": {
+            "id": "p",
+            "kind": "mark",
+            "at": [
+              0,
+              0,
+              10,
+              10
+            ],
+            "order": "a4",
+            "line": [
+              0,
+              0,
+              4,
+              -3,
+              2,
+              1
+            ],
+            "by": "Bob"
+          }
+        },
+        {
+          "id": "p",
+          "delete": true
+        }
+      ],
+      "result": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "deleted": {
+        "p": {
+          "id": "p",
+          "kind": "mark",
+          "at": [
+            0,
+            0,
+            10,
+            10
+          ],
+          "order": "a4",
+          "line": [
+            0,
+            0,
+            4,
+            -3,
+            2,
+            1
+          ],
+          "by": "Bob"
+        }
+      },
+      "restored": []
+    },
+    {
+      "name": "a browser may not say who drew it",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "p",
+          "put": {
+            "id": "p",
+            "kind": "mark",
+            "at": [
+              0,
+              0,
+              10,
+              10
+            ],
+            "order": "a4",
+            "line": [
+              0,
+              0,
+              4,
+              -3,
+              2,
+              1
+            ],
+            "by": "Ann"
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "nor take the guest's mark away",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "a",
+          "set": {
+            "guest": null
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "a place in parts of a pixel",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "a",
+          "set": {
+            "at": [
+              0.5,
+              0,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "a negative size",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "a",
+          "set": {
+            "at": [
+              0,
+              0,
+              -1,
+              1
+            ]
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "half a point in a line",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "p",
+          "put": {
+            "id": "p",
+            "kind": "mark",
+            "at": [
+              0,
+              0,
+              10,
+              10
+            ],
+            "order": "a4",
+            "line": [
+              0,
+              0,
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "what is worked out from the drawing",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "p",
+          "put": {
+            "id": "p",
+            "kind": "mark",
+            "at": [
+              0,
+              0,
+              10,
+              10
+            ],
+            "order": "a4",
+            "line": [
+              0,
+              0,
+              4,
+              -3,
+              2,
+              1
+            ],
+            "around": [
+              "a"
+            ]
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "no place and not joined",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "c",
+          "set": {
+            "from": null
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "another kind for an item",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "a",
+          "set": {
+            "kind": "note"
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "two things in one operation",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "a",
+          "delete": true,
+          "restore": true
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "another id inside",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "p",
+          "put": {
+            "id": "q",
+            "kind": "mark",
+            "at": [
+              0,
+              0,
+              10,
+              10
+            ],
+            "order": "a4",
+            "line": [
+              0,
+              0,
+              4,
+              -3,
+              2,
+              1
+            ]
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "one bad operation refuses all of them",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "b",
+          "delete": true
+        },
+        {
+          "id": "a",
+          "set": {
+            "angle": 360
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "an item over its size",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "p",
+          "put": {
+            "id": "p",
+            "kind": "mark",
+            "at": [
+              0,
+              0,
+              10,
+              10
+            ],
+            "order": "a4",
+            "line": [
+              0,
+              0,
+              4,
+              -3,
+              2,
+              1
+            ],
+            "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        }
+      ],
+      "refused": "COLAB_CAPACITY"
+    },
+    {
+      "name": "an item without an order goes on top",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "n",
+          "put": {
+            "id": "n",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "applied": [
+        {
+          "id": "n",
+          "put": {
+            "id": "n",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              1,
+              1
+            ],
+            "order": "a4",
+            "by": "Bob"
+          }
+        }
+      ],
+      "result": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        },
+        "n": {
+          "id": "n",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            1,
+            1
+          ],
+          "order": "a4",
+          "by": "Bob"
+        }
+      },
+      "deleted": {},
+      "restored": []
+    },
+    {
+      "name": "also after the last key of one length",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "az"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "n",
+          "put": {
+            "id": "n",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "applied": [
+        {
+          "id": "n",
+          "put": {
+            "id": "n",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              1,
+              1
+            ],
+            "order": "b00",
+            "by": "Bob"
+          }
+        }
+      ],
+      "result": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "az"
+        },
+        "n": {
+          "id": "n",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            1,
+            1
+          ],
+          "order": "b00",
+          "by": "Bob"
+        }
+      },
+      "deleted": {},
+      "restored": []
+    },
+    {
+      "name": "and over a key between two others",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3V"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "n",
+          "put": {
+            "id": "n",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "applied": [
+        {
+          "id": "n",
+          "put": {
+            "id": "n",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              1,
+              1
+            ],
+            "order": "a4",
+            "by": "Bob"
+          }
+        }
+      ],
+      "result": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3V"
+        },
+        "n": {
+          "id": "n",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            1,
+            1
+          ],
+          "order": "a4",
+          "by": "Bob"
+        }
+      },
+      "deleted": {},
+      "restored": []
+    },
+    {
+      "name": "an Undo that goes out with its delete",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "a",
+          "delete": true
+        },
+        {
+          "id": "a",
+          "restore": true
+        }
+      ],
+      "applied": [
+        {
+          "id": "a",
+          "delete": true
+        },
+        {
+          "id": "a",
+          "put": {
+            "id": "a",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              100,
+              50
+            ],
+            "order": "a1",
+            "text": "Order",
+            "by": "Ann"
+          }
+        }
+      ],
+      "result": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "deleted": {},
+      "restored": []
+    },
+    {
+      "name": "put does not undo a delete before it",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "a",
+          "delete": true
+        },
+        {
+          "id": "a",
+          "put": {
+            "id": "a",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              100,
+              50
+            ],
+            "order": "a1",
+            "text": "Order"
+          }
+        }
+      ],
+      "applied": [
+        {
+          "id": "a",
+          "delete": true
+        }
+      ],
+      "result": {
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "deleted": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        }
+      },
+      "restored": []
+    },
+    {
+      "name": "an order that no drawing can sort",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "p",
+          "put": {
+            "id": "p",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              10,
+              10
+            ],
+            "order": "b1"
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "an order without a number",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "p",
+          "put": {
+            "id": "p",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              10,
+              10
+            ],
+            "order": "a"
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "an order that starts with a digit",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "p",
+          "put": {
+            "id": "p",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              10,
+              10
+            ],
+            "order": "1a"
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "an order whose fraction ends in 0",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "p",
+          "put": {
+            "id": "p",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              10,
+              10
+            ],
+            "order": "a10"
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "the order that nothing can be below",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "p",
+          "put": {
+            "id": "p",
+            "kind": "box",
+            "at": [
+              0,
+              0,
+              10,
+              10
+            ],
+            "order": "A00000000000000000000000000"
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    },
+    {
+      "name": "a changed order that no drawing can sort",
+      "board": {
+        "a": {
+          "id": "a",
+          "kind": "box",
+          "at": [
+            0,
+            0,
+            100,
+            50
+          ],
+          "order": "a1",
+          "text": "Order",
+          "by": "Ann"
+        },
+        "b": {
+          "id": "b",
+          "kind": "note",
+          "at": [
+            200,
+            0,
+            100,
+            50
+          ],
+          "order": "a2"
+        },
+        "c": {
+          "id": "c",
+          "kind": "arrow",
+          "from": "a",
+          "to": "b",
+          "order": "a3"
+        }
+      },
+      "trash": {},
+      "by": {
+        "name": "Bob"
+      },
+      "ops": [
+        {
+          "id": "a",
+          "set": {
+            "order": "b1"
+          }
+        }
+      ],
+      "refused": "COLAB_INVALID"
+    }
+  ]
+}

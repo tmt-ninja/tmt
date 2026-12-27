@@ -158,7 +158,7 @@ func Resolve(page string, blocks map[string]any, value string) (string, error) {
 func ResolveOps(page string, blocks map[string]any, ops []any) error {
 	for _, raw := range ops {
 		op := raw.(object)
-		for _, field := range []string{"id", "parent", "after", "row"} {
+		for _, field := range []string{"id", "parent", "after", "row", "through"} {
 			if field == "id" && op["op"] == "insert" || field == "row" && op["action"] == "add-row" {
 				continue
 			}

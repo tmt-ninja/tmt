@@ -63,6 +63,10 @@ func openPromptBatch(r records, id core.IdentityID) (string, error) {
 }
 
 func recordPromptBoundary(r records, boundary promptBoundary, prompt *string, keepOwner *core.IdentityID) error {
+	return recordPromptInBatch(r, boundary, prompt, keepOwner, "")
+}
+
+func recordPromptInBatch(r records, boundary promptBoundary, prompt *string, keepOwner *core.IdentityID, batch string) error {
 	if prompt == nil {
 		_, err := beginPromptBatch(r, boundary)
 		return err
@@ -86,7 +90,6 @@ func recordPromptBoundary(r records, boundary promptBoundary, prompt *string, ke
 	if err != nil {
 		return err
 	}
-	var batch string
 	if continues {
 		batch, err = openPromptBatch(r, id)
 	}
@@ -158,8 +161,8 @@ func joinRunningTurn(r records, boundary promptBoundary, prompt string) (bool, e
 	if err := rows.Close(); err != nil {
 		return false, err
 	}
-	_, err = r.exec(`UPDATE request_passthrough SET state='bound',bound_session=?,bound_at_ms=?,folded=1
-		WHERE request_id=? AND state='pending'`, boundary.session, boundary.now, request)
+	_, err = r.exec(`UPDATE request_passthrough SET state='bound',bound_session=?,bound_turn=?,bound_at_ms=?,folded=1
+		WHERE request_id=? AND state='pending'`, boundary.session, boundary.turn, boundary.now, request)
 	return true, err
 }
 

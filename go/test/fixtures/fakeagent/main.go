@@ -62,7 +62,11 @@ func main() {
 		fmt.Println("1.5.2") // A run asks Pi for its version first.
 		return
 	}
-	if err := a.run(os.Args[1:]); err != nil {
+	run := a.run
+	if a.name == "codex" && slices.Contains(os.Args[1:], "app-server") {
+		run = a.serve
+	}
+	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

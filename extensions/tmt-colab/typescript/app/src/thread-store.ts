@@ -83,6 +83,16 @@ export interface AnswerBatchContext {
   group: string;
   answers: readonly { question: string; context: CommentContext }[];
 }
+/** What a comment screen uses. An absent action is not offered: a shared page has no Chat, and a
+ * visitor does not attach a comment to other words. */
+export interface CommentBinding extends Pick<
+  ThreadBinding,
+  'deviceId' | 'scope' | 'attachments' | 'create' | 'reply' | 'edit'
+> {
+  readonly createChat?: ThreadBinding['createChat'];
+  readonly updateThread?: ThreadBinding['updateThread'];
+}
+/** All that the owner's page can do with its discussions. */
 export interface ThreadBinding {
   readonly deviceId: string;
   /** Explicit viewer attention acknowledgement; never a domain answer or decision. */

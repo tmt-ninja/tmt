@@ -7,6 +7,7 @@ import (
 	wire "encoding/binary"
 	"encoding/json"
 	"errors"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -15,54 +16,17 @@ import (
 	"strings"
 )
 
-type Quote struct {
-	Exact  string `json:"exact"`
-	Prefix string `json:"prefix"`
-	Suffix string `json:"suffix"`
-}
-type BlockAnchor struct {
-	Block string `json:"block"`
-	Quote *Quote `json:"quote,omitempty"`
-}
-type Reference struct {
-	Writer string `json:"writer"`
-	Id     string `json:"id"`
-}
-type Comment struct {
-	QuestionID  string              `json:"questionId,omitempty"`
-	Writer      string              `json:"writer"`
-	Id          string              `json:"id"`
-	Revision    string              `json:"revision"`
-	Sequence    string              `json:"sequence"`
-	Deleted     bool                `json:"deleted"`
-	Body        string              `json:"body"`
-	DeviceName  string              `json:"deviceName"`
-	Guest       bool                `json:"guest,omitzero"` // not the owner's words
-	Own         bool                `json:"own,omitzero"`   // for whoever asks through an address: theirs
-	At          string              `json:"at"`
-	Attachments []CommentAttachment `json:"attachments,omitempty"`
-}
-type CommentAttachment struct {
-	Id        string `json:"id"`
-	Name      string `json:"name"`
-	MediaType string `json:"mediaType"`
-	SizeBytes uint64 `json:"sizeBytes"`
-}
-type Thread struct {
-	Writer        string    `json:"writer"`
-	Id            string    `json:"id"`
-	Revision      string    `json:"revision"`
-	Anchor        any       `json:"anchor"`
-	Resolved      bool      `json:"resolved"`
-	Deleted       bool      `json:"deleted"`
-	DeviceName    string    `json:"deviceName"`
-	Guest         bool      `json:"guest,omitzero"`
-	Own           bool      `json:"own,omitzero"`
-	At            string    `json:"at"`
-	Comments      []Comment `json:"comments"`
-	Status        Object    `json:"status,omitempty"`
-	Notifications []Object  `json:"notifications,omitempty"`
-}
+// The page store has these too, for a page without signed records.
+type (
+	Quote             = colabpage.Quote
+	BlockAnchor       = colabpage.BlockAnchor
+	Reference         = colabpage.Reference
+	Comment           = colabpage.Comment
+	CommentAttachment = colabpage.CommentAttachment
+	Thread            = colabpage.Thread
+	GuestComment      = colabpage.GuestComment
+)
+
 type Reply struct {
 	RequestID string `json:"requestId"`
 	AgentID   string `json:"agentId"`
@@ -100,12 +64,15 @@ type Conversations struct {
 
 func str(v any) string     { s, _ := v.(string); return s }
 func integer(v any) uint64 { n, _ := colabmodel.Decimal(str(v), true); return n }
-func ref(v any) Reference  { m := object(v); return Reference{str(m["writer"]), str(m["id"])} }
+func ref(v any) Reference {
+	m := object(v)
+	return Reference{Writer: str(m["writer"]), Id: str(m["id"])}
+}
 func quote(m Object) *Quote {
 	if m == nil {
 		return nil
 	}
-	return &Quote{str(m["exact"]), str(m["prefix"]), str(m["suffix"])}
+	return &Quote{Exact: str(m["exact"]), Prefix: str(m["prefix"]), Suffix: str(m["suffix"])}
 }
 func anchor(v any) any {
 	m := object(v)
@@ -113,7 +80,7 @@ func anchor(v any) any {
 		return nil
 	}
 	if block := str(m["block"]); block != "" {
-		return BlockAnchor{block, quote(object(m["quote"]))}
+		return BlockAnchor{Block: block, Quote: quote(object(m["quote"]))}
 	}
 	return quote(m)
 }
@@ -136,7 +103,7 @@ func compareComment(a, b Comment) int {
 }
 
 // Only root-reachable causal chains count. A disconnected cycle cannot win.
-func (t *Thread) resolve(actions, notifications []Object) {
+func resolve(t *Thread, actions, notifications []Object) {
 	if t.Deleted || t.Id == t.Writer && t.Anchor == nil {
 		return
 	}
@@ -147,7 +114,7 @@ func (t *Thread) resolve(actions, notifications []Object) {
 	var queue []item
 	children := map[Reference][]Object{}
 	for _, a := range actions {
-		if ref(a["thread"]) != (Reference{t.Writer, t.Id}) {
+		if ref(a["thread"]) != (Reference{Writer: t.Writer, Id: t.Id}) {
 			continue
 		}
 		if a["previous"] == nil {
@@ -163,7 +130,7 @@ func (t *Thread) resolve(actions, notifications []Object) {
 		step := queue[0]
 		queue = queue[1:]
 		a := step.action
-		r := Reference{str(a["senderDevice"]), str(a["actionId"])}
+		r := Reference{Writer: str(a["senderDevice"]), Id: str(a["actionId"])}
 		if step.depth > depth || step.depth == depth && (r.Writer > best.Writer || r.Writer == best.Writer && r.Id > best.Id) {
 			best = r
 			depth = step.depth
@@ -235,7 +202,7 @@ func (c *Conversations) project(own map[string]Object, keys map[string][32]byte,
 					files, _ := r["attachments"].([]any)
 					for _, file := range files {
 						d := object(file)
-						comment.Attachments = append(comment.Attachments, CommentAttachment{str(d["attachmentId"]), str(d["filename"]), str(d["mediaType"]), integer(d["plaintextBytes"])})
+						comment.Attachments = append(comment.Attachments, CommentAttachment{Id: str(d["attachmentId"]), Name: str(d["filename"]), MediaType: str(d["mediaType"]), SizeBytes: integer(d["plaintextBytes"])})
 					}
 				}
 				comments[target] = append(comments[target], comment)
@@ -249,9 +216,9 @@ func (c *Conversations) project(own map[string]Object, keys map[string][32]byte,
 	}
 	for i := range c.Threads {
 		t := &c.Threads[i]
-		t.Comments = comments[Reference{t.Writer, t.Id}]
+		t.Comments = comments[Reference{Writer: t.Writer, Id: t.Id}]
 		slices.SortFunc(t.Comments, compareComment)
-		t.resolve(actions, notifications)
+		resolve(t, actions, notifications)
 	}
 }
 
@@ -391,7 +358,7 @@ func (c Conversations) questionRows(registry []any, devices map[string]bool, cur
 
 // ErrThreadNotFound reports a status change naming no live thread on the page.
 var (
-	ErrThreadNotFound = errors.New("COLAB_THREAD_NOT_FOUND")
+	ErrThreadNotFound = colabpage.ErrNoThread
 	ErrThreadInactive = errors.New("COLAB_THREAD_INACTIVE")
 )
 
@@ -438,7 +405,7 @@ func (o *Owner) PrepareStatus(ctx context.Context, v *View, w Writer, op string,
 	}
 	action := Object{"version": 1, "kind": "thread-status", "spaceId": c.SpaceID, "pageId": c.PageID, "epoch": c.Epoch,
 		"senderDevice": w.ID, "revision": "1", "deleted": false, "deviceName": "Local CLI", "at": e.At, "actionId": e.ActionID,
-		"thread": Reference{target.Writer, target.Id}, "previous": previous, "resolved": e.Resolved, "actor": "agent",
+		"thread": Reference{Writer: target.Writer, Id: target.Id}, "previous": previous, "resolved": e.Resolved, "actor": "agent",
 		"agentName": agent, "recipients": []any{}}
 	// Validate the stored JSON shape, as the projection reads it.
 	raw, err := json.Marshal(action)

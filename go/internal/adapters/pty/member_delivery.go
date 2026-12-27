@@ -28,7 +28,7 @@ func DeliverMember(ctx context.Context, root home.Root, identity core.Identity, 
 		return ports.DeliveryNotStarted, errors.New("the message exceeds the paste byte bound")
 	}
 	pasted, err := pasteMember(ctx, root, identity, binding, text, asWritten)
-	if err != nil {
+	if err != nil || pasted == ports.DeliveryDelivered {
 		return pasted, err
 	}
 	if err := delivery.WaitBeforeSubmit(ctx, beforeSubmit); err != nil {
@@ -52,10 +52,13 @@ func DeliverMember(ctx context.Context, root home.Root, identity core.Identity, 
 	return ports.DeliveryDelivered, nil
 }
 
+// pasteMember gives the text to the member. A headless one has the whole
+// message then, which is delivered; any other still needs its Enter.
 func pasteMember(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, text string, asWritten bool) (ports.DeliveryOutcome, error) {
 	if text == "" {
 		return ports.DeliveryNotStarted, nil
 	}
+	whole := ctx
 	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
 	defer cancel()
 	client, err := openMemberInput(ctx, root, identity, binding, asWritten)
@@ -66,7 +69,22 @@ func pasteMember(ctx context.Context, root home.Root, identity core.Identity, bi
 	if err := ctx.Err(); err != nil {
 		return ports.DeliveryNotStarted, err
 	}
-	return ports.DeliveryUncertain, sendMemberInput(ctx, client, ptyprotocol.Control{Tag: ptyprotocol.ControlPaste, Data: []byte(text)})
+	if headless, err := client.headless(ctx); err != nil {
+		return ports.DeliveryNotStarted, err
+	} else if headless {
+		return messageHeadless(whole, root, binding.PaneID, text)
+	}
+	return sendPaste(ctx, client, ptyprotocol.Control{Tag: ptyprotocol.ControlPaste, Data: []byte(text)})
+}
+
+// Only the explicit, whole-paste refusal proves that no byte reached the
+// agent. Losing the reply or failing after paste still leaves uncertainty.
+func sendPaste(ctx context.Context, client *TerminalConnection, paste ptyprotocol.Control) (ports.DeliveryOutcome, error) {
+	err := sendMemberInput(ctx, client, paste)
+	if errors.Is(err, ErrHeadlessKeys) {
+		return ports.DeliveryNotStarted, err
+	}
+	return ports.DeliveryUncertain, err
 }
 
 func openMemberInput(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, asWritten bool) (*TerminalConnection, error) {
@@ -94,6 +112,9 @@ func sendMemberInput(ctx context.Context, client *TerminalConnection, control pt
 		reply, err := client.control(control)
 		if err != nil {
 			return err
+		}
+		if control.Tag == ptyprotocol.ControlPaste && reply.Tag == ptyprotocol.ReplyError && reply.Text == headlessInputRefused {
+			return ErrHeadlessKeys
 		}
 		if reply.Tag != ptyprotocol.ReplyApplied || !reply.Applied {
 			return errMemberInputRefused

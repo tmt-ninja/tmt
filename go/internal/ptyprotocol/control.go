@@ -48,6 +48,9 @@ const (
 	replyStopKeyed            byte = 0xaa
 	replyFeatureBits          byte = 0xab
 	replyShellProcess         byte = 0xac
+	// A clock that predates message delivery must stop at inspection.
+	// It treats even a refused paste as possibly sent.
+	replyHeadlessState byte = 0xad
 
 	flagResume         byte = 0x01
 	flagRelaunch       byte = 0x02
@@ -68,6 +71,12 @@ const (
 	// FeatureShellProcess is bit 1: a member supervisor answers ShellProcess
 	// and lets that shell publish its member's next binding (#9080).
 	FeatureShellProcess uint32 = 0x2
+	// FeatureHeadless is bit 2: the running program takes messages from its
+	// runner's socket, and this terminal takes neither keys nor pasted text.
+	FeatureHeadless uint32 = 0x4
+	// FeatureKeepsHeadless is bit 3: this supervisor can keep a headless agent,
+	// for it knows to refuse that input. An older one would let it through.
+	FeatureKeepsHeadless uint32 = 0x8
 	// StopCommandLimit is the longest driver quit command StopKey types.
 	StopCommandLimit = 16
 
@@ -591,6 +600,7 @@ const (
 // ControlReply is the supervisor's reply to a Core-internal control frame.
 type ControlReply struct {
 	Tag           ControlReplyKind
+	Headless      bool
 	SupervisorPID uint32
 	PanePID       uint32
 	KeyIdleMs     *uint64
@@ -626,6 +636,9 @@ type ControlReply struct {
 func (r ControlReply) Kind() byte {
 	switch r.Tag {
 	case ReplyState:
+		if r.Headless {
+			return replyHeadlessState
+		}
 		return replyState
 	case ReplyApplied:
 		return replyApplied
@@ -765,7 +778,7 @@ func ReadControlReply(kind byte, payload []byte) (ControlReply, error) {
 	b := payload
 	var r ControlReply
 	switch kind {
-	case replyState:
+	case replyState, replyHeadlessState:
 		supBytes, err := takeBytes(&b, 4)
 		if err != nil {
 			return ControlReply{}, err
@@ -838,6 +851,7 @@ func ReadControlReply(kind byte, payload []byte) (ControlReply, error) {
 		}
 		r = ControlReply{
 			Tag:           ReplyState,
+			Headless:      kind == replyHeadlessState,
 			SupervisorPID: supervisorPID,
 			PanePID:       panePID,
 			KeyIdleMs:     keyIdlePtr,

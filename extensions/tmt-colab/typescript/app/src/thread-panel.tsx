@@ -6,7 +6,7 @@ import { AskTodoLine } from './ask-todo-line.js';
 import { BrowserThreadList } from '@tmt/browser-ui/thread-list';
 import { threadCard, threadNeedsYou } from './comments-listing.js';
 import { compactRelativeTime } from './display-time.js';
-import type { ComposerConnectionPresentation } from './router.js';
+import type { ComposerConnectionPresentation } from './page-notices.js';
 import { AttachmentDropPanel } from './attachment-drop.js';
 import type { RegisteredAgent } from './question-registry.js';
 import { ArrowLeft, Check, MessagesSquare, RotateCcw } from 'lucide-react';
@@ -42,7 +42,7 @@ import {
 } from 'react';
 import { AskPanel, type AskRetryInput, type AskBinding, type PageAsk } from './ask-panel.js';
 import { PageMenu as BrowserMenu } from './page-menu.js';
-import type { ThreadBinding } from './thread-store.js';
+import type { CommentBinding, ThreadBinding } from './thread-store.js';
 import type { CommentView, QuoteSelector, ThreadView, DiscussionRef } from './thread-records.js';
 import {
   anchorContext,
@@ -221,7 +221,7 @@ export function DiscussionComment({
   status?: ReactNode;
   delivery?: ReactNode;
   deliveryActions?: ReactNode;
-  binding?: ThreadBinding;
+  binding?: CommentBinding;
   blocked: boolean;
 }) {
   const [editing, setEditing] = useState(false),
@@ -396,7 +396,7 @@ export function CommentExchange({
   comment: CommentView;
   thread: ThreadView;
   answerText?: string;
-  binding?: ThreadBinding;
+  binding?: CommentBinding;
   ask?: AskBinding;
   asks: readonly PageAsk[];
   /** `conversationAsks(thread, asks, true)`, when the caller already has it for every turn. */
@@ -511,7 +511,7 @@ export type ThreadWindowProps = {
   attached: boolean;
   anchorsChecked: AnchorCheck;
   selection: QuoteSelector | null;
-  binding?: ThreadBinding;
+  binding?: CommentBinding;
   ask?: AskBinding;
   title: string;
   asks: readonly PageAsk[];
@@ -618,12 +618,12 @@ export function ThreadWindow({
   ];
   const [reattach, setReattach] = useState<QuoteSelector | null>(null);
   const action = (change: Parameters<ThreadBinding['updateThread']>[2]) => {
-    if (!thread || !binding || busy || blocked) return;
+    if (!thread || !binding?.updateThread || busy || blocked) return;
     setBusy(true);
     onBusy?.(true);
     setError(false);
     void Promise.resolve()
-      .then(() => binding.updateThread(thread.ref, thread.revision, change))
+      .then(() => binding.updateThread!(thread.ref, thread.revision, change))
       .then(
         () => setReattach(null),
         () => setError(true),
@@ -869,7 +869,7 @@ export function ThreadWindow({
           {/* A thread just created here is not attached until the page has checked its anchors: the
             row waits for that, rather than flashing in for a frame and moving the window. */}
           {!archived &&
-            binding &&
+            binding?.updateThread &&
             thread &&
             !thread.deleted &&
             owned &&
@@ -967,7 +967,7 @@ export function ThreadPanel({
   resolved: readonly string[];
   anchorsChecked: AnchorCheck;
   selection: QuoteSelector | null;
-  binding?: ThreadBinding;
+  binding?: CommentBinding;
   ask?: AskBinding;
   asks: readonly PageAsk[];
   observationUnavailable?: boolean;

@@ -66,7 +66,11 @@ func (a ExternalApprovals) ObserveFocusCaller(ctx context.Context, runner ports.
 		(server.PID == 0) != (server.StartTime == "") {
 		return nil, ErrExternalFocusUnsupported
 	}
-	ctx, cancel := context.WithTimeout(ctx, externalFocusBudget)
+	budget := externalFocusBudget
+	if a.patient {
+		budget = RequiredCallerBudget
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	driver, _, err := a.driverFor(ctx, runner, server.Host)
 	if err != nil {

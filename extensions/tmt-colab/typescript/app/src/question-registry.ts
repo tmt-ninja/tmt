@@ -16,7 +16,7 @@ import {
   commentApplies,
   formDigest,
 } from './question-form.js';
-import type { BlockEntry } from './blocks.js';
+import { type BlockEntry, onPage } from './blocks.js';
 import { validQuestionId } from './question-id.js';
 import { compareCommentOrder, type ThreadView } from './thread-records.js';
 import { taskNumber } from './work.js';
@@ -175,12 +175,7 @@ export function verifiedQuestionStates(
     admitted ??
     (blocks
       ? Object.entries(blocks)
-          .filter(
-            ([, block]) =>
-              block.type === 'question' &&
-              block.deleted === undefined &&
-              blocks[block.parent]?.deleted === undefined,
-          )
+          .filter(([id, block]) => block.type === 'question' && onPage(blocks, id))
           .map(([id, block]) => blockQuestion({ id, props: block.props, text: block.text?.s }))
       : view.source
         ? readQuestions(view.source)

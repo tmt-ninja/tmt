@@ -73,7 +73,7 @@ func (a *boardApp) watchedChat() *conversationPlan {
 	if held == nil || !session.paneFresh || session.olderDemand || session.paneRebuild {
 		return nil
 	}
-	plan := &conversationPlan{key: *key, heldTimeline: held, pane: &answerRead{key: open.conversation(), held: held, messages: true, newest: true}}
+	plan := &conversationPlan{key: *key, heldTimeline: held, heldClosed: a.rowDetails.closed[*key], pane: &answerRead{key: open.conversation(), held: held, messages: true, newest: true}}
 	plan.squad, _ = a.messageSquad(*target)
 	for _, reply := range a.conversationDetail(*target).messages() {
 		if reply.key != nil {
@@ -113,6 +113,13 @@ func (a *boardApp) watchJob(now time.Time) (LaneJob, bool) {
 	return LaneJob{slot: watchSlot, result: func(core *Core) BoardEvent {
 		// The cursor is read first: a change during the read is seen next time.
 		cursor := changeCursor(core)
+		if cursor != nil && sameU64(cursor, known) && plan.heldClosed.waits(time.Now()) {
+			closed := plan.heldClosed.readTexts(core, time.Now())
+			return BoardEvent{unchanged: closed.equal(plan.heldClosed), apply: func(a *boardApp) {
+				a.watch.reading = false
+				a.holdClosed(plan.key, closed)
+			}}
+		}
 		if cursor == nil || sameU64(cursor, known) {
 			return BoardEvent{unchanged: true, apply: func(a *boardApp) { a.watch.reading = false }}
 		}
@@ -129,12 +136,13 @@ func (a *boardApp) watchJob(now time.Time) (LaneJob, bool) {
 		}
 		projection := plan.read(core, texts)
 		page := projection.pane
-		same := questions == nil || Equal(asked, questions.items)
+		same := (questions == nil || Equal(asked, questions.items)) && (projection.closed == nil || projection.closed.equal(plan.heldClosed))
 		return BoardEvent{unchanged: same && (page.kind != observationObserved || page.page == plan.heldTimeline), apply: func(a *boardApp) {
 			a.watch.reading = false
 			if questions != nil {
 				a.showQuestions(plan.key, *questions)
 			}
+			a.holdClosed(plan.key, projection.closed)
 			session := a.conversation.sessions[key]
 			// A failed look says nothing: the refresh reads the chat too.
 			if page.kind != observationObserved || session == nil || a.heldConversationTimeline(key) != plan.heldTimeline {

@@ -356,8 +356,10 @@ export function useAnnotations({
       if (
         target instanceof Element &&
         !popover.current?.contains(target) &&
-        // The window sits in the side panel (#7026): its tabs, Close and the rail keep it.
-        !target.closest('[role="listbox"], .tmt-side-panel, .tmt-side-rail')
+        // Keep the editor when switching panels through More or using the conversation's whiteboard.
+        !target.closest(
+          '[role="listbox"], .tmt-side-panel, .tmt-side-rail, .board-dock, .board-switch, .board-draw-on, .page-header-actions .tmt-ui-menu',
+        )
       ) {
         if (annotationRef.current) closeRef.current(false);
         else dismissAnnotationDiscussion();

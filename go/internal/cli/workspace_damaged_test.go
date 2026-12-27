@@ -31,6 +31,10 @@ func savedTeam(t *testing.T, root home.Root, socket string, at uint64, members .
 			Identity: &workspace.SnapshotIdentity{ID: name, Name: name, Lifetime: "saved", Binding: "b-" + name}})
 	}
 	saved.Sessions = []workspace.SnapshotSession{session}
+	// Only a capture makes the folder of a store.
+	if err := os.MkdirAll(filepath.Join(root.Dir, "workspace", fmt.Sprintf("%x", sha256.Sum256([]byte(socket)))), 0700); err != nil {
+		t.Fatal(err)
+	}
 	if published, err := workspace.PublishRecorded(root, saved); err != nil || !published {
 		t.Fatalf("save = %t, %v", published, err)
 	}

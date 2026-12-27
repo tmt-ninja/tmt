@@ -1,5 +1,5 @@
 import { ThreadSendFailureProvider, type SendFailureStore } from './comment-send-failures.js';
-import type { ComposerConnectionPresentation } from './router.js';
+import type { ComposerConnectionPresentation } from './page-notices.js';
 import { ConversationPresentation } from './components/conversation-presentation.js';
 import { Fragment, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { ConversationWindow } from './components/conversation-window.js';

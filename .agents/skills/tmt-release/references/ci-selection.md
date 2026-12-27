@@ -150,7 +150,7 @@ nightly race matrix from a pushed fix branch, run
 `gh workflow run go.yml --ref "$(git branch --show-current)" -f race=full`.
 This keeps ordinary dispatch checks and never files a scheduled failure report.
 At 02:37 UTC on main, the full race matrix includes the workspace budget pass
-and two shards each for Colab page, serve and colabcmd. Each selected Colab
+and two shards each for Colab page and colabcmd, three for serve. Each selected Colab
 test in these packages runs with the page store both off and on. The collector
 verifies the exact shard union and nativecompat complement. One round of
 `BenchmarkPageStore` shows that it still runs, with no limit on its times; no
@@ -251,6 +251,13 @@ Selection failure keeps the proof. Every admitted main push
 runs it again. Native package matrix requires success when selected. Missing sudo or
 `dm-log-writes` fails the job. Replay checks distinct disk states at flushes, FUA writes
 and confirmation marks without sampling.
+
+`colab-worker` builds the hosted share Worker and runs
+[`go/scripts/colab-worker-suite.sh`](../../../../go/scripts/colab-worker-suite.sh) against it on
+a `workerd` pinned by digest. `colab_worker` selects the Worker, the Colab Go packages, the suite
+and their build inputs. A skipped or missing case fails the script; selection failure keeps the
+job. Every admitted main push runs it again, and Native package matrix requires success when
+selected. The ordinary Go shards run only the local half of the same suite.
 
 `colab-container` runs the [single-user container recovery proof](../../../../extensions/tmt-colab/contracts/colab-v1.md#single-user-container)
 on hosted Linux x64. `colab_container` selects the Dockerfile, build and recovery scripts,

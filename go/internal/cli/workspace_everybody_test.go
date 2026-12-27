@@ -1,14 +1,31 @@
 package cli
 
 import (
+	"bufio"
 	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
+
+func TestWorkspaceHeadlessNotice(t *testing.T) {
+	members := []workspace.SourceMember{{Name: "ordinary"}, {Name: "worker", Headless: true}}
+	for _, host := range []string{"", "pty", "tmux", "rex", "herdr"} {
+		var out strings.Builder
+		describeHeadless(&out, members, host)
+		want := "Choosing a host gives them a terminal"
+		if host != "" {
+			want = "terminal in " + hostLabel(host)
+		}
+		if !strings.Contains(out.String(), "without a terminal: worker") || strings.Contains(out.String(), "ordinary") || !strings.Contains(out.String(), want) {
+			t.Fatalf("%q: %s", host, out.String())
+		}
+	}
+}
 
 // Every member that TMT knows and that does not run is named with a way back,
 // also one without a recorded conversation. A name that never ran an agent, a
@@ -174,5 +191,113 @@ func TestAMemberOfAnOlderWorkspaceIsNamed(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in:\n%s", want, text)
 		}
+	}
+}
+
+// What a restore into a named host leaves out names a command for that host.
+func TestARestoreIntoAHostNamesItInEveryCommand(t *testing.T) {
+	later := restorePart{source: workspace.Source{Host: "tmux", Socket: "/tmp/old.sock"}}
+	if command := laterCommand(later); command != flavor.Binary+" workspace restore --socket '/tmp/old.sock'" {
+		t.Errorf("without a host: %s", command)
+	}
+	later.where = "rex"
+	if command := laterCommand(later); command != flavor.Binary+" workspace restore --socket '/tmp/old.sock' --host rex" {
+		t.Errorf("with a host: %s", command)
+	}
+	smaller := restorePart{source: workspace.Source{Host: "pty", Document: workspace.Document{Digest: "d", RequiresConfirmation: true,
+		Generation: &workspace.Generation{ID: "g:small"}, Baseline: &workspace.Generation{ID: "g:whole"}}}}
+	report := application{}.restorePart(t.Context(), home.Root{}, invocation{options: map[string]string{"host": "tmux"}}, smaller, nil, nil)
+	if failure, refused := report.(*output.Failure); !refused || !strings.Contains(failure.Message, " --host tmux.") {
+		t.Errorf("the consent for the smaller workspace names another host: %+v", report)
+	}
+}
+
+func TestARestoreInRexSaysWhatBecomesOfTheOldPanes(t *testing.T) {
+	const old = "In rex members open in new tabs. The old panes stay as they are; close one when nothing in it is needed."
+	for _, from := range []string{"rex", "tmux"} {
+		report := workspaceOpenReport{Host: "rex", From: openSource{Host: from}, Panes: []workspace.OpenedPane{{Name: "a", Status: "started"}}}
+		var text strings.Builder
+		if err := report.Human(&text); err != nil || strings.Contains(text.String(), old) != (from == "rex") {
+			t.Errorf("from %s (%v): %s", from, err, text.String())
+		}
+		text.Reset()
+		found := everybody{parts: []restorePart{{source: savedPlaces(from, "/socket", "pty", "a")}}}
+		ask := guide{in: strings.NewReader("\n"), out: &text}
+		if _, _, err := ask.place(found, nil, "", nil, false); err != nil || strings.Contains(text.String(), "each where they were  (in rex in new tabs)") != (from == "rex") {
+			t.Errorf("question for %s (%v): %s", from, err, text.String())
+		}
+	}
+}
+
+func TestARestoreDoesNotSayThatEverybodyRunsWhenOthersDoNot(t *testing.T) {
+	part := restorePart{members: []workspace.SourceMember{{ID: "a", Name: "Alpha"}}}
+	var text strings.Builder
+	report := everybodyReport{others: []missingMember{{Name: "Bravo", Reason: "no_pane"}, {Name: "Charlie", Reason: "no_pane"}}}
+	report.found.parts = []restorePart{part}
+	report.parts = report.found.parts
+	report.reports = []output.Report{builtinRestoreReport{}}
+	if err := report.Human(&text); err != nil {
+		t.Fatal(err)
+	}
+	if got := text.String(); !strings.Contains(got, "Not running, 2 members that no opened workspace names:\n  In no pane now, and not named in the saved workspace: Bravo, Charlie.") {
+		t.Fatal(got)
+	}
+	herdr := "herdr"
+	for _, test := range []struct {
+		member missingMember
+		want   int
+	}{
+		{missingMember{Name: "Bravo", Host: &herdr, Reason: "host_not_saved"}, 1},
+		// A person may have taken these out.
+		{missingMember{Name: "Bravo", Reason: "no_pane"}, 0},
+		{missingMember{Name: "Bravo", Host: &herdr, Reason: "pane_without_agent"}, 0},
+		{missingMember{Name: "Bravo", Host: &herdr, Reason: "maybe_taken_out"}, 0},
+	} {
+		report.others = []missingMember{test.member}
+		if status := report.ExitStatus(); status != test.want {
+			t.Fatalf("%s: exit %d, want %d", test.member.Reason, status, test.want)
+		}
+	}
+}
+
+func TestTheQuestionNamesAHostThatCannotOpenMembers(t *testing.T) {
+	var asked strings.Builder
+	ask := guide{in: bufio.NewReader(strings.NewReader("1\n")), out: &asked}
+	if _, _, err := ask.place(everybody{}, []templateHost{{name: "pty"}}, "", map[string]string{"herdr": "its driver cannot open panes yet"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(asked.String(), "Not possible now:\n  everybody in herdr: its driver cannot open panes yet\n") {
+		t.Fatal(asked.String())
+	}
+}
+
+func TestTheQuestionSaysThatSplitsBecomeTabs(t *testing.T) {
+	split := restorePart{source: workspace.Source{Host: "tmux", Document: workspace.Document{Snapshot: workspace.Snapshot{
+		Panes: []workspace.SnapshotPane{{Window: "@1"}, {Window: "@1"}, {Window: "@2"}},
+	}}}}
+	var asked strings.Builder
+	ask := guide{in: bufio.NewReader(strings.NewReader("1\n")), out: &asked}
+	if _, _, err := ask.place(everybody{parts: []restorePart{split}}, []templateHost{{name: "tmux"}, {name: "rex"}}, "", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if text := asked.String(); strings.Count(text, "; the panes of 1 split window become separate tabs)") != 1 || !strings.Contains(text, "everybody in tmux\n") {
+		t.Fatal(text)
+	}
+}
+
+// "No workspace has been saved yet" is not true advice for members of a host
+// whose workspace is never saved (#8731).
+func TestMembersOfAHostThatIsNotSavedAreNamedAsThat(t *testing.T) {
+	row := func(name, host string) bindingPresence {
+		return bindingPresence{identity: &core.Identity{ID: core.IdentityID(name), Name: core.Name(name)},
+			binding: &core.Binding{Server: core.ServerEvidence{Host: host}}}
+	}
+	want := "The place of these members is herdr, and " + flavor.Binary + " has saved no workspace of that host: Alpha, Bravo. Nothing was restored. To start one again, run " +
+		flavor.Binary + " resume -- <name> in a pane there."
+	if text := unsavedText([]bindingPresence{row("Alpha", "herdr"), row("Bravo", "herdr"), row("Charlie", "tmux"), {identity: &core.Identity{Name: "Delta"}}}); text != want {
+		t.Errorf("text = %q\nwant   %q", text, want)
+	}
+	if text := unsavedText([]bindingPresence{row("Alpha", "tmux"), row("Bravo", "pty")}); text != "" {
+		t.Errorf("hosts that are saved: %q", text)
 	}
 }

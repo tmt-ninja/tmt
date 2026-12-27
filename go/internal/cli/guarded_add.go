@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -264,7 +266,15 @@ func (b bindingCLI) guardedOwner(ctx context.Context, target discoveryCandidate,
 			return bindingEntry{}, false, bindingUnverified()
 		}
 		if existing.binding.Server.Host == fence.server.Host && existing.binding.Server.Socket == fence.server.Socket && existing.binding.PaneID == pane {
-			return bindingEntry{}, false, guardedHostPaneChanged(fence.server.Host)
+			if sameServerRun(existing.binding.Server, fence.server) {
+				return bindingEntry{}, false, guardedHostPaneChanged(fence.server.Host)
+			}
+			// The panes of some hosts outlive a restart of the server.
+			if alive := recordedAlive(ctx, *existing.binding); alive != 0 {
+				return bindingEntry{}, false, bindingFailure("NAME_ALREADY_ACTIVE", fmt.Sprintf(
+					"%s may still run from before %s started again (process %d), so nothing was started. End that process, then run this command again.",
+					existing.identity.Name, fence.server.Host, alive), 5)
+			}
 		}
 	}
 	return existing, false, nil
@@ -364,4 +374,35 @@ func guardedDiscoveryMatches(page storage.DiscoveryPage, candidate discoveryCand
 	}
 	row := classifyDiscovery(candidate, owners)
 	return !page.Truncated && row.Adoptable && row.Expect != nil && *row.Expect == expect
+}
+
+func sameServerRun(a, b core.ServerEvidence) bool {
+	return a.Host == b.Host && a.Socket == b.Socket && a.PID == b.PID && a.StartTime == b.StartTime
+}
+
+// recordedAlive is a process that a binding records and that has not provably
+// ended, or 0. One that cannot be read counts as alive.
+func recordedAlive(ctx context.Context, binding core.Binding) uint64 {
+	recorded := []core.ProcessIncarnation{{PID: binding.Server.PID, StartIdentity: binding.Server.StartTime}}
+	pane := core.ProcessIncarnation{PID: binding.PanePID}
+	if binding.PaneIncarnation != nil {
+		pane.StartIdentity = *binding.PaneIncarnation
+	}
+	recorded = append(recorded, pane)
+	for _, process := range []*core.ProcessIncarnation{binding.Session.Runtime, binding.Session.LaunchOwner} {
+		if process != nil {
+			recorded = append(recorded, *process)
+		}
+	}
+	for _, one := range recorded {
+		if one.PID == 0 || one.PID > math.MaxInt32 {
+			return max(one.PID, 1)
+		}
+		seen, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, int(one.PID))
+		if err != nil || seen.State != runtime.Gone &&
+			seen.Match(runtime.Incarnation{PID: int(one.PID), Start: one.StartIdentity}) != runtime.Gone {
+			return one.PID
+		}
+	}
+	return 0
 }

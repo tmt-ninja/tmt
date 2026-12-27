@@ -7,8 +7,8 @@ import {
   type Mark,
   validMarkValue,
 } from './blocks.js';
-import type { BlockOp, BlockType } from './block-model.js';
-import { insertBlock, MAX_INDENT } from './block-ops.js';
+import { type BlockOp, type BlockType, PAGE_PARENT } from './block-model.js';
+import { insertBlock, MAX_INDENT, newTopics } from './block-ops.js';
 import type { BlockTree } from './block-tree.js';
 import { parseMarkdown, type Block, type Inline } from './markdown.js';
 import { inlineMarkdown } from './block-markdown.js';
@@ -17,11 +17,17 @@ import { inlineMarkdown } from './block-markdown.js';
 export interface PastedBlock {
   type: Extract<
     BlockType,
-    'paragraph' | 'heading' | 'list' | 'todo' | 'code' | 'callout' | 'quote'
+    'paragraph' | 'heading' | 'list' | 'todo' | 'code' | 'callout' | 'quote' | 'topic'
   >;
   text: string;
   marks: Mark[];
   props?: Record<string, unknown>;
+  /** It is in the topic before it. */
+  inside?: true;
+  /** The topic that was copied or cut (#9479). */
+  topic?: { id: string; cut: boolean };
+  /** How many of that topic's blocks the clipboard does not hold, also where it is a heading. */
+  left?: number;
 }
 
 /** The blocks that a paste into a text block makes, however many they are, or none: the editor's
@@ -212,7 +218,9 @@ function split(
       const count = last ? rest.length : cut(rest, room, !index && !parts.length && head > 0);
       const to = from + count;
       parts.push({
-        ...(parts.length ? { type: 'paragraph' as const } : block),
+        ...(parts.length
+          ? { type: 'paragraph' as const, ...((block.inside || block.topic) && { inside: true }) }
+          : block),
         text: rest.slice(0, count).join(''),
         marks: block.marks.flatMap((mark) =>
           mark.from < to && mark.to > from
@@ -385,6 +393,27 @@ function fromHtml(html: string): PastedBlock[] | undefined {
     // A table row is a paragraph with its cells apart, so it stays readable.
     if ((tag === 'TD' || tag === 'TH') && node.previousElementSibling && open?.text)
       open.text += ' | ';
+    const topic = node.getAttribute('data-tmt-topic');
+    if (topic !== null) {
+      close();
+      const from = blocks.length;
+      for (const child of node.childNodes) inline(child, marks, href);
+      close();
+      const [title, ...rest] = blocks.splice(from);
+      if (!title) return;
+      const { props: _props, inside: _inside, ...own } = title;
+      const left = Number(node.getAttribute('data-tmt-left'));
+      blocks.push(
+        {
+          ...own,
+          type: 'topic',
+          topic: { id: topic, cut: node.hasAttribute('data-tmt-cut') },
+          ...(left > 0 && { left }),
+        },
+        ...rest.map((one) => ({ ...flat(one), inside: true as const })),
+      );
+      return;
+    }
     const block = ownBlock(node);
     if (block) {
       start(block);
@@ -500,19 +529,58 @@ function mergeMarks(marks: Mark[]): Mark[] {
   return out.sort((a, b) => a.from - b.from || a.mark.localeCompare(b.mark));
 }
 
-/** New blocks after `after`, one for each pasted one, in one gesture (#9057). */
+/** A pasted topic where none can be: a heading. */
+export function flat({ topic, inside: _inside, ...block }: PastedBlock): PastedBlock {
+  return topic ? { ...block, type: 'heading', props: { level: 2 } } : block;
+}
+
+/** New blocks after `after`, or first in the topic `into`, one for each pasted one, in one gesture
+ * (#9057). A whole topic that was cut on this page comes back as itself, with all that is in it; a
+ * copied one is a new topic. In a topic it is a heading and its blocks (#9479). */
 export function insertPasted(
   tree: BlockTree,
   after: string | undefined,
   blocks: readonly PastedBlock[],
   newId: () => string,
-): { ops: BlockOp[]; ids: string[] } {
-  const ids = blocks.map(newId);
-  const ops = blocks.flatMap(({ type, text, marks, props }, at): BlockOp[] => {
-    const id = ids[at]!;
-    const insert = insertBlock(tree, { id, type, after, text, ...(props && { props }) });
+  into?: string,
+): { ops: BlockOp[]; ids: string[]; left: number } {
+  const parent = into ?? (after ? tree.parentOf(after) : PAGE_PARENT);
+  const ids: string[] = [];
+  let left = 0;
+  /** The topic that the blocks go into, and its last one; none for a topic that is whole again. */
+  let topic: { id: string; last: string | null } | undefined;
+  let whole = false;
+  const ops = (parent === PAGE_PARENT ? blocks : blocks.map(flat)).flatMap((given): BlockOp[] => {
+    let block = given;
+    if (block.inside && whole) return [];
+    whole = false;
+    const last = ids.at(-1) ?? after ?? null;
+    const was = block.topic && tree.get(block.topic.id);
+    if (block.topic) {
+      if (block.topic.cut && was?.deleted && was.type === 'topic') {
+        whole = true;
+        ids.push(was.id);
+        return [
+          { op: 'restore', id: was.id },
+          { op: 'move', id: was.id, parent: PAGE_PARENT, after: last },
+        ];
+      }
+      if (!newTopics.allowed) block = flat(block);
+    }
+    left += given.left ?? 0;
+    const id = newId();
+    const { type, text, marks, props } = block;
+    const place = block.inside && topic ? { parent: topic.id, after: topic.last } : undefined;
+    if (place) topic!.last = id;
+    else {
+      ids.push(id);
+      topic = block.topic && { id, last: null };
+    }
+    const own = { id, type, text, ...(props && { props }) };
     return [
-      at ? ({ ...insert, after: ids[at - 1]! } as BlockOp) : insert,
+      place || (last !== null && last !== after)
+        ? { op: 'insert', parent: parent!, after: last, ...own, ...place }
+        : insertBlock(tree, { ...own, after, ...(into && { parent: into }) }),
       ...marks.map(({ from, to, mark, value }): BlockOp => ({
         op: 'text',
         id,
@@ -520,5 +588,5 @@ export function insertPasted(
       })),
     ];
   });
-  return { ops, ids };
+  return { ops, ids, left };
 }

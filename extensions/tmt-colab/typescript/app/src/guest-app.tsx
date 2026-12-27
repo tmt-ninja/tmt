@@ -69,14 +69,22 @@ export interface GuestSession {
 }
 export type GuestState =
   | { kind: 'opening' }
+  | { kind: 'daily' }
+  /** A closed trial lets this person in again after they sign in. */
+  | { kind: 'signed-out' }
   | {
       kind: 'ready';
       page: GuestPage;
       session: GuestSession;
       /** The connection dropped and is coming back. */
       held: boolean;
+      daily?: boolean;
+      /** The sign-in ended. The page and what was typed stay. */
+      signedOut?: boolean;
       /** The service cannot store: its disk is full. What was typed waits and goes out again. */
       full: boolean;
+      /** The page is being taken back: it is read, and what was typed stays unsent. */
+      frozen?: boolean;
       right: 'edit' | 'view';
       /** What this person's comments are signed with, empty until they say. */
       name: string;
@@ -105,18 +113,33 @@ function guestRouter() {
   });
 }
 
+/** Opens beside this tab, which keeps its page and everything unsent. */
+function SignIn() {
+  return (
+    <a className="guest-sign-in" href="/signed-in" target="_blank" rel="noreferrer">
+      {guestText.signIn}
+    </a>
+  );
+}
+
 /** The shell's pill without a menu: a guest has one page, and nothing to go to. */
 function GuestBar({
   title,
   held,
+  daily,
+  signedOut,
   full,
+  frozen,
   viewing,
   actions,
   barRef,
 }: {
   title: string;
   held?: boolean;
+  daily?: boolean;
+  signedOut?: boolean;
   full?: boolean;
+  frozen?: boolean;
   viewing?: boolean;
   actions?: ReactNode;
   barRef?: Ref<HTMLElement>;
@@ -136,7 +159,22 @@ function GuestBar({
             {guestText.disk}
           </span>
         )}
-        {held && (
+        {frozen && !held && (
+          <span className="guest-pill-held guest-pill-full" role="alert">
+            {guestText.frozen}
+          </span>
+        )}
+        {daily && (
+          <span className="guest-pill-held guest-pill-full" role="alert">
+            {guestText.dailyHeld}
+          </span>
+        )}
+        {signedOut && (
+          <span className="guest-pill-held guest-pill-full" role="alert">
+            {guestText.signedOutHeld} <SignIn />
+          </span>
+        )}
+        {held && !daily && !signedOut && (
           <span className="guest-pill-held" role="status" title={guestText.reconnecting}>
             <BusyMark />
             <span>{guestText.reconnecting}</span>
@@ -149,7 +187,8 @@ function GuestBar({
 }
 
 function Page() {
-  const { page, session, held, full, right, name, rename, unsent } = useContext(Shown)!;
+  const { page, session, held, daily, signedOut, full, frozen, right, name, rename, unsent } =
+    useContext(Shown)!;
   const edits = right === 'edit';
   const phone = useMedia('(max-width: 900px)');
   const narrow = useMedia('(max-width: 640px)');
@@ -255,7 +294,10 @@ function Page() {
         barRef={bar}
         title={page.title || text.unknownPageTitle}
         held={held}
+        daily={daily}
+        signedOut={signedOut}
         full={full}
+        frozen={frozen}
         viewing={!edits}
         actions={
           <>
@@ -446,13 +488,17 @@ export function GuestApp({
     <>
       <GuestBar
         title={
-          state.kind === 'opening'
-            ? guestText.opening
-            : state.kind === 'ended'
-              ? guestText.ended
-              : state.kind === 'no-address'
-                ? guestText.noAddress
-                : guestText.openFailed
+          state.kind === 'daily'
+            ? guestText.daily
+            : state.kind === 'signed-out'
+              ? guestText.signedOut
+              : state.kind === 'opening'
+                ? guestText.opening
+                : state.kind === 'ended'
+                  ? guestText.ended
+                  : state.kind === 'no-address'
+                    ? guestText.noAddress
+                    : guestText.openFailed
         }
       />
       <main>
@@ -461,6 +507,17 @@ export function GuestApp({
         ) : state.kind === 'no-address' ? (
           <NoticeCard state="inactive" eyebrow={guestText.product} title={guestText.noAddress}>
             <p>{guestText.noAddressBody}</p>
+          </NoticeCard>
+        ) : state.kind === 'daily' ? (
+          <NoticeCard state="inactive" eyebrow={guestText.product} title={guestText.daily}>
+            <p>{guestText.dailyBody}</p>
+          </NoticeCard>
+        ) : state.kind === 'signed-out' ? (
+          <NoticeCard state="inactive" eyebrow={guestText.product} title={guestText.signedOut}>
+            <p>{guestText.signedOutBody}</p>
+            <p>
+              <SignIn />
+            </p>
           </NoticeCard>
         ) : state.kind === 'opening' ? (
           <NoticeCard state="opening" eyebrow={guestText.product} title={guestText.opening}>

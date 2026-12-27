@@ -71,6 +71,16 @@ func RelaunchTerminal(ctx context.Context, root home.Root, identity core.Identit
 		if !caps.CapRelaunch {
 			return ErrTerminalRelaunchUnsupported
 		}
+		if HeadlessProgram(program) {
+			// A supervisor from before an upgrade would type into the runner.
+			features, err := member.control(ptyprotocol.Control{Tag: ptyprotocol.ControlFeatures})
+			if err != nil {
+				return err
+			}
+			if features.Tag != ptyprotocol.ReplyFeatures || features.Features&ptyprotocol.FeatureKeepsHeadless == 0 {
+				return ErrTerminalRelaunchUnsupported
+			}
+		}
 		requested = true
 		request := ptyprotocol.Control{Tag: ptyprotocol.ControlRelaunch, RelaunchKind: kind, Program: program}
 		reply, err := member.control(request)

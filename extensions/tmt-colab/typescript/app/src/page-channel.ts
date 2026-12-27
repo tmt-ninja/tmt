@@ -185,6 +185,8 @@ export interface TooLarge {
  * is right, so it stays here and goes out again. */
 export const DISK_FULL = 'SHARE_DISK';
 export const DISK_RETRY_MS = 5_000;
+/** Whoever shares the page takes it back, so nothing on it changes any more. */
+export const FROZEN = 'SHARE_FROZEN';
 
 /** A tab offers this to the serve if it can join a page of the page store. */
 export const PAGE_STORE_PROTOCOL = 'colab-page-store-v1';
@@ -236,12 +238,18 @@ export class PageChannel implements OrderedTexts {
 
   /** The change on its way was refused for a full disk, and waits to go out again. */
   full = false;
+  /** What was refused for this stays here, unsent, until the link ends. */
+  frozen = false;
   /** The most that a change may take in parts. A serve from before this does not say it, and takes
    * a change only whole. */
   #parted = 0;
 
   /** A link reader gets the page and sends nothing. */
   constructor(readonly reader = false) {}
+
+  /** A serve told whether the page is in the page store. Until then nobody knows what one change of
+   * it can take, and a change waits for that answer (`joined`). */
+  told = false;
 
   /** The page, or nothing while its content comes from the signed updates. */
   get page(): PageContent | undefined {
@@ -407,6 +415,7 @@ export class PageChannel implements OrderedTexts {
 
   /** The page is not in the page store, or no longer: its signed updates show it. */
   #leave(line: PageLine) {
+    this.told = true;
     const had = this.#page;
     this.#page = this.#watched = undefined;
     this.#fail(new SaveNotApplied(''));
@@ -433,6 +442,7 @@ export class PageChannel implements OrderedTexts {
       this.connect(line);
       return;
     }
+    this.told = true;
     this.#line = line;
     this.#parted = Number.isSafeInteger(joined.changeBytes) ? (joined.changeBytes as number) : 0;
     if (joined.earlier === true) this.#earlier = this.#offerEarlier();
@@ -451,8 +461,8 @@ export class PageChannel implements OrderedTexts {
       if (this.#watched && this.text(this.#watched.id) !== undefined)
         this.#watched.watcher.replaced();
       if (stored) this.#settle();
-      // Typing that was not stored has lost its place, and its sender decides again. What names its
-      // blocks, as a paste does, goes out again (#9118).
+      // Guests always get the whole page. Even after focus moved, the channel still
+      // knows the old text and can move an unacknowledged change over the new one.
       const waiting = [...(this.#sent ? [this.#sent] : []), ...this.#queue];
       const made = new Set<string>();
       const kept = waiting.filter((one) => before && this.#replace(one, before, made));
@@ -476,7 +486,7 @@ export class PageChannel implements OrderedTexts {
       for (const op of (edit?.body as { ops?: readonly BlockOp[] } | undefined)?.ops ?? [])
         if (op.op === 'insert') own.add(op.id);
     const known = ({ id }: PageOp) => id !== undefined && own.has(id);
-    if (!waiting.ops.some((op) => op.edit || known(op))) return false;
+    if (!waiting.ops.some((op) => op.edit || op.text || known(op))) return false;
     let { ops } = waiting;
     for (const id of new Set(ops.flatMap(({ id }) => id ?? []))) {
       const [was, now] = [before.blocks[id]?.text?.s, this.text(id)];
@@ -545,6 +555,11 @@ export class PageChannel implements OrderedTexts {
     const sent = this.#sent;
     requireValue(sent?.number !== undefined && frame.number === String(sent.number));
     clearTimeout(this.#answer);
+    if (frame.code === FROZEN) {
+      this.frozen = true;
+      this.#line?.shown();
+      return;
+    }
     if (frame.code === DISK_FULL) {
       this.full = true;
       this.#answer = setTimeout(() => {

@@ -58,6 +58,25 @@ function ops.snapshot()
   return { status = status, blocks = blocks }
 end
 
+-- Everything the server holds, or an error: a save made from less would lose
+-- members. Only a session that closed after the list is left out.
+function ops.layout()
+  local status, sessions = call("server.status", {}), {}
+  for _, s in ipairs(call("session.list", {}).sessions or {}) do
+    local open, read = pcall(function()
+      attach(s.session_id)
+      local blocks = call("session.list_blocks", { session_id = s.session_id }).blocks
+      return { id = s.session_id, view = call("session.view", { session_id = s.session_id }), blocks = blocks }
+    end)
+    if open then
+      sessions[#sessions + 1] = read
+    elseif type(read) ~= "table" or read.code ~= "session_not_found" then
+      error(read, 0)
+    end
+  end
+  return { status = status, sessions = sessions, creator = TERMINAL }
+end
+
 function ops.capture()
   local session = find(a.block)
   local rows = method(session, a.block, "size").rows

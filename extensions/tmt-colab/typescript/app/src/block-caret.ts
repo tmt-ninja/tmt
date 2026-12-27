@@ -1,4 +1,4 @@
-import { PAGE_PARENT, TEXT_TYPES } from './block-model.js';
+import { isArchived, PAGE_PARENT, TEXT_TYPES } from './block-model.js';
 import type { BlockTree } from './block-tree.js';
 
 /**
@@ -281,7 +281,11 @@ export function stops(root: Element, tree: BlockTree): Stop[] {
     }
     return [
       {
-        kind: TEXT_TYPES.has(block.type) && block.text !== undefined ? 'text' : 'block',
+        // An archived topic is a line that is read only (#9479).
+        kind:
+          TEXT_TYPES.has(block.type) && block.text !== undefined && !isArchived(block)
+            ? 'text'
+            : 'block',
         id,
         element,
       },

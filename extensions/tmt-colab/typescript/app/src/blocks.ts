@@ -7,6 +7,7 @@ import { topicDigits, validTopicCode } from './topics.js';
 import {
   byteLength,
   canonical,
+  coreIdentity,
   id,
   keys,
   multiline,
@@ -34,6 +35,7 @@ export const BLOCK_TYPES = [
   'page-view',
   'chart',
   'diagram',
+  'topic',
 ] as const;
 export type BlockType = (typeof BLOCK_TYPES)[number];
 /** A table's rows are blocks of this type; only `table add-row` makes one. */
@@ -341,10 +343,11 @@ export function hasText(type: string): boolean {
     'code',
     'question',
     'diagram',
+    'topic',
   ].includes(type);
 }
 export function richType(type: string): boolean {
-  return ['paragraph', 'heading', 'list', 'todo', 'quote', 'callout'].includes(type);
+  return ['paragraph', 'heading', 'list', 'todo', 'quote', 'callout', 'topic'].includes(type);
 }
 
 /** A key that never ends in `0` and sorts by plain string order. */
@@ -628,7 +631,40 @@ const SCHEMA: Record<string, Record<string, Prop>> = {
   },
   // A diagram's text is its Mermaid source (#6746); the page draws only what it admits.
   diagram: { title: line(128) },
+  // A topic holds its own blocks and stands on the page itself (#9479). Its text is its title. An
+  // archived one is the line that is left here: its blocks are on a page with the topic's ID.
+  topic: {
+    code: { kind: 'custom', check: (value) => requireValue(validTopicCode(value)) },
+    progress: choice('done', 'off'),
+    owner: custom((value) => {
+      const map = keys(value, ['id', 'name']);
+      coreIdentity(map.id);
+      nonempty(map.name, 128);
+    }),
+    archived: custom((value) => {
+      const map = keys(value, ['at', 'by']);
+      requireValue(
+        Number.isSafeInteger(map.at) && (map.at as number) >= 0 && (map.at as number) <= MAX_TIME,
+      );
+      nonempty(map.by, 128);
+    }),
+  },
 };
+/** Whether a block of type `parent` may hold one of type `child`: a card holds no container, and a
+ * topic holds everything but a topic. A table's rows are not blocks. */
+export function holds(parent: string | undefined, child: string): boolean {
+  if (child === 'topic' || child === ROW) return false;
+  return parent === 'topic' || (parent === 'card' && child !== 'card');
+}
+/** Whether a block is on the page: neither it nor a block it is in is deleted. */
+export function onPage(blocks: Readonly<Record<string, BlockEntry>>, id: string): boolean {
+  const seen = new Set<string>();
+  for (let at = id; at !== ROOT && !seen.has(at) && blocks[at]; at = blocks[at]!.parent) {
+    if (blocks[at]!.deleted !== undefined) return false;
+    seen.add(at);
+  }
+  return true;
+}
 /** What a type's props may hold in all, as canonical JSON bytes. */
 function propsBytes(type: string): number {
   return type === 'mockup'
@@ -759,7 +795,10 @@ function validateBlock(key: string, block: unknown, all: Record<string, unknown>
     return;
   }
   requireValue((BLOCK_TYPES as readonly string[]).includes(type) && !Object.hasOwn(map, 'cells'));
-  requireValue(parent === ROOT || (parentType === 'card' && type !== 'card'));
+  requireValue(parent === ROOT || holds(parentType, type));
+  // An archived topic is drawn as a line, so nobody would see a block in it. Deleted ones may stay.
+  if (parentType === 'topic' && !Object.hasOwn(map, 'deleted'))
+    requireValue(!Object.hasOwn(object((parentBlock as BlockEntry).props), 'archived'));
   validateProps(type, map.props);
   if (hasText(type)) {
     requireValue(Object.hasOwn(map, 'text'));

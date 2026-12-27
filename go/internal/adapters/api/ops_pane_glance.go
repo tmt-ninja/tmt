@@ -67,6 +67,19 @@ func (p *opsPaneSeat) glance(ctx context.Context) (paneGlance, *Fault) {
 	case evidence != core.BindingActive:
 		return paneGlance{}, unavailable()
 	}
+	headless := false
+	if err := p.session.store.Read(ctx, func(tx ports.StoreTx) error {
+		pane, err := headlessPaneOf(tx, p.identity.ID)
+		headless = pane != ""
+		return err
+	}); err != nil {
+		return paneGlance{}, unavailable()
+	}
+	if headless {
+		// Its terminal shows the agent's own text and takes no key. A menu or a
+		// status there is only written like one; member.stream has the true ones.
+		return paneGlance{}, nil
+	}
 	view := glancePane(text)
 	session := p.binding.Session
 	if session.RuntimeState == "running" && session.ProviderSessionID == nil && session.PlainProgram == nil {

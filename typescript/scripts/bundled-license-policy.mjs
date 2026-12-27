@@ -7,18 +7,20 @@ import { runPackedCommand } from './packed-command.mjs';
 import { clarifyBundledLicenses } from './bundled-license-clarification.mjs';
 
 /** Bundled browser inventories use the reviewed policy, including whole WITH terms. */
-export function acceptedLicenses(root, runner = runPackedCommand) {
-  const accepted = JSON.parse(
+const readPolicy = (root, runner) =>
+  JSON.parse(
     runner(
       'python3',
       [
         '-c',
-        'import json,sys,tomllib; print(json.dumps(tomllib.load(open(sys.argv[1], "rb"))["accepted"]))',
+        'import json,sys,tomllib; print(json.dumps(tomllib.load(open(sys.argv[1], "rb"))))',
         resolve(root, 'typescript/scripts/bundled-license-policy.toml'),
       ],
       { cwd: root, env: process.env }
     )
   );
+export function acceptedLicenses(root, runner = runPackedCommand) {
+  const { accepted } = readPolicy(root, runner);
   assert(
     Array.isArray(accepted) &&
       accepted.length > 0 &&
@@ -32,6 +34,19 @@ export function acceptedLicenses(root, runner = runPackedCommand) {
   return new Set(accepted);
 }
 
+/** The single license that one exact `name@version` may have beside the accepted ones. */
+export function licenseExceptions(root, runner = runPackedCommand) {
+  const exceptions = new Map(Object.entries(readPolicy(root, runner).exceptions ?? {}));
+  for (const [identity, term] of exceptions)
+    assert(
+      /^(?:@[^@/\s]+\/)?[^@/\s]+@\d+\.\d+\.\d+\S*$/.test(identity) &&
+        typeof term === 'string' &&
+        term,
+      `A license exception names an exact package: ${identity}`
+    );
+  return exceptions;
+}
+
 function permits(node, accepted) {
   if (node.conjunction === 'and')
     return permits(node.left, accepted) && permits(node.right, accepted);
@@ -42,7 +57,7 @@ function permits(node, accepted) {
 }
 
 /** Only Vite's emitted closure is input here, never the installed dev-tool inventory. */
-export function assertBundledLicenses(entries, accepted) {
+export function assertBundledLicenses(entries, accepted, exceptions = new Map()) {
   assert(Array.isArray(entries), 'Bundled dependency metadata must be an array');
   const identities = new Set();
   for (const entry of entries) {
@@ -66,7 +81,10 @@ export function assertBundledLicenses(entries, accepted) {
     } catch (cause) {
       throw new Error(`Invalid SPDX license: ${identity}: ${identifier}`, { cause });
     }
-    assert(permits(expression, accepted), `Disallowed SPDX license: ${identity}: ${identifier}`);
+    assert(
+      permits(expression, accepted) || exceptions.get(identity) === identifier,
+      `Disallowed SPDX license: ${identity}: ${identifier}`
+    );
     assert(typeof text === 'string' && text.trim(), `Missing license notice text: ${identity}`);
     try {
       assertDependencyNotices(text);
@@ -81,7 +99,11 @@ export function assertBundledLicenses(entries, accepted) {
 export function verifyBundledLicenses(root, metadataFile) {
   const accepted = acceptedLicenses(root);
   const entries = JSON.parse(readBoundedFile(metadataFile, 16 * 1024 * 1024));
-  return assertBundledLicenses(clarifyBundledLicenses(root, entries), accepted);
+  return assertBundledLicenses(
+    clarifyBundledLicenses(root, entries),
+    accepted,
+    licenseExceptions(root)
+  );
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

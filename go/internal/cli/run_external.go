@@ -121,8 +121,8 @@ func (b bindingCLI) externalMoveTarget(root home.Root, caller *host.ExternalFocu
 func (app application) externalResumeDestination(root home.Root, bindings bindingCLI, caller *host.ExternalFocusCaller) resumeDestination {
 	return resumeDestination{
 		verified: func(ctx context.Context) bool {
-			fresh := app.launchCaller(ctx, root)
-			return fresh != nil && fresh.PaneID == caller.PaneID && fresh.Server.Host == caller.Server.Host &&
+			fresh, failure := app.launchCaller(ctx, root)
+			return failure == nil && fresh != nil && fresh.PaneID == caller.PaneID && fresh.Server.Host == caller.Server.Host &&
 				fresh.Server.Socket == caller.Server.Socket
 		},
 		bind: func(ctx context.Context, selected bindingSelection) (bindingEntry, *output.Failure) {

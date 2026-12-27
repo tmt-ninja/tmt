@@ -172,8 +172,8 @@ func recordedSocket(directory *os.File, key string) string {
 	names = append(names, latestFile)
 	found := func(names []string) string {
 		for _, name := range names {
-			if doc, err := acquireSnapshot(store, "", name); err == nil && digestHex([]byte(doc.Snapshot.Server.Socket)) == key {
-				return doc.Snapshot.Server.Socket
+			if doc, err := acquireSnapshot(store, "", name); err == nil && storeKey(doc.Snapshot.Server.address()) == key {
+				return doc.Snapshot.Server.address()
 			}
 		}
 		return ""

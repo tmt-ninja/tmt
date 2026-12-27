@@ -20,6 +20,9 @@ type convReply struct {
 	acquired bool
 	// source: only a successful exact body may carry source-range links.
 	source bool
+	// closed is set on a question that is answered or withdrawn, and on the
+	// person's answer to it.
+	closed *closedQuestion
 }
 
 // ageAt is the age now, from the settled time when it is known.
@@ -181,6 +184,7 @@ type rowDetailState struct {
 	agentSent    []heldSent
 	sentStale    bool
 	sourceCursor *uint64
+	closed       map[finalsKey]*closedQuestions
 }
 
 func (s *rowDetailState) body(key messageKey) (string, bool, bool) {
@@ -272,17 +276,24 @@ func (a *boardApp) conversationDetail(target OpsTarget) *convDetail {
 			}
 		}
 	}
-	sort.SliceStable(open, func(i, j int) bool { return optionalLess(open[i].atMS, open[j].atMS) })
-	for _, question := range open {
+	settled := a.settledQuestions(target, open)
+	place := func(question convReply) {
 		at := slices.IndexFunc(detail.finals, func(held convReply) bool { return optionalLess(question.atMS, held.atMS) })
 		if at < 0 {
 			at = len(detail.finals)
 		}
 		detail.finals = slices.Insert(detail.finals, at, question)
 	}
+	sort.SliceStable(open, func(i, j int) bool { return optionalLess(open[i].atMS, open[j].atMS) })
+	for _, question := range open {
+		place(question)
+	}
 	if len(detail.finals) > 0 {
 		last := detail.finals[len(detail.finals)-1]
 		detail.reply = &last
+	}
+	for _, message := range settled {
+		place(message)
 	}
 	detail.sent, detail.waiting = a.detailSent(id, sender)
 	if sender != nil {

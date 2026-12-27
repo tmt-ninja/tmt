@@ -709,6 +709,16 @@ func (h *WorkspaceRestoreHost) IdlePane(ctx context.Context, marker string) (Res
 	return RestoredTarget{}, false
 }
 
+// IdlePaneAt proves the same of a pane without a mark, by its ID.
+func (h *WorkspaceRestoreHost) IdlePaneAt(ctx context.Context, id string) (RestoredTarget, bool) {
+	for _, pane := range h.live {
+		if pane.Pane == id && pane.mark == "" {
+			return h.idlePane(ctx, pane.RestoredTarget, "")
+		}
+	}
+	return RestoredTarget{}, false
+}
+
 func (h *WorkspaceRestoreHost) idlePane(ctx context.Context, target RestoredTarget, marker string) (RestoredTarget, bool) {
 	live, err := h.liveProcess(ctx, target.process.PID)
 	if err != nil || !live.Valid() {
@@ -756,6 +766,20 @@ func (h *WorkspaceRestoreHost) AdoptBootstrap(ctx context.Context, session, mark
 		h.owned[target.Pane] = target
 	}
 	return target, found
+}
+
+// LivePanes lists the panes that the server had when the restore began.
+func (h *WorkspaceRestoreHost) LivePanes() map[string]bool {
+	panes := make(map[string]bool, len(h.live))
+	for _, pane := range h.live {
+		panes[pane.Pane] = true
+	}
+	return panes
+}
+
+// Restored says that an earlier restore had opened a saved layout on this server.
+func (h *WorkspaceRestoreHost) Restored() bool {
+	return slices.ContainsFunc(h.live, func(pane markedPane) bool { return pane.mark != "" })
 }
 
 // Marked says that a live pane stood for this saved one when the restore began.

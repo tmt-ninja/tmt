@@ -301,7 +301,7 @@ func TestWorkspaceCommandRefreshContenderSkipsAndThenSeesTheCommittedTimestamp(t
 // due. The save after an upgrade is taken anyway, and names a host it missed.
 func TestCaptureAfterUpgradeSavesAtOnceAndNamesWhatItMissed(t *testing.T) {
 	root, socket, store := namedFixture(t)
-	if got := CaptureAfterUpgrade(t.Context(), home.Root{Dir: filepath.Join(root.Dir, "absent")}, 0, nil); got != nil {
+	if got := CaptureAfterUpgrade(t.Context(), home.Root{Dir: filepath.Join(root.Dir, "absent")}, 0, nil, nil); got != nil {
 		t.Fatalf("without a saved workspace = %q", got)
 	}
 	body := snapshotFixture(t, socket, 1, 1)
@@ -328,7 +328,7 @@ func TestCaptureAfterUpgradeSavesAtOnceAndNamesWhatItMissed(t *testing.T) {
 		want    []string
 	}{{errors.New("tmux did not answer"), []string{"tmux " + socket}}, {ErrCaptureServerNotCurrent, nil}, {nil, nil}} {
 		failure = step.failure
-		if got := CaptureAfterUpgrade(t.Context(), root, 101, capture); !slices.Equal(got, step.want) {
+		if got := CaptureAfterUpgrade(t.Context(), root, 101, capture, nil); !slices.Equal(got, step.want) {
 			t.Fatalf("after %v: not saved = %q, want %q", step.failure, got, step.want)
 		}
 	}

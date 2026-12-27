@@ -136,6 +136,11 @@ open, without a frame before it. When the cursor moved, it reads the newest page
 back; a page that says the same paints nothing. With it goes one `board.inbox` read of this agent alone
 (`originatorId`): its open questions to the person replace `waitingOnYou` in its rows, and a refresh
 that began before that look does not undo it (`keepNewerQuestions`).
+A question that is answered or withdrawn stands at its own time with its state and the person's answer:
+`readClosedQuestions` (`board_closed_questions.go`) lists the person's conversation with the agent
+(`requests.list`, `view:"conversation"`) as far back as the held page. A chat that opens shows its page
+first; then each look reads at most `closedTexts` texts, newest first. The transcript paints
+questions only from `convSession.finals`; the session keeps no copy of its own.
 Only for a Core that refuses `includeWaiting` does the board keep the list beside the stream
 (`sentKey.readWith`): one `requests.list` of the agent's recipient history, the newest 20 own sends
 and the messages of others that still wait (`waitsForDelivery`), with at most five full prompts a read.

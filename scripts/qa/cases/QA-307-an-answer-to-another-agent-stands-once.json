@@ -1,0 +1,61 @@
+{
+  "id": "QA-307",
+  "title": "With \"Everyone\", the answer of a member to another agent is in the chat once",
+  "area": "board",
+  "severity": "medium",
+  "origin": [
+    9515
+  ],
+  "start": [
+    "A member on a fake provider with one turn of two steps; the hooks of TMT are set up.",
+    "Own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "With the filter on \"Everyone\", another agent sends the member a message.",
+    "Let the turn end. Look at the chat in the open board and in one that is opened later."
+  ],
+  "expect": [
+    "The answer is there once, with its time."
+  ],
+  "symptom": [
+    "The same answer stands twice, one below the other; the second has no time."
+  ],
+  "control": "The other agent's message and an answer must be in the chat.",
+  "proof": {
+    "fails_on": [
+      "main 7ad356f1e1 with #9488, for Codex"
+    ],
+    "passes_on": [
+      "the change of #9515 on main 7ad356f1e1"
+    ],
+    "by": "tui-claude-23"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "turn_notes.py",
+  "variants": [
+    {
+      "name": "once-codex",
+      "runs": 3,
+      "what": "Codex, whose last text Core also records as the reply"
+    },
+    {
+      "name": "once-claude",
+      "runs": 1,
+      "what": "Claude"
+    }
+  ],
+  "automated_by": "board_reports_test.go in go/internal/ops"
+}

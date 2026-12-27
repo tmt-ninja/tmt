@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 func (f *fixture) comment(t *testing.T, w Writer, c GuestComment, n int) error {
@@ -43,7 +44,7 @@ func TestAGuestCommentsInAStreamOfTheirOwn(t *testing.T) {
 	}
 
 	check(t, f.comment(t, guest, GuestComment{Block: block, Quote: &Quote{Exact: "Hello"}, Body: "Is this right?"}, 1))
-	thread := Reference{guest.ID, id(701)}
+	thread := Reference{Writer: guest.ID, Id: id(701)}
 	check(t, f.comment(t, guest, GuestComment{Thread: &thread, Body: "One more thing"}, 2))
 	check(t, f.comment(t, guest, GuestComment{Message: id(802), Revision: "1", Body: "One more thing."}, 3))
 	check(t, f.comment(t, guest, GuestComment{Message: id(801), Revision: "1", Delete: true}, 4))
@@ -54,7 +55,7 @@ func TestAGuestCommentsInAStreamOfTheirOwn(t *testing.T) {
 	}{
 		"empty":                {guest, GuestComment{Block: block}, ErrInvalid},
 		"a missing block":      {guest, GuestComment{Block: id(52), Body: "x"}, ErrThreadNotFound},
-		"a missing thread":     {guest, GuestComment{Thread: &Reference{guest.ID, id(799)}, Body: "x"}, ErrThreadNotFound},
+		"a missing thread":     {guest, GuestComment{Thread: &Reference{Writer: guest.ID, Id: id(799)}, Body: "x"}, ErrThreadNotFound},
 		"both places":          {guest, GuestComment{Thread: &thread, Block: block, Body: "x"}, ErrInvalid},
 		"an older revision":    {guest, GuestComment{Message: id(802), Revision: "1", Body: "x"}, colabstore.ErrConflict},
 		"a deleted comment":    {guest, GuestComment{Message: id(801), Revision: "2", Body: "x"}, ErrThreadNotFound},
@@ -103,7 +104,8 @@ func TestAGuestSeesThePagesCommentsAndNotChat(t *testing.T) {
 	chat := Thread{Writer: id(4), Id: id(4), Comments: []Comment{{Body: "Private"}}}
 	deleted := onBlock
 	deleted.Id, deleted.Deleted = id(9), true
-	got := Conversations{Threads: []Thread{onBlock, chat, deleted}}.GuestThreads()
+	ofTopic := Thread{Writer: id(4), Id: colabschema.TopicChatID(id(4), id(51)), Anchor: BlockAnchor{Block: id(51)}, Comments: []Comment{{Body: "Private"}}}
+	got := Conversations{Threads: []Thread{onBlock, chat, deleted, ofTopic}}.GuestThreads()
 	raw, err := json.Marshal(got)
 	check(t, err)
 	if len(got) != 1 || strings.Contains(string(raw), "Private") || strings.Contains(string(raw), "Taken back") || strings.Contains(string(raw), "plan.pdf") || strings.Contains(string(raw), "agent") {

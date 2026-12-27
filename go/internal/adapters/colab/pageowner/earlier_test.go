@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 )
 
 func textsOf(t *testing.T, list []EarlierText) (out string) {
@@ -135,7 +135,7 @@ func TestACommandsEditHasItsAgentsName(t *testing.T) {
 	follow := func(revision, text string) {
 		f.Follow(t.Context(), pageID, Content{Page: content(object{blockID(0): paragraph("V", text)}), Revision: revision, Newest: func() (bool, error) { return true, nil }}, f.at)
 	}
-	builder := pagestore.Who{Name: "builder", Agent: true}
+	builder := colabpage.Who{Name: "builder", Agent: true}
 	follow("1", "One")
 	f.Edited(pageID, "0", "2", builder) // not the step from 1 to 2
 	follow("2", "Two")

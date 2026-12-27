@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -2880,14 +2881,16 @@ func TestManagedAgyExactResumeMatchesNative(t *testing.T) {
 	fake, goBinary := filepath.Join(world, "agy"), filepath.Join(world, flavor.Binary)
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt")
-	for _, stage := range []string{"startup", "adopt-first", "quit", "explicit plain", "resume-exit-31", "hooked-exit-31"} {
+	for _, stage := range []string{"startup", "adopt-first", "quit", "explicit plain", "resume-exit-31", "hooked-exit-31", "move"} {
 		t.Run(stage, func(t *testing.T) {
-			t.Run("Go", func(t *testing.T) { managedAgyExactResume(t, ctx, world, goBinary, stage) })
+			for _, host := range []string{"tmux", "herdr"} {
+				t.Run(host, func(t *testing.T) { managedAgyExactResume(t, ctx, world, goBinary, host, stage) })
+			}
 		})
 	}
 }
 
-func managedAgyExactResume(t *testing.T, ctx context.Context, bin, executable, stage string) string {
+func managedAgyExactResume(t *testing.T, ctx context.Context, bin, executable, host, stage string) string {
 	t.Helper()
 	const session = "11111111-1111-4111-8111-111111111111"
 	const member = core.IdentityID("22222222-2222-4222-8222-222222222222")
@@ -2948,14 +2951,29 @@ func managedAgyExactResume(t *testing.T, ctx context.Context, bin, executable, s
 	if stage == "explicit plain" {
 		channelOption, channelRow = " --no-channel", "0"
 	}
-	script := "export TMT_GO_AGY_RECORD_ARGV=1 " + core.CommandWord("TMT_GO_AGY_DIGEST_FIXTURE="+fixture) +
-		" " + core.CommandWord("ANTIGRAVITY_APP_DATA_DIR="+agyHome) + " " + core.CommandWord("TMT_EXECUTABLE="+executable) +
-		"; /bin/stty -echo && " + core.CommandWord(executable) +
-		" resume --host tmux --model gemini-next" + channelOption + " -- Member 2>" + core.CommandWord(diagnostics) +
-		`; printf '%s\n' "$?" > ` + core.CommandWord(status+".tmp") +
-		" && /bin/mv " + core.CommandWord(status+".tmp") + " " + core.CommandWord(status)
+	external := filepath.Join(private, "external")
+	enter := ""
+	if host == "herdr" {
+		// The pane waits until the fixture host can name it, and forgets tmux.
+		enter = "while [ ! -f " + core.CommandWord(filepath.Join(external, "ready")) + " ]; do /bin/sleep 0.02; done; " +
+			"unset TMUX TMUX_PANE; export FIXTURE_HERDR_PANE=herdr-1; "
+	}
+	resume := func(host, more, status string) string {
+		return "export TMT_GO_AGY_RECORD_ARGV=1 " + core.CommandWord("TMT_GO_AGY_DIGEST_FIXTURE="+fixture) +
+			" " + core.CommandWord("ANTIGRAVITY_APP_DATA_DIR="+agyHome) + " " + core.CommandWord("TMT_EXECUTABLE="+executable) +
+			"; /bin/stty -echo && " + core.CommandWord(executable) +
+			" resume --host " + host + " --model gemini-next" + more + " -- Member 2>>" + core.CommandWord(diagnostics) +
+			`; printf '%s\n' "$?" > ` + core.CommandWord(status+".tmp") +
+			" && /bin/mv " + core.CommandWord(status+".tmp") + " " + core.CommandWord(status)
+	}
 	options := append([]string{"new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}"}, clitest.PaneEnvironment(t, env)...)
-	pane := strings.TrimSpace(server.Run(append(options, "/bin/sh -c "+core.CommandWord(script))...))
+	open := func(script string) string {
+		return strings.TrimSpace(server.Run(append(slices.Clone(options), "/bin/sh -c "+core.CommandWord(script))...))
+	}
+	pane := open(enter + resume(host, channelOption, status))
+	if host == "herdr" {
+		installFixtureHost(t, ctx, external, executable, env, server.Run("display-message", "-p", "-t", pane, "#{pane_pid}"))
+	}
 	send := func(stage string) {
 		t.Helper()
 		server.Run("send-keys", "-t", pane, "-l", stage)
@@ -3046,6 +3064,11 @@ func managedAgyExactResume(t *testing.T, ctx context.Context, bin, executable, s
 		}
 		return hash
 	}
+	if stage == "move" {
+		movesAgy(t, ctx, db, server, session, pid, read, func(status string) string { return open(resume("tmux", " --move", status)) },
+			status, filepath.Join(private, "status-moved"), filepath.Join(fixture, "provider-ready"))
+		return ""
+	}
 	admittedHash := fingerprint()
 	var learned string
 	model := "null"
@@ -3082,6 +3105,90 @@ func managedAgyExactResume(t *testing.T, ctx context.Context, bin, executable, s
 		t.Fatalf("exit %s, ended rows %s, want %s and %s", exit, after, wantExit, want)
 	}
 	return before + "\n" + learned + "\n" + after + "\n" + exit
+}
+
+// movesAgy takes a running agent to a new pane with the same conversation.
+func movesAgy(t *testing.T, ctx context.Context, db *sql.DB, server *tmuxtest.Server, session, pid string, read func(string) string,
+	move func(string) string, left, status, ready string,
+) {
+	t.Helper()
+	if err := os.Remove(ready); err != nil {
+		t.Fatal(err)
+	}
+	pane := move(status)
+	quit := func() {
+		server.Run("send-keys", "-t", pane, "-l", "quit")
+		server.Run("send-keys", "-t", pane, "Enter")
+	}
+	t.Cleanup(func() {
+		if _, err := os.Stat(status); os.IsNotExist(err) {
+			quit()
+		}
+	})
+	read(left)
+	var moved string
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		if result, err := os.ReadFile(status); err == nil {
+			return false, fmt.Errorf("the move ended: %s", result)
+		}
+		now, err := os.ReadFile(ready)
+		if os.IsNotExist(err) {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
+		moved = strings.TrimSpace(string(now))
+		var there bool
+		err = db.QueryRowContext(ctx, `SELECT transport='tmux' AND pane_id=? AND runtime_state='running' AND runtime_pid=?
+			AND observed_provider_session_id=? FROM bindings`, pane, moved, session).Scan(&there)
+		if err == sql.ErrNoRows {
+			return false, nil
+		}
+		return there, err
+	})
+	if moved == pid {
+		t.Fatalf("agent %s was not started again", pid)
+	}
+	quit()
+	var exit []byte
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		var err error
+		if exit, err = os.ReadFile(status); os.IsNotExist(err) {
+			return false, nil
+		}
+		return err == nil, err
+	})
+	if got := strings.TrimSpace(string(exit)); got != "0" {
+		t.Fatalf("the moved agent ended with %s", got)
+	}
+}
+
+// installFixtureHost approves the fixture driver for one external pane whose
+// shell is shellPID, and then lets that pane start.
+func installFixtureHost(t *testing.T, ctx context.Context, dir, executable string, env []string, shellPID string) {
+	t.Helper()
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, body string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	socket, shell := filepath.Join(dir, "herdr.sock"), strings.TrimSpace(shellPID)
+	write("tmt-driver-herdr", herdrFixtureDriver, 0o700)
+	write("capabilities", `{"ok":{"protocols":[1],"kind":"host","name":"herdr","version":"0.0.0-test","ops":["caller","server","snapshot","publish","clear"],"paneId":{"prefix":"herdr-"},"target":"h{n}","callerEnv":["FIXTURE_HERDR_PANE"],"conditionalPublish":true}}`, 0o600)
+	write("marker", "null", 0o600)
+	write("caller", fmt.Sprintf(`{"ok":{"pane":{"id":"herdr-1","socket":%q,"shellPid":%s}}}`, socket, shell), 0o600)
+	write("server", fmt.Sprintf(`{"ok":{"server":{"socket":%q,"pid":%d,"startTime":"opaque"}}}`, socket, os.Getpid()), 0o600)
+	write("snapshot", fmt.Sprintf(`{"ok":{"panes":[{"id":"herdr-1","panePid":%s,"command":"sh","target":"h1","cwd":null,"agentName":null,"suggestedName":null,"marker":__MARKER__}]}}`, shell), 0o600)
+	installed, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: executable, Args: []string{"driver", "install", filepath.Join(dir, "tmt-driver-herdr"), "--yes"},
+		Env: env, Dir: dir, Timeout: 10 * time.Second, MaxOut: 4096})
+	if err != nil || installed.ExitCode != 0 {
+		t.Fatalf("install the fixture host driver: %+v, %v", installed, err)
+	}
+	write("ready", "", 0o600)
 }
 
 func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, rootKey, scope, fake, scenario string) string {

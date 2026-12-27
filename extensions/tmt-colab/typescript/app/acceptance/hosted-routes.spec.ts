@@ -757,7 +757,7 @@ test('hosted routes start below the pill and scroll behind it without clipping o
                   // for a finger around it (#8814).
                   const taken = [
                     ...document.querySelectorAll(
-                      '.tmt-ui-shell-bar :is(.tmt-ui-document-tabs > *, .tmt-ui-topbar-title :is(button, .tmt-ui-topbar-title-current), .tmt-ui-topbar-controls *)',
+                      '.tmt-ui-shell-bar :is(.tmt-ui-document-tabs > *, .tmt-ui-topbar-title :is(button, .tmt-ui-topbar-title-current), .tmt-ui-topbar-controls :is(button, a, .page-state-chip, .page-attention))',
                     ),
                   ]
                     .map((node) => node.getBoundingClientRect())

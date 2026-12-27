@@ -27,7 +27,7 @@ type terminalAnswer struct {
 	Reset      bool
 	Pane       string
 	Socket     string
-	Error      struct{ Code, Message string }
+	Error      struct{ Code, Message, Fix string }
 	Seen       []string
 }
 

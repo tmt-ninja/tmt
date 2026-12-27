@@ -268,6 +268,10 @@ for (const [name, pageStore, most] of [
         await block.click();
         await page.keyboard.press('End');
         await page.keyboard.type(' before');
+        // Stored, so the tab knows what one change can take here.
+        await expect
+          .poll(() => run(world, world.binaries.colab, ['page', 'read', made.pageId, '--json']))
+          .toContain('Anna before');
         const paste = (text: string) =>
           page.evaluate((text) => {
             const data = new DataTransfer();
@@ -320,6 +324,104 @@ for (const [name, pageStore, most] of [
       },
       undefined,
       { pageStore },
+    );
+  });
+
+// #9478: the page is there and takes keys before the serve told where it is stored, and so how much one
+// change can take.
+for (const inParts of [true, false])
+  test(`a large paste right after the page opened ${
+    inParts
+      ? 'is saved whole'
+      : 'says why it cannot be, with a serve that takes a change only whole'
+  }`, async () => {
+    await withWorld(
+      async (world) => {
+        const door = await startDoor(world, await freePort());
+        const anna = await pairBrowser(world, 'large-early');
+        const json = (...args: string[]) =>
+          JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
+        const made = json('page', 'create', '--title', 'Early', '--no-open') as {
+          pageId: string;
+          path: string;
+        };
+        json('block', 'insert', made.pageId, '--type', 'paragraph', '--text', 'Anna');
+        const answers: (() => void)[] = [];
+        let holds = true;
+        await anna.context.routeWebSocket(/\/sync/, (tab) => {
+          const server = tab.connectToServer();
+          tab.onMessage((message) => server.send(message));
+          server.onMessage((message) => {
+            const frame = (typeof message === 'string' ? JSON.parse(message) : {}) as {
+              type?: string;
+              bytes?: string;
+            };
+            if (!holds || frame.type !== 'page-joined') return tab.send(message);
+            const { changeBytes, ...joined } = JSON.parse(
+              Buffer.from(frame.bytes!, 'base64url').toString(),
+            ) as Record<string, unknown>;
+            const answer = { ...joined, ...(inParts && { changeBytes }) };
+            const bytes = Buffer.from(JSON.stringify(answer)).toString('base64url');
+            answers.push(() => tab.send(JSON.stringify({ ...frame, bytes })));
+          });
+        });
+        const page = await anna.context.newPage();
+        watch(world, page, 'Anna');
+        await page.goto(new URL(made.path, `${door.address}/`).href);
+        const blocks = page.locator('[data-block-id]');
+        await expect(blocks).toHaveText(['Anna']);
+        await expect.poll(() => answers.length).toBeGreaterThan(0);
+        await blocks.first().click();
+        await page.keyboard.press('End');
+        await page.keyboard.press('Enter');
+        await expect(blocks).toHaveCount(2);
+        const wanted = Array.from({ length: 14 }, (_, n) =>
+          `Part ${n} `.padEnd(5_000, `word ${n}, `),
+        );
+        await page.evaluate(
+          (text) => {
+            const data = new DataTransfer();
+            data.setData('text/plain', text);
+            document.activeElement!.dispatchEvent(
+              new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+            );
+          },
+          wanted.map((part) => part.trimEnd()).join('\n\n'),
+        );
+        await expect(page.getByText(/^Nothing was pasted/)).toHaveCount(0);
+        await expect(blocks).toHaveCount(15);
+        holds = false;
+        for (const answer of answers) answer();
+        const stored = () => {
+          const { blocks } = json('page', 'read', made.pageId) as {
+            blocks: Record<string, { deleted?: number; text?: { s: string } }>;
+          };
+          return Object.values(blocks)
+            .filter(({ deleted }) => deleted === undefined)
+            .map(({ text }) => text?.s ?? '');
+        };
+        if (inParts) {
+          await expect
+            .poll(
+              () =>
+                whole(
+                  stored(),
+                  wanted.map((part) => part.trimEnd()),
+                ),
+              { timeout: 20_000 },
+            )
+            .toBe(14);
+        } else {
+          await expect(
+            page.getByText(/It takes 7\d.* KB and one change here can take 63 KB/),
+          ).toBeVisible();
+          await expect(blocks).toHaveCount(2);
+          await page.keyboard.type('goes on');
+          await expect.poll(stored).toContain('goes on');
+        }
+      },
+      undefined,
+      { pageStore: true },
     );
   });
 

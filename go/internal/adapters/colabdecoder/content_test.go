@@ -107,7 +107,7 @@ func TestBlocksPageMetadata(t *testing.T) {
 	if err = decoder.Decode(&v); err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Cases) != 54 {
+	if len(v.Cases) != 59 {
 		t.Fatal(len(v.Cases))
 	}
 	for _, r := range v.Cases {
@@ -480,6 +480,11 @@ func TestAWriteBackSplitsTheMarksOfOneText(t *testing.T) {
 	if err != nil || len(updates) < 2 {
 		t.Fatal(len(updates), err)
 	}
+	// Every update makes a reader walk the formatted text again. Even with
+	// room for IDs and splits, 7,000 flag marks fit in five updates.
+	if len(updates) > 5 {
+		t.Fatalf("split 7,000 bold marks into %d updates", len(updates))
+	}
 	if d, _, err = contentDoc(inputs); err != nil {
 		t.Fatal(err)
 	}
@@ -507,7 +512,7 @@ func TestThePageIsValidAfterEachUpdateOfALargeChange(t *testing.T) {
 	}
 	page := func(most int) object {
 		blocks := object{}
-		var cards, tables []string
+		var topics, cards, tables []string
 		for n := range 24 {
 			if random.IntN(4) == 0 {
 				continue
@@ -517,7 +522,14 @@ func TestThePageIsValidAfterEachUpdateOfALargeChange(t *testing.T) {
 			if len(cards) > 0 && random.IntN(2) == 0 && kind > 0 {
 				b["parent"] = cards[random.IntN(len(cards))]
 			}
+			if len(topics) > 0 && kind == 0 {
+				b["parent"] = topics[random.IntN(len(topics))]
+			}
 			switch {
+			case n < 3 && kind < 3: // on the page itself, whatever is in it
+				b["type"], b["text"] = "topic", some(random.IntN(most), true)
+				b["parent"] = "root"
+				topics = append(topics, id(n))
 			case n < 8 && kind == 0:
 				b["type"] = "card"
 				cards = append(cards, id(n))

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 // The rule that an agent locks a block before it changes it, for the command and
@@ -61,7 +63,8 @@ func Siblings(blocks object, parent string) []string {
 }
 
 // lockedFor lists the blocks an op needs a lock on, before the batch itself
-// adds any: those it names, and for an insert the one it goes next to.
+// adds any: those it names or takes into a topic, and for an insert the one it
+// goes next to.
 func lockedFor(blocks object, ops []any, attachments object) []string {
 	needed := []string{}
 	added := map[string]bool{}
@@ -75,6 +78,16 @@ func lockedFor(blocks object, ops []any, attachments object) []string {
 		id, _ := op["id"].(string)
 		if op["op"] != "insert" {
 			need(id)
+			if op["op"] == "topic" {
+				// It takes these in, as a move would.
+				through, _ := op["through"].(string)
+				held, _ := colabschema.TopicHolds(blocks, id, through)
+				for _, held := range held {
+					if block, _ := blocks[held].(object); block["deleted"] == nil {
+						need(held)
+					}
+				}
+			}
 			if op["op"] != "move" {
 				continue
 			}

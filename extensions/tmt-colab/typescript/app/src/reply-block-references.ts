@@ -266,7 +266,7 @@ export function citesPageToken(value: string): boolean {
 export function blockLabel(block: BlockRecord): string {
   const line = block.text?.trim().split(/\s+/u).join(' ');
   if (!line) return block.type;
-  if (block.type === 'heading') return line;
+  if (block.type === 'heading' || block.type === 'topic') return line;
   const characters = Array.from(line);
   return characters.length > 40 ? `${characters.slice(0, 40).join('')}…` : line;
 }

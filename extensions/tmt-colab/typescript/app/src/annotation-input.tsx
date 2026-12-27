@@ -1,12 +1,13 @@
 import { askMountUrl } from './short-links.js';
 import type { FromPage } from './thread-records.js';
 import './annotation-composer.css';
-import type { ComposerConnectionPresentation } from './router.js';
+import type { ComposerConnectionPresentation } from './page-notices.js';
 import { ConversationPresentation } from './components/conversation-presentation.js';
 import { attachmentInputHandlers, useAttachmentDropTarget } from './attachment-drop.js';
 import { BrowserAction, BrowserIconAction, type BrowserActionProps } from '@tmt/browser-ui/react';
 import { BrowserChatComposer } from '@tmt/browser-ui/chat';
 import { ArrowUp } from 'lucide-react';
+import { BoardButton } from './board/button.js';
 import {
   Fragment,
   useCallback,
@@ -48,7 +49,7 @@ import { CommentSendFailures } from './comment-send-failures.js';
 import { NoticeLine } from './components/notice-line.js';
 import { filesNamed, rememberEchoMessage } from './message-attachments.js';
 import type { AskBinding, PageAsk } from './ask-panel.js';
-import type { ThreadBinding } from './thread-store.js';
+import type { CommentBinding } from './thread-store.js';
 import { MessageEchoContext, messageEcho, type MessageEcho } from './message-echo.js';
 import { captureConversation } from './thread-store.js';
 import { copiedMessage, PendingMessageContext } from './draft-store.js';
@@ -122,7 +123,7 @@ export function AnnotationInput({
   /** A Work page's Chat opened on a page under it: the page each turn was said on (#7314). */
   fromPage?: FromPage;
   binding?: AskBinding;
-  discussion?: ThreadBinding;
+  discussion?: CommentBinding;
   anchor: ThreadAnchor | null;
   thread?: ThreadView;
   asks: readonly PageAsk[];
@@ -468,7 +469,7 @@ export function AnnotationInput({
     setError(undefined);
     let stage: MessageSendStage = 'admission';
     let ownsSend = false;
-    let origin: Awaited<ReturnType<ThreadBinding['create']>> | undefined;
+    let origin: Awaited<ReturnType<CommentBinding['create']>> | undefined;
     let echoed: MessageEcho | undefined;
     let awaitingRetention: string | undefined;
     let failedReference: MessageSendReference | undefined;
@@ -631,7 +632,7 @@ export function AnnotationInput({
             from,
           )
         : chat
-          ? await discussion!.createChat(captured.value, attach, from)
+          ? await discussion!.createChat!(captured.value, attach, from)
           : await discussion!.create(captured.value, captured.anchor, attach);
       if (retained) void pendingMessages?.clear(retained).catch(() => {});
       if (retention === 'failed') {
@@ -917,7 +918,20 @@ export function AnnotationInput({
     );
   const toolbar = (sendAction?: ReactNode) => (
     <MessageToolbar
-      attach={discussion?.attachments && <AttachButton draft={files} disabled={!attachable} />}
+      attach={
+        discussion?.attachments && (
+          <>
+            <AttachButton draft={files} disabled={!attachable} />
+            <BoardButton
+              chat={chat}
+              thread={thread}
+              page={discussion.scope?.pageId}
+              draft={files}
+              disabled={!attachable}
+            />
+          </>
+        )
+      }
       send={sendAction}
       asked={asked}
       candidates={agents}

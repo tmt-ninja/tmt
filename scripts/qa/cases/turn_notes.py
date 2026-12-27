@@ -1,4 +1,4 @@
-"""QA-304, QA-305 and QA-306: what an agent writes between its steps is in the chat of the person who asked, while it works and afterwards."""
+"""QA-304 to QA-308: what an agent writes between its steps is in the chat of the person who asked, while it works and afterwards."""
 import json, os, re, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from world import Board, main, until
@@ -229,6 +229,51 @@ def unwatched(provider):
     return run
 
 
+def once(provider):
+    def run(w):
+        """Another agent asks alone. With "Everyone" its answer is in the chat once."""
+        start(w, provider, 2)
+        w.must('identity', 'create', 'colleague')
+        with open(f'{w.home}/report', 'w') as told:
+            told.write('ask\n' + SAYS + '\n')
+        board = chat(w)
+        w.must('talk', 'worker', 'ask-other', '--identity', 'colleague', '--detach')
+        ended(w, 1)
+        for opened in ('in the open chat', 'on a board that is opened later'):
+            if opened != 'in the open chat':
+                board = chat(w)
+            until('the answer', lambda: SAYS in chat_text(board), 10)
+            time.sleep(2)  # The reply that Core records comes with the last text or just after it.
+            text = chat_text(board)
+            w.check(text.count(SAYS) == 1 and text.count('→ worker') == 1, f'{opened}: the answer is there once', text)
+            board.close()
+    return run
+
+
+def states(provider):
+    def run(w):
+        """The person asks, and a second message joins the running turn. Both end with it."""
+        start(w, provider, 4)
+        board = chat(w)
+        for number, name in enumerate(('ask-first', 'ask-second')):
+            until('the step before', lambda: sum('Step' in text for text in happened(w)) >= number, 20)
+            time.sleep(.2)
+            board.send(name + ' please', .1)
+            board.send('\r', .1)
+        ended(w, 1)
+        w.check(len(w.turns()) == 2, 'both messages went into one turn', w.turns())
+        for opened in ('in the open chat', 'on a board that is opened later'):
+            if opened != 'in the open chat':
+                board = chat(w)
+            end, text = time.time() + 8, ''
+            while time.time() < end and text.count('↩ answered') != 2:
+                time.sleep(.2)
+                text = chat_text(board)
+            w.check(text.count('↩ answered') == 2 and '\n  ✓ delivered' not in text, f'{opened}: both messages are answered', text)
+            board.close()
+    return run
+
+
 if __name__ == '__main__':
     main({
         'into-others-claude': filtered('claude', True),
@@ -246,6 +291,10 @@ if __name__ == '__main__':
         'joined-others-codex': joined_others('codex'),
         'long-claude': long('claude'),
         'long-codex': long('codex'),
+        'once-codex': once('codex'),
+        'once-claude': once('claude'),
+        'states-codex': states('codex'),
+        'states-claude': states('claude'),
         'unwatched-claude': unwatched('claude'),
         'unwatched-codex': unwatched('codex'),
     }, __doc__)

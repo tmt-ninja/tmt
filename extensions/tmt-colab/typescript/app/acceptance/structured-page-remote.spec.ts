@@ -201,8 +201,8 @@ for (const task of ['heading actions', 'annotation'] as const)
         await expect
           .poll(() => cli(['block', 'get', created.pageId, id!]).block.props.progress)
           .toBe('off');
-        // The same menu marks the H2 as a topic (#7243): it asks first, and the dialog is reached
-        // and answered from the keys alone; removing the mark asks nothing.
+        // The same menu makes the H2 a topic (#7243, #9479): neither way asks
+        // anything.
         const pick = async (action: string) => {
           await expect(heading).toBeFocused();
           await page.keyboard.press('Shift+F10');
@@ -216,20 +216,15 @@ for (const task of ['heading actions', 'annotation'] as const)
           await page.keyboard.press('Enter');
         };
         await pick('topic-on');
-        const ask = page.getByRole('dialog', { name: 'Mark “Details” as a topic?' });
-        await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
-        await page.keyboard.press('Tab');
-        await expect(ask.getByRole('button', { name: 'Mark as topic' })).toBeFocused();
-        await page.keyboard.press('Enter');
-        await expect(ask).toHaveCount(0);
+        await expect(page.getByRole('dialog')).toHaveCount(0);
         await expect
-          .poll(() => cli(['block', 'get', created.pageId, id!]).block.props.topic)
-          .toBe(true);
+          .poll(() => cli(['block', 'get', created.pageId, id!]).block.type)
+          .toBe('topic');
         await pick('topic-off');
         await expect(page.getByRole('dialog')).toHaveCount(0);
         await expect
-          .poll(() => cli(['block', 'get', created.pageId, id!]).block.props.topic)
-          .toBeUndefined();
+          .poll(() => cli(['block', 'get', created.pageId, id!]).block.type)
+          .toBe('heading');
         // Sections follow the page's own blocks at once (#6687), here and in another tab of the
         // owner: the heading that is not progress leaves the count.
         const other = await browser.context.newPage();

@@ -1,16 +1,16 @@
 package serve
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"strconv"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
@@ -25,28 +25,16 @@ const pageStoreProtocol = "colab-page-store-v1"
 // offerPage asks a tab to join its page, once it has what was signed so far.
 // A tab that has the page from a former serve also hears that there is none.
 func (p *peer) offerPage(sc scope) error {
+	if err := p.offerBoards(sc); err != nil {
+		return err
+	}
 	if !p.pageStore {
 		return nil
 	}
 	return p.send(sc, "page-ready", object{"on": p.server.owner.Pages != nil})
 }
 
-// pageJoined answers a join. A page without a store of its own has only Stored
-// false, and the tab goes on with the signed updates.
-type pageJoined struct {
-	Stored   bool                        `json:"stored"`
-	Revision uint64                      `json:"revision,omitempty"`
-	Last     uint64                      `json:"last,omitempty"`
-	Known    bool                        `json:"known,omitempty"`
-	Page     *colabschema.PageState      `json:"page,omitempty"`
-	Missed   []colabschema.AppliedChange `json:"missed,omitempty"`
-	Earlier  bool                        `json:"earlier,omitempty"` // it may ask for what left the page
-	// ChangeBytes is the most that a change may take in parts, for a tab that may
-	// change the page. A tab sends a change whole to a serve that does not say it.
-	ChangeBytes int `json:"changeBytes,omitempty"`
-	// Splits says that a change may have a split, and Follows.
-	Splits bool `json:"splits,omitempty"`
-}
+type pageJoined = sharepage.PageJoined
 
 type joinedPage struct {
 	page *pageowner.Page
@@ -78,7 +66,7 @@ func (p *peer) joinPage(ctx context.Context, f frame) error {
 	}
 	now := time.Now()
 	owner, err := s.owner.Pages.Open(ctx, f.Page, now)
-	if errors.Is(err, pagestore.ErrNoPage) || errors.Is(err, pageowner.ErrStopped) {
+	if errors.Is(err, colabpage.ErrNoPage) || errors.Is(err, pageowner.ErrStopped) {
 		return none()
 	}
 	if err != nil {
@@ -133,9 +121,9 @@ func (p *peer) changePage(ctx context.Context, f frame) error {
 		return colabstore.ErrDenied
 	}
 	defer p.server.admitted.Done()
-	c, err := pageChange(raw)
+	c, err := sharepage.PageChange(raw)
 	if err != nil {
-		return err
+		return colabstore.ErrInvalid
 	}
 	if p.device.RemoteOwner() {
 		err = remoteOwnerChange(c)
@@ -155,18 +143,6 @@ func (p *peer) changePage(ctx context.Context, f frame) error {
 		return err
 	}
 	return p.send(f.scope, "page-refused", refusal)
-}
-
-// pageChange reads a change. As structuredEdit does: duplicate keys were
-// rejected before, and the schema takes a number only as it was written.
-func pageChange(raw json.RawMessage) (c colabschema.PageChange, err error) {
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	d.UseNumber()
-	if d.Decode(&c) != nil || c.Number == 0 {
-		return c, colabstore.ErrInvalid
-	}
-	return c, nil
 }
 
 func (s *Server) attribution() object {
@@ -192,8 +168,12 @@ func (s *Server) changeRefused(c colabschema.PageChange, err error) (object, err
 		refusal["code"] = "COLAB_INVALID"
 	case errors.Is(err, colabstore.ErrCapacity):
 		refusal["code"] = "COLAB_CAPACITY"
+	case errors.Is(err, colabpage.ErrFrozen):
+		refusal["code"] = shareFrozen
 	case errors.Is(err, pageowner.ErrShared):
 		refusal["code"] = sharedCode
+	case errors.Is(err, pageowner.ErrTopic):
+		refusal["code"] = topicCode
 	default:
 		s.owner.Pages.Report(err)
 	}

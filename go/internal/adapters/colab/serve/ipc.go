@@ -16,11 +16,11 @@ import (
 	"slices"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -328,6 +328,9 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 	if err != nil {
 		return nil, err
 	}
+	if topicOf(v) != nil && slices.Contains([]string{"page.share", "page.archive"}, m.Operation) {
+		return nil, pageowner.ErrTopic // it can only be brought back or deleted
+	}
 	narrowed := m.Operation == "page.share" && slices.ContainsFunc(catalog.Pages, func(p colabstore.CatalogPage) bool {
 		return p.ID == m.Page && (p.Sharing == "public" || p.Sharing == "link" && fields["mode"] == "private")
 	})
@@ -531,7 +534,7 @@ func (s *Server) nameEdit(ctx context.Context, base *colabstore.PageSnapshot, ag
 		return
 	}
 	if to, err := now.ContentRevision(); err == nil {
-		s.owner.Pages.Edited(base.Authority.Page, from, to, pagestore.Who{Name: agent, Agent: true})
+		s.owner.Pages.Edited(base.Authority.Page, from, to, colabpage.Who{Name: agent, Agent: true})
 	}
 }
 

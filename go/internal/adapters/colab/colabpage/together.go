@@ -1,4 +1,4 @@
-package pagestore
+package colabpage
 
 import "sync"
 

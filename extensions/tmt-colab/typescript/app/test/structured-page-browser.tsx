@@ -27,6 +27,7 @@ import { destination, id as fixtureId } from './ask-fixtures.js';
 import { PageFactsProvider } from '../src/page-facts.js';
 import { StructuredPage } from '../src/structured-page.js';
 import { resendStale, SaveOutcomeUnknown, SaveRefused } from '../src/save.js';
+import { topicCodes } from '../src/topics.js';
 import { useBlockEditing } from '../src/use-block-editing.js';
 import { useMockupMount } from '../src/use-page-renderer.js';
 import {
@@ -266,6 +267,39 @@ const TOPICS_PAGE: BlockRecord[] = [
   pos: String.fromCharCode(66 + index),
   deleted: false,
 }));
+
+const OWNER_ID = '50000000-0000-4000-8000-000000000001';
+/** The same page with its topic as a block that holds what was under it (#9479), a card in it, and
+ * an archived one at the end. */
+const TOPIC_BLOCKS_PAGE: BlockRecord[] = [
+  ...TOPICS_PAGE.map((block): BlockRecord =>
+    block.id === 'billing'
+      ? {
+          ...block,
+          type: 'topic',
+          props: { code: 'T-8F4A', owner: { id: OWNER_ID, name: 'design-agent' } },
+        }
+      : ['invoice', 'audit'].includes(block.id)
+        ? { ...block, parent: 'billing' }
+        : block,
+  ),
+  ...[
+    { id: 'box', type: 'card', parent: 'billing', props: { title: 'Notes' } },
+    { id: 'deep', type: 'paragraph', parent: 'box', props: {}, text: 'Two levels down.' },
+    {
+      id: 'old',
+      type: 'topic',
+      parent: 'root',
+      props: { code: 'T-1C2D', archived: { at: Date.UTC(2026, 11, 26, 12), by: 'Ben' } },
+      text: 'Earlier plan',
+    },
+  ].map((block): BlockRecord => ({
+    ...block,
+    type: block.type as BlockRecord['type'],
+    pos: 'z',
+    deleted: false,
+  })),
+];
 
 /** Every kind of block a key can meet, one after the other (#9057). */
 const KEYS_PAGE = (
@@ -730,6 +764,7 @@ export function mount(
     | 'keys'
     | 'long'
     | 'topics'
+    | 'topic-blocks'
     | 'charts'
     | 'diagrams'
     | 'unsupported-diagram'
@@ -799,15 +834,17 @@ export function mount(
               ? LISTS_PAGE
               : content === 'topics'
                 ? TOPICS_PAGE
-                : content === 'charts'
-                  ? CHARTS_PAGE
-                  : content === 'diagrams'
-                    ? DIAGRAMS_PAGE
-                    : content === 'unsupported-diagram'
-                      ? DIAGRAMS_PAGE.filter((block) => block.id === 'other')
-                      : content.startsWith('empty')
-                        ? []
-                        : start;
+                : content === 'topic-blocks'
+                  ? TOPIC_BLOCKS_PAGE
+                  : content === 'charts'
+                    ? CHARTS_PAGE
+                    : content === 'diagrams'
+                      ? DIAGRAMS_PAGE
+                      : content === 'unsupported-diagram'
+                        ? DIAGRAMS_PAGE.filter((block) => block.id === 'other')
+                        : content.startsWith('empty')
+                          ? []
+                          : start;
   if (options.mockup) {
     const props = options.mockup;
     blocks = blocks.map((b) => (b.id === 'mock' ? { ...b, props } : b));
@@ -1582,8 +1619,6 @@ export function mount(
       mention,
       pickMention,
       hoverMention,
-      topicAsk,
-      answerTopic,
       settle,
     } = useBlockEditing(
       view.records,
@@ -1656,8 +1691,6 @@ export function mount(
             onAuthor={author}
             turning={turning}
             onTurnIntoQuestion={turnedIntoQuestion}
-            topicAsk={topicAsk}
-            onAnswerTopic={answerTopic}
             onQuestionEdit={questionEdit}
             {...(content === 'spec' && {
               mountMockup,
@@ -1697,6 +1730,8 @@ export function mount(
             onOpenFirstPicker={openFirstPicker}
             failedFirstText={failedFirstText}
             readonly={content === 'empty-reader' || blocked}
+            topicCodes={content === 'topic-blocks' ? topicCodes(view.records) : undefined}
+            onCopyTopicReference={content === 'topic-blocks' ? () => undefined : undefined}
             onMove={move}
             mention={mention}
             onPickMention={pickMention}

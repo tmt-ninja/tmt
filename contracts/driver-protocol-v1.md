@@ -94,10 +94,18 @@ driver that runs past its operation's deadline.
 |---|---|---|
 | `capabilities` | 1 s | 4 KiB |
 | `caller`, `server`, `resolve-target`, `publish`, `clear`, `focus` | 1 s | 4 KiB |
-| `snapshot`, `probe`, `capture` | 2 s | 1 MiB |
+| `snapshot`, `probe`, `capture`, `layout` | 2 s | 1 MiB |
 | `input`, `prompt`, `name-agent` | 2 s | 4 KiB |
 
 Requests are at most 1 MiB.
+
+**Asked again for a start:** `tmt run` and `tmt resume` cannot do without the
+caller's pane. To find it, they ask any driver's `caller`, `server` and
+`snapshot` again when it was late or answered `failed`, for at most 5 seconds in
+all. Each call keeps its own deadline. Every other answer stands, also
+`{"pane": null}`. These three operations only read, so a driver must allow them to
+be repeated. After 5 seconds nothing is launched: the refusal is `PANE_NOT_FOUND`
+and gives the command to run again.
 
 **Member names:** members are camelCase. Both sides ignore members they don't
 know. A protocol-1 addition is therefore optional by construction; a new
@@ -286,6 +294,44 @@ A `Pane`:
   template a user edited so that it leaves no mark gives a pane `--close` leaves
   open, with a next step.
 - **Text:** all text is free of control characters.
+
+### `layout`
+
+Optional. Reads how the panes of one server are arranged, and changes nothing.
+
+- **Request:** `{"socket"}`.
+- **Answer:** `{"serverId": "…" | null, "sessions": [Session]}`, in the order a person sees.
+
+A `Session`:
+
+```json
+{"id": "s1", "name": "work", "detached": ["rex_04"], "windows": [
+  {"id": "w1", "name": "team", "active": true, "focused": "rex_01", "zoomed": false,
+   "root": {"split": "columns", "ratio": 0.37, "first": {"pane": "rex_01"}, "second": {"pane": "rex_02"}},
+   "floating": ["rex_03"]}]}
+```
+
+- **`root`:** a tree. A cell is one pane, or a split of exactly two cells. `columns` puts `first`
+  left, `rows` puts it on top. `ratio` is the share of `first`, more than 0 and less than 1. A
+  tree is at most 64 splits deep. `root` is `null` for a window with only floating panes.
+- **`floating`:** panes that lie over the tree, frontmost first.
+- **`focused`:** a pane of this window, or `null`. `zoomed` says that it fills the window. At
+  most one window of a session is `active`.
+- **`detached`:** optional. Panes that run in this session and in no window.
+- **Whole or an error.** A driver that cannot read a part, or whose answer would pass the bound,
+  answers with an error and never with less than there is: a save made from a short answer
+  would lose members. A pane that is no terminal is left out, and its split with it; a window
+  without a terminal is left out too. Neither makes the answer a short one.
+- **One place.** Core refuses an answer in which a session, window or pane ID appears twice, in
+  a tree, among the floating panes or among the detached ones. There are at most 4096 of each.
+- **IDs and names.** Pane IDs follow the declared syntax. Other IDs are 1–64 of `0-9`, `a-z`,
+  `_` and `-`. Names are display text of at most 256 bytes without control characters; they
+  may be empty and need not differ.
+- **`serverId`:** a driver gives it only when its host promises both: the ID is the same after a
+  restart of the server, and a pane then has the same ID as before, which no other pane ever
+  gets. Core may then use a saved pane ID after a restart. Without it, a pane ID from before a
+  restart means nothing. Another `serverId` on the same socket is another server: saved
+  pane IDs mean nothing there, and the saved members stay owed.
 
 ### `probe`
 
@@ -962,7 +1008,12 @@ checks, one handoff request and one TERM. A detached worker records the
 operation turn, asks for the handoff when the conversation will change, and stops the old
 agent. The launcher that ran that agent sees it end, claims the operation and runs the
 ordinary `tmt resume` in its place, so the pane, folder and environment stay. The worker
-never types into a pane. When no launcher is left, the built-in host relaunches the
+never types into a pane. A launcher runs for as
+long as its agent, so an update can leave it with a store that it cannot read: it then asks the
+installed `tmt` to claim the operation (`__member-take-over <identity-id> <pid> <start>`, which
+answers the words of the resume as one JSON array) and runs that. For a tmux launcher that ended
+without a claim, the worker starts the agent in the place of the pane's shell, only when that same
+shell is at its prompt with nothing below it; a new shell follows the agent. When no launcher is left, the built-in host relaunches the
 member's own terminal, a host with a launch template opens a pane, and any other host
 fails with the command to run. An agent that the TERM did not end within the stop's 10 seconds
 has 20 more: when it ends in them the restart goes on, else it fails and names the command

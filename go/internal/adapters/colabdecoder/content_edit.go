@@ -49,8 +49,9 @@ const itemBytes = 64
 // valid: a browser takes each update by itself and stops at a page with half a
 // block, or with a block in one that is not there (#9118).
 func patchBlocks(m *crdt.YMap, before, after object) ([]mutation, error) {
+	const deepest = 4 // a row of a table of a card of a topic
 	depth := func(all object, id string) (n int) {
-		for n < 3 && all[id] != nil {
+		for n < deepest && all[id] != nil {
 			id, _ = asObject(all[id])["parent"].(string)
 			n++
 		}
@@ -58,9 +59,13 @@ func patchBlocks(m *crdt.YMap, before, after object) ([]mutation, error) {
 	}
 	// What holds others comes before them, and goes or changes its type after
 	// they left.
+	archived := func(b object) bool { return b["type"] == "topic" && asObject(b["props"])["archived"] != nil }
 	rank := func(id string) int {
 		was, is := asObject(before[id]), asObject(after[id])
-		if was != nil && was["type"] != is["type"] && (was["type"] == "card" || was["type"] == "table") {
+		if is != nil && archived(is) && !archived(was) {
+			return deepest + 1 // it holds nothing any more
+		}
+		if was != nil && was["type"] != is["type"] && (was["type"] == "topic" || was["type"] == "card" || was["type"] == "table") {
 			return 10 - depth(before, id)
 		}
 		return depth(after, id)
@@ -212,6 +217,14 @@ func patchText(text *crdt.YText, old, next object) []mutation {
 	}
 	slices.Sort(names)
 	for _, name := range names {
+		// Applying each update walks the formatted text again. A new flag
+		// only opens and closes a range (true/null), with no previous value
+		// to restore. Estimate 32 bytes per end for the V1 origins and
+		// framing. Packing still leaves half the update for splits.
+		overhead := itemBytes
+		if len(had[name]) == 0 && colabschema.IsFlagMark(name) {
+			overhead = 32
+		}
 		changes := changedSpans(had[name], want[name], left, len(a)-right, len(b)-right)
 		for len(changes) > 0 {
 			var delta []crdt.Delta
@@ -225,7 +238,7 @@ func patchText(text *crdt.YText, old, next object) []mutation {
 				at = offsets[c.to]
 				delta = append(delta, crdt.Delta{Op: crdt.DeltaOpRetain, Retain: at - offsets[c.from], Attributes: crdt.Attributes{name: c.value}})
 				// A mark is two structs, one at each end, that both name its value.
-				size += 2 * (itemBytes + len(name) + len(appendJSON(nil, c.value)))
+				size += 2 * (overhead + len(name) + len(appendJSON(nil, c.value)))
 			}
 			ops = append(ops, mutation{size: size, apart: true, apply: func(tx *crdt.Transaction) { text.ApplyDelta(tx, delta) }})
 		}

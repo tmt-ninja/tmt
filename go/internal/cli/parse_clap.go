@@ -117,6 +117,7 @@ var clapHiddenUsage = map[string]string{
 	"__allowance":                   "[OPTIONS] <provider>",
 	"__flush":                       "[OPTIONS] <log-id>",
 	"__member-operation":            "[OPTIONS] <identity-id> <operation-id>",
+	takeOverCommand:                 "[OPTIONS] <identity-id> <pid> <start>",
 	"__pty-serve":                   "[OPTIONS] <directory> <id> <cols> <rows> <program>...",
 	"__reply-notice-worker":         "[OPTIONS] <batch-id> <log-id>",
 	"__request-observer":            "[OPTIONS] <request-id>",

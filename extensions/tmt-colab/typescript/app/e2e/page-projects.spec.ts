@@ -273,18 +273,10 @@ for (const width of [1440, 390])
     await (await pageAction(page.locator('#ask-page-fixture'), 'Projects…')).click();
     const picker = page.locator('dialog[open]:has([role="menuitemcheckbox"])');
     await expect(picker).toBeVisible();
-    // The floating desktop rail leaves room below More. The phone bar still flips the picker up.
+    // More is in the heading at both widths. The picker starts just below its trigger.
     const more = (await moreAction(page).boundingBox())!;
-    if (width === 1440) {
-      await expect.poll(async () => (await picker.boundingBox())!.y).toBe(more.y + more.height);
-    } else {
-      await expect
-        .poll(async () => {
-          const placed = (await picker.boundingBox())!;
-          return placed.y + placed.height;
-        })
-        .toBeLessThanOrEqual(more.y + 2);
-    }
+    await expect.poll(async () => (await picker.boundingBox())!.y).toBe(more.y + more.height);
+    await expect(picker).toBeInViewport({ ratio: 1 });
     const box = (await picker.boundingBox())!;
     expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(more.x + more.width + 2);
@@ -453,19 +445,21 @@ test('a viewer who cannot write projects sees no labels, Projects… or Pin', as
   await expect(page.locator('.page-meta-owner')).toHaveCount(0);
   await page.getByRole('button', { name: 'More', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Projects…' })).toHaveCount(0);
-  await expect(page.getByRole('menuitem', { name: /^(Pin to top|Unpin)$/ })).toHaveCount(0);
+  await expect(
+    page.getByRole('menuitem', { name: /^(Pin to Home|Unpin from Home|Pin to top|Unpin)$/ }),
+  ).toHaveCount(0);
 });
 
 for (const width of [1440, 390])
   test(`More pins and unpins the page at ${width}`, async ({ page }) => {
     const header = await open(page, width);
-    // Pin left the page header for the page menu (#6652).
+    // Only the Home pin changes the stored page list.
     await expect(header.locator('.page-header-pin')).toHaveCount(0);
-    await (await pageAction(header, text.pageList.pinItem)).click();
+    await (await pageAction(header, 'Pin to Home')).click();
     await expect
       .poll(async () => (await pins(page)).map((request) => request.pinned))
       .toEqual([true]);
-    await (await pageAction(header, text.pageList.unpinItem)).click();
+    await (await pageAction(header, 'Unpin from Home')).click();
     await expect
       .poll(async () => (await pins(page)).map((request) => request.pinned))
       .toEqual([true, false]);
@@ -494,7 +488,7 @@ test('More says why a pin was refused, keeps the page unpinned, and hides Pin wh
       };
     });
   const beforeNotice = await layout();
-  await (await pageAction(host, text.pageList.pinItem)).click();
+  await (await pageAction(host, 'Pin to Home')).click();
   const notice = page.locator('.page-pin-notice [role="alert"]');
   await expect(notice).toBeVisible();
   await expect(notice).toContainText(text.pageList.pinFull);
@@ -514,21 +508,19 @@ test('More says why a pin was refused, keeps the page unpinned, and hides Pin wh
     'role',
     'alert',
   );
-  await pageAction(host, text.pageList.pinItem);
-  await expect(
-    page.getByRole('menuitem', { name: text.pageList.unpinItem, exact: true }),
-  ).toHaveCount(0);
+  await pageAction(host, 'Pin to Home');
+  await expect(page.getByRole('menuitem', { name: 'Unpin from Home', exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
   expect((await pins(page)).map((request) => request.pinned)).toEqual([true]);
   // A successful retry uses the unchanged pin state and clears the readable refusal.
-  await (await pageAction(host, text.pageList.pinItem)).click();
+  await (await pageAction(host, 'Pin to Home')).click();
   await expect(notice).toHaveCount(0);
-  await pageAction(host, text.pageList.unpinItem);
+  await pageAction(host, 'Unpin from Home');
   await page.keyboard.press('Escape');
   expect((await pins(page)).map((request) => request.pinned)).toEqual([true, true]);
 
   await open(page, 390, 'light', { pinFail: 'CAPACITY' });
-  await (await pageAction(host, text.pageList.pinItem)).click();
+  await (await pageAction(host, 'Pin to Home')).click();
   await expect(notice).toBeVisible();
   await notice.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(notice).toHaveCount(0);
@@ -536,7 +528,7 @@ test('More says why a pin was refused, keeps the page unpinned, and hides Pin wh
   expect(await layout()).toEqual(beforeNotice);
 
   await open(page, 390, 'light', { pinFail: 'CAPACITY' });
-  await (await pageAction(host, text.pageList.pinItem)).click();
+  await (await pageAction(host, 'Pin to Home')).click();
   await expect(notice).toBeVisible();
   await run(page, 'navigateHome');
   await expect(notice).toHaveCount(0);
@@ -544,5 +536,7 @@ test('More says why a pin was refused, keeps the page unpinned, and hides Pin wh
   await open(page, 1440);
   await run(page, 'archive');
   await page.getByRole('button', { name: 'More', exact: true }).click();
-  await expect(page.getByRole('menuitem', { name: /^(Pin to top|Unpin)$/ })).toHaveCount(0);
+  await expect(
+    page.getByRole('menuitem', { name: /^(Pin to Home|Unpin from Home|Pin to top|Unpin)$/ }),
+  ).toHaveCount(0);
 });

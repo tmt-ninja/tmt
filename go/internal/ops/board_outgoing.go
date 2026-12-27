@@ -132,11 +132,9 @@ type sendOutcome struct {
 
 // outgoingEntry is one send in the session.
 type outgoingEntry struct {
-	ticket    sendTicket
-	startedMS uint64
-	outcome   *sendOutcome
-	// leadIn is the question that opened this send's group.
-	leadIn         *convReply
+	ticket         sendTicket
+	startedMS      uint64
+	outcome        *sendOutcome
 	feedback       deliveryFeedback
 	clock          *feedbackClock
 	sendingShownMS *uint64
@@ -180,9 +178,6 @@ func (e *outgoingEntry) requestIs(request string) bool {
 
 func (e *outgoingEntry) bytes() int {
 	size := len(e.ticket.text)
-	if e.leadIn != nil {
-		size += len(e.leadIn.body)
-	}
 	return size
 }
 
@@ -422,41 +417,8 @@ func (s *convSession) outgoingBytes() int {
 	return total
 }
 
-// correlate places an incoming question or a reply to one of this
-// session's sends.
+// correlate places a reply to one of this session's sends.
 func (s *convSession) correlate(incoming *convReply) {
-	question := incoming != nil && incoming.key != nil && incoming.key.kind == exchangeQuestion
-	if question && incoming.acquired && s.beforeSend != nil && sameReplySource(*s.beforeSend, *incoming) {
-		changed := s.beforeSend.body != incoming.body || !s.beforeSend.acquired
-		reply := *incoming
-		s.beforeSend, s.reply = &reply, &reply
-		if changed {
-			s.stale = true
-		}
-		return
-	}
-	if question {
-		var held *convReply
-		if s.tail != nil && sameReplySource(*s.tail, *incoming) {
-			held = s.tail
-		}
-		for _, entry := range s.outgoing {
-			if held == nil && entry.leadIn != nil && sameReplySource(*entry.leadIn, *incoming) {
-				held = entry.leadIn
-			}
-		}
-		if held != nil {
-			if incoming.acquired && (held.body != incoming.body || !held.acquired) {
-				*held = *incoming
-				if s.reply != nil && sameReplySource(*s.reply, *incoming) {
-					reply := *incoming
-					s.reply = &reply
-				}
-				s.stale = true
-			}
-			return
-		}
-	}
 	if incoming == nil || !incoming.acquired || !incoming.source || incoming.key == nil {
 		return
 	}
@@ -524,11 +486,6 @@ func (s *convSession) observeCaptures() {
 				changed = true
 			}
 		}
-		// A read that began before the handover can arrive after it. What the
-		// agent has got does not go back to waiting.
-		if accepted.messageState.handedOver() && send.messageState.waits() {
-			continue
-		}
 		if !optionalFeedbackEqual(accepted.messageState, send.messageState) || accepted.working != send.working {
 			accepted.messageState, accepted.canSendNow, accepted.working = send.messageState, send.canSendNow, send.working
 			entry.clock = nil
@@ -539,6 +496,28 @@ func (s *convSession) observeCaptures() {
 	s.trimOutgoing()
 	if changed {
 		s.stale = true
+	}
+}
+
+// keepHandedOver: a read that began before the handover can arrive after it.
+// What the agent has got does not go back to waiting, nor to Send now.
+func (s *convSession) keepHandedOver(sent []restoredSend) {
+	for index := range sent {
+		send := &sent[index]
+		if !send.messageState.waits() {
+			continue
+		}
+		for _, held := range s.sent {
+			if held.request == send.request && held.messageState.handedOver() {
+				send.messageState, send.canSendNow, send.working = held.messageState, held.canSendNow, held.working
+			}
+		}
+		for _, entry := range s.outgoing {
+			if entry.requestIs(send.request) && entry.outcome.accepted != nil && entry.outcome.accepted.messageState.handedOver() {
+				accepted := entry.outcome.accepted
+				send.messageState, send.canSendNow, send.working = accepted.messageState, accepted.canSendNow, accepted.working
+			}
+		}
 	}
 }
 
@@ -588,6 +567,13 @@ func (a *boardApp) observeSent(request string, detail any) {
 		}
 	}
 	for _, session := range a.conversation.sessions {
+		// Send now is offered from here until the chat is read again.
+		for index := range session.sent {
+			if send := &session.sent[index]; send.request == request {
+				send.messageState, send.canSendNow, send.working = messageState(detail), canSendNow(detail), isWorking(detail)
+				session.stale = true
+			}
+		}
 		for _, entry := range session.outgoing {
 			if entry.requestIs(request) && entry.outcome.accepted != nil {
 				accepted := entry.outcome.accepted

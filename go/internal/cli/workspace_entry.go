@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
@@ -67,35 +68,29 @@ func (app application) workspaceReport(ctx context.Context, root home.Root, inv 
 	if !hostSet && !socketSet && inv.path[1] == "restore" {
 		return app.runLayoutOnlyRestore(ctx, root, inv, stderr)
 	}
-	builtin, implicit := hostSet, false
-	if !hostSet && !socketSet {
-		selection, failure := app.externalFocusSelection(ctx, root)
+	if server := workspace.SavedServer(root, socket); inv.path[1] == "restore" && server.Host != "tmux" {
+		if inv.has("layout-only") {
+			return layoutOnlyElsewhere(inv, server.Host)
+		}
+		// A host with a driver opens panes; only tmux takes a whole layout.
+		inv.options = maps.Clone(inv.options)
+		inv.options["socket"], inv.options["host"] = server.Socket, server.Host
+		return app.runWorkspaceOpen(ctx, root, inv, stderr)
+	}
+	builtin, implicit := inv.options["host"] == "pty", false
+	if inv.path[1] != "restore" && !builtin {
+		server, failure := app.workspaceServer(ctx, root, inv)
 		if failure != nil {
 			return failure
 		}
-		if selection.Caller != nil && (inv.path[1] == "save" || inv.path[1] == "rm") {
-			host := selection.Caller.Server.Host
-			return bindingFailure("WORKSPACE_HOST_UNSUPPORTED", fmt.Sprintf(
-				"%s does not save the layout of %s, so there is no workspace of this host to %s. Nothing was changed. To %s one of the built-in host, add --host pty; for a tmux server, add --socket PATH.",
-				flavor.Binary, host, map[string]string{"save": "name", "rm": "remove"}[inv.path[1]], inv.path[1]), 1)
-		}
-		lookup := app.caller.lookup
-		if lookup == nil {
-			lookup = invoke.LookupEnv
-		}
-		tmux, _ := lookup("TMUX")
-		if tmux == "" {
+		if server.Host == "pty" {
 			builtin, implicit = true, true
 		} else {
-			socket, _, _, ok := parseTmuxClaim(tmux)
-			if !ok {
-				return bindingFailure("WORKSPACE_SELECTION_REQUIRED", "TMUX does not name a tmux server here, so nothing was read or changed. Add --socket PATH with the server's socket, or --host pty for the built-in host.", 1)
-			}
 			inv.options = maps.Clone(inv.options)
 			if inv.options == nil {
 				inv.options = make(map[string]string)
 			}
-			inv.options["socket"] = socket
+			inv.options["socket"], inv.options["host"] = server.Socket, server.Host
 		}
 	}
 	if inv.path[1] == "show" || inv.path[1] == "restore" && !inv.has("layout-only") {
@@ -124,15 +119,85 @@ func (app application) workspaceReport(ctx context.Context, root home.Root, inv 
 	return nil
 }
 
+// workspaceServer is the server whose saved workspaces a command reads or
+// changes: the named one, else the caller's own, else the built-in host.
+func (app application) workspaceServer(ctx context.Context, root home.Root, inv invocation) (workspace.RecordedServer, *output.Failure) {
+	var none workspace.RecordedServer
+	name, hostSet := inv.options["host"]
+	if socket, set := inv.options["socket"]; set {
+		return workspace.SavedServer(root, socket), nil
+	}
+	lookup := app.caller.lookup
+	if lookup == nil {
+		lookup = invoke.LookupEnv
+	}
+	selection, failure := app.externalFocusSelection(ctx, root)
+	if failure != nil {
+		return none, failure
+	}
+	saved := workspace.AllServers(root)
+	if caller := selection.Caller; caller != nil && (!hostSet || caller.Server.Host == name) {
+		own := workspace.RecordedServer{Host: caller.Server.Host, Socket: caller.Server.Socket}
+		if slices.Contains(saved, own) {
+			return own, nil
+		}
+		if !hostSet && (inv.path[1] == "save" || inv.path[1] == "rm") {
+			return none, bindingFailure("WORKSPACE_HOST_UNSUPPORTED", fmt.Sprintf(
+				"%s has saved no workspace of %s yet, so there is none to %s. Nothing was changed. To %s one of the built-in host, add --host pty; for another terminal server, add --socket PATH.",
+				flavor.Binary, own.Host, map[string]string{"save": "name", "rm": "remove"}[inv.path[1]], inv.path[1]), 1)
+		}
+	}
+	if hostSet {
+		if own := (workspace.RecordedServer{Host: "tmux", Socket: callerTmuxSocket(lookup)}); name == "tmux" && slices.Contains(saved, own) {
+			return own, nil
+		}
+		saved = slices.DeleteFunc(saved, func(server workspace.RecordedServer) bool { return server.Host != name })
+		switch len(saved) {
+		case 0:
+			return none, bindingFailure("WORKSPACE_SNAPSHOT_NOT_FOUND", fmt.Sprintf(
+				"%s has saved no workspace of %s here, so nothing was read or changed. To see the others, run %[1]s workspace restore, which lists them first.", flavor.Binary, name), 3)
+		case 1:
+			return saved[0], nil
+		}
+		var choices strings.Builder
+		for _, server := range saved {
+			fmt.Fprintf(&choices, "\n  %s", server.Socket)
+		}
+		return none, bindingFailure("WORKSPACE_SELECTION_REQUIRED", fmt.Sprintf(
+			"Several servers of %s have saved workspaces, so nothing was read or changed. Name the one you want with --socket in place of --host:%s", name, choices.String()), 1)
+	}
+	tmux, _ := lookup("TMUX")
+	if tmux == "" {
+		return workspace.RecordedServer{Host: "pty"}, nil
+	}
+	socket, _, _, ok := parseTmuxClaim(tmux)
+	if !ok {
+		return none, bindingFailure("WORKSPACE_SELECTION_REQUIRED", "TMUX does not name a tmux server here, so nothing was read or changed. Add --socket PATH with the server's socket, or --host pty for the built-in host.", 1)
+	}
+	return workspace.RecordedServer{Host: "tmux", Socket: socket}, nil
+}
+
+// server is the terminal server that workspaceReport chose.
+func (inv invocation) server() workspace.RecordedServer {
+	return workspace.RecordedServer{Host: inv.options["host"], Socket: inv.options["socket"]}
+}
+
+func layoutOnlyElsewhere(inv invocation, host string) *output.Failure {
+	name, why := host, "only opens panes in tabs of their own"
+	if host == "pty" {
+		name, why = "the built-in host", "has no layout"
+	}
+	return bindingFailure("WORKSPACE_SNAPSHOT_NOT_FOUND", fmt.Sprintf(
+		"This saved workspace is of %s, which %s, so nothing was restored. To start its members, run %s",
+		name, why, restoreCommand(invocation{operands: inv.operands}, "--host "+host)), 3)
+}
+
 // workspaceValueFailure is native grammar/workspace.rs's value parsers, which
 // clap applies while parsing: SnapshotName for save and rm, SnapshotSelector
 // for show and restore, the --expect digest and the built-in --host.
 func workspaceValueFailure(inv invocation) *output.Failure {
 	invalid := func(value, argument, reason string) *output.Failure {
 		return bindingFailure("USAGE_ERROR", fmt.Sprintf("error: invalid value '%s' for '%s': %s\n", value, argument, reason), 1)
-	}
-	if host, ok := inv.options["host"]; ok && host != "pty" && inv.path[1] != "restore" {
-		return invalid(host, "--host <HOST>", "Expected pty.")
 	}
 	if len(inv.operands) > 0 {
 		value := inv.operands[0]

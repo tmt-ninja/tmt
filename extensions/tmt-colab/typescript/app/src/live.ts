@@ -33,7 +33,7 @@ import { VerifiedAsks } from './ask-records.js';
 import { ThreadStatusSeen } from './thread-status-view.js';
 import { askTodoFrom, todoInsertOps } from './ask-todo.js';
 import type { PageAsk } from './ask-panel.js';
-import type { BlockEntry } from './blocks.js';
+import { type BlockEntry, onPage } from './blocks.js';
 import { ownerBlockDraftStore, type BlockDraftStore } from './block-drafts.js';
 import { LiveAsk, pageAsks } from './live-ask.js';
 import { attachment, digest, encodeBinary, requireValue, text as bytesOf } from '@tmt/colab-client';
@@ -77,9 +77,10 @@ import {
 } from './save.js';
 import type { BlockOp } from './block-model.js';
 import { hunksOf } from './save-hunks.js';
-import { prepareExport, hex, type ExportBundle } from './export.js';
-import { gatherAttachments } from './export-attachments.js';
-import { standaloneRequest } from './export-runtime.js';
+import { CodeUnavailableError } from './code-unavailable.js';
+import type { ExportBundle } from './export.js';
+import { hex } from './hex.js';
+import { loadDialogs } from './late-dialogs.js';
 import type { DesignSystemSource } from './design-system.js';
 import { text } from './strings.js';
 import { RecoveryRequiredError } from './session-recovery.js';
@@ -374,9 +375,7 @@ export class Live implements PageBinding {
         const blocks = this.#admitted.blocks;
         const block = blocks?.[id];
         const question = blocks
-          ? block?.type === 'question' &&
-            block.deleted === undefined &&
-            blocks[block.parent]?.deleted === undefined
+          ? block?.type === 'question' && onPage(blocks, id)
             ? blockQuestion({ id, props: block.props, text: block.text?.s })
             : undefined
           : inspectQuestions(this.#admitted.source).questions.find((item) => item.id === id);
@@ -1292,6 +1291,12 @@ export class Live implements PageBinding {
     return this.#current;
   }
   async export(designSystems?: DesignSystemSource): Promise<ExportBundle> {
+    // First, so that nothing waits for it between the page's view and its files.
+    const { gatherAttachments, prepareExport, standaloneRequest } = await loadDialogs().catch(
+      (error: unknown) => {
+        throw new CodeUnavailableError(error);
+      },
+    );
     const c = await this.#settled();
     const view = await c.run(async () => {
       requireValue(!this.#closed && !this.#error && c === this.#connection);
@@ -1660,6 +1665,9 @@ export class Live implements PageBinding {
 
   blocksOver(ops: readonly BlockOp[]) {
     if (this.texts.page) return this.texts.tooLarge(ops);
+    // Right after the page opened (#9478): `blocks` waits for the answer, and refuses with the reason
+    // what is too large then.
+    if (!this.texts.told) return undefined;
     return blocksOverFrame(
       { space: this.bootstrap.space, page: this.page.pageId, epoch: this.page.epoch },
       ops,

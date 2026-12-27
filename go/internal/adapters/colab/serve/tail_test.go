@@ -37,19 +37,30 @@ func (f *fixture) prepareComment(t *testing.T, w page.Writer, n int) *page.Publi
 // and needs no decoder.
 func (f *fixture) smallUpdate(t *testing.T, w page.Writer) colabstore.Envelope {
 	t.Helper()
-	snap := f.snapshot(t)
-	c := colabmodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: "own", AuthorDevice: w.ID, MembershipRevision: number(snap.Authority.Head.Revision), StreamSeq: "1"}
-	e := colabstore.Envelope{Stream: colabstore.Stream{Page: id(1), ID: w.ID, Epoch: 1}, Namespace: colabstore.Own, Sequence: 1}
+	return smallUpdates(t, f.snapshot(t), f.Space(), id(1), w, 1)[0]
+}
+
+// smallUpdates signs the next n such changes of one writer.
+func smallUpdates(t *testing.T, snap *colabstore.PageSnapshot, space, page string, w page.Writer, n int) (out []colabstore.Envelope) {
+	t.Helper()
+	next := colabstore.Envelope{Stream: colabstore.Stream{Page: page, ID: w.ID, Epoch: 1}, Namespace: colabstore.Own, Sequence: 1}
 	if st := snap.Streams[w.ID]; st != nil {
-		e.Sequence, e.Previous = st.Last+1, st.Hash
-		c.StreamSeq, c.PrevHash = number(e.Sequence), st.Hash
+		next.Sequence, next.Previous = st.Last+1, st.Hash
 	}
-	obj, err := colabmodel.SealObject(c, snap.Secret, w.Seed, []byte{0, 0})
-	must(t, err)
-	e.Hash, err = obj.Hash()
-	must(t, err)
-	e.Bytes = obj.Bytes()
-	return e
+	for range n {
+		c := colabmodel.ObjectContext{Space: space, Page: page, Epoch: "1", Kind: "update", Namespace: "own", AuthorDevice: w.ID, MembershipRevision: number(snap.Authority.Head.Revision), StreamSeq: "1"}
+		if next.Sequence > 1 {
+			c.StreamSeq, c.PrevHash = number(next.Sequence), next.Previous
+		}
+		obj, err := colabmodel.SealObject(c, snap.Secret, w.Seed, []byte{0, 0})
+		must(t, err)
+		next.Hash, err = obj.Hash()
+		must(t, err)
+		next.Bytes = obj.Bytes()
+		out = append(out, next)
+		next.Sequence, next.Previous = next.Sequence+1, next.Hash
+	}
+	return out
 }
 
 func (f *fixture) usage(t *testing.T) page.Usage {

@@ -121,7 +121,7 @@ func observeTopologySnapshot(ctx context.Context, root home.Root, topology tmux.
 	for i := range snapshot.Panes {
 		pane := &snapshot.Panes[i]
 		row := panes[pane.ID]
-		if mark := row.StandsFor; len(mark) <= 256 {
+		if mark := row.StandsFor; len(mark) <= standsForLimit {
 			pane.StandsFor = mark
 		}
 		pane.Identity = snapshotIdentity(topology.Server, row.Pane, starts[int(row.Pane.PID)], bindings)
@@ -140,6 +140,7 @@ func observeTopologySnapshot(ctx context.Context, root home.Root, topology tmux.
 	if err := snapshot.keepOwed(ctx, root, topology.Server, panes); err != nil {
 		return Snapshot{}, err
 	}
+	snapshot.standsForOpened(root, "tmux", snapshot.Server.Process)
 	snapshot.CapturedAtMs = uint64(time.Now().UnixMilli())
 	return snapshot, ctx.Err()
 }

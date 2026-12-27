@@ -7,7 +7,8 @@ import { loadDialogs } from '../src/late-dialogs.js';
 
 // The app loads these once it is idle; a test starts from there. `e2e/late-dialogs.spec.ts` covers
 // the time before that.
-await loadDialogs();
+// Work is a lazy route. Let its import finish before inspecting the first render.
+await Promise.all([loadDialogs(), import('../src/work-home.js')]);
 
 export async function mountList(
   size: Parameters<typeof mountPageList>[0],

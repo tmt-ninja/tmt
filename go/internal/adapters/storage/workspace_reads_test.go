@@ -133,6 +133,7 @@ func TestWorkspaceBuiltinReadsOnlyActivePTYBindings(t *testing.T) {
 	builtin := reservationFixture(bindingID1, bindingOwnerID, "member-1")
 	builtin.Target.Server.Host = "pty"
 	binding := publishBindingFixture(t, store, builtin)
+	editResumeFixture(t, store, "INSERT INTO identity_metadata(identity_id,key,value) VALUES (?,?,'true')", bindingOwnerID, core.MemberHeadlessKey)
 	publishBindingFixture(t, store, reservationFixture(bindingID2, bindingOtherID, "%2"))
 	editResumeFixture(t, store, "INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel) VALUES (?,'codex',0)", bindingOwnerID)
 	const retired = "757d5538-4d65-4239-88b8-bd2ec5e1ee99"
@@ -144,7 +145,7 @@ func TestWorkspaceBuiltinReadsOnlyActivePTYBindings(t *testing.T) {
 	editResumeFixture(t, store, "UPDATE identities SET retired_at_ms=6000 WHERE id=?", retired)
 	root := home.Root{Dir: filepath.Dir(store.path), Database: store.path}
 	rows, err := ReadWorkspaceBuiltin(ctx, root)
-	if err != nil || len(rows) != 1 || rows[0].Identity.ID != bindingOwnerID ||
+	if err != nil || len(rows) != 1 || rows[0].Identity.ID != bindingOwnerID || !rows[0].Headless ||
 		!reflect.DeepEqual(rows[0].Binding, &binding) || rows[0].PreferredDriver == nil || *rows[0].PreferredDriver != core.DriverCodex ||
 		rows[0].Channel == nil || *rows[0].Channel || rows[0].Remembered != nil {
 		t.Fatalf("built-in workspace rows = %+v, %v", rows, err)

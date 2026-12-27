@@ -103,14 +103,17 @@ test.describe('share dialog', () => {
 const through = (page: Page) =>
   page.evaluate(() => (window as unknown as { shareThrough(): void }).shareThrough());
 
+/** A clipboard of this page alone: the real one can be the computer's. */
+const ownClipboard = (page: Page) =>
+  page.addInitScript(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (text: string) => Object.assign(window, { copied: text }) },
+    }),
+  );
+
 test.describe('share by link', () => {
   test('shares, copies a link, adds an agent, ends a link and stops', async ({ page }) => {
-    // A clipboard of this page alone: the real one can be the computer's.
-    await page.addInitScript(() =>
-      Object.defineProperty(navigator, 'clipboard', {
-        value: { writeText: async (text: string) => Object.assign(window, { copied: text }) },
-      }),
-    );
+    await ownClipboard(page);
     await shares(page, 'none');
     const section = links(page);
     await expect(section).toContainText('1 page, 3 pictures, 2 files, 14 MB');
@@ -201,6 +204,61 @@ test.describe('share by link', () => {
     await expect(links(page).getByRole('listitem')).toHaveCount(2);
   });
 
+  test('names the size and the limit of a hosted workspace before anything is sent', async ({
+    page,
+  }) => {
+    const pick = async (state: string) => {
+      await shares(page, state);
+      // The local workspace takes the page, and has no such limit.
+      await expect(links(page)).not.toContainText('at most');
+      await expect(links(page).getByRole('button', { name: 'Share page' })).toBeEnabled();
+      await links(page).getByRole('button', { name: 'Workspace' }).click();
+      await page.getByRole('menuitemradio', { name: /Trial/ }).click();
+    };
+    await pick('hosted-large');
+    await expect(links(page).getByRole('alert')).toContainText('Trial takes at most');
+    await expect(links(page).getByRole('button', { name: 'Share page' })).toBeDisabled();
+    expect(await shareCalls(page)).toEqual([]);
+    for (const [state, reason] of [
+      ['hosted-daily', 'after midnight UTC'],
+      ['hosted-shut', 'is shut down'],
+    ] as const) {
+      await pick(state);
+      await expect(links(page)).toContainText(/ of at most .* of text/);
+      await links(page).getByRole('button', { name: 'Share page' }).click();
+      await expect(links(page).getByRole('alert')).toContainText(reason);
+    }
+  });
+
+  test('gives the agent of a hosted page its address and its header', async ({ page }) => {
+    await ownClipboard(page);
+    await shares(page, 'hosted-shared');
+    const copy = links(page).getByRole('button', { name: 'Copy: Agent (MCP), can edit Scout' });
+    await copy.click();
+    await expect(links(page).getByRole('status')).toContainText('The agent needs both.');
+    expect(await page.evaluate(() => (window as unknown as { copied: string }).copied)).toBe(
+      `https://pages.example.dev/mcp/P\nAuthorization: Bearer ${'3'.repeat(43)}`,
+    );
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = () => Promise.reject(new Error('no'));
+    });
+    await copy.click();
+    await expect(links(page).getByRole('textbox')).toHaveCount(2);
+  });
+
+  test('says that an end was not confirmed, and asks again only when told to', async ({ page }) => {
+    await shares(page, 'hosted-shared');
+    await links(page).getByRole('button', { name: 'End: Link to view' }).click();
+    await links(page).getByRole('button', { name: 'End link' }).click();
+    await expect(links(page).getByRole('alert')).toContainText('it may still open');
+    await expect(links(page).getByRole('listitem')).toHaveCount(3);
+    await links(page).getByRole('button', { name: 'Stop sharing…' }).click();
+    await links(page).getByRole('button', { name: 'Stop sharing', exact: true }).click();
+    await expect(links(page).getByRole('alert')).toContainText('This page stays read-only');
+    await expect(links(page).getByRole('listitem')).toHaveCount(3);
+    expect(await shareCalls(page)).toEqual(['end', 'stop']);
+  });
+
   test('says why it could not stop, and stops the next time', async ({ page }) => {
     const stop = async () => {
       await links(page).getByRole('button', { name: 'Stop sharing…' }).click();
@@ -221,6 +279,21 @@ test.describe('share by link', () => {
     await expect(links(page).getByText('Sharing has stopped.')).toBeVisible();
     // An earlier share of the page did not end with it.
     await expect(links(page).getByRole('status')).toContainText('An earlier link of this page');
+  });
+
+  test('says that the online copy is left when the page is home', async ({ page }, info) => {
+    for (const width of [1440, 390]) {
+      await shares(page, 'stop-undeleted', { width });
+      await links(page).getByRole('button', { name: 'Stop sharing…' }).click();
+      await links(page).getByRole('button', { name: 'Stop sharing', exact: true }).click();
+      const said = links(page).getByRole('status');
+      await expect(said).toContainText('The online copy is not deleted yet.');
+      await expect(said).toContainText('tmt colab share stop PAGE');
+      await expect(links(page).getByRole('alert')).toHaveCount(0);
+      await expect(links(page).getByRole('button', { name: 'Share page' })).toBeVisible();
+      expect(await fits(page)).toBe(true);
+      await page.screenshot({ path: info.outputPath(`undeleted-${width}.png`) });
+    }
   });
 
   test('a long share says that it goes on, and Escape closes the dialog', async ({ page }) => {
@@ -339,6 +412,27 @@ test.describe('guest page', () => {
     expect(await page.evaluate(() => window.guestPage.sent.length)).toBe(0);
     await (await menu(page, HTML)).getByRole('menuitem', { name: /^Move down/ }).click();
     await expect.poll(() => page.evaluate(() => window.guestPage.sent[0]?.[0]?.op)).toBe('move');
+  });
+
+  test('a paste over blocks that only move does not say to delete them', async ({ page }) => {
+    await guest(page, 'html');
+    await block(page, TODO).getByText('Read the summary').click();
+    await page.keyboard.press('Escape');
+    // The HTML, the card, the HTML in the card and the last text.
+    for (let n = 0; n < 4; n++) await page.keyboard.press('Shift+ArrowDown');
+    await page.evaluate(() => {
+      const data = new DataTransfer();
+      data.setData('text/plain', 'New words.');
+      document.activeElement!.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    });
+    await expect(page.getByText('New words.', { exact: true })).toBeVisible();
+    for (const id of [TODO, LAST]) await expect(block(page, id)).toHaveCount(0);
+    for (const id of [HTML, CARD]) await expect(block(page, id)).toBeVisible();
+    await expect(
+      page.getByText('2 blocks stay: the clipboard holds only text and tables.', { exact: true }),
+    ).toBeVisible();
   });
 
   test('deletes a text block and brings it back', async ({ page }) => {
@@ -631,6 +725,22 @@ for (const look of LOOKS) {
       expect(await fits(page)).toBe(true);
       await reviewScreenshot(page, `links-${state}-${name}.png`);
     }
+    for (const state of ['hosted', 'hosted-large']) {
+      await shares(page, state, look);
+      await links(page).getByRole('button', { name: 'Workspace' }).click();
+      await page.getByRole('menuitemradio', { name: /Trial/ }).click();
+      await expect(links(page)).toContainText('at most');
+      expect(await fits(page)).toBe(true);
+      await reviewScreenshot(page, `links-${state}-${name}.png`);
+    }
+    await shares(page, 'hosted-shared', look);
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = () => Promise.reject(new Error('no'));
+    });
+    await links(page).getByRole('button', { name: 'Copy: Agent (MCP), can edit Scout' }).click();
+    await expect(links(page).getByRole('textbox')).toHaveCount(2);
+    expect(await fits(page)).toBe(true);
+    await reviewScreenshot(page, `links-hosted-shared-${name}.png`);
     for (const state of ['view', 'full']) {
       await guest(page, state, look);
       await reviewScreenshot(page, `guest-${state}-${name}.png`);
@@ -654,9 +764,15 @@ for (const look of LOOKS) {
     await page.evaluate(() => window.guestPage.held(true));
     await expect(page.getByText('Reconnecting…')).toBeVisible();
     await reviewScreenshot(page, `guest-reconnecting-${name}.png`);
-    for (const state of ['opening', 'ended', 'no-address', 'failed']) {
+    await guest(page, 'signed-out', look);
+    await expect(page.getByRole('link', { name: 'Sign in again' })).toBeVisible();
+    expect(await fits(page)).toBe(true);
+    await reviewScreenshot(page, `guest-sign-in-${name}.png`);
+    for (const state of ['opening', 'ended', 'signed-out', 'daily', 'no-address', 'failed']) {
       await guest(page, `state=${state}`, look);
       await expect(page.locator('.notice-card')).toBeVisible();
+      // Only an address that could not be opened is a failure.
+      await expect(page.getByText('failed', { exact: true })).toHaveCount(+(state === 'failed'));
       await reviewScreenshot(page, `guest-${state}-${name}.png`);
     }
   });

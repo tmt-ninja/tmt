@@ -12,6 +12,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/config"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
@@ -42,12 +43,16 @@ func (app application) runIntegrationRefresh(stdout io.Writer) int {
 	return 0
 }
 
-// moveToBackgroundClock runs in the new release: a background clock of another
-// build ends, so the next use starts this one, and the minute timer of earlier
-// releases goes away. Its row travels in the report that every release prints.
+// The activated worker alone hands the clock to its installed launcher.
+// A missing launcher can retire the old clock but cannot start a new one.
 func (app application) moveToBackgroundClock(root home.Root) *install.IntegrationRefreshRow {
-	if status, err := tick.Status(root, uint64(time.Now().UnixMilli())); err == nil && status.Holder != nil && status.Holder.Build != Version {
-		_ = tick.EndBackgroundClock(root)
+	var starter tick.Starter
+	if installed, err := install.InspectNativeInstallation(app.hookFlusherExecutable); err == nil && !sandboxed() {
+		starter = app.serviceStarter(installed.Launcher())
+	}
+	if err := starter.ReplaceOlder(root, Version); err != nil {
+		return &install.IntegrationRefreshRow{Provider: "background clock", SettingsPath: root.Dir, Status: "skipped", Reason: "refresh_unavailable",
+			Message: "The upgrade could not confirm a new background clock.", NextStep: new(flavor.Binary + " service status")}
 	}
 	userHome, err := processHome()
 	if err != nil || app.timerManager == nil {
@@ -86,7 +91,7 @@ func (app application) saveAfterUpgrade(ctx context.Context, root home.Root) *in
 		err = store.Close()
 	}
 	if err == nil {
-		if unsaved = workspace.CaptureAfterUpgrade(ctx, root, uint64(wallClock{}.NowMs()), app.workspaceCapture(root)); len(unsaved) == 0 {
+		if unsaved = workspace.CaptureAfterUpgrade(ctx, root, uint64(wallClock{}.NowMs()), app.workspaceCapture(root), process.Runner{}); len(unsaved) == 0 {
 			return nil
 		}
 	}

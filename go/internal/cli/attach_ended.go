@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -80,7 +81,11 @@ func (app application) startEnded(ctx context.Context, root home.Root, entry bin
 		}
 		dir = &cwd
 	}
-	args := pty.RelaunchArguments(entry.identity.ID, !resume)
+	headless, err := storage.MemberHeadless(ctx, root, entry.identity.ID)
+	if err != nil {
+		return &pty.LaunchNotStarted{Cause: err}
+	}
+	args := pty.RelaunchArguments(entry.identity.ID, !resume, headless)
 	if resume {
 		// The person asks for it here: the agent itself says when it has no such
 		// conversation, and the question comes back.

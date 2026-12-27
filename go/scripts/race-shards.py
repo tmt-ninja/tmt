@@ -20,7 +20,7 @@ PACKAGE_SHARDS = {
     STORAGE: ("storage",),
     # These packages run each selected test with the page store both off and on.
     "internal/adapters/colab/page": ("page-0", "page-1"),
-    "internal/adapters/colab/serve": ("serve-0", "serve-1"),
+    "internal/adapters/colab/serve": ("serve-0", "serve-1", "serve-2"),
     "internal/colabcmd": ("colabcmd-0", "colabcmd-1"),
 }
 SHARD_PACKAGE = {shard: pkg for pkg, group in PACKAGE_SHARDS.items() for shard in group}
@@ -45,7 +45,7 @@ DURATION_WEIGHTS = Path(__file__).with_name("race-duration-weights.json")
 RACE_PACKAGES = frozenset({
     "internal/extobjects/carrier", "internal/ops/run",
     *(f"internal/adapters/{name}" for name in (
-        "channel", "extserve", "process", "pty", "release", "remote/door", "remote/objecthub", "tick",
+        "channel", "extserve", "headless", "process", "pty", "release", "remote/door", "remote/objecthub", "tick",
     )),
 })
 

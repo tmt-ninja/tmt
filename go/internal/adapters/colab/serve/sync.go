@@ -72,6 +72,9 @@ type frame struct {
 	Change     json.RawMessage `json:"change"`
 	Number     string          `json:"number"`
 	Block      string          `json:"block"`
+	Board      string          `json:"board"`
+	Live       json.RawMessage `json:"live"`
+	File       string          `json:"file"`
 	// batch is the admitted request of a subpage.createBatch, never read from a frame.
 	batch *colabstore.Batch
 }
@@ -85,6 +88,8 @@ var required = map[string]string{
 	"append": "streamId seq envelopeHash envelope", "chunk": "objectId envelopeHash index count bytes",
 	"save": "operationId baseSha256 sourceSha256 source", "savestatus": "operationId", "awareness": "device data",
 	"page-join": "writer fresh from", "page-change": "change", "page-earlier": "number block",
+	"board-join": "board writer fresh from", "board-change": "board change", "board-live": "board live", "board-leave": "",
+	"board-file-read": "board file index", "board-file-add": "board file index count bytes",
 }
 
 func parseFrame(raw []byte) (frame, error) {
@@ -99,6 +104,8 @@ func parseFrame(raw []byte) (frame, error) {
 	}
 	if _, part := fields["index"]; part && f.Type == "page-change" {
 		names = "index count bytes"
+	} else if part && f.Type == "board-change" {
+		names = "board index count bytes"
 	}
 	keys := strings.Fields(names)
 	if _, present := fields["hunks"]; present {
@@ -175,6 +182,11 @@ type peer struct {
 	pageStore      bool       // it can join a page of the page store
 	reader         string     // a reader session's principal; such a peer only reads
 	joined         joinedPage // of the document lane
+	boards         bool       // it knows whiteboards
+	joinedBoard    joinedBoard
+	boardParts     changeParts
+	boardAdd       boardFile
+	boardRead      boardFile // all of the document lane
 }
 
 // admit rechecks the current grant before a read or a live delivery.
@@ -299,6 +311,8 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 			p.commitPosition = true
 		case pageStoreProtocol:
 			p.pageStore = true
+		case boardProtocol:
+			p.boards = true
 		}
 	}
 	s.peers[p] = true
@@ -324,6 +338,7 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 		stop()
 		p.lanes.finish()
 		p.leavePage()
+		p.leaveBoard()
 	}()
 	for !p.lanes.closed.Load() {
 		kind, raw, err := conn.Read(alive)
@@ -555,6 +570,19 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		return p.changePage(ctx, f)
 	case "page-earlier":
 		return p.earlierContent(ctx, f)
+	case "board-join":
+		return p.joinBoard(ctx, f)
+	case "board-change":
+		return p.changeBoard(ctx, f)
+	case "board-live":
+		return p.showOnBoard(f)
+	case "board-file-read":
+		return p.readBoardFile(ctx, f)
+	case "board-file-add":
+		return p.addBoardFile(ctx, f)
+	case "board-leave":
+		p.leaveBoard()
+		return nil
 	case "metadata", "blocks", "work":
 		if f.Type == "metadata" && f.Action == creatorSet {
 			return p.send(f.scope, "metadataresult", object{"operationId": f.Operation, "state": "rejected", "code": "COLAB_INVALID", "message": creatorGone})

@@ -99,55 +99,15 @@ func (content *NewContent) seal(a *colabmodel.Authority, w Writer, secret [32]by
 	return entries, nil
 }
 
-// CreateWithFiles commits a new page of blocks together with its files. seal
-// makes each file for the page, whose key is new, and stores its bytes. Those are
-// on the disk before the page is.
-func (o *Owner) CreateWithFiles(ctx context.Context, page string, w Writer, content Object, seal func(c colabmodel.ObjectContext, secret [32]byte) ([]colabmodel.AttachmentDescriptor, error)) error {
-	return o.Store.NewPage(ctx, o.Key, page, false, "", func(a *colabmodel.Authority, secret [32]byte) ([]colabstore.Envelope, error) {
-		c := writerContext(a, w, "content")
-		c.Kind, c.StreamSeq = "asset", "0"
-		files, err := seal(c, secret)
-		if err != nil {
-			return nil, err
-		}
-		full, err := withFiles(content, files)
-		if err != nil {
-			return nil, err
-		}
-		checked, err := o.NewContent(ctx, full)
-		if err != nil {
-			return nil, err
-		}
-		return checked.seal(a, w, secret)
-	})
-}
-
-func withFiles(content Object, files []colabmodel.AttachmentDescriptor) (Object, error) {
-	if len(files) == 0 {
-		return content, nil
-	}
-	raw, err := json.Marshal(files)
-	if err != nil {
-		return nil, err
-	}
-	var list []any
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	if err = d.Decode(&list); err != nil {
-		return nil, err
-	}
-	out := maps.Clone(content)
-	meta := maps.Clone(object(content["meta"]))
-	meta["attachments"], out["meta"] = list, meta
-	return out, nil
-}
-
 type Publication struct {
 	base   *colabstore.PageSnapshot
 	job    colabmodel.SignedJob
 	packet []byte
 	// Agent names who makes a command's edit, for a page's earlier texts.
 	Agent string
+	// EndsTopic says that the page of an archived topic becomes an ordinary one.
+	// Only CommitTogether does that.
+	EndsTopic bool
 }
 
 func (p *Publication) Manifest() colabmodel.Manifest {
@@ -174,6 +134,26 @@ func (o *Owner) Commit(ctx context.Context, p *Publication) ([]byte, colabstore.
 func (o *Owner) CommitBatch(ctx context.Context, p *Publication, batch colabstore.Batch) ([]byte, colabstore.Accepted, error) {
 	return o.Store.PublishBatch(ctx, o.Key, p.base, p.job, p.packet, batch)
 }
+
+// CommitTogether commits publications to several pages, all of them or none. A
+// refusal comes back as the one outcome.
+func (o *Owner) CommitTogether(ctx context.Context, all ...*Publication) ([]colabstore.Outcome, colabstore.Accepted, error) {
+	joint := make([]colabstore.Joint, len(all))
+	for i, p := range all {
+		joint[i] = colabstore.Joint{Base: p.base, Job: p.job, Packet: p.packet, EndsTopic: p.EndsTopic}
+	}
+	raws, accepted, err := o.Store.PublishTogether(ctx, o.Key, joint)
+	if err != nil {
+		return nil, 0, err
+	}
+	outcomes := make([]colabstore.Outcome, len(raws))
+	for i, raw := range raws {
+		if err = json.Unmarshal(raw, &outcomes[i]); err != nil {
+			return nil, 0, err
+		}
+	}
+	return outcomes, accepted, nil
+}
 func (o *Owner) Status(ctx context.Context, p *Publication) ([]byte, error) {
 	return o.Store.PublicationStatus(ctx, o.Key, p.job.Manifest)
 }
@@ -189,6 +169,9 @@ func onlyFiles(edit colabdecoder.ContentEdit) bool {
 func (o *Owner) PrepareContent(ctx context.Context, v *View, w Writer, op string, edit colabdecoder.ContentEdit) (*Publication, error) {
 	if edit.Structured["kind"] != "content" && !onlyFiles(edit) && o.Away.Has(v.snapshot.Authority.Page) {
 		return nil, pageowner.ErrShared
+	}
+	if kind := edit.Structured["kind"]; kind != "content" && kind != "purge" && !onlyFiles(edit) && object(v.Content["meta"])["topicOf"] != nil {
+		return nil, pageowner.ErrTopic
 	}
 	return o.withRoom(ctx, v, w, func(v *View) (*Publication, error) { return o.prepareContent(ctx, v, w, op, edit) })
 }
@@ -279,6 +262,9 @@ func (o *Owner) PrepareOwn(ctx context.Context, v *View, w Writer, op string, re
 
 func (o *Owner) prepareOwn(ctx context.Context, v *View, w Writer, op string, records []Record) (*Publication, error) {
 	for _, r := range records {
+		if kind := r.Value["kind"]; object(v.Content["meta"])["topicOf"] != nil && (kind == "thread" || kind == "comment" || kind == "edit-lock") {
+			return nil, pageowner.ErrTopic
+		}
 		if r.Value["kind"] == "thread-status" && !v.ownerDevice(w.ID) {
 			return nil, ErrInvalid
 		}

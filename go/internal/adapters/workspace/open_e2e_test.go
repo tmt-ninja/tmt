@@ -18,6 +18,7 @@ import (
 // openedTeam is the part of an open's report these scenarios read.
 type openedTeam struct {
 	Status     string
+	From       struct{ Host, Socket string }
 	Generation string
 	NotOpened  int
 	Members    []restoredMember
@@ -132,7 +133,11 @@ func TestAPersonPicksTheFullerWorkspaceWithoutFlags(t *testing.T) {
 		screen := func() string { return w.tmux("-u", "capture-pane", "-p", "-t", "=0:0") }
 		step := func(question, answer string) {
 			t.Helper()
-			for end := time.Now().Add(20 * time.Second); !strings.Contains(screen(), question); time.Sleep(50 * time.Millisecond) {
+			// A question drops what was typed before it, so an answer waits until it is asked.
+			ready := func(shown string) bool {
+				return strings.Contains(shown, question) && (answer == "" || strings.HasSuffix(strings.TrimSpace(shown), "q = stop]"))
+			}
+			for end := time.Now().Add(20 * time.Second); !ready(screen()); time.Sleep(50 * time.Millisecond) {
 				if time.Now().After(end) {
 					t.Fatalf("no %q on the screen:\n%s", question, screen())
 				}

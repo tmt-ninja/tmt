@@ -144,16 +144,17 @@ func findPageKey(root, space string) (pagestore.KeyFile, error) {
 }
 
 // PreparePageStore makes or checks the key before the owner turns the store on.
+// Whiteboards have the same key, so it makes none while either file is there.
 func PreparePageStore(root string) (pagestore.KeyFile, error) {
 	key, err := PageStoreKey(root)
 	if err != nil {
 		return key, err
 	}
-	_, err = os.Lstat(filepath.Join(root, "colab", pagestore.DatabaseName))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	made, err := pagestore.AnyStore(root)
+	if err != nil {
 		return key, err
 	}
-	return key, key.Prepare(err == nil)
+	return key, key.Prepare(made)
 }
 
 // limitPages preserves the previous release's trial until its owner runs

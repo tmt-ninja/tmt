@@ -13,13 +13,13 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
-func startWorkspaceBuiltinMember(ctx context.Context, root home.Root, id core.IdentityID, folder string, fresh bool) workspace.BuiltinRestoreStart {
+func startWorkspaceBuiltinMember(ctx context.Context, root home.Root, id core.IdentityID, folder string, fresh, headless bool) workspace.BuiltinRestoreStart {
 	// Native workspace_restore_command/builtin.rs execute: core_executable::selected.
 	executable, err := invoke.CoreExecutable()
 	if err != nil {
 		return workspaceBuiltinStartFailure(err.Error())
 	}
-	started, err := pty.StartMember(ctx, root, executable, pty.RelaunchArguments(id, fresh), folder)
+	started, err := pty.StartMember(ctx, root, executable, pty.RelaunchArguments(id, fresh, headless), folder)
 	var exited *pty.LaunchExited
 	var unconfirmed *pty.LaunchUnconfirmed
 	switch {

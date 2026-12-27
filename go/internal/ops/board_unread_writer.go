@@ -402,6 +402,9 @@ type unreadSession struct {
 	writer             unreadWriter
 	local              unreadLocal
 	painted, displayed []answerBody
+	// readsSinceMS is since when the person reads the chat reads; 0 for none.
+	reads        sessionKey
+	readsSinceMS uint64
 	// recalled holds, per viewer, the kept reads that this board took over
 	// until the loop admits them.
 	recalled map[string]*keptReads
@@ -474,9 +477,23 @@ func (s *convSession) paintedAnswers(a *boardApp, member string, from, to int) [
 	return painted
 }
 
+// readsChat: the person is at the board, with the keyboard in the open chat.
+func (a *boardApp) readsChat() bool {
+	if a.unread.unfocused || a.unreadOverlay != nil || a.modalOpen() || a.tab != TabAgents || a.rightTab != RightTalk {
+		return false
+	}
+	pane, ok := a.focusedPane()
+	return ok && pane == PaneReplies
+}
+
 // unreadDrawn feeds the writer what a drawn frame showed: only the reader
 // holding focus marks an answer seen (controller.rs unread_drawn).
 func (a *boardApp) unreadDrawn() {
+	if open := a.conversation.active; open == nil || a.loading || !a.readsChat() {
+		a.unread.readsSinceMS = 0
+	} else if a.unread.readsSinceMS == 0 || a.unread.reads != *open {
+		a.unread.reads, a.unread.readsSinceMS = *open, a.nowMS
+	}
 	if a.loading || a.unread.unfocused {
 		return
 	}

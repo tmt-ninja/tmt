@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/headless"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
@@ -158,6 +160,7 @@ func (doc *bindingLearningDocument) writeWarning(w io.Writer, term clistyle.Term
 }
 
 type bindingPresence struct {
+	wait          *headless.Wait
 	identity      *core.Identity
 	binding       *core.Binding
 	presence      string
@@ -173,9 +176,68 @@ type bindingPresence struct {
 	beside        *core.StartedBeside
 	// starting says that a launch lives in the pane whose agent is not recorded
 	// yet. It may run already, so nobody should start the member again.
-	starting  bool
-	operation *memberOperationDocument
-	conflict  *bindingConflictDocument
+	starting     bool
+	operation    *memberOperationDocument
+	conflict     *bindingConflictDocument
+	headless     bool
+	questionLost bool
+	marked       *bindingMarkedDocument
+}
+
+// bindingMarkedDocument names the pane that still carries the exact mark of a
+// member TMT has no pane for, and the command that binds it there again (#9319).
+type bindingMarkedDocument struct {
+	Pane     string `json:"pane"`
+	NextStep string `json:"nextStep"`
+}
+
+func (m *bindingMarkedDocument) writeWarning(w io.Writer, term clistyle.Terminal, name core.Name) error {
+	if m == nil {
+		return nil
+	}
+	return clistyle.WriteWarning(w, term, fmt.Sprintf("%s has no pane in %s, but pane %s still carries its mark, so it may run there. Messages wait in its inbox.",
+		name, flavor.Binary, m.Pane), "If it is "+string(name)+"'s pane, run: "+m.NextStep)
+}
+
+// findMarked looks for saved members without a pane in the panes of the tmux
+// servers that this listing knows. It only names them: a person decides.
+func (b bindingCLI) findMarked(ctx context.Context, rows []bindingPresence) {
+	finder, ok := b.host.(interface {
+		MarkedMembers(context.Context, string) (map[core.IdentityID]string, error)
+	})
+	lost := func(row bindingPresence) bool {
+		return row.binding == nil && !row.person && row.identity.Lifetime == core.LifetimeSaved
+	}
+	if !ok || !slices.ContainsFunc(rows, lost) {
+		return
+	}
+	own := b.socket("")
+	sockets := []string{own}
+	for _, row := range rows {
+		if row.binding != nil && row.binding.Server.Host == "tmux" && !slices.Contains(sockets, row.binding.Server.Socket) {
+			sockets = append(sockets, row.binding.Server.Socket)
+		}
+	}
+	for _, socket := range sockets {
+		if _, err := os.Lstat(socket); err != nil {
+			continue // No server: tmux need not even be installed.
+		}
+		marked, err := finder.MarkedMembers(ctx, socket)
+		if err != nil {
+			continue
+		}
+		for i := range rows {
+			pane, found := marked[rows[i].identity.ID]
+			if !found || !lost(rows[i]) || rows[i].marked != nil {
+				continue
+			}
+			elsewhere := ""
+			if socket != own {
+				elsewhere = "--socket " + core.CommandWord(socket) + " "
+			}
+			rows[i].marked = &bindingMarkedDocument{Pane: pane, NextStep: flavor.Binary + " add --save " + elsewhere + pane + " " + core.CommandWord(string(rows[i].identity.Name))}
+		}
+	}
 }
 
 // bindingConflictDocument names the pane that TMT recorded for a member and
@@ -407,6 +469,7 @@ func nativeDriverSupport(driver core.DriverName) string {
 }
 
 type bindingListDocument struct {
+	Wait *headless.Wait `json:"wait,omitempty"`
 	identityDocument
 	Presence string                   `json:"presence"`
 	Pane     *string                  `json:"pane"`
@@ -430,6 +493,12 @@ type bindingListDocument struct {
 	Operation *memberOperationDocument `json:"operation,omitempty"`
 	// Conflict is set while the recorded pane does not prove the member.
 	Conflict *bindingConflictDocument `json:"conflict,omitempty"`
+	// Headless: its agent has no screen, now or, for one that is stopped, when
+	// it starts again.
+	Headless     bool `json:"headless,omitzero"`
+	QuestionLost bool `json:"questionLost,omitzero"`
+	// Marked is set when a member without a pane still has its mark on one.
+	Marked *bindingMarkedDocument `json:"marked,omitempty"`
 	// Starting is set while a launch lives in the pane and its agent, which may
 	// run already, is not recorded.
 	Starting bool `json:"starting,omitzero"`
@@ -442,9 +511,10 @@ type bindingListDocument struct {
 
 func (p bindingPresence) listed() bindingListDocument {
 	row := bindingListDocument{
+		QuestionLost:     p.questionLost,
 		identityDocument: identityJSON(p.identity), Presence: p.presence, Session: p.session,
 		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport,
-		Operation: p.operation, Conflict: p.conflict, Person: p.person, Starting: p.starting, StartedBeside: p.beside,
+		Operation: p.operation, Conflict: p.conflict, Marked: p.marked, Wait: p.wait, Headless: p.headless, Person: p.person, Starting: p.starting, StartedBeside: p.beside,
 	}
 	if row.RunningDriver != nil {
 		row.Hue, _ = core.BuiltinDriverHue(string(*row.RunningDriver))
@@ -786,13 +856,15 @@ func readBindingEntries(tx ports.StoreTx) ([]bindingEntry, error) {
 
 type listedBinding struct {
 	reconciledBinding
-	display   *core.RuntimeDisplay
-	learning  *core.SessionLearningDisplay
-	preferred *core.DriverName
-	operation *core.MemberOperation
-	starting  *core.ProcessIncarnation
-	person    bool
-	beside    *core.StartedBeside
+	display      *core.RuntimeDisplay
+	learning     *core.SessionLearningDisplay
+	preferred    *core.DriverName
+	operation    *core.MemberOperation
+	headless     bool
+	questionLost bool
+	starting     *core.ProcessIncarnation
+	person       bool
+	beside       *core.StartedBeside
 }
 
 func readStartedBeside(tx ports.StoreTx) (map[core.IdentityID]*core.StartedBeside, error) {
@@ -951,6 +1023,22 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		if err != nil {
 			return bindingFailure("IDENTITY_ERROR", "Could not read member operations.", 1)
 		}
+		headless := map[core.IdentityID]bool{}
+		marked, err := tx.Identities().ListMatchingMetadata([]core.MetadataFilter{{Key: core.MemberHeadlessKey}})
+		if err != nil {
+			return err
+		}
+		for _, identity := range marked {
+			headless[identity.ID] = true
+		}
+		lost := map[core.IdentityID]bool{}
+		previous, err := tx.Identities().ListMatchingMetadata([]core.MetadataFilter{{Key: questionMark, Value: new("lost")}})
+		if err != nil {
+			return err
+		}
+		for _, identity := range previous {
+			lost[identity.ID] = true
+		}
 		// One query names the person for every row; a target lookup reports no mark.
 		people := map[core.IdentityID]bool{}
 		beside := map[core.IdentityID]*core.StartedBeside{}
@@ -1009,7 +1097,8 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 				return rememberedDisplayFailure()
 			}
 			listed := listedBinding{reconciledBinding: row, display: display, person: people[row.entry.identity.ID],
-				beside: beside[row.entry.identity.ID]}
+				questionLost: lost[row.entry.identity.ID],
+				beside:       beside[row.entry.identity.ID], headless: headless[row.entry.identity.ID]}
 			if operation, ok := operations[row.entry.identity.ID]; ok {
 				listed.operation = &operation
 			}
@@ -1076,14 +1165,54 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		if withSupport {
 			row.driverSupport = listingDriverSupport(row, entry.display, entry.preferred)
 		}
+		row.headless = entry.headless
+		row.questionLost = entry.questionLost
 		row.operation = settledOperation(ctx, b.store, restartView{identity: *entry.entry.identity, binding: entry.entry.binding,
 			display: entry.display, operation: entry.operation})
 		rows = append(rows, row)
 	}
+	b.runnerActivity(ctx, rows)
 	slices.SortFunc(rows, func(a, b bindingPresence) int {
 		return strings.Compare(a.identity.CanonicalName, b.identity.CanonicalName)
 	})
+	if mode != listBoardSnapshot { // A board asks again and again.
+		b.findMarked(ctx, rows)
+	}
 	return rows, nil
+}
+
+// runnerActivity uses one bounded fan-out after the store read. A hook may
+// arrive late or never arrive for an interrupted turn.
+func (b bindingCLI) runnerActivity(ctx context.Context, rows []bindingPresence) {
+	var panes []string
+	var members []*bindingPresence
+	for i := range rows {
+		row := &rows[i]
+		if row.headless && row.binding != nil && row.binding.Server.Host == core.BuiltinHost && row.binding.Session.RuntimeState == "running" && row.presence == "active" {
+			panes = append(panes, row.binding.PaneID)
+			members = append(members, row)
+		}
+	}
+	for i, state := range headless.QuestionsOf(ctx, b.root, panes) {
+		if !state.Answered {
+			continue
+		}
+		row := members[i]
+		row.wait = state.Wait
+		phase := "idle"
+		if state.Working {
+			phase = "working"
+		}
+		if len(state.Questions) > 0 {
+			phase = "waiting"
+		}
+		if row.session.Activity.State != phase {
+			row.session.Activity.SinceMs = nil
+		}
+		row.session.Activity.State = phase
+		row.session.Learning = nil
+		row.runningDriver = new(core.DriverCodex)
+	}
 }
 
 func inBindingListScope(entry bindingEntry, room *core.MeetingRoom, inv invocation) bool {
@@ -1276,10 +1405,18 @@ func (r bindingListReport) Human(w io.Writer) error {
 		}
 	}
 	for _, row := range r.rows {
+		if row.questionLost {
+			if err := clistyle.WriteHint(w, term, string(row.identity.Name)+": a question was lost on restart. Ask the member to repeat it."); err != nil {
+				return err
+			}
+		}
 		if err := row.session.Learning.writeWarning(w, term, row.identity.Name); err != nil {
 			return err
 		}
 		if err := row.conflict.writeWarning(w, term, row.identity.Name); err != nil {
+			return err
+		}
+		if err := row.marked.writeWarning(w, term, row.identity.Name); err != nil {
 			return err
 		}
 		if err := row.writeFailedOperation(w, term); err != nil {
@@ -1304,8 +1441,11 @@ func (p bindingPresence) writeFailedOperation(w io.Writer, term clistyle.Termina
 	if o == nil || o.State != core.OperationFailed {
 		return nil
 	}
-	return clistyle.WriteWarning(w, term, fmt.Sprintf("%s: the last %s failed. %s", p.identity.Name, o.Kind, o.Reason),
-		"Try again: "+o.command(p.identity.Name))
+	next := ""
+	if !o.recovering {
+		next = "Try again: " + o.command(p.identity.Name)
+	}
+	return clistyle.WriteWarning(w, term, fmt.Sprintf("%s: the last %s failed. %s", p.identity.Name, o.Kind, o.Reason), next)
 }
 
 func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
@@ -1330,7 +1470,11 @@ func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 	case p.starting:
 		table.AddNote("starting, agent not recorded yet", cells...)
 	case p.resume != nil && p.resume.StaleAtMs != nil:
-		table.AddAction("stale", cells...)
+		note := "stale"
+		if p.headless {
+			note = "headless, stale"
+		}
+		table.AddAction(note, cells...)
 	case p.resume != nil && mark != clistyle.MarkRunning || mark == clistyle.MarkPaused:
 		name := string(p.identity.Name)
 		word := core.CommandWord(name)
@@ -1348,6 +1492,8 @@ func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 		table.AddAction(action, cells...)
 	case mark == clistyle.MarkIdle:
 		table.AddAction("shell", cells...)
+	case mark == clistyle.MarkRunning && p.headless:
+		table.AddNote("headless"+p.waitNote(), cells...)
 	case mark == clistyle.MarkRunning && p.driverSupport == "basic":
 		table.AddNote("basic", cells...)
 	default:
@@ -1391,16 +1537,20 @@ func (b bindingCLI) listTarget(ctx context.Context, target, socket string) outpu
 	}
 	row := rows[0]
 	return bindingReport{document: struct {
-		Target    string                   `json:"target"`
-		Identity  identityDocument         `json:"identity"`
-		Presence  string                   `json:"presence"`
-		Pane      *bindingPaneDocument     `json:"pane"`
-		Session   bindingSessionDocument   `json:"session"`
-		Address   *string                  `json:"address"`
-		Driver    *string                  `json:"driver"`
-		Operation *memberOperationDocument `json:"operation,omitempty"`
-		Conflict  *bindingConflictDocument `json:"conflict,omitempty"`
-	}{target, identityJSON(row.identity), row.presence, row.pane, row.session, row.address, row.driver, row.operation, row.conflict},
+		Target       string                   `json:"target"`
+		Identity     identityDocument         `json:"identity"`
+		Presence     string                   `json:"presence"`
+		Pane         *bindingPaneDocument     `json:"pane"`
+		Session      bindingSessionDocument   `json:"session"`
+		Address      *string                  `json:"address"`
+		Driver       *string                  `json:"driver"`
+		Operation    *memberOperationDocument `json:"operation,omitempty"`
+		Conflict     *bindingConflictDocument `json:"conflict,omitempty"`
+		Marked       *bindingMarkedDocument   `json:"marked,omitempty"`
+		Headless     bool                     `json:"headless,omitzero"`
+		Wait         *headless.Wait           `json:"wait,omitempty"`
+		QuestionLost bool                     `json:"questionLost,omitzero"`
+	}{target, identityJSON(row.identity), row.presence, row.pane, row.session, row.address, row.driver, row.operation, row.conflict, row.marked, row.headless, row.wait, row.questionLost},
 		render: row.writeDetail}
 }
 
@@ -1421,6 +1571,13 @@ func (p bindingPresence) mark() clistyle.Mark {
 	return clistyle.MarkIdle
 }
 
+func (p bindingPresence) waitNote() string {
+	if p.wait == nil {
+		return ""
+	}
+	return " · " + clistyle.Escape(p.wait.Line) + " (since " + time.UnixMilli(int64(p.wait.SinceMs)).Local().Format("Jan 2 15:04:05") + ")"
+}
+
 func (p bindingPresence) writeDetail(w io.Writer) error {
 	address, pane, target, cwd, command := "-", "-", "-", "-", "-"
 	if p.address != nil {
@@ -1429,9 +1586,16 @@ func (p bindingPresence) writeDetail(w io.Writer) error {
 	if p.pane != nil {
 		pane, target, cwd, command = p.pane.ID, detailValue(p.pane.Target), detailValue(p.pane.CWD), p.pane.Command
 	}
+	state := p.mark().Glyph(clistyle.CurrentGlyphs()) + " " + p.presence
+	if p.headless {
+		state += ", headless" + p.waitNote()
+	}
+	if p.questionLost {
+		state += ", a question was lost on restart"
+	}
 	fields := []clistyle.DetailField{
 		{Label: "lifetime", Value: string(p.identity.Lifetime)},
-		{Label: "state", Value: p.mark().Glyph(clistyle.CurrentGlyphs()) + " " + p.presence},
+		{Label: "state", Value: state},
 		{Label: "address", Value: address},
 		{Label: "pane", Value: pane},
 		{Label: "target", Value: target},
@@ -1445,8 +1609,15 @@ func (p bindingPresence) writeDetail(w io.Writer) error {
 	if err := p.conflict.writeWarning(w, term, p.identity.Name); err != nil {
 		return err
 	}
+	if err := p.marked.writeWarning(w, term, p.identity.Name); err != nil {
+		return err
+	}
 	if err := p.session.Learning.writeWarning(w, term, ""); err != nil {
 		return err
+	}
+	if o := p.operation; o != nil && o.State == core.OperationDone && o.Reason != "" {
+		// The member came back in another place.
+		return clistyle.WriteWarning(w, term, fmt.Sprintf("The last %s is done. %s", o.Kind, o.Reason), "")
 	}
 	return p.writeFailedOperation(w, term)
 }

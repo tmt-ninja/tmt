@@ -87,7 +87,7 @@ func (f *fixture) startPages(t *testing.T) {
 	if report == nil {
 		report = func(err error) { t.Error(err) }
 	}
-	f.Pages = &Pages{Set: pageowner.NewSet(store, f, unwritten, report), Writer: f.local}
+	f.Pages = &Pages{Local: store, Set: pageowner.NewSet(store, f, unwritten, report), Writer: f.local}
 	for _, id := range unwritten {
 		check(t, f.WriteBack(t.Context(), id))
 	}

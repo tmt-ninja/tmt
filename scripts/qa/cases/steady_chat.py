@@ -52,6 +52,16 @@ def places(screen):
     return {text: row for text, row in found.items() if row is not None}
 
 
+def said(screen):
+    """The rows of the chat that have text, without the list beside it."""
+    return [row for line in chat_part(screen) if (row := line.split('│', 1)[-1].strip())]
+
+
+def reports(screen):
+    """The rows that stand for a turn that bert asked for."""
+    return [row for row in said(screen) if re.match(r'▸ .*after bert', row)]
+
+
 class Chat:
     """The board with a long chat of anna; bert talks to her too."""
 
@@ -110,7 +120,7 @@ class Chat:
         until(f'the answer to {text!r}', done, seconds)
 
     def between(self, text, answered=True):
-        """bert, an agent, asks anna something. It is over when the board counts the message and its answer."""
+        """bert, an agent, asks anna something. It is over when the board counts the message and its answer; the filter hides only the message."""
         before = self.counted()
         self.w.type(self.panes['bert'], f'sh:tmt talk anna "{text}" --detach')
         if answered:
@@ -125,7 +135,7 @@ class Chat:
         return [int(found) for found in re.findall(r'latest · (\d+) new|Latest \+(\d+)', screen)[:1] for found in found if found] or [0]
 
     def arrived(self, before):
-        until('the board to count the message and its answer', lambda: sum(self.counted()) >= sum(before) + 2, 20)
+        until('the board to count the message and its answer', lambda: sum(self.counted()) >= sum(before) + (1 if 'You + agent' in self.board.text() else 2), 20)
 
     def only_us(self):
         self.board.send('\x0f')
@@ -145,7 +155,9 @@ class Chat:
         """Each frame in which known text moved while `step` ran: its number and by how many rows, up is negative."""
         self.settle()
         frames = Frames(self.w, self.board)
-        before, found = places(([None, *(screen for _, screen in frames.next())][-1]) or []), []
+        self.moved = []  # The screens before and after each movement.
+        last = [[], *(screen for _, screen in frames.next())][-1]
+        before, found = places(last), []
         if not before:
             raise NotTested('no known text in the chat:\n' + self.board.text()[-2500:])
         step()
@@ -159,10 +171,11 @@ class Chat:
             steps = sorted({now[text] - before[text] for text in now.keys() & before.keys()})
             if steps != [0] and steps:
                 found.append(steps)
+                self.moved.append((last, screen))
                 if os.environ.get('QA_FRAMES'):  # To look at them.
                     with open(f"{os.environ['QA_FRAMES']}/{what}-{number:04d}.txt", 'w') as file:
                         file.write(f'{steps}\n' + '\n'.join(screen))
-            before = now or before
+            before, last = now or before, screen
         frames.close()
         self.w.check(not twice, f'{what}: an own message is never there twice', f'frames in which it was: {twice}')
         print(f'     {what}: {frames.count} frames, text moved {found}')
@@ -171,6 +184,14 @@ class Chat:
     def still(self, what, step, saying):
         found = self.moves(what, step)
         self.w.check(not found, saying, f'rows in each frame that moved: {found}')
+
+    def report(self, what, turn, rows, saying):
+        """A turn of others adds the one row of its report: one movement up, by this many rows, in the frame that has the row."""
+        found = self.moves(what, turn)
+        self.w.check(found == [[-rows]], saying, f'rows in each frame that moved: {found}, want {[[-rows]]}')
+        before, after = self.moved[0] if self.moved else ([], [])
+        new = len(reports(after)) - len(reports(before))
+        self.w.check(new == 1 and reports(after)[-1] == said(after)[-1], f'{what}: the new row is the report of that turn', f'{new} new, the last rows: {said(after)[-3:]}')
 
     def once(self, what, step, new, saying):
         found = self.moves(what, step)
@@ -197,9 +218,10 @@ def long(chat):
 def traffic(chat):
     chat.only_us()
     chat.between('far-01 between agents')
-    chat.still('others', lambda: [chat.between(f'far-{n:02d} between agents') for n in (2, 3, 4)], 'more messages between agents move nothing')
+    for number in (2, 3, 4):
+        chat.report(f'others-{number}', lambda: chat.between(f'far-{number:02d} between agents'), 1, 'one more turn between agents adds one row')
     chat.say('new-01 a question')
-    chat.still('others-first', lambda: chat.between('far-05 between agents'), 'nor does the first one after an own message')
+    chat.report('others-first', lambda: chat.between('far-05 between agents'), 2, 'the first one after an own message adds a blank line and its row')
 
 
 def slowly(chat, steps):
@@ -232,7 +254,7 @@ def working(chat):
     finally:
         chat.answered('far-01', 30)
     chat.only_us()
-    chat.still('others-working', lambda: chat.between('far-02 between agents'), 'a turn that another agent asked for moves nothing')
+    chat.report('others-working', lambda: chat.between('far-02 between agents'), 1, 'a turn that another agent asked for adds one row, its steps none')
 
 
 def ended(chat):

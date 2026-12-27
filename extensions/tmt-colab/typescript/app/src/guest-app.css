@@ -55,6 +55,13 @@
     background: var(--tmt-ui-surface-sheet);
   }
 }
+/* It has to be found and hit at once: everything else waits for it. */
+.guest-sign-in {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  white-space: nowrap;
+}
 /* The reason needs its words, so it hangs below at every width. */
 .guest-pill-full {
   position: absolute;

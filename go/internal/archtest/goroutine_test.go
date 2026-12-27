@@ -15,6 +15,7 @@ var concurrentPackages = []string{
 	// Full-package race coverage.
 	"internal/adapters/channel",
 	"internal/adapters/extserve",
+	"internal/adapters/headless",
 	"internal/adapters/process",
 	"internal/adapters/pty",
 	"internal/adapters/release",

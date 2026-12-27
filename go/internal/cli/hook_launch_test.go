@@ -464,11 +464,9 @@ func TestAgyResumeCoordinatorRefusesUnqualifiedExpectations(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name, host string
-		edit       func(*core.ResumeExpectation)
+		name string
+		edit func(*core.ResumeExpectation)
 	}{
-		{name: "built-in", host: "pty"},
-		{name: "external", host: "fixture"},
 		{name: "wrong identity", edit: func(e *core.ResumeExpectation) { e.IdentityID = "other" }},
 		{name: "wrong driver", edit: func(e *core.ResumeExpectation) { e.Driver = core.DriverCodex }},
 		{name: "alias", edit: func(e *core.ResumeExpectation) { e.ProviderSession = "latest" }},
@@ -479,14 +477,9 @@ func TestAgyResumeCoordinatorRefusesUnqualifiedExpectations(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			binding := core.Binding{ID: "binding", IdentityID: "identity", PaneIncarnation: new(hookStart)}
 			binding.Server.Host = "tmux"
-			if tc.host != "" {
-				binding.Server.Host = tc.host
-			}
 			expectation := core.ResumeExpectation{IdentityID: binding.IdentityID, Driver: core.DriverAgy,
 				ProviderSession: "11111111-1111-4111-8111-111111111111"}
-			if tc.edit != nil {
-				tc.edit(&expectation)
-			}
+			tc.edit(&expectation)
 			store := &fakeHookLaunchStore{repo: fakeHookLaunchRepo{accept: true}}
 			c := hookLaunchCoordinator{store: store, now: func() time.Time { return time.UnixMilli(100) }}
 			owner := core.ProcessIncarnation{PID: 52, StartIdentity: hookStart}

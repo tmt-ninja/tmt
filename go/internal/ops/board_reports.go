@@ -106,13 +106,15 @@ func (e timelineEntry) says(final recentItem) bool {
 	return e.body != nil && e.body.text == final.text && e.body.originalBytes == final.originalBytes
 }
 
-// repeats: this reply to another agent is word for word the last text of a turn
-// that the viewer asked in too. That one is shown, headed to the viewer.
+// repeats: this reply to another agent is word for word the last text of its
+// turn. That one is shown, headed to the viewer who asked in the turn too, or
+// else to the agents that it answers.
 func (p *convPaint) repeats(page *timelinePage, reply timelineEntry) bool {
 	return p.whose.viewer != nil && reply.batch != nil && p.senders[reply.request].other(p.whose.viewer) &&
 		slices.ContainsFunc(page.entries, func(entry timelineEntry) bool {
 			final, held := page.responses[entry.responseID]
-			return entry.kind == timelineFinal && sameOptional(entry.batch, reply.batch) && held && reply.says(final) && p.whose.answers(entry)
+			return entry.kind == timelineFinal && sameOptional(entry.batch, reply.batch) && held && reply.says(final) &&
+				(p.whose.answers(entry) || slices.Contains(p.addressees(page, entry, p.whose.viewer), p.senders[reply.request].label()))
 		})
 }
 

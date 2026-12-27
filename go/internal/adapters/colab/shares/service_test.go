@@ -22,13 +22,19 @@ func served(t *testing.T, answer http.HandlerFunc) Workspace {
 	t.Helper()
 	s := httptest.NewServer(answer)
 	t.Cleanup(s.Close)
-	return Workspace{"home", s.URL, key}
+	return Workspace{Name: "home", Address: s.URL, Key: key}
 }
 
 func TestAPageGoesOutWithItsFilesAndHashesOnly(t *testing.T) {
 	p := Page{ID: localPage, Workspace: "home", Remote: remotePage, Addresses: []Address{NewAddress(Browser, true, ""), NewAddress(MCP, false, "Robin")}}
-	var sent string
+	var sent, noted string
 	w := served(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/owner/pages/"+remotePage+"/stage" {
+			raw, _ := io.ReadAll(r.Body)
+			noted = string(raw)
+			_, _ = io.WriteString(w, `{"state":"staged"}`)
+			return
+		}
 		if r.Method != "POST" || r.URL.Path != "/owner/pages/"+remotePage || r.Header.Get("Authorization") != "Bearer "+key {
 			t.Error(r.Method, r.URL, r.Header)
 		}
@@ -67,6 +73,9 @@ func TestAPageGoesOutWithItsFilesAndHashesOnly(t *testing.T) {
 	if err := json.Unmarshal([]byte(sent), &page); err != nil || page.Title != "Plan" || len(page.Addresses) != 2 || page.Addresses[1].Name != "Robin" || !page.Addresses[0].Edit || page.Addresses[1].Edit {
 		t.Fatal(sent, err)
 	}
+	if noted != `{"receipt":"`+HashOf([]byte(sent))+`"}` { // before anything of the page
+		t.Fatal(noted)
+	}
 	for i, a := range p.Addresses {
 		secret, _ := base64.RawURLEncoding.DecodeString(a.Secret)
 		sum := sha256.Sum256(secret)
@@ -74,10 +83,10 @@ func TestAPageGoesOutWithItsFilesAndHashesOnly(t *testing.T) {
 			t.Fatal(sent)
 		}
 	}
-	if u := p.URL(w, p.Addresses[0]); u != w.Address+"/"+remotePage+"#"+p.Addresses[0].Secret {
+	if u, _ := p.URL(w, p.Addresses[0]); u != w.Address+"/"+remotePage+"#"+p.Addresses[0].Secret {
 		t.Fatal(u)
 	}
-	if u := p.URL(w, p.Addresses[1]); u != w.Address+"/mcp/"+remotePage+"/"+p.Addresses[1].Secret {
+	if u, bearer := p.URL(w, p.Addresses[1]); bearer != "" || u != w.Address+"/mcp/"+remotePage+"/"+p.Addresses[1].Secret {
 		t.Fatal(u)
 	}
 }
@@ -103,7 +112,7 @@ func TestARefusalIsNotASilence(t *testing.T) {
 			t.Fatal(status, err)
 		}
 	}
-	if err := (Workspace{"home", "http://127.0.0.1:1", key}).Reach(t.Context()); !errors.Is(err, ErrUnreachable) || strings.Contains(err.Error(), key) {
+	if err := (Workspace{Name: "home", Address: "http://127.0.0.1:1", Key: key}).Reach(t.Context()); !errors.Is(err, ErrUnreachable) || strings.Contains(err.Error(), key) {
 		t.Fatal(err)
 	}
 }
@@ -112,7 +121,7 @@ func TestAPageAndItsFilesComeHomeWhole(t *testing.T) {
 	data := "bytes"
 	w := served(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/owner/pages/"+remotePage {
-			_, _ = io.WriteString(w, `{"meta":{"title":"Plan"},"blocks":{"b":{"pos":1}},"threads":[],"replies":[],"files":[{"id":"`+fileID+`","name":"a.png","bytes":5}]}`)
+			_, _ = io.WriteString(w, `{"meta":{"title":"Plan"},"blocks":{"b":{"pos":1}},"threads":[],"replies":[],"files":[{"id":"`+fileID+`","name":"a.png","bytes":5,"sha256":"277089d91c0bdf4f2e6862ba7e4a07605119431f5d13f726dd352b06f1b206a9"}]}`)
 			return
 		}
 		_, _ = io.WriteString(w, data)
@@ -131,7 +140,7 @@ func TestAPageAndItsFilesComeHomeWhole(t *testing.T) {
 }
 
 func TestAWorkspaceStaysWhileAPageIsThere(t *testing.T) {
-	w := Workspaces{List: []Workspace{{"home", "http://127.0.0.1:1", key}}, Default: "home"}
+	w := Workspaces{List: []Workspace{{Name: "home", Address: "http://127.0.0.1:1", Key: key}}, Default: "home"}
 	w.Put(Page{ID: localPage, Workspace: "home", State: Starting})
 	w.Put(Page{ID: localPage, Workspace: "home", State: Shared})
 	if p, err := w.Page(localPage); err != nil || p.State != Shared || len(w.Pages) != 1 {

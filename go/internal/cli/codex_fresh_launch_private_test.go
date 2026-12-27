@@ -106,7 +106,9 @@ func freshCodexArgv(t *testing.T, server *tmuxtest.Server, pane, private, execut
 	// usage worker every few seconds), so the row returns only after it ended.
 	// The dead pane stays for the next row's respawn.
 	server.Run("set-option", "-w", "-t", pane, "remain-on-exit", "on")
-	server.Run("respawn-pane", "-k", "-t", pane, launch)
+	// Codex reads .codex in every folder above its own. In a checkout below the
+	// person's home that is their real one, whose hooks are then not added again.
+	server.Run("respawn-pane", "-k", "-t", pane, "-c", private, launch)
 	dead := func() bool {
 		return strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pane_dead}")) == "1"
 	}

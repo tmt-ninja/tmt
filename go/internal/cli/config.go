@@ -51,7 +51,7 @@ var configShowOrder = []struct{ path, key string }{
 	{"preambleMode", "preambleMode"}, {"preambleEvery", "preambleEvery"}, {"pasteEnterDelayMs", "pasteEnterDelayMs"},
 	{"defaults.timeout", "timeout"}, {"defaults.pollInterval", "pollInterval"}, {"defaults.captureLines", "captureLines"},
 	{"defaults.preambleEvery", "preambleEvery"}, {"defaults.pasteEnterDelayMs", "pasteEnterDelayMs"},
-	{"exchange.retentionDays", "exchange.retentionDays"}, {"experimental.channel", "experimental.channel"},
+	{"exchange.retentionDays", "exchange.retentionDays"}, {"experimental.channel", "experimental.channel"}, {headlessSetting, headlessSetting},
 	{"notes.compactionReminder", "notes.compactionReminder"},
 	{"workspace.snapshotEnabled", "workspace.snapshotEnabled"}, {"workspace.snapshotIntervalMs", "workspace.snapshotIntervalMs"},
 	{"notifications.replyBatchWindowMs", "notifications.replyBatchWindowMs"}, {"notifications.typingQuietMs", "notifications.typingQuietMs"},

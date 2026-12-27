@@ -494,3 +494,35 @@ it('tells how much is stored, and never sends without the files when its compose
   finish();
   expect(await sent).toEqual({ ok: false, why: 'failed' });
 });
+
+it('adds files that belong together all or not at all', async () => {
+  const draft = new AttachmentDraft(() => binding().value);
+  const names = () => draft.getSnapshot().chips.map(({ filename }) => filename);
+  const board = [file('whiteboard-1.png'), file('whiteboard-1.json')];
+  await draft.add(Array.from({ length: 15 }, (_, at) => file(`${at}.txt`)));
+  await draft.addTogether(board);
+  expect(names()).toHaveLength(15);
+  expect(names()).not.toContain('whiteboard-1.png');
+  expect(draft.getSnapshot().notices).toMatchObject([
+    { filename: 'whiteboard-1.png', reason: 'too-many' },
+  ]);
+  // Another file takes the place while the two are read.
+  draft.remove(draft.getSnapshot().chips[0]!.id);
+  const both = draft.addTogether(board);
+  await Promise.all([draft.add([file('late.txt')]), both]);
+  expect(names().filter((name) => name.startsWith('whiteboard-')).length % 2).toBe(0);
+  expect(names().length).toBeLessThanOrEqual(16);
+  // The two name each other, and a file that was picked alone names none.
+  const free = new AttachmentDraft(() => binding().value);
+  await free.add([file('whiteboard-1.json')]);
+  await free.addTogether(board);
+  const [alone, picture, structure] = free.getSnapshot().chips;
+  expect(alone!.together).toBeUndefined();
+  expect(picture!.together).toBeDefined();
+  expect(structure!.together).toBe(picture!.together);
+  // One file more than fits is the only one that stays out, as before.
+  const other = new AttachmentDraft(() => binding().value);
+  await other.add(Array.from({ length: 17 }, (_, at) => file(`${at}.txt`)));
+  expect(other.getSnapshot().chips).toHaveLength(16);
+  expect(other.getSnapshot().notices).toMatchObject([{ filename: '16.txt', reason: 'too-many' }]);
+});

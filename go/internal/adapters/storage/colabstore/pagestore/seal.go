@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 )
 
 // ErrSealed reports a row that this key did not seal for this place.
@@ -61,8 +63,8 @@ func (k *keys) hash(plain []byte) []byte {
 }
 
 // sealWho seals who it was for its row, or stores none when nobody knows.
-func (k *keys) sealWho(w Who, at ...any) any {
-	if w == (Who{}) {
+func (k *keys) sealWho(w colabpage.Who, at ...any) any {
+	if w == (colabpage.Who{}) {
 		return nil
 	}
 	raw, err := json.Marshal(w)
@@ -72,7 +74,7 @@ func (k *keys) sealWho(w Who, at ...any) any {
 	return k.seal(raw, append([]any{"who"}, at...)...)
 }
 
-func (k *keys) openWho(raw []byte, at ...any) (w Who, err error) {
+func (k *keys) openWho(raw []byte, at ...any) (w colabpage.Who, err error) {
 	if raw == nil {
 		return w, nil
 	}

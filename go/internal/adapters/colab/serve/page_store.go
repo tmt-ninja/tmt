@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
@@ -41,9 +42,6 @@ type typedPages struct {
 // left text only there. Then it has to open: going on with space.db would hide
 // that something is missing.
 func (s *Server) startPages(ctx context.Context, root string, copy ...opening) error {
-	if len(copy) > 0 && copy[0].share {
-		return s.startShare(ctx, root)
-	}
 	if len(copy) > 0 && !copy[0].move {
 		return s.startCopy(ctx, root, copy[0])
 	}
@@ -107,10 +105,10 @@ func (s *Server) startPages(ctx context.Context, root string, copy ...opening) e
 			return errors.Join(err, store.Close())
 		}
 	}
-	s.owner.Pages = &page.Pages{Set: set, Writer: s.local, Wrote: s.wrote, Shortened: s.shortened}
+	s.owner.Pages = &page.Pages{Local: store, Set: set, Writer: s.local, Wrote: s.wrote, Shortened: s.shortened}
 	for _, id := range unwritten {
 		err := s.owner.WriteBack(ctx, id)
-		if errors.Is(err, pagestore.ErrNoPage) {
+		if errors.Is(err, colabpage.ErrNoPage) {
 			return err
 		}
 		if err != nil {
@@ -151,7 +149,7 @@ func (s *Server) startCopy(ctx context.Context, root string, c opening) error {
 	}
 	var wrong error
 	report := func(err error) { wrong = errors.Join(wrong, err) }
-	s.owner.Pages = &page.Pages{Set: pageowner.NewSet(store, s.owner, unwritten, report), Writer: s.local}
+	s.owner.Pages = &page.Pages{Local: store, Set: pageowner.NewSet(store, s.owner, unwritten, report), Writer: s.local}
 	for _, id := range unwritten {
 		if err := s.owner.WriteBack(ctx, id); err != nil {
 			return err

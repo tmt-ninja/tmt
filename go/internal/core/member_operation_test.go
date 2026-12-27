@@ -9,9 +9,9 @@ import (
 func TestMemberOperationRecordFitsItsMetadataValue(t *testing.T) {
 	runtime := &ProcessIncarnation{PID: 4194304, StartIdentity: "ps-v1:Wed Dec 23 18:00:00 2026"}
 	operation := MemberOperation{ID: "d092a9fe-c775-455d-9217-135450d5061a", Kind: MemberRestart, State: OperationFailed,
-		Driver: DriverClaude, From: DriverCodex, Model: "claude-opus-5-6", Effort: "medium", Fresh: true, WhenIdle: true,
+		Driver: DriverClaude, From: DriverCodex, Model: "claude-opus-5-6", Effort: "medium", Fresh: true, WhenIdle: true, Host: HeadlessHost, FromHost: BuiltinHost, Back: true,
 		Reason: "one\nline \x1b[31m" + strings.Repeat("過", 200), RequestedAtMs: 1789000000000, SinceMs: 1789000004000,
-		Worker: runtime, Owner: runtime, Runtime: runtime, Stopped: true}
+		Worker: runtime, Owner: runtime, Runtime: runtime, Stopped: true, Launched: true}
 	document, ok := operation.Document()
 	if !ok {
 		t.Fatal("the largest record does not fit")
@@ -36,6 +36,22 @@ func TestMemberOperationRecordFitsItsMetadataValue(t *testing.T) {
 		if got := ReadMemberOperation(foreign); got != nil {
 			t.Errorf("%q read as %+v", foreign, got)
 		}
+	}
+}
+
+func TestMemberPlaceBelongsToOneOperation(t *testing.T) {
+	place := MemberPlace{Operation: "d092a9fe-c775-455d-9217-135450d5061a", Host: "tmux", Socket: strings.Repeat("s", 104),
+		PID: 4194304, PaneID: "%4294967295", Folder: strings.Repeat("f", 700)}
+	document, ok := place.Document()
+	if read := ReadMemberPlace(document, place.Operation); !ok || read == nil || *read != place {
+		t.Fatalf("%t, %+v", ok, read)
+	}
+	if read := ReadMemberPlace(document, "another"); read != nil {
+		t.Fatalf("%+v", read)
+	}
+	place.Folder = strings.Repeat("f", MaxMetadataValueBytes)
+	if _, ok := place.Document(); ok {
+		t.Fatal("a place that is too long is kept")
 	}
 }
 

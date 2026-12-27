@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
@@ -159,6 +160,8 @@ func (s *Server) manageFailed(w http.ResponseWriter, err error) {
 		status, code = coded.status, coded.code
 	case errors.Is(err, pageowner.ErrShared):
 		status, code = 409, sharedCode
+	case errors.Is(err, pageowner.ErrTopic):
+		status, code = 409, topicCode
 	case errors.Is(err, colabstore.ErrUnsigned):
 		status, code = 409, "STOPPED"
 	case errors.Is(err, errExpired):
@@ -167,7 +170,7 @@ func (s *Server) manageFailed(w http.ResponseWriter, err error) {
 		status, code = 409, "GUEST_TAKEN"
 	case errors.Is(err, errTemplateChanged):
 		status, code = 409, "TEMPLATE_CHANGED"
-	case errors.Is(err, colabstore.ErrDenied), errors.Is(err, pagestore.ErrDenied):
+	case errors.Is(err, colabstore.ErrDenied), errors.Is(err, colabpage.ErrDenied):
 		status, code = 403, "DENIED"
 	case errors.Is(err, colabstore.ErrConflict):
 		status, code = 409, "STALE_HEAD"

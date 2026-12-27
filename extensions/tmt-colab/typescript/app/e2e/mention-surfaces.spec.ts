@@ -132,7 +132,18 @@ for (const width of [1440, 390])
               ).toBeDisabled();
             } else {
               await expect(input).toHaveText('@Agent 1 ', { useInnerText: true });
-              if (state === 'multi') await input.pressSequentially('@Agent 2 Explain.');
+              if (state === 'multi') {
+                // Append after the prefilled chip even when the launcher focused the header.
+                await input.click();
+                await expect(input).toBeFocused();
+                await page.keyboard.press(
+                  process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End',
+                );
+                await page.keyboard.type('@Agent 2 Explain.');
+                await expect(input).toHaveText('@Agent 1 @Agent 2 Explain.', {
+                  useInnerText: true,
+                });
+              }
               if (state === 'unknown') {
                 await input.press('ControlOrMeta+A');
                 await input.pressSequentially('@missing Explain.');
@@ -173,6 +184,10 @@ for (const width of [1440, 390])
               shared ? '0px' : tokens.browser.metric['radius-field'],
             );
             await expect(input).toHaveCSS('box-shadow', 'none');
+            // Chat and a thread can open with different focus targets. Compare their frames
+            // in the same state, including the focus border.
+            await input.focus();
+            await expect(input).toBeFocused();
             const current = await appearance(composer);
             if (surface === 'chat') chat = current;
             // A thread's composer is Chat's: the same box, text and status line.

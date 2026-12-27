@@ -28,6 +28,7 @@ func watched(f *chatFilm) *watchCore {
 case "$request" in
 *'"changes.cursor"'*) echo cursor >>`+dir+`/log; cat `+dir+`/cursor ;;
 *'"capabilities"'*) echo '{"operations":["responses.timeline"]}' ;;
+*'"conversation"'*) echo closed >>`+dir+`/log; cat `+dir+`/closed ;;
 *'"requests.show"'*) cat `+dir+`/question ;;
 *'"board.inbox"'*) printf '%s' "$request" >`+dir+`/asked; echo inbox >>`+dir+`/log; cat `+dir+`/inbox ;;
 *'"responses.timeline"'*) echo timeline >>`+dir+`/log; cat `+dir+`/page ;;
@@ -37,6 +38,7 @@ esac
 	f.app.selected.managed = true
 	w := &watchCore{f: f, core: &Core{executable: path}, dir: dir, now: time.Unix(1000, 0)}
 	w.changes(1)
+	w.closes()
 	question := Obj("requestId", "ask-WHICH-COLOUR", "kind", "request", "sender", Obj("identityId", sceneMember),
 		"recipientId", timelineViewer, "prompt", Obj("status", "retained", "message", "WHICH-COLOUR do you want?"))
 	if err := os.WriteFile(filepath.Join(dir, "question"), []byte(Encode(question)), 0o600); err != nil {
@@ -94,7 +96,7 @@ func TestOpenChatShowsNewsBeforeTheRefresh(t *testing.T) {
 		if w.look() {
 			t.Error("a page that says the same asks for a frame")
 		}
-		w.asked("cursor", "timeline")
+		w.asked("cursor", "timeline", "closed")
 		for range 3 {
 			if w.look() {
 				t.Error("no change, and a frame")
@@ -115,7 +117,7 @@ func TestOpenChatShowsNewsBeforeTheRefresh(t *testing.T) {
 		w.look()
 		f.draw()
 		f.shows("the answer-news", true)
-		w.asked("cursor", "timeline", "cursor", "timeline")
+		w.asked("cursor", "timeline", "closed", "cursor", "timeline", "closed")
 
 		// Something else in the store changed.
 		w.changes(4)
@@ -125,7 +127,7 @@ func TestOpenChatShowsNewsBeforeTheRefresh(t *testing.T) {
 		if moved := f.draw(); fmt.Sprint(moved) != "[0]" {
 			t.Errorf("the text moved %v rows", moved)
 		}
-		w.asked("cursor", "timeline")
+		w.asked("cursor", "timeline", "closed")
 		if session := f.app.conversation.sessions[*f.app.conversation.active]; !session.paneFresh || session.paneFailure != answerOK {
 			t.Error("the chat waits for another read")
 		}
@@ -272,13 +274,27 @@ func TestNewsReadTheNewestPageAlone(t *testing.T) {
 		w.document = page(all[len(all)-50:], "ce_1")
 		w.changes(2 + n)
 		w.look()
-		w.asked("cursor", "timeline")
+		w.asked("cursor", "timeline", "closed")
 		if held := session.paneOutput.page.timeline.entries; len(held) != 82+n || !held[0].waits() {
 			t.Fatalf("%d entries", len(held))
 		}
 	}
 	if session.far != (farRead{}) {
 		t.Errorf("the look counts as a read that goes far back: %+v", session.far)
+	}
+}
+
+// closes writes the person's conversation with the agent: these are closed.
+func (w *watchCore) closes(finals ...*Object) {
+	w.f.t.Helper()
+	items := []any{}
+	for _, final := range finals {
+		items = append(items, Obj("requestId", "ask-WHICH-COLOUR", "kind", "request", "direction", "fromMember",
+			"preparedAtMs", Num(oracleNow+500), "final", final))
+	}
+	document := Obj("viewerId", timelineViewer, "member", "active", "items", items, "nextBefore", nil)
+	if err := os.WriteFile(filepath.Join(w.dir, "closed"), []byte(Encode(document)), 0o600); err != nil {
+		w.f.t.Fatal(err)
 	}
 }
 
@@ -338,7 +354,7 @@ func TestOpenChatShowsWhatItsAgentAsks(t *testing.T) {
 	w.refreshed(start, true)
 	w.asks(false)
 	w.look()
-	w.asked("cursor", "inbox", "timeline")
+	w.asked("cursor", "inbox", "timeline", "closed")
 
 	w.asks(false, "WHICH-COLOUR")
 	w.drawn("WHICH-COLOUR", 0)
@@ -346,7 +362,7 @@ func TestOpenChatShowsWhatItsAgentAsks(t *testing.T) {
 	if !w.look() {
 		t.Error("a question asks for no frame")
 	}
-	w.asked("cursor", "inbox", "timeline")
+	w.asked("cursor", "inbox", "timeline", "closed")
 	w.drawn("WHICH-COLOUR", 1)
 	asked, _ := os.ReadFile(filepath.Join(w.dir, "asked"))
 	if !strings.Contains(string(asked), `"originatorId":"`+sceneMember+`"`) {
@@ -386,14 +402,14 @@ func TestQuestionsThatTheRefreshCannotHoldStayOut(t *testing.T) {
 	w.asks(false, "WHICH-COLOUR")
 	w.refreshed(time.Now(), false)
 	w.look()
-	w.asked("cursor", "timeline")
+	w.asked("cursor", "timeline", "closed")
 	w.drawn("WHICH-COLOUR", 0)
 
 	w.refreshed(time.Now(), true)
 	w.asks(true, "WHICH-COLOUR")
 	w.changes(2)
 	w.look()
-	w.asked("cursor", "inbox", "timeline")
+	w.asked("cursor", "inbox", "timeline", "closed")
 	w.drawn("WHICH-COLOUR", 0)
 
 	// A member outside every squad has no questions in the refresh.
@@ -401,6 +417,6 @@ func TestQuestionsThatTheRefreshCannotHoldStayOut(t *testing.T) {
 	f.app.targetRow(*f.app.conversationTarget()).Remove("waitingOnYou")
 	w.changes(3)
 	w.look()
-	w.asked("cursor", "timeline")
+	w.asked("cursor", "timeline", "closed")
 	w.drawn("WHICH-COLOUR", 0)
 }

@@ -5,6 +5,7 @@ package host
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -18,6 +19,18 @@ import (
 )
 
 const externalFocusSelectionBudget = time.Second
+
+// RequiredCallerBudget is how long a start asks which pane it runs in, as long
+// as it asks tmux.
+const RequiredCallerBudget = 5 * time.Second
+
+// CallerSlow says that this driver gave a start no answer in RequiredCallerBudget:
+// the pane was neither found nor ruled out.
+type CallerSlow struct{ Driver string }
+
+func (s *CallerSlow) Error() string {
+	return fmt.Sprintf("the %s driver did not say within %d s which pane this is", s.Driver, int(RequiredCallerBudget.Seconds()))
+}
 
 // ExternalFocusSelection is the approved target grammar and the verified
 // caller chosen for this invocation. An absent caller leaves tmux selected.
@@ -47,12 +60,16 @@ func SelectExternalFocus(ctx context.Context, root home.Root, runner ports.Proce
 
 func (a ExternalApprovals) SelectFocus(ctx context.Context, runner ports.Process, processID int,
 	lookup func(string) (string, bool), tmuxDistance *int,
-) (ExternalFocusSelection, error) {
-	var selected ExternalFocusSelection
+) (selected ExternalFocusSelection, err error) {
 	if lookup == nil {
 		return selected, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, externalFocusSelectionBudget)
+	budget := externalFocusSelectionBudget
+	if a.patient {
+		budget = RequiredCallerBudget
+	}
+	outer, until := ctx, time.Now().Add(budget)
+	ctx, cancel := context.WithDeadline(ctx, until)
 	defer cancel()
 	nonempty := func(key string) (string, bool) {
 		value, ok := lookup(key)
@@ -88,7 +105,16 @@ func (a ExternalApprovals) SelectFocus(ctx context.Context, runner ports.Process
 		}
 	}
 	selected.Targets = core.NewHostTargets(grammars)
-	if len(candidates) == 0 || ctx.Err() != nil {
+	if len(candidates) == 0 {
+		return selected, nil
+	}
+	defer func() {
+		// The clock, not ctx: a context below can end first at the same moment.
+		if a.patient && err == nil && selected.Caller == nil && !time.Now().Before(until) && outer.Err() == nil {
+			err = &CallerSlow{candidates[0]}
+		}
+	}()
+	if ctx.Err() != nil {
 		return selected, nil
 	}
 

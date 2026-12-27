@@ -17,18 +17,14 @@ func (w restoreWindow) layoutForServer(live string) (string, error) {
 		return w.window.Layout, nil
 	}
 
-	var encoded strings.Builder
+	converted := layoutText(w.tiled)
 	if liveJSON {
+		var encoded strings.Builder
 		encoded.WriteString(`{"V":2,"L":`)
 		index := uint32(0)
 		writeJSONRestoreLayout(&encoded, w.tiled, &index)
 		encoded.WriteByte('}')
-	} else {
-		writeLegacyRestoreLayout(&encoded, w.tiled)
-	}
-	converted := encoded.String()
-	if !liveJSON {
-		converted = fmt.Sprintf("%04x,%s", savedLayoutChecksum(converted), converted)
+		converted = encoded.String()
 	}
 	if _, err := parseSavedLayout(converted); err != nil {
 		return "", err

@@ -166,6 +166,7 @@ func nonTmuxLaunchGuard(root home.Root, identity core.Identity, readLaunch func(
 	}
 	return LaunchGuard{
 		ReadLaunch: readLaunch,
+		headless:   func(ctx context.Context, b core.Binding) (bool, error) { return pty.Headless(ctx, root, identity, b) },
 		prove:      nonTmuxIdleProof(probe, observer.Observe, observer.CallerAncestry),
 		send: func(ctx context.Context, launch core.DigestLaunchFence, text string, recheck idleRecheck) (ports.DeliveryOutcome, bool, error) {
 			binding := launch.Expected

@@ -59,7 +59,7 @@ class Socket {
   static all: Socket[] = [];
   sent: Record<string, any>[] = [];
   onopen?: () => void;
-  onclose?: () => void;
+  onclose?: (event?: Pick<CloseEvent, 'code' | 'reason'>) => void;
   onmessage?: (event: { data: string }) => void;
   constructor(
     readonly url: URL,
@@ -124,13 +124,84 @@ describe('a tab’s connection to a shared page (#8980)', () => {
     vi.stubGlobal('fetch', async (url: URL, { headers }: { headers: Record<string, string> }) => {
       asked.push({ url: String(url), ...headers });
       if (status === undefined) throw new TypeError('offline');
-      return { status, json: async () => ({ right }) };
+      const told = status === 401 ? { code: 'SHARE_ENDED' } : { right };
+      return { status, ok: status === 200, json: async () => told };
     });
   });
   afterEach(() => {
     session.close();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it('shows a daily refusal received on the socket without reopening the socket', async () => {
+    vi.setSystemTime(new Date('2026-12-25T15:00:00Z'));
+    await start();
+    Socket.all[0]!.open();
+    const page = ready().page;
+    Socket.all[0]!.onclose!({ code: 1013, reason: 'SHARE_DAILY_LIMIT' });
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(ready()).toMatchObject({ held: true, daily: true, page });
+    expect(Socket.all).toHaveLength(1);
+    expect(asked).toHaveLength(1);
+  });
+
+  it('holds the current page through the daily limit and waits for Retry-After', async () => {
+    await start();
+    Socket.all[0]!.open();
+    const page = ready().page;
+    const daily = vi.fn(async () =>
+      Response.json(
+        { code: 'SHARE_DAILY_LIMIT' },
+        {
+          status: 429,
+          headers: { 'Retry-After': '240' },
+        },
+      ),
+    );
+    vi.stubGlobal('fetch', daily);
+    Socket.all[0]!.close();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(ready()).toMatchObject({ held: true, daily: true, page });
+    await vi.advanceTimersByTimeAsync(230_000);
+    expect(daily).toHaveBeenCalledTimes(1);
+    expect(Socket.all).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(daily).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['Access', 401, '<html>Sign in</html>'],
+    ['the service', 403, '{"code":"SIGN_IN"}'],
+  ])(
+    'keeps the page while %s wants a sign-in, and goes on after it',
+    async (_who, refusal, body) => {
+      const heard = new Map<string, () => void>();
+      vi.stubGlobal('addEventListener', (name: string, go: () => void) => heard.set(name, go));
+      const answers = fetch;
+      await start();
+      Socket.all[0]!.open();
+      const { page } = ready();
+      const asks = vi.fn(async () => new Response(body, { status: refusal }));
+      vi.stubGlobal('fetch', asks);
+      Socket.all[0]!.close();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(ready()).toMatchObject({ held: true, signedOut: true, daily: false, page });
+      const before = asks.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(58_000);
+      expect(asks).toHaveBeenCalledTimes(before);
+      // Back from the tab where they signed in.
+      vi.stubGlobal('fetch', answers);
+      heard.get('focus')!();
+      await vi.advanceTimersByTimeAsync(0);
+      Socket.all[1]!.open();
+      expect(ready()).toMatchObject({ held: false, signedOut: false, page: { title: 'Weekly' } });
+    },
+  );
+  it('says so when the sign-in is missing before the page was ever shown', async () => {
+    vi.stubGlobal('fetch', async () => new Response('', { status: 401 }));
+    await start();
+    expect(state).toEqual({ kind: 'signed-out' });
   });
 
   it('asks for the page of its address, and shows the one that the serve sends with its comments', async () => {
@@ -147,6 +218,8 @@ describe('a tab’s connection to a shared page (#8980)', () => {
       {
         url: `https://hub.example/r/x/x/colab/api/guest/${PAGE}`,
         authorization: `Bearer ${SECRET}`,
+        // Else an ended sign-in is an answer from another site, which nothing here can read.
+        'X-Requested-With': 'XMLHttpRequest',
       },
     ]);
     expect(socket!.sent).toEqual([
@@ -219,6 +292,31 @@ describe('a tab’s connection to a shared page (#8980)', () => {
     expect(Socket.all[1]!.sent[2]).toEqual(first);
     Socket.all[1]!.hear('commented', { operation: first.operation });
     expect(await made).toEqual({ writer: GUEST, id: first.operation });
+  });
+
+  it('streams the bytes with their digest when the service offers it', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ right: 'edit', stream: true }));
+    await start();
+    Socket.all[0]!.open();
+    const files = ready().session.binding.files!;
+    const input = { filename: 'test file', mediaType: 'text/plain', bytes: bytes('abc') };
+    const put = vi.fn(
+      async (_url: URL, _options: RequestInit) => new Response(null, { status: 200 }),
+    );
+    vi.stubGlobal('fetch', put);
+    const done = await files.attachments.upload(input, files.target(), () => {});
+    const [url, options] = put.mock.calls[0]!;
+    expect(url.pathname).toBe(
+      '/r/x/x/colab/api/guest/' + PAGE + '/files/' + done.original.descriptor.attachmentId,
+    );
+    expect(options).toMatchObject({
+      method: 'PUT',
+      body: input.bytes,
+      headers: {
+        'X-Colab-Name': 'test%20file',
+        'X-Content-SHA256': 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+      },
+    });
   });
 
   it('adds a file under one ID, however often it is sent, and then its block', async () => {
@@ -333,6 +431,21 @@ describe('a tab’s connection to a shared page (#8980)', () => {
     socket!.hear('commented', { operation: comment!.operation });
     await said;
     expect([ready().full, stored]).toEqual([false, true]);
+  });
+
+  it('keeps what a page that is taken back refused, and does not send it again', async () => {
+    await start();
+    const [socket] = Socket.all;
+    socket!.open();
+    let settled = false;
+    const typed = { op: 'text', id: BLOCK!, format: { from: 0, to: 5, mark: 'bold', value: true } };
+    void ready().session.binding.blocks!([typed as never])
+      .catch(() => {}) // when the tab is closed
+      .then(() => (settled = true));
+    const change = socket!.sent[2];
+    socket!.hear('page-refused', { number: String(change!.change.number), code: 'SHARE_FROZEN' });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect([ready().frozen, settled, socket!.sent.length]).toEqual([true, false, 3]);
   });
 
   it('says that there is no room to edit, and joins as the same writer once there is', async () => {

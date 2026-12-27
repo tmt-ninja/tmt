@@ -1858,7 +1858,17 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 			}}
 			processProbes := 0
 			activeRememberedReads := 1
+			wantArgsPID := 0
 			runner := digestWorkerRun(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				// A nested caller and a placed owner are both checked for runner arguments.
+				// Keep that lookup separate from the caller and owner proof steps.
+				if wantArgsPID != 0 {
+					if !slices.Equal(spec.Args, []string{"-o", "args=", "-p", fmt.Sprint(wantArgsPID)}) {
+						t.Fatalf("expected arguments for PID %d, got %v", wantArgsPID, spec.Args)
+					}
+					wantArgsPID = 0
+					return ports.Bounded{Stdout: []byte(flavor.Binary + " run worker codex\n")}, nil
+				}
 				processProbes++
 				if tc.expireOnCaller && processProbes == 2 {
 					ctx.deadline = time.Now().Add(-time.Second)
@@ -1877,9 +1887,10 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 						case "error":
 							return ports.Bounded{}, failure
 						case "nested":
-							return ports.Bounded{Stdout: fmt.Appendf(nil, "44 1 sh\n46 44 codex\n45 46 codex\n%d 45 tmt-go\n", os.Getpid())}, nil
+							wantArgsPID = os.Getpid()
+							return ports.Bounded{Stdout: fmt.Appendf(nil, "44 1 sh\n46 44 codex\n45 46 codex\n%d 45 %s\n", os.Getpid(), flavor.Binary)}, nil
 						default:
-							return ports.Bounded{Stdout: fmt.Appendf(nil, "44 1 sh\n45 44 codex\n%d 45 tmt-go\n", os.Getpid())}, nil
+							return ports.Bounded{Stdout: fmt.Appendf(nil, "44 1 sh\n45 44 codex\n%d 45 %s\n", os.Getpid(), flavor.Binary)}, nil
 						}
 					case len(spec.Args) == 6 && spec.Args[1] == "45":
 						state := tc.unboundCaller
@@ -1914,8 +1925,9 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 						if processProbes == 8 && (tc.placementDrift || tc.placementErr != nil) {
 							return ports.Bounded{}, tc.placementErr
 						}
+						wantArgsPID = 46
 						return ports.Bounded{Stdout: fmt.Appendf(nil,
-							"44 1 44 45 sh\n46 44 45 45 tmt-go\n45 46 45 45 codex\n%d 45 45 45 tmt-go\n", os.Getpid())}, nil
+							"44 1 44 45 sh\n46 44 45 45 %s\n45 46 45 45 codex\n%d 45 45 45 %s\n", flavor.Binary, os.Getpid(), flavor.Binary)}, nil
 					case len(spec.Args) == 6 && spec.Args[1] == "45":
 						if !tc.runtimeDrift || tc.differentRuntimePID {
 							return ports.Bounded{Stdout: []byte("Sat Jan 1 00:00:00 2000 S\n")}, nil
@@ -1997,6 +2009,9 @@ func TestEmbeddedCodexDigestPreservesCallerSnapshotRefusals(t *testing.T) {
 				}
 			} else {
 				err = prove(ctx)
+			}
+			if wantArgsPID != 0 {
+				t.Fatal("missing runner argument probe")
 			}
 			wantProcessProbes := tc.wantUnboundProbes
 			if tc.processFailure {

@@ -12,6 +12,7 @@ import (
 )
 
 type previewIdentity struct {
+	Headless bool            `json:"headless,omitempty"`
 	ID       core.IdentityID `json:"id"`
 	Name     core.Name       `json:"name"`
 	Lifetime core.Lifetime   `json:"lifetime"`
@@ -53,6 +54,7 @@ type Preview struct {
 
 // PreviewRecord is the current identity evidence printed by a preview.
 type PreviewRecord struct {
+	Headless   bool
 	Identity   core.Identity
 	Remembered *core.ResumeSession
 	Channel    *bool
@@ -73,14 +75,15 @@ func ReadPreviewRecords(ctx context.Context, root home.Root, snapshot Snapshot) 
 	}
 	records := make([]PreviewRecord, 0, len(rows))
 	for _, row := range rows {
-		records = append(records, PreviewRecord{Identity: row.Identity, Remembered: row.Remembered, Channel: row.Channel, Binding: row.Binding})
+		records = append(records, PreviewRecord{Identity: row.Identity, Remembered: row.Remembered, Channel: row.Channel, Binding: row.Binding, Headless: row.Headless})
 	}
 	return records, nil
 }
 
 // BuildPreview uses current durable identity data keyed by the saved UUID.
-// Nil currentSessions means the session inventory could not be observed.
-func BuildPreview(document Document, name *string, records []PreviewRecord, currentSessions []string) (Preview, error) {
+// Nil currentSessions means the session inventory could not be observed. A pane
+// whose command refuse does not allow opens as a shell.
+func BuildPreview(document Document, name *string, records []PreviewRecord, currentSessions []string, refuse RefuseCommand) (Preview, error) {
 	snapshot := document.Snapshot
 	body, err := EncodeSnapshot(snapshot)
 	if err != nil {
@@ -106,6 +109,11 @@ func BuildPreview(document Document, name *string, records []PreviewRecord, curr
 	}
 
 	preview.Panes = planPreviewPanes(snapshot, records)
+	for i := range preview.Panes {
+		if pane := &preview.Panes[i]; pane.Action == "relaunch_command" && refuse.reason(snapshot.Panes[i]) != "" {
+			pane.Action = "shell"
+		}
+	}
 	return preview, nil
 }
 
@@ -128,7 +136,7 @@ func planPreviewPanes(snapshot Snapshot, records []PreviewRecord) []previewPane 
 		if pane.Identity != nil {
 			if record, ok := byID[core.IdentityID(pane.Identity.ID)]; ok {
 				id := record.Identity
-				row.Identity = &previewIdentity{ID: id.ID, Name: id.Name, Lifetime: id.Lifetime, Channel: record.Channel}
+				row.Identity = &previewIdentity{ID: id.ID, Name: id.Name, Lifetime: id.Lifetime, Channel: record.Channel, Headless: record.Headless}
 				if remembered := record.Remembered; remembered != nil {
 					row.Resume = &previewResume{
 						Driver: remembered.Driver, Session: remembered.ProviderSession, Mode: remembered.Mode,

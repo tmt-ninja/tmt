@@ -211,7 +211,7 @@ func BlockForms(blocks Object) (map[string]Form, error) {
 	forms := map[string]Form{}
 	for id, value := range blocks {
 		b := object(value)
-		if b["type"] != "question" || b["deleted"] != nil || object(blocks[str(b["parent"])])["deleted"] != nil {
+		if b["type"] != "question" || colabschema.BlockHidden(blocks, id) {
 			continue
 		}
 		p := object(b["props"])
