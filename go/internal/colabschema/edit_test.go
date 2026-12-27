@@ -304,3 +304,24 @@ func TestBlockCatalogAdmission(t *testing.T) {
 		}
 	}
 }
+
+func TestBlockReplaceAt(t *testing.T) {
+	const current = "✓ ab ab"
+	r := fieldsMap{"find": "ab", "with": "x"}
+	op := fieldsMap{"replace": r}
+	for _, bad := range []any{nil, "5", int64(-1), uint64(3), uint64(7), ^uint64(0)} {
+		r["at"] = bad
+		if _, _, err := textHunks(current, op, "a", nil, nil); err == nil {
+			t.Fatalf("accepted %v", bad)
+		}
+	}
+	delete(r, "at")
+	if _, _, err := textHunks(current, op, "a", nil, nil); err == nil {
+		t.Fatal("accepted ambiguous text")
+	}
+	r["at"] = uint64(5)
+	h, b, err := textHunks(current, op, "a", nil, nil)
+	if err != nil || b != 7 || !slices.Equal(h, []Hunk{{5, 7, "x"}}) {
+		t.Fatal(h, b, err)
+	}
+}
