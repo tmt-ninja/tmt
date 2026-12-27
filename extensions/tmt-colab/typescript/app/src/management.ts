@@ -904,6 +904,7 @@ export class ManagementClient implements ManagementPort {
           GUEST_TAKEN: 409,
           TEMPLATE_CHANGED: 409,
           PROJECT_PREFIX_ISSUED: 409,
+          PROJECTS_BUSY: 503,
           CAPACITY: 503,
           UNAVAILABLE: 503,
           COLAB_SHARE_EXISTS: 409,

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -73,6 +74,8 @@ func (s *Server) browserManage(ctx context.Context, w http.ResponseWriter, devic
 			default:
 				return nil, colabstore.ErrCapacity
 			}
+		} else if r.Operation == "project.manage" {
+			return s.projectRequest(ctx, r, payload, sha256.Sum256(body))
 		} else if r.ExpectedRevision == "" {
 			// New pages and display-only requests replay through their own state.
 			return s.applyManagement(ctx, r, payload)
@@ -124,6 +127,11 @@ func (s *Server) applyManagement(ctx context.Context, r colabmodel.ManagementReq
 				return nil, colabstore.ErrInvalid
 			}
 			return s.setTemplateDefault(ctx, r.OperationID, payload)
+		case "project.manage":
+			if r.ExpectedRevision != "" || r.Page != colabmodel.SpaceScopePage {
+				return nil, colabstore.ErrInvalid
+			}
+			return s.manageProject(ctx, r.OperationID, payload)
 		case "page.new":
 			if r.ExpectedRevision != "" || r.Page != colabmodel.SpaceScopePage {
 				return nil, colabstore.ErrInvalid
@@ -178,7 +186,10 @@ func (s *Server) manageFailed(w http.ResponseWriter, err error) {
 		status, code = 409, spaceFull
 	case errors.Is(err, colabstore.ErrCapacity):
 		status, code = 503, "CAPACITY"
-	case errors.Is(err, colabstore.ErrInvalid), errors.Is(err, colabmodel.ErrInvalid):
+	case errors.Is(err, colabstore.ErrPrefixIssued):
+		status, code = 409, "PROJECT_PREFIX_ISSUED"
+	case errors.Is(err, colabstore.ErrInvalid), errors.Is(err, colabmodel.ErrInvalid),
+		errors.Is(err, colabstore.ErrProjectNotFound), errors.Is(err, colabstore.ErrWorkItemNotFound):
 		status, code = 400, "INVALID"
 	}
 	respond(w, status, object{"code": code})
@@ -236,6 +247,113 @@ func (s *Server) displayOnly(ctx context.Context, operation, page string, payloa
 		}
 	}
 	return s.owner.Store.SetProjects(ctx, change.Pages)
+}
+
+// manageProject changes the space's projects, or reads or moves one project's
+// order, by the rules of the command line. It names no page.
+func (s *Server) manageProject(ctx context.Context, id string, payload []byte) (any, error) {
+	var kind struct {
+		Action string `json:"action"`
+	}
+	if json.Unmarshal(payload, &kind) != nil {
+		return nil, colabstore.ErrInvalid
+	}
+	change := ProjectSetting{Space: s.Space(), Action: kind.Action}
+	var err error
+	switch kind.Action {
+	case "create", "delete":
+		var v struct {
+			Action string `json:"action"`
+			Name   string `json:"name"`
+		}
+		err = strict(payload, &v)
+		change.Name = v.Name
+	case "rename":
+		var v struct {
+			Action string `json:"action"`
+			Name   string `json:"name"`
+			To     string `json:"to"`
+		}
+		err = strict(payload, &v)
+		change.Name, change.Value = v.Name, v.To
+	case "prefix", "create-with-prefix":
+		var v struct {
+			Action string `json:"action"`
+			Name   string `json:"name"`
+			Prefix string `json:"prefix"`
+		}
+		err = strict(payload, &v)
+		change.Name, change.Value = v.Name, v.Prefix
+	case "pins":
+		var v struct {
+			Action string   `json:"action"`
+			Names  []string `json:"names"`
+		}
+		err = strict(payload, &v)
+		change.Names = v.Names
+	case "order-show", "order-move":
+		return s.manageOrder(ctx, id, kind.Action == "order-move", payload)
+	default:
+		return nil, colabstore.ErrInvalid
+	}
+	if err != nil {
+		return nil, colabstore.ErrInvalid
+	}
+	// A change of projects leaves the head as it is. Reading it first leaves
+	// nothing to fail between the change and its answer.
+	c, err := s.owner.Store.Catalog(ctx, s.owner.Key)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.setProject(ctx, change); err != nil {
+		return nil, err
+	}
+	return object{"operationId": id, "membershipHead": object{"revision": c.Revision, "statementHash": c.StatementHash}}, nil
+}
+
+func (s *Server) manageOrder(ctx context.Context, id string, move bool, payload []byte) (any, error) {
+	var req OrderRequest
+	if !move {
+		var v struct {
+			Action string `json:"action"`
+			Name   string `json:"name"`
+		}
+		if strict(payload, &v) != nil {
+			return nil, colabstore.ErrInvalid
+		}
+		req.Project = v.Name
+	} else {
+		var v struct {
+			Action   string          `json:"action"`
+			Name     string          `json:"name"`
+			Revision *int64          `json:"revision"`
+			Item     string          `json:"item"`
+			Position json.RawMessage `json:"position"`
+		}
+		if strict(payload, &v) != nil || v.Revision == nil || v.Item == "" || v.Position == nil {
+			return nil, colabstore.ErrInvalid
+		}
+		req.Project, req.Item, req.Revision = v.Name, v.Item, *v.Revision
+		var before struct {
+			Before string `json:"before"`
+		}
+		switch {
+		case json.Unmarshal(v.Position, &req.Position) == nil && (req.Position == "last" || req.Position == "unrank"):
+		case strict(v.Position, &before) == nil && before.Before != "":
+			req.Position, req.Before = "before", before.Before
+		default:
+			return nil, colabstore.ErrInvalid
+		}
+	}
+	reply, err := s.workOrder(ctx, req, true)
+	if err != nil {
+		return nil, err
+	}
+	out := object{"operationId": id, "projectOrder": reply.Current}
+	if move {
+		out["conflict"] = reply.Conflict
+	}
+	return out, nil
 }
 
 // membershipHead is the owner's current membership head, read through the
@@ -381,6 +499,55 @@ func (s *Server) newPage(ctx context.Context, operation string, payload []byte) 
 		return s.owner.PrepareContent(ctx, v, s.local, colabmodel.NewGeneratedID(), edit)
 	}) == nil
 	return reply(attached)
+}
+
+// projectRequest answers a repeated request as the first time, also when that
+// was a refusal: by then the project's name can be in use again.
+func (s *Server) projectRequest(ctx context.Context, r colabmodel.ManagementRequest, payload []byte, transport [32]byte) (any, error) {
+	defer s.edits.lock(colabmodel.SpaceScopePage)()
+	now := uint64(time.Now().UnixMilli())
+	if now >= r.ExpiresAt { // it waited for the lock
+		return nil, errExpired
+	}
+	maps.DeleteFunc(s.projects, func(_ string, old projectReply) bool { return now >= old.until })
+	if old, ok := s.projects[r.OperationID]; ok {
+		if old.transport != transport {
+			return nil, colabstore.ErrConflict
+		}
+		return old.ack, old.err
+	}
+	var read struct {
+		Action string `json:"action"`
+	}
+	if json.Unmarshal(payload, &read) == nil && read.Action == "order-show" {
+		return s.applyManagement(ctx, r, payload)
+	}
+	if len(s.projects) >= managedReplyLimit {
+		return nil, codedError{503, "PROJECTS_BUSY", colabstore.ErrCapacity}
+	}
+	ack, err := s.applyManagement(ctx, r, payload)
+	settled := err == nil
+	for _, refusal := range []error{colabstore.ErrInvalid, colabstore.ErrProjectNotFound, colabstore.ErrWorkItemNotFound, colabstore.ErrPrefixIssued, colabstore.ErrConflict, colabstore.ErrCapacity} {
+		settled = settled || errors.Is(err, refusal)
+	}
+	if settled {
+		if s.projects == nil {
+			s.projects = projectReplies{}
+		}
+		s.projects[r.OperationID] = projectReply{transport, r.ExpiresAt, ack, err}
+	}
+	return ack, err
+}
+
+// projectReplies keeps the answer of every change of projects until its signed
+// request expires. The edit lock of the space's scope guards it.
+type projectReplies map[string]projectReply
+
+type projectReply struct {
+	transport [32]byte
+	until     uint64
+	ack       any
+	err       error
 }
 
 // managedReplies holds the acknowledgments of recent committed management

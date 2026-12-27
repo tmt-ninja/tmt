@@ -60,6 +60,7 @@ export const SPEC_HOLDS = {
   'acceptance/page-size-create.spec.ts': withRemote,
   'acceptance/page-store.spec.ts': withRemote,
   'acceptance/popover.spec.ts': withRemote,
+  'acceptance/projects.spec.ts': withRemote,
   'acceptance/quick-switcher.spec.ts': withRemote,
   'acceptance/reader.spec.ts': withRemote,
   'acceptance/reload-place.spec.ts': withRemote,

@@ -1903,6 +1903,8 @@ export const text = {
       EXPIRED: 'The request expired. Try again.',
       INVALID:
         'Projects were not saved: your machine did not accept them. Reload the list, then try again.',
+      PROJECTS_BUSY:
+        'Projects were not saved: there were too many changes in a short time. Wait a few minutes, then try again.',
       UNKNOWN: 'Projects were not saved. Check the connection and try again.',
     },
   },

@@ -275,6 +275,18 @@ func (s *Store) SetProject(ctx context.Context, name, action, value string) erro
 	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM project_meta WHERE name=?)", name).Scan(&exists); err != nil {
 		return err
 	}
+	if action == "create-with-prefix" {
+		if exists {
+			return ErrInvalid
+		}
+		if err = addProject(ctx, tx, name); err != nil {
+			return err
+		}
+		if err = setPrefix(ctx, tx, name, value); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 	if !exists {
 		return ErrProjectNotFound
 	}
