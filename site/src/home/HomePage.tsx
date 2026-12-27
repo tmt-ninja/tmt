@@ -424,30 +424,30 @@ function HomeContent() {
         </LocalLink>
         <TopInstall command="tmt extension install ops" label={landing.installOps} />
       </section>
-      <section id="colab" className="study-product content rich-section">
-        <div className="section-heading colab-heading">
+      <section id="page" className="study-product content rich-section">
+        <div className="section-heading page-heading">
           <div>
-            <p className="eyebrow">{landing.colabEyebrow}</p>
+            <p className="eyebrow">{landing.pageEyebrow}</p>
             <h2>
-              <span>Colab</span>
-              <span className="squad-heading-line">{landing.colabTagline}</span>
+              <span>Pages</span>
+              <span className="squad-heading-line">{landing.pageTagline}</span>
             </h2>
           </div>
           <p>
-            {landing.colabDescription}
+            {landing.pageDescription}
             <br />
-            <small>{landing.colabNote}</small>
+            <small>{landing.pageNote}</small>
           </p>
         </div>
         <div
           lang="en"
-          id="colab-demo"
+          id="page-demo"
           className="rich-mock document-board"
           aria-label="Concept illustration of browser annotation reaching a terminal agent and a reply returning to the same thread"
         >
           <div className="browser-chrome">
             <span className="browser-dots">● ● ●</span>
-            <span>colab / release-plan</span>
+            <span>Pages / release-plan</span>
             <span>↗</span>
           </div>
           <div className="mock-toolbar">
@@ -557,12 +557,12 @@ function HomeContent() {
           </div>
         </div>
         <div className="section-tail">
-          <LocalLink className="study-chapter" to="/" hash="colab-demo">
-            {landing.exploreColab} <span>↗</span>
+          <LocalLink className="study-chapter" to="/" hash="page-demo">
+            {landing.explorePages} <span>↗</span>
           </LocalLink>
-          <small>{landing.colabStatus}</small>
+          <small>{landing.pageStatus}</small>
         </div>
-        <TopInstall command="tmt extension install colab --skills" label={landing.installColab} />
+        <TopInstall command="tmt extension install page --skills" label={landing.installPages} />
       </section>
 
       <section id="start" className="start-section">

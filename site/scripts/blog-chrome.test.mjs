@@ -11,7 +11,7 @@ const config = {
   links: [
     { label: "Product", url: "/tmt/", published: false },
     { label: "Journal", url: "/tmt/blog/", published: true },
-    { label: "Colab", url: "/tmt/colab/", published: false },
+    { label: "Pages", url: "/tmt/page/", published: false },
     { label: "GitHub", url: "https://github.com/team/repo", published: true, external: true },
   ],
 };
@@ -19,7 +19,7 @@ test("shared chrome hides unpublished destinations and adds X only for a configu
   const { header, footer } = siteChrome(config);
   assert.match(header, /~\/journal/);
   assert.match(header, /mark\.svg/);
-  assert.doesNotMatch(header, />Product<|>Colab<|Follow on/);
+  assert.doesNotMatch(header, />Product<|>Pages<|Follow on/);
   assert.match(header, />Journal</);
   assert.match(footer, /mailto:tofu@tmt.ninja/);
   assert.match(footer, /Tools for people and agents/);
@@ -30,7 +30,7 @@ test("shared chrome hides unpublished destinations and adds X only for a configu
     links: config.links.map((link) => ({ ...link, published: true })),
   });
   assert.match(enabled.header, />Product</);
-  assert.match(enabled.header, />Colab</);
+  assert.match(enabled.header, />Pages</);
   for (const value of Object.values(enabled))
     assert.match(value, /href="https:\/\/x.com\/tmt_ninja">Follow on X/);
 });

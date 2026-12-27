@@ -15,7 +15,7 @@ export function landingChrome(sectionPath: string, homePrefix = ""): SiteChromeO
     links: [
       { label: "Product", url: homeHref, published: true },
       { label: "Journal", url: `${base}blog/`, published: true },
-      { label: "Colab", url: `${base}colab/`, published: true },
+      { label: "Pages", url: `${base}page/`, published: true },
       { label: "GitHub", url: "https://github.com/tmt-ninja/tmt", published: true, external: true },
     ],
     rssUrl: `${base}blog/feed.xml`,

@@ -50,7 +50,8 @@ async function world(base, run) {
     "index.html": '<h1>Home</h1><script src="./assets/home.js"></script>',
     "404.html": '<div id="root">Home fallback</div>',
     "ja/index.html": "<h1>Japanese Home</h1>",
-    "colab/index.html": "<h1>Colab</h1>",
+    "colab/index.html": "<a href='/tmt/page/'>Pages</a>",
+    "page/index.html": "<h1>Pages</h1>",
     "working/index.html": "<h1>Old chapter redirect</h1>",
     "team/index.html": teamPage(base),
     "assets/team.js": "console.log('Team')",
@@ -130,7 +131,7 @@ test("Pages accepts optional X chrome links but still rejects unpublished destin
       );
     await writeFile(path, html);
     await verifyDist(output, options);
-    for (const link of ["https://example.com/unapproved", "/tmt/colab/"]) {
+    for (const link of ["https://example.com/unapproved", "/tmt/page/", "/tmt/colab/"]) {
       await writeFile(
         path,
         html.replace("</header>", `<a href="${link}">Unpublished</a></header>`),

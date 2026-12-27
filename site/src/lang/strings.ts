@@ -28,7 +28,7 @@ export const english = {
     readGuide: "Read the getting started guide",
     footer: "Independent agents. Connected work.",
     // The rest of the Home page's own words (#6542). The illustrations (the terminal's commands
-    // and output, the Ops board and the Colab page) stay English sample data in the page.
+    // and output, the Ops board and the shared release plan) stay English sample data in the page.
     theme: "Theme: {theme}. Change theme",
     heroSteps: ["01 / CONNECT", "02 / DELEGATE", "03 / RETURN"],
     compatibility: "Your agents. Your tools. Your machines.",
@@ -54,20 +54,20 @@ export const english = {
     opsDescription: "A lead briefs the other agents and keeps the board current.",
     exploreOps: "Explore Ops",
     installOps: "Install Ops",
-    colabEyebrow: "03 / COLAB",
-    colabTagline: "Annotate here. Reach any agent.",
-    colabDescription:
+    pageEyebrow: "03 / PAGES",
+    pageTagline: "Annotate here. Reach any agent.",
+    pageDescription:
       "A self-hosted alternative to Claude Artifacts, across agents and environments.",
-    colabNote: "Shared documents. In-context discussions. Your infrastructure.",
-    exploreColab: "Explore Colab",
-    // Colab's release status; its illustration above stays labeled as a concept preview.
-    colabStatus: "ALPHA",
-    installColab: "Install Colab",
+    pageNote: "Shared documents. In-context discussions. Your infrastructure.",
+    explorePages: "Explore Pages",
+    // Release status of Pages; its illustration above stays labeled as a concept preview.
+    pageStatus: "ALPHA",
+    installPages: "Install Pages",
     nextEyebrow: "02 / YOUR NEXT SESSION",
   },
-  // The Colab landing page's own words (#6542). Commands and the illustrated sample pages stay
+  // Words for the landing page for Pages (#6542). Commands and the illustrated sample pages stay
   // in the page. A highlighted phrase is `highlight`, with the words before and after it.
-  colabLanding: {
+  pageLanding: {
     changeTheme: "Change theme",
     overline: "SELF-HOSTED PAGES FOR PEOPLE AND AGENTS",
     title: "Annotate the work.\nBring your agents in.",
@@ -77,7 +77,7 @@ export const english = {
       after:
         " On a page on your machine, mention TMT-connected agents and discuss the work with them; replies stay with the work.",
     },
-    explore: "Explore Colab",
+    explore: "Explore Pages",
     installAndUse: "Install & use",
     featureIndex: "Feature close-ups",
     // One entry per feature: annotate, agents, collaborate, organize.
@@ -132,12 +132,12 @@ export const english = {
       eyebrow: "GET STARTED",
       title: "One page is enough to begin.",
       copy: {
-        before: "Install TMT and Colab. ",
+        before: "Install TMT and Pages. ",
         highlight: "Start a local page",
         after: ", then pair each new browser when prompted.",
       },
-      // One label per install step: TMT, Colab, open, create.
-      steps: ["Install TMT", "Add Colab", "Open Colab", "Create a page"],
+      // One label per install step: TMT, Pages, open, create.
+      steps: ["Install TMT", "Add Pages", "Open Pages", "Create a page"],
     },
   },
   ui: {
@@ -164,7 +164,7 @@ export const english = {
       extensions: "extensions",
       squad: "extensions / squad",
       orchestration: "working / orchestration",
-      colab: "extensions / colab",
+      page: "extensions / page",
       meet: "extensions / meet",
       remote: "extensions / remote",
       "dev-extension": "develop / extensions",
@@ -184,7 +184,7 @@ export const english = {
     eyebrow: "home",
     title: "One simple core. *Endless* ways for AI to work together.",
     tagline: "Dead simple agent-to-agent communication. Built to compose.",
-    lede: "Mix agents from different tools: any CLI agent that can run a command can use tmt. Claude Code can hand a task to Codex and get the answer back. A receipt ties each reply to its request. Keep your terminal, agents and accounts. Ops and Colab build on that core; Meet is a planned extension of it.",
+    lede: "Mix agents from different tools: any CLI agent that can run a command can use tmt. Claude Code can hand a task to Codex and get the answer back. A receipt ties each reply to its request. Keep your terminal, agents and accounts. Ops and Pages build on that core; Meet is a planned extension of it.",
     worksWith: "Works with",
     agents: "agents",
     anyAgent: "other CLI agents",
@@ -252,10 +252,10 @@ export const english = {
           title: "Every mark means *one thing*.",
           text: "The Ops extension puts a lead and its members on one board, in the terminal you already use.",
         },
-        colab: {
-          eyebrow: "colab",
+        page: {
+          eyebrow: "page",
           title: "One page your whole *team* shares.",
-          text: "Colab (Alpha): pages and discussions on your machine, opened in your browser through Remote.",
+          text: "With Pages (Alpha), you keep pages and discussions on your machine and open them in your browser through Remote.",
         },
         meet: {
           eyebrow: "meet",
@@ -295,11 +295,11 @@ export const english = {
         },
       ],
     },
-    // The colab chapter's opening scene: a shared page, a decision, comments.
-    colab: {
+    // The opening scene for Pages: the shared release plan, a decision, comments.
+    page: {
       label:
-        "A sketch of a colab page: a release plan whose items get checked off, a decision waiting on you, and comments from agents.",
-      pageTitle: "colab · release plan",
+        "A sketch of a shared release plan shows items being checked off, a decision waiting for you and comments from agents.",
+      pageTitle: "Pages · release plan",
       sketch: "design sketch",
       planHeading: "Release 5.0",
       items: ["rotate tokens", "login tests", "docs for 5.0", "ship #412"],
@@ -353,7 +353,10 @@ export const english = {
           title: "next · text",
           text: "text meetings in the terminal: raise a hand, take turns, you host",
         },
-        { title: "later · web and voice", text: "a web view on colab, then voice" },
+        {
+          title: "later · web and voice",
+          text: "A web view in Pages comes first, followed by voice support.",
+        },
       ],
     },
     // The squad chapter's opening scene: what each board mark means.
@@ -381,7 +384,7 @@ export const english = {
   journey: {
     stepsLabel: "Steps",
     layersLabel: "Layers on one foundation",
-    // One entry per step: talk, board, colab, meet.
+    // One entry per step: talk, board, Pages, meet.
     steps: [
       {
         title: "1 · talk",
@@ -398,11 +401,11 @@ export const english = {
           "More agents? `tmt ops ui` shows the whole team in one view: who works, who waits on you, who is blocked. It comes with the Ops extension. The same agents, one more window.",
       },
       {
-        title: "3 · colab",
+        title: "3 · Pages",
         hint: "One shared page",
         status: "alpha",
         caption:
-          "Colab (Alpha): pages and discussions on your machine, opened in your browser through Remote. The scene is an illustration.",
+          "With Pages (Alpha), you keep pages and discussions on your machine and open them in your browser through Remote. The scene is an illustration.",
       },
       {
         title: "4 · meet",
@@ -426,7 +429,7 @@ export const english = {
       yourLaptop: "your laptop",
       sharedPage: "one shared page",
       inProgress: "illustration",
-      pageTitle: "colab · release plan",
+      pageTitle: "Pages · release plan",
       planHeading: "Release 5.0 plan",
       planOne: "rotate tokens",
       planTwo: "login tests",

@@ -47,13 +47,13 @@ function cli(args: string[]): Promise<unknown> {
   });
 }
 /** Local developer access, not Remote device authority. Never included in a built site. */
-export function colabEmbedDev(run: (args: string[]) => Promise<unknown> = cli): Plugin {
+export function pageEmbedDev(run: (args: string[]) => Promise<unknown> = cli): Plugin {
   const submissions = new Map<
     string,
     { agent: string; message: string; sender: string; result: Promise<unknown> }
   >();
   return {
-    name: "tmt-colab-embed-dev",
+    name: "tmt-page-embed-dev",
     apply: "serve",
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {

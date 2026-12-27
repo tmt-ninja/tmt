@@ -14,8 +14,8 @@ createRoot(document.getElementById("root")!).render(
   </StrictMode>,
 );
 
-if (import.meta.env.DEV && import.meta.env.VITE_COLAB_EMBED === "1") {
-  void import("./components/colab-embed/ColabEmbed").then(({ mountColabEmbed }) =>
-    mountColabEmbed(),
+if (import.meta.env.DEV && import.meta.env.VITE_PAGE_EMBED === "1") {
+  void import("./components/page-embed/PagesEmbed").then(({ mountPagesEmbed }) =>
+    mountPagesEmbed(),
   );
 }

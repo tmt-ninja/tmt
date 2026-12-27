@@ -1,4 +1,4 @@
-// Publish locale Homes and the English Colab landing. Historical chapters remain redirects.
+// Publish locale Homes and the English Pages landing. Historical chapters remain redirects.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,15 +56,31 @@ export function writeRoutes(site, { base = "/tmt/", origin = "", hashed = false 
     }
     write(language.prefix, html);
   }
-  let colab = template.replace(/<title>[^<]*<\/title>/, "<title>Colab · Terminal Tunnel</title>");
+  let page = template.replace(/<title>[^<]*<\/title>/, "<title>Pages · Terminal Tunnel</title>");
   if (absolute) {
-    colab = colab.replace(
+    page = page.replace(
       "</head>",
-      `<link rel="canonical" href="${escape(`${homeHref("")}colab/`)}" /></head>`,
+      `<link rel="canonical" href="${escape(`${homeHref("")}page/`)}" /></head>`,
     );
   }
-  write("colab", colab);
-  let redirects = 0;
+  write("page", page);
+  // Read the escaped destination from the link. In hash previews the router
+  // expects the query inside the fragment, immediately after the route.
+  function writePageRedirect(directory, lang, canonical, section = "") {
+    const url = escape(canonical);
+    const target = url + section;
+    const suffix = section ? '"#page"' : "location.hash";
+    write(
+      directory,
+      `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="robots" content="noindex"><link rel="canonical" href="${url}"><noscript><meta http-equiv="refresh" content="0;url=${target}"></noscript><title>Pages</title></head><body><a href="${target}">Pages</a><script>location.replace(document.querySelector("link").href + location.search + ${suffix})</script></body></html>`,
+    );
+  }
+  writePageRedirect(
+    "colab",
+    "en",
+    absolute ? homeHref("page") : hashed ? "../#/page/" : "../page/",
+  );
+  let redirects = 1;
   for (const language of [...languages, { prefix: "zh", htmlLang: "zh-Hant" }]) {
     for (const path of historicalChapterPaths) {
       if (path === "/" && language.prefix !== "zh") continue;
@@ -74,6 +90,11 @@ export function writeRoutes(site, { base = "/tmt/", origin = "", hashed = false 
       const target = absolute
         ? homeHref(prefix)
         : `${"../".repeat(directory.split("/").length)}${hashed ? `#/${prefix}` : prefix ? `${prefix}/` : ""}`;
+      if (path === "/extensions/colab") {
+        writePageRedirect(directory, language.htmlLang, target, "#page");
+        redirects += 1;
+        continue;
+      }
       const url = escape(target);
       write(
         directory,
@@ -97,6 +118,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     hashed: process.env.VITE_SITE_HISTORY === "hash",
   });
   console.log(
-    `spa-routes: ${result.homes} Home routes, Colab landing, ${result.redirects} legacy redirects and 404.html`,
+    `spa-routes: ${result.homes} Home routes, Pages landing, ${result.redirects} legacy redirects and 404.html`,
   );
 }

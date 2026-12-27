@@ -49,6 +49,8 @@ test("rejects hidden executable attributes, frames, external scripts and private
     '<script src="https://example.com/x.js" type="module"></script>',
     "<script>alert(1)</script>",
     '<tmt-proposal data-id="x">private</tmt-proposal>',
+    '<p data-page-annotation="x">private</p>',
+    '<div class="page-discussion">private</div>',
     '<p data-colab-annotation="x">private</p>',
     '<div class="colab-discussion">private</div>',
     '<style>@import "https://example.com/x.css";</style>',

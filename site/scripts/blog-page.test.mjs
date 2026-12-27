@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { sha256, artifactHash } from "../src/blog/content.mjs";
-import { draft, capture, importAuthorized } from "../src/blog/colab.mjs";
+import { draft, capture, importAuthorized } from "../src/blog/page.mjs";
 import { readPosts } from "../src/blog/site.mjs";
 
 const pageId = "10000000-0000-4000-8000-000000000001";
@@ -20,7 +20,7 @@ const meta = {
   language: "en",
 };
 
-function fakeColab() {
+function fakePages() {
   const state = {
     source:
       '<article id="blog-article"><p>Public body</p><script type="module">document.body.dataset.example = "yes";</script></article><aside>Private note</aside>',
@@ -29,7 +29,7 @@ function fakeColab() {
   };
   const call = async (...args) => {
     state.calls.push(args);
-    if (args[0] === "page" && args[1] === "read")
+    if (args[0] === "read")
       return { pageId, epoch: "1", revision: state.revision, source: state.source };
     throw new Error("Unexpected native call: " + args.join(" "));
   };
@@ -61,11 +61,11 @@ async function draftInput(root) {
 test("draft creates a strict column page without opening a browser", async () =>
   world(async (root) => {
     const sourcePath = await draftInput(root);
-    const created = { pageId, path: "/p/10000000" };
+    const created = { pageId, path: "/page/10000000" };
     let pageCreated = false;
     const call = async (...args) => {
-      if (args[0] !== "page") return { ok: true };
-      assert.equal(args[1], "create");
+      if (args[0] === "project") return { ok: true };
+      assert.equal(args[0], "create");
       assert.ok(args.includes("--html"));
       assert.ok(args[args.indexOf("--reason") + 1]);
       assert.equal(args[args.indexOf("--layout") + 1], "column");
@@ -86,10 +86,10 @@ test("draft adds the newly created page to the blog project using the current CL
   world(async (root) => {
     const sourcePath = await draftInput(root);
     const calls = [];
-    const created = { pageId, path: "/p/10000000" };
+    const created = { pageId, path: "/page/10000000" };
     const call = async (...args) => {
       calls.push(args);
-      if (args[0] === "page" && args[1] === "create") return created;
+      if (args[0] === "create") return created;
       assert.deepEqual(args, ["project", "add", pageId, "blog"]);
       return { changed: true };
     };
@@ -99,7 +99,7 @@ test("draft adds the newly created page to the blog project using the current CL
 
 test("owner-authorized import works without a prior draft and binds only public output", async () =>
   world(async (root) => {
-    const fake = fakeColab();
+    const fake = fakePages();
     const started = Date.now();
     const imported = await importAuthorized({
       root,
@@ -130,14 +130,14 @@ test("owner-authorized import works without a prior draft and binds only public 
       Date.parse(approval.approvedAt) >= started && Date.parse(approval.approvedAt) <= Date.now(),
     );
     assert.equal(imported.artifactSha256, approval.artifactSha256);
-    assert.deepEqual(fake.state.calls, [["page", "read", pageId]]);
+    assert.deepEqual(fake.state.calls, [["read", pageId]]);
     assert.deepEqual(await readdir(join(root, ".private")), []);
   }));
 
 test("missing owner attribution or instruction refuses import and cleans staging", async () => {
   for (const invalid of [{ approvedBy: "" }, { instruction: "" }, { instruction: undefined }])
     await world(async (root) => {
-      const fake = fakeColab();
+      const fake = fakePages();
       await assert.rejects(
         importAuthorized({ root, pageId, meta, ...authorization, ...invalid, call: fake.call }),
         /invalid owner authorization/,
@@ -148,16 +148,16 @@ test("missing owner attribution or instruction refuses import and cleans staging
 });
 
 test("capture rejects remote images before any attachment call", async () => {
-  const fake = fakeColab();
+  const fake = fakePages();
   fake.state.source =
     '<article id="blog-article"><img src="https://example.com/x.png" alt="x"></article>';
-  await assert.rejects(capture(pageId, fake.call), /full verified Colab attachment IDs/);
-  assert.deepEqual(fake.state.calls, [["page", "read", pageId]]);
+  await assert.rejects(capture(pageId, fake.call), /full verified Pages attachment IDs/);
+  assert.deepEqual(fake.state.calls, [["read", pageId]]);
 });
 
 test("repeated import preserves the existing post and cleans staging", async () =>
   world(async (root) => {
-    const fake = fakeColab();
+    const fake = fakePages();
     const options = { root, pageId, meta, ...authorization, call: fake.call };
     const imported = await importAuthorized(options);
     const originalApproval = await readFile(join(imported.path, "approval.json"), "utf8");
@@ -171,11 +171,11 @@ test("repeated import preserves the existing post and cleans staging", async () 
 
 test("each language needs owner authorization and imports beside English without overwriting it", async () =>
   world(async (root) => {
-    const english = fakeColab();
+    const english = fakePages();
     await importAuthorized({ root, pageId, meta, ...authorization, call: english.call });
     const original = await readFile(join(root, "src/posts", meta.slug, "approval.json"), "utf8");
     for (const language of ["ja", "zh-hant", "zh-hans"]) {
-      const fake = fakeColab();
+      const fake = fakePages();
       const options = {
         root,
         pageId,
@@ -204,7 +204,7 @@ test("each language needs owner authorization and imports beside English without
 
 test("a translation cannot import before English and leaves no staged post", async () =>
   world(async (root) => {
-    const fake = fakeColab();
+    const fake = fakePages();
     await assert.rejects(
       importAuthorized({
         root,
@@ -221,10 +221,10 @@ test("a translation cannot import before English and leaves no staged post", asy
 
 test("imported metadata binds tags and key numbers in the stored authorization", async () =>
   world(async (root) => {
-    const fake = fakeColab();
+    const fake = fakePages();
     const keyed = {
       ...meta,
-      tags: ["design", "colab"],
+      tags: ["design", "page"],
       keyNumber: { value: "2.9×", label: "tokens per line" },
     };
     const imported = await importAuthorized({
@@ -247,10 +247,10 @@ test("imported metadata binds tags and key numbers in the stored authorization",
     assert.deepEqual((await readPosts(join(root, "src/posts")))[0].meta, keyed);
   }));
 
-test("retired prepare and publish commands fail with current usage before contacting Colab", async () =>
+test("retired prepare and publish commands fail with current usage before contacting Pages", async () =>
   world(async (root) => {
     const execute = promisify(execFile);
-    const entry = fileURLToPath(new URL("../src/blog/colab.mjs", import.meta.url));
+    const entry = fileURLToPath(new URL("../src/blog/page.mjs", import.meta.url));
     for (const args of [
       ["prepare", pageId, "missing-meta.json"],
       ["publish", pageId],
@@ -262,10 +262,10 @@ test("retired prepare and publish commands fail with current usage before contac
         }),
         (error) => {
           assert.equal(error.code, 1);
-          assert.match(error.stderr, /Usage: pnpm blog:colab draft .*pnpm blog:colab import/);
+          assert.match(error.stderr, /Usage: pnpm blog:page draft .*pnpm blog:page import/);
           assert.doesNotMatch(
             error.stderr,
-            /blog:colab prepare|blog:colab publish|ENOENT|Colab command failed/,
+            /blog:page prepare|blog:page publish|ENOENT|Pages command failed/,
           );
           return true;
         },

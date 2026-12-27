@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { parse } from "parse5";
-import { draft, importAuthorized } from "../src/blog/colab.mjs";
+import { draft, importAuthorized } from "../src/blog/page.mjs";
 import { articleFromSource, attr, walk } from "../src/blog/content.mjs";
 import { renderWeeklyTracker } from "../src/blog/weekly-tracker.mjs";
 
@@ -169,7 +169,7 @@ test("missing measurements, independent intervals and reset boundaries do not jo
   assert.throws(() => renderWeeklyTracker(data), /distinct interval labels/);
 });
 
-test("the static tracker survives the Colab draft and blog import boundary unchanged", async () => {
+test("the static tracker survives the Pages draft and blog import boundary unchanged", async () => {
   const root = await mkdtemp(join(tmpdir(), "tmt-weekly-tracker-"));
   const pageId = "10000000-0000-4000-8000-000000000001";
   const meta = {
@@ -183,14 +183,14 @@ test("the static tracker survives the Colab draft and blog import boundary uncha
   const article = `<article id="blog-article">${markup}</article>`;
   let pageSource;
   const call = async (...args) => {
-    if (args[0] === "page" && args[1] === "create") {
+    if (args[0] === "create") {
       assert.ok(args.includes("--strict"));
       assert.ok(args.includes("--no-open"));
       pageSource = await readFile(args[args.indexOf("--file") + 1], "utf8");
       return { pageId };
     }
     if (args[0] === "project" && args[1] === "add") return {};
-    assert.deepEqual(args, ["page", "read", pageId]);
+    assert.deepEqual(args, ["read", pageId]);
     return { pageId, source: pageSource, revision: "fixture", epoch: "1" };
   };
   try {

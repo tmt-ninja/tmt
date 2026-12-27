@@ -1,4 +1,4 @@
-.colab-landing {
+.page-landing {
   --cl-demo-cycle: 6s;
   min-height: 100dvh;
   background: var(--c-paper);
@@ -9,18 +9,18 @@
     "Segoe UI",
     sans-serif;
 }
-.colab-landing * {
+.page-landing * {
   box-sizing: border-box;
 }
-.colab-landing a,
-.colab-landing button {
+.page-landing a,
+.page-landing button {
   color: inherit;
 }
-.colab-landing button {
+.page-landing button {
   cursor: pointer;
   border-radius: 0;
 }
-.colab-landing :focus-visible {
+.page-landing :focus-visible {
   outline: 2px solid var(--c-text);
   outline-offset: 3px;
 }

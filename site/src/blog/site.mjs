@@ -173,7 +173,7 @@ export function layout({
   const published = site.published;
   if (
     !published ||
-    ["product", "journal", "colab", "github"].some((key) => typeof published[key] !== "boolean")
+    ["product", "journal", "page", "github"].some((key) => typeof published[key] !== "boolean")
   )
     throw new Error("Site navigation requires explicit published destination booleans");
   const x = site.xHandle ? `<a href="https://x.com/${e(site.xHandle)}">X</a>` : "";
