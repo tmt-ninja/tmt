@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -27,7 +27,7 @@ func TestBrowserManagementRequiresTheDeviceSignatureAndAnswersTheHead(t *testing
 		c, err := f.Catalog(t.Context())
 		must(t, err)
 		raw := wire(t, payload)
-		r := colabmodel.ManagementRequest{Space: f.Space(), Page: id(1), ExpectedRevision: c.Revision, OperationID: op, Operation: "page.share", Payload: raw, SenderDevice: id(2), IssuedAt: issued, ExpiresAt: issued + 60_000}
+		r := pagemodel.ManagementRequest{Space: f.Space(), Page: id(1), ExpectedRevision: c.Revision, OperationID: op, Operation: "page.share", Payload: raw, SenderDevice: id(2), IssuedAt: issued, ExpiresAt: issued + 60_000}
 		// Display-only operations name no revision.
 		if len(operation) == 1 {
 			r.Operation = operation[0]
@@ -121,7 +121,7 @@ func (f *fixture) signedSpaceRequest(t *testing.T, operation, op string, payload
 	sign := ed25519.NewKeyFromSeed(seed[:])
 	raw := wire(t, payload)
 	now := uint64(time.Now().UnixMilli())
-	r := colabmodel.ManagementRequest{Space: f.Space(), Page: colabmodel.SpaceScopePage, OperationID: op, Operation: operation, Payload: raw, SenderDevice: id(2), IssuedAt: now, ExpiresAt: now + 60_000}
+	r := pagemodel.ManagementRequest{Space: f.Space(), Page: pagemodel.SpaceScopePage, OperationID: op, Operation: operation, Payload: raw, SenderDevice: id(2), IssuedAt: now, ExpiresAt: now + 60_000}
 	input, err := r.Encode()
 	must(t, err)
 	return wire(t, object{"request": encode(input), "payload": encode(raw), "signature": encode(ed25519.Sign(sign, input))})
@@ -132,7 +132,7 @@ func TestBrowserTemplateDefaultUsesMachineSettings(t *testing.T) {
 	f.register(t, 2)
 	// Start both owners with the same user template and stale default.
 	cli := start(t)
-	program, err := clitest.CachedBuild(t.Context(), "../../../../cmd/tmt-colab")
+	program, err := clitest.CachedBuild(t.Context(), "../../../../cmd/tmt-page")
 	must(t, err)
 	for _, space := range []*fixture{f, cli} {
 		space.writer.Lock()
@@ -382,8 +382,8 @@ func TestBrowserPageNewMakesATopLevelHTMLPageInAnEmptySpace(t *testing.T) {
 
 func (f *fixture) setTeam(t *testing.T, target, team string) {
 	t.Helper()
-	_, err := Edit(t.Context(), f.root, f.Server.exe, target, id(90), func(v *page.View) (colabdecoder.ContentEdit, error) {
-		return colabdecoder.ContentEdit{Structured: object{"kind": "workfields", "action": "page.set", "body": object{"team": team}}}, nil
+	_, err := Edit(t.Context(), f.root, f.Server.exe, target, id(90), func(v *page.View) (pagedecoder.ContentEdit, error) {
+		return pagedecoder.ContentEdit{Structured: object{"kind": "workfields", "action": "page.set", "body": object{"team": team}}}, nil
 	})
 	must(t, err)
 }

@@ -8,12 +8,12 @@ import (
 	"errors"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagefile"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagefile"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageops"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // FilesBytes is what the files of a page may take. All must find room on one
@@ -30,10 +30,10 @@ type File struct {
 const space = "sharedpagesharedpagesharedpagesh"
 
 // sealer has the keys of a page's files, which come from the page's own key.
-func sealer(p colabpage.Handle, page string) pagefile.Sealer {
+func sealer(p pagerecord.Handle, page string) pagefile.Sealer {
 	key := func(use string) [32]byte { return [32]byte(p.Hash([]byte("tmt-colab-share-file-v1:" + use))) }
 	return pagefile.Sealer{
-		Context: colabmodel.ObjectContext{
+		Context: pagemodel.ObjectContext{
 			Space: space, Page: page, Epoch: "1", Kind: "asset", Namespace: "content",
 			AuthorDevice: pageowner.NamedID(p.Hash([]byte("tmt-colab-share-file-v1:writer"))), MembershipRevision: "1", StreamSeq: "0",
 		},
@@ -43,7 +43,7 @@ func sealer(p colabpage.Handle, page string) pagefile.Sealer {
 
 // sealAll stores the files of a page that is not there yet, and returns what the
 // page says of them, and what is stored, also when it fails.
-func (s *Service) sealAll(p *colabpage.Page, files []File) (list []any, stored []string, err error) {
+func (s *Service) sealAll(p *pagerecord.Page, files []File) (list []any, stored []string, err error) {
 	w := sealer(p, p.ID)
 	for _, f := range files {
 		d, sealed, err := w.Seal(f.ID, f.Name, f.Data)
@@ -64,16 +64,16 @@ func (s *Service) sealAll(p *colabpage.Page, files []File) (list []any, stored [
 }
 
 // FilesOf lists the files of a page, also those that no block shows.
-func FilesOf(p *pageowner.Page) ([]colabmodel.AttachmentDescriptor, error) {
+func FilesOf(p *pageowner.Page) ([]pagemodel.AttachmentDescriptor, error) {
 	state, _ := p.View()
 	entries, _ := state.Meta["attachments"].([]any)
-	var list []colabmodel.AttachmentDescriptor
+	var list []pagemodel.AttachmentDescriptor
 	for _, entry := range entries {
 		raw, err := json.Marshal(entry)
 		if err != nil {
 			return nil, err
 		}
-		d, err := colabmodel.ParseAttachmentDescriptor(raw)
+		d, err := pagemodel.ParseAttachmentDescriptor(raw)
 		if err != nil {
 			return nil, err
 		}
@@ -82,14 +82,14 @@ func FilesOf(p *pageowner.Page) ([]colabmodel.AttachmentDescriptor, error) {
 	return list, nil
 }
 
-func (s *Service) open(p *pageowner.Page, d colabmodel.AttachmentDescriptor) ([]byte, error) {
+func (s *Service) open(p *pageowner.Page, d pagemodel.AttachmentDescriptor) ([]byte, error) {
 	sealed, err := s.Files.Get(d.ObjectID)
 	if err != nil {
 		return nil, err
 	}
 	w := sealer(p.Handle(), d.Page)
 	defer clear(w.Secret[:])
-	return d.Open(sealed, w.Context, w.Secret, colabmodel.SigningPublicKey(w.SigningSeed))
+	return d.Open(sealed, w.Context, w.Secret, pagemodel.SigningPublicKey(w.SigningSeed))
 }
 
 // File opens a file of a page. shown leaves out those that no block shows, which
@@ -100,7 +100,7 @@ func (s *Service) File(ctx context.Context, page, id string, shown bool) ([]byte
 		return nil, err
 	}
 	state, _ := p.View()
-	if shown && !colabschema.GuestFile(state.Blocks, id) {
+	if shown && !pageschema.GuestFile(state.Blocks, id) {
 		return nil, ErrNoFile
 	}
 	list, err := FilesOf(p)
@@ -157,10 +157,10 @@ func (s *Service) AddFile(ctx context.Context, address string, f File, now time.
 		return errors.Join(err, s.Files.Delete(d.ObjectID))
 	}
 	err = p.ListFile(ctx, a.ID, d, now)
-	if errors.Is(err, colabpage.ErrDenied) { // for certain not listed
+	if errors.Is(err, pagerecord.ErrDenied) { // for certain not listed
 		return errors.Join(pageops.ErrEnded, s.Files.Delete(d.ObjectID))
 	}
-	if errors.Is(err, colabpage.ErrFrozen) {
+	if errors.Is(err, pagerecord.ErrFrozen) {
 		return errors.Join(err, s.Files.Delete(d.ObjectID))
 	}
 	return err // if the list has it after all, it needs the bytes; a start removes them otherwise
@@ -191,22 +191,22 @@ func (s *Service) Objects(ctx context.Context) (map[string]bool, error) {
 
 // Stage seals one upload before the owner sends the page and the file names.
 // The caller commits the returned descriptor and sealed bytes together.
-func Stage(p *colabpage.Page, id string, plain []byte) (colabmodel.AttachmentDescriptor, []byte, error) {
+func Stage(p *pagerecord.Page, id string, plain []byte) (pagemodel.AttachmentDescriptor, []byte, error) {
 	return sealer(p, p.ID).Seal(id, "upload", plain)
 }
 
 // OpenPiece checks a sealed piece against the page that admits it.
-func OpenPiece(p *colabpage.Page, d colabmodel.AttachmentDescriptor, raw []byte) ([]byte, error) {
+func OpenPiece(p *pagerecord.Page, d pagemodel.AttachmentDescriptor, raw []byte) ([]byte, error) {
 	w := sealer(p, p.ID)
 	defer clear(w.Secret[:])
-	return d.Open(raw, w.Context, w.Secret, colabmodel.SigningPublicKey(w.SigningSeed))
+	return d.Open(raw, w.Context, w.Secret, pagemodel.SigningPublicKey(w.SigningSeed))
 }
 
 // PublishStaged uses descriptors from the object's verified uploads. The
 // caller holds the object's transaction throughout and checks retries against
 // the original request, even if the page has been edited since.
-func (s *Service) PublishStaged(ctx context.Context, fresh *colabpage.Page, p Publication, files []colabmodel.AttachmentDescriptor, now time.Time) error {
-	if p.Page != fresh.ID || len(files) > colabmodel.DocumentAttachments || len(p.Files) != 0 {
+func (s *Service) PublishStaged(ctx context.Context, fresh *pagerecord.Page, p Publication, files []pagemodel.AttachmentDescriptor, now time.Time) error {
+	if p.Page != fresh.ID || len(files) > pagemodel.DocumentAttachments || len(p.Files) != 0 {
 		return ErrInvalid
 	}
 	ids := make([]string, len(files))

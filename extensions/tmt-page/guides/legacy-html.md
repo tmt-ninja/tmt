@@ -58,7 +58,7 @@ A question inside `<tmt-questions>` must not carry `data-group` (`question-group
 
 Use single/multiple with choices or short/long for text. Place controls in a `div`, `li` or `td`.
 Do not gather unrelated decisions at the page's end.
-See the [answer-block contract](https://github.com/tmt-ninja/tmt/blob/main/extensions/tmt-colab/contracts/colab-v1.md#answer-blocks)
+See the [answer-block contract](https://github.com/tmt-ninja/tmt/blob/main/extensions/tmt-page/contracts/colab-v1.md#answer-blocks)
 for limits.
 
 Use one plain-text `<span data-choice-description>` inside a choice for context. Use no nested
@@ -120,7 +120,7 @@ Use `&read=<full UUID>` after the path in an owner/paired fragment.
 This is only navigation, never admission. Do not put it into a shared reader link or remove a
 reader seed to manufacture an owner link.
 
-The [recommended-reading contract](https://github.com/tmt-ninja/tmt/blob/main/extensions/tmt-colab/contracts/colab-v1.md#recommended-reading)
+The [recommended-reading contract](https://github.com/tmt-ninja/tmt/blob/main/extensions/tmt-page/contracts/colab-v1.md#recommended-reading)
 owns the exact grammar, state and notification guarantee.
 
 ### Review sections
@@ -148,7 +148,7 @@ you edit for a change request, answer with `tmt reply`; the section goes back to
 reader. To ask again after a close, run `tmt page threads reopen PAGE THREAD`.
 
 Grammar, limits and rules live in
-[the review-section contract](https://github.com/tmt-ninja/tmt/blob/main/extensions/tmt-colab/contracts/colab-v1.md#review-sections).
+[the review-section contract](https://github.com/tmt-ninja/tmt/blob/main/extensions/tmt-page/contracts/colab-v1.md#review-sections).
 
 ## Edit and check existing HTML
 

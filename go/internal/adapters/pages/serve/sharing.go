@@ -18,16 +18,16 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagefile"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagefile"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // Sharing a page of this Colab: its text and files go to a share service, and
@@ -55,13 +55,13 @@ func (s *Server) sharingCommand(ctx context.Context, body []byte) (any, error) {
 		Operation string          `json:"operation"`
 		Payload   json.RawMessage `json:"payload"`
 	}
-	if strict(body, &req) != nil || req.Version != 1 || !colabmodel.ValidGeneratedID(req.Page) {
-		return nil, colabstore.ErrInvalid
+	if strict(body, &req) != nil || req.Version != 1 || !pagemodel.ValidGeneratedID(req.Page) {
+		return nil, spacestore.ErrInvalid
 	}
 	if req.Operation == "share.home" { // Page is the service's
 		var in sharingAsk
 		if strict(req.Payload, &in) != nil || in != (sharingAsk{Workspace: in.Workspace}) || in.Workspace == "" {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		out, err := s.bringHome(ctx, req.Page, in.Workspace)
 		return out, sharingRefusal(goesOn(ctx, err))
@@ -78,7 +78,7 @@ func (s *Server) sharingCommand(ctx context.Context, body []byte) (any, error) {
 func (s *Server) applySharing(ctx context.Context, operation, id string, payload []byte) (object, error) {
 	var in sharingAsk
 	if strict(payload, &in) != nil || !in.fits(operation) {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	if operation != "share.read" { // which shows a page also while it comes home
 		defer s.sharing.lock(id)()
@@ -170,7 +170,7 @@ func (in sharingAsk) fits(operation string) bool {
 	case "share.start":
 		return in == sharingAsk{Workspace: in.Workspace} // none is the default one
 	case "share.copy", "share.end":
-		return in == sharingAsk{Address: in.Address} && colabmodel.ValidGeneratedID(in.Address)
+		return in == sharingAsk{Address: in.Address} && pagemodel.ValidGeneratedID(in.Address)
 	case "share.address":
 		name := in.Name == "" || in.Client == shares.MCP && strings.TrimSpace(in.Name) == in.Name && utf8.RuneCountInString(in.Name) <= 64 && !strings.ContainsFunc(in.Name, unicode.IsControl)
 		return in.Workspace == "" && in.Address == "" && (in.Right == "edit" || in.Right == "view") && (in.Client == shares.Browser || in.Client == shares.MCP) && name
@@ -234,15 +234,15 @@ func sharingRefusal(err error) error {
 }
 
 var (
-	errFileMissing = codedError{409, "COLAB_SHARE_FILE_MISSING", colabstore.ErrInvalid}
-	errBlocksOnly  = codedError{409, "COLAB_SHARE_BLOCKS_ONLY", colabstore.ErrInvalid}
+	errFileMissing = codedError{409, "COLAB_SHARE_FILE_MISSING", spacestore.ErrInvalid}
+	errBlocksOnly  = codedError{409, "COLAB_SHARE_BLOCKS_ONLY", spacestore.ErrInvalid}
 	// A service from before topic blocks takes no page that has one.
-	errOldService  = codedError{409, "COLAB_SHARE_SERVICE_OLD", colabstore.ErrInvalid}
-	errTooLarge    = codedError{409, "COLAB_SHARE_TOO_LARGE", colabstore.ErrCapacity}
+	errOldService  = codedError{409, "COLAB_SHARE_SERVICE_OLD", spacestore.ErrInvalid}
+	errTooLarge    = codedError{409, "COLAB_SHARE_TOO_LARGE", spacestore.ErrCapacity}
 	errUnfinished  = codedError{503, "COLAB_SHARE_UNFINISHED", context.DeadlineExceeded}
-	errOtherWork   = codedError{409, "COLAB_SHARE_REFUSED", colabstore.ErrConflict}
-	errStillThere  = codedError{409, "COLAB_SHARE_STILL_THERE", colabstore.ErrInvalid}
-	errUnconfirmed = codedError{409, "COLAB_CONFIRMATION_REQUIRED", colabstore.ErrInvalid}
+	errOtherWork   = codedError{409, "COLAB_SHARE_REFUSED", spacestore.ErrConflict}
+	errStillThere  = codedError{409, "COLAB_SHARE_STILL_THERE", spacestore.ErrInvalid}
+	errUnconfirmed = codedError{409, "COLAB_CONFIRMATION_REQUIRED", spacestore.ErrInvalid}
 )
 
 // outgoing is what of a page goes to the service: what the page shows, and
@@ -268,14 +268,14 @@ func leaving(v *page.View) (*outgoing, error) {
 	all, _ := v.Content["blocks"].(object)
 	o := &outgoing{text: shares.Text{Title: str(meta["title"]), Icon: meta["icon"], Blocks: object{}}}
 	for id, block := range all {
-		if !colabschema.BlockHidden(all, id) {
+		if !pageschema.BlockHidden(all, id) {
 			o.text.Blocks[id] = block
 		}
 	}
 	var ids []string
 	for _, c := range v.AttachmentCandidates() {
 		d := c.Descriptor
-		if c.Source != "document" || !colabschema.GuestFile(o.text.Blocks, d.AttachmentID) {
+		if c.Source != "document" || !pageschema.GuestFile(o.text.Blocks, d.AttachmentID) {
 			continue
 		}
 		size, err := strconv.ParseUint(d.PlaintextBytes, 10, 64)
@@ -286,7 +286,7 @@ func leaving(v *page.View) (*outgoing, error) {
 		o.files = append(o.files, shares.File{ID: d.AttachmentID, Name: d.Filename, Bytes: size})
 		o.media = append(o.media, d.MediaType)
 	}
-	o.missing = colabschema.MissingFiles(o.text.Blocks, ids)
+	o.missing = pageschema.MissingFiles(o.text.Blocks, ids)
 	return o, nil
 }
 
@@ -449,7 +449,7 @@ func (s *Server) startSharing(ctx context.Context, id, workspace string) error {
 		}
 	}
 	if begun != nil {
-		p = shares.Page{ID: id, Workspace: w.Name, Remote: colabmodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{first}, By: first.Name}
+		p = shares.Page{ID: id, Workspace: w.Name, Remote: pagemodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{first}, By: first.Name}
 	}
 	out, err := s.leave(ctx, p)
 	if err != nil {
@@ -463,7 +463,7 @@ func (s *Server) startSharing(ctx context.Context, id, workspace string) error {
 	} else if err != nil {
 		if tooLargeToShare(ctx, s, err, out.text) {
 			err = errTooLarge
-		} else if refused := (*shares.Refused)(nil); errors.As(err, &refused) && refused.Status == http.StatusBadRequest && colabschema.HasTopicBlock(out.text.Blocks) {
+		} else if refused := (*shares.Refused)(nil); errors.As(err, &refused) && refused.Status == http.StatusBadRequest && pageschema.HasTopicBlock(out.text.Blocks) {
 			err = errOldService
 		}
 		return s.unstart(ctx, w, p, err)
@@ -819,7 +819,7 @@ func (s *Server) writeHome(ctx context.Context, p *shares.Page, home *shares.Hom
 		return err
 	}
 	text := *home
-	text.Blocks = colabschema.RenameFiles(home.Blocks, names)
+	text.Blocks = pageschema.RenameFiles(home.Blocks, names)
 	var written object
 	if err = (nativePage{s}).commit(ctx, p.ID, func(v *page.View) (*page.Publication, error) {
 		content, err := s.homeContent(v.Content, &text, comments)
@@ -875,10 +875,10 @@ func (s *Server) readBack(ctx context.Context, id string, written object, placed
 		return err
 	}
 	errFile := fmt.Errorf("%w: a file is not here as it was sent", errUnfinished)
-	var listed []colabmodel.AttachmentDescriptor
+	var listed []pagemodel.AttachmentDescriptor
 	for _, f := range home.Files {
 		name := cmp.Or(names[f.ID], f.ID)
-		i := slices.IndexFunc(cut.Listed, func(d colabmodel.AttachmentDescriptor) bool { return d.AttachmentID == name })
+		i := slices.IndexFunc(cut.Listed, func(d pagemodel.AttachmentDescriptor) bool { return d.AttachmentID == name })
 		if i < 0 {
 			return errFile
 		}
@@ -932,7 +932,7 @@ func (f filesHere) read(ctx context.Context, id string) ([]byte, error) {
 }
 
 // same compares a file here with the one that the page's service has.
-func (f filesHere) same(ctx context.Context, d colabmodel.AttachmentDescriptor, file shares.File) (bool, error) {
+func (f filesHere) same(ctx context.Context, d pagemodel.AttachmentDescriptor, file shares.File) (bool, error) {
 	if d.Filename != file.Name || d.PlaintextBytes != strconv.FormatUint(file.Bytes, 10) {
 		return false, nil
 	}
@@ -984,7 +984,7 @@ func (s *Server) filesHome(ctx context.Context, w shares.Workspace, p shares.Pag
 	if err != nil {
 		return nil, err
 	}
-	listed := map[string]colabmodel.AttachmentDescriptor{}
+	listed := map[string]pagemodel.AttachmentDescriptor{}
 	for _, d := range cut.Listed {
 		listed[d.AttachmentID] = d
 	}
@@ -1022,10 +1022,10 @@ func (s *Server) filesHome(ctx context.Context, w shares.Workspace, p shares.Pag
 	if room, err := pagefile.Room(cut.Listed, pagefile.PageBytes, sizes...); err != nil {
 		return nil, err
 	} else if !room {
-		return nil, colabstore.ErrCapacity // before any of them is on the page
+		return nil, spacestore.ErrCapacity // before any of them is on the page
 	}
 	// Nobody writes to the page, and List compares it again.
-	target := objectchannel.Target{Current: func(context.Context, colabmodel.AttachmentDescriptor, string) error { return nil }}
+	target := objectchannel.Target{Current: func(context.Context, pagemodel.AttachmentDescriptor, string) error { return nil }}
 	list := func(some []objectchannel.File) error {
 		err := objectchannel.List(ctx, nativePage{s}, id, some, func(u objectchannel.Upload, sealed []byte) error {
 			return here.client.Resume(ctx, target, u, sealed)
@@ -1040,7 +1040,7 @@ func (s *Server) filesHome(ctx context.Context, w shares.Workspace, p shares.Pag
 	var some []objectchannel.File
 	size := uint64(0)
 	for _, f := range missing {
-		if len(some) == 16 || len(some) > 0 && size+f.Bytes > colabmodel.AttachmentPlaintextBytes {
+		if len(some) == 16 || len(some) > 0 && size+f.Bytes > pagemodel.AttachmentPlaintextBytes {
 			if err = list(some); err != nil {
 				return nil, err
 			}
@@ -1058,10 +1058,10 @@ func (s *Server) filesHome(ctx context.Context, w shares.Workspace, p shares.Pag
 // doesNotFit reports a text that a page here does not take. The changes that it
 // had since they were last combined are no reason: the write combines them first.
 func doesNotFit(err error) bool {
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	code := contentCode(err)
 	pageFull, _ := objectchannel.Full(err)
-	return pageFull || errors.As(err, &refused) || errors.Is(err, colabdecoder.ErrRejected) || code == "COLAB_INVALID" || code == "COLAB_CAPACITY"
+	return pageFull || errors.As(err, &refused) || errors.Is(err, pagedecoder.ErrRejected) || code == "COLAB_INVALID" || code == "COLAB_CAPACITY"
 }
 
 func emptyPage() object {
@@ -1096,13 +1096,13 @@ func (s *Server) newHome(ctx context.Context, domain, key string, home *shares.H
 		if err != nil {
 			return "", err
 		}
-		blocks = colabschema.RenameFiles(blocks, names)
+		blocks = pageschema.RenameFiles(blocks, names)
 		if err = s.fill(ctx, id, blocks); err != nil {
 			return "", err
 		}
 		return id, s.readBack(ctx, id, blocks, true, !there, home, names)
 	}
-	if err = create(blocks); doesNotFit(err) || errors.Is(err, colabdecoder.ErrInvalidOutput) {
+	if err = create(blocks); doesNotFit(err) || errors.Is(err, pagedecoder.ErrInvalidOutput) {
 		var some object
 		if some, _, err = addBlocks(object{}, blocks, 2<<20); err == nil {
 			err = create(some)
@@ -1212,7 +1212,7 @@ func (s *Server) homeContent(base object, home *shares.Home, comments []any) (ob
 		for id, value := range old {
 			block, _ := value.(object)
 			parent := str(block["parent"])
-			if blocks[id] == nil && colabschema.BlockHidden(old, id) && (parent == "root" || blocks[parent] != nil) {
+			if blocks[id] == nil && pageschema.BlockHidden(old, id) && (parent == "root" || blocks[parent] != nil) {
 				blocks[id], more = value, true
 			}
 		}
@@ -1222,7 +1222,7 @@ func (s *Server) homeContent(base object, home *shares.Home, comments []any) (ob
 		edit := object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}
 		attribute(edit, s.local.ID)
 		var err error
-		if content, err = colabschema.EditContent(content, "", nil, nil, nil, edit, nil); err != nil {
+		if content, err = pageschema.EditContent(content, "", nil, nil, nil, edit, nil); err != nil {
 			return nil, err
 		}
 	}

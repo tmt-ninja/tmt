@@ -1,10 +1,10 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
 	"database/sql"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // maxPages is how many pages a space holds. Archived pages count and deleted
@@ -35,7 +35,7 @@ func (s *Store) AdmitPages(ctx context.Context, key *Keyring, count int) error {
 	return admitPages(ctx, tx, log, count)
 }
 
-func admitPages(ctx context.Context, tx *sql.Tx, log *colabmodel.VerifiedLog, count int) error {
+func admitPages(ctx context.Context, tx *sql.Tx, log *pagemodel.VerifiedLog, count int) error {
 	pages, err := livePages(ctx, tx, log)
 	if err == nil && len(pages)+count > maxPages {
 		return ErrSpaceFull
@@ -46,14 +46,14 @@ func admitPages(ctx context.Context, tx *sql.Tx, log *colabmodel.VerifiedLog, co
 // livePages are the pages the signed log does not delete, in ID order. A
 // deleted page keeps its row, so that its short link never names another page,
 // and costs a list no more than reading its ID.
-func livePages(ctx context.Context, tx *sql.Tx, log *colabmodel.VerifiedLog) ([]CatalogPage, error) {
+func livePages(ctx context.Context, tx *sql.Tx, log *pagemodel.VerifiedLog) ([]CatalogPage, error) {
 	ids, err := catalogNames(ctx, tx, "SELECT page FROM pages ORDER BY page")
 	if err != nil {
 		return nil, err
 	}
 	var live []CatalogPage
 	for i, id := range ids {
-		if !colabmodel.ValidGeneratedID(id) {
+		if !pagemodel.ValidGeneratedID(id) {
 			return nil, ErrInvalid
 		}
 		if log.Deleted(id) {

@@ -7,7 +7,7 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
 )
 
 // A hub shares one page with one person, its guest. The grant lies beside the
@@ -79,7 +79,7 @@ func (s *Store) ForgetGuests(ctx context.Context) error {
 
 func (s *Store) guestWrite(ctx context.Context, do func(context.Context, *sql.Tx) error) error {
 	if !s.guests.Load() {
-		return colabpage.ErrDenied
+		return pagerecord.ErrDenied
 	}
 	return s.write(ctx, do)
 }
@@ -88,7 +88,7 @@ func (s *Store) pageKeys(ctx context.Context, tx *sql.Tx, page string) (*keys, e
 	var key []byte
 	err := tx.QueryRowContext(ctx, "SELECT key FROM pages WHERE page=?", page).Scan(&key)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, colabpage.ErrNoPage
+		return nil, pagerecord.ErrNoPage
 	}
 	if err != nil {
 		return nil, err
@@ -107,7 +107,7 @@ func (s *Store) InviteGuest(ctx context.Context, g Guest) error {
 			return err
 		}
 		result, err := tx.ExecContext(ctx, `INSERT INTO guests(member,page,live,invite,expires,invited,name) SELECT ?1,?2,1,?3,?4,?5,?6
- WHERE NOT EXISTS(SELECT 1 FROM guests WHERE live=1 OR member=?1)`, g.Member, g.Page, g.Invite, int64(g.Expires), int64(g.Invited), k.sealWho(colabpage.Who{Name: g.Name}, "guest", g.Page, g.Member))
+ WHERE NOT EXISTS(SELECT 1 FROM guests WHERE live=1 OR member=?1)`, g.Member, g.Page, g.Invite, int64(g.Expires), int64(g.Invited), k.sealWho(pagerecord.Who{Name: g.Name}, "guest", g.Page, g.Member))
 		return one(result, err, ErrGuestTaken)
 	})
 }
@@ -120,7 +120,7 @@ func (s *Store) AdmitGuest(ctx context.Context, member, page string, d GuestDevi
 		var joined sql.NullInt64
 		err := tx.QueryRowContext(ctx, "SELECT expires,joined FROM guests WHERE member=? AND page=? AND live=1", member, page).Scan(&expires, &joined)
 		if errors.Is(err, sql.ErrNoRows) {
-			return colabpage.ErrDenied
+			return pagerecord.ErrDenied
 		}
 		if err != nil {
 			return err
@@ -132,12 +132,12 @@ func (s *Store) AdmitGuest(ctx context.Context, member, page string, d GuestDevi
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			if !joined.Valid && int64(now) > expires {
-				return colabpage.ErrDenied
+				return pagerecord.ErrDenied
 			}
 		case err != nil:
 			return err
 		case of != member || subtle.ConstantTimeCompare(key, d.Key[:]) != 1 || int64(d.Revision) < revision:
-			return colabpage.ErrDenied
+			return pagerecord.ErrDenied
 		case int64(d.Revision) == revision && joined.Valid:
 			return nil
 		}
@@ -154,7 +154,7 @@ func (s *Store) AdmitGuest(ctx context.Context, member, page string, d GuestDevi
 func (s *Store) RemoveGuest(ctx context.Context, page, member string, now uint64) error {
 	return s.guestWrite(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, "UPDATE guests SET live=NULL,removed=? WHERE member=? AND page=? AND live=1", int64(now), member, page)
-		if err = one(result, err, colabpage.ErrDenied); err != nil {
+		if err = one(result, err, pagerecord.ErrDenied); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, "DELETE FROM guest_devices WHERE member=?", member)

@@ -12,12 +12,12 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagecheck"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 type TemplateRow struct {
@@ -50,7 +50,7 @@ func defaultTemplate(root string) string {
 	var settings struct {
 		Default string `json:"defaultTemplate"`
 	}
-	if err != nil || json.Unmarshal(raw, &settings) != nil || !colabschema.TemplateSelector(settings.Default) {
+	if err != nil || json.Unmarshal(raw, &settings) != nil || !pageschema.TemplateSelector(settings.Default) {
 		return ""
 	}
 	return settings.Default
@@ -97,7 +97,7 @@ func templateCatalog(ctx context.Context, root, exe, selector string, fallback b
 
 func readTemplateCatalog(ctx context.Context, selector string, fallback bool, read templateReader) (TemplateListing, error) {
 	var out TemplateListing
-	for _, b := range colabschema.BuiltInTemplates() {
+	for _, b := range pageschema.BuiltInTemplates() {
 		out.Templates = append(out.Templates, TemplateRow{Name: b.Name, Layout: b.Layout, Summary: b.Summary, Source: "builtIn"})
 	}
 	builtin := len(out.Templates)
@@ -215,11 +215,11 @@ func (s *Server) setTemplateDefault(ctx context.Context, operation string, paylo
 	// An explicit null selects starter. A missing key must never clear the setting.
 	var fields map[string]*string
 	if strict(payload, &fields) != nil || len(fields) != 1 {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	value, present := fields["template"]
-	if !present || value != nil && !colabschema.TemplateSelector(*value) {
-		return nil, colabstore.ErrInvalid
+	if !present || value != nil && !pageschema.TemplateSelector(*value) {
+		return nil, spacestore.ErrInvalid
 	}
 	selector := "starter"
 	if value != nil {
@@ -227,7 +227,7 @@ func (s *Server) setTemplateDefault(ctx context.Context, operation string, paylo
 	}
 	row, err := FindTemplate(ctx, s.root, s.exe, selector)
 	if errors.Is(err, errTemplateUnknown) || errors.Is(err, errTemplateAmbiguous) {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	if err != nil {
 		return nil, err
@@ -309,7 +309,7 @@ func templateDescription(title string) string {
 		return r
 	}, title)
 	line = strings.Join(strings.Fields(line), " ")
-	end := min(len(line), colabschema.TemplateDescriptionBytes)
+	end := min(len(line), pageschema.TemplateDescriptionBytes)
 	for end < len(line) && !utf8.RuneStart(line[end]) {
 		end--
 	}
@@ -330,7 +330,7 @@ func templateQuestions(source string, meta object) error {
 		id, _ := q["id"].(string)
 		entries[id] = q
 	}
-	var agent object = colabschema.PageOwner(meta)
+	var agent object = pageschema.PageOwner(meta)
 	for _, block := range report.QuestionSources {
 		if !pagecheck.ValidQuestionID(block.ID) {
 			continue
@@ -353,7 +353,7 @@ func templateQuestions(source string, meta object) error {
 // SaveTemplate serializes competing names across pages. Publish checks
 // the edited revision again at the offline owner or the live socket.
 func SaveTemplate(ctx context.Context, root, exe, id, op, name string, desc *string) (object, error) {
-	lock, err := colabstore.AcquireTemplateLock(ctx, root)
+	lock, err := spacestore.AcquireTemplateLock(ctx, root)
 	if err != nil {
 		return nil, err
 	}
@@ -378,7 +378,7 @@ func SaveTemplate(ctx context.Context, root, exe, id, op, name string, desc *str
 		}
 		edit := object{"kind": "template", "action": "template.set", "body": mark}
 		attribute(edit, w.ID)
-		return o.PrepareContent(ctx, v, w, op, colabdecoder.ContentEdit{Structured: edit})
+		return o.PrepareContent(ctx, v, w, op, pagedecoder.ContentEdit{Structured: edit})
 	})
 	if err != nil {
 		return nil, err
@@ -422,10 +422,10 @@ func templateMark(v *page.View, name string, desc *string) (object, error) {
 	if meta["pageType"] != nil {
 		return nil, templateRefused("COLAB_TEMPLATE_UNSUPPORTED")
 	}
-	if !colabschema.TemplateSelector(name) {
+	if !pageschema.TemplateSelector(name) {
 		return nil, templateRefused("COLAB_TEMPLATE_NAME_INVALID")
 	}
-	for _, builtin := range colabschema.BuiltInTemplates() {
+	for _, builtin := range pageschema.BuiltInTemplates() {
 		if name == builtin.Name {
 			return nil, templateRefused("COLAB_TEMPLATE_NAME_RESERVED")
 		}
@@ -448,7 +448,7 @@ func templateMark(v *page.View, name string, desc *string) (object, error) {
 		title, _ := meta["title"].(string)
 		description = templateDescription(title)
 	}
-	if !colabschema.ValidTemplateDescription(description) {
+	if !pageschema.ValidTemplateDescription(description) {
 		return nil, templateRefused("COLAB_TEMPLATE_DESCRIPTION_INVALID")
 	}
 	return object{"name": name, "description": description}, nil

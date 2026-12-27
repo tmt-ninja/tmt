@@ -1,6 +1,6 @@
 //go:build !race
 
-package colabdecoder
+package pagedecoder
 
 const raceBuild = false
 

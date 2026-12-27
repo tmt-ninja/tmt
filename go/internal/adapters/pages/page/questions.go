@@ -5,9 +5,9 @@ import (
 	legacy "encoding/json"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagecheck"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"maps"
 	"reflect"
 	"slices"
@@ -96,9 +96,9 @@ func (o *Owner) QuestionStates(ctx context.Context, v *View, bind bool) ([]any, 
 	// An answer is bound to the form it answered, on a page of blocks and
 	// on an HTML page alike, so a later change of the question reopens it.
 	if bind {
-		missing := map[colabstore.AnswerKey]*string{}
+		missing := map[spacestore.AnswerKey]*string{}
 		c.eachAnswer(owners, func(comment Comment) {
-			key := colabstore.AnswerKey{Writer: comment.Writer, Message: comment.Id}
+			key := spacestore.AnswerKey{Writer: comment.Writer, Message: comment.Id}
 			if _, ok := recorded[key]; !ok {
 				missing[key] = current[comment.QuestionID]
 			}
@@ -205,13 +205,13 @@ func (o *Owner) ReopenedQuestions(ctx context.Context, v *View, next string) ([]
 }
 
 func BlockForms(blocks Object) (map[string]Form, error) {
-	if colabschema.ValidateBlocks(blocks) != nil {
+	if pageschema.ValidateBlocks(blocks) != nil {
 		return nil, ErrInvalid
 	}
 	forms := map[string]Form{}
 	for id, value := range blocks {
 		b := object(value)
-		if b["type"] != "question" || colabschema.BlockHidden(blocks, id) {
+		if b["type"] != "question" || pageschema.BlockHidden(blocks, id) {
 			continue
 		}
 		p := object(b["props"])
@@ -286,7 +286,7 @@ func (o *Owner) Instantiate(ctx context.Context, template Template, page string,
 	if err != nil || current != template || rewrite == nil || meta == nil || meta["template"] != nil {
 		return ErrInvalid
 	}
-	source, err := rewrite(current.Source, colabschema.PageOwner(meta))
+	source, err := rewrite(current.Source, pageschema.PageOwner(meta))
 	if err != nil {
 		return err
 	}

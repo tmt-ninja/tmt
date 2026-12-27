@@ -13,12 +13,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/boardowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/boardowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // A tab opens a conversation's whiteboard on its page socket: it gets the
@@ -61,15 +61,15 @@ type boardPlace struct{ page, conversation string }
 
 // Why a board takes no change now. It can still be seen.
 var (
-	errNoThread = &colabschema.BlockRefused{Code: "COLAB_THREAD_GONE", Reason: "the thread of this board is not there; a board belongs to a thread that has a comment"}
-	errResolved = &colabschema.BlockRefused{Code: "COLAB_THREAD_RESOLVED", Reason: "the thread is resolved, so its board can only be seen; reopen the thread to draw"}
-	errNoBoard  = &colabschema.BlockRefused{Code: "COLAB_STATE_MISSING", Reason: "the whiteboard of this page is not there"}
-	errArchived = &colabschema.BlockRefused{Code: "COLAB_PAGE_ARCHIVED", Reason: "the page is archived, so its boards can only be seen; restore the page to draw"}
+	errNoThread = &pageschema.BlockRefused{Code: "COLAB_THREAD_GONE", Reason: "the thread of this board is not there; a board belongs to a thread that has a comment"}
+	errResolved = &pageschema.BlockRefused{Code: "COLAB_THREAD_RESOLVED", Reason: "the thread is resolved, so its board can only be seen; reopen the thread to draw"}
+	errNoBoard  = &pageschema.BlockRefused{Code: "COLAB_STATE_MISSING", Reason: "the whiteboard of this page is not there"}
+	errArchived = &pageschema.BlockRefused{Code: "COLAB_PAGE_ARCHIVED", Reason: "the page is archived, so its boards can only be seen; restore the page to draw"}
 )
 
 // errBoardPage refuses to share the page of a kept whiteboard: whoever is not the
 // owner gets no boards, so the page would be empty for them.
-var errBoardPage = codedError{409, "COLAB_SHARE_BOARD", colabstore.ErrInvalid}
+var errBoardPage = codedError{409, "COLAB_SHARE_BOARD", spacestore.ErrInvalid}
 
 // rulesOf reads what a page's signed records say about its boards now.
 func (s *Server) rulesOf(ctx context.Context, page string) (boardRules, error) {
@@ -245,7 +245,7 @@ func (s *Server) tendBoards(ctx context.Context, now time.Time) {
 		}
 		rules, err := s.rulesOf(ctx, page)
 		at, deleted := rules.deleted[board]
-		return err == nil && deleted && uint64(now.UnixMilli()) > at+colabpage.KeptFor
+		return err == nil && deleted && uint64(now.UnixMilli()) > at+pagerecord.KeptFor
 	}
 	if err := set.Tend(ctx, now, func() ([]string, error) { return s.pageIDs(ctx) }, gone); err != nil {
 		log.Printf("colab: whiteboards: %v", err)
@@ -300,16 +300,16 @@ type boardAnswer struct {
 }
 
 func (p *peer) joinBoard(ctx context.Context, f frame) error {
-	from, ok := colabmodel.Decimal(f.From, true)
-	if !ok || !colabmodel.ValidGeneratedID(f.Writer) || f.Board != boardowner.Chat && !colabmodel.ValidGeneratedID(f.Board) || p.scope != f.scope {
-		return colabstore.ErrInvalid
+	from, ok := pagemodel.Decimal(f.From, true)
+	if !ok || !pagemodel.ValidGeneratedID(f.Writer) || f.Board != boardowner.Chat && !pagemodel.ValidGeneratedID(f.Board) || p.scope != f.scope {
+		return spacestore.ErrInvalid
 	}
 	if !p.boards || p.reader != "" || p.pageMember() {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	p.leaveBoard()
 	if !p.server.admit() {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	defer p.server.admitted.Done()
 	set, err := p.server.openBoards(ctx)
@@ -324,7 +324,7 @@ func (p *peer) joinBoard(ctx context.Context, f frame) error {
 	if err == nil {
 		err = p.server.mayDraw(ctx, set, f.Page, f.Board)
 	}
-	if refused := (*colabschema.BlockRefused)(nil); errors.Is(err, errNoThread) || errors.Is(err, errNoBoard) {
+	if refused := (*pageschema.BlockRefused)(nil); errors.Is(err, errNoThread) || errors.Is(err, errNoBoard) {
 		errors.As(err, &refused)
 		return p.send(f.scope, "board-refused", object{"board": f.Board, "number": "0", "code": refused.Code, "message": refused.Reason})
 	} else if errors.Is(err, boardowner.ErrMark) {
@@ -335,7 +335,7 @@ func (p *peer) joinBoard(ctx context.Context, f frame) error {
 	}
 	board, sub, joined, err := set.Join(ctx, place.page, place.conversation, boardowner.Sub{Device: p.device.ID, Name: p.device.Name, Writer: f.Writer}, f.Fresh, from)
 	if errors.Is(err, boardowner.ErrDenied) {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	if err != nil {
 		return err
@@ -369,8 +369,8 @@ func (p *peer) joinBoard(ctx context.Context, f frame) error {
 }
 
 type boardEvent struct {
-	Board  string                          `json:"board"`
-	Change *colabschema.AppliedBoardChange `json:"change"`
+	Board  string                         `json:"board"`
+	Change *pageschema.AppliedBoardChange `json:"change"`
 }
 
 // changeBoard makes a tab's change. Its answer is the change itself, in order
@@ -384,27 +384,27 @@ func (p *peer) changeBoard(ctx context.Context, f frame) error {
 	if joined.sub == nil || joined.name != f.Board || p.scope != f.scope {
 		return nil // the board went away while the change was on its way
 	}
-	var c colabschema.BoardChange
+	var c pageschema.BoardChange
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	d.UseNumber()
 	if d.Decode(&c) != nil || c.Number == 0 {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	if !p.server.admit() {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	defer p.server.admitted.Done()
 	if err = p.server.mayDraw(ctx, p.server.openedBoards(), f.Page, f.Board); err == nil {
 		err = joined.board.Change(ctx, joined.sub, c, uint64(time.Now().UnixMilli()))
 	}
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	refusal := object{"board": f.Board, "number": number(c.Number), "code": "COLAB_UNAVAILABLE"}
 	switch {
 	case err == nil, errors.Is(err, boardowner.ErrClosed): // that connection has heard that it ended
 		return nil
 	case errors.Is(err, boardowner.ErrDenied):
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	case errors.As(err, &refused):
 		refusal["code"], refusal["message"] = refused.Code, refused.Reason
 	case errors.Is(err, boardowner.ErrInvalid), errors.Is(err, boardowner.ErrOther), errors.Is(err, boardowner.ErrUnknown):
@@ -417,7 +417,7 @@ func (p *peer) changeBoard(ctx context.Context, f frame) error {
 
 func (p *peer) showOnBoard(f frame) error {
 	if len(f.Live) > liveBytes {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	if p.joinedBoard.sub == nil || p.joinedBoard.name != f.Board || p.scope != f.scope {
 		return nil

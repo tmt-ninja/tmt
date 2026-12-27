@@ -14,14 +14,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 var (
-	ErrDenied  = colabpage.ErrDenied
-	ErrInvalid = colabschema.ErrInvalid
+	ErrDenied  = pagerecord.ErrDenied
+	ErrInvalid = pageschema.ErrInvalid
 	ErrOther   = errors.New("another change already has this number")
 	ErrUnknown = errors.New("this writer is no longer known")
 	ErrClosed  = errors.New("this connection was replaced")
@@ -39,7 +39,7 @@ type Board struct {
 	mu    sync.Mutex
 	store *pagestore.Store
 	id    string
-	page  *colabpage.Page // nil until somebody draws
+	page  *pagerecord.Page // nil until somebody draws
 	now   state
 	subs  map[*Sub]bool
 }
@@ -47,14 +47,14 @@ type Board struct {
 // state is replaced, never changed, so that a failed save leaves it alone.
 type state struct {
 	revision uint64
-	items    colabschema.Board
+	items    pageschema.Board
 	sizes    map[string]int
 	bytes    int
 	changes  []kept
 }
 
 type kept struct {
-	colabschema.AppliedBoardChange
+	pageschema.AppliedBoardChange
 	at    uint64
 	bytes int
 }
@@ -62,7 +62,7 @@ type kept struct {
 // Event is what a connection hears: a stored change, or something that somebody
 // does just now, like a stroke that grows. That is passed on and never stored.
 type Event struct {
-	Change *colabschema.AppliedBoardChange
+	Change *pageschema.AppliedBoardChange
 	Live   *Live
 }
 
@@ -85,16 +85,16 @@ type Sub struct {
 // Joined is what a tab gets at one moment: what it missed, or the whole board
 // when that is no longer kept, and the last change stored from it.
 type Joined struct {
-	Revision uint64                           `json:"revision"`
-	Last     uint64                           `json:"last"`
-	Known    bool                             `json:"known"`
-	Whole    bool                             `json:"whole"` // else the tab goes on with what it has
-	Items    colabschema.Board                `json:"items,omitempty"`
-	Missed   []colabschema.AppliedBoardChange `json:"missed,omitempty"`
+	Revision uint64                          `json:"revision"`
+	Last     uint64                          `json:"last"`
+	Known    bool                            `json:"known"`
+	Whole    bool                            `json:"whole"` // else the tab goes on with what it has
+	Items    pageschema.Board                `json:"items,omitempty"`
+	Missed   []pageschema.AppliedBoardChange `json:"missed,omitempty"`
 	// Drawn are the agents' changes that are still kept, for who was away.
-	Drawn []colabschema.AppliedBoardChange `json:"drawn,omitempty"`
+	Drawn []pageschema.AppliedBoardChange `json:"drawn,omitempty"`
 	// Gone are the deleted things that taking those back would bring back.
-	Gone colabschema.Board `json:"gone,omitempty"`
+	Gone pageschema.Board `json:"gone,omitempty"`
 }
 
 func decode(raw []byte, into any) error {
@@ -106,14 +106,14 @@ func decode(raw []byte, into any) error {
 // load reads the board. One that nobody has drawn on is empty and not stored.
 func (b *Board) load(ctx context.Context) error {
 	page, err := b.store.Load(ctx, b.id)
-	if errors.Is(err, colabpage.ErrNoPage) {
-		b.page, b.now = nil, state{items: colabschema.Board{}, sizes: map[string]int{}}
+	if errors.Is(err, pagerecord.ErrNoPage) {
+		b.page, b.now = nil, state{items: pageschema.Board{}, sizes: map[string]int{}}
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	now := state{revision: page.Revision, items: colabschema.Board{}, sizes: map[string]int{}}
+	now := state{revision: page.Revision, items: pageschema.Board{}, sizes: map[string]int{}}
 	for id, raw := range page.Parts {
 		var item map[string]any
 		if err = decode(raw, &item); err != nil {
@@ -154,14 +154,14 @@ func (b *Board) join(ctx context.Context, s Sub, fresh bool, from uint64) (*Sub,
 			}
 		}
 	}
-	var back []colabschema.BoardOp
+	var back []pageschema.BoardOp
 	for _, c := range b.now.changes {
 		if c.Agent != "" {
 			j.Drawn = append(j.Drawn, c.AppliedBoardChange)
 			back = append(back, c.Undo...)
 		}
 	}
-	back = slices.DeleteFunc(back, func(op colabschema.BoardOp) bool { return !op.Restore })
+	back = slices.DeleteFunc(back, func(op pageschema.BoardOp) bool { return !op.Restore })
 	gone, err := b.trash(ctx, back, uint64(time.Now().UnixMilli()))
 	if err != nil {
 		return nil, Joined{}, err
@@ -169,7 +169,7 @@ func (b *Board) join(ctx context.Context, s Sub, fresh bool, from uint64) (*Sub,
 	for _, op := range back {
 		if item := gone[op.ID]; item != nil && b.now.items[op.ID] == nil {
 			if j.Gone == nil {
-				j.Gone = colabschema.Board{}
+				j.Gone = pageschema.Board{}
 			}
 			j.Gone[op.ID] = item
 		}
@@ -187,9 +187,9 @@ func (b *Board) join(ctx context.Context, s Sub, fresh bool, from uint64) (*Sub,
 	return sub, j, nil
 }
 
-func (b *Board) writer(name string) (colabpage.Writer, bool) {
+func (b *Board) writer(name string) (pagerecord.Writer, bool) {
 	if b.page == nil {
-		return colabpage.Writer{}, false
+		return pagerecord.Writer{}, false
 	}
 	w, known := b.page.Writers[name]
 	return w, known
@@ -202,13 +202,13 @@ func (s state) keeps(revision uint64) bool {
 
 // Change makes one change: check, order, store, then tell everyone, its writer
 // included. A repeat whose first answer was lost only answers its writer.
-func (b *Board) Change(ctx context.Context, from *Sub, c colabschema.BoardChange, at uint64) error {
+func (b *Board) Change(ctx context.Context, from *Sub, c pageschema.BoardChange, at uint64) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.change(ctx, from, c, at)
 }
 
-func (b *Board) change(ctx context.Context, from *Sub, c colabschema.BoardChange, at uint64) error {
+func (b *Board) change(ctx context.Context, from *Sub, c pageschema.BoardChange, at uint64) error {
 	raw, err := json.Marshal(c)
 	if err != nil {
 		return err
@@ -223,7 +223,7 @@ func (b *Board) change(ctx context.Context, from *Sub, c colabschema.BoardChange
 		if !bytes.Equal(b.page.Hash(raw), last.Hash) {
 			return ErrOther
 		}
-		b.tell(from, Event{Change: &colabschema.AppliedBoardChange{Revision: last.Revision, Writer: from.Writer, Number: c.Number, Ops: []colabschema.BoardOp{}}})
+		b.tell(from, Event{Change: &pageschema.AppliedBoardChange{Revision: last.Revision, Writer: from.Writer, Number: c.Number, Ops: []pageschema.BoardOp{}}})
 		return nil
 	} else if known && c.Number != last.Number+1 || !known && c.Number != 1 && from.fresh {
 		return ErrInvalid
@@ -235,7 +235,7 @@ func (b *Board) change(ctx context.Context, from *Sub, c colabschema.BoardChange
 	if err != nil {
 		return err
 	}
-	result, err := colabschema.ApplyBoardChange(b.now.items, trash, c.Ops, colabschema.BoardAuthor{Name: from.Name})
+	result, err := pageschema.ApplyBoardChange(b.now.items, trash, c.Ops, pageschema.BoardAuthor{Name: from.Name})
 	if err != nil {
 		return err
 	}
@@ -258,10 +258,10 @@ func (b *Board) change(ctx context.Context, from *Sub, c colabschema.BoardChange
 	if err != nil {
 		return err
 	}
-	step.Change = colabpage.Change{Revision: applied.Revision, At: at, Value: value}
+	step.Change = pagerecord.Change{Revision: applied.Revision, At: at, Value: value}
 	step.KeepFrom = next.changes[0].Revision
-	step.Writer, step.From = from.Writer, colabpage.Writer{Device: from.Device, Number: c.Number, Revision: applied.Revision, Hash: b.page.Hash(raw)}
-	if err = b.store.Save(context.WithoutCancel(ctx), b.page, []*colabpage.Step{step}); err != nil {
+	step.Writer, step.From = from.Writer, pagerecord.Writer{Device: from.Device, Number: c.Number, Revision: applied.Revision, Hash: b.page.Hash(raw)}
+	if err = b.store.Save(context.WithoutCancel(ctx), b.page, []*pagerecord.Step{step}); err != nil {
 		return err
 	}
 	b.page.Writers[from.Writer], b.now = step.From, next
@@ -301,12 +301,12 @@ func (b *Board) know(ctx context.Context, from *Sub, at uint64) error {
 	if err := b.store.Know(ctx, b.page, from.Writer, from.Device, "", at); err != nil {
 		return err
 	}
-	b.page.Writers[from.Writer] = colabpage.Writer{Device: from.Device}
+	b.page.Writers[from.Writer] = pagerecord.Writer{Device: from.Device}
 	return nil
 }
 
 // trash reads the deleted things if an operation could bring one back.
-func (b *Board) trash(ctx context.Context, ops []colabschema.BoardOp, at uint64) (colabschema.Board, error) {
+func (b *Board) trash(ctx context.Context, ops []pageschema.BoardOp, at uint64) (pageschema.Board, error) {
 	if b.page == nil || b.page.Left.Blocks == 0 {
 		return nil, nil
 	}
@@ -322,12 +322,12 @@ func (b *Board) trash(ctx context.Context, ops []colabschema.BoardOp, at uint64)
 	return b.deleted(ctx, at)
 }
 
-func (b *Board) deleted(ctx context.Context, at uint64) (colabschema.Board, error) {
+func (b *Board) deleted(ctx context.Context, at uint64) (pageschema.Board, error) {
 	rows, err := b.store.Trash(ctx, b.page, at)
 	if err != nil {
 		return nil, err
 	}
-	items := colabschema.Board{}
+	items := pageschema.Board{}
 	for id, row := range rows {
 		var item map[string]any
 		if err = decode(row.Value, &item); err != nil {
@@ -339,11 +339,11 @@ func (b *Board) deleted(ctx context.Context, at uint64) (colabschema.Board, erro
 }
 
 // step is what a result stores, and the state after it.
-func (b *Board) step(ctx context.Context, r colabschema.BoardResult, by *Sub, number, at uint64) (state, *colabpage.Step, error) {
+func (b *Board) step(ctx context.Context, r pageschema.BoardResult, by *Sub, number, at uint64) (state, *pagerecord.Step, error) {
 	next := b.now
 	next.revision, next.items, next.sizes = b.now.revision+1, r.Board, maps.Clone(b.now.sizes)
-	step := &colabpage.Step{Parts: map[string][]byte{}, Trash: map[string]*colabpage.Trashed{}}
-	who := colabpage.Who{Name: by.Name}
+	step := &pagerecord.Step{Parts: map[string][]byte{}, Trash: map[string]*pagerecord.Trashed{}}
+	who := pagerecord.Who{Name: by.Name}
 	touched := map[string]bool{}
 	for _, op := range r.Ops {
 		touched[op.ID] = true
@@ -356,7 +356,7 @@ func (b *Board) step(ctx context.Context, r colabschema.BoardResult, by *Sub, nu
 			if err != nil {
 				return next, nil, err
 			}
-			step.Versions = append(step.Versions, colabpage.Version{ID: id, Person: by.Device, Value: raw, Who: who})
+			step.Versions = append(step.Versions, pagerecord.Version{ID: id, Person: by.Device, Value: raw, Who: who})
 		}
 		if r.Board[id] == nil {
 			if b.now.items[id] != nil {
@@ -371,7 +371,7 @@ func (b *Board) step(ctx context.Context, r colabschema.BoardResult, by *Sub, nu
 		step.Parts[id], next.sizes[id] = raw, len(raw)
 		next.bytes += len(raw)
 	}
-	if err := colabschema.WithinBoardLimits(len(next.items), next.bytes); err != nil {
+	if err := pageschema.WithinBoardLimits(len(next.items), next.bytes); err != nil {
 		return next, nil, err
 	}
 	for _, id := range r.Restored {
@@ -382,14 +382,14 @@ func (b *Board) step(ctx context.Context, r colabschema.BoardResult, by *Sub, nu
 		if err != nil {
 			return next, nil, err
 		}
-		step.Trash[id] = &colabpage.Trashed{HiddenBlock: colabschema.HiddenBlock{Root: id, Until: at + colabpage.KeptFor}, Value: raw, Who: who}
+		step.Trash[id] = &pagerecord.Trashed{HiddenBlock: pageschema.HiddenBlock{Root: id, Until: at + pagerecord.KeptFor}, Value: raw, Who: who}
 	}
 	if err := b.forget(ctx, next, step, at); err != nil {
 		return next, nil, err
 	}
-	applied := colabschema.AppliedBoardChange{Revision: next.revision, Writer: by.Writer, Number: number, Ops: r.Ops}
+	applied := pageschema.AppliedBoardChange{Revision: next.revision, Writer: by.Writer, Number: number, Ops: r.Ops}
 	if applied.Ops == nil {
-		applied.Ops = []colabschema.BoardOp{}
+		applied.Ops = []pageschema.BoardOp{}
 	}
 	if by.Agent {
 		applied.Agent, applied.Undo = by.Name, undoOf(b.now.items, r.Board, r.Ops)
@@ -406,20 +406,20 @@ func (b *Board) step(ctx context.Context, r colabschema.BoardResult, by *Sub, nu
 // forget lets the things go that were deleted first, if there is no room left
 // for all of them beside what the board shows. Nobody has to wait for seven
 // days before they can draw again.
-func (b *Board) forget(ctx context.Context, next state, step *colabpage.Step, at uint64) error {
+func (b *Board) forget(ctx context.Context, next state, step *pagerecord.Step, at uint64) error {
 	count, size := len(next.items), next.bytes
 	if b.page != nil {
 		count, size = count+b.page.Left.Blocks, size+b.page.Left.Bytes
 	}
 	for id, t := range step.Trash {
 		if t != nil {
-			count, size = count+1, size+colabschema.TrashBytes(id, t.Value)
+			count, size = count+1, size+pageschema.TrashBytes(id, t.Value)
 		}
 	}
-	if colabschema.WithinBoardLimits(count, size) == nil {
+	if pageschema.WithinBoardLimits(count, size) == nil {
 		return nil
 	}
-	all := map[string]*colabpage.Trashed{}
+	all := map[string]*pagerecord.Trashed{}
 	if b.page != nil {
 		var err error
 		if all, err = b.store.Trash(ctx, b.page, at); err != nil {
@@ -429,7 +429,7 @@ func (b *Board) forget(ctx context.Context, next state, step *colabpage.Step, at
 	for id, t := range step.Trash {
 		if t == nil {
 			if old := all[id]; old != nil {
-				count, size = count-1, size-colabschema.TrashBytes(id, old.Value)
+				count, size = count-1, size-pageschema.TrashBytes(id, old.Value)
 			}
 			delete(all, id)
 		} else {
@@ -440,10 +440,10 @@ func (b *Board) forget(ctx context.Context, next state, step *colabpage.Step, at
 		return cmp.Or(cmp.Compare(all[x].Until, all[y].Until), cmp.Compare(x, y))
 	})
 	for _, id := range ids {
-		if colabschema.WithinBoardLimits(count, size) == nil {
+		if pageschema.WithinBoardLimits(count, size) == nil {
 			break
 		}
-		count, size = count-1, size-colabschema.TrashBytes(id, all[id].Value)
+		count, size = count-1, size-pageschema.TrashBytes(id, all[id].Value)
 		step.Trash[id] = nil
 	}
 	return nil
@@ -454,7 +454,7 @@ func trim(changes []kept, now uint64) []kept {
 	from, size := len(changes)-1, 0
 	for i := len(changes) - 1; i >= 0; i-- {
 		size += changes[i].bytes
-		if i < len(changes)-1 && (len(changes)-i > keepChanges || size > keepBytes || now > changes[i].at+colabpage.KeptFor) {
+		if i < len(changes)-1 && (len(changes)-i > keepChanges || size > keepBytes || now > changes[i].at+pagerecord.KeptFor) {
 			break
 		}
 		from = i

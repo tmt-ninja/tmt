@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
 )
 
 const (

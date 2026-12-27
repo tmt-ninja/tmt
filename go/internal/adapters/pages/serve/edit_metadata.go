@@ -8,10 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // canonicalJSON is the browser's canonical(): keys sorted, compact, with
@@ -45,7 +45,7 @@ type metadataRequest struct {
 }
 
 // ownerDevices are the writers whose own records speak for the owner.
-func ownerDevices(snap *colabstore.PageSnapshot) map[string]bool {
+func ownerDevices(snap *spacestore.PageSnapshot) map[string]bool {
 	out := map[string]bool{}
 	for id := range snap.Devices {
 		if snap.OwnerDevice(id) {
@@ -84,7 +84,7 @@ const staleBase = "Page changed since the editing base; read it again before wri
 // the link may edit and the page still shows the target the editor saw,
 // records the terminal result, then publishes it as an edit-result. It
 // reports false when the request stays undecided.
-func (s *Server) settleMetadata(ctx context.Context, sc scope, snap *colabstore.PageSnapshot, v *page.View, epoch uint64, r metadataRequest) bool {
+func (s *Server) settleMetadata(ctx context.Context, sc scope, snap *spacestore.PageSnapshot, v *page.View, epoch uint64, r metadataRequest) bool {
 	op := metadataOperation(sc.Page, sc.Epoch, r.writer, r.operation)
 	stored, err := s.owner.Store.EditResult(ctx, sc.Page, epoch, r.writer, r.operation)
 	if err != nil {
@@ -130,7 +130,7 @@ func (s *Server) settleMetadata(ctx context.Context, sc scope, snap *colabstore.
 
 // decideMetadata applies the request, or returns its refusal; nil leaves
 // it undecided (no verdict could be had now).
-func (s *Server) decideMetadata(ctx context.Context, sc scope, snap *colabstore.PageSnapshot, v *page.View, op string, r metadataRequest) object {
+func (s *Server) decideMetadata(ctx context.Context, sc scope, snap *spacestore.PageSnapshot, v *page.View, op string, r metadataRequest) object {
 	// A committed operation wins over a later stale target or grant loss.
 	if out, err := s.owner.Store.Recorded(ctx, sc.Space, sc.Page, sc.Epoch, s.local.ID, op); err != nil {
 		return nil
@@ -170,11 +170,11 @@ func (s *Server) decideMetadata(ctx context.Context, sc scope, snap *colabstore.
 	if err := s.resolveSelection(ctx, action, next); err != nil {
 		return identityRefusal(op, err)
 	}
-	edit := colabdecoder.ContentEdit{Structured: object{"kind": "questions", "action": action, "body": next}}
+	edit := pagedecoder.ContentEdit{Structured: object{"kind": "questions", "action": action, "body": next}}
 	attribute(edit.Structured, r.writer)
 	pub, err := s.owner.PrepareContent(ctx, v, s.local, op, edit)
 	if err != nil {
-		if errors.Is(err, colabstore.ErrCapacity) {
+		if errors.Is(err, spacestore.ErrCapacity) {
 			return rejected(op, "COLAB_CAPACITY", "The write is larger than the page can take.")
 		}
 		return rejected(op, "COLAB_INVALID", "Invalid page source or input.")
@@ -188,11 +188,11 @@ func (s *Server) decideMetadata(ctx context.Context, sc scope, snap *colabstore.
 	if err != nil {
 		return nil
 	}
-	var out colabstore.Outcome
+	var out spacestore.Outcome
 	if json.Unmarshal(data, &out) != nil || out.Status != "committed" {
 		return nil
 	}
-	if accepted == colabstore.New {
+	if accepted == spacestore.New {
 		s.announce(ctx, pub)
 	}
 	return object{"operationId": op, "state": "committed", "revision": out.Revision}
@@ -210,21 +210,21 @@ func identityRefusal(op string, err error) object {
 func (s *Server) publishEditResult(ctx context.Context, sc scope, record object) error {
 	writer, _ := record["writer"].(string)
 	operation, _ := record["operationId"].(string)
-	if !colabmodel.ValidGeneratedID(writer) || !colabmodel.ValidGeneratedID(operation) {
-		return colabstore.ErrInvalid
+	if !pagemodel.ValidGeneratedID(writer) || !pagemodel.ValidGeneratedID(operation) {
+		return spacestore.ErrInvalid
 	}
 	v, err := s.owner.Read(ctx, sc.Page)
 	if err != nil {
 		return err
 	}
-	pub, err := s.owner.PrepareOwn(ctx, v, s.local, colabmodel.NewGeneratedID(), []page.Record{{Root: "messages", Key: outcomeKey(writer, operation), Value: record}})
+	pub, err := s.owner.PrepareOwn(ctx, v, s.local, pagemodel.NewGeneratedID(), []page.Record{{Root: "messages", Key: outcomeKey(writer, operation), Value: record}})
 	if err != nil || pub == nil {
 		return err
 	}
 	s.hub.Lock()
 	defer s.hub.Unlock()
 	_, accepted, err := s.owner.Commit(ctx, pub)
-	if err == nil && accepted == colabstore.New {
+	if err == nil && accepted == spacestore.New {
 		s.announce(ctx, pub)
 	}
 	return err

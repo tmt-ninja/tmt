@@ -1,4 +1,4 @@
-package colabmodel
+package pagemodel
 
 import (
 	"bytes"
@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-const vectorsDir = "../../../extensions/tmt-colab/contracts/vectors"
+const vectorsDir = "../../../extensions/tmt-page/contracts/vectors"
 
 func readVector(t *testing.T, name string, value any) {
 	t.Helper()

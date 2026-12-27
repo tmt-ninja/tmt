@@ -7,7 +7,7 @@ import (
 )
 
 func TestBlocksHTMLMatchesTheSharedVectors(t *testing.T) {
-	raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/blocks-html-v1.json")
+	raw, err := os.ReadFile("../../../../../extensions/tmt-page/contracts/vectors/blocks-html-v1.json")
 	if err != nil {
 		t.Fatal(err)
 	}

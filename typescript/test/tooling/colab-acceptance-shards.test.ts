@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import model from '../../../extensions/tmt-colab/typescript/app/acceptance/shard-weights.json' with { type: 'json' };
+import model from '../../../extensions/tmt-page/typescript/app/acceptance/shard-weights.json' with { type: 'json' };
 import { describe, expect, it } from 'vite-plus/test';
 import {
   ACCEPTANCE_SHARDS,
@@ -20,7 +20,7 @@ const { runPackedCommand } = await import(
   new URL('../../scripts/packed-command.mjs', import.meta.url).href
 );
 const repository = fileURLToPath(new URL('../../../', import.meta.url));
-const acceptance = 'extensions/tmt-colab/typescript/app/acceptance';
+const acceptance = 'extensions/tmt-page/typescript/app/acceptance';
 
 describe('Pages acceptance shards', () => {
   const files = listAcceptanceFiles();

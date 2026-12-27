@@ -8,13 +8,13 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 type (
-	op    = colabschema.PageOp
-	delta = colabschema.Delta
-	step  = colabschema.Step
+	op    = pageschema.PageOp
+	delta = pageschema.Delta
+	step  = pageschema.Step
 )
 
 // tab stands for a browser in this package's random runs; page-channel.ts is
@@ -26,11 +26,11 @@ type tab struct {
 	Met      bool // the owner has known this writer
 	Revision uint64
 	Blocks   object
-	Number   uint64                  // of the last change known to be stored
-	Flight   *colabschema.PageChange // on its way
-	Moved    []op                    // the same, moved to fit the page now
-	Waiting  []op                    // made after it
-	Drafts   []draft                 // what could not be placed; the person decides
+	Number   uint64                 // of the last change known to be stored
+	Flight   *pageschema.PageChange // on its way
+	Moved    []op                   // the same, moved to fit the page now
+	Waiting  []op                   // made after it
+	Drafts   []draft                // what could not be placed; the person decides
 }
 
 // draft is typing the tab could not place for certain after a long absence.
@@ -65,7 +65,7 @@ func attribution(at uint64) object {
 
 // make applies operations as anyone who shows the page does.
 func makeOps(blocks object, ops ...op) object {
-	r, err := colabschema.ApplyChange(colabschema.PageState{Blocks: blocks}, nil, ops, attribution(0))
+	r, err := pageschema.ApplyChange(pageschema.PageState{Blocks: blocks}, nil, ops, attribution(0))
 	if err != nil {
 		panic(err)
 	}
@@ -93,20 +93,20 @@ func shown(blocks object, id string, ops []op) string {
 func (t *tab) add(o op) { t.Waiting = append(t.Waiting, o) }
 
 // next is the change to send. After a lost answer it is the first one again.
-func (t *tab) next() (colabschema.PageChange, bool) {
+func (t *tab) next() (pageschema.PageChange, bool) {
 	if t.Flight == nil && len(t.Waiting) > 0 {
 		n := min(len(t.Waiting), 200)
 		t.Moved, t.Waiting = t.Waiting[:n:n], t.Waiting[n:]
-		t.Flight = &colabschema.PageChange{Number: t.Number + 1, Base: t.Revision, Ops: slices.Clone(t.Moved)}
+		t.Flight = &pageschema.PageChange{Number: t.Number + 1, Base: t.Revision, Ops: slices.Clone(t.Moved)}
 	}
 	if t.Flight == nil {
-		return colabschema.PageChange{}, false
+		return pageschema.PageChange{}, false
 	}
 	return *t.Flight, true
 }
 
 // take applies the owner's next change.
-func (t *tab) take(c colabschema.AppliedChange) error {
+func (t *tab) take(c pageschema.AppliedChange) error {
 	if c.Revision != t.Revision+1 {
 		return errors.New("a change is missing")
 	}
@@ -132,10 +132,10 @@ func (t *tab) take(c colabschema.AppliedChange) error {
 	blocks := maps.Clone(t.Blocks)
 	for _, o := range c.Ops {
 		if !mine {
-			var theirs []colabschema.AppliedOp
-			t.Moved, theirs = colabschema.Over(t.Moved, o, t.Writer < c.Writer)
+			var theirs []pageschema.AppliedOp
+			t.Moved, theirs = pageschema.Over(t.Moved, o, t.Writer < c.Writer)
 			for _, one := range theirs {
-				t.Waiting, _ = colabschema.Over(t.Waiting, one, t.Writer < c.Writer)
+				t.Waiting, _ = pageschema.Over(t.Waiting, one, t.Writer < c.Writer)
 			}
 		}
 		switch {
@@ -183,7 +183,7 @@ func (t *tab) rejoin(j Joined, next string) error {
 				if j.Last >= t.Flight.Number {
 					return errDiffers
 				}
-				t.Flight = &colabschema.PageChange{Number: t.Flight.Number, Base: t.Revision, Ops: slices.Clone(t.Moved)}
+				t.Flight = &pageschema.PageChange{Number: t.Flight.Number, Base: t.Revision, Ops: slices.Clone(t.Moved)}
 			}
 			return nil
 		}
@@ -251,7 +251,7 @@ func (t *tab) place(base, page object, id string, own []op) {
 		return
 	}
 	from, text := shown(base, id, nil), shown(page, id, nil)
-	mine, theirs := colabschema.TextHunks(from, shown(base, id, own)), colabschema.TextHunks(from, text)
+	mine, theirs := pageschema.TextHunks(from, shown(base, id, own)), pageschema.TextHunks(from, text)
 	for _, a := range mine {
 		for _, b := range theirs {
 			if a.From <= b.To && b.From <= a.To {
@@ -270,9 +270,9 @@ func (t *tab) place(base, page object, id string, own []op) {
 		}
 		at = h.To
 	}
-	rest := colabschema.AppliedOp{ID: id, Text: moved}
+	rest := pageschema.AppliedOp{ID: id, Text: moved}
 	for _, o := range own { // each over what the others made of the text
-		ops, after := colabschema.Over([]op{o}, rest, true)
+		ops, after := pageschema.Over([]op{o}, rest, true)
 		t.Waiting, rest = append(t.Waiting, ops[0]), after[0]
 	}
 }

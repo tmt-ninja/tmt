@@ -1,4 +1,4 @@
-package colabdecoder
+package pagedecoder
 
 import (
 	"crypto/sha256"
@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	"github.com/reearth/ygo/crdt"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"io"
 	"os"
 	"reflect"
@@ -304,10 +304,10 @@ func viewDigest(view object) (digest string, err error) {
 	return sum64(appendJSON(nil, view)), nil
 }
 
-func editedView(before, req object, receipt *colabschema.BlockReceipt) (object, error) {
+func editedView(before, req object, receipt *pageschema.BlockReceipt) (object, error) {
 	source, ok := req["source"].(string)
 	if !ok || len(source) > sourceLimit {
 		return nil, ErrInvalidInput
 	}
-	return colabschema.EditContent(before, source, req["publisher_agent"], req["attachments"], asObject(req["layout"]), asObject(req["structured"]), receipt)
+	return pageschema.EditContent(before, source, req["publisher_agent"], req["attachments"], asObject(req["layout"]), asObject(req["structured"]), receipt)
 }

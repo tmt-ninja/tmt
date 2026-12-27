@@ -11,13 +11,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
-func readItems(t *testing.T, raw json.RawMessage) (board colabschema.Board, list []item) {
+func readItems(t *testing.T, raw json.RawMessage) (board pageschema.Board, list []item) {
 	t.Helper()
 	must(t, decode(raw, &list))
-	board = colabschema.Board{}
+	board = pageschema.Board{}
 	for _, i := range list {
 		board[i["id"].(string)] = i
 	}
@@ -26,7 +26,7 @@ func readItems(t *testing.T, raw json.RawMessage) (board colabschema.Board, list
 
 // The browser runs the same cases in board-words.test.ts.
 func TestABoardInWordsFollowsTheSharedCases(t *testing.T) {
-	raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/board-words-v1.json")
+	raw, err := os.ReadFile("../../../../../extensions/tmt-page/contracts/vectors/board-words-v1.json")
 	must(t, err)
 	var corpus struct {
 		Marks []struct {
@@ -167,7 +167,7 @@ func TestAnAgentHearsWhatIsWrongAndNothingIsDrawn(t *testing.T) {
 		`[` + good + `{"id":"a","set":{"kind":"note"}}]`:                            "neither",
 	} {
 		_, err := draws(t, board, sub, raw)
-		var refused *colabschema.BlockRefused
+		var refused *pageschema.BlockRefused
 		if !errors.As(err, &refused) || !strings.Contains(refused.Reason, words) {
 			t.Errorf("%s: %v", raw, err)
 		}
@@ -199,7 +199,7 @@ func TestAFreshTabCanTakeBackWhatAnAgentChangedAndThenRemoved(t *testing.T) {
 	// Under the id of a person's thing the agent's would take its place for good.
 	for _, id := range []string{"a", "own"} {
 		_, err := draws(t, board, sub, `[{"id":"ok","put":{"kind":"box"}},{"id":"`+id+`","put":{"kind":"box"}}]`)
-		var refused *colabschema.BlockRefused
+		var refused *pageschema.BlockRefused
 		if !errors.As(err, &refused) || !strings.Contains(refused.Reason, "operation 2") || len(board.now.items) != 0 {
 			t.Fatal(err, board.now.items)
 		}

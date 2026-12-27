@@ -13,13 +13,13 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"github.com/tmt-ninja/tmt/go/test/colabpages"
 )
 
@@ -58,8 +58,8 @@ func (f *fixture) writes(t *testing.T, on string, op object) {
 	t.Helper()
 	exe, err := os.Executable()
 	must(t, err)
-	_, err = Edit(t.Context(), f.root, exe, on, colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
-		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{op}}}}, nil
+	_, err = Edit(t.Context(), f.root, exe, on, pagemodel.NewGeneratedID(), func(*page.View) (pagedecoder.ContentEdit, error) {
+		return pagedecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{op}}}}, nil
 	})
 	must(t, err)
 }
@@ -173,7 +173,7 @@ func (tab *openTab) whole(kind string, into any) {
 	var raw []byte
 	for {
 		f := tab.next(kind)
-		part, ok := colabmodel.Binary(f["bytes"].(string), chunkSize)
+		part, ok := pagemodel.Binary(f["bytes"].(string), chunkSize)
 		if !ok {
 			tab.t.Fatal(f)
 		}
@@ -185,25 +185,25 @@ func (tab *openTab) whole(kind string, into any) {
 	must(tab.t, json.Unmarshal(raw, into))
 }
 
-func (tab *openTab) send(ops ...colabschema.PageOp) {
+func (tab *openTab) send(ops ...pageschema.PageOp) {
 	tab.t.Helper()
 	tab.number++
-	tab.put("page-change", object{"change": colabschema.PageChange{Number: tab.number, Base: tab.revision, Ops: ops}})
+	tab.put("page-change", object{"change": pageschema.PageChange{Number: tab.number, Base: tab.revision, Ops: ops}})
 }
 
-func (tab *openTab) changed() colabschema.AppliedChange {
+func (tab *openTab) changed() pageschema.AppliedChange {
 	tab.t.Helper()
-	var c colabschema.AppliedChange
+	var c pageschema.AppliedChange
 	tab.whole("page-changed", &c)
 	tab.revision = c.Revision
 	return c
 }
 
-func typing(text string) colabschema.PageOp {
-	return colabschema.PageOp{ID: id(typedBlock), Text: colabschema.Delta{{Insert: text}}}
+func typing(text string) pageschema.PageOp {
+	return pageschema.PageOp{ID: id(typedBlock), Text: pageschema.Delta{{Insert: text}}}
 }
 
-func textOf(page *colabschema.PageState) string {
+func textOf(page *pageschema.PageState) string {
 	return page.Blocks[id(typedBlock)].(object)["text"].(object)["s"].(string)
 }
 
@@ -245,14 +245,14 @@ func TestTwoTabsSplitOneBlockAtOnce(t *testing.T) {
 			f := typedFixture(t) // "Start."
 			a, b, old := f.openTab(t, f.dial(t, 4), id(4)), f.openTab(t, f.dial(t, 4), id(4)), f.openTab(t, f.dial(t, 4), id(4))
 			for _, tab := range []*openTab{a, b, old} {
-				if joined := tab.join(colabmodel.NewGeneratedID(), true); !joined.Splits {
+				if joined := tab.join(pagemodel.NewGeneratedID(), true); !joined.Splits {
 					t.Fatal("the serve does not say that it takes splits")
 				}
 			}
 			split := func(tab *openTab, at int, new string) {
 				tab.number++
-				tab.put("page-change", object{"change": colabschema.PageChange{Number: tab.number, Base: tab.revision, Follows: true,
-					Ops: []colabschema.PageOp{{ID: id(typedBlock), Split: &colabschema.TextSplit{At: at, New: new}}}}})
+				tab.put("page-change", object{"change": pageschema.PageChange{Number: tab.number, Base: tab.revision, Follows: true,
+					Ops: []pageschema.PageOp{{ID: id(typedBlock), Split: &pageschema.TextSplit{At: at, New: new}}}}})
 			}
 			at := [2]int{4, 2}
 			if first == "earlier place" {
@@ -262,10 +262,10 @@ func TestTwoTabsSplitOneBlockAtOnce(t *testing.T) {
 			a.changed()
 			split(b, at[1], id(42))
 			a.changed()
-			old.send(colabschema.PageOp{ID: id(typedBlock), Text: colabschema.Delta{{Keep: 5}, {Insert: "!"}}})
+			old.send(pageschema.PageOp{ID: id(typedBlock), Text: pageschema.Delta{{Keep: 5}, {Insert: "!"}}})
 			a.changed()
 			a.revision = 0 // it asks for the whole page
-			page := a.join(colabmodel.NewGeneratedID(), true).Page
+			page := a.join(pagemodel.NewGeneratedID(), true).Page
 			var blocks []object
 			for _, one := range []string{id(typedBlock), id(41), id(42)} {
 				blocks = append(blocks, page.Blocks[one].(object))
@@ -288,10 +288,10 @@ func TestTwoTabsSplitOneBlockAtOnce(t *testing.T) {
 func TestTabsTypeTogetherAndCommandsSeeItAtOnce(t *testing.T) {
 	f := typedFixture(t)
 	a, b := f.openTab(t, f.dial(t, 4), id(4)), f.openTab(t, f.dial(t, 4), id(4))
-	if joined := a.join(colabmodel.NewGeneratedID(), true); !joined.Stored || !joined.Known || textOf(joined.Page) != "Start." {
+	if joined := a.join(pagemodel.NewGeneratedID(), true); !joined.Stored || !joined.Known || textOf(joined.Page) != "Start." {
 		t.Fatal(joined)
 	}
-	b.join(colabmodel.NewGeneratedID(), true)
+	b.join(pagemodel.NewGeneratedID(), true)
 	// Both type on the same revision. Each hears both changes, in one order.
 	a.send(typing("A"))
 	b.send(typing("B"))
@@ -313,7 +313,7 @@ func TestTabsTypeTogetherAndCommandsSeeItAtOnce(t *testing.T) {
 	}
 	a.changed()
 	// A change that is not valid is refused alone, and its number is free.
-	a.send(colabschema.PageOp{ID: id(99), Text: colabschema.Delta{{Insert: "x"}}})
+	a.send(pageschema.PageOp{ID: id(99), Text: pageschema.Delta{{Insert: "x"}}})
 	if refused := a.next("page-refused"); refused["code"] != "COLAB_BLOCK_NOT_FOUND" || refused["number"] != number(a.number) {
 		t.Fatal(refused)
 	}
@@ -328,7 +328,7 @@ func TestTabsTypeTogetherAndCommandsSeeItAtOnce(t *testing.T) {
 func TestAButtonWorksWhileSomeoneTypes(t *testing.T) {
 	f := typedFixture(t)
 	tab := f.openTab(t, f.dial(t, 4), id(4))
-	tab.join(colabmodel.NewGeneratedID(), true)
+	tab.join(pagemodel.NewGeneratedID(), true)
 	revision, err := f.owner.Store.PageRevision(t.Context(), f.owner.Key, id(1))
 	must(t, err)
 	for n, title := range []string{"First", "Second"} {
@@ -337,7 +337,7 @@ func TestAButtonWorksWhileSomeoneTypes(t *testing.T) {
 		if n == 1 { // also when it was written back since the tab last looked
 			must(t, f.owner.WriteBack(t.Context(), id(1)))
 		}
-		tab.put("metadata", object{"operationId": colabmodel.NewGeneratedID(), "action": "page.title", "body": object{"title": title}, "expectedRevision": revision})
+		tab.put("metadata", object{"operationId": pagemodel.NewGeneratedID(), "action": "page.title", "body": object{"title": title}, "expectedRevision": revision})
 		result := tab.next("metadataresult")
 		if result["state"] != "committed" {
 			t.Fatal(result)
@@ -356,7 +356,7 @@ func TestAReaderGetsThePageAndChangesNothing(t *testing.T) {
 	granted := f.session(t, link, 200)
 	reader := f.openTab(t, f.dialReader(t, granted["token"].(string)), granted["principal"].(string))
 	writer := f.openTab(t, f.dial(t, 4), id(4))
-	writer.join(colabmodel.NewGeneratedID(), true)
+	writer.join(pagemodel.NewGeneratedID(), true)
 	if joined := reader.join("", false); !joined.Stored || textOf(joined.Page) != "Start." {
 		t.Fatal(joined)
 	}
@@ -378,33 +378,33 @@ func TestAReaderGetsThePageAndChangesNothing(t *testing.T) {
 func TestATabReadsWhatLeftThePage(t *testing.T) {
 	f := typedFixture(t)
 	tab := f.openTab(t, f.dial(t, 4), id(4))
-	if joined := tab.join(colabmodel.NewGeneratedID(), true); !joined.Earlier {
+	if joined := tab.join(pagemodel.NewGeneratedID(), true); !joined.Earlier {
 		t.Fatal(joined)
 	}
 	exe, err := os.Executable()
 	must(t, err)
-	_, err = EditAs(t.Context(), f.root, exe, id(1), colabmodel.NewGeneratedID(), func() string { return "builder" }, func(*page.View) (colabdecoder.ContentEdit, error) {
-		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{
+	_, err = EditAs(t.Context(), f.root, exe, id(1), pagemodel.NewGeneratedID(), func() string { return "builder" }, func(*page.View) (pagedecoder.ContentEdit, error) {
+		return pagedecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{
 			object{"op": "text", "id": id(typedBlock), "replace": object{"find": "Start.", "with": "Built."}},
 		}}}}, nil
 	})
 	must(t, err)
 	tab.changed()
-	tab.send(colabschema.PageOp{ID: id(typedBlock), Text: colabschema.Delta{{Delete: 6}, {Insert: "Typed."}}})
+	tab.send(pageschema.PageOp{ID: id(typedBlock), Text: pageschema.Delta{{Delete: 6}, {Insert: "Typed."}}})
 	tab.changed()
-	tab.send(colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "insert", "id": id(77), "type": "paragraph", "text": "Second."}, object{"op": "delete", "id": id(77)}}}}})
+	tab.send(pageschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "insert", "id": id(77), "type": "paragraph", "text": "Second."}, object{"op": "delete", "id": id(77)}}}}})
 	tab.changed()
 
 	texts := tab.asks(id(typedBlock)).Texts
 	if got := string(wire(t, texts)); len(texts) != 2 || !strings.Contains(got, `"Built."`) || texts[0].Who.Agent || texts[0].Who.Name == "" ||
-		texts[1].Who != (colabpage.Who{Name: "builder", Agent: true}) {
+		texts[1].Who != (pagerecord.Who{Name: "builder", Agent: true}) {
 		t.Fatal(got)
 	}
 	removed := tab.asks("").Removed
 	if got := string(wire(t, removed)); len(removed) != 1 || removed[0].ID != id(77) || removed[0].Who.Name == "" || !strings.Contains(got, `"Second."`) {
 		t.Fatal(got)
 	}
-	tab.send(colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "restore", "id": id(77)}}}}})
+	tab.send(pageschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "restore", "id": id(77)}}}}})
 	tab.changed()
 	if removed = tab.asks("").Removed; len(removed) != 0 {
 		t.Fatal(removed)
@@ -427,14 +427,14 @@ func TestATabComesBackUnderItsName(t *testing.T) {
 	f := typedFixture(t)
 	c := f.dial(t, 4)
 	tab := f.openTab(t, c, id(4))
-	name := colabmodel.NewGeneratedID()
+	name := pagemodel.NewGeneratedID()
 	tab.join(name, true)
 	tab.send(typing("One. "))
 	tab.changed()
 	tab.send(typing("Two. "))
 	must(t, c.Close(websocket.StatusNormalClosure, ""))
 	other := f.openTab(t, f.dial(t, 4), id(4))
-	other.join(colabmodel.NewGeneratedID(), true)
+	other.join(pagemodel.NewGeneratedID(), true)
 	other.send(typing("Other. "))
 	other.changed()
 
@@ -445,7 +445,7 @@ func TestATabComesBackUnderItsName(t *testing.T) {
 		t.Fatalf("%s", wire(t, joined))
 	}
 	// A name that the page does not know has to be a fresh one.
-	if joined = back.join(colabmodel.NewGeneratedID(), false); joined.Known {
+	if joined = back.join(pagemodel.NewGeneratedID(), false); joined.Known {
 		t.Fatal(joined)
 	}
 }
@@ -454,7 +454,7 @@ func TestARemovedDeviceIsCutOffWhileItTypes(t *testing.T) {
 	f := typedFixture(t)
 	f.register(t, 6)
 	tab := f.openTab(t, f.dial(t, 6), id(6))
-	tab.join(colabmodel.NewGeneratedID(), true)
+	tab.join(pagemodel.NewGeneratedID(), true)
 	tab.send(typing("Before. "))
 	tab.changed()
 	f.revoke(t, 6)
@@ -517,12 +517,12 @@ func copySpace(from, to string) error {
 
 func formatOf(t *testing.T, root string) int {
 	t.Helper()
-	store, err := colabstore.Read(t.Context(), root)
+	store, err := spacestore.Read(t.Context(), root)
 	must(t, err)
 	defer store.Close()
 	pages, err := store.Unwritten(t.Context())
 	must(t, err)
-	return colabstore.SchemaVersion + len(pages)
+	return spacestore.SchemaVersion + len(pages)
 }
 
 // A serve ended without writing back. Whoever opens the space next finishes
@@ -530,7 +530,7 @@ func formatOf(t *testing.T, root string) int {
 func TestWhatACrashLeftIsWrittenBackByWhoeverComesNext(t *testing.T) {
 	f := typedFixture(t)
 	tab := f.openTab(t, f.dial(t, 4), id(4))
-	tab.join(colabmodel.NewGeneratedID(), true)
+	tab.join(pagemodel.NewGeneratedID(), true)
 	tab.send(typing("Typed. "))
 	tab.changed()
 	exe, err := os.Executable()
@@ -539,20 +539,20 @@ func TestWhatACrashLeftIsWrittenBackByWhoeverComesNext(t *testing.T) {
 	// while earlier cases run (#8428). Force that ordering without a timer.
 	frozen := &fixture{root: f.crashed(t)}
 	must(t, f.settle(t.Context(), ""))
-	if formatOf(t, f.root) != colabstore.SchemaVersion {
+	if formatOf(t, f.root) != spacestore.SchemaVersion {
 		t.Fatal("live write-back did not finish")
 	}
 	copyCrash := func(t *testing.T) string {
 		t.Helper()
 		root := frozen.crashed(t)
-		if formatOf(t, root) != colabstore.SchemaVersion+1 {
+		if formatOf(t, root) != spacestore.SchemaVersion+1 {
 			t.Fatal("the copy has nothing to write back")
 		}
 		return root
 	}
 	t.Run("a reading command", func(t *testing.T) {
 		root := copyCrash(t)
-		if got := f.reads(t, root); got != "Typed. Start." || formatOf(t, root) != colabstore.SchemaVersion {
+		if got := f.reads(t, root); got != "Typed. Start." || formatOf(t, root) != spacestore.SchemaVersion {
 			t.Fatal(got)
 		}
 	})
@@ -565,13 +565,13 @@ func TestWhatACrashLeftIsWrittenBackByWhoeverComesNext(t *testing.T) {
 	})
 	t.Run("a command whose own edit fails", func(t *testing.T) {
 		root := copyCrash(t)
-		_, err := Edit(t.Context(), root, exe, id(1), colabmodel.NewGeneratedID(), func(v *page.View) (colabdecoder.ContentEdit, error) {
+		_, err := Edit(t.Context(), root, exe, id(1), pagemodel.NewGeneratedID(), func(v *page.View) (pagedecoder.ContentEdit, error) {
 			if v.Content["meta"].(object)["publisherAgent"] != nil {
 				t.Error("the recovered text got an author")
 			}
-			return colabdecoder.ContentEdit{}, errors.New("no")
+			return pagedecoder.ContentEdit{}, errors.New("no")
 		})
-		if err == nil || err.Error() != "no" || formatOf(t, root) != colabstore.SchemaVersion {
+		if err == nil || err.Error() != "no" || formatOf(t, root) != spacestore.SchemaVersion {
 			t.Fatal(err)
 		}
 		if got := f.reads(t, root); got != "Typed. Start." {
@@ -598,13 +598,13 @@ func TestWhatACrashLeftIsWrittenBackByWhoeverComesNext(t *testing.T) {
 	})
 	t.Run("while another process has the space", func(t *testing.T) {
 		root := copyCrash(t)
-		lock, err := colabstore.AcquireServeLock(root)
+		lock, err := spacestore.AcquireServeLock(root)
 		must(t, err)
 		defer lock.Close()
 		if err = ReadLocal(t.Context(), root, exe, func(*page.Owner) error { return nil }); !errors.Is(err, ErrUnavailable) {
 			t.Fatal(err)
 		}
-		if formatOf(t, root) != colabstore.SchemaVersion+1 {
+		if formatOf(t, root) != spacestore.SchemaVersion+1 {
 			t.Fatal("blocked read cleared the pending write")
 		}
 	})
@@ -617,8 +617,8 @@ func TestATabTurnsTextIntoAHeading(t *testing.T) {
 	if ready := tab.next("page-ready"); ready["on"] != true {
 		t.Fatal(ready)
 	}
-	tab.join(colabmodel.NewGeneratedID(), true)
-	tab.send(colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "retype", "id": id(typedBlock), "type": "heading", "level": 2}}}}})
+	tab.join(pagemodel.NewGeneratedID(), true)
+	tab.send(pageschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "retype", "id": id(typedBlock), "type": "heading", "level": 2}}}}})
 	if b := tab.changed().Ops[0].Put.(object); b["type"] != "heading" || b["props"].(object)["level"] != 2.0 {
 		t.Fatal(b)
 	}
@@ -629,8 +629,8 @@ func TestATabTurnsTextIntoAHeading(t *testing.T) {
 func TestAnArchivedPageKeepsItsTrash(t *testing.T) {
 	f := typedFixture(t)
 	tab := f.openTab(t, f.dial(t, 4), id(4))
-	tab.join(colabmodel.NewGeneratedID(), true)
-	tab.send(colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "delete", "id": id(typedBlock)}}}}})
+	tab.join(pagemodel.NewGeneratedID(), true)
+	tab.send(pageschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "delete", "id": id(typedBlock)}}}}})
 	tab.changed()
 	f.reads(t, f.root)
 	f.manage(t, "page.archive", object{"pageId": id(1)})
@@ -642,7 +642,7 @@ func TestAnArchivedPageKeepsItsTrash(t *testing.T) {
 		t.Fatalf("%s", wire(t, joined))
 	}
 	back.number = tab.number
-	back.send(colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "restore", "id": id(typedBlock)}}}}})
+	back.send(pageschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "restore", "id": id(typedBlock)}}}}})
 	if c := back.changed(); c.Ops[0].Put == nil {
 		t.Fatalf("%s", wire(t, c))
 	}

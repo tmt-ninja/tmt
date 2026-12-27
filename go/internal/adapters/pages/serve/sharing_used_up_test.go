@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
 	"github.com/tmt-ninja/tmt/go/test/colabpages/ownerline"
 )
 

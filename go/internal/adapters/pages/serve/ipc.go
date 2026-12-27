@@ -16,13 +16,13 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -104,7 +104,7 @@ func post(ctx context.Context, root, path string, body []byte) (int, []byte, err
 	defer resp.Body.Close()
 	// A whole attachment read is the largest reply: 8 MiB of plaintext, in base64.
 	if resp.ContentLength < 0 || resp.ContentLength > ipcReplyBytes {
-		return 0, nil, colabstore.ErrCapacity
+		return 0, nil, spacestore.ErrCapacity
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, resp.ContentLength+1))
 	if err != nil || int64(len(raw)) != resp.ContentLength {
@@ -217,7 +217,7 @@ func (s *Server) deletedPolicy(ctx context.Context, page string) (objectchannel.
 		return objectchannel.Policy{}, err
 	}
 	if len(named.Pages) != 1 || named.Pages[0].ID != page {
-		return objectchannel.Policy{}, colabstore.ErrDenied
+		return objectchannel.Policy{}, spacestore.ErrDenied
 	}
 	return objectchannel.Policy{Space: s.Space(), Deleted: named.Pages[0].Deleted}, nil
 }
@@ -226,12 +226,12 @@ func (s *Server) deletedPolicy(ctx context.Context, page string) (objectchannel.
 // line of the topic that is to be deleted, which the caller has locked.
 func (s *Server) commitManagement(ctx context.Context, raw []byte, device, home string) (any, error) {
 	var m Management
-	if strict(raw, &m) != nil || m.Space != s.Space() || !colabmodel.ValidGeneratedID(m.Page) || !colabmodel.ValidGeneratedID(m.ID) {
-		return nil, colabstore.ErrInvalid
+	if strict(raw, &m) != nil || m.Space != s.Space() || !pagemodel.ValidGeneratedID(m.Page) || !pagemodel.ValidGeneratedID(m.ID) {
+		return nil, spacestore.ErrInvalid
 	}
-	payload, ok := colabmodel.Binary(m.Payload, 3<<20)
+	payload, ok := pagemodel.Binary(m.Payload, 3<<20)
 	if !ok {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	s.writer.Lock()
 	defer s.writer.Unlock()
@@ -257,7 +257,7 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device, home 
 	defer s.hub.Unlock()
 	if m.Operation == "page.pin" {
 		if m.Actor != "" || m.Revision != "" {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		return s.applyDisplay(ctx, m.ID, m.Operation, m.Page, payload)
 	}
@@ -267,12 +267,12 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device, home 
 	}
 	// A new page depends on nothing that another command changed meanwhile (#8997).
 	if m.Revision != catalog.Revision && m.Operation != "page.create" {
-		return nil, colabstore.ErrConflict
+		return nil, spacestore.ErrConflict
 	}
 	if m.Operation == "agent.create" {
 		var agent savedAgent
 		if strict(payload, &agent) != nil || !agent.valid() || m.ID != workID("agent-page", m.Space, agent.ID) || m.Page != newPageID(m.Space, m.ID) {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		// A manual binding may have landed since the roster was read.
 		for _, id := range catalog.IDs {
@@ -295,7 +295,7 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device, home 
 	if m.Operation == "page.create" {
 		var create Create
 		if strict(payload, &create) != nil || create.Page != m.Page || create.Title == "" || len(create.Title) > 256<<10 || len(create.Source) > 2<<20 {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		meta := object{"title": create.Title}
 		content := object{"meta": meta, "html": create.Source}
@@ -317,7 +317,7 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device, home 
 		}
 		if create.PageType != "" {
 			if create.Source != "" || create.Layout != nil {
-				return nil, colabstore.ErrInvalid
+				return nil, spacestore.ErrInvalid
 			}
 			meta["pageType"] = create.PageType
 			switch create.PageType {
@@ -326,7 +326,7 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device, home 
 			case "shell":
 				meta["shell"] = object{"version": json.Number("1"), "items": object{}, "order": []any{}}
 			default:
-				return nil, colabstore.ErrInvalid
+				return nil, spacestore.ErrInvalid
 			}
 		}
 		if create.Template != "" || create.TemplatePage != "" {
@@ -349,7 +349,7 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device, home 
 	}
 	var fields object
 	if len(payload) > 16<<10 || strict(payload, &fields) != nil || fields["pageId"] != m.Page {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	delete(fields, "pageId")
 	v, err := s.owner.Read(ctx, m.Page)
@@ -365,26 +365,26 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device, home 
 	if m.Operation == "page.delete" && restingFrom(v) != home {
 		// Archived or brought back in between, or not read before: its line
 		// would stay behind.
-		return nil, colabstore.ErrConflict
+		return nil, spacestore.ErrConflict
 	}
-	narrowed := m.Operation == "page.share" && slices.ContainsFunc(catalog.Pages, func(p colabstore.CatalogPage) bool {
+	narrowed := m.Operation == "page.share" && slices.ContainsFunc(catalog.Pages, func(p spacestore.CatalogPage) bool {
 		return p.ID == m.Page && (p.Sharing == "public" || p.Sharing == "link" && fields["mode"] == "private")
 	})
 	var data []byte
 	if m.Operation == "epoch.advance" && len(fields) == 0 {
 		data, err = s.owner.AdvanceEpoch(ctx, v, m.ID, uint64(time.Now().UnixMilli()))
 	} else {
-		var by *colabstore.DeleteActor
+		var by *spacestore.DeleteActor
 		if (m.Operation == "page.delete" || m.Operation == "page.archive") && s.owner.Away.Has(m.Page) {
 			return nil, pageowner.ErrShared // the text would have nowhere to go back to
 		}
 		if m.Operation == "page.delete" {
-			by = &colabstore.DeleteActor{Kind: "cli"}
+			by = &spacestore.DeleteActor{Kind: "cli"}
 			if device != "" {
 				by.Kind, by.ID = "device", &device
 			} else if m.Actor != "" {
-				if !colabschema.ValidMetaValue("publisherAgent", m.Actor) {
-					return nil, colabstore.ErrInvalid
+				if !pageschema.ValidMetaValue("publisherAgent", m.Actor) {
+					return nil, spacestore.ErrInvalid
 				}
 				by.ID = &m.Actor
 			}
@@ -466,7 +466,7 @@ func (s *Server) refreshPeers(ctx context.Context, revoked, resyncPage string, c
 			if err := p.send(p.scope, "error", object{"code": "RESYNC_REQUIRED"}); err == nil && !archive {
 				continue
 			}
-		} else if errors.Is(err, colabstore.ErrStaleEpoch) && p.reader == "" {
+		} else if errors.Is(err, spacestore.ErrStaleEpoch) && p.reader == "" {
 			// awaitCatchupAck rechecks this epoch before the next byte.
 			// Its refusal uses the returned credit and discards late deliveries.
 			if p.catching {
@@ -487,22 +487,22 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 		Chain   string          `json:"chain"`
 		Agent   string          `json:"agent"`
 	}
-	if strict(raw, &req) != nil || req.Version != 2 || req.Action != "write" || req.Agent != "" && !colabschema.ValidMetaValue("publisherAgent", req.Agent) {
-		return nil, colabstore.ErrInvalid
+	if strict(raw, &req) != nil || req.Version != 2 || req.Action != "write" || req.Agent != "" && !pageschema.ValidMetaValue("publisherAgent", req.Agent) {
+		return nil, spacestore.ErrInvalid
 	}
-	job, err := colabmodel.ParseJob(req.Job)
+	job, err := pagemodel.ParseJob(req.Job)
 	m := job.Manifest
 	if err != nil || m.Evidence == nil || m.StreamID != s.local.ID || m.SpaceID != s.Space() {
-		return nil, colabstore.ErrDenied
+		return nil, spacestore.ErrDenied
 	}
-	chain, ok := colabmodel.Binary(req.Chain, 8192)
+	chain, ok := pagemodel.Binary(req.Chain, 8192)
 	if !ok || digest(chain) != m.Evidence.ChainHash {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	defer s.endTurn(m.PageID)
-	packet, ok := colabmodel.Binary(req.Packet, m.PacketBytes)
+	packet, ok := pagemodel.Binary(req.Packet, m.PacketBytes)
 	if !ok {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	s.writer.Lock()
 	defer s.writer.Unlock()
@@ -515,7 +515,7 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 	}()
 	s.hub.Lock()
 	defer s.hub.Unlock()
-	if s.owner.Away.Has(m.PageID) && slices.ContainsFunc(m.Entries, func(e colabmodel.PublicationEntry) bool { return e.Namespace == "content" }) {
+	if s.owner.Away.Has(m.PageID) && slices.ContainsFunc(m.Entries, func(e pagemodel.PublicationEntry) bool { return e.Namespace == "content" }) {
 		return nil, pageowner.ErrShared
 	}
 	named := req.Agent != "" && s.owner.Pages != nil
@@ -533,13 +533,13 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 		return nil, err
 	}
 	if base.Devices[s.local.ID] == nil {
-		return nil, colabstore.ErrDenied
+		return nil, spacestore.ErrDenied
 	}
 	current, err := base.Devices[s.local.ID].JSON()
 	if err != nil || !bytes.Equal(chain, current) {
-		return nil, colabstore.ErrDenied
+		return nil, spacestore.ErrDenied
 	}
-	updates, err := colabstore.JobUpdates(job, packet, base.Devices[s.local.ID])
+	updates, err := spacestore.JobUpdates(job, packet, base.Devices[s.local.ID])
 	if err != nil {
 		return nil, err
 	}
@@ -547,12 +547,12 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out colabstore.Outcome
+	var out spacestore.Outcome
 	if err = json.Unmarshal(data, &out); err != nil {
 		return nil, err
 	}
 	reply := object{"outcome": json.RawMessage(data), "revision": out.Revision}
-	if accepted == colabstore.New && out.Status == "committed" {
+	if accepted == spacestore.New && out.Status == "committed" {
 		if named {
 			s.nameEdit(ctx, base, req.Agent)
 		}
@@ -564,7 +564,7 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 
 // nameEdit tells the page store whose edit it follows next. Without a name it
 // follows just the same.
-func (s *Server) nameEdit(ctx context.Context, base *colabstore.PageSnapshot, agent string) {
+func (s *Server) nameEdit(ctx context.Context, base *spacestore.PageSnapshot, agent string) {
 	from, err := base.ContentRevision()
 	if err != nil {
 		return
@@ -574,7 +574,7 @@ func (s *Server) nameEdit(ctx context.Context, base *colabstore.PageSnapshot, ag
 		return
 	}
 	if to, err := now.ContentRevision(); err == nil {
-		s.owner.Pages.Edited(base.Authority.Page, from, to, colabpage.Who{Name: agent, Agent: true})
+		s.owner.Pages.Edited(base.Authority.Page, from, to, pagerecord.Who{Name: agent, Agent: true})
 	}
 }
 
@@ -585,9 +585,9 @@ func transitionAck(operation string, data []byte) (object, error) {
 	// belongs in a management acknowledgment.
 	var receipt struct{ Statements []json.RawMessage }
 	if json.Unmarshal(data, &receipt) != nil || len(receipt.Statements) != 1 {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
-	stmt, e := colabmodel.ParseStatementJSON(receipt.Statements[0])
+	stmt, e := pagemodel.ParseStatementJSON(receipt.Statements[0])
 	if e != nil {
 		return nil, e
 	}
@@ -599,7 +599,7 @@ func transitionAck(operation string, data []byte) (object, error) {
 	if e != nil {
 		return nil, e
 	}
-	return object{"operationId": operation, "membershipHead": colabmodel.PublicationHead{Revision: number(revision), StatementHash: encode(hash[:])}}, nil
+	return object{"operationId": operation, "membershipHead": pagemodel.PublicationHead{Revision: number(revision), StatementHash: encode(hash[:])}}, nil
 }
 
 // linkPayload is a management link: its seed is borrowed only to derive keys.
@@ -610,28 +610,28 @@ type linkPayload struct {
 	Seed   string   `json:"seed"`
 }
 
-func (l *linkPayload) spec(page string) (*colabstore.LinkSpec, error) {
-	seed, ok := colabmodel.Binary(l.Seed, 32)
+func (l *linkPayload) spec(page string) (*spacestore.LinkSpec, error) {
+	seed, ok := pagemodel.Binary(l.Seed, 32)
 	if !ok || len(seed) != 32 || !slices.Contains(l.Pages, page) {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
-	spec := &colabstore.LinkSpec{ID: l.LinkID, Role: l.Role, Pages: l.Pages, Seed: [32]byte(seed)}
+	spec := &spacestore.LinkSpec{ID: l.LinkID, Role: l.Role, Pages: l.Pages, Seed: [32]byte(seed)}
 	clear(seed)
 	return spec, nil
 }
 
-func linkSelection(m Management, payload []byte) (string, *colabstore.LinkSpec, uint64, error) {
-	expected, ok := colabmodel.Decimal(m.Revision, false)
+func linkSelection(m Management, payload []byte) (string, *spacestore.LinkSpec, uint64, error) {
+	expected, ok := pagemodel.Decimal(m.Revision, false)
 	if !ok || len(payload) > 64<<10 {
-		return "", nil, 0, colabstore.ErrInvalid
+		return "", nil, 0, spacestore.ErrInvalid
 	}
 	var remove string
-	var add *colabstore.LinkSpec
+	var add *spacestore.LinkSpec
 	var err error
 	if m.Operation == "link.add" {
 		var l linkPayload
 		if strict(payload, &l) != nil {
-			return "", nil, 0, colabstore.ErrInvalid
+			return "", nil, 0, spacestore.ErrInvalid
 		}
 		if add, err = l.spec(m.Page); err != nil {
 			return "", nil, 0, err
@@ -643,7 +643,7 @@ func linkSelection(m Management, payload []byte) (string, *colabstore.LinkSpec, 
 			Replacement *linkPayload `json:"replacement"`
 		}
 		if strict(payload, &r) != nil || !slices.Contains(r.Pages, m.Page) {
-			return "", nil, 0, colabstore.ErrInvalid
+			return "", nil, 0, spacestore.ErrInvalid
 		}
 		remove = r.LinkID
 		if r.Replacement != nil {
@@ -692,7 +692,7 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 	s.refreshPeers(ctx, "", "", changed...)
 	var receipt struct{ Statements []json.RawMessage }
 	if json.Unmarshal(data, &receipt) != nil || len(receipt.Statements) == 0 {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	last := receipt.Statements[len(receipt.Statements)-1]
 	ack, err := transitionAck(m.ID, []byte(`{"statements":[`+string(last)+`]}`))
@@ -774,8 +774,8 @@ type commitCombined func(store func() error, tell func()) error
 // combine removes blocks past their retention, then combines the streams that
 // due names. It prepares each change before commit takes a lock.
 func (s *Server) combine(ctx context.Context, o *page.Owner, v *page.View, id string, now time.Time, due func(*page.View) []string, commit commitCombined) error {
-	purge, err := o.PreparePurge(ctx, v, s.local, colabmodel.NewGeneratedID(), uint64(now.UnixMilli()))
-	if err != nil && !errors.Is(err, colabstore.ErrCapacity) {
+	purge, err := o.PreparePurge(ctx, v, s.local, pagemodel.NewGeneratedID(), uint64(now.UnixMilli()))
+	if err != nil && !errors.Is(err, spacestore.ErrCapacity) {
 		return err
 	}
 	if purge != nil {
@@ -807,7 +807,7 @@ func (s *Server) combine(ctx context.Context, o *page.Owner, v *page.View, id st
 // allows it. It returns the view to compact, how many blocks went, and the
 // announcement of the update, which comes before any checkpoint's.
 func (s *Server) purgeDeleted(ctx context.Context, v *page.View) (*page.View, int, func(), error) {
-	p, err := s.owner.PurgeDeleted(ctx, v, s.local, colabmodel.NewGeneratedID(), uint64(time.Now().UnixMilli()))
+	p, err := s.owner.PurgeDeleted(ctx, v, s.local, pagemodel.NewGeneratedID(), uint64(time.Now().UnixMilli()))
 	if err != nil || p == nil {
 		return v, 0, func() {}, err
 	}
@@ -829,7 +829,7 @@ func (s *Server) compactPage(ctx context.Context, v *page.View) (object, error) 
 	if err != nil {
 		return nil, err
 	}
-	report, err := s.owner.CompactPage(ctx, v, s.local, func(cp colabstore.Envelope) { s.notifyCheckpoint(ctx, cp) })
+	report, err := s.owner.CompactPage(ctx, v, s.local, func(cp spacestore.Envelope) { s.notifyCheckpoint(ctx, cp) })
 	if err == nil && purged > 0 {
 		report["purgedBlocks"] = purged
 	}
@@ -839,7 +839,7 @@ func (s *Server) compactPage(ctx context.Context, v *page.View) (object, error) 
 // announceCheckpoint names a browser's newly stored checkpoint once it is
 // the stream's latest paired checkpoint in its namespace, as Rust's
 // announce_checkpoint does; the caller holds the hub.
-func (s *Server) announceCheckpoint(ctx context.Context, sc scope, stream string, ns colabstore.Namespace, seq uint64) {
+func (s *Server) announceCheckpoint(ctx context.Context, sc scope, stream string, ns spacestore.Namespace, seq uint64) {
 	snap, err := s.owner.Store.Snapshot(ctx, s.owner.Key, sc.Page)
 	if err != nil || snap.Streams[stream] == nil {
 		return
@@ -853,7 +853,7 @@ func (s *Server) announceCheckpoint(ctx context.Context, sc scope, stream string
 
 // notifyCheckpoint sends only the signed cut identity under the hub lock.
 // A subscriber learns the contents through verified catch-up.
-func (s *Server) notifyCheckpoint(ctx context.Context, cp colabstore.Envelope) {
+func (s *Server) notifyCheckpoint(ctx context.Context, cp spacestore.Envelope) {
 	sc := scope{s.Space(), cp.Stream.Page, number(cp.Stream.Epoch)}
 	s.toPage(ctx, sc, 0, func(ctx context.Context, q *peer) {
 		if q.device.MemberID != "" && q.admit(ctx, sc) != nil {
@@ -874,7 +874,7 @@ func (s *Server) announceCheckpoints(ctx context.Context, page, stream string) {
 	if err != nil || snap.Streams[stream] == nil {
 		return
 	}
-	for _, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
+	for _, ns := range []spacestore.Namespace{spacestore.Content, spacestore.Own} {
 		if cp, ok := snap.Streams[stream].Checkpoints[ns]; ok {
 			s.notifyCheckpoint(ctx, cp)
 		}

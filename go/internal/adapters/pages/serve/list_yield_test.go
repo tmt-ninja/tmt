@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 // A save that arrives while the list reads many pages commits before the list
@@ -20,7 +20,7 @@ import (
 func TestASaveDoesNotWaitForTheList(t *testing.T) {
 	f, send := startBatches(t)
 	count := 24
-	if colabdecoder.RaceScale > 1 {
+	if pagedecoder.RaceScale > 1 {
 		count = 4
 	}
 	titles := make([]string, count)
@@ -28,10 +28,10 @@ func TestASaveDoesNotWaitForTheList(t *testing.T) {
 		titles[i] = fmt.Sprintf("Page %d", i)
 	}
 	made := send(91, object{"titles": titles, "format": "html"})["entries"].([]any)
-	list := func() map[string]colabstore.CatalogPage {
+	list := func() map[string]spacestore.CatalogPage {
 		c, err := f.listed(t.Context(), "")
 		must(t, err)
-		rows := map[string]colabstore.CatalogPage{}
+		rows := map[string]spacestore.CatalogPage{}
 		for _, row := range c.Pages {
 			rows[row.ID] = row
 		}
@@ -68,14 +68,14 @@ func TestASaveDoesNotWaitForTheList(t *testing.T) {
 		var err error
 		read, err = f.owner.Read(t.Context(), saved)
 		must(t, err)
-		pub, err := f.owner.PrepareContent(t.Context(), read, f.local, id(60), colabdecoder.ContentEdit{Source: "<h1>Saved</h1>"})
+		pub, err := f.owner.PrepareContent(t.Context(), read, f.local, id(60), pagedecoder.ContentEdit{Source: "<h1>Saved</h1>"})
 		must(t, err)
 		_, _, err = f.owner.Commit(t.Context(), pub)
 		must(t, err)
 	}
 	lockReleased.Store(&save)
 	defer lockReleased.Store(nil)
-	var rows map[string]colabstore.CatalogPage
+	var rows map[string]spacestore.CatalogPage
 	// A slow machine can use up a list's 500 ms before its first page.
 	for try := 0; saved == "" && try < 200; try++ {
 		rows = list()
@@ -120,7 +120,7 @@ func TestTheListKeepsTheRowOfALaterSave(t *testing.T) {
 		defer f.writer.Unlock()
 		view, err := f.owner.Read(t.Context(), id(1))
 		must(t, err)
-		pub, err := f.owner.PrepareContent(t.Context(), view, f.local, id(n), colabdecoder.ContentEdit{Source: source})
+		pub, err := f.owner.PrepareContent(t.Context(), view, f.local, id(n), pagedecoder.ContentEdit{Source: source})
 		must(t, err)
 		_, _, err = f.owner.Commit(t.Context(), pub)
 		must(t, err)

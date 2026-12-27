@@ -35,7 +35,7 @@ if [ "$product" = page ] && [ "$frontend_notices" = true ]; then
   cd "$repo/typescript"
   corepack pnpm@10.33.0 install --frozen-lockfile --ignore-scripts 1>&2
   corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match build 1>&2
-  TMT_COLAB_APP_DIR="$repo/extensions/tmt-colab/typescript/app/dist"
+  TMT_COLAB_APP_DIR="$repo/extensions/tmt-page/typescript/app/dist"
   export TMT_COLAB_APP_DIR
   # Require the complete app and its browser attribution.
   test -s "$TMT_COLAB_APP_DIR/index.html"
@@ -47,9 +47,9 @@ if [ "$product" = page ]; then
     echo 'Build page with go/scripts/go-native-artifact.sh --page.' >&2
     exit 2
   fi
-  test -s "$repo/go/internal/colabcmd/VERSION"
+  test -s "$repo/go/internal/pagecmd/VERSION"
   "$repo/go/scripts/go-native-artifact.sh" --page --notices-only "$target" \
-    "$(cat "$repo/go/internal/colabcmd/VERSION")" "$repo/rust/target/native-notices"
+    "$(cat "$repo/go/internal/pagecmd/VERSION")" "$repo/rust/target/native-notices"
   if [ "$frontend_notices" = true ]; then
     cat "$TMT_COLAB_APP_DIR/THIRD-PARTY-NOTICES.txt" >> "$repo/rust/target/native-notices/THIRD-PARTY-NOTICES.txt"
   fi

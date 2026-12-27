@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	client "github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	model "github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	client "github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
+	model "github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 type scenario struct {

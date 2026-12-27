@@ -16,12 +16,12 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagecheck"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 const githubBase = "https://github.com/"
@@ -90,7 +90,7 @@ func pagePulls(parts []pagecheck.WorkPart, blocks object) ([]pullLink, bool) {
 	}
 	for _, id := range slices.Sorted(maps.Keys(blocks)) {
 		b, _ := blocks[id].(object)
-		if !colabschema.BlockHidden(blocks, id) {
+		if !pageschema.BlockHidden(blocks, id) {
 			visit(b["text"])
 			visit(b["cells"])
 		}
@@ -317,7 +317,7 @@ type workRequest struct {
 	} `json:"exclusion,omitempty"`
 }
 
-func (s *Server) workRow(ctx context.Context, id string) (colabstore.CatalogPage, colabstore.WorkSource, error) {
+func (s *Server) workRow(ctx context.Context, id string) (spacestore.CatalogPage, spacestore.WorkSource, error) {
 	c, err := s.Catalog(ctx)
 	if err == nil {
 		for _, row := range c.Pages {
@@ -326,17 +326,17 @@ func (s *Server) workRow(ctx context.Context, id string) (colabstore.CatalogPage
 				return row, src, err
 			}
 		}
-		err = colabstore.ErrDenied
+		err = spacestore.ErrDenied
 	}
-	return colabstore.CatalogPage{}, colabstore.WorkSource{}, err
+	return spacestore.CatalogPage{}, spacestore.WorkSource{}, err
 }
 
-func (s *Server) workFacts(ctx context.Context, device colabstore.DeviceContext, body []byte) (any, error) {
+func (s *Server) workFacts(ctx context.Context, device spacestore.DeviceContext, body []byte) (any, error) {
 	var req workRequest
-	if strict(body, &req) != nil || !colabmodel.ValidGeneratedID(req.Page) || req.Block != "" && !colabmodel.ValidGeneratedID(req.Block) {
-		return nil, colabstore.ErrInvalid
+	if strict(body, &req) != nil || !pagemodel.ValidGeneratedID(req.Page) || req.Block != "" && !pagemodel.ValidGeneratedID(req.Block) {
+		return nil, spacestore.ErrInvalid
 	}
-	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, colabmodel.SpaceScopePage, 0); err != nil {
+	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, pagemodel.SpaceScopePage, 0); err != nil {
 		return nil, err
 	}
 	row, src, err := s.workRow(ctx, req.Page)
@@ -349,7 +349,7 @@ func (s *Server) workFacts(ctx context.Context, device colabstore.DeviceContext,
 		return nil, err
 	}
 	if v.Revision != row.Revision {
-		return nil, colabstore.ErrConflict
+		return nil, spacestore.ErrConflict
 	}
 	meta, _ := v.Content["meta"].(object)
 	blocks, _ := v.Content["blocks"].(object)
@@ -360,8 +360,8 @@ func (s *Server) workFacts(ctx context.Context, device colabstore.DeviceContext,
 	item, num := row.ID, row.WorkNumber
 	if req.Block != "" {
 		b, _ := blocks[req.Block].(object)
-		if b["type"] != "todo" || colabschema.BlockHidden(blocks, req.Block) {
-			return nil, colabstore.ErrDenied
+		if b["type"] != "todo" || pageschema.BlockHidden(blocks, req.Block) {
+			return nil, spacestore.ErrDenied
 		}
 		item += ":" + req.Block
 		ids, err := s.owner.Store.TodoNumbers(ctx, s.owner.Key, row.ID, []string{req.Block})
@@ -410,7 +410,7 @@ func (s *Server) workFacts(ctx context.Context, device colabstore.DeviceContext,
 	}
 	done, total := workCounts(parts, blocks)
 	var activity *observation
-	if owner := colabschema.PageOwner(meta); owner != nil {
+	if owner := pageschema.PageOwner(meta); owner != nil {
 		if id, _ := owner["id"].(string); id != "" {
 			if s.activity.refresh.TryLock() {
 				s.refreshActivity(ctx, []string{id})
@@ -443,9 +443,9 @@ func (s *Server) workFacts(ctx context.Context, device colabstore.DeviceContext,
 		return nil, err
 	}
 	if current.Fingerprint != row.Fingerprint || current.WorkNumber != row.WorkNumber || settings != src {
-		return nil, colabstore.ErrConflict
+		return nil, spacestore.ErrConflict
 	}
-	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, colabmodel.SpaceScopePage, 0); err != nil {
+	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, pagemodel.SpaceScopePage, 0); err != nil {
 		return nil, err
 	}
 	reason, _ := meta["blocked"].(string)
@@ -466,7 +466,7 @@ func (s *Server) workFacts(ctx context.Context, device colabstore.DeviceContext,
 	return out, nil
 }
 
-func (s *Server) readWorkPulls(ctx context.Context, item, num string, src colabstore.WorkSource, links []pullLink, out object, req workRequest) ([]object, []*pullObservation, error) {
+func (s *Server) readWorkPulls(ctx context.Context, item, num string, src spacestore.WorkSource, links []pullLink, out object, req workRequest) ([]object, []*pullObservation, error) {
 	repo := src.Repository
 	explicit := len(links)
 	ignored := []string{}
@@ -476,17 +476,17 @@ func (s *Server) readWorkPulls(ctx context.Context, item, num string, src colabs
 	if e := req.Exclusion; e != nil {
 		l, ok := parsePull(e.URL)
 		if !ok || num == "" || !strings.EqualFold(repo, l.repo) || e.Ignore == nil {
-			return nil, nil, colabstore.ErrInvalid
+			return nil, nil, spacestore.ErrInvalid
 		}
 		n, err := strconv.ParseInt(l.num, 10, 64)
 		if err != nil {
-			return nil, nil, colabstore.ErrInvalid
+			return nil, nil, spacestore.ErrInvalid
 		}
 		change, ignore = n, *e.Ignore
 	}
 	if repo != "" && num != "" {
 		if _, ok := parsePull(githubBase + repo + "/pull/1"); !ok {
-			return nil, nil, colabstore.ErrInvalid
+			return nil, nil, spacestore.ErrInvalid
 		}
 		ids, err := s.owner.Store.TitleExclusions(ctx, item, repo, change, ignore)
 		if err != nil {
@@ -539,7 +539,7 @@ func workCounts(parts []pagecheck.WorkPart, blocks object) (int, int) {
 	}
 	for id, raw := range blocks {
 		b, _ := raw.(object)
-		if b["type"] != "todo" || colabschema.BlockHidden(blocks, id) {
+		if b["type"] != "todo" || pageschema.BlockHidden(blocks, id) {
 			continue
 		}
 		total++
@@ -630,11 +630,11 @@ func (s *Server) setProject(ctx context.Context, change ProjectSetting) error {
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	if change.Space != s.owner.Key.SpaceID() {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	if change.Names != nil {
 		if change.Value != "" || change.Name != "" {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 		switch change.Action {
 		case "pins":
@@ -642,14 +642,14 @@ func (s *Server) setProject(ctx context.Context, change ProjectSetting) error {
 				return s.owner.Store.SetProjectPins(ctx, change.Names)
 			}
 		case "membership":
-			if colabmodel.ValidGeneratedID(change.Page) {
-				return s.owner.Store.SetProjects(ctx, []colabstore.ProjectChange{{Page: change.Page, Projects: change.Names}})
+			if pagemodel.ValidGeneratedID(change.Page) {
+				return s.owner.Store.SetProjects(ctx, []spacestore.ProjectChange{{Page: change.Page, Projects: change.Names}})
 			}
 		}
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	if change.Page != "" {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	return s.owner.Store.SetProject(ctx, change.Name, change.Action, change.Value)
 }
@@ -660,7 +660,7 @@ func SetProject(ctx context.Context, root, exe string, change ProjectSetting) er
 		defer s.release()
 		return s.setProject(ctx, change)
 	}
-	if !errors.Is(err, colabstore.ErrAlreadyServing) {
+	if !errors.Is(err, spacestore.ErrAlreadyServing) {
 		return err
 	}
 	raw, err := json.Marshal(change)
@@ -678,21 +678,21 @@ func SetProject(ctx context.Context, root, exe string, change ProjectSetting) er
 			return nil
 		}
 	case 400:
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	case 403:
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	case 404:
-		return colabstore.ErrProjectNotFound
+		return spacestore.ErrProjectNotFound
 	case 409:
 		var e struct {
 			Code string `json:"code"`
 		}
-		if strict(data, &e) == nil && e.Code == colabstore.ErrPrefixIssued.Error() {
-			return colabstore.ErrPrefixIssued
+		if strict(data, &e) == nil && e.Code == spacestore.ErrPrefixIssued.Error() {
+			return spacestore.ErrPrefixIssued
 		}
-		return colabstore.ErrConflict
+		return spacestore.ErrConflict
 	case 413:
-		return colabstore.ErrCapacity
+		return spacestore.ErrCapacity
 	}
 	return ErrUnavailable
 }

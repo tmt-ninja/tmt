@@ -12,9 +12,9 @@ import (
 	"unicode"
 	"unicode/utf16"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 type occurrence struct {
@@ -68,7 +68,7 @@ func (c Conversations) resources(base string, overrides Object) []Resource {
 		rows[r.Key] = &r
 	}
 	links := func(body string, at occurrence) {
-		colabschema.ResourceLinks(body, func(raw string) bool {
+		pageschema.ResourceLinks(body, func(raw string) bool {
 			return len(utf16.Encode([]rune(raw))) <= 2048 && !strings.HasPrefix(raw, "colab://") && c.destination(base, raw).Key != ""
 		}, func(raw, label string) {
 			r := c.destination(base, raw)
@@ -133,10 +133,10 @@ func (c Conversations) resources(base string, overrides Object) []Resource {
 // letter case, keyed in its canonical form (#7677), as the browser's projection
 // does: neither is looked up, so the key is the same on both sides.
 func (c Conversations) pageResource(prefix, anchor string) Resource {
-	if anchor != "" && !colabschema.ValidShellAnchor(anchor) {
+	if anchor != "" && !pageschema.ValidShellAnchor(anchor) {
 		return Resource{}
 	}
-	if number := colabstore.WorkNumber(prefix); number != "" {
+	if number := spacestore.WorkNumber(prefix); number != "" {
 		prefix = number
 	} else if !idPrefix(prefix) {
 		return Resource{}
@@ -211,12 +211,12 @@ func (c Conversations) destination(base, raw string) Resource {
 	if len(raw) > 8192 || strings.ContainsFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) || r == '\ufeff' || r == '\\' }) {
 		return Resource{}
 	}
-	if id, ok := strings.CutPrefix(raw, "colab://page/"); ok && colabmodel.ValidGeneratedID(id) {
+	if id, ok := strings.CutPrefix(raw, "colab://page/"); ok && pagemodel.ValidGeneratedID(id) {
 		return c.pageResource(id, "")
 	}
 	if ref, ok := strings.CutPrefix(raw, "colab://block/"); ok {
 		id, block, _ := strings.Cut(ref, "/")
-		if colabmodel.ValidGeneratedID(id) && colabmodel.ValidGeneratedID(block) {
+		if pagemodel.ValidGeneratedID(id) && pagemodel.ValidGeneratedID(block) {
 			return c.pageResource(id, "block-"+block)
 		}
 		return Resource{}
@@ -286,7 +286,7 @@ func (c Conversations) destination(base, raw string) Resource {
 		if relative {
 			return Resource{}
 		}
-		if id, ok := strings.CutPrefix(path, "/colab/pages/"); ok && colabmodel.ValidGeneratedID(id) {
+		if id, ok := strings.CutPrefix(path, "/colab/pages/"); ok && pagemodel.ValidGeneratedID(id) {
 			return c.pageResource(id, u.Fragment)
 		}
 		if path == origin.Path {
@@ -302,7 +302,7 @@ func (c Conversations) destination(base, raw string) Resource {
 			if id, ok := strings.CutPrefix(f.Get("path"), "/short/"); ok {
 				return c.pageResource(id, f.Get("anchor"))
 			}
-			if id, ok := strings.CutPrefix(f.Get("path"), "/pages/"); ok && colabmodel.ValidGeneratedID(id) {
+			if id, ok := strings.CutPrefix(f.Get("path"), "/pages/"); ok && pagemodel.ValidGeneratedID(id) {
 				return c.pageResource(id, f.Get("anchor"))
 			}
 		}

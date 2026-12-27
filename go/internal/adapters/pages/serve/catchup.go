@@ -5,16 +5,16 @@ import (
 	"context"
 	"slices"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 type streamKey struct {
 	id string
-	ns colabstore.Namespace
+	ns spacestore.Namespace
 }
 type part struct {
-	e          colabstore.Envelope
+	e          spacestore.Envelope
 	checkpoint bool
 }
 
@@ -24,7 +24,7 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 	// Only a nonempty subscribe asks us to replay another snapshot.
 	if f.Type == "subscribe" && len(f.Cursors) == 0 {
 		if p.scope != f.scope {
-			return colabstore.ErrDenied
+			return spacestore.ErrDenied
 		}
 		p.subscribed = true
 		return p.offerPage(f.scope)
@@ -47,7 +47,7 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 	w.Lock()
 	if w.active && (len(w.pending) != 0 || p.scope != f.scope) {
 		w.Unlock()
-		return colabstore.ErrResync
+		return spacestore.ErrResync
 	}
 	credit := frameWindow - w.outstanding
 	w.active = false
@@ -69,13 +69,13 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 	}
 	var after uint64
 	if f.Type == "hello" {
-		n, ok := colabmodel.Decimal(f.Membership, true)
+		n, ok := pagemodel.Decimal(f.Membership, true)
 		if !ok {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 		after = n
 	}
-	var boot *colabstore.Bootstrap
+	var boot *spacestore.Bootstrap
 	if p.reader != "" {
 		var session *readerSession
 		if session, err = s.checkReader(ctx, p.reader, f.scope); err == nil {
@@ -96,7 +96,7 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 			return err
 		}
 		if credit++; credit > frameWindow {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 	}
 	w.Lock()
@@ -110,7 +110,7 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 	return nil
 }
 
-func (s *Server) sendCatchup(ctx context.Context, sc scope, boot *colabstore.Bootstrap, positions map[streamKey]colabstore.Cursor, after uint64, retained bool, send sendFrame) error {
+func (s *Server) sendCatchup(ctx context.Context, sc scope, boot *spacestore.Bootstrap, positions map[streamKey]spacestore.Cursor, after uint64, retained bool, send sendFrame) error {
 	var err error
 	snap := boot.Snapshot
 	head := snap.Authority.Head
@@ -134,14 +134,14 @@ func (s *Server) sendCatchup(ctx context.Context, sc scope, boot *colabstore.Boo
 			budget := min(60<<10, frameLimit-len(frame)-64)
 			membership["statements"], remaining = prefix(remaining, budget, 64)
 			if after == 0 && len(remaining) == len(boot.Statements) {
-				return colabstore.ErrCapacity
+				return spacestore.ErrCapacity
 			}
 			membership["more"] = len(remaining) > 0
 		}
 		return send(sc, kind, fields)
 	}
 	if len(snap.Baseline) > 0 {
-		obj, err := colabmodel.ParseObjectBytes(snap.Baseline)
+		obj, err := pagemodel.ParseObjectBytes(snap.Baseline)
 		if err != nil {
 			return err
 		}
@@ -161,7 +161,7 @@ func (s *Server) sendCatchup(ctx context.Context, sc scope, boot *colabstore.Boo
 	for len(remaining) > 0 {
 		entries, rest := prefix(remaining, 60<<10, 64)
 		if len(entries) == 0 {
-			return colabstore.ErrCapacity
+			return spacestore.ErrCapacity
 		}
 		if err = send(sc, "catchup", object{"membership": object{"statements": entries, "more": len(rest) > 0}, "streams": []any{}, "more": true}); err != nil {
 			return err
@@ -179,13 +179,13 @@ func (s *Server) sendCatchup(ctx context.Context, sc scope, boot *colabstore.Boo
 					parts = append(parts, part{cp, true})
 					continue
 				}
-				next, err := s.owner.Store.NamespaceNext(ctx, cp.Stream, ns, colabstore.Cursor{})
+				next, err := s.owner.Store.NamespaceNext(ctx, cp.Stream, ns, spacestore.Cursor{})
 				if err != nil {
 					return err
 				}
 				if next != nil && next.Checkpoint {
 					if cp.Hash != next.Hash {
-						return colabstore.ErrResync
+						return spacestore.ErrResync
 					}
 					parts = append(parts, part{cp, true})
 				}
@@ -201,7 +201,7 @@ func (s *Server) sendCatchup(ctx context.Context, sc scope, boot *colabstore.Boo
 	for wraps := boot.Wraps; ; {
 		entries, rest := prefix(wraps, 60<<10, 512)
 		if len(wraps) > 0 && len(entries) == 0 {
-			return colabstore.ErrCapacity
+			return spacestore.ErrCapacity
 		}
 		if err = send(sc, "catchup", object{"wraps": entries, "streams": []any{}, "more": hasStreams || len(rest) > 0}); err != nil {
 			return err
@@ -227,7 +227,7 @@ func (s *Server) sendCatchup(ctx context.Context, sc scope, boot *colabstore.Boo
 			return err
 		}
 		e := part.e
-		obj, err := colabmodel.ParseObjectBytes(e.Bytes)
+		obj, err := pagemodel.ParseObjectBytes(e.Bytes)
 		if err != nil {
 			return err
 		}
@@ -237,7 +237,7 @@ func (s *Server) sendCatchup(ctx context.Context, sc scope, boot *colabstore.Boo
 		}
 		hash, err := obj.Hash()
 		if err != nil || hash != e.Hash || h.Context.Page != sc.Page || h.Context.Space != sc.Space || h.Context.Epoch != sc.Epoch || h.Context.Namespace != string(e.Namespace) || h.Context.StreamSeq != number(e.Sequence) {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 		chains := []object{}
 		for _, id := range []string{e.Stream.ID, h.Context.AuthorDevice} {
@@ -246,7 +246,7 @@ func (s *Server) sendCatchup(ctx context.Context, sc scope, boot *colabstore.Boo
 			}
 			chain := snap.Devices[id]
 			if chain == nil {
-				return colabstore.ErrDenied
+				return spacestore.ErrDenied
 			}
 			raw, err := chain.JSON()
 			if err != nil {
@@ -260,7 +260,7 @@ func (s *Server) sendCatchup(ctx context.Context, sc scope, boot *colabstore.Boo
 			if !anchored[key] {
 				anchor, ok := snap.Streams[e.Stream.ID].Anchors[e.Sequence]
 				if !ok {
-					return colabstore.ErrResync
+					return spacestore.ErrResync
 				}
 				if err = sendStream(sc, send, anchor, "anchor", chains); err != nil {
 					return err
@@ -295,7 +295,7 @@ func prefix(list []string, budget, max int) ([]string, []string) {
 	return entries, list
 }
 
-func sendStream(sc scope, send sendFrame, e colabstore.Envelope, kind string, chains []object) error {
+func sendStream(sc scope, send sendFrame, e spacestore.Envelope, kind string, chains []object) error {
 	entry := object{"seq": number(e.Sequence), "envelopeHash": encode(e.Hash[:])}
 	stream := object{"streamId": e.Stream.ID, "namespace": e.Namespace, "checkpoint": nil, "tail": []object{}}
 	if kind == "tail" {
@@ -337,44 +337,44 @@ func (p *peer) awaitCatchupAck(ctx context.Context, sc scope, epoch uint64) erro
 		p.end()
 		err = ctx.Err()
 	case <-p.gone:
-		err = colabstore.ErrInvalid
+		err = spacestore.ErrInvalid
 	}
 	s.hub.Lock()
 	if err != nil {
 		return err
 	}
 	if ack.scope != sc {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	if err := p.admit(ctx, sc); err != nil {
 		return err
 	}
 	if p.tooLate() {
-		return colabstore.ErrResync
+		return spacestore.ErrResync
 	}
 	_, err = p.cursors(ctx, ack, epoch)
 	return err
 }
 
-func (p *peer) cursors(ctx context.Context, f frame, epoch uint64) (map[streamKey]colabstore.Cursor, error) {
+func (p *peer) cursors(ctx context.Context, f frame, epoch uint64) (map[streamKey]spacestore.Cursor, error) {
 	s := p.server
 	if f.Type == "ack" && p.scope != f.scope {
-		return nil, colabstore.ErrDenied
+		return nil, spacestore.ErrDenied
 	}
 	if len(f.Cursors) > 256 {
-		return nil, colabstore.ErrCapacity
+		return nil, spacestore.ErrCapacity
 	}
-	positions := map[streamKey]colabstore.Cursor{}
+	positions := map[streamKey]spacestore.Cursor{}
 	for _, c := range f.Cursors {
 		key := streamKey{c.Stream, c.Namespace}
 		_, dup := positions[key]
-		n, ok := colabmodel.Decimal(c.Seq, true)
-		hash, valid := colabmodel.Binary(c.Hash, 32)
-		if dup || !ok || !valid || len(hash) != 32 || !colabmodel.ValidGeneratedID(c.Stream) {
-			return nil, colabstore.ErrInvalid
+		n, ok := pagemodel.Decimal(c.Seq, true)
+		hash, valid := pagemodel.Binary(c.Hash, 32)
+		if dup || !ok || !valid || len(hash) != 32 || !pagemodel.ValidGeneratedID(c.Stream) {
+			return nil, spacestore.ErrInvalid
 		}
-		cursor := colabstore.Cursor{Sequence: n, Hash: [32]byte(hash)}
-		if err := s.owner.Store.ResolveCursor(ctx, colabstore.Stream{Page: f.Page, ID: c.Stream, Epoch: epoch}, c.Namespace, cursor, f.Type == "ack"); err != nil {
+		cursor := spacestore.Cursor{Sequence: n, Hash: [32]byte(hash)}
+		if err := s.owner.Store.ResolveCursor(ctx, spacestore.Stream{Page: f.Page, ID: c.Stream, Epoch: epoch}, c.Namespace, cursor, f.Type == "ack"); err != nil {
 			return nil, err
 		}
 		positions[key] = cursor

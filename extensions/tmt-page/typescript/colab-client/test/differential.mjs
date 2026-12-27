@@ -40,7 +40,7 @@ process.once('exit', () => rmSync(peerDir, { recursive: true, force: true }));
 const peer = join(peerDir, 'interop');
 const build = spawnSync(
   'go',
-  ['test', '-c', '-mod=readonly', '-o', peer, './internal/colabmodel'],
+  ['test', '-c', '-mod=readonly', '-o', peer, './internal/pagemodel'],
   {
     cwd: goRoot,
     env: { ...process.env, GOWORK: 'off' },

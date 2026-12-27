@@ -1,6 +1,6 @@
 # Ask agent real-binary acceptance (#1110)
 
-`extensions/tmt-colab/typescript/app/acceptance/` drives the built `tmt`, `tmt-remote` and
+`extensions/tmt-page/typescript/app/acceptance/` drives the built `tmt`, `tmt-remote` and
 `tmt-colab` with real Chromium devices. It needs no Docker and adds no production seam.
 
 ## Run
@@ -11,8 +11,8 @@ From the repository root, build the CLI, Remote, Colab and provider fixture unde
 
 ```bash
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match build
-sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-page
-sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-colab/typescript/app/dist go/bin/tmt-page-unpackaged-page-store-on
+sh go/scripts/build-colab.sh extensions/tmt-page/typescript/app/dist go/bin/tmt-page
+sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-page/typescript/app/dist go/bin/tmt-page-unpackaged-page-store-on
 sh go/scripts/build-cli.sh go/bin/tmt
 (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
 (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,networkcolab -o bin/tmt-remote-unpackaged-network-colab ./cmd/tmt-remote)
@@ -21,7 +21,7 @@ sh go/scripts/build-cli.sh go/bin/tmt
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match test:acceptance
 ```
 
-`tmt-page-unpackaged-page-store-on` has the [page store](../../../../extensions/tmt-colab/contracts/colab-v1.md#the-page-store-8101)
+`tmt-page-unpackaged-page-store-on` has the [page store](../../../../extensions/tmt-page/contracts/colab-v1.md#the-page-store-8101)
 on and ends when anything goes wrong in it. Only `page-store.spec.ts` runs it, through `withWorld`'s
 `pageStore` option. `tmt-remote-unpackaged-network-colab` opens Colab to the owner's confirmed browser through the
 network entry (#8762). Only `remote-owner.spec.ts` and `owner-phone.spec.ts` run it, through the `networkColab`
@@ -269,7 +269,7 @@ card.
 removing a share link, and expects the same tab, with no reload, to return to Live, read the next
 `page patch` and deliver a Chat message to an agent. An epoch advance or authority recheck
 (`STALE_EPOCH`, `DENIED`, `EXPIRED`) on an open page reopens it; only a refusal that ends access is terminal, and the
-rule is in [Owner-page readmission](../../../../extensions/tmt-colab/contracts/colab-v1.md#owner-page-readmission-2557).
+rule is in [Owner-page readmission](../../../../extensions/tmt-page/contracts/colab-v1.md#owner-page-readmission-2557).
 
 `connection-soak.spec.ts` (#2574) applies real page writes, Colab/Remote restarts, epoch and
 grant-revision changes, offline recovery and detached grace expiry. Each trigger must leave the

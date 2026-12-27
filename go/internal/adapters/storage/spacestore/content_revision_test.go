@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"encoding/base64"
@@ -6,12 +6,12 @@ import (
 	"os"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // The browser computes both tokens itself, so they are held to one corpus.
 func TestPageAndContentRevisionsMatchTheSharedVectors(t *testing.T) {
-	raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/attachment-v1.json")
+	raw, err := os.ReadFile("../../../../../extensions/tmt-page/contracts/vectors/attachment-v1.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestPageAndContentRevisionsMatchTheSharedVectors(t *testing.T) {
 		return out
 	}
 	for _, v := range corpus.ReferenceRevisions {
-		a := &colabmodel.Authority{Space: v.Space, Page: v.Page}
+		a := &pagemodel.Authority{Space: v.Space, Page: v.Page}
 		a.PageHead.Revision, a.PageHead.Hash, a.Policy.Epoch = 7, hash(v.HeadHash), 1
 		p := &PageSnapshot{Authority: a, Streams: map[string]*PageStream{}}
 		for _, e := range v.Entries {

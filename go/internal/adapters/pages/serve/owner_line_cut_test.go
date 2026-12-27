@@ -17,8 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"github.com/tmt-ninja/tmt/go/test/colabpages/ownerline"
 )
 
@@ -182,7 +182,7 @@ func cutEachStep(t *testing.T, service *ownerline.Carrier, how string) {
 		must(t, err)
 		agent := ownerline.OpenAgent(t, service.Workspace, p)
 
-		file, bytesOfIt := colabmodel.NewGeneratedID(), fmt.Appendf(nil, "Picture number %d", n)
+		file, bytesOfIt := pagemodel.NewGeneratedID(), fmt.Appendf(nil, "Picture number %d", n)
 		if code, raw := ownerline.Upload(t, service.Workspace, p, p.Addresses[0], file, "new.png", bytesOfIt); code != 200 {
 			t.Fatal(code, raw)
 		}
@@ -286,7 +286,7 @@ func failsAgain(t *testing.T, service *ownerline.Carrier, how string, cancelled 
 		}
 		first, err := service.FirstAddress()
 		must(t, err)
-		p := shares.Page{ID: id(1), Workspace: "home", Remote: colabmodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{first}, By: first.Name}
+		p := shares.Page{ID: id(1), Workspace: "home", Remote: pagemodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{first}, By: first.Name}
 		must(t, f.keep(t.Context(), p))
 		f.owner.Away.Set(id(1), true)
 
@@ -369,7 +369,7 @@ func stillStarting(t *testing.T, service *ownerline.Carrier, asked []string) {
 		service.Workspace = service.Restart()
 		first, err := service.FirstAddress()
 		must(t, err)
-		p := shares.Page{ID: id(1), Workspace: "home", Remote: colabmodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{first}, By: first.Name}
+		p := shares.Page{ID: id(1), Workspace: "home", Remote: pagemodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{first}, By: first.Name}
 		must(t, f.keep(t.Context(), p))
 		f.owner.Away.Set(id(1), true)
 		must(t, service.Publish(t.Context(), p, shares.Text{Title: "Plan", Blocks: f.blocks(t)}, nil))
@@ -438,7 +438,7 @@ func arrivesLate(t *testing.T, service *ownerline.Carrier, frozen bool) {
 	must(t, err)
 	first, err := service.FirstAddress()
 	must(t, err)
-	p := shares.Page{ID: id(1), Workspace: "home", Remote: colabmodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{first}, By: first.Name}
+	p := shares.Page{ID: id(1), Workspace: "home", Remote: pagemodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{first}, By: first.Name}
 	must(t, f.keep(t.Context(), p))
 	f.owner.Away.Set(id(1), true)
 	sent := shares.Text{Title: "Plan", Blocks: f.blocks(t)}

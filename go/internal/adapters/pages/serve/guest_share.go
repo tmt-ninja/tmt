@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
@@ -26,17 +26,17 @@ func (s *Server) applyGuest(ctx context.Context, operation, id, page string, pay
 		Member string `json:"memberId"`
 	}
 	if strict(payload, &in) != nil {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	out := object{"operationId": operation}
 	switch id {
 	case "guest.read":
 		if in.Name != "" || in.Member != "" {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 	case "guest.invite":
 		if in.Member != "" {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		url, err := s.inviteGuest(ctx, page, strings.TrimSpace(in.Name))
 		if err != nil {
@@ -44,11 +44,11 @@ func (s *Server) applyGuest(ctx context.Context, operation, id, page string, pay
 		}
 		out["url"] = url
 	case "guest.remove":
-		if in.Name != "" || !colabmodel.ValidGeneratedID(in.Member) {
-			return nil, colabstore.ErrInvalid
+		if in.Name != "" || !pagemodel.ValidGeneratedID(in.Member) {
+			return nil, spacestore.ErrInvalid
 		}
 		// Asked twice, it is removed once.
-		if err := s.removeGuest(ctx, page, in.Member); err != nil && !(errors.Is(err, colabpage.ErrDenied) && s.wasGuest(ctx, page, in.Member)) {
+		if err := s.removeGuest(ctx, page, in.Member); err != nil && !(errors.Is(err, pagerecord.ErrDenied) && s.wasGuest(ctx, page, in.Member)) {
 			return nil, err
 		}
 	}
@@ -111,13 +111,13 @@ func (s *Server) inviteGuest(ctx context.Context, page, name string) (string, er
 	}
 	switch {
 	case view["unavailable"] == "not-a-hub":
-		return "", colabstore.ErrDenied
+		return "", spacestore.ErrDenied
 	case view["person"] != nil || view["unavailable"] == "other-page":
 		return "", pagestore.ErrGuestTaken
 	case view["unavailable"] == "board":
 		return "", errBoardPage
 	case view["unavailable"] != nil, !remoteprotocol.ValidDeviceName(name), strings.HasPrefix(name, "-"):
-		return "", colabstore.ErrInvalid
+		return "", spacestore.ErrInvalid
 	}
 	var invite struct {
 		InviteID, MemberID, URL string
@@ -126,7 +126,7 @@ func (s *Server) inviteGuest(ctx context.Context, page, name string) (string, er
 	if err = s.remote(ctx).query(&invite, "members", "invite", name, "--role", "user", "--json"); err != nil {
 		return "", err
 	}
-	if !colabmodel.ValidGeneratedID(invite.MemberID) || !strings.HasPrefix(invite.URL, "https://") {
+	if !pagemodel.ValidGeneratedID(invite.MemberID) || !strings.HasPrefix(invite.URL, "https://") {
 		return "", errors.New("Remote's invitation could not be read")
 	}
 	s.writer.Lock() // nobody archives the page as an empty one meanwhile

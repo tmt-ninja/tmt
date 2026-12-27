@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -11,17 +11,17 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // displayTitle is a name from a page or a service, as a terminal may show it.
 // It leaves what is not text as it is.
 func displayTitle(v any) any {
 	if s, ok := v.(string); ok {
-		return colabstore.DisplayTitle(s)
+		return spacestore.DisplayTitle(s)
 	}
 	return v
 }
@@ -38,11 +38,11 @@ func manualState(meta object) any {
 
 // pageRead is one page as a consistent read found it, or why it could not.
 type pageRead struct {
-	snapshot *colabstore.PageSnapshot
+	snapshot *spacestore.PageSnapshot
 	err      error
 }
 
-func readPage(ctx context.Context, r *colabstore.Reading, id string) pageRead {
+func readPage(ctx context.Context, r *spacestore.Reading, id string) pageRead {
 	snapshot, err := r.Snapshot(ctx, id)
 	return pageRead{snapshot, err}
 }
@@ -61,10 +61,10 @@ var errChildrenMoved = errors.New("The page's sub-pages kept changing while it w
 
 // parentRead is a page and its direct sub-pages as the space was at one moment.
 type parentRead struct {
-	catalog  *colabstore.Catalog
+	catalog  *spacestore.Catalog
 	id       string
 	view     *page.View
-	rows     map[string]colabstore.CatalogPage
+	rows     map[string]spacestore.CatalogPage
 	children []any
 	reads    map[string]pageRead
 }
@@ -75,8 +75,8 @@ type parentRead struct {
 func readParent(ctx context.Context, o *page.Owner, selector string, list bool) (*parentRead, error) {
 	var want []string
 	for attempt := 1; ; attempt++ {
-		p := &parentRead{rows: map[string]colabstore.CatalogPage{}, reads: map[string]pageRead{}}
-		err := o.Store.Consistent(ctx, o.Key, func(r *colabstore.Reading) error {
+		p := &parentRead{rows: map[string]spacestore.CatalogPage{}, reads: map[string]pageRead{}}
+		err := o.Store.Consistent(ctx, o.Key, func(r *spacestore.Reading) error {
 			var err error
 			if p.catalog, err = r.Catalog(ctx); err != nil {
 				return err
@@ -98,14 +98,14 @@ func readParent(ctx context.Context, o *page.Owner, selector string, list bool) 
 		}
 		meta, _ := p.view.Content["meta"].(object)
 		if list && manualState(meta) == nil {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		for _, row := range p.catalog.Pages {
 			p.rows[row.ID] = row
 		}
 		p.children = []any{}
 		if work, _ := meta["work"].(object); work != nil {
-			if p.children, err = colabschema.WorkChildren(work); err != nil {
+			if p.children, err = pageschema.WorkChildren(work); err != nil {
 				return nil, err
 			}
 		}
@@ -145,7 +145,7 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, selector strin
 	// One read transaction gave both sides, so they differ only for a page the
 	// store cannot list: a frozen one.
 	if head.Revision != catalog.Revision || rows[id].Revision != v.Revision {
-		return colabstore.ErrConflict
+		return spacestore.ErrConflict
 	}
 	work, _ := meta["work"].(object)
 	subpages := []object{}
@@ -172,7 +172,7 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, selector strin
 			cv, err := foldPage(ctx, o, p.reads[child])
 			if err == nil {
 				if cv.Revision != row.Revision {
-					return colabstore.ErrConflict
+					return spacestore.ErrConflict
 				}
 				cm, _ := cv.Content["meta"].(object)
 				item["state"] = manualState(cm)
@@ -251,7 +251,7 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, selector strin
 				detail[key] = value
 			}
 		}
-		if owner := colabschema.PageOwner(meta); owner != nil {
+		if owner := pageschema.PageOwner(meta); owner != nil {
 			detail["owner"] = owner
 		}
 		out = v.ManagementDetail()
@@ -303,7 +303,7 @@ func (c *command) work(ctx context.Context, group, verb, selector string, args [
 		}
 		name, value, joined := strings.Cut(name, "=")
 		if _, duplicate := flags[name]; duplicate || (!joined && len(args) == 0) {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 		if !joined {
 			value, args = args[0], args[1:]
@@ -320,11 +320,11 @@ func (c *command) work(ctx context.Context, group, verb, selector string, args [
 		children = 0
 	}
 	if allowed == nil || len(positional) != children {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	for name := range flags {
 		if !slices.Contains(allowed, name) {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 	}
 	if group == "summary" && verb == "set" {
@@ -385,7 +385,7 @@ func (c *command) work(ctx context.Context, group, verb, selector string, args [
 func (c *command) createSubpage(ctx context.Context, parent, title string, html bool) error {
 	title = strings.TrimSpace(title)
 	if title == "" || strings.ContainsAny(title, "\r\n") || !utf8.ValidString(title) || len(title) > 256<<10 {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	// Refuse what the attach would refuse before a page exists.
 	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
@@ -470,7 +470,7 @@ func (c *command) reclaim(ctx context.Context, selector string, args []string) e
 	return c.print(report)
 }
 
-type orderConflict struct{ current colabstore.ProjectOrder }
+type orderConflict struct{ current spacestore.ProjectOrder }
 
 func (e *orderConflict) Error() string {
 	return "The project order changed. Read the current order before moving the item."

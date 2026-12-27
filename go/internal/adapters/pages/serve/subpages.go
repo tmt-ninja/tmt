@@ -11,11 +11,11 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // The two domains and UUID bits are shared with Rust subpage_create.rs.
@@ -90,9 +90,9 @@ func linksOf(meta object) (workLinks, error) {
 	link := workLinks{shell: meta["pageType"] == "shell"}
 	link.state, _ = meta["pageState"].(string)
 	title, _ := meta["title"].(string)
-	link.title = colabstore.DisplayTitle(title)
+	link.title = spacestore.DisplayTitle(title)
 	if work, ok := meta["work"].(object); ok {
-		children, err := colabschema.WorkChildren(work)
+		children, err := pageschema.WorkChildren(work)
 		if err != nil {
 			return workLinks{}, err
 		}
@@ -102,7 +102,7 @@ func linksOf(meta object) (workLinks, error) {
 	return link, nil
 }
 
-func readWorkGraph(ctx context.Context, o *page.Owner, c *colabstore.Catalog, cache workGraph) (workGraph, error) {
+func readWorkGraph(ctx context.Context, o *page.Owner, c *spacestore.Catalog, cache workGraph) (workGraph, error) {
 	g := make(workGraph, len(c.Pages))
 	for _, row := range c.Pages {
 		if row.Topic {
@@ -177,7 +177,7 @@ func (g workGraph) attachRefusal(parent, child string, create bool) *LinkRefused
 	if len(base.children) >= 256 {
 		return &LinkRefused{message: "This page has 256 sub-pages, which is the most it can have."}
 	}
-	if _, ok := g[child]; !ok && !create || !colabmodel.ValidGeneratedID(child) {
+	if _, ok := g[child]; !ok && !create || !pagemodel.ValidGeneratedID(child) {
 		return UnavailablePage()
 	}
 	parents := map[string][]string{}
@@ -352,11 +352,11 @@ func (p *peer) createSubpages(ctx context.Context, f frame, body object, reply f
 	if !batch {
 		return p.createSubpage(ctx, f, graph, contents[0], reply)
 	}
-	epoch, _ := colabmodel.Decimal(f.Epoch, false)
+	epoch, _ := pagemodel.Decimal(f.Epoch, false)
 	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
 		return err
 	}
-	request := colabstore.Batch{Pages: len(pages), Digest: batchDigest(pages)}
+	request := spacestore.Batch{Pages: len(pages), Digest: batchDigest(pages)}
 	old, err := s.owner.Store.Recorded(ctx, f.Space, f.Page, f.Epoch, s.local.ID, f.Operation)
 	if err != nil {
 		return err
@@ -386,7 +386,7 @@ func (p *peer) createSubpages(ctx context.Context, f frame, body object, reply f
 		}
 	}
 	if missing > 0 {
-		if err := s.owner.Store.AdmitPages(ctx, s.owner.Key, missing); errors.Is(err, colabstore.ErrCapacity) {
+		if err := s.owner.Store.AdmitPages(ctx, s.owner.Key, missing); errors.Is(err, spacestore.ErrCapacity) {
 			return finish(spaceFullResult(f, err))
 		} else if err != nil {
 			return err
@@ -421,7 +421,7 @@ func (p *peer) createSubpages(ctx context.Context, f frame, body object, reply f
 		return finish(object{"operationId": f.Operation, "state": "committed", "revision": view.Revision})
 	}
 	f.batch = &request
-	edit := colabdecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attachAll", "body": object{"pageIds": list}}}
+	edit := pagedecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attachAll", "body": object{"pageIds": list}}}
 	// The tab hears the pages it asked for before the result that names them.
 	var result object
 	if err := p.publishLocked(ctx, f, edit, func(out object) error { result = out; return nil }); err != nil {
@@ -453,7 +453,7 @@ func batchEntry(f frame, index int) object {
 }
 
 // batchEntries are the pages of a recorded batch.
-func batchEntries(f frame, out *colabstore.Outcome) []object {
+func batchEntries(f frame, out *spacestore.Outcome) []object {
 	entries := []object{}
 	if out.Status == "committed" {
 		for i := range out.Batch.Pages {
@@ -502,7 +502,7 @@ func (p *peer) unlisted(ctx context.Context, f frame, graph workGraph, entries [
 // createSubpage makes one page and attaches it.
 func (p *peer) createSubpage(ctx context.Context, f frame, graph workGraph, content *page.NewContent, reply func(object) error) error {
 	s := p.server
-	epoch, _ := colabmodel.Decimal(f.Epoch, false)
+	epoch, _ := pagemodel.Decimal(f.Epoch, false)
 	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
 		return err
 	}
@@ -527,13 +527,13 @@ func (p *peer) createSubpage(ctx context.Context, f frame, graph workGraph, cont
 		return reply(out)
 	}
 	if !exists {
-		if err := s.owner.CreateChecked(ctx, child, s.local, content); errors.Is(err, colabstore.ErrCapacity) {
+		if err := s.owner.CreateChecked(ctx, child, s.local, content); errors.Is(err, spacestore.ErrCapacity) {
 			return reply(spaceFullResult(f, err))
 		} else if err != nil {
 			return err
 		}
 	}
-	edit := colabdecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attach", "body": object{"pageId": child}}}
+	edit := pagedecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attach", "body": object{"pageId": child}}}
 	return p.publishLocked(ctx, f, edit, func(out object) error {
 		out["childPage"] = child
 		return reply(out)

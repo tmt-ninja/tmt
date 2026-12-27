@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-const vectors = "../../../../../extensions/tmt-colab/contracts/vectors/"
+const vectors = "../../../../../extensions/tmt-page/contracts/vectors/"
 
 func readJSON(t *testing.T, path string, dst any) {
 	t.Helper()

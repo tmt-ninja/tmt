@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -9,7 +9,7 @@ import (
 )
 
 func TestSkillPrintsTheBundledSkillAndEveryGuideWithoutState(t *testing.T) {
-	skills, guides := "../../../extensions/tmt-colab/skills", "../../../extensions/tmt-colab/guides"
+	skills, guides := "../../../extensions/tmt-page/skills", "../../../extensions/tmt-page/guides"
 	root := t.TempDir()
 	if err := os.CopyFS(filepath.Join(root, skillRoot), os.DirFS(skills)); err != nil {
 		t.Fatal(err)

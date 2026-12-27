@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"crypto/sha256"
@@ -7,11 +7,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -137,12 +137,12 @@ func TestAWriteThePageMovedUnderIsRefusedAsStale(t *testing.T) {
 	id := run("create", "--html", "--layout", "column", "--reason", "Stale", "--title", "Stale", "--file", "-", "--no-open")["pageId"].(string)
 	ctx := t.Context()
 	_, err := serve.Publish(ctx, c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
-		first, err := o.PrepareContent(ctx, v, w, newID(), colabdecoder.ContentEdit{Source: "<p>First.</p>"})
+		first, err := o.PrepareContent(ctx, v, w, newID(), pagedecoder.ContentEdit{Source: "<p>First.</p>"})
 		if err != nil {
 			return nil, err
 		}
 		// A competing write commits from the same base before this one.
-		competing, err := o.PrepareContent(ctx, v, w, newID(), colabdecoder.ContentEdit{Source: "<p>Competing.</p>"})
+		competing, err := o.PrepareContent(ctx, v, w, newID(), pagedecoder.ContentEdit{Source: "<p>Competing.</p>"})
 		if err == nil {
 			_, _, err = o.Commit(ctx, competing)
 		}
@@ -193,7 +193,7 @@ func TestAnUndrawableDiagramIsRefusedWithItsFinding(t *testing.T) {
 	id := run("create", "--title", "Diagrams", "--no-open")["pageId"].(string)
 	run("block", "insert", id, "--type", "diagram", "--text", "flowchart LR\n  A --> B")
 	err := c.local(t.Context(), []string{"block", "insert", id, "--type", "diagram", "--text", "pie\n  \"A\": 1"})
-	var refused *colabschema.DiagramRefused
+	var refused *pageschema.DiagramRefused
 	if !errors.As(err, &refused) || refused.Findings[0].Code != "diagram-kind" {
 		t.Fatal(err)
 	}
@@ -426,7 +426,7 @@ esac
 		t.Setenv(name, "")
 	}
 	run("create", "--title", "Space", "--no-open")
-	lock, err := colabstore.AcquireServeLock(c.root)
+	lock, err := spacestore.AcquireServeLock(c.root)
 	if err != nil {
 		t.Fatal(err)
 	}

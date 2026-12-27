@@ -1,4 +1,4 @@
-package colabdecoder
+package pagedecoder
 
 import (
 	"encoding/json"
@@ -8,7 +8,7 @@ import (
 
 	"github.com/reearth/ygo/crdt"
 	"github.com/reearth/ygo/encoding"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 const ownRecordsPerEdit = 32
@@ -38,7 +38,7 @@ func parseOwnRecords(raw []byte) ([]ownRecord, error) {
 		value, valueOK := fields["value"]
 		cell := [2]string{root, key}
 		if !rootOK || !keyOK || !valueOK || !isOwnRoot(root) || seen[cell] ||
-			colabschema.ValidateOwnRecord(root, key, value) != nil {
+			pageschema.ValidateOwnRecord(root, key, value) != nil {
 			return nil, ErrInvalidInput
 		}
 		seen[cell] = true
@@ -70,7 +70,7 @@ func editOwn(doc *crdt.Doc, before map[string]any, raw []byte) ([]byte, any, err
 			if string(appendJSON(nil, existing)) == string(appendJSON(nil, record.Value)) {
 				continue
 			}
-			if !colabschema.EditLockAdvances(existing, record.Value, record.Root, record.Key) {
+			if !pageschema.EditLockAdvances(existing, record.Value, record.Root, record.Key) {
 				return nil, nil, ErrRejected
 			}
 		}

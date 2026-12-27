@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"context"
@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 const exportDisclosure = "This creates an unencrypted copy of the page. Anyone with these files can read it."
@@ -74,7 +74,7 @@ func (c *command) export(ctx context.Context, selector string, args []string) er
 		row := page.ExportAttachment{AttachmentID: d.AttachmentID, Source: a.Source, Reference: reference, Filename: d.Filename, MediaType: d.MediaType, PlaintextBytes: d.PlaintextBytes, State: "unavailable", Reason: "unavailable"}
 		declared, err := strconv.Atoi(d.PlaintextBytes)
 		if err != nil {
-			return colabmodel.ErrInvalid
+			return pagemodel.ErrInvalid
 		}
 		if total+declared > exportAttachmentBytes {
 			row.Reason = "too-large"
@@ -82,7 +82,7 @@ func (c *command) export(ctx context.Context, selector string, args []string) er
 			var read serve.AttachmentRead
 			// An export works without a serve and lists its files as unavailable, so it starts none.
 			err := c.exchange(ctx, func(do func() error) error { return do() }, serve.AttachReadPath, serve.AttachReadRequest{Version: 1, Page: id, Reference: reference}, &read)
-			data, ok := colabmodel.Binary(read.Bytes, colabmodel.AttachmentPlaintextBytes)
+			data, ok := pagemodel.Binary(read.Bytes, pagemodel.AttachmentPlaintextBytes)
 			switch {
 			case err == nil && ok && len(data) == declared:
 				total += declared

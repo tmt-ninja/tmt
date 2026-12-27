@@ -1,11 +1,11 @@
-package colabschema
+package pageschema
 
 import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"reflect"
 	"slices"
 	"strings"
@@ -101,7 +101,7 @@ func TestBlockTextMerge(t *testing.T) {
 
 func TestBlockAttachments(t *testing.T) {
 	var v struct {
-		Descriptor colabmodel.AttachmentDescriptor
+		Descriptor pagemodel.AttachmentDescriptor
 		Cases      []struct {
 			Name, Source         string
 			SetSource            *string
@@ -123,8 +123,8 @@ func TestBlockAttachments(t *testing.T) {
 	if len(v.Cases) != 48 || len(v.Kept) != 20 {
 		t.Fatal("attachment vectors")
 	}
-	descriptors := func(ids []string, source string) []colabmodel.AttachmentDescriptor {
-		var out []colabmodel.AttachmentDescriptor
+	descriptors := func(ids []string, source string) []pagemodel.AttachmentDescriptor {
+		var out []pagemodel.AttachmentDescriptor
 		for _, id := range ids {
 			d := v.Descriptor
 			d.AttachmentID = id
@@ -138,7 +138,7 @@ func TestBlockAttachments(t *testing.T) {
 		if r.SetSource != nil {
 			source = *r.SetSource
 		}
-		change := colabmodel.DocumentAttachmentChange{Set: descriptors(r.Set, source), Remove: r.Remove}
+		change := pagemodel.DocumentAttachmentChange{Set: descriptors(r.Set, source), Remove: r.Remove}
 		after, err := admitAttachments(r.Before, r.Next, descriptors(r.Current, r.Source), change, r.Source)
 		refusal := ""
 		if err == ErrAttachment {

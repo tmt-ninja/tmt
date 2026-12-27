@@ -12,9 +12,9 @@ import (
 	"testing"
 
 	"github.com/coder/websocket"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
 )
 
 // mcp calls a tool as a client does that has only the address.

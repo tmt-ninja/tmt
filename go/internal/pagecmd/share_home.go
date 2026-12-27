@@ -1,6 +1,6 @@
 //go:build colabshare
 
-package colabcmd
+package pagecmd
 
 import (
 	"cmp"
@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 // takesHome asks the serve for one page that another computer shared.
@@ -46,7 +46,7 @@ func (c *command) homeHosted(ctx context.Context, w shares.Workspace) error {
 	}
 	names := make([]string, len(pages))
 	for i, p := range pages {
-		if names[i] = colabstore.DisplayTitle(p.Title); names[i] == "" {
+		if names[i] = spacestore.DisplayTitle(p.Title); names[i] == "" {
 			names[i] = p.ID
 		}
 	}

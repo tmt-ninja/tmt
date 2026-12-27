@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -13,14 +13,14 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 func holdServeLock(t *testing.T, root string) *os.File {
 	t.Helper()
-	lock, err := colabstore.AcquireServeLock(root)
+	lock, err := spacestore.AcquireServeLock(root)
 	if err != nil {
 		t.Fatal(err)
 	}

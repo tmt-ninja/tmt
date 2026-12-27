@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // RenderBlocksHTML renders a page of blocks for export: the live blocks in
@@ -351,7 +351,7 @@ func renderBlock(out *strings.Builder, all map[string]any, id string, b any) {
 		if field(props, "archived") != nil {
 			code, stored := optionalEscaped(props, "code")
 			if !stored { // the one the page shows
-				code = colabschema.TopicCodes(all)[id]
+				code = pageschema.TopicCodes(all)[id]
 			}
 			out.WriteString("<p data-topic-archived>" + title + " <code>" + code + "</code> (archived)</p>\n")
 			return

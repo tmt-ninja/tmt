@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // grown is a page of n blocks with text of one length, below one that it has.
@@ -170,7 +170,7 @@ func TestFourMegabytesOfTextComeHome(t *testing.T) {
 				p["blocks"] = whole
 			}
 			h.Unlock()
-			if raw, _ := json.Marshal(whole); len(raw) < 4<<20-1<<12 || colabschema.ValidateBlocks(whole) != nil {
+			if raw, _ := json.Marshal(whole); len(raw) < 4<<20-1<<12 || pageschema.ValidateBlocks(whole) != nil {
 				t.Fatal("not a page at its limit:", len(raw))
 			}
 			h.saidThere(strings.Repeat("c", 16<<10), "Short.")
@@ -225,7 +225,7 @@ func TestTakeHomeAPageNearItsLimits(t *testing.T) {
 				p["blocks"] = whole
 			}
 			h.Unlock()
-			if raw, _ := json.Marshal(whole); len(raw) < 4<<20-1<<12 || colabschema.ValidateBlocks(whole) != nil {
+			if raw, _ := json.Marshal(whole); len(raw) < 4<<20-1<<12 || pageschema.ValidateBlocks(whole) != nil {
 				t.Fatal("not a page at its limit:", len(raw))
 			}
 			body := strings.Repeat(`"`, c.length)
@@ -325,7 +325,7 @@ func TestCommentsThatAreHomeAlreadyComeOnce(t *testing.T) {
 // comment, and as many files. These comments reach both limits, and each of their
 // letters takes more than its one byte in JSON.
 func TestAFullSharedPageComesHomeWhole(t *testing.T) {
-	const each = colabpage.CommentsText / colabpage.PageComments
+	const each = pagerecord.CommentsText / pagerecord.PageComments
 	ctx := t.Context()
 	f, _ := withFiles(t)
 	f.filesWithin = time.Hour
@@ -357,7 +357,7 @@ func TestAFullSharedPageComesHomeWhole(t *testing.T) {
 		added += len(ops)
 	}
 	var shown []any
-	large := bytes.Repeat([]byte("f"), colabmodel.AttachmentPlaintextBytes)
+	large := bytes.Repeat([]byte("f"), pagemodel.AttachmentPlaintextBytes)
 	for n := range 6 {
 		must(t, s.pages.AddFile(ctx, address.ID, sharepage.File{ID: id(41 + n), Name: "a.bin", Data: large}, time.Now()))
 		shown = append(shown, object{"name": "a.bin", "href": "colab-attachment:" + id(41+n)})
@@ -368,26 +368,26 @@ func TestAFullSharedPageComesHomeWhole(t *testing.T) {
 	must(t, insert([]any{object{"op": "insert", "id": id(12), "type": "image", "props": object{"variant": "file", "files": shown}}}))
 
 	p := must2(s.pages.Page(ctx, remote.ID))(t)
-	comment := colabpage.GuestComment{Block: id(typedBlock), Body: strings.Repeat(`"`, each)}
+	comment := pagerecord.GuestComment{Block: id(typedBlock), Body: strings.Repeat(`"`, each)}
 	say := func(n int) error {
 		return p.Comment(ctx, pageowner.Commenter{Address: address.ID, Person: id(sam), Name: "Sam"}, id(20_000+n), comment, time.Now())
 	}
 	// All but the last go straight to the store, which counts them: placing one
 	// reads all others first.
-	stored := &colabpage.Page{ID: remote.ID, Handle: p.Handle()}
+	stored := &pagerecord.Page{ID: remote.ID, Handle: p.Handle()}
 	writer := pageowner.WriterOf(p.Handle(), address.ID, id(sam))
-	for n := range colabpage.PageComments - 1 {
+	for n := range pagerecord.PageComments - 1 {
 		placed, err := comment.Place(nil, func(string) bool { return true }, writer, [2]string{id(20_000 + n), id(20_000 + n)})
 		must(t, err)
-		must(t, s.addresses().Say(ctx, stored, colabpage.Said{Guest: address.ID, Writer: writer, Name: "Sam", At: uint64(time.Now().UnixMilli()), Placed: placed}))
+		must(t, s.addresses().Say(ctx, stored, pagerecord.Said{Guest: address.ID, Writer: writer, Name: "Sam", At: uint64(time.Now().UnixMilli()), Placed: placed}))
 	}
-	must(t, say(colabpage.PageComments-1))
-	if err = say(colabpage.PageComments); !errors.Is(err, colabpage.ErrFull) {
+	must(t, say(pagerecord.PageComments-1))
+	if err = say(pagerecord.PageComments); !errors.Is(err, pagerecord.ErrFull) {
 		t.Fatal("the page takes more comments:", err)
 	}
 	there, _ := p.View()
 	size := len(wire(t, there.Blocks))
-	t.Logf("%d blocks, %d bytes, %d comments", len(there.Blocks), size, colabpage.PageComments)
+	t.Logf("%d blocks, %d bytes, %d comments", len(there.Blocks), size, pagerecord.PageComments)
 	if len(there.Blocks) != 2048 || size < 4<<20-64<<10 {
 		t.Fatal("not a page at its limits")
 	}
@@ -420,7 +420,7 @@ func TestAFullSharedPageComesHomeWhole(t *testing.T) {
 			}
 		}
 	}
-	if said != colabpage.PageComments {
+	if said != pagerecord.PageComments {
 		t.Fatal("comments:", said)
 	}
 	if left := must2(s.pages.List(ctx))(t); len(left) != 0 {

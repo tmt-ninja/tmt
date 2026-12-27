@@ -116,7 +116,7 @@ The `./pattern-parts` and `./pattern-parts.css` entries provide the shared page-
 message-row and status-line parts used by the pattern examples. Colab's generated Design pages
 render the same foundation and pattern examples through the renderer's declared runtime 4 UI
 allowlist; composed patterns use sized scopes in both themes. The runtime contract and the
-separate host-data capabilities are defined in [colab-v1](../../extensions/tmt-colab/contracts/colab-v1.md).
+separate host-data capabilities are defined in [colab-v1](../../extensions/tmt-page/contracts/colab-v1.md).
 
 The mark has no paint servers or document IDs; multiple live or hidden shells render independently.
 
@@ -1132,7 +1132,7 @@ capabilities, which the work bundle (`page` data) and the page view (`PageListTa
 marks the slot the trusted parent paints) still declare; runtime 2 bundles retain their prior
 skeleton.
 Colab renders live page views in trusted parent chrome and only supplies work-bundle data when
-the page has proven owner-only authorship; see the [renderer contract](../../extensions/tmt-colab/contracts/colab-v1.md).
+the page has proven owner-only authorship; see the [renderer contract](../../extensions/tmt-page/contracts/colab-v1.md).
 `tmt-ui-table-block` takes its columns and rows as text lists, so the port drift check
 skips it. The gallery's `?frame=blocks&part=<part>` frames and `part=editor` demo back the
 catalog entries, the block patterns and `e2e/blocks.spec.ts`.

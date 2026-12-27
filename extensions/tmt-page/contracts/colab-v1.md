@@ -828,7 +828,7 @@ Build from the checkout root on Linux with Docker, Go from `go/go.mod` and the r
 
 ```sh
 (cd typescript && pnpm install --frozen-lockfile)
-sh extensions/tmt-colab/scripts/build-container.sh tmt-colab:local
+sh extensions/tmt-page/scripts/build-container.sh tmt-colab:local
 docker volume create colab-state
 docker run -d --name colab --network none --restart unless-stopped \
   --mount type=volume,source=colab-state,target=/var/lib/tmt tmt-colab:local
@@ -2079,7 +2079,7 @@ without boards has none. Neither store makes a new key while the other one's fil
 
 **An item** is a JSON object with `id`, `kind`, `order` and `at` (`[x, y, width, height]` in whole pixels). An arrow or line that is joined
 at both ends has no `at`. A drawn line is `line`: a start and then steps, in half pixels. `board.go` in
-`colabschema` checks the fields it knows, and keeps those that it does not know. Only the serve writes `by`, who drew
+`pageschema` checks the fields it knows, and keeps those that it does not know. Only the serve writes `by`, who drew
 the item first, and `guest`. What can be worked out from the drawing, `around`, `over` and `near`, is refused.
 
 **A change** has a `number` and up to 15,000 operations (a full board in the place of another), made one after another on the board as it is when they arrive, all or none:
@@ -7285,7 +7285,7 @@ remain unavailable. No schema, dependency or separate replay store is added.
 
 `tmt page skill [<name>]` prints human-only guidance before core discovery or
 state access. Without a name it prints the embedded root `SKILL.md` exactly.
-Names are the files of `extensions/tmt-colab/guides` and the companion skills,
+Names are the files of `extensions/tmt-page/guides` and the companion skills,
 not paths; unknown names return `COLAB_INPUT_INVALID` and list the valid keys.
 Authority, pairing, bearer-seed, user-only sharing, write/retry and receipt rules
 stay in the root, at most 10,400 bytes. The guides hold the detail: the executable

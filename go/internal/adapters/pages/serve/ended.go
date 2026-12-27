@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 // Ending a device or a link is one short write. This worker signs what the
@@ -73,11 +73,11 @@ func (s *Server) endedPass(ctx context.Context) error {
 
 // signEnded gives the pages that do not fit into the statement new keys first,
 // one page at a time, so that nobody's edit waits for more than one of them.
-func (s *Server) signEnded(ctx context.Context, e colabstore.Ended) error {
+func (s *Server) signEnded(ctx context.Context, e spacestore.Ended) error {
 	stuck := map[string]bool{}
 	var problems error
 	for {
-		var over []colabstore.PageCuts
+		var over []spacestore.PageCuts
 		err := s.step(func() (err error) {
 			over, err = s.owner.Store.SignEnd(ctx, s.owner.Key, e)
 			if err == nil {
@@ -87,17 +87,17 @@ func (s *Server) signEnded(ctx context.Context, e colabstore.Ended) error {
 			}
 			return err
 		})
-		if !errors.Is(err, colabstore.ErrCapacity) {
+		if !errors.Is(err, spacestore.ErrCapacity) {
 			return err
 		}
-		slices.SortStableFunc(over, func(a, b colabstore.PageCuts) int { return cmp.Compare(b.Cuts, a.Cuts) })
+		slices.SortStableFunc(over, func(a, b spacestore.PageCuts) int { return cmp.Compare(b.Cuts, a.Cuts) })
 		cuts := 0
 		for _, p := range over {
 			cuts += p.Cuts
 		}
 		left := cuts
 		for _, p := range over {
-			if left <= colabstore.StatementCuts {
+			if left <= spacestore.StatementCuts {
 				break
 			}
 			if stuck[p.Page] {

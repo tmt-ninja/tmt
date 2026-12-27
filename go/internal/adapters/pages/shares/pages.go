@@ -7,7 +7,7 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 var (
@@ -64,7 +64,7 @@ type Address struct {
 
 // NewAddress makes an address with a secret of its own.
 func NewAddress(kind string, edit bool, name string) Address {
-	return Address{ID: colabmodel.NewGeneratedID(), Edit: edit, Kind: kind, Name: name, Secret: NewKey()}
+	return Address{ID: pagemodel.NewGeneratedID(), Edit: edit, Kind: kind, Name: name, Secret: NewKey()}
 }
 
 // FirstAddress is what a page is shared with. A hosted service has no address
@@ -76,7 +76,7 @@ func (w Workspace) FirstAddress() (Address, error) {
 	if w.Access == nil || w.Access.Person == "" || w.Access.Name == "" {
 		return Address{}, ErrNoPerson
 	}
-	return Address{ID: colabmodel.NewGeneratedID(), Edit: true, Kind: Person, Name: w.Access.Name, Person: w.Access.Person}, nil
+	return Address{ID: pagemodel.NewGeneratedID(), Edit: true, Kind: Person, Name: w.Access.Name, Person: w.Access.Person}, nil
 }
 
 // NewKey returns 256 random bits, for an address or for the owner of a hosted service.
@@ -91,7 +91,7 @@ func (a Address) hash() string {
 	if a.Kind == Person {
 		return a.Person
 	}
-	secret, _ := colabmodel.Binary(a.Secret, 32)
+	secret, _ := pagemodel.Binary(a.Secret, 32)
 	sum := sha256.Sum256(secret)
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }

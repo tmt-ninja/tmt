@@ -65,7 +65,7 @@ func TestMountedLibraryIntakeAdmission(t *testing.T) {
 func TestLibraryIntakeMatchesFrozenCLSX(t *testing.T) {
 	read := func(file string) string {
 		t.Helper()
-		raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/design-library-intake/" + file)
+		raw, err := os.ReadFile("../../../../../extensions/tmt-page/contracts/vectors/design-library-intake/" + file)
 		if err != nil {
 			t.Fatal(err)
 		}

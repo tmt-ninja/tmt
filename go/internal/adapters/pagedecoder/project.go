@@ -1,8 +1,8 @@
-package colabdecoder
+package pagedecoder
 
 import (
 	"github.com/reearth/ygo/crdt"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // declaredRoots are the roots the child declares before it applies a
@@ -13,7 +13,7 @@ func declare(doc *crdt.Doc, namespace string) {
 		doc.GetMap("meta")
 		return
 	}
-	for _, name := range colabschema.OwnRoots {
+	for _, name := range pageschema.OwnRoots {
 		doc.GetMap(name)
 	}
 }
@@ -36,14 +36,14 @@ func project(doc *crdt.Doc, namespace string) (map[string]any, error) {
 				return nil, ErrRejected
 			}
 		}
-		for _, name := range colabschema.OwnRoots {
+		for _, name := range pageschema.OwnRoots {
 			values, err := mapValues(doc.GetMap(name), shape.roots[name], name)
 			if err != nil {
 				return nil, err
 			}
 			roots[name] = values
 		}
-		if colabschema.ValidateOwn(roots) != nil {
+		if pageschema.ValidateOwn(roots) != nil {
 			return nil, ErrRejected
 		}
 		return roots, nil
@@ -88,14 +88,14 @@ func project(doc *crdt.Doc, namespace string) (map[string]any, error) {
 		}
 		roots["blocks"] = value
 	}
-	if colabschema.ValidateContent(roots) != nil {
+	if pageschema.ValidateContent(roots) != nil {
 		return nil, ErrRejected
 	}
 	return roots, nil
 }
 
 func isOwnRoot(name string) bool {
-	for _, root := range colabschema.OwnRoots {
+	for _, root := range pageschema.OwnRoots {
 		if root == name {
 			return true
 		}
@@ -116,7 +116,7 @@ func mapValues(m *crdt.YMap, shape typeShape, root string) (map[string]any, erro
 		if !ok {
 			return nil, ErrRejected
 		}
-		if root != "meta" && colabschema.RetiredRecord(root, value) {
+		if root != "meta" && pageschema.RetiredRecord(root, value) {
 			continue
 		}
 		values[key] = value
@@ -134,7 +134,7 @@ func plainValue(raw any) (any, bool) {
 }
 
 // projectBlocks reads a page of blocks' `blocks` root into the value
-// colabschema.ValidateBlocks takes: each block a nested map whose type,
+// pageschema.ValidateBlocks takes: each block a nested map whose type,
 // parent and position are strings, props plain values, its text and a
 // row's cells Y.Text runs.
 func projectBlocks(blocks *crdt.YMap) (map[string]any, error) {
@@ -187,7 +187,7 @@ func projectBlocks(blocks *crdt.YMap) (map[string]any, error) {
 				if !ok {
 					return nil, ErrRejected
 				}
-				read, ok := readText(text, colabschema.RichBlock(kind))
+				read, ok := readText(text, pageschema.RichBlock(kind))
 				if !ok {
 					return nil, ErrRejected
 				}
@@ -224,7 +224,7 @@ func projectBlocks(blocks *crdt.YMap) (map[string]any, error) {
 // readText reads a Y.Text as `{"s","marks"}`: only string runs, each mark in
 // the closed set with a flag set to true or a valued mark to its string.
 func readText(text *crdt.YText, rich bool) (map[string]any, bool) {
-	var runs []colabschema.TextRun
+	var runs []pageschema.TextRun
 	for _, delta := range text.ToDelta() {
 		piece, ok := delta.Insert.(string)
 		if !ok {
@@ -234,12 +234,12 @@ func readText(text *crdt.YText, rich bool) (map[string]any, bool) {
 		for name, value := range delta.Attributes {
 			switch value := value.(type) {
 			case bool:
-				if !value || !colabschema.IsFlagMark(name) {
+				if !value || !pageschema.IsFlagMark(name) {
 					return nil, false
 				}
 				marks[name] = nil
 			case string:
-				if colabschema.IsFlagMark(name) {
+				if pageschema.IsFlagMark(name) {
 					return nil, false
 				}
 				marks[name] = &value
@@ -247,9 +247,9 @@ func readText(text *crdt.YText, rich bool) (map[string]any, bool) {
 				return nil, false
 			}
 		}
-		runs = append(runs, colabschema.TextRun{Text: piece, Marks: marks})
+		runs = append(runs, pageschema.TextRun{Text: piece, Marks: marks})
 	}
-	value, ok := colabschema.RichTextValue(runs)
+	value, ok := pageschema.RichTextValue(runs)
 	if !ok || !rich && len(value["marks"].([]any)) != 0 {
 		return nil, false
 	}

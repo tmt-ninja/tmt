@@ -12,13 +12,13 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageops"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // A command hands its block batch to the running serve, which makes it through
@@ -44,9 +44,9 @@ type CommandEdit struct {
 // CommandEdited answers it. Taken is false when nothing was done: the caller
 // then prepares the batch itself, and gets the refusal with its reason there.
 type CommandEdited struct {
-	Taken   bool                     `json:"taken"`
-	Outcome colabstore.Outcome       `json:"outcome,omitzero"`
-	Receipt colabschema.BlockReceipt `json:"receipt,omitzero"`
+	Taken   bool                    `json:"taken"`
+	Outcome spacestore.Outcome      `json:"outcome,omitzero"`
+	Receipt pageschema.BlockReceipt `json:"receipt,omitzero"`
 	// Release lists the caller's locks, and Released is the operation that
 	// released them, if that was confirmed.
 	Release  []string `json:"release,omitempty"`
@@ -98,7 +98,7 @@ func EditBlocks(ctx context.Context, root string, edit CommandEdit) (*CommandEdi
 }
 
 type commandTurn struct {
-	colabpage.Together[waitingEdit]
+	pagerecord.Together[waitingEdit]
 }
 
 type waitingEdit struct {
@@ -112,11 +112,11 @@ func (s *Server) commandEdit(ctx context.Context, raw []byte) (any, error) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	d.UseNumber()
-	if d.Decode(&w.edit) != nil || w.edit.Version != 1 || !colabmodel.ValidGeneratedID(w.edit.Page) || len(w.edit.Ops) == 0 || w.edit.Agent != "" && !colabschema.ValidMetaValue("publisherAgent", w.edit.Agent) {
-		return nil, colabstore.ErrInvalid
+	if d.Decode(&w.edit) != nil || w.edit.Version != 1 || !pagemodel.ValidGeneratedID(w.edit.Page) || len(w.edit.Ops) == 0 || w.edit.Agent != "" && !pageschema.ValidMetaValue("publisherAgent", w.edit.Agent) {
+		return nil, spacestore.ErrInvalid
 	}
 	if slices.ContainsFunc(w.edit.Ops, func(op any) bool { _, ok := op.(object); return !ok }) {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	if s.owner.Pages == nil {
 		return w.out, nil
@@ -160,7 +160,7 @@ func (s *Server) editTogether(turn *commandTurn, all []*waitingEdit) {
 	if turn.Waiting() == 0 { // else the next turn does it, and moves the page on anyway
 		s.combineTails(ctx, id)
 	}
-	var out colabstore.Outcome
+	var out spacestore.Outcome
 	if wrote := s.owner.Pages.LastWritten(id); wrote != nil && wrote != before {
 		out = *wrote
 	}
@@ -218,13 +218,13 @@ func (s *Server) storeEdits(ctx context.Context, id string, turn *commandTurn, a
 		if err != nil {
 			return stored, err
 		}
-		change := colabschema.PageChange{Number: joined.Last + 1, Base: base, Ops: []colabschema.PageOp{{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": w.edit.Ops}}}}}
+		change := pageschema.PageChange{Number: joined.Last + 1, Base: base, Ops: []pageschema.PageOp{{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": w.edit.Ops}}}}}
 		done, receipt, err := owner.Edit(ctx, sub, change, s.attribution())
 		owner.Leave(sub)
 		if err != nil {
 			continue
 		}
-		w.out = CommandEdited{Taken: true, Receipt: receipt, Release: release, Outcome: colabstore.Outcome{Status: "committed"}}
+		w.out = CommandEdited{Taken: true, Receipt: receipt, Release: release, Outcome: spacestore.Outcome{Status: "committed"}}
 		if len(done.Ops) == 0 {
 			w.out.Outcome.Status = "unchanged"
 		}
@@ -268,7 +268,7 @@ func (s *Server) publishLockRecords(ctx context.Context, id string, choose func(
 		if err != nil {
 			return "", "", err
 		}
-		operation := colabmodel.NewGeneratedID()
+		operation := pagemodel.NewGeneratedID()
 		if len(records) == 0 {
 			return operation, v.Revision, nil
 		}
@@ -283,7 +283,7 @@ func (s *Server) publishLockRecords(ctx context.Context, id string, choose func(
 		if err != nil {
 			return "", "", err
 		}
-		var out colabstore.Outcome
+		var out spacestore.Outcome
 		if err = json.Unmarshal(raw, &out); err != nil {
 			return "", "", err
 		}
@@ -291,7 +291,7 @@ func (s *Server) publishLockRecords(ctx context.Context, id string, choose func(
 			continue
 		}
 		if out.Status != "committed" {
-			return "", "", colabstore.ErrConflict
+			return "", "", spacestore.ErrConflict
 		}
 		s.hub.Lock()
 		s.announce(ctx, p)

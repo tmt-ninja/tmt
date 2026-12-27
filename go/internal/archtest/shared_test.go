@@ -5,7 +5,7 @@ import "testing"
 // Shared runtime packages cannot acquire a product dependency. The transport
 // and its wire package share one root. Only the effectful leaves reach sys.
 func sharedLeaf(pkg string) string {
-	for _, root := range []string{"internal/clistyle", "internal/extobjects", "internal/colabmodel", "internal/extstate", "internal/invoke", "internal/adapters/extserve"} {
+	for _, root := range []string{"internal/clistyle", "internal/extobjects", "internal/pagemodel", "internal/extstate", "internal/invoke", "internal/adapters/extserve"} {
 		if under(pkg, root) {
 			return root
 		}
@@ -32,7 +32,7 @@ func leafAllows(pkg, target string, test bool) bool {
 }
 
 func TestSharedLeafBoundaries(t *testing.T) {
-	for _, pkg := range []string{"internal/clistyle", "internal/extobjects/carrier", "internal/colabmodel", "internal/extstate", "internal/invoke", "internal/adapters/extserve"} {
+	for _, pkg := range []string{"internal/clistyle", "internal/extobjects/carrier", "internal/pagemodel", "internal/extstate", "internal/invoke", "internal/adapters/extserve"} {
 		if sharedLeaf(pkg) == "" || !leafAllows(pkg, pkg, false) {
 			t.Errorf("unrecognized leaf %s", pkg)
 		}

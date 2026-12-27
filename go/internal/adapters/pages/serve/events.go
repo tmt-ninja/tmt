@@ -2,7 +2,7 @@ package serve
 
 import (
 	"context"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"log"
 	"net/http"
 	"strings"
@@ -16,7 +16,7 @@ func (s *Server) deviceEvent(ctx context.Context, w http.ResponseWriter, body []
 		Grant uint64  `json:"grantRevision"`
 		Name  *string `json:"name"`
 	}
-	if strict(body, &e) != nil || !colabmodel.ValidGeneratedID(e.ID) || e.Grant == 0 || e.Grant > 9007199254740991 {
+	if strict(body, &e) != nil || !pagemodel.ValidGeneratedID(e.ID) || e.Grant == 0 || e.Grant > 9007199254740991 {
 		deny(w, 400)
 		return
 	}

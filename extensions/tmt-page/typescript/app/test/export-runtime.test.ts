@@ -14,7 +14,7 @@ it('keeps app shell enhancements out of frame and export styles while styling au
   );
   const { Classes: classes } = JSON.parse(
     readFileSync(
-      new URL('../../../../../go/internal/adapters/colab/pagecheck/catalog.json', import.meta.url),
+      new URL('../../../../../go/internal/adapters/pages/pagecheck/catalog.json', import.meta.url),
       'utf8',
     ),
   ) as { Classes: string[] };

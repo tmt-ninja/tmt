@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"errors"
@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // noPages answers a command that needs a page in a space that has none yet.
@@ -136,7 +136,7 @@ func (c *command) refusalText(args []string, code string, err error, text string
 	for strings.HasPrefix(text, code+": ") {
 		text = strings.TrimPrefix(text, code+": ")
 	}
-	for _, vague := range []error{colabstore.ErrInvalid, colabstore.ErrCapacity} {
+	for _, vague := range []error{spacestore.ErrInvalid, spacestore.ErrCapacity} {
 		text = strings.TrimPrefix(text, vague.Error()+": ")
 	}
 	args = withoutJSON(args)
@@ -150,13 +150,13 @@ func (c *command) refusalText(args []string, code string, err error, text string
 		return strings.ReplaceAll(said, "PAGE", pageOperand(args))
 	}
 	switch text {
-	case errInputInvalid.Error(), colabstore.ErrInvalid.Error(), colabmodel.ErrInvalid.Error(), colabschema.ErrInvalid.Error(), errUsage.Error():
+	case errInputInvalid.Error(), spacestore.ErrInvalid.Error(), pagemodel.ErrInvalid.Error(), pageschema.ErrInvalid.Error(), errUsage.Error():
 		return "The command was not done: an argument is missing or wrong, or it does not fit this page. " + usageText(args)
-	case colabstore.ErrConflict.Error(), serve.ErrStaleBase.Error(), colabstore.ErrStaleEpoch.Error():
+	case spacestore.ErrConflict.Error(), serve.ErrStaleBase.Error(), spacestore.ErrStaleEpoch.Error():
 		return moved
-	case colabstore.ErrCapacity.Error():
+	case spacestore.ErrCapacity.Error():
 		return strings.ReplaceAll(refusals["COLAB_CAPACITY"], "PAGE", pageOperand(args))
-	case colabstore.ErrDenied.Error():
+	case spacestore.ErrDenied.Error():
 		return strings.ReplaceAll(refusals["COLAB_DENIED"], "PAGE", pageOperand(args))
 	case serve.ErrUnavailable.Error():
 		return refusals["COLAB_UNAVAILABLE"]
@@ -165,7 +165,7 @@ func (c *command) refusalText(args []string, code string, err error, text string
 	if errors.As(err, &said) {
 		return strings.ReplaceAll(text, " PAGE", " "+pageOperand(args))
 	}
-	var block *colabschema.BlockRefused
+	var block *pageschema.BlockRefused
 	if errors.As(err, &block) && code == "COLAB_BLOCK_NOT_FOUND" {
 		return text + " tmt page block ls " + pageOperand(args) + " --json lists the blocks with their IDs."
 	}

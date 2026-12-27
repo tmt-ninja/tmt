@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 const (
@@ -59,24 +59,24 @@ func (g *guestPage) joinAs(person, name, writer string) (*Sub, Joined) {
 	return s, j
 }
 
-func (g *guestPage) change(from *Sub, ops ...colabschema.PageOp) error {
+func (g *guestPage) change(from *Sub, ops ...pageschema.PageOp) error {
 	g.Helper()
 	_, revision := g.page.View()
-	_, err := g.page.Change(g.Context(), from, colabschema.PageChange{Number: g.numbers[from] + 1, Base: revision, Ops: ops}, attr(start))
+	_, err := g.page.Change(g.Context(), from, pageschema.PageChange{Number: g.numbers[from] + 1, Base: revision, Ops: ops}, attr(start))
 	if err == nil {
 		g.numbers[from]++
 	}
 	return err
 }
 
-func blockOps(ops ...any) colabschema.PageOp {
-	return colabschema.PageOp{Edit: object{"kind": "blocks", "body": object{"ops": ops}}}
+func blockOps(ops ...any) pageschema.PageOp {
+	return pageschema.PageOp{Edit: object{"kind": "blocks", "body": object{"ops": ops}}}
 }
 
 func (g *guestPage) refused(what string, ops ...any) {
 	g.Helper()
 	before, revision := g.page.View()
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	if err := g.change(g.guest, blockOps(ops...)); !errors.As(err, &refused) || refused.Code != "COLAB_GUEST" {
 		g.Errorf("%s: got %v", what, err)
 	}
@@ -99,7 +99,7 @@ func inside() object {
 
 func TestAGuestEditsThePage(t *testing.T) {
 	g := withGuest(t, fourBlocks())
-	must(t, g.change(g.guest, colabschema.PageOp{ID: blockID(0), Text: colabschema.Delta{{Insert: "Hi. "}}}))
+	must(t, g.change(g.guest, pageschema.PageOp{ID: blockID(0), Text: pageschema.Delta{{Insert: "Hi. "}}}))
 	must(t, g.change(g.guest, blockOps(object{"op": "insert", "id": blockID(5), "type": "todo", "parent": "root", "text": "New"})))
 	must(t, g.change(g.guest, blockOps(object{"op": "delete", "id": blockID(1)})))
 	must(t, g.change(g.guest, blockOps(object{"op": "restore", "id": blockID(1)}))) // their own Undo
@@ -127,7 +127,7 @@ func TestAGuestOnlyMovesWhatRunsOrDecides(t *testing.T) {
 	g.refused("a question asked again", object{"op": "reask", "id": blockID(11), "text": "Again?"})
 	g.refused("a question added", object{"op": "insert", "id": blockID(21), "type": "question", "parent": "root", "text": "New?", "props": object{"description": "d", "kind": "short"}})
 	g.refused("a work item changed", object{"op": "props", "id": blockID(12), "set": object{"page": "10000000-0000-4000-8000-000000007777"}})
-	if err := g.change(g.guest, colabschema.PageOp{ID: blockID(11), Text: colabschema.Delta{{Insert: "Do not s"}}}); err == nil {
+	if err := g.change(g.guest, pageschema.PageOp{ID: blockID(11), Text: pageschema.Delta{{Insert: "Do not s"}}}); err == nil {
 		t.Error("a guest typed into a question")
 	}
 	must(t, g.change(g.owner, blockOps(object{"op": "delete", "id": blockID(10)}))) // the owner may
@@ -199,8 +199,8 @@ func TestAGuestGetsThePageAndNothingBeside(t *testing.T) {
 	if raw, _ := json.Marshal(j.Page.Meta); string(raw) != `{"pageType":"blocks","title":"Page"}` {
 		t.Fatalf("%s", raw)
 	}
-	title := func(s string) colabschema.PageOp {
-		return colabschema.PageOp{Edit: object{"kind": "title", "action": "page.title", "body": object{"title": s}}}
+	title := func(s string) pageschema.PageOp {
+		return pageschema.PageOp{Edit: object{"kind": "title", "action": "page.title", "body": object{"title": s}}}
 	}
 	must(t, g.change(g.owner, title("New")))
 	c := <-g.guest.Out
@@ -212,7 +212,7 @@ func TestAGuestGetsThePageAndNothingBeside(t *testing.T) {
 
 func TestARemovedGuestChangesNothing(t *testing.T) {
 	g := withGuest(t, fourBlocks())
-	typed := colabschema.PageOp{ID: blockID(0), Text: colabschema.Delta{{Insert: "x"}}}
+	typed := pageschema.PageOp{ID: blockID(0), Text: pageschema.Delta{{Insert: "x"}}}
 	must(t, g.store.RemoveGuest(t.Context(), pageID, guestMember, start))
 	if err := g.change(g.guest, typed); !errors.Is(err, ErrDenied) { // before the connection ended
 		t.Fatal(err)
@@ -235,17 +235,17 @@ func TestAGuestLearnsOfAFileWhenABlockShowsIt(t *testing.T) {
 	g := withGuest(t, fourBlocks())
 	const file = "10000000-0000-4000-8000-0000000000f1"
 	g.page.now.Meta["attachments"] = []any{object{"attachmentId": file, "filename": "notes.txt"}}
-	change := func(ops ...colabschema.AppliedOp) string {
-		raw, err := json.Marshal(g.page.guestChange(g.guest, colabschema.AppliedChange{Ops: ops}))
+	change := func(ops ...pageschema.AppliedOp) string {
+		raw, err := json.Marshal(g.page.guestChange(g.guest, pageschema.AppliedChange{Ops: ops}))
 		must(t, err)
 		return string(raw)
 	}
-	if got := change(colabschema.AppliedOp{ID: metaPart, Put: g.page.now.Meta}, colabschema.AppliedOp{ID: htmlPart, Put: "<p>From before</p>"}); strings.Contains(got, "put") {
+	if got := change(pageschema.AppliedOp{ID: metaPart, Put: g.page.now.Meta}, pageschema.AppliedOp{ID: htmlPart, Put: "<p>From before</p>"}); strings.Contains(got, "put") {
 		t.Fatal(got)
 	}
 	shown := object{"type": "image", "parent": "root", "pos": "z", "props": object{"variant": "file", "files": []any{object{"name": "notes.txt", "href": "colab-attachment:" + file}}}}
 	g.page.now.Blocks[blockID(9)] = shown
-	if got := change(colabschema.AppliedOp{ID: blockID(9), Put: shown}); !strings.Contains(got, `"filename":"notes.txt"`) {
+	if got := change(pageschema.AppliedOp{ID: blockID(9), Put: shown}); !strings.Contains(got, `"filename":"notes.txt"`) {
 		t.Fatal(got)
 	}
 	if got := change(); strings.Contains(got, "notes.txt") {
@@ -259,7 +259,7 @@ func TestAnEditAnswersWhatWasNotTaken(t *testing.T) {
 	must(t, g.change(g.owner, blockOps(object{"op": "text", "id": blockID(1), "base": "one two", "set": "one 2"})))
 	made := blockID(9)
 	_, revision := g.page.View()
-	c := colabschema.PageChange{Number: 1, Base: revision, Ops: []colabschema.PageOp{
+	c := pageschema.PageChange{Number: 1, Base: revision, Ops: []pageschema.PageOp{
 		blockOps(object{"op": "insert", "id": made, "type": "paragraph", "text": "New"}),
 		// It was written on the text before the owner's change, at the same place.
 		blockOps(object{"op": "text", "id": blockID(1), "base": "one two", "set": "one three"}),

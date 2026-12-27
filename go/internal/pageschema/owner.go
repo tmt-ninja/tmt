@@ -1,4 +1,4 @@
-package colabschema
+package pageschema
 
 // PageOwner is the one agent of a page: who it belongs to in Work and who gets
 // its new questions, comments and Chat. A page from before #9439 may hold a

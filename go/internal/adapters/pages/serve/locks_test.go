@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
 	"github.com/tmt-ninja/tmt/go/test/colabpages"
 )
 
@@ -115,7 +115,7 @@ func heldInput() io.Reader {
 }
 
 // heldDeadline is what a decode may take there; its owner then ends the child.
-const heldDeadline = colabdecoder.RaceScale * 10 * time.Second
+const heldDeadline = pagedecoder.RaceScale * 10 * time.Second
 
 // heldServe has two pages and a decoder whose child can be held.
 type heldServe struct {
@@ -281,7 +281,7 @@ func (h *heldServe) edit(t *testing.T, w page.Writer, to string, op int, source 
 	defer h.writer.Unlock()
 	view, err := h.owner.Read(t.Context(), to)
 	must(t, err)
-	pub, err := h.owner.PrepareContent(t.Context(), view, w, id(op), colabdecoder.ContentEdit{Source: source})
+	pub, err := h.owner.PrepareContent(t.Context(), view, w, id(op), pagedecoder.ContentEdit{Source: source})
 	must(t, err)
 	_, _, err = h.owner.Commit(t.Context(), pub)
 	must(t, err)

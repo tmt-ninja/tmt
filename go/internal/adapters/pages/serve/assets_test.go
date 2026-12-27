@@ -58,7 +58,7 @@ func TestAppAssetsRefuseNonOwnersAtVersionedAndRawRoutes(t *testing.T) {
 
 func TestStandaloneRuntime(t *testing.T) {
 	read := func(name string, v any) {
-		raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/" + name + ".json")
+		raw, err := os.ReadFile("../../../../../extensions/tmt-page/contracts/vectors/" + name + ".json")
 		if err != nil {
 			t.Fatal(err)
 		}

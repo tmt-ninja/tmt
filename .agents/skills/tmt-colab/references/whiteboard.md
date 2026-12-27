@@ -6,15 +6,15 @@ its Files panel do not know it.
 
 ## Who owns what
 
-| Part                                                 | Owner                                                                 |
-| ---------------------------------------------------- | --------------------------------------------------------------------- |
-| Rules for a change, limits and item fields           | `go/internal/colabschema/board.go`; `contracts/vectors/board-v1.json` |
-| Order of changes, storage, pictures                  | `go/internal/adapters/colab/boardowner`, `serve/boards.go`            |
-| The board in one tab, reconnect and refusals         | `src/board/sync.ts`, `record.ts`, `files.ts`, `line.ts`               |
-| How long a channel lives after its board is closed   | `src/board/session.ts`                                                |
-| Which board is open, its message box, "Draw on this" | `src/board/boards.ts`, `button.tsx`, `draw-on.tsx`                    |
-| Items to drawing elements and back                   | `src/board/structure.ts`, `scene.ts`, `hold.ts`                       |
-| The drawing surface, its tools and keys              | `src/board/canvas.tsx`, `bars.tsx`, `keys.ts`                         |
+| Part                                                 | Owner                                                                |
+| ---------------------------------------------------- | -------------------------------------------------------------------- |
+| Rules for a change, limits and item fields           | `go/internal/pageschema/board.go`; `contracts/vectors/board-v1.json` |
+| Order of changes, storage, pictures                  | `go/internal/adapters/pages/boardowner`, `serve/boards.go`           |
+| The board in one tab, reconnect and refusals         | `src/board/sync.ts`, `record.ts`, `files.ts`, `line.ts`              |
+| How long a channel lives after its board is closed   | `src/board/session.ts`                                               |
+| Which board is open, its message box, "Draw on this" | `src/board/boards.ts`, `button.tsx`, `draw-on.tsx`                   |
+| Items to drawing elements and back                   | `src/board/structure.ts`, `scene.ts`, `hold.ts`                      |
+| The drawing surface, its tools and keys              | `src/board/canvas.tsx`, `bars.tsx`, `keys.ts`                        |
 
 A page loads `boards.ts`, `button.tsx`, `draw-on.tsx` and `line.ts`. All else,
 with the drawing component, loads when somebody opens a board. Do not import

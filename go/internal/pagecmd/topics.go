@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"cmp"
@@ -8,10 +8,10 @@ import (
 	"io"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 var errTopicUnknown = errors.New("COLAB_TOPIC_UNKNOWN")
@@ -113,7 +113,7 @@ func topicsStay(on *serve.Topics) string {
 func (c *command) topicOn(ctx context.Context, selector, topic string) (string, string, error) {
 	id, err := c.pageID(ctx, selector)
 	if err != nil {
-		if colabmodel.ValidGeneratedID(selector) && colabmodel.ValidGeneratedID(topic) {
+		if pagemodel.ValidGeneratedID(selector) && pagemodel.ValidGeneratedID(topic) {
 			return selector, topic, nil
 		}
 		return "", "", err
@@ -125,7 +125,7 @@ func (c *command) topicOn(ctx context.Context, selector, topic string) (string, 
 			return err
 		}
 		blocks, _ := v.Content["blocks"].(object)
-		for block, code := range colabschema.TopicCodes(blocks) {
+		for block, code := range pageschema.TopicCodes(blocks) {
 			if strings.EqualFold(topic, code) || block == topic || len(topic) >= 8 && strings.HasPrefix(block, topic) {
 				found = append(found, block)
 			}
@@ -135,7 +135,7 @@ func (c *command) topicOn(ctx context.Context, selector, topic string) (string, 
 	if err != nil {
 		return "", "", err
 	}
-	if len(found) == 0 && colabmodel.ValidGeneratedID(topic) {
+	if len(found) == 0 && pagemodel.ValidGeneratedID(topic) {
 		found = append(found, topic) // the line may be deleted
 	}
 	if len(found) != 1 {

@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 const maxLegacyProjects = 1000 // Native Colab's legacy page bound.
@@ -230,28 +230,28 @@ func historicalStatementPage(raw []byte) string {
 		}
 		return decoded
 	}
-	header, err := colabmodel.DecodeStatementHeader(decode("statement", 1024))
+	header, err := pagemodel.DecodeStatementHeader(decode("statement", 1024))
 	if err != nil {
 		return ""
 	}
-	payload := decode("payload", colabmodel.MaxStatementPayloadBytes)
+	payload := decode("payload", pagemodel.MaxStatementPayloadBytes)
 	if sha256.Sum256(payload) != header.PayloadDigest {
 		return ""
 	}
-	value, err := colabmodel.DecodeStatementPayload(header.Operation, payload)
+	value, err := pagemodel.DecodeStatementPayload(header.Operation, payload)
 	if err != nil {
 		return ""
 	}
 	switch p := value.(type) {
-	case colabmodel.StatementEpochAdvance:
+	case pagemodel.StatementEpochAdvance:
 		return p.PageID
-	case colabmodel.StatementPageShare:
+	case pagemodel.StatementPageShare:
 		return p.PageID
-	case colabmodel.StatementPageHistory:
+	case pagemodel.StatementPageHistory:
 		return p.PageID
-	case colabmodel.StatementRetention:
+	case pagemodel.StatementRetention:
 		return p.PageID
-	case colabmodel.StatementPage:
+	case pagemodel.StatementPage:
 		return p.PageID
 	default:
 		return ""
@@ -261,12 +261,12 @@ func historicalStatementPage(raw []byte) string {
 // TodoNumbers only discloses labels already issued for the requested
 // page and blocks. A caller cannot reserve numbers by guessing block IDs.
 func (s *Store) TodoNumbers(ctx context.Context, key *Keyring, page string, blocks []string) (map[string]string, error) {
-	if !colabmodel.ValidGeneratedID(page) || blocks == nil || len(blocks) > 2048 {
+	if !pagemodel.ValidGeneratedID(page) || blocks == nil || len(blocks) > 2048 {
 		return nil, ErrInvalid
 	}
 	seen := map[string]bool{}
 	for _, id := range blocks {
-		if !colabmodel.ValidGeneratedID(id) || seen[id] {
+		if !pagemodel.ValidGeneratedID(id) || seen[id] {
 			return nil, ErrInvalid
 		}
 		seen[id] = true
@@ -319,7 +319,7 @@ func allocateTodos(ctx context.Context, tx *sql.Tx, page string, blocks []string
 		return err
 	}
 	for _, id := range blocks {
-		if !colabmodel.ValidGeneratedID(id) {
+		if !pagemodel.ValidGeneratedID(id) {
 			return ErrInvalid
 		}
 		if err := allocateWorkNumber(ctx, tx, page+":"+id, project); err != nil {

@@ -1,9 +1,9 @@
-package colabschema
+package pageschema
 
 import (
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 func validProjectionAgent(value any) bool {
@@ -12,7 +12,7 @@ func validProjectionAgent(value any) bool {
 		return false
 	}
 	id, ok := owner["id"].(string)
-	return ok && colabmodel.ValidCoreID(id) && validPublisherLabel(owner["name"])
+	return ok && pagemodel.ValidCoreID(id) && validPublisherLabel(owner["name"])
 }
 
 func validPageWorkField(key string, value any) bool {

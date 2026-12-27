@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"crypto/sha256"
@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 // page check validates reference grammar alone; with --page, references to
@@ -187,10 +187,10 @@ func TestPatchRetryRequiresConfirmedStaleBase(t *testing.T) {
 		attempts int
 	}{
 		{false, serve.ErrStaleBase, 4}, {true, serve.ErrStaleBase, 1},
-		{false, colabstore.ErrConflict, 1}, {false, serve.ErrUnavailable, 1}, {false, errPatchConflict, 1},
+		{false, spacestore.ErrConflict, 1}, {false, serve.ErrUnavailable, 1}, {false, errPatchConflict, 1},
 	} {
 		seen := map[string]bool{}
-		_, _, err := publishPatch(t.Context(), tc.guarded, func(op string) (*colabstore.Outcome, error) {
+		_, _, err := publishPatch(t.Context(), tc.guarded, func(op string) (*spacestore.Outcome, error) {
 			if seen[op] {
 				t.Fatal("reused rejected operation")
 			}
@@ -231,14 +231,14 @@ func TestPatchReevaluatesAfterConcurrentPublication(t *testing.T) {
 				}
 			}()
 			attempts := 0
-			op, out, err := publishPatch(ctx, tc.guarded, func(op string) (*colabstore.Outcome, error) {
+			op, out, err := publishPatch(ctx, tc.guarded, func(op string) (*spacestore.Outcome, error) {
 				attempts++
 				return serve.Publish(ctx, c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
 					next, err := replaceAnchors(v.Content["html"].(string), []string{"Draft"}, []string{"Final"})
 					if err != nil {
 						return nil, err
 					}
-					prepared, err := o.PrepareContent(ctx, v, w, op, colabdecoder.ContentEdit{Source: next})
+					prepared, err := o.PrepareContent(ctx, v, w, op, pagedecoder.ContentEdit{Source: next})
 					if err == nil && attempts == 1 {
 						// A second CLI commits after this snapshot was signed, before
 						// the socket receives it. No scheduler or timing assumptions.

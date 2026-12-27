@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"slices"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // AgentContent is the content of a new page for an agent.
@@ -61,7 +61,7 @@ func (v *View) undiscussed() bool {
 	for _, roots := range v.Own {
 		for root, records := range roots {
 			all, ok := records.(Object)
-			if !ok || !slices.Contains(colabschema.OwnRoots, root) {
+			if !ok || !slices.Contains(pageschema.OwnRoots, root) {
 				return false
 			}
 			for _, record := range all {
@@ -85,7 +85,7 @@ func (o *Owner) RestoreAgentPage(ctx context.Context, v *View, operation string)
 	return o.agentTransition(ctx, v, operation, "page.unarchive", o.Store.RestoreAgentPage)
 }
 
-func (o *Owner) agentTransition(ctx context.Context, v *View, operation, action string, commit func(context.Context, *colabstore.Keyring, *colabstore.PageSnapshot, *colabmodel.StatementEnvelope, string) ([]byte, error)) ([]byte, error) {
+func (o *Owner) agentTransition(ctx context.Context, v *View, operation, action string, commit func(context.Context, *spacestore.Keyring, *spacestore.PageSnapshot, *pagemodel.StatementEnvelope, string) ([]byte, error)) ([]byte, error) {
 	a := v.snapshot.Authority
 	raw, err := json.Marshal(Object{"pageId": a.Page})
 	if err != nil {

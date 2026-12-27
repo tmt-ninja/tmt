@@ -1,6 +1,6 @@
 //go:build colabshare
 
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharehost"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharehost"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
 )
 
 // standIn is Cloudflare as the commands see it: what the tool was given, and what

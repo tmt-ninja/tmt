@@ -16,7 +16,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // ErrUnreachable reports a service that did not answer. Whether it did what was
@@ -182,7 +182,7 @@ func (w Workspace) list(ctx context.Context) (answer there, err error) {
 func (w Workspace) GuestsRefused(ctx context.Context) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	r, err := http.NewRequestWithContext(ctx, http.MethodGet, w.Address+"/api/guest/"+colabmodel.NewGeneratedID(), nil)
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, w.Address+"/api/guest/"+pagemodel.NewGeneratedID(), nil)
 	if err != nil {
 		return false, err
 	}
@@ -412,7 +412,7 @@ func (w Workspace) Fetch(ctx context.Context, p Page) (*Home, error) {
 		return nil, errors.Join(ErrUnreachable, err)
 	}
 	for _, f := range home.Files {
-		if !colabmodel.ValidGeneratedID(f.ID) {
+		if !pagemodel.ValidGeneratedID(f.ID) {
 			return nil, ErrUnreachable
 		}
 	}
@@ -421,7 +421,7 @@ func (w Workspace) Fetch(ctx context.Context, p Page) (*Home, error) {
 
 // Download reads one file of a page.
 func (w Workspace) Download(ctx context.Context, p Page, f File) ([]byte, error) {
-	data, err := w.ask(ctx, http.MethodGet, "pages/"+p.Remote+"/files/"+f.ID, "", nil, publish, colabmodel.AttachmentPlaintextBytes)
+	data, err := w.ask(ctx, http.MethodGet, "pages/"+p.Remote+"/files/"+f.ID, "", nil, publish, pagemodel.AttachmentPlaintextBytes)
 	sum := sha256.Sum256(data)
 	if err == nil && (uint64(len(data)) != f.Bytes || f.SHA256 != hex.EncodeToString(sum[:])) {
 		err = fmt.Errorf("%w: a file came in part or changed", ErrUnreachable)

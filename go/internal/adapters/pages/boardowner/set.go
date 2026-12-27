@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // Set has the owners of a space's boards.
@@ -46,7 +46,7 @@ func (s *Set) Join(ctx context.Context, page, conversation string, sub Sub, fres
 }
 
 // View is a conversation's board now. It is never changed.
-func (s *Set) View(ctx context.Context, page, conversation string) (colabschema.Board, uint64, error) {
+func (s *Set) View(ctx context.Context, page, conversation string) (pageschema.Board, uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := s.open(ctx, name(page, conversation))
@@ -249,7 +249,7 @@ func (s *Set) Check(ctx context.Context) ([]string, error) {
 }
 
 // Hold keeps the boards as they are now, to copy them.
-func (s *Set) Hold(ctx context.Context) (*colabstore.Moment, pagestore.KeyFile, error) {
+func (s *Set) Hold(ctx context.Context) (*spacestore.Moment, pagestore.KeyFile, error) {
 	return s.store.Hold(ctx)
 }
 

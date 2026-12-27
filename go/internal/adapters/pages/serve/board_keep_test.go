@@ -4,17 +4,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 func (f *fixture) ownedBy(t *testing.T, pageID string, owner object) {
 	t.Helper()
 	must(t, nativePage{f.Server}.commit(t.Context(), pageID, func(v *page.View) (*page.Publication, error) {
-		edit := colabdecoder.ContentEdit{Structured: object{"kind": "workfields", "action": "page.set", "body": object{"owner": owner}}}
+		edit := pagedecoder.ContentEdit{Structured: object{"kind": "workfields", "action": "page.set", "body": object{"owner": owner}}}
 		attribute(edit.Structured, f.local.ID)
-		return f.owner.PrepareContent(t.Context(), v, f.local, colabmodel.NewGeneratedID(), edit)
+		return f.owner.PrepareContent(t.Context(), v, f.local, pagemodel.NewGeneratedID(), edit)
 	}))
 }
 

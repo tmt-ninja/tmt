@@ -6,11 +6,11 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/boardowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/boardowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // The page of a kept whiteboard is exported with the board. Only the serve reads
@@ -33,11 +33,11 @@ type boardExported struct {
 
 func (s *Server) exportBoard(ctx context.Context, body []byte) (any, error) {
 	var r boardExportRequest
-	if strict(body, &r) != nil || r.Version != 1 || !colabmodel.ValidGeneratedID(r.Page) || r.File != "" && !boardFileID.MatchString(r.File) {
-		return nil, colabstore.ErrInvalid
+	if strict(body, &r) != nil || r.Version != 1 || !pagemodel.ValidGeneratedID(r.Page) || r.File != "" && !boardFileID.MatchString(r.File) {
+		return nil, spacestore.ErrInvalid
 	}
 	out, err := s.readKept(ctx, r)
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	if errors.As(err, &refused) || errors.Is(err, boardowner.ErrNoFile) {
 		err = codedError{404, "COLAB_STATE_MISSING", err}
 	}
@@ -98,9 +98,9 @@ func ExportBoard(ctx context.Context, root, id string) (*page.ExportBoard, error
 		if err != nil {
 			return nil, err
 		}
-		raw, ok := colabmodel.Binary(picture.Bytes, boardowner.FileBytes)
+		raw, ok := pagemodel.Binary(picture.Bytes, boardowner.FileBytes)
 		if !ok || boardowner.FileID(raw) != file {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		board.Pictures[file] = page.ExportPicture{Kind: picture.Kind, Bytes: raw}
 	}

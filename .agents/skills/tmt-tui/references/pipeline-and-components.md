@@ -61,7 +61,7 @@ Maintained module reference. Commands and admitted spellings are in [development
    intersect visible buffer clips, omit zero areas and resolve in reverse paint
    order.
 
-Pages uses a TypeScript renderer. Its [frozen Rust fixture](../../../../extensions/tmt-colab/typescript/app/terminal-frame-assets/terminal-frame.json)
+Pages uses a TypeScript renderer. Its [frozen Rust fixture](../../../../extensions/tmt-page/typescript/app/terminal-frame-assets/terminal-frame.json)
 pins the registry, grid and error bytes for the recorded inputs. Check width changes in both
 Go and TypeScript against the fixture. See [Pages verification](../../tmt-colab/references/design-systems.md).
 

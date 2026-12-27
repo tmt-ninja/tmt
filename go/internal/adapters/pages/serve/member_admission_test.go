@@ -19,8 +19,8 @@ import (
 	"github.com/coder/websocket"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/mount"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/session"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // memberSessions supplies already authenticated principals at Remote's
@@ -117,7 +117,7 @@ func memberFixture(t *testing.T) (*memberMount, *httptest.Server, string) {
 	principal := func(cookie string, n, member int, kind, device string) {
 		sessions["tmt_door="+cookie] = session.Admitted{Session: session.NewState(time.Now), Context: session.DeviceContext{
 			DeviceID: id(n), Origin: origin, GrantRevision: 1, Kind: device, Name: cookie,
-			PublicKey: colabmodel.SigningPublicKey([32]byte{byte(n)}),
+			PublicKey: pagemodel.SigningPublicKey([32]byte{byte(n)}),
 			MemberID:  id(member), MemberKind: kind, MemberRole: "user",
 		}}
 	}
@@ -181,9 +181,9 @@ func (f *memberMount) memberProbe(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch action {
 	case "comment", "answer":
-		err = p.admitAppend(r.Context(), p.scope, colabstore.Own)
+		err = p.admitAppend(r.Context(), p.scope, spacestore.Own)
 	case "content":
-		err = p.admitAppend(r.Context(), p.scope, colabstore.Content)
+		err = p.admitAppend(r.Context(), p.scope, spacestore.Content)
 	default:
 		err = p.admitFrame(r.Context(), frame{scope: p.scope, Type: action})
 	}
@@ -238,8 +238,8 @@ func (f *memberMount) memberProbe(w http.ResponseWriter, r *http.Request) {
 func TestMemberGrantCannotOverridePagePolicy(t *testing.T) {
 	f := start(t)
 	f.create(t)
-	pub := colabmodel.SigningPublicKey([32]byte{13})
-	p := &peer{server: f.Server, device: colabstore.DeviceContext{
+	pub := pagemodel.SigningPublicKey([32]byte{13})
+	p := &peer{server: f.Server, device: spacestore.DeviceContext{
 		ID: id(13), Kind: "browser", Origin: "https://team.example", Revision: 1,
 		PublicKey: encode(pub[:]), MemberID: id(71), MemberKind: "person", MemberRole: "owner", Owner: true,
 	}}
@@ -250,21 +250,21 @@ func TestMemberGrantCannotOverridePagePolicy(t *testing.T) {
 			t.Fatalf("%s: got %v, want %v", op, err, want)
 		}
 	}
-	check("hello", colabstore.ErrDenied) // No grant provider in the shipped serve.
+	check("hello", spacestore.ErrDenied) // No grant provider in the shipped serve.
 	p.pageRole = func(context.Context, string, string) (string, error) { return "editor", context.Canceled }
 	check("save", context.Canceled)
 	p.pageRole = func(context.Context, string, string) (string, error) { return "owner", nil }
-	check("hello", colabstore.ErrDenied)
+	check("hello", spacestore.ErrDenied)
 	p.pageRole = func(context.Context, string, string) (string, error) { return "editor", nil }
 	check("save", nil)
-	check("compact", colabstore.ErrDenied)
+	check("compact", spacestore.ErrDenied)
 	f.manage(t, "page.archive", object{"pageId": id(1)})
 	check("hello", nil)
-	check("save", colabstore.ErrDenied)
+	check("save", spacestore.ErrDenied)
 	f.manage(t, "page.unarchive", object{"pageId": id(1)})
 	check("save", nil)
 	f.manage(t, "page.delete", object{"pageId": id(1)})
-	check("hello", colabstore.ErrDenied)
+	check("hello", spacestore.ErrDenied)
 }
 
 func TestTwoMembersOverHTTPS(t *testing.T) {

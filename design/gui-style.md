@@ -607,7 +607,7 @@ The small input at a selection or an item: annotation, follow-up, quick reply.
   that message only. Unknown
   names stay plain text, ambiguous names block Send until chosen or removed, fuzzy
   matches never select, and mention completion preserves the surrounding text and caret.
-  The [browser discussion contract](../extensions/tmt-colab/contracts/colab-v1.md#inline-annotation-conversations-1587)
+  The [browser discussion contract](../extensions/tmt-page/contracts/colab-v1.md#inline-annotation-conversations-1587)
   owns binding, the eight-recipient fan-out, offline handling and failure rules.
 - Enter submits the parent's current message action; Shift+Enter adds a line, Esc
   closes the innermost candidate list before the composer. Typed text and the selected
@@ -794,7 +794,7 @@ resolved. Discussion shows the selected thread, its position, previous and next 
 Resolve or Reopen text and the reply composer. A resolution by an agent is announced when observed.
 Inline thread references show the admitted thread number and quote excerpt; activation opens its
 discussion and selects the passage. Missing, deleted and Chat references show "Thread not found".
-The [Colab contract](../extensions/tmt-colab/contracts/colab-v1.md#own-stream-discussion-records-1427) owns the
+The [Colab contract](../extensions/tmt-page/contracts/colab-v1.md#own-stream-discussion-records-1427) owns the
 markup and behavior; shared component metrics remain owned by the [browser leaf](browser-ui/README.md).
 
 ## Interaction rules

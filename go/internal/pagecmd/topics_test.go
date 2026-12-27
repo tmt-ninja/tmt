@@ -1,11 +1,11 @@
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
 )
 
 // A person who deletes a page hears how many archived topics stay, and where.

@@ -7,12 +7,12 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // A tab that shows a page of the page store joins it on its page socket: it
@@ -50,9 +50,9 @@ func (p *peer) leavePage() {
 }
 
 func (p *peer) joinPage(ctx context.Context, f frame) error {
-	from, ok := colabmodel.Decimal(f.From, true)
-	if !ok || f.Writer != "" && !colabmodel.ValidGeneratedID(f.Writer) || (f.Writer == "") != (p.reader != "") || p.scope != f.scope {
-		return colabstore.ErrInvalid
+	from, ok := pagemodel.Decimal(f.From, true)
+	if !ok || f.Writer != "" && !pagemodel.ValidGeneratedID(f.Writer) || (f.Writer == "") != (p.reader != "") || p.scope != f.scope {
+		return spacestore.ErrInvalid
 	}
 	p.leavePage()
 	none := func() error { return p.sendWhole(f.scope, "page-joined", pageJoined{}) }
@@ -66,7 +66,7 @@ func (p *peer) joinPage(ctx context.Context, f frame) error {
 	}
 	now := time.Now()
 	owner, err := s.owner.Pages.Open(ctx, f.Page, now)
-	if errors.Is(err, colabpage.ErrNoPage) || errors.Is(err, pageowner.ErrStopped) {
+	if errors.Is(err, pagerecord.ErrNoPage) || errors.Is(err, pageowner.ErrStopped) {
 		return none()
 	}
 	if err != nil {
@@ -111,19 +111,19 @@ func (p *peer) joinPage(ctx context.Context, f frame) error {
 // with everyone's, or a refusal that leaves the number free.
 func (p *peer) changePage(ctx context.Context, f frame) error {
 	if p.joined.sub == nil || p.scope != f.scope {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	raw, err := p.parts.take(f.Change, f.Index, f.Count, f.Bytes, p.end)
 	if err != nil || raw == nil {
 		return err
 	}
 	if !p.server.admit() {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	defer p.server.admitted.Done()
 	c, err := sharepage.PageChange(raw)
 	if err != nil {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	if p.device.RemoteOwner() {
 		err = remoteOwnerChange(c)
@@ -154,21 +154,21 @@ var errComeBack = errors.New("the tab has to join again")
 
 // changeRefused is the answer to a change that was not stored, or an error that
 // ends the connection.
-func (s *Server) changeRefused(c colabschema.PageChange, err error) (object, error) {
-	var refused *colabschema.BlockRefused
+func (s *Server) changeRefused(c pageschema.PageChange, err error) (object, error) {
+	var refused *pageschema.BlockRefused
 	refusal := object{"number": number(c.Number), "code": "COLAB_UNAVAILABLE"}
 	switch {
 	case errors.As(err, &refused):
 		refusal["code"], refusal["message"] = refused.Code, refused.Error()
 	case errors.Is(err, pageowner.ErrTooOld), errors.Is(err, pageowner.ErrClosed), errors.Is(err, pageowner.ErrUnknown):
 		return nil, errComeBack
-	case errors.Is(err, colabstore.ErrDenied), errors.Is(err, pageowner.ErrDenied):
-		return nil, colabstore.ErrDenied
-	case errors.Is(err, colabschema.ErrInvalid), errors.Is(err, colabschema.ErrDelta), errors.Is(err, colabschema.ErrAttachment), errors.Is(err, pageowner.ErrOther):
+	case errors.Is(err, spacestore.ErrDenied), errors.Is(err, pageowner.ErrDenied):
+		return nil, spacestore.ErrDenied
+	case errors.Is(err, pageschema.ErrInvalid), errors.Is(err, pageschema.ErrDelta), errors.Is(err, pageschema.ErrAttachment), errors.Is(err, pageowner.ErrOther):
 		refusal["code"] = "COLAB_INVALID"
-	case errors.Is(err, colabstore.ErrCapacity):
+	case errors.Is(err, spacestore.ErrCapacity):
 		refusal["code"] = "COLAB_CAPACITY"
-	case errors.Is(err, colabpage.ErrFrozen):
+	case errors.Is(err, pagerecord.ErrFrozen):
 		refusal["code"] = shareFrozen
 	case errors.Is(err, pageowner.ErrShared):
 		refusal["code"] = sharedCode
@@ -189,11 +189,11 @@ type earlierAnswer struct {
 // earlierContent answers what a block said before, or which blocks were
 // deleted. The number only tells the tab which question this answers.
 func (p *peer) earlierContent(ctx context.Context, f frame) error {
-	if _, ok := colabmodel.Decimal(f.Number, false); !ok || f.Block != "" && !colabmodel.ValidGeneratedID(f.Block) {
-		return colabstore.ErrInvalid
+	if _, ok := pagemodel.Decimal(f.Number, false); !ok || f.Block != "" && !pagemodel.ValidGeneratedID(f.Block) {
+		return spacestore.ErrInvalid
 	}
 	if p.joined.sub == nil || p.scope != f.scope {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	var err error
 	answer, now := earlierAnswer{Number: f.Number}, uint64(time.Now().UnixMilli())
@@ -207,7 +207,7 @@ func (p *peer) earlierContent(ctx context.Context, f frame) error {
 		p.end() // it comes back and asks again
 		return nil
 	case errors.Is(err, pageowner.ErrDenied):
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	case err != nil:
 		p.server.owner.Pages.Report(err)
 	}

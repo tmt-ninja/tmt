@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 func picture(size int) []byte {
@@ -102,7 +102,7 @@ func TestAPictureGoesOnceNothingNamesIt(t *testing.T) {
 	if ann.has(unused) || !ann.has(id) {
 		t.Fatal("a deleted thing lost its picture, or an unused one stays")
 	}
-	tend(start + colabpage.KeptFor + 1)
+	tend(start + pagerecord.KeptFor + 1)
 	if ann.has(id) {
 		t.Fatal("the picture outlived what it was on")
 	}
@@ -115,7 +115,7 @@ func TestAFullBoardKeepsThePicturesItShows(t *testing.T) {
 	set := openSet(t, filepath.Join(t.TempDir(), "data"))
 	defer set.Close()
 	ann, _ := set.tab(t, "ann", 0)
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	if _, err := ann.adds(picture(FileBytes+1), start); !errors.As(err, &refused) || refused.Code != "COLAB_CAPACITY" {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestAFullBoardKeepsThePicturesItShows(t *testing.T) {
 
 func missing(t *testing.T, err error) {
 	t.Helper()
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	if !errors.As(err, &refused) || refused.Code != "COLAB_STATE_MISSING" {
 		t.Fatal(err)
 	}

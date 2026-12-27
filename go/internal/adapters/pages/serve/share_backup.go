@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
 )
 
 // BackupShare copies the folder of a share service into a new one, which a
@@ -100,7 +100,7 @@ func holdShare(ctx context.Context, from, folder string) error {
 	if err := refuseSpace(from); err != nil {
 		return err
 	}
-	m, err := colabstore.HoldFile(ctx, filepath.Join(from, "colab", pagestore.DatabaseName))
+	m, err := spacestore.HoldFile(ctx, filepath.Join(from, "colab", pagestore.DatabaseName))
 	if err != nil {
 		return err
 	}

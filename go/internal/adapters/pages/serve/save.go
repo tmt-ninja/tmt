@@ -5,13 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagecheck"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"log"
 	"sort"
 	"strings"
@@ -21,7 +21,7 @@ import (
 
 func digest(raw []byte) string { sum := sha256.Sum256(raw); return encode(sum[:]) }
 
-func (p *peer) saveResult(f frame, out *colabstore.Outcome) object {
+func (p *peer) saveResult(f frame, out *spacestore.Outcome) object {
 	op := f.Operation
 	result := object{"operationId": op, "state": "absent"}
 	if out != nil {
@@ -56,8 +56,8 @@ func (save pendingSave) result(op string) object {
 
 func (p *peer) saveStatus(ctx context.Context, f frame) error {
 	s := p.server
-	if !colabmodel.ValidGeneratedID(f.Operation) {
-		return colabstore.ErrInvalid
+	if !pagemodel.ValidGeneratedID(f.Operation) {
+		return spacestore.ErrInvalid
 	}
 	s.gate.Lock()
 	sc, pending := s.pending[f.Operation]
@@ -94,17 +94,17 @@ func (p *peer) saveStatus(ctx context.Context, f frame) error {
 func validSource(raw []byte) bool { return utf8.Valid(raw) && len(raw) <= 2<<20 }
 
 func (p *peer) save(ctx context.Context, f frame, raw []byte) error {
-	if base, ok := colabmodel.Binary(f.BaseHash, sha256.Size); !ok || len(base) != sha256.Size {
-		return colabstore.ErrInvalid
+	if base, ok := pagemodel.Binary(f.BaseHash, sha256.Size); !ok || len(base) != sha256.Size {
+		return spacestore.ErrInvalid
 	}
 	if !validSource(raw) || digest(raw) != f.SourceHash {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
-	edit := colabdecoder.ContentEdit{Source: string(raw)}
+	edit := pagedecoder.ContentEdit{Source: string(raw)}
 	if f.Attachments != nil {
-		change, err := colabmodel.ParseDocumentAttachmentChange(f.Attachments)
+		change, err := pagemodel.ParseDocumentAttachmentChange(f.Attachments)
 		if err != nil || change.Validate(sha256.Sum256(raw)) != nil {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 		edit.Attachments = &change
 	}
@@ -113,21 +113,21 @@ func (p *peer) save(ctx context.Context, f frame, raw []byte) error {
 
 // Browser saves and structured mutations use the same owner writer, durable
 // operation lookup, drain admission and final device check.
-func (p *peer) publish(ctx context.Context, f frame, edit colabdecoder.ContentEdit) error {
-	if !colabmodel.ValidGeneratedID(f.Operation) {
-		return colabstore.ErrInvalid
+func (p *peer) publish(ctx context.Context, f frame, edit pagedecoder.ContentEdit) error {
+	if !pagemodel.ValidGeneratedID(f.Operation) {
+		return spacestore.ErrInvalid
 	}
 	s := p.server
 	send := func(result object) error { return p.send(f.scope, f.Type+"result", result) }
 	s.gate.Lock()
 	if s.draining {
 		s.gate.Unlock()
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	if sc, pending := s.pending[f.Operation]; pending {
 		s.gate.Unlock()
 		if sc.scope != f.scope {
-			return colabstore.ErrConflict
+			return spacestore.ErrConflict
 		}
 		return send(sc.result(f.Operation))
 	}
@@ -158,12 +158,12 @@ func (p *peer) publish(ctx context.Context, f frame, edit colabdecoder.ContentEd
 	if f.Type == "metadata" && f.Action == "template.set" {
 		// The command line takes this lock before it asks for a write, so it
 		// comes before the write lock here too. It is held until the commit.
-		lock, err := colabstore.AcquireTemplateLock(ctx, s.root)
+		lock, err := spacestore.AcquireTemplateLock(ctx, s.root)
 		if err != nil {
 			return reply(object{"operationId": f.Operation, "state": "rejected", "code": contentCode(err)})
 		}
 		defer lock.Close()
-		epoch, _ := colabmodel.Decimal(f.Epoch, false)
+		epoch, _ := pagemodel.Decimal(f.Epoch, false)
 		if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
 			return err
 		}
@@ -207,7 +207,7 @@ func concernsOnePage(f frame) bool {
 // publishPage prepares an edit of one page while other pages are written, and
 // takes the write lock to commit it. If anything else changed the page in
 // between, the edit is prepared once more, now under the write lock.
-func (p *peer) publishPage(ctx context.Context, f frame, edit colabdecoder.ContentEdit, reply func(object) error) error {
+func (p *peer) publishPage(ctx context.Context, f frame, edit pagedecoder.ContentEdit, reply func(object) error) error {
 	s := p.server
 	defer s.edits.lock(f.Page)()
 	e, err := p.prepareEdit(ctx, f, edit, reply)
@@ -230,7 +230,7 @@ func (p *peer) publishPage(ctx context.Context, f frame, edit colabdecoder.Conte
 
 // preparedEdit is a signed edit of the page as view shows it.
 type preparedEdit struct {
-	edit      colabdecoder.ContentEdit
+	edit      pagedecoder.ContentEdit
 	view      *page.View
 	pub       *page.Publication
 	merged    bool
@@ -244,9 +244,9 @@ func contentCode(err error) string {
 	switch {
 	case errors.As(err, &refused):
 		return refused.Error()
-	case errors.Is(err, colabstore.ErrSpaceFull):
+	case errors.Is(err, spacestore.ErrSpaceFull):
 		return spaceFull
-	case errors.Is(err, colabstore.ErrCapacity):
+	case errors.Is(err, spacestore.ErrCapacity):
 		return "COLAB_CAPACITY"
 	case errors.Is(err, page.ErrTeamTaken):
 		return "COLAB_TEAM_TAKEN"
@@ -254,7 +254,7 @@ func contentCode(err error) string {
 		return sharedCode
 	case errors.Is(err, pageowner.ErrTopic):
 		return topicCode
-	case errors.Is(err, colabdecoder.ErrInvalidInput), errors.Is(err, page.ErrInvalid), errors.Is(err, colabschema.ErrInvalid):
+	case errors.Is(err, pagedecoder.ErrInvalidInput), errors.Is(err, page.ErrInvalid), errors.Is(err, pageschema.ErrInvalid):
 		return "COLAB_INVALID"
 	}
 	return "COLAB_UNAVAILABLE"
@@ -262,11 +262,11 @@ func contentCode(err error) string {
 
 // wholeText writes all of a page, as its owner has it.
 func (s *Server) wholeText(ctx context.Context, v *page.View, content object) (*page.Publication, error) {
-	return s.owner.PrepareContent(ctx, v, s.local, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Structured: object{"kind": "content", "action": "page.write-back", "body": content}})
+	return s.owner.PrepareContent(ctx, v, s.local, pagemodel.NewGeneratedID(), pagedecoder.ContentEdit{Structured: object{"kind": "content", "action": "page.write-back", "body": content}})
 }
 
 // publishLocked requires the write lock.
-func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.ContentEdit, reply func(object) error) error {
+func (p *peer) publishLocked(ctx context.Context, f frame, edit pagedecoder.ContentEdit, reply func(object) error) error {
 	defer p.server.pause(f.Page)()
 	e, err := p.prepareEdit(ctx, f, edit, reply)
 	if e == nil {
@@ -290,13 +290,13 @@ func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.Con
 
 // prepareEdit signs the edit against the page as it is now. Without one it has
 // answered the request already, or failed.
-func (p *peer) prepareEdit(ctx context.Context, f frame, edit colabdecoder.ContentEdit, reply func(object) error) (*preparedEdit, error) {
+func (p *peer) prepareEdit(ctx context.Context, f frame, edit pagedecoder.ContentEdit, reply func(object) error) (*preparedEdit, error) {
 	s := p.server
 	answer := func(result object) (*preparedEdit, error) { return nil, reply(result) }
 	reject := func(code string) (*preparedEdit, error) {
 		return answer(object{"operationId": f.Operation, "state": "rejected", "code": code})
 	}
-	epoch, _ := colabmodel.Decimal(f.Epoch, false)
+	epoch, _ := pagemodel.Decimal(f.Epoch, false)
 	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
 		return nil, err
 	}
@@ -305,7 +305,7 @@ func (p *peer) prepareEdit(ctx context.Context, f frame, edit colabdecoder.Conte
 		log.Printf("colab: %v", err)
 		return reject("COLAB_UNAVAILABLE")
 	} else if changed {
-		return nil, colabstore.ErrStaleEpoch
+		return nil, spacestore.ErrStaleEpoch
 	}
 	old, err := s.owner.Store.Recorded(ctx, f.Space, f.Page, f.Epoch, s.local.ID, f.Operation)
 	if err != nil {
@@ -366,7 +366,7 @@ func (p *peer) prepareEdit(ctx context.Context, f frame, edit colabdecoder.Conte
 			if !ok {
 				return reject("COLAB_INVALID")
 			}
-			edit = colabdecoder.ContentEdit{Source: next}
+			edit = pagedecoder.ContentEdit{Source: next}
 		} else {
 			if err := s.resolveSelection(ctx, f.Action, body); err != nil {
 				return reject(err.Error())
@@ -390,7 +390,7 @@ func (p *peer) prepareEdit(ctx context.Context, f frame, edit colabdecoder.Conte
 		}
 	}
 	if f.Type == "blocks" {
-		edit.Receipt = &colabschema.BlockReceipt{}
+		edit.Receipt = &pageschema.BlockReceipt{}
 	}
 	var removed TemplateRow
 	if f.Action == "template.clear" {
@@ -422,12 +422,12 @@ func (p *peer) commitEdit(ctx context.Context, f frame, e *preparedEdit, reply f
 			return err
 		}
 	}
-	epoch, _ := colabmodel.Decimal(f.Epoch, false)
+	epoch, _ := pagemodel.Decimal(f.Epoch, false)
 	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
 		return err
 	}
 	var data []byte
-	var accepted colabstore.Accepted
+	var accepted spacestore.Accepted
 	var err error
 	if f.batch != nil {
 		data, accepted, err = s.owner.CommitBatch(ctx, e.pub, *f.batch)
@@ -437,9 +437,9 @@ func (p *peer) commitEdit(ctx context.Context, f frame, e *preparedEdit, reply f
 	if err != nil {
 		return err
 	}
-	var out colabstore.Outcome
+	var out spacestore.Outcome
 	if json.Unmarshal(data, &out) != nil {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	result := p.saveResult(f, &out)
 	if e.merged && out.Status == "committed" {
@@ -448,7 +448,7 @@ func (p *peer) commitEdit(ctx context.Context, f frame, e *preparedEdit, reply f
 	if e.edit.Receipt != nil && out.Status == "committed" {
 		result["receipt"] = e.edit.Receipt
 	}
-	if accepted != colabstore.New || out.Status != "committed" {
+	if accepted != spacestore.New || out.Status != "committed" {
 		return reply(result)
 	}
 	e.committed = true
@@ -494,7 +494,7 @@ func (s *Server) announce(ctx context.Context, p *page.Publication) {
 
 // announceUpdates includes the writer certificate needed by tabs that have
 // never seen this root's CLI device.
-func (s *Server) announceUpdates(ctx context.Context, m colabmodel.Manifest, updates []colabstore.Envelope, writer *colabmodel.CertificateChain, guest bool) {
+func (s *Server) announceUpdates(ctx context.Context, m pagemodel.Manifest, updates []spacestore.Envelope, writer *pagemodel.CertificateChain, guest bool) {
 	s.announceWritten(ctx)
 	s.sendUpdates(ctx, m, updates, writer, guest)
 }
@@ -509,7 +509,7 @@ func chainEntry(id string, chain []byte, guest bool) object {
 	return entry
 }
 
-func (s *Server) sendUpdates(ctx context.Context, m colabmodel.Manifest, updates []colabstore.Envelope, writer *colabmodel.CertificateChain, guest bool) {
+func (s *Server) sendUpdates(ctx context.Context, m pagemodel.Manifest, updates []spacestore.Envelope, writer *pagemodel.CertificateChain, guest bool) {
 	raw, err := writer.JSON()
 	if err != nil {
 		s.disconnect(m.PageID)

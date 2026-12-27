@@ -39,7 +39,7 @@
         "extensions/tmt-ops",
         "extensions/tmt-digest",
         "extensions/tmt-remote",
-        "extensions/tmt-colab",
+        "extensions/tmt-page",
         "go/cmd/tmt-driver-herdr",
         "go/internal/adapters/herdr"
       ],
@@ -130,7 +130,7 @@
     },
     "colab-app": {
       "releaseConsumers": ["tmt-page"],
-      "owns": ["extensions/tmt-colab/typescript/app"],
+      "owns": ["extensions/tmt-page/typescript/app"],
       "release": false
     },
     "browser-ui": {
@@ -144,7 +144,7 @@
       "releaseConsumers": ["tmt-page", "tmt-remote"]
     },
     "colab-client": {
-      "owns": ["extensions/tmt-colab/typescript/colab-client"],
+      "owns": ["extensions/tmt-page/typescript/colab-client"],
       "release": false,
       "releaseConsumers": ["tmt-page"]
     },
@@ -157,37 +157,37 @@
       "package": "tmt-page",
       "skills": true,
       "owns": [
-        "extensions/tmt-colab",
+        "extensions/tmt-page",
         "go/scripts/build-colab.sh",
-        "go/cmd/tmt-colab",
-        "go/internal/colabcmd",
-        "go/internal/colabmodel",
-        "go/internal/colabschema",
-        "go/internal/adapters/colab",
-        "go/internal/adapters/colabdecoder",
-        "go/internal/adapters/storage/colabstore"
+        "go/cmd/tmt-page",
+        "go/internal/pagecmd",
+        "go/internal/pagemodel",
+        "go/internal/pageschema",
+        "go/internal/adapters/pages",
+        "go/internal/adapters/pagedecoder",
+        "go/internal/adapters/storage/spacestore"
       ],
       "go": {
         "platforms": ["linux/amd64", "linux/arm64", "darwin/arm64"],
         "files": [
           "go/go.mod",
           "go/go.sum",
-          "go/internal/colabcmd/VERSION",
+          "go/internal/pagecmd/VERSION",
           "go/scripts/build-colab.sh",
           "design/systems/tmt-gui/generated/bundle.json",
-          "go/internal/colabcmd/templates/board.html",
-          "go/internal/colabcmd/templates/compare.html",
-          "go/internal/colabcmd/templates/gallery.html",
-          "go/internal/colabcmd/templates/report.html",
-          "go/internal/colabcmd/templates/review.html",
-          "go/internal/colabcmd/templates/starter.html",
+          "go/internal/pagecmd/templates/board.html",
+          "go/internal/pagecmd/templates/compare.html",
+          "go/internal/pagecmd/templates/gallery.html",
+          "go/internal/pagecmd/templates/report.html",
+          "go/internal/pagecmd/templates/review.html",
+          "go/internal/pagecmd/templates/starter.html",
           "go/internal/ops/testdata/board/home/tests/oracle.json",
           "go/internal/clistyle/theme.go",
           "go/scripts/go-native-artifact.sh",
           "go/scripts/archive/NATIVE-INSTALL.md",
           "LICENSE"
         ],
-        "commands": ["./cmd/tmt-colab"],
+        "commands": ["./cmd/tmt-page"],
         "closureOnly": ["go"]
       },
       "release": true,
@@ -277,9 +277,9 @@
       "consumers": ["native"],
       "why": "Native Pages embeds these app stylesheets in its public guidance asset, so CSS-only changes require Rust compilation and socket tests.",
       "paths": [
-        "extensions/tmt-colab/typescript/app/src/colab-header.css",
-        "extensions/tmt-colab/typescript/app/src/reader-style.css",
-        "extensions/tmt-colab/typescript/app/src/notice-card.css"
+        "extensions/tmt-page/typescript/app/src/colab-header.css",
+        "extensions/tmt-page/typescript/app/src/reader-style.css",
+        "extensions/tmt-page/typescript/app/src/notice-card.css"
       ]
     },
     {
@@ -340,9 +340,9 @@
         "typescript/scripts/bundled-license-policy.toml",
         "skills/**",
         "extensions/tmt-ops/**",
-        "go/cmd/tmt-colab/**",
-        "go/internal/colabmodel/**",
-        "go/internal/adapters/colab/**",
+        "go/cmd/tmt-page/**",
+        "go/internal/pagemodel/**",
+        "go/internal/adapters/pages/**",
         "go/cmd/tmt-remote/**",
         "go/internal/remotecmd/**",
         "go/internal/remoteprotocol/**",
@@ -417,13 +417,13 @@
       "why": "Pages embedded app build and entry/config inputs retain full native verification ahead of browser-only rules.",
       "paths": [
         ".github/workflows/page-browser.yml",
-        "extensions/tmt-colab/typescript/app/package.json",
-        "extensions/tmt-colab/typescript/app/vite.config.ts",
-        "extensions/tmt-colab/typescript/app/src/**-build.*",
-        "extensions/tmt-colab/typescript/app/src/main.*",
-        "extensions/tmt-colab/typescript/app/src/**-main.*",
-        "extensions/tmt-colab/typescript/app/src/**-entry.*",
-        "extensions/tmt-colab/typescript/app/**config.*"
+        "extensions/tmt-page/typescript/app/package.json",
+        "extensions/tmt-page/typescript/app/vite.config.ts",
+        "extensions/tmt-page/typescript/app/src/**-build.*",
+        "extensions/tmt-page/typescript/app/src/main.*",
+        "extensions/tmt-page/typescript/app/src/**-main.*",
+        "extensions/tmt-page/typescript/app/src/**-entry.*",
+        "extensions/tmt-page/typescript/app/**config.*"
       ]
     },
     {
@@ -431,33 +431,33 @@
       "consumers": [],
       "why": "Code quality always checks, tests and builds the app; the Pages component and native served selectors retain their independent coverage. Required native jobs do not read these browser sources.",
       "paths": [
-        "extensions/tmt-colab/typescript/app/src/**.ts",
-        "extensions/tmt-colab/typescript/app/src/**.tsx",
-        "extensions/tmt-colab/typescript/app/src/**.css",
-        "extensions/tmt-colab/typescript/app/test/**.ts",
-        "extensions/tmt-colab/typescript/app/test/**.tsx",
-        "extensions/tmt-colab/typescript/app/test/**.html",
-        "extensions/tmt-colab/typescript/app/e2e/**.ts",
-        "extensions/tmt-colab/typescript/app/acceptance/**.ts"
+        "extensions/tmt-page/typescript/app/src/**.ts",
+        "extensions/tmt-page/typescript/app/src/**.tsx",
+        "extensions/tmt-page/typescript/app/src/**.css",
+        "extensions/tmt-page/typescript/app/test/**.ts",
+        "extensions/tmt-page/typescript/app/test/**.tsx",
+        "extensions/tmt-page/typescript/app/test/**.html",
+        "extensions/tmt-page/typescript/app/e2e/**.ts",
+        "extensions/tmt-page/typescript/app/acceptance/**.ts"
       ]
     },
     {
       "id": "colab-renderer-generator",
       "consumers": [],
       "why": "Code quality app check/build always checks the generated renderer style.",
-      "paths": ["extensions/tmt-colab/scripts/generate-renderer-style.mjs"]
+      "paths": ["extensions/tmt-page/scripts/generate-renderer-style.mjs"]
     },
     {
       "id": "colab-contract-prose",
       "consumers": [],
       "why": "The Pages app unit tests in unconditional Code quality check shipped-skill error codes against this contract; no native job reads it. Contract vectors retain native verification.",
-      "paths": ["extensions/tmt-colab/contracts/colab-v1.md"]
+      "paths": ["extensions/tmt-page/contracts/colab-v1.md"]
     },
     {
       "id": "colab-qa-docs",
       "consumers": [],
       "why": "Markdown outlines for manual Pages QA; no build, native or browser job reads them, and Code quality checks their case numbers on every change (guarded by ci-scope.test.ts). Other files under qa/ stay unmapped.",
-      "paths": ["extensions/tmt-colab/qa/**.md"]
+      "paths": ["extensions/tmt-page/qa/**.md"]
     }
   ],
   "queueRules": [
@@ -478,11 +478,11 @@
       "tests": [],
       "why": "Lists, titles, counts and reports of two stores. Every other file there, also a new one, stays in queue-stores.",
       "paths": [
-        "go/internal/adapters/storage/colabstore/catalog.go",
-        "go/internal/adapters/storage/colabstore/cursor.go",
-        "go/internal/adapters/storage/colabstore/disk.go",
-        "go/internal/adapters/storage/colabstore/list.go",
-        "go/internal/adapters/storage/colabstore/page_names.go",
+        "go/internal/adapters/storage/spacestore/catalog.go",
+        "go/internal/adapters/storage/spacestore/cursor.go",
+        "go/internal/adapters/storage/spacestore/disk.go",
+        "go/internal/adapters/storage/spacestore/list.go",
+        "go/internal/adapters/storage/spacestore/page_names.go",
         "go/internal/adapters/storage/digesthistory/decisions.go",
         "go/internal/adapters/storage/digesthistory/report_reads.go",
         "go/internal/adapters/storage/digesthistory/rule_counts.go",
@@ -508,24 +508,24 @@
         "go/internal/adapters/storage/transactions.go",
         "go/internal/adapters/storage/read_only.go",
         "go/internal/adapters/storage/trial_*.go",
-        "go/internal/adapters/storage/colabstore/**",
+        "go/internal/adapters/storage/spacestore/**",
         "go/internal/adapters/storage/digesthistory/**",
         "go/internal/adapters/storage/remotestore/**",
         "go/internal/extstate/**",
         "go/internal/sqliteopen/**",
         "go/internal/adapters/userstate/**",
-        "go/internal/adapters/colab/pageowner/**",
-        "go/internal/adapters/colab/page/history.go",
-        "go/internal/adapters/colab/page/write_back.go",
-        "go/internal/adapters/colab/serve/backup.go",
-        "go/internal/adapters/colab/serve/share_backup.go",
-        "go/internal/adapters/colab/serve/page_move.go",
-        "go/internal/adapters/colab/serve/page_store.go",
-        "go/internal/adapters/colab/serve/page_switch.go",
-        "go/internal/adapters/colab/serve/storage.go",
-        "go/internal/adapters/colab/serve/rekey*.go",
-        "go/internal/adapters/colab/serve/idle_clean.go",
-        "go/internal/colabcmd/backup.go",
+        "go/internal/adapters/pages/pageowner/**",
+        "go/internal/adapters/pages/page/history.go",
+        "go/internal/adapters/pages/page/write_back.go",
+        "go/internal/adapters/pages/serve/backup.go",
+        "go/internal/adapters/pages/serve/share_backup.go",
+        "go/internal/adapters/pages/serve/page_move.go",
+        "go/internal/adapters/pages/serve/page_store.go",
+        "go/internal/adapters/pages/serve/page_switch.go",
+        "go/internal/adapters/pages/serve/storage.go",
+        "go/internal/adapters/pages/serve/rekey*.go",
+        "go/internal/adapters/pages/serve/idle_clean.go",
+        "go/internal/pagecmd/backup.go",
         "go/internal/ops/state.go"
       ]
     },
@@ -544,15 +544,15 @@
         "go/internal/remoteprotocol/**",
         "go/internal/remotecmd/access.go",
         "go/internal/remotecmd/members.go",
-        "go/internal/adapters/colab/shares/**",
-        "go/internal/adapters/colab/pagemcp/**",
-        "go/internal/adapters/colab/serve/guest*.go",
-        "go/internal/adapters/colab/serve/share*.go",
-        "go/internal/adapters/colab/serve/sharing*.go",
-        "go/internal/adapters/colab/serve/door.go",
-        "go/internal/adapters/colab/serve/routes.go",
-        "go/internal/adapters/colab/serve/assets.go",
-        "go/internal/colabcmd/share*.go",
+        "go/internal/adapters/pages/shares/**",
+        "go/internal/adapters/pages/pagemcp/**",
+        "go/internal/adapters/pages/serve/guest*.go",
+        "go/internal/adapters/pages/serve/share*.go",
+        "go/internal/adapters/pages/serve/sharing*.go",
+        "go/internal/adapters/pages/serve/door.go",
+        "go/internal/adapters/pages/serve/routes.go",
+        "go/internal/adapters/pages/serve/assets.go",
+        "go/internal/pagecmd/share*.go",
         "go/internal/cli/approve.go",
         "go/internal/cli/orch_job_approve.go",
         "go/internal/cli/evaluator.go",
@@ -592,9 +592,9 @@
         "go/internal/archtest/**",
         "go/internal/cli/**",
         "go/internal/clistyle/**",
-        "go/internal/colabcmd/**",
-        "go/internal/colabmodel/**",
-        "go/internal/colabschema/**",
+        "go/internal/pagecmd/**",
+        "go/internal/pagemodel/**",
+        "go/internal/pageschema/**",
         "go/internal/core/**",
         "go/internal/digestcmd/**",
         "go/internal/driverprotocol/**",
@@ -617,8 +617,8 @@
         "go/internal/wire/**",
         "go/internal/adapters/api/**",
         "go/internal/adapters/channel/**",
-        "go/internal/adapters/colab/**",
-        "go/internal/adapters/colabdecoder/**",
+        "go/internal/adapters/pages/**",
+        "go/internal/adapters/pagedecoder/**",
         "go/internal/adapters/config/**",
         "go/internal/adapters/delivery/**",
         "go/internal/adapters/digest/**",

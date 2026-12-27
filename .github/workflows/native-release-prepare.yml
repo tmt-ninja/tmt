@@ -118,7 +118,7 @@ jobs:
           set -euo pipefail
           go_args=()
           if [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then go_args=(--remote); fi
-          if [ "$PRODUCT" = page ] && [ -f go/internal/colabcmd/VERSION ]; then go_args=(--page); fi
+          if [ "$PRODUCT" = page ] && [ -f go/internal/pagecmd/VERSION ]; then go_args=(--page); fi
           if [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then go_args=(--ops); fi
           if [ "$PRODUCT" = digest ] && [ -f go/internal/digestcmd/VERSION ]; then go_args=(--digest); fi
           if [ "$PRODUCT" = driver-herdr ] && [ -f go/cmd/tmt-driver-herdr/VERSION ]; then go_args=(--driver-herdr); fi
@@ -250,8 +250,8 @@ jobs:
             version=$(cat go/VERSION)
           elif [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then
             version=$(cat go/internal/ops/VERSION)
-          elif [ "$PRODUCT" = page ] && [ -f go/internal/colabcmd/VERSION ]; then
-            version=$(cat go/internal/colabcmd/VERSION)
+          elif [ "$PRODUCT" = page ] && [ -f go/internal/pagecmd/VERSION ]; then
+            version=$(cat go/internal/pagecmd/VERSION)
           elif [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then
             version=$(cat go/internal/remotecmd/VERSION)
             echo "go-remote=true" >> "$GITHUB_OUTPUT"
@@ -275,7 +275,7 @@ jobs:
           # Bash 3.2 with nounset needs a guarded expansion for an empty CLI argument list.
           go_args=()
           if [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then go_args=(--remote); fi
-          if [ "$PRODUCT" = page ] && [ -f go/internal/colabcmd/VERSION ]; then go_args=(--page); fi
+          if [ "$PRODUCT" = page ] && [ -f go/internal/pagecmd/VERSION ]; then go_args=(--page); fi
           if [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then go_args=(--ops); fi
           if [ "$PRODUCT" = digest ] && [ -f go/internal/digestcmd/VERSION ]; then go_args=(--digest); fi
           if [ "$PRODUCT" = driver-herdr ] && [ -f go/cmd/tmt-driver-herdr/VERSION ]; then go_args=(--driver-herdr); fi
@@ -470,7 +470,7 @@ jobs:
         run: |
           corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match install --frozen-lockfile --ignore-scripts
           corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match build
-          mv ../extensions/tmt-colab/typescript/app/dist "$RUNNER_TEMP/colab-app"
+          mv ../extensions/tmt-page/typescript/app/dist "$RUNNER_TEMP/colab-app"
       - name: Set up Go for the rehearsal candidate
         if: inputs.product == 'cli' && hashFiles('release-source/go/internal/adapters/release/local_release.go') != ''
         uses: ./.github/actions/setup-go-toolchain
@@ -536,7 +536,6 @@ jobs:
             ' "$PRODUCT")
             if [ "$ships_skills" = true ]; then
               source_dir="tmt-$PRODUCT"
-              if [ "$PRODUCT" = page ]; then source_dir=tmt-colab; fi
               verification_args+=(--skills "extensions/$source_dir/skills")
             fi
             if [ "$PRODUCT" != driver-herdr ]; then

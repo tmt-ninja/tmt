@@ -1,4 +1,4 @@
-package colabdecoder
+package pagedecoder
 
 import (
 	"bufio"
@@ -8,7 +8,7 @@ import (
 	"strconv"
 
 	"github.com/reearth/ygo/crdt"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // Memory limit labels of the reply. The contract keeps the native names: on
@@ -115,7 +115,7 @@ func execute(request Request, limited bool) ([]byte, error) {
 		if err == nil {
 			merged, err = canonicalUpdate(merged)
 		}
-		if err != nil || len(merged) > colabschema.MaxStateBytes {
+		if err != nil || len(merged) > pageschema.MaxStateBytes {
 			return nil, ErrRejected
 		}
 		if request.Rebuild && incomplete {
@@ -126,7 +126,7 @@ func execute(request Request, limited bool) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		limit := colabschema.MaxStateBytes
+		limit := pageschema.MaxStateBytes
 		switch {
 		case request.ProjectOnly:
 			projection = before
@@ -217,7 +217,7 @@ func protectedOwnRecords(doc *crdt.Doc) map[[2]string]string {
 }
 
 func isProtectedKind(kind string) bool {
-	for _, protected := range colabschema.ProtectedOwnKinds {
+	for _, protected := range pageschema.ProtectedOwnKinds {
 		if kind == protected {
 			return true
 		}
@@ -231,5 +231,5 @@ func advances(previous, next string, cell [2]string) bool {
 	}
 	old, errOld := decodeProjectionJSON([]byte(previous))
 	updated, errNew := decodeProjectionJSON([]byte(next))
-	return errOld == nil && errNew == nil && colabschema.EditLockAdvances(old, updated, cell[0], cell[1])
+	return errOld == nil && errNew == nil && pageschema.EditLockAdvances(old, updated, cell[0], cell[1])
 }

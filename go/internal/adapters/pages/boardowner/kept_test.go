@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
 )
 
 const keptID, otherID = "10000000-0000-4000-8000-000000008888", "10000000-0000-4000-8000-000000007777"

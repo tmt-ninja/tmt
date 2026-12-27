@@ -20,13 +20,13 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/colabpages"
 )
@@ -120,7 +120,7 @@ func TestTheReleasedBuildAnswersForCoveredUpdates(t *testing.T) {
 	var updates []object
 	var previous [32]byte
 	update := func(body []byte, seq int, after [32]byte) (object, [32]byte) {
-		obj, err := colabmodel.SealObject(colabmodel.ObjectContext{Space: space, Page: id(1), Epoch: "1", Kind: "update", Namespace: "own", AuthorDevice: id(4), MembershipRevision: number(snap.Authority.Head.Revision), StreamSeq: fmt.Sprint(seq), PrevHash: after}, snap.Secret, [32]byte{4}, body)
+		obj, err := pagemodel.SealObject(pagemodel.ObjectContext{Space: space, Page: id(1), Epoch: "1", Kind: "update", Namespace: "own", AuthorDevice: id(4), MembershipRevision: number(snap.Authority.Head.Revision), StreamSeq: fmt.Sprint(seq), PrevHash: after}, snap.Secret, [32]byte{4}, body)
 		must(t, err)
 		hash, err := obj.Hash()
 		must(t, err)
@@ -143,7 +143,7 @@ func TestTheReleasedBuildAnswersForCoveredUpdates(t *testing.T) {
 	must(t, err)
 	merged, err := f.owner.Compact(t.Context(), v, f.local, id(4))
 	must(t, err)
-	if payload, err := f.owner.Store.Payload(t.Context(), colabstore.Stream{Page: id(1), ID: id(4), Epoch: 1}, 2); merged == 0 || err != nil || payload != nil {
+	if payload, err := f.owner.Store.Payload(t.Context(), spacestore.Stream{Page: id(1), ID: id(4), Epoch: 1}, 2); merged == 0 || err != nil || payload != nil {
 		t.Fatalf("the updates are not covered: merged %d, %d bytes, %v", merged, len(payload), err)
 	}
 	tab.CloseNow()
@@ -269,7 +269,7 @@ func TestTheReleasedBuildKeepsTheCountersRight(t *testing.T) {
 	edit, err := structuredEdit(frame{Type: "blocks", Ops: wire(t, []any{object{"op": "insert", "type": "paragraph", "id": id(700), "text": "from this build"}})})
 	must(t, err)
 	attribute(edit.Structured, next.local.ID)
-	edit.Receipt = &colabschema.BlockReceipt{}
+	edit.Receipt = &pageschema.BlockReceipt{}
 	p, err := next.owner.PrepareContent(t.Context(), v, next.local, id(701), edit)
 	must(t, err)
 	_, _, err = next.owner.Commit(t.Context(), p)
@@ -347,7 +347,7 @@ func TestTheReleasedBuildNeverShowsOlderText(t *testing.T) {
 	program := releasedBinary(t)
 	f := typedFixture(t)
 	tab := f.openTab(t, f.dial(t, 4), id(4))
-	tab.join(colabmodel.NewGeneratedID(), true)
+	tab.join(pagemodel.NewGeneratedID(), true)
 	tab.send(typing("Typed. "))
 	tab.changed()
 	list := func(root string) (string, error) {
@@ -439,10 +439,10 @@ func TestGoingBackToTheReleasedBuildAndForward(t *testing.T) {
 	must(t, err)
 	must(t, os.WriteFile(filepath.Join(root, "colab", "settings.json"), fmt.Appendf(nil, `{"pageStore":%d}`, time.Now().UnixMilli()), 0o600))
 
-	edit := func(root, operation string, op object) *colabstore.Outcome {
+	edit := func(root, operation string, op object) *spacestore.Outcome {
 		t.Helper()
-		out, err := Edit(t.Context(), root, exe, id(1), operation, func(*page.View) (colabdecoder.ContentEdit, error) {
-			return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{op}}}}, nil
+		out, err := Edit(t.Context(), root, exe, id(1), operation, func(*page.View) (pagedecoder.ContentEdit, error) {
+			return pagedecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{op}}}}, nil
 		})
 		must(t, err)
 		return out
@@ -483,7 +483,7 @@ func TestGoingBackToTheReleasedBuildAndForward(t *testing.T) {
 	var tabs []*openTab
 	for _, device := range []int{4, 5} {
 		tab := f.openTab(t, f.dial(t, device), id(device))
-		if joined := tab.join(colabmodel.NewGeneratedID(), true); !joined.Stored {
+		if joined := tab.join(pagemodel.NewGeneratedID(), true); !joined.Stored {
 			t.Fatal("the new page is not in the page store")
 		}
 		tabs = append(tabs, tab)
@@ -500,11 +500,11 @@ func TestGoingBackToTheReleasedBuildAndForward(t *testing.T) {
 	}
 	// A command that got no answer sends the same signed edit again.
 	var signed *page.Publication
-	command := func(root string) *colabstore.Outcome {
+	command := func(root string) *spacestore.Outcome {
 		t.Helper()
 		out, err := Publish(t.Context(), root, exe, id(1), func(o *page.Owner, v *page.View, w page.Writer) (_ *page.Publication, err error) {
 			if signed == nil {
-				edit := colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "insert", "id": id(60), "type": "paragraph", "text": "From a command."}}}}}
+				edit := pagedecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "insert", "id": id(60), "type": "paragraph", "text": "From a command."}}}}}
 				attribute(edit.Structured, w.ID)
 				signed, err = o.PrepareContent(t.Context(), v, w, id(903), edit)
 			}
@@ -553,7 +553,7 @@ func TestGoingBackToTheReleasedBuildAndForward(t *testing.T) {
 	next := serveAt(t, crashed, exe, "")
 	same(crashed, after)
 	tab := next.openTab(t, next.dial(t, 4), id(4))
-	joined := tab.join(colabmodel.NewGeneratedID(), true)
+	joined := tab.join(pagemodel.NewGeneratedID(), true)
 	if !joined.Stored || textOf(joined.Page) != after[id(typedBlock)] {
 		t.Fatalf("%+v", joined)
 	}

@@ -250,7 +250,7 @@ explicit 15 s subprocess budget for debug archive hashing.
 
 ### Pages archives
 
-Go Pages uses the `tmt-page-v` tag and `go/internal/colabcmd/VERSION`.
+Go Pages uses the `tmt-page-v` tag and `go/internal/pagecmd/VERSION`.
 Build the frozen Pages app before passing `--page` to `go-native-artifact.sh`
 and `go-dist-plan.py`. The builder embeds the app and skills, injects the version,
 and appends the browser notices to the target's Go notices. Verify the complete
@@ -803,7 +803,7 @@ platform, `readGoTmtSources` checks the mapped commands with
 `go list -deps -tags nativecompat`, including embedded inputs. A missing command
 or a project package reported outside the module fails the check.
 Pages lists the release input `go/scripts/build-colab.sh` in `go.files`
-and the command package `./cmd/tmt-colab` in `go.commands`.
+and the command package `./cmd/tmt-page` in `go.commands`.
 
 `neverShippedPaths` excludes only the declared roots from Project attribution.
 The map parser checks ownership and rejects overlapping roots. Other changed

@@ -5,9 +5,9 @@ import (
 	"testing"
 
 	"github.com/coder/websocket"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // A browser that combines its own stream stores a checkpoint; every page
@@ -29,8 +29,8 @@ func checkStoredCheckpoint(t *testing.T, namespace string) {
 	f.hello(t, a, 4)
 	snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
 	must(t, err)
-	base := colabmodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: namespace, AuthorDevice: id(4), MembershipRevision: "2", StreamSeq: "1"}
-	update, err := colabmodel.SealObject(base, snap.Secret, [32]byte{4}, []byte("opaque update"))
+	base := pagemodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: namespace, AuthorDevice: id(4), MembershipRevision: "2", StreamSeq: "1"}
+	update, err := pagemodel.SealObject(base, snap.Secret, [32]byte{4}, []byte("opaque update"))
 	must(t, err)
 	hash, err := update.Hash()
 	must(t, err)
@@ -46,7 +46,7 @@ func checkStoredCheckpoint(t *testing.T, namespace string) {
 	}
 	covering := base
 	covering.Kind, covering.PrevHash = "checkpoint", hash
-	checkpoint, err := colabmodel.SealObject(covering, snap.Secret, [32]byte{4}, []byte("opaque checkpoint"))
+	checkpoint, err := pagemodel.SealObject(covering, snap.Secret, [32]byte{4}, []byte("opaque checkpoint"))
 	must(t, err)
 	cpHash, err := checkpoint.Hash()
 	must(t, err)
@@ -98,7 +98,7 @@ func TestPageCombineNotifiesSubscribersBeforeReply(t *testing.T) {
 	must(t, err)
 	_, accepted, err := f.owner.Commit(ctx, pub)
 	must(t, err)
-	if accepted != colabstore.New {
+	if accepted != spacestore.New {
 		t.Fatal("missing writer update")
 	}
 	a, b := f.dial(t, 4), f.dial(t, 5)
@@ -107,7 +107,7 @@ func TestPageCombineNotifiesSubscribersBeforeReply(t *testing.T) {
 	f.send(t, a, "compact", object{})
 	for _, tab := range []*websocket.Conn{a, b} {
 		for _, stream := range []string{f.local.ID, writer.ID} {
-			for _, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
+			for _, ns := range []spacestore.Namespace{spacestore.Content, spacestore.Own} {
 				got := receive(t, tab, "checkpoint")
 				snap, err := f.owner.Store.Snapshot(ctx, f.owner.Key, id(1))
 				must(t, err)

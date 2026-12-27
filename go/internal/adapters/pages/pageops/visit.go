@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 var (
@@ -27,7 +27,7 @@ var (
 type Page struct {
 	ID       string
 	Revision uint64
-	colabschema.PageState
+	pageschema.PageState
 	Threads []Thread
 }
 
@@ -65,11 +65,11 @@ type Visit interface {
 	// Edits reports whether the address may write.
 	Edits() bool
 	Read(ctx context.Context) (*Page, error)
-	// Edit makes one structured edit, as colabschema.PageOp has it, on the page
+	// Edit makes one structured edit, as pageschema.PageOp has it, on the page
 	// as it was at revision base. What the rules refuse is a
-	// *colabschema.BlockRefused, and a base that is gone is ErrTooOld. It
+	// *pageschema.BlockRefused, and a base that is gone is ErrTooOld. It
 	// returns the new revision, and what the edit made and did not take.
-	Edit(ctx context.Context, base uint64, edit map[string]any) (uint64, colabschema.BlockReceipt, error)
+	Edit(ctx context.Context, base uint64, edit map[string]any) (uint64, pageschema.BlockReceipt, error)
 	// Comment stores a new comment. operation is a UUID chosen by the caller and
 	// becomes its ID, so the same one again stores nothing more.
 	Comment(ctx context.Context, operation string, c Written) error

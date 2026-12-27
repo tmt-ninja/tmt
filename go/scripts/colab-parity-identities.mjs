@@ -8,7 +8,7 @@ import {
   splitAcceptanceFiles,
 } from '../../typescript/scripts/colab-acceptance-shards.mjs';
 
-const app = fileURLToPath(new URL('../../extensions/tmt-colab/typescript/app/', import.meta.url));
+const app = fileURLToPath(new URL('../../extensions/tmt-page/typescript/app/', import.meta.url));
 export function acceptanceCasesPerShard(count) {
   // go.yml's four-shard split uses page-browser.yml's weights, refitted for its eight shards
   // (#7481). Counts come from Playwright discovery including agent pages and Related navigation.

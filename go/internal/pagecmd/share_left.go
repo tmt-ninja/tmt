@@ -1,6 +1,6 @@
 //go:build colabshare
 
-package colabcmd
+package pagecmd
 
 import (
 	"context"
@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 // away tells what a service said last, and whether that leaves a person no other
@@ -94,7 +94,7 @@ func (c *command) titleOf(ctx context.Context, id string) (title string) {
 		}
 		return err
 	})
-	return colabstore.DisplayTitle(title)
+	return spacestore.DisplayTitle(title)
 }
 
 // forgetLeft clears the note of copies that may still be online.

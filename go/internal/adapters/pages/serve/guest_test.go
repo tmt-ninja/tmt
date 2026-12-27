@@ -15,22 +15,22 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"github.com/tmt-ninja/tmt/go/test/colabpages"
 )
 
 const guestMember, guestPhone = 70, 71
 
-func memberContext(member, n int) colabstore.DeviceContext {
-	key := colabmodel.SigningPublicKey([32]byte{byte(n)})
-	return colabstore.DeviceContext{ID: id(n), Kind: "browser", Origin: "https://hub.example", Name: "Phone", PublicKey: encode(key[:]), Revision: 1, MemberID: id(member), MemberRole: "user", MemberKind: "person"}
+func memberContext(member, n int) spacestore.DeviceContext {
+	key := pagemodel.SigningPublicKey([32]byte{byte(n)})
+	return spacestore.DeviceContext{ID: id(n), Kind: "browser", Origin: "https://hub.example", Name: "Phone", PublicKey: encode(key[:]), Revision: 1, MemberID: id(member), MemberRole: "user", MemberKind: "person"}
 }
 
-func contextHeader(t testing.TB, c colabstore.DeviceContext) http.Header {
+func contextHeader(t testing.TB, c spacestore.DeviceContext) http.Header {
 	return http.Header{"Tmt-Device-Context": {string(wire(t, c))}}
 }
 
@@ -59,7 +59,7 @@ type guestTab struct {
 	heard    func([]byte) // each message, before a test looks for one
 }
 
-func (f *fixture) dialGuest(t *testing.T, d colabstore.DeviceContext) (*websocket.Conn, int) {
+func (f *fixture) dialGuest(t *testing.T, d spacestore.DeviceContext) (*websocket.Conn, int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), receiveWait)
 	defer cancel()
@@ -103,7 +103,7 @@ func (g *guestTab) read() (string, json.RawMessage, error) {
 			Index, Count int
 		}
 		must(g.t, json.Unmarshal(message, &f))
-		part, _ := colabmodel.Binary(f.Bytes, chunkSize)
+		part, _ := pagemodel.Binary(f.Bytes, chunkSize)
 		raw = append(raw, part...)
 		if f.Index+1 == f.Count {
 			if g.heard != nil {
@@ -136,14 +136,14 @@ func (g *guestTab) join() pageJoined {
 	return j
 }
 
-func (g *guestTab) send(ops ...colabschema.PageOp) {
+func (g *guestTab) send(ops ...pageschema.PageOp) {
 	g.t.Helper()
-	g.put(object{"type": "page-change", "change": colabschema.PageChange{Number: g.number + 1, Base: g.revision, Ops: ops}})
+	g.put(object{"type": "page-change", "change": pageschema.PageChange{Number: g.number + 1, Base: g.revision, Ops: ops}})
 }
 
-func (g *guestTab) changed() colabschema.AppliedChange {
+func (g *guestTab) changed() pageschema.AppliedChange {
 	g.t.Helper()
-	var c colabschema.AppliedChange
+	var c pageschema.AppliedChange
 	g.next("page-changed", &c)
 	g.revision = c.Revision
 	if c.Writer == g.writer {
@@ -160,16 +160,16 @@ func (g *guestTab) comment(operation int, c page.GuestComment) object {
 	return answer
 }
 
-func typed(text string) colabschema.PageOp {
-	return colabschema.PageOp{ID: id(typedBlock), Text: colabschema.Delta{{Insert: text}}}
+func typed(text string) pageschema.PageOp {
+	return pageschema.PageOp{ID: id(typedBlock), Text: pageschema.Delta{{Insert: text}}}
 }
 
-func insert(op object) colabschema.PageOp {
+func insert(op object) pageschema.PageOp {
 	op["op"] = "insert"
-	return colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{op}}}}
+	return pageschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{op}}}}
 }
 
-func insertFile(file string) colabschema.PageOp {
+func insertFile(file string) pageschema.PageOp {
 	return insert(object{"id": id(31), "type": "image", "props": fileProps(file)})
 }
 
@@ -275,8 +275,8 @@ func TestAGuestOfALocalPageGetsTheCommentsOfWhatItShows(t *testing.T) {
 	}
 	told(1)
 	op := func(kind string) object { return object{"op": kind, "id": id(typedBlock)} }
-	change := func(kind string) colabschema.PageOp {
-		return colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{op(kind)}}}}
+	change := func(kind string) pageschema.PageOp {
+		return pageschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{op(kind)}}}}
 	}
 	for i, by := range []func(kind string){
 		func(kind string) { g.send(change(kind)); g.changed(); owner.changed() },
@@ -335,7 +335,7 @@ func TestOnlyTheInvitedPersonComesIn(t *testing.T) {
 	f.guestTab(t)
 	stranger := memberContext(72, 73)
 	otherKey := memberContext(guestMember, guestPhone)
-	key := colabmodel.SigningPublicKey([32]byte{99})
+	key := pagemodel.SigningPublicKey([32]byte{99})
 	otherKey.PublicKey = encode(key[:])
 	agent := memberContext(guestMember, guestPhone)
 	agent.MemberKind, agent.Kind = "agent", "cli"
@@ -343,7 +343,7 @@ func TestOnlyTheInvitedPersonComesIn(t *testing.T) {
 	networkOwner.Owner, networkOwner.MemberRole = true, "owner"
 	local := memberContext(guestMember, guestPhone)
 	local.Origin = "http://localhost"
-	for name, d := range map[string]colabstore.DeviceContext{"a stranger": stranger, "another key": otherKey, "an agent": agent, "a network owner": networkOwner, "a local origin": local} {
+	for name, d := range map[string]spacestore.DeviceContext{"a stranger": stranger, "another key": otherKey, "an agent": agent, "a network owner": networkOwner, "a local origin": local} {
 		if _, code := f.dialGuest(t, d); code != 403 {
 			t.Errorf("%s: %d", name, code)
 		}
@@ -356,7 +356,7 @@ func TestOnlyTheInvitedPersonComesIn(t *testing.T) {
 
 func TestAGuestIsToldWhetherTheyStillHaveAccess(t *testing.T) {
 	f := hubFixture(t)
-	ask := func(f *fixture, d colabstore.DeviceContext) int {
+	ask := func(f *fixture, d spacestore.DeviceContext) int {
 		r := httptest.NewRequest("GET", guestPath, nil)
 		r.Header = contextHeader(t, d)
 		w := httptest.NewRecorder()
@@ -436,7 +436,7 @@ func TestRemovalEndsEverythingAtOnce(t *testing.T) {
 	}
 	d := memberContext(guestMember, guestPhone)
 	grant := pagestore.Guest{Member: id(guestMember), Page: id(1), Name: "Sam"}
-	if err := f.guestComment(t.Context(), f.guestVisitor(d, grant), grant.Name, id(95), page.GuestComment{Block: id(typedBlock), Body: "late"}); err != colabstore.ErrDenied {
+	if err := f.guestComment(t.Context(), f.guestVisitor(d, grant), grant.Name, id(95), page.GuestComment{Block: id(typedBlock), Body: "late"}); err != spacestore.ErrDenied {
 		t.Fatal(err) // one that was on its way
 	}
 	f.invite(t, 74)

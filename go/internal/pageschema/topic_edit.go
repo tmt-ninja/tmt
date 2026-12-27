@@ -1,4 +1,4 @@
-package colabschema
+package pageschema
 
 import (
 	"cmp"
@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 type sibling struct {
@@ -147,7 +147,7 @@ func unmakeTopic(blocks, op fieldsMap, id string) error {
 // ordinary thread on the topic's block: the digits of both IDs, one XOR the
 // other, as a version 4 UUID.
 func TopicChatID(writer, topic string) string {
-	if !colabmodel.ValidGeneratedID(writer) || !colabmodel.ValidGeneratedID(topic) {
+	if !pagemodel.ValidGeneratedID(writer) || !pagemodel.ValidGeneratedID(topic) {
 		return ""
 	}
 	const digits = "0123456789abcdef"

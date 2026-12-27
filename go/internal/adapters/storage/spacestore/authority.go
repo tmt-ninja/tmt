@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
@@ -7,14 +7,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"reflect"
 	"slices"
 	"strconv"
 )
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
-func appendStatement(ctx context.Context, tx *sql.Tx, key *Keyring, prev *colabmodel.StatementHead, e *colabmodel.StatementEnvelope) (colabmodel.VerifiedStatement, error) {
+func appendStatement(ctx context.Context, tx *sql.Tx, key *Keyring, prev *pagemodel.StatementHead, e *pagemodel.StatementEnvelope) (pagemodel.VerifiedStatement, error) {
 	v, err := e.VerifyNext(key.space, key.owner, prev)
 	if err != nil {
 		return v, err
@@ -31,7 +31,7 @@ func appendStatement(ctx context.Context, tx *sql.Tx, key *Keyring, prev *colabm
 	_, err = tx.ExecContext(ctx, `INSERT INTO owner_state VALUES (1,?,?,?,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET revision=excluded.revision,hash=excluded.hash`, key.space, key.owner[:], sequence(head.Revision), head.Hash[:], member.ID, member.SigningKey[:], member.EncryptionKey[:])
 	return v, err
 }
-func bootstrap(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*colabmodel.Authority, error) {
+func bootstrap(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*pagemodel.Authority, error) {
 	log, err := bootstrapMembership(ctx, tx, key)
 	if err != nil {
 		return nil, err
@@ -39,7 +39,7 @@ func bootstrap(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*col
 	return log.Fold(page)
 }
 
-func bootstrapMembership(ctx context.Context, tx *sql.Tx, key *Keyring) (*colabmodel.VerifiedLog, error) {
+func bootstrapMembership(ctx context.Context, tx *sql.Tx, key *Keyring) (*pagemodel.VerifiedLog, error) {
 	var exists bool
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM owner_state)").Scan(&exists); err != nil {
 		return nil, err
@@ -49,7 +49,7 @@ func bootstrapMembership(ctx context.Context, tx *sql.Tx, key *Keyring) (*colabm
 		if err != nil {
 			return nil, err
 		}
-		body, err := json.Marshal(colabmodel.StatementMemberAdd{MemberID: member.ID, Role: "editor", SignKey: b64(member.SigningKey[:]), EncKey: b64(member.EncryptionKey[:]), Pages: []byte("[]")})
+		body, err := json.Marshal(pagemodel.StatementMemberAdd{MemberID: member.ID, Role: "editor", SignKey: b64(member.SigningKey[:]), EncKey: b64(member.EncryptionKey[:]), Pages: []byte("[]")})
 		if err != nil {
 			return nil, err
 		}
@@ -88,7 +88,7 @@ func (s *Store) RegisterOwnerDevice(ctx context.Context, key *Keyring, id string
 // issueDevice certifies a device of the owner, or the hub's own writer for guest,
 // a member. The record says so: the certificate alone reads as the owner's.
 func (s *Store) issueDevice(ctx context.Context, tx *sql.Tx, key *Keyring, id string, sign, enc [32]byte, expires uint64, guest string) error {
-	a, err := bootstrap(ctx, tx, key, colabmodel.SpaceScopePage)
+	a, err := bootstrap(ctx, tx, key, pagemodel.SpaceScopePage)
 	if err != nil {
 		return err
 	}
@@ -99,8 +99,8 @@ func (s *Store) issueDevice(ctx context.Context, tx *sql.Tx, key *Keyring, id st
 	if len(hash) != 32 {
 		return ErrInvalid
 	}
-	c := colabmodel.Certificate{Space: key.space, IssuerKind: "member", IssuerID: a.Head.OwnerMember.ID, DeviceID: id, MembershipRevision: "1", SigningKey: sign, EncryptionKey: enc, IssuedAt: uint64(s.now().UnixMilli()), ExpiresAt: expires}
-	chain, err := colabmodel.ManagementCertificate(key.seed, c, [32]byte(hash))
+	c := pagemodel.Certificate{Space: key.space, IssuerKind: "member", IssuerID: a.Head.OwnerMember.ID, DeviceID: id, MembershipRevision: "1", SigningKey: sign, EncryptionKey: enc, IssuedAt: uint64(s.now().UnixMilli()), ExpiresAt: expires}
+	chain, err := pagemodel.ManagementCertificate(key.seed, c, [32]byte(hash))
 	if err != nil {
 		return err
 	}
@@ -129,8 +129,8 @@ func (s *Store) issueDevice(ctx context.Context, tx *sql.Tx, key *Keyring, id st
 	return nil
 }
 
-func (s *Store) NewPage(ctx context.Context, key *Keyring, page string, shell bool, project string, seed func(*colabmodel.Authority, [32]byte) ([]Envelope, error)) error {
-	if !colabmodel.ValidGeneratedID(page) || page == colabmodel.SpaceScopePage {
+func (s *Store) NewPage(ctx context.Context, key *Keyring, page string, shell bool, project string, seed func(*pagemodel.Authority, [32]byte) ([]Envelope, error)) error {
+	if !pagemodel.ValidGeneratedID(page) || page == pagemodel.SpaceScopePage {
 		return ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -208,7 +208,7 @@ func (s *Store) NewPage(ctx context.Context, key *Keyring, page string, shell bo
 		if err != nil || state.Revoked[e.Stream.ID] || cert.IssuerKind != "member" || cert.IssuerID != a.Head.OwnerMember.ID {
 			return ErrInvalid
 		}
-		obj, err := colabmodel.ParseObjectBytes(e.Bytes)
+		obj, err := pagemodel.ParseObjectBytes(e.Bytes)
 		if err != nil {
 			return err
 		}
@@ -216,7 +216,7 @@ func (s *Store) NewPage(ctx context.Context, key *Keyring, page string, shell bo
 		if err != nil || hash != e.Hash {
 			return ErrInvalid
 		}
-		expected := colabmodel.ObjectContext{Space: key.space, Page: page, Epoch: "1", Kind: "update", Namespace: "content", AuthorDevice: e.Stream.ID, MembershipRevision: a.Citation().Revision, StreamSeq: strconv.FormatUint(e.Sequence, 10), PrevHash: e.Previous}
+		expected := pagemodel.ObjectContext{Space: key.space, Page: page, Epoch: "1", Kind: "update", Namespace: "content", AuthorDevice: e.Stream.ID, MembershipRevision: a.Citation().Revision, StreamSeq: strconv.FormatUint(e.Sequence, 10), PrevHash: e.Previous}
 		if _, err = obj.OpenObject(expected, secret, cert.SigningKey); err != nil {
 			return err
 		}
@@ -227,28 +227,28 @@ func (s *Store) NewPage(ctx context.Context, key *Keyring, page string, shell bo
 	return tx.Commit()
 }
 
-func (k *Keyring) SealBaseline(c colabmodel.ObjectContext, secret [32]byte, body []byte) (*colabmodel.ObjectEnvelope, error) {
+func (k *Keyring) SealBaseline(c pagemodel.ObjectContext, secret [32]byte, body []byte) (*pagemodel.ObjectEnvelope, error) {
 	if k.closed || c.Space != k.space {
 		return nil, ErrInvalid
 	}
-	return colabmodel.SealBaseline(k.seed, secret, c, body)
+	return pagemodel.SealBaseline(k.seed, secret, c, body)
 }
 
 type EpochChange struct {
 	Secret   [32]byte
-	Baseline *colabmodel.ObjectEnvelope
+	Baseline *pagemodel.ObjectEnvelope
 }
 
 // Transition commits a change of a page's policy. The publications with it, to
 // other pages, are committed in the same transaction: all of it or nothing.
-func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot, statement *colabmodel.StatementEnvelope, epoch *EpochChange, operation string, by *DeleteActor, with ...Joint) ([]byte, error) {
+func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot, statement *pagemodel.StatementEnvelope, epoch *EpochChange, operation string, by *DeleteActor, with ...Joint) ([]byte, error) {
 	return s.transition(ctx, key, base, statement, epoch, operation, by, agentKept, nil, with...)
 }
 
 // transition asks may, if it is given, before anything changes. mark says who
 // archived the page or brought it back; other statements leave no mark.
-func (s *Store) transition(ctx context.Context, key *Keyring, base *PageSnapshot, statement *colabmodel.StatementEnvelope, epoch *EpochChange, operation string, by *DeleteActor, mark string, may func(*sql.Tx, *colabmodel.Authority) error, with ...Joint) ([]byte, error) {
-	if !colabmodel.ValidGeneratedID(operation) {
+func (s *Store) transition(ctx context.Context, key *Keyring, base *PageSnapshot, statement *pagemodel.StatementEnvelope, epoch *EpochChange, operation string, by *DeleteActor, mark string, may func(*sql.Tx, *pagemodel.Authority) error, with ...Joint) ([]byte, error) {
+	if !pagemodel.ValidGeneratedID(operation) {
 		return nil, ErrInvalid
 	}
 	digest, err := statement.TransitionDigest(key.space, operation, base.Authority.Head.Revision, base.Authority.Page)
@@ -291,7 +291,7 @@ func (s *Store) transition(ctx context.Context, key *Keyring, base *PageSnapshot
 	return outcome, tx.Commit()
 }
 
-func (s *Store) applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, current *PageSnapshot, statement *colabmodel.StatementEnvelope, epoch *EpochChange, by *DeleteActor, mark string) ([]byte, error) {
+func (s *Store) applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, current *PageSnapshot, statement *pagemodel.StatementEnvelope, epoch *EpochChange, by *DeleteActor, mark string) ([]byte, error) {
 	page := current.Authority.Page
 	v, err := appendStatement(ctx, tx, key, &current.Authority.Head, statement)
 	if err != nil {
@@ -330,8 +330,8 @@ func (s *Store) applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, c
 	statements := []json.RawMessage{statementJSON}
 	wrapLists := [][]json.RawMessage{}
 	switch payload := v.Payload.(type) {
-	case colabmodel.StatementEpochAdvance:
-		n, ok := colabmodel.Decimal(payload.Epoch, false)
+	case pagemodel.StatementEpochAdvance:
+		n, ok := pagemodel.Decimal(payload.Epoch, false)
 		if !ok || n != current.Authority.Policy.Epoch+1 || epoch == nil || epoch.Baseline == nil || payload.PageID != page {
 			return nil, ErrInvalid
 		}
@@ -346,7 +346,7 @@ func (s *Store) applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, c
 			if cut.CheckpointHash == nil {
 				continue
 			}
-			seq, _ := colabmodel.Decimal(cut.CheckpointSeq, false)
+			seq, _ := pagemodel.Decimal(cut.CheckpointSeq, false)
 			result, err := tx.ExecContext(ctx, "UPDATE checkpoints SET pinned=1 WHERE page=? AND epoch=? AND stream=? AND namespace=? AND seq=? AND hash=? AND payload IS NOT NULL", page, payload.Cuts[i].Epoch, cut.StreamID, cut.Namespace, sequence(seq), cut.CheckpointHash[:])
 			if err != nil {
 				return nil, err
@@ -404,7 +404,7 @@ func (s *Store) applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, c
 			}
 			statements = append(statements, wire)
 		}
-	case colabmodel.StatementPage:
+	case pagemodel.StatementPage:
 		if payload.PageID != page {
 			return nil, ErrInvalid
 		}
@@ -437,15 +437,15 @@ func (s *Store) applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, c
 		if _, err = tx.ExecContext(ctx, "DELETE FROM page_titles WHERE page=?", page); err != nil {
 			return nil, err
 		}
-	case colabmodel.StatementRetention:
+	case pagemodel.StatementRetention:
 		if payload.PageID != page {
 			return nil, ErrInvalid
 		}
-	case colabmodel.StatementPageHistory:
+	case pagemodel.StatementPageHistory:
 		if payload.PageID != page {
 			return nil, ErrInvalid
 		}
-	case colabmodel.StatementPageShare:
+	case pagemodel.StatementPageShare:
 		if payload.PageID != page {
 			return nil, ErrInvalid
 		}
@@ -466,8 +466,8 @@ func (s *Store) applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, c
 	return outcome, nil
 }
 
-func shareStatement(ctx context.Context, tx *sql.Tx, key *Keyring, page, mode string, epoch uint64, current bool, head *colabmodel.StatementHead) (*colabmodel.StatementEnvelope, error) {
-	keys := []colabmodel.StatementPublishedKey{}
+func shareStatement(ctx context.Context, tx *sql.Tx, key *Keyring, page, mode string, epoch uint64, current bool, head *pagemodel.StatementHead) (*pagemodel.StatementEnvelope, error) {
+	keys := []pagemodel.StatementPublishedKey{}
 	if mode == "public" {
 		limit := 64
 		if current {
@@ -488,7 +488,7 @@ func shareStatement(ctx context.Context, tx *sql.Tx, key *Keyring, page, mode st
 			if err != nil || len(raw) != 32 {
 				return nil, ErrInvalid
 			}
-			keys = append(keys, colabmodel.StatementPublishedKey{Epoch: strconv.FormatUint(n, 10), Key: b64(raw)})
+			keys = append(keys, pagemodel.StatementPublishedKey{Epoch: strconv.FormatUint(n, 10), Key: b64(raw)})
 			clear(raw)
 		}
 		if err = rows.Err(); err != nil {
@@ -511,7 +511,7 @@ func shareStatement(ctx context.Context, tx *sql.Tx, key *Keyring, page, mode st
 // rotate signs one page's epoch advance and commits it.
 func (s *Store) ChangeShare(ctx context.Context, key *Keyring, base *PageSnapshot, operation, mode string, rotate func(*PageSnapshot, CommitRotation) error) ([]byte, error) {
 	a := base.Authority
-	if !a.Policy.Writable() || !colabmodel.ValidGeneratedID(operation) {
+	if !a.Policy.Writable() || !pagemodel.ValidGeneratedID(operation) {
 		return nil, ErrInvalid
 	}
 	narrowing := a.Policy.Link && !a.Policy.Public && mode == "private" || a.Policy.Public && mode != "public"
@@ -674,7 +674,7 @@ func (s *Store) RecordedPolicy(ctx context.Context, key *Keyring, operation stri
 	if json.Unmarshal(raw, &receipt) != nil || len(receipt.Statements) == 0 {
 		return nil, ErrConflict
 	}
-	stmt, err := colabmodel.ParseStatementJSON(receipt.Statements[0])
+	stmt, err := pagemodel.ParseStatementJSON(receipt.Statements[0])
 	if err != nil || !stmt.MatchesPolicy(page, action, mode) {
 		return nil, ErrConflict
 	}

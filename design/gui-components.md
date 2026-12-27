@@ -21,7 +21,7 @@ or maintain a product-local palette or copy of the metric definitions.
 ## Current consumers and ownership
 
 Colab and Remote both consume the leaf. Colab's React app uses its components and
-static CSS; [Colab native chrome](../go/internal/adapters/colab/serve/assets.go)
+static CSS; [Colab native chrome](../go/internal/adapters/pages/serve/assets.go)
 and [Remote served pages](../go/internal/adapters/remote/door/pages.go)
 embed the same checked static asset without requiring a React runtime.
 
@@ -45,7 +45,7 @@ child state in a hidden, non-interactive region while closed; the default unmoun
 owns their presentation, placement and dismissal. Colab retains commands,
 checked values, admission and draft lifetimes. The [Chips contract](browser-ui/README.md#chips) owns removable items and their
 scoped search popup; page-list tokens reuse its item inside the host editor. Other
-input autocomplete remains a Colab-owned [listbox](../extensions/tmt-colab/typescript/app/src/components/listbox.css);
+input autocomplete remains a Colab-owned [listbox](../extensions/tmt-page/typescript/app/src/components/listbox.css);
 specialized transactional and attachment-viewer dialogs retain their product
 owners. These surfaces use flat styling and thin edges without hard shadows.
 

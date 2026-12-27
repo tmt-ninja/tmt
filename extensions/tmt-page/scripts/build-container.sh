@@ -3,7 +3,7 @@
 # as the native build. Only the finished executables go to the Docker daemon.
 set -eu
 if [ "$#" != 1 ] || [ -z "$1" ]; then
-  echo 'Usage: sh extensions/tmt-colab/scripts/build-container.sh IMAGE' >&2
+  echo 'Usage: sh extensions/tmt-page/scripts/build-container.sh IMAGE' >&2
   exit 2
 fi
 cd "$(dirname "$0")/../../.."
@@ -19,6 +19,6 @@ trap 'rm -rf "$bin"' EXIT
 sh go/scripts/build-cli.sh "$bin/tmt" "linux/$arch"
 export GOOS=linux GOARCH="$arch" CGO_ENABLED=0
 (cd go && go build -trimpath -tags nativecompat -o "$bin/tmt-remote" ./cmd/tmt-remote)
-sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist "$bin/tmt-page" \
-  "$(cat go/internal/colabcmd/VERSION)"
-docker build --network none --platform "linux/$arch" -t "$1" -f extensions/tmt-colab/Dockerfile "$bin"
+sh go/scripts/build-colab.sh extensions/tmt-page/typescript/app/dist "$bin/tmt-page" \
+  "$(cat go/internal/pagecmd/VERSION)"
+docker build --network none --platform "linux/$arch" -t "$1" -f extensions/tmt-page/Dockerfile "$bin"

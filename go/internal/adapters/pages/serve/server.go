@@ -14,12 +14,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -84,7 +84,7 @@ type Server struct {
 }
 
 func (s *Server) Space() string { return s.owner.Key.SpaceID() }
-func (s *Server) Catalog(ctx context.Context) (*colabstore.Catalog, error) {
+func (s *Server) Catalog(ctx context.Context) (*spacestore.Catalog, error) {
 	return s.owner.Store.Catalog(ctx, s.owner.Key)
 }
 
@@ -96,9 +96,9 @@ type opening struct {
 }
 
 func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...opening) (*Server, error) {
-	acquire := colabstore.AcquireServeLock
+	acquire := spacestore.AcquireServeLock
 	if inherit {
-		acquire = colabstore.AdoptServeLock
+		acquire = spacestore.AdoptServeLock
 	}
 	lock, err := acquire(root)
 	if err != nil {
@@ -114,15 +114,15 @@ func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...open
 	if err = refuseShared(root); err != nil {
 		return nil, err
 	}
-	s.owner.Decoder, err = colabdecoder.NewOwner(exe)
+	s.owner.Decoder, err = pagedecoder.NewOwner(exe)
 	if err != nil {
 		return nil, err
 	}
-	s.owner.Key, err = colabstore.OpenKeyring(root)
+	s.owner.Key, err = spacestore.OpenKeyring(root)
 	if err != nil {
 		return nil, err
 	}
-	if s.owner.Store, err = colabstore.Open(ctx, root, nil); err != nil {
+	if s.owner.Store, err = spacestore.Open(ctx, root, nil); err != nil {
 		return nil, err
 	}
 	s.local.ID, s.local.Seed, err = s.owner.Store.LocalWriter(ctx, s.owner.Key)
@@ -199,7 +199,7 @@ func BindWithLock(ctx context.Context, root, exe string, app *App, inherit bool)
 		probe, err := net.DialTimeout("unix", s.Path, time.Second)
 		if err == nil {
 			probe.Close()
-			return nil, colabstore.ErrAlreadyServing
+			return nil, spacestore.ErrAlreadyServing
 		}
 		if !sys.SocketConnectionRefused(err) {
 			return nil, err

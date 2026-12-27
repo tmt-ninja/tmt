@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagefile"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagefile"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objects"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 const guestFiles = "/api/guest/"
@@ -101,8 +101,8 @@ func TestAnUploadThatDoesNotFitIsRefused(t *testing.T) {
 		{9, "a.txt", shareEnded, 1, 401},
 		{editLink, "a.txt", "INVALID", 0, 400},
 		{editLink, "", "INVALID", 1, 400},
-		{editLink, "a.txt", "CAPACITY", colabmodel.AttachmentPlaintextBytes + 1, 413},
-		{editLink, "a.txt", "CAPACITY", colabmodel.AttachmentPlaintextBytes + 1<<20, 413},
+		{editLink, "a.txt", "CAPACITY", pagemodel.AttachmentPlaintextBytes + 1, 413},
+		{editLink, "a.txt", "CAPACITY", pagemodel.AttachmentPlaintextBytes + 1<<20, 413},
 	} {
 		if status, raw := s.upload(c.link, 41, c.name, make([]byte, c.bytes)); status != c.status || raw != `{"code":"`+c.code+`"}` {
 			t.Errorf("%+v: %d %s", c, status, raw)
@@ -124,7 +124,7 @@ func TestAnUploadThatDoesNotFitIsRefused(t *testing.T) {
 	if tab.next("page-refused", &refused); refused["code"] == nil {
 		t.Fatal(refused)
 	}
-	if status, raw := s.upload(editLink, 41, "a.txt", make([]byte, colabmodel.AttachmentPlaintextBytes)); status != 200 {
+	if status, raw := s.upload(editLink, 41, "a.txt", make([]byte, pagemodel.AttachmentPlaintextBytes)); status != 200 {
 		t.Fatal(status, raw)
 	}
 }
@@ -193,7 +193,7 @@ func TestAPageTakesNoMoreFilesThanFitAtHome(t *testing.T) {
 	}
 	s := startShare(t, newShareFolder(t))
 	s.sharePlan()
-	large := make([]byte, colabmodel.AttachmentPlaintextBytes)
+	large := make([]byte, pagemodel.AttachmentPlaintextBytes)
 	for n := range 6 {
 		if code, raw := s.upload(editLink, 41+n, "a.bin", large); code != 200 {
 			t.Fatal(n, code, raw)
@@ -261,7 +261,7 @@ func TestFilesCommentsAndTypingShareAPage(t *testing.T) {
 	s := startShare(t, newShareFolder(t))
 	const added = 35 // with the comments they pass the changes that make a page crowded
 	files, blocks := map[string][]byte{}, blocksOf(t, object{"op": "insert", "id": id(typedBlock), "type": "paragraph", "text": "Start."})
-	for n := range colabmodel.DocumentAttachments - added {
+	for n := range pagemodel.DocumentAttachments - added {
 		files[id(3000+n)] = []byte(fmt.Sprint("old ", n))
 		blocks[id(4000+n)] = object{"type": "image", "parent": "root", "pos": fmt.Sprintf("b%05d5", n), "props": fileProps(id(3000 + n))}
 	}

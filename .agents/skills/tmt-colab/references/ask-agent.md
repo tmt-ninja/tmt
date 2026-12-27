@@ -4,8 +4,8 @@ Ask agent is browser-direct: the asker's paired device calls Remote operations t
 Remote served SDK and records the ask, its states and the reply in its own Colab stream.
 There is no native bridge, ledger, schema, route or command. Local v1 is owner-only.
 Wire grammar and the signed-tail vectors are in
-[colab-v1](../../../../extensions/tmt-colab/contracts/colab-v1.md); this file maps the
-modules in `extensions/tmt-colab/typescript/app/src` and `go/internal/colabschema/own.go`.
+[colab-v1](../../../../extensions/tmt-page/contracts/colab-v1.md); this file maps the
+modules in `extensions/tmt-page/typescript/app/src` and `go/internal/pageschema/own.go`.
 
 ## Modules
 
@@ -104,9 +104,9 @@ modules in `extensions/tmt-colab/typescript/app/src` and `go/internal/colabschem
 - **`ask-again.tsx`.** One trusted action serves composer-local pre-adoption failures and
   own signed refusals from `AskPanel`. It refreshes the exact UUID pair, captures the
   original comment and calls `LiveAsk.prepare` with `retryOf`; `LiveAsk` checks the own
-  ledger and re-admits the comment again before Send. The [discussion contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#inline-annotation-conversations-1587)
+  ledger and re-admits the comment again before Send. The [discussion contract](../../../../extensions/tmt-page/contracts/colab-v1.md#inline-annotation-conversations-1587)
   owns eligibility, capture/reload lifetime and one-action-per-recipient behavior.
-- **Native.** `go/internal/colabschema/own.go` checks the closed own-record and
+- **Native.** `go/internal/pageschema/own.go` checks the closed own-record and
   signed Ask syntax at the decoder boundary. The Ask contract owns the framing,
   bounds and ownership rules. Schema checks do not dispatch.
 
@@ -149,7 +149,7 @@ modules in `extensions/tmt-colab/typescript/app/src` and `go/internal/colabschem
 - **UI.** `annotation-input.tsx` owns one trusted Send across Chat, thread and annotation:
   exact visible mentions choose UUID pairs, one comment is recorded, and each distinct
   recipient gets one frozen Ask under current admission. Plain text records a comment.
-  The [discussion contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#inline-annotation-conversations-1587)
+  The [discussion contract](../../../../extensions/tmt-page/contracts/colab-v1.md#inline-annotation-conversations-1587)
   defines the default recipient, binding, fan-out limits and per-recipient failures.
   No confirmation or sent-bytes disclosure is offered. `thread-panel.tsx`
   renders verified replies inline and puts Edit (own annotation comments) and Delete
@@ -206,7 +206,7 @@ there is no controller-lifetime cap. Explicit Send admission reads remain indepe
 `agentActivity` projection without changing signed records. `AgentActivityProvider`
 owns one page rendering clock, and the shared `AskPanel` renders the same line in
 Chat and annotations. Stopped, missing, invalid or stale observation never animates.
-The contract's [working-state line](../../../../extensions/tmt-colab/contracts/colab-v1.md#agent-working-state-line-3331)
+The contract's [working-state line](../../../../extensions/tmt-page/contracts/colab-v1.md#agent-working-state-line-3331)
 owns exact copy, owner-clock comparisons and the observation horizon.
 
 ## Core's message state
@@ -218,7 +218,7 @@ changes; it is cleared on a failed read, a reply, session end and when the obser
 `LiveAsk` forwards it, `Live` publishes it as the ephemeral `messageStates` projection beside
 `agentActivity`, `AgentActivityProvider` paints its countdown with the same page clock, and
 `AgentActivityLine` draws it. Nothing is written to the ledger. The contract's
-[message state](../../../../extensions/tmt-colab/contracts/colab-v1.md#message-state-of-a-sent-message-4317)
+[message state](../../../../extensions/tmt-page/contracts/colab-v1.md#message-state-of-a-sent-message-4317)
 owns the exact shape and wording.
 
 ## Send now
@@ -233,5 +233,5 @@ unknown state or a failure that may have reached Core is `unconfirmed`). `AskPan
 action from `canSendNow` alone (never for Colab's `held`) and `AgentActivityLine` the progress,
 with Core's own sentence for a refusal (`reasonText`, as given; Colab keeps no table of codes) and
 `strings.ts` only for the cases Core has none. The contract's
-[Send now](../../../../extensions/tmt-colab/contracts/colab-v1.md#send-now-4136) owns the
+[Send now](../../../../extensions/tmt-page/contracts/colab-v1.md#send-now-4136) owns the
 behavior and wording.

@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 const (
@@ -68,7 +68,7 @@ func TestCompleteFillsInOnlyWhatIsLeftOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	made := ops[0].(object)
-	if id, _ := made["id"].(string); !colabmodel.ValidGeneratedID(id) {
+	if id, _ := made["id"].(string); !pagemodel.ValidGeneratedID(id) {
 		t.Fatal(made)
 	}
 	delete(made, "id")
@@ -89,7 +89,7 @@ func TestCompleteFillsInOnlyWhatIsLeftOut(t *testing.T) {
 		t.Fatal(plain, err)
 	}
 	for _, bad := range []any{"insert", nil, object{"op": "insert", "id": "mine"}, object{"op": "insert", "id": nil}} {
-		if err := Complete([]any{bad}, true); !errors.Is(err, colabmodel.ErrInvalid) {
+		if err := Complete([]any{bad}, true); !errors.Is(err, pagemodel.ErrInvalid) {
 			t.Errorf("%v: %v", bad, err)
 		}
 	}
@@ -99,7 +99,7 @@ func TestReferencesReachOnlyThisPage(t *testing.T) {
 	page1 := blocks()
 	page1[last].(object)["type"] = "heading"
 	page1[last].(object)["props"] = object{"topic": true, "code": "T-ABCD"}
-	if codes := colabschema.TopicCodes(page1); codes[last] != "T-ABCD" {
+	if codes := pageschema.TopicCodes(page1); codes[last] != "T-ABCD" {
 		t.Fatal(codes)
 	}
 	link := "colab://block/" + page + "/" + first
@@ -123,8 +123,8 @@ func TestReferencesReachOnlyThisPage(t *testing.T) {
 	for ref, want := range map[string]error{
 		"colab://block/" + other + "/" + first: ErrNoBlock,
 		"T-FFFF":                               ErrNoBlock,
-		"colab://block/" + page:                colabmodel.ErrInvalid,
-		"colab://block/" + page + "/x":         colabmodel.ErrInvalid,
+		"colab://block/" + page:                pagemodel.ErrInvalid,
+		"colab://block/" + page + "/x":         pagemodel.ErrInvalid,
 	} {
 		if err := ResolveOps(page, page1, []any{object{"op": "delete", "id": ref}}); !errors.Is(err, want) {
 			t.Errorf("%s: %v", ref, err)
@@ -134,10 +134,10 @@ func TestReferencesReachOnlyThisPage(t *testing.T) {
 
 func TestEveryTypeHasItsExample(t *testing.T) {
 	types := Types()
-	if len(types) != len(colabschema.BlockCatalog()) {
+	if len(types) != len(pageschema.BlockCatalog()) {
 		t.Fatal(len(types))
 	}
-	for i, spec := range colabschema.BlockCatalog() {
+	for i, spec := range pageschema.BlockCatalog() {
 		example := types[i]["example"].(object)
 		if types[i]["type"] != spec.Name || (example["props"] != nil) != (spec.ExampleProps != "") || (example["text"] != nil) != (spec.ExampleText != "") {
 			t.Errorf("%s: %v", spec.Name, types[i])

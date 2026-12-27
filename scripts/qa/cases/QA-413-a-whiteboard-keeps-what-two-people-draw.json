@@ -29,5 +29,5 @@
   ],
   "control": "One person draws, reloads, and sees it.",
   "needs": { "platform": ["macos", "linux"], "tools": ["node", "chromium"], "provider": "none" },
-  "automated_by": "extensions/tmt-colab/typescript/app/acceptance/whiteboard-store.spec.ts"
+  "automated_by": "extensions/tmt-page/typescript/app/acceptance/whiteboard-store.spec.ts"
 }

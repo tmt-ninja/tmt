@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // namedTopicsPath reads the topics of the space that a code names.
@@ -49,7 +49,7 @@ func topicsOf(id string, v *page.View) []namedTopic {
 	}
 	var out []namedTopic
 	blocks, _ := v.Content["blocks"].(object)
-	for key, code := range colabschema.TopicCodes(blocks) {
+	for key, code := range pageschema.TopicCodes(blocks) {
 		block, _ := blocks[key].(object)
 		props, _ := block["props"].(object)
 		if block["type"] != "topic" || props["archived"] != nil {
@@ -104,7 +104,7 @@ func (s *Server) namedTopics(ctx context.Context, selector string) (*namedTopics
 		for _, topic := range known.topics {
 			if topic.Code == selector {
 				exact = append(exact, topic)
-			} else if strings.HasPrefix("T-"+colabschema.TopicDigits(topic.ID), selector) {
+			} else if strings.HasPrefix("T-"+pageschema.TopicDigits(topic.ID), selector) {
 				starts = append(starts, topic)
 			}
 		}
@@ -119,7 +119,7 @@ func (s *Server) namedTopics(ctx context.Context, selector string) (*namedTopics
 		exact = exact[:maxNamedTopics]
 	}
 	for _, topic := range exact {
-		topic.Title = colabstore.DisplayTitle(topic.Title)
+		topic.Title = spacestore.DisplayTitle(topic.Title)
 		out.Topics = append(out.Topics, topic)
 	}
 	return out, nil

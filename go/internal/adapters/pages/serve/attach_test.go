@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 func TestRootLocalAttachStagesUnderTheServeAndListsNothingWithoutTheObjectPeer(t *testing.T) {
@@ -78,7 +78,7 @@ func TestRootLocalAttachStagesUnderTheServeAndListsNothingWithoutTheObjectPeer(t
 	if w.Context.Kind != "asset" || w.Context.AuthorDevice != f.local.ID || w.Context.Epoch != "1" || w.Revision != after.Revision || w.SourceDigest != sha256.Sum256([]byte("first")) || len(cut.Listed) != 0 {
 		t.Fatalf("%+v", cut)
 	}
-	err = native.PublishList(t.Context(), id(1), "stale", w.SourceDigest, colabmodel.DocumentAttachmentChange{})
+	err = native.PublishList(t.Context(), id(1), "stale", w.SourceDigest, pagemodel.DocumentAttachmentChange{})
 	if !errors.Is(err, objectchannel.ErrStale) {
 		t.Fatal("stale list write", err)
 	}
@@ -110,7 +110,7 @@ func TestAnAttachToAPageThatMovedIsStaleAndKeepsNoSlot(t *testing.T) {
 		defer f.writer.Unlock()
 		v, err := f.owner.Read(t.Context(), id(1))
 		must(t, err)
-		p, err := f.owner.PrepareContent(t.Context(), v, f.local, id(50), colabdecoder.ContentEdit{Source: "second"})
+		p, err := f.owner.PrepareContent(t.Context(), v, f.local, id(50), pagedecoder.ContentEdit{Source: "second"})
 		must(t, err)
 		_, _, err = f.owner.Commit(t.Context(), p)
 		must(t, err)
@@ -146,7 +146,7 @@ func (f *fixture) comment(t *testing.T, w page.Writer, n int) {
 func (f *fixture) editPage(t *testing.T, w page.Writer, n int) {
 	t.Helper()
 	f.commitPage(t, func(v *page.View) (*page.Publication, error) {
-		return f.owner.PrepareContent(t.Context(), v, w, id(n), colabdecoder.ContentEdit{Source: fmt.Sprint("edit ", n)})
+		return f.owner.PrepareContent(t.Context(), v, w, id(n), pagedecoder.ContentEdit{Source: fmt.Sprint("edit ", n)})
 	})
 }
 
@@ -219,10 +219,10 @@ func TestAnAttachRefusesEveryOtherChange(t *testing.T) {
 			must(t, err)
 			w := cut.Writer
 			row.change(t, f)
-			proof := colabmodel.AttachmentPublication{PageID: id(1), Source: colabmodel.AttachmentSource{Kind: "document", SourceDigest: hex.EncodeToString(w.SourceDigest[:])}}
+			proof := pagemodel.AttachmentPublication{PageID: id(1), Source: pagemodel.AttachmentSource{Kind: "document", SourceDigest: hex.EncodeToString(w.SourceDigest[:])}}
 			for write, err := range map[string]error{
 				"proof": native.PublishProof(t.Context(), w.Base, proof),
-				"list":  native.PublishList(t.Context(), id(1), w.Base, w.SourceDigest, colabmodel.DocumentAttachmentChange{}),
+				"list":  native.PublishList(t.Context(), id(1), w.Base, w.SourceDigest, pagemodel.DocumentAttachmentChange{}),
 			} {
 				if err == nil || !row.closed && !errors.Is(err, objectchannel.ErrStale) {
 					t.Errorf("%s: %v", write, err)

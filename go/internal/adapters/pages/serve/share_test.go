@@ -26,12 +26,12 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageops"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
@@ -140,7 +140,7 @@ func linkSecret(n int) string {
 }
 
 func givenLink(n int, edit bool, kind, name string) sharepage.GivenAddress {
-	raw, _ := colabmodel.Binary(linkSecret(n), 32)
+	raw, _ := pagemodel.Binary(linkSecret(n), 32)
 	hash := sha256.Sum256(raw)
 	return sharepage.GivenAddress{ID: id(n), Hash: encode(hash[:]), Edit: edit, Kind: kind, Name: name}
 }
@@ -177,8 +177,8 @@ func (s *sharer) owner(method, path string, body any, want int) []byte {
 // blocksOf are the stored blocks that these operations make.
 func blocksOf(t *testing.T, ops ...any) object {
 	t.Helper()
-	r, err := colabschema.ApplyChange(colabschema.PageState{Meta: object{"title": "Plan", "pageType": "blocks"}, Blocks: object{}}, nil,
-		[]colabschema.PageOp{{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}}, object{"writerId": id(99), "timeMs": json.Number("1")})
+	r, err := pageschema.ApplyChange(pageschema.PageState{Meta: object{"title": "Plan", "pageType": "blocks"}, Blocks: object{}}, nil,
+		[]pageschema.PageOp{{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}}, object{"writerId": id(99), "timeMs": json.Number("1")})
 	must(t, err)
 	return r.Page.Blocks
 }
@@ -407,13 +407,13 @@ func TestALinkToViewWritesNothing(t *testing.T) {
 	for _, frame := range []object{
 		{"type": "comment", "operation": id(90), "name": "Sam", "comment": page.GuestComment{Block: id(typedBlock), Body: "No."}},
 		{"type": "page-join", "writer": id(83), "fresh": true},
-		{"type": "page-change", "change": colabschema.PageChange{Number: 1, Base: 1, Ops: []colabschema.PageOp{typed("x")}}},
+		{"type": "page-change", "change": pageschema.PageChange{Number: 1, Base: 1, Ops: []pageschema.PageOp{typed("x")}}},
 	} {
 		tab := s.tab(viewLink, sam)
 		tab.put(frame)
 		tab.closed()
 	}
-	raw, _ := colabmodel.Binary(linkSecret(viewLink), 32)
+	raw, _ := pagemodel.Binary(linkSecret(viewLink), 32)
 	a, err := s.addresses().FindAddress(t.Context(), id(sharedPageID), sha256.Sum256(raw), "browser")
 	must(t, err)
 	visit := s.pages.Visit(a)
@@ -510,7 +510,7 @@ func TestAGuestGetsTheCommentsOfWhatThePageShows(t *testing.T) {
 	comments("open", first, 1)
 	comments("open", viewer, 1)
 	edit := func(op string) {
-		first.send(colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": op, "id": id(typedBlock)}}}}})
+		first.send(pageschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": op, "id": id(typedBlock)}}}}})
 		first.changed()
 		viewer.changed()
 	}
@@ -538,8 +538,8 @@ func TestOnlyWhoDeletedABlockAtALinkBringsItBack(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	s := startShare(t, newShareFolder(t))
 	s.sharePlan()
-	edit := func(op string) colabschema.PageOp {
-		return colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": op, "id": id(typedBlock)}}}}}
+	edit := func(op string) pageschema.PageOp {
+		return pageschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": op, "id": id(typedBlock)}}}}}
 	}
 	refused := func(g *guestTab, op string) {
 		t.Helper()
@@ -665,12 +665,12 @@ func TestAProgramAndABrowserDoNotUndoEachOther(t *testing.T) {
 	tab := s.tabJoined(editLink, sam, 81)
 	browser := func(op string) {
 		t.Helper()
-		tab.send(colabschema.PageOp{Edit: edit(op)})
+		tab.send(pageschema.PageOp{Edit: edit(op)})
 	}
 
 	browser("delete")
 	tab.changed()
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	if err := program("restore"); !errors.As(err, &refused) || refused.Code != "COLAB_GUEST" {
 		t.Fatal(err)
 	}
@@ -794,7 +794,7 @@ func TestPublishingIsAllOrNothingAndCanBeRepeated(t *testing.T) {
 			t.Fatal(name, code, string(raw))
 		}
 	}
-	if code, raw := s.post(fresh(), whole, map[string][]byte{id(pictureID): make([]byte, colabmodel.AttachmentPlaintextBytes+1)}); code != 413 {
+	if code, raw := s.post(fresh(), whole, map[string][]byte{id(pictureID): make([]byte, pagemodel.AttachmentPlaintextBytes+1)}); code != 413 {
 		t.Fatal(code, string(raw))
 	}
 	if code, raw := s.post(last, whole, files); code != 409 {
@@ -967,7 +967,7 @@ func TestALargePasteIsWholeOnBothPages(t *testing.T) {
 			kim := s.tabJoined(editLink, kim, 82)
 			g := s.tab(editLink, sam)
 			at := g.joinAs(id(83))
-			parts := partsOf(t, colabschema.PageChange{Number: at.Last + 1, Base: at.Revision, Ops: []colabschema.PageOp{blockEdit(pastedBlocks(kb, blocks))}})
+			parts := partsOf(t, pageschema.PageChange{Number: at.Last + 1, Base: at.Revision, Ops: []pageschema.PageOp{blockEdit(pastedBlocks(kb, blocks))}})
 			send := func(g *guestTab, parts []object) {
 				for _, part := range parts {
 					part["type"] = "page-change"

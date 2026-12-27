@@ -8,11 +8,11 @@ import (
 	"runtime/debug"
 	"syscall/js"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/objectstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageops"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/objectstore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 type object = map[string]any
@@ -32,8 +32,8 @@ type turn struct {
 	id         string
 	store      *objectstore.Store
 	service    *sharepage.Service
-	address    colabpage.Address
-	state      colabpage.State
+	address    pagerecord.Address
+	state      pagerecord.State
 	out        object
 }
 
@@ -44,7 +44,7 @@ func dispatch(_ js.Value, args []js.Value) (reply any) {
 		}
 	}()
 	t := &turn{Context: context.Background(), bridge: args[0], id: args[1].String(), in: args[3], out: object{"status": 204}}
-	if !colabmodel.ValidGeneratedID(t.id) {
+	if !pagemodel.ValidGeneratedID(t.id) {
 		return fail(404, "NOT_FOUND")
 	}
 	op := args[2].String()
@@ -107,21 +107,21 @@ func fail(status int, code string) object {
 
 func failure(err error) object {
 	switch {
-	case errors.Is(err, sharepage.ErrInvalid), errors.Is(err, colabmodel.ErrInvalid):
+	case errors.Is(err, sharepage.ErrInvalid), errors.Is(err, pagemodel.ErrInvalid):
 		return fail(400, "INVALID")
 	case errors.Is(err, sharepage.ErrUnknown), errors.Is(err, sharepage.ErrNoFile):
 		return fail(404, "NOT_FOUND")
-	case errors.Is(err, colabpage.ErrFrozen):
+	case errors.Is(err, pagerecord.ErrFrozen):
 		return fail(409, "SHARE_FROZEN")
 	case errors.Is(err, sharepage.ErrOpen):
 		return fail(409, "SHARE_OPEN")
 	case errors.Is(err, sharepage.ErrFiles):
 		return fail(409, "FILES_FULL")
-	case errors.Is(err, sharepage.ErrTaken), errors.Is(err, colabpage.ErrPageTaken), errors.Is(err, colabpage.ErrAddressTaken):
+	case errors.Is(err, sharepage.ErrTaken), errors.Is(err, pagerecord.ErrPageTaken), errors.Is(err, pagerecord.ErrAddressTaken):
 		return fail(409, "SHARE_EXISTS")
 	case errors.Is(err, objectstore.ErrCapacity):
 		return fail(413, "CAPACITY")
-	case errors.Is(err, pageops.ErrEnded), errors.Is(err, colabpage.ErrDenied):
+	case errors.Is(err, pageops.ErrEnded), errors.Is(err, pagerecord.ErrDenied):
 		return fail(401, "SHARE_ENDED")
 	case errors.Is(err, pageops.ErrViewOnly):
 		return fail(403, "SHARE_VIEW_ONLY")

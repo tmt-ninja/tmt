@@ -1,4 +1,4 @@
-package colabschema
+package pageschema
 
 import (
 	"errors"

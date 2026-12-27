@@ -1,6 +1,6 @@
-// Package colabstore owns the Colab extension's private space.db.
+// Package spacestore owns the Colab extension's private space.db.
 // It persists ciphertext and caller-admitted state under the native schema.
-package colabstore
+package spacestore
 
 import (
 	_ "embed"

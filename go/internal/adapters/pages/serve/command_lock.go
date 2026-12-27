@@ -8,11 +8,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageops"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 const commandLockPath = local + "page-lock"
@@ -60,7 +60,7 @@ func LockBlocks(ctx context.Context, root string, lock CommandLock) (*CommandLoc
 }
 
 type lockTurn struct {
-	colabpage.Together[waitingLock]
+	pagerecord.Together[waitingLock]
 }
 
 type waitingLock struct {
@@ -71,8 +71,8 @@ type waitingLock struct {
 
 func (s *Server) commandLock(ctx context.Context, raw []byte) (any, error) {
 	w := &waitingLock{ctx: ctx}
-	if strict(raw, &w.lock) != nil || w.lock.Version != 1 || !colabmodel.ValidGeneratedID(w.lock.Page) || w.lock.Holder == "" || len(w.lock.Blocks) == 0 {
-		return nil, colabstore.ErrInvalid
+	if strict(raw, &w.lock) != nil || w.lock.Version != 1 || !pagemodel.ValidGeneratedID(w.lock.Page) || w.lock.Holder == "" || len(w.lock.Blocks) == 0 {
+		return nil, spacestore.ErrInvalid
 	}
 	turn, _ := s.commandLocks.LoadOrStore(w.lock.Page, &lockTurn{})
 	turn.(*lockTurn).Do(w, s.lockTogether)
@@ -101,7 +101,7 @@ func (s *Server) lockTogether(all []*waitingLock) {
 			for _, block := range w.lock.Blocks {
 				named = append(named, block)
 			}
-			lock := colabmodel.NewGeneratedID()
+			lock := pagemodel.NewGeneratedID()
 			more, err := v.LockRecordsAfter(locks, s.local.ID, w.lock.Release, object{"id": w.lock.Holder, "name": w.lock.Name}, object{"blocks": named}, lock)
 			if err != nil || len(records)+len(more) > 32 {
 				continue

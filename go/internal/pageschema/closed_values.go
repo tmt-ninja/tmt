@@ -1,4 +1,4 @@
-package colabschema
+package pageschema
 
 import (
 	"encoding/json"
@@ -9,7 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 func closedObject(value any, required, optional []string) (map[string]any, bool) {
@@ -75,7 +75,7 @@ func browserInteger(value any) (uint64, bool) {
 
 func generatedProjectionID(value any) (string, bool) {
 	id, ok := value.(string)
-	return id, ok && colabmodel.ValidGeneratedID(id)
+	return id, ok && pagemodel.ValidGeneratedID(id)
 }
 
 func validProjectionSummary(value any) bool {
@@ -113,7 +113,7 @@ func validProjectionAttribution(value any) bool {
 		}
 		if value, found := agent["id"]; found {
 			id, ok := value.(string)
-			return ok && colabmodel.ValidCoreID(id)
+			return ok && pagemodel.ValidCoreID(id)
 		}
 	}
 	return true

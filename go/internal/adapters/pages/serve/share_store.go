@@ -9,11 +9,11 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -108,22 +108,22 @@ To begin without those pages, name a new folder: tmt page share-service '%[1]s-n
 type fileFolder string
 
 func (f fileFolder) Put(id string, sealed []byte) error {
-	if !colabmodel.ValidObjectID(id) {
-		return colabstore.ErrInvalid
+	if !pagemodel.ValidObjectID(id) {
+		return spacestore.ErrInvalid
 	}
 	return writePrivate(string(f), id, sealed)
 }
 
 func (f fileFolder) Get(id string) ([]byte, error) {
-	if !colabmodel.ValidObjectID(id) {
-		return nil, colabstore.ErrInvalid
+	if !pagemodel.ValidObjectID(id) {
+		return nil, spacestore.ErrInvalid
 	}
-	return readPrivate(string(f), id, colabmodel.AttachmentPayloadBytes)
+	return readPrivate(string(f), id, pagemodel.AttachmentPayloadBytes)
 }
 
 func (f fileFolder) Delete(id string) error {
-	if !colabmodel.ValidObjectID(id) {
-		return colabstore.ErrInvalid
+	if !pagemodel.ValidObjectID(id) {
+		return spacestore.ErrInvalid
 	}
 	if err := os.Remove(filepath.Join(string(f), id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -226,7 +226,7 @@ func shareKey(folder string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if key, ok := colabmodel.Binary(string(raw), 32); !ok || len(key) != 32 {
+	if key, ok := pagemodel.Binary(string(raw), 32); !ok || len(key) != 32 {
 		return "", fmt.Errorf("%s does not hold a key", filepath.Join(folder, shareKeyName))
 	}
 	return string(raw), nil
@@ -240,7 +240,7 @@ func (h *ShareService) open(ctx context.Context, root string) (err error) {
 	if err != nil {
 		return err
 	}
-	lock, err := colabstore.AcquireServeLock(root)
+	lock, err := spacestore.AcquireServeLock(root)
 	if err != nil {
 		return err
 	}

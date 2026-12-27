@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	model "github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	wire "github.com/tmt-ninja/tmt/go/internal/extobjects"
+	model "github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // Upload is the retained original. No authorization decision or filename

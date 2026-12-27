@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/boardowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/boardowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -180,7 +180,7 @@ func copyStores(ctx context.Context, root, exe, folder string) (storeCopy, error
 		copied, err := s.copyStores(ctx, folder)
 		return copied, errors.Join(err, s.release())
 	}
-	if !errors.Is(err, colabstore.ErrAlreadyServing) {
+	if !errors.Is(err, spacestore.ErrAlreadyServing) {
 		return storeCopy{}, err
 	}
 	raw, err := json.Marshal(object{"version": 1, "folder": folder})
@@ -210,7 +210,7 @@ func (s *Server) copyStores(ctx context.Context, folder string) (copied storeCop
 	if info, err := os.Lstat(folder); err != nil || !filepath.IsAbs(folder) || !info.IsDir() || info.Mode().Perm() != 0o700 || !sys.FileOwnedByEffectiveUser(info) {
 		return storeCopy{}, errors.Join(os.ErrPermission, err)
 	}
-	moments := map[string]*colabstore.Moment{}
+	moments := map[string]*spacestore.Moment{}
 	defer func() {
 		for _, m := range moments {
 			err = errors.Join(err, m.Close())

@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"context"
@@ -10,22 +10,22 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageops"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 func (c *command) structured(ctx context.Context, id, revision, kind, action string, body, receipt object) error {
-	if !colabmodel.ValidGeneratedID(id) {
-		return colabstore.ErrInvalid
+	if !pagemodel.ValidGeneratedID(id) {
+		return spacestore.ErrInvalid
 	}
 	var operation string
-	var blocksReceipt *colabschema.BlockReceipt
-	var out *colabstore.Outcome
+	var blocksReceipt *pageschema.BlockReceipt
+	var out *spacestore.Outcome
 	var err error
 	var release []string
 	if kind == "blocks" && revision == "" && body["attachments"] == nil {
@@ -67,24 +67,24 @@ func (c *command) commandEdited(ctx context.Context, id string, done *serve.Comm
 	return c.structuredReceipt(id, newID(), &done.Outcome, &done.Receipt, receipt)
 }
 
-func (c *command) structuredOnce(ctx context.Context, id, operation, revision, kind, action string, body object, blocksReceipt **colabschema.BlockReceipt, release *[]string) (*colabstore.Outcome, error) {
-	return serve.EditAs(ctx, c.root, c.exe, id, operation, func() string { return c.editor(kind) }, func(v *page.View) (colabdecoder.ContentEdit, error) {
+func (c *command) structuredOnce(ctx context.Context, id, operation, revision, kind, action string, body object, blocksReceipt **pageschema.BlockReceipt, release *[]string) (*spacestore.Outcome, error) {
+	return serve.EditAs(ctx, c.root, c.exe, id, operation, func() string { return c.editor(kind) }, func(v *page.View) (pagedecoder.ContentEdit, error) {
 		if revision != "" && v.Revision != revision {
-			return colabdecoder.ContentEdit{}, colabstore.ErrConflict
+			return pagedecoder.ContentEdit{}, spacestore.ErrConflict
 		}
 		if kind == "blocks" {
-			*blocksReceipt = &colabschema.BlockReceipt{}
+			*blocksReceipt = &pageschema.BlockReceipt{}
 			blocks, _ := v.Content["blocks"].(object)
 			if err := pageops.ResolveOps(id, blocks, body["ops"].([]any)); err != nil {
-				return colabdecoder.ContentEdit{}, err
+				return pagedecoder.ContentEdit{}, err
 			}
 			attachments, _ := body["attachments"].(object)
 			var err error
 			if *release, err = requireBlockLock(v, id, c.caller, body["ops"].([]any), attachments); err != nil {
-				return colabdecoder.ContentEdit{}, err
+				return pagedecoder.ContentEdit{}, err
 			}
 		}
-		return colabdecoder.ContentEdit{Structured: object{"kind": kind, "action": action, "body": body}, Receipt: *blocksReceipt}, nil
+		return pagedecoder.ContentEdit{Structured: object{"kind": kind, "action": action, "body": body}, Receipt: *blocksReceipt}, nil
 	})
 }
 
@@ -108,7 +108,7 @@ func (c *command) editor(kind string) string {
 	return ""
 }
 
-func (c *command) structuredReceipt(id, operation string, out *colabstore.Outcome, blocksReceipt *colabschema.BlockReceipt, receipt object) error {
+func (c *command) structuredReceipt(id, operation string, out *spacestore.Outcome, blocksReceipt *pageschema.BlockReceipt, receipt object) error {
 	receipt["operationId"], receipt["pageId"], receipt["changed"] = operation, id, out.Status == "committed"
 	// Releasing the caller's lock already moved the page on.
 	if receipt["revision"] == nil {
@@ -130,7 +130,7 @@ func (c *command) metadata(ctx context.Context, verb, id string, args []string) 
 	revision := ""
 	if i := slices.Index(args, "--expected-revision"); i >= 0 {
 		if i+1 >= len(args) || args[i+1] == "" {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 		revision = args[i+1]
 		args = slices.Delete(args, i, i+2)
@@ -138,14 +138,14 @@ func (c *command) metadata(ctx context.Context, verb, id string, args []string) 
 	switch verb {
 	case "title", "icon", "state":
 		if len(args) != 1 {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 		body[verb] = strings.TrimSpace(args[0])
 		if verb == "title" && body[verb] == "" {
 			return says(errInputInvalid, "The title was not changed: a page needs one. Give at least one character.")
 		}
 		if verb == "state" {
-			if !colabschema.ValidMetaValue("pageState", args[0]) {
+			if !pageschema.ValidMetaValue("pageState", args[0]) {
 				return errInputInvalid
 			}
 			kind = "pagestate"
@@ -156,7 +156,7 @@ func (c *command) metadata(ctx context.Context, verb, id string, args []string) 
 	case "creator":
 		// Another word for `page set --owner`: a page has one agent.
 		if len(args) != 1 {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 		identity, err := c.identity(strings.TrimSpace(args[0]))
 		if err != nil {
@@ -170,7 +170,7 @@ func (c *command) metadata(ctx context.Context, verb, id string, args []string) 
 		} else if len(args) == 2 && slices.Contains(args, "--revert") && slices.Contains(args, "--yes") {
 			action = "page.revert"
 		} else {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 	case "set":
 		kind = "workfields"
@@ -179,18 +179,18 @@ func (c *command) metadata(ctx context.Context, verb, id string, args []string) 
 			key, clear := strings.CutPrefix(flag, "clear-")
 			args = args[1:]
 			if _, dup := body[key]; !ok || dup || !slices.Contains([]string{"priority", "next", "blocked", "team", "owner", "agent"}, key) {
-				return colabstore.ErrInvalid
+				return spacestore.ErrInvalid
 			}
 			if clear {
 				if key == "priority" {
-					return colabstore.ErrInvalid
+					return spacestore.ErrInvalid
 				}
 				body[key] = nil
 			} else {
 				if len(args) == 0 {
-					return colabstore.ErrInvalid
+					return spacestore.ErrInvalid
 				}
-				if key == "priority" && !colabschema.ValidMetaValue(key, args[0]) {
+				if key == "priority" && !pageschema.ValidMetaValue(key, args[0]) {
 					return errInputInvalid
 				}
 				value := strings.TrimSpace(args[0])
@@ -207,7 +207,7 @@ func (c *command) metadata(ctx context.Context, verb, id string, args []string) 
 			}
 		}
 	default:
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	id, err := c.expandPageID(ctx, id)
 	if err != nil {
@@ -223,7 +223,7 @@ func (c *command) identity(selector string) (object, error) {
 
 func (c *command) selectAgent(selector string) (object, bool, error) {
 	if selector == "" {
-		return nil, false, colabstore.ErrInvalid
+		return nil, false, spacestore.ErrInvalid
 	}
 	agent, err := serve.LookupIdentity(c.core, selector, c.stop.Load)
 	if err == nil {
@@ -232,7 +232,7 @@ func (c *command) selectAgent(selector string) (object, bool, error) {
 	if errors.Is(err, serve.ErrIdentityUnknown) {
 		return nil, false, errors.New("COLAB_QUESTION_AGENT_UNKNOWN")
 	}
-	if colabmodel.ValidCoreID(selector) {
+	if pagemodel.ValidCoreID(selector) {
 		return object{"id": selector, "name": selector}, false, nil
 	}
 	return nil, false, err
@@ -274,20 +274,20 @@ func (c *command) question(ctx context.Context, verb, selector string, args []st
 		})
 	}
 	if !slices.Contains([]string{"add", "handle", "reopen"}, verb) {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	body, receipt := object{}, object{}
 	var revision, agent string
 	if verb != "add" {
 		if len(args) == 0 {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 		body["id"] = args[0]
 		args = args[1:]
 	}
 	for len(args) > 0 {
 		if len(args) < 2 || args[1] == "" || !strings.HasPrefix(args[0], "--") {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 		key, value := strings.TrimPrefix(args[0], "--"), args[1]
 		args = args[2:]
@@ -302,7 +302,7 @@ func (c *command) question(ctx context.Context, verb, selector string, args []st
 			return fmt.Errorf("%w: question %s does not take --%s (or repeats it). question add takes --id, --agent, --title, --group and --expected-revision; a question's text and choices are its question block's props.", errInputInvalid, verb, key)
 		}
 	}
-	if key, _ := body["id"].(string); !colabmodel.ValidGeneratedID(key) {
+	if key, _ := body["id"].(string); !pagemodel.ValidGeneratedID(key) {
 		if verb == "add" {
 			return says(errInputInvalid, "The question was not added: --id takes a new UUID. uuidgen | tr A-Z a-z makes one.")
 		}
@@ -330,7 +330,7 @@ func (c *command) question(ctx context.Context, verb, selector string, args []st
 
 // publicationReceipt adds what a committed write published, as the native
 // receipt does, and when the page's history was reclaimed to admit it.
-func publicationReceipt(receipt object, out *colabstore.Outcome) {
+func publicationReceipt(receipt object, out *spacestore.Outcome) {
 	if out.Reclaimed > 0 {
 		receipt["historyReclaimedAtMs"] = out.Reclaimed
 	}
@@ -360,7 +360,7 @@ func (c *command) reask(ctx context.Context, id string, args []string) error {
 	value, err := decodeInput(raw)
 	fields, ok := value.(object)
 	if err != nil || !ok {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	invalid := fmt.Errorf("%w: A round file is JSON with any of title, description, kind, choices and other. Nothing was written.", errInputInvalid)
 	if len(fields) == 0 {

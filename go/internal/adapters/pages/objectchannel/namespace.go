@@ -5,8 +5,8 @@ import (
 	"context"
 	"time"
 
-	model "github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	wire "github.com/tmt-ninja/tmt/go/internal/extobjects"
+	model "github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // Policy must come from a verified membership log at the current stored

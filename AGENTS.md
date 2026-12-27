@@ -15,7 +15,7 @@ Load relevant skills.
 | `extensions/tmt-ops` and board paths           | `tmt-ops-dev` and `tmt-tui`      |
 | `go/internal/tui` and terminal drawing         | `tmt-tui`                        |
 | `extensions/tmt-remote`                        | `tmt-remote`                     |
-| `extensions/tmt-colab`                         | `tmt-colab`                      |
+| `extensions/tmt-page`                          | `tmt-colab`                      |
 | Site shell, browser UI and visual tokens       | `tmt-design`                     |
 | Blog, handbook prose and translations          | [site/README.md](site/README.md) |
 | New or moved files                             | `tmt-layout`                     |

@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"github.com/tmt-ninja/tmt/go/test/colabpages/ownerline"
 )
 
@@ -92,7 +92,7 @@ func othersEachStep(t *testing.T, service *ownerline.Carrier, how string) {
 				continue
 			}
 			// All is home. What is written here now stays.
-			at := colabmodel.NewGeneratedID()
+			at := pagemodel.NewGeneratedID()
 			now.writes(t, str(out["saved"]), object{"op": "insert", "id": at, "type": "paragraph", "text": "Mine since."})
 		}
 		cut := line.was()
@@ -147,7 +147,7 @@ func onlyOthers(t *testing.T, service *ownerline.Carrier) {
 		t.Fatal(err)
 	}
 	p := f.sharedAs(t)
-	for remote, code := range map[string]string{p.Remote: "COLAB_SHARE_EXISTS", colabmodel.NewGeneratedID(): "COLAB_SHARE_LOST"} {
+	for remote, code := range map[string]string{p.Remote: "COLAB_SHARE_EXISTS", pagemodel.NewGeneratedID(): "COLAB_SHARE_LOST"} {
 		if _, err := f.brings(t, remote); !strings.Contains(fmt.Sprintf("%+v", err), code) {
 			t.Errorf("%s: %+v", code, err)
 		}

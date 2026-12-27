@@ -1,6 +1,6 @@
 //go:build colabshare
 
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
 )
 
 func TestOnlyAPersonChangesTheShareWorkspaces(t *testing.T) {

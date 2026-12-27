@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // A revocation gives every writable page a new epoch, which deletes its stored
@@ -62,7 +62,7 @@ func TestARevokedDeviceGetsNothingFromAStoredCopy(t *testing.T) {
 	read := func(n int) *pageFold {
 		p := &peer{server: f.Server}
 		must(t, json.Unmarshal([]byte(device(t, n).Get("Tmt-Device-Context")), &p.device))
-		ref := colabmodel.AttachmentSelector{Kind: "document-current", AttachmentID: id(80), DescriptorHash: string(bytes.Repeat([]byte("0"), 64))}
+		ref := pagemodel.AttachmentSelector{Kind: "document-current", AttachmentID: id(80), DescriptorHash: string(bytes.Repeat([]byte("0"), 64))}
 		if _, _, err := p.objectReference(scope{f.Space(), archived, "1"})(t.Context(), ref); err == nil {
 			t.Fatal("resolved a missing file")
 		}

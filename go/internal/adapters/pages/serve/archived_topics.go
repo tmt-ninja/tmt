@@ -5,9 +5,9 @@ import (
 	"context"
 	"slices"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // ArchivedTopic is one row of the list of archived topics.
@@ -37,19 +37,19 @@ func ArchivedTopics(ctx context.Context, o *page.Owner, of string) (*Topics, err
 		return nil, err
 	}
 	there := map[string]bool{}
-	own := []colabstore.CatalogPage{}
+	own := []spacestore.CatalogPage{}
 	for _, p := range c.Pages {
 		if there[p.ID] = true; p.Topic {
 			own = append(own, p)
 		}
 	}
-	updated := func(p colabstore.CatalogPage) int64 {
+	updated := func(p spacestore.CatalogPage) int64 {
 		if p.Updated == nil {
 			return 0
 		}
 		return *p.Updated
 	}
-	slices.SortFunc(own, func(a, b colabstore.CatalogPage) int {
+	slices.SortFunc(own, func(a, b spacestore.CatalogPage) int {
 		return cmp.Or(cmp.Compare(updated(b), updated(a)), cmp.Compare(a.ID, b.ID))
 	})
 	homes := map[string]*page.View{}
@@ -65,7 +65,7 @@ func ArchivedTopics(ctx context.Context, o *page.Owner, of string) (*Topics, err
 		}
 		rests := topicOf(v)
 		home := str(rests["page"])
-		if !colabmodel.ValidGeneratedID(home) || of != "" && of != home || !topicRests(v) {
+		if !pagemodel.ValidGeneratedID(home) || of != "" && of != home || !topicRests(v) {
 			continue
 		}
 		// The topic's own page is enough to know. The page that it was on only

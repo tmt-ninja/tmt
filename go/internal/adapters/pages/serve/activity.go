@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 type pageDisplay struct {
@@ -33,16 +33,16 @@ type activityCache struct {
 	rows    map[string]observation
 }
 
-func (s *Server) workActivity(ctx context.Context, device colabstore.DeviceContext, raw []byte) (object, error) {
+func (s *Server) workActivity(ctx context.Context, device spacestore.DeviceContext, raw []byte) (object, error) {
 	var req struct {
 		Owners []string `json:"owners"`
 	}
 	if strict(raw, &req) != nil || req.Owners == nil || len(req.Owners) > 256 {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	for _, id := range req.Owners {
 		if id == "" || len(id) > 128 {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 	}
 	catalog, err := s.Catalog(ctx)
@@ -66,7 +66,7 @@ func (s *Server) workActivity(ctx context.Context, device colabstore.DeviceConte
 		s.refreshActivity(ctx, ids)
 		s.activity.refresh.Unlock()
 	}
-	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, colabmodel.SpaceScopePage, 0); err != nil {
+	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, pagemodel.SpaceScopePage, 0); err != nil {
 		return nil, err
 	}
 	rows := map[string]observation{}

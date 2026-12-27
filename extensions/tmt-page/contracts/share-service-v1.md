@@ -361,7 +361,7 @@ they are done. TMT changes no domain, DNS record or rule, and its configuration 
 
 ## From an address to the page
 
-The door turns a secret into a `pageops.Visit` ([Go](../../../go/internal/adapters/colab/pageops/visit.go)), which reaches one page and nothing else. MCP has no other way in. The browser's connection has
+The door turns a secret into a `pageops.Visit` ([Go](../../../go/internal/adapters/pages/pageops/visit.go)), which reaches one page and nothing else. MCP has no other way in. The browser's connection has
 the same checks. Each call checks the address again, and `GuestMay` holds in each.
 
 ## Memory

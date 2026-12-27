@@ -17,7 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
 	"github.com/tmt-ninja/tmt/go/internal/sqliteopen"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -54,7 +54,7 @@ type Store struct {
 	space string
 	file  KeyFile
 	keys  *keys
-	saves colabpage.Together[save]
+	saves pagerecord.Together[save]
 	// shared says that the other store is there, whose key is never replaced.
 	shared bool
 	// boards says that this is boards.db, which also has files.

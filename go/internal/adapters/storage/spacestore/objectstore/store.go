@@ -12,8 +12,8 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
 )
 
 //go:embed schema.sql
@@ -46,7 +46,7 @@ func New(db Database, id string) *Store { return &Store{db: db, id: id} }
 // step checks it again as it is stored.
 func ForGuest(db Database, page, guest string) (*Store, error) {
 	if guest == "" {
-		return nil, colabpage.ErrDenied
+		return nil, pagerecord.ErrDenied
 	}
 	return &Store{db: db, id: page, guest: guest}, nil
 }
@@ -173,27 +173,27 @@ func (s *Store) Upgrade(ctx context.Context) error {
 	})
 }
 
-func (s *Store) owner(ctx context.Context, p *colabpage.Page, fn func(*tx) error) error {
+func (s *Store) owner(ctx context.Context, p *pagerecord.Page, fn func(*tx) error) error {
 	if s.guest != "" {
-		return colabpage.ErrDenied
+		return pagerecord.ErrDenied
 	}
 	return s.run(ctx, p, fn)
 }
 
-func (s *Store) run(ctx context.Context, p *colabpage.Page, fn func(*tx) error) error {
+func (s *Store) run(ctx context.Context, p *pagerecord.Page, fn func(*tx) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	return s.db.Transaction(func() error {
 		if s.closed || p != nil && (p.ID != s.id || s.current == nil || p.Handle != s.current) {
-			return colabpage.ErrNotOwner
+			return pagerecord.ErrNotOwner
 		}
 		t := &tx{db: s.db, guest: s.guest}
 		if s.current != nil {
 			t.seed = s.current.seed
 		}
-		if s.guest != "" && (!t.exists() || len(t.query("SELECT 1 FROM addresses JOIN page WHERE page.id=? AND addresses.id=? AND kind=? AND ended=0", s.id, s.guest, colabpage.PersonAddress)) != 1) {
-			return colabpage.ErrDenied
+		if s.guest != "" && (!t.exists() || len(t.query("SELECT 1 FROM addresses JOIN page WHERE page.id=? AND addresses.id=? AND kind=? AND ended=0", s.id, s.guest, pagerecord.PersonAddress)) != 1) {
+			return pagerecord.ErrDenied
 		}
 		err := fn(t)
 		if t.err != nil {
@@ -203,27 +203,27 @@ func (s *Store) run(ctx context.Context, p *colabpage.Page, fn func(*tx) error) 
 	})
 }
 
-func (s *Store) Fresh(id string) (*colabpage.Page, error) {
+func (s *Store) Fresh(id string) (*pagerecord.Page, error) {
 	if id != s.id || s.closed {
-		return nil, colabpage.ErrNoPage
+		return nil, pagerecord.ErrNoPage
 	}
 	h := &handle{store: s}
 	if _, err := rand.Read(h.seed[:]); err != nil {
 		return nil, err
 	}
-	return &colabpage.Page{ID: id, Handle: h}, nil
+	return &pagerecord.Page{ID: id, Handle: h}, nil
 }
 
 // Staged recovers a fresh handle from the private upload record. Only the
 // object's owner path supplies this seed, never a publication request.
-func (s *Store) Staged(seed [32]byte) (*colabpage.Page, error) {
+func (s *Store) Staged(seed [32]byte) (*pagerecord.Page, error) {
 	if s.closed || s.guest != "" || seed == ([32]byte{}) {
-		return nil, colabpage.ErrDenied
+		return nil, pagerecord.ErrDenied
 	}
-	return &colabpage.Page{ID: s.id, Handle: &handle{store: s, seed: seed}}, nil
+	return &pagerecord.Page{ID: s.id, Handle: &handle{store: s, seed: seed}}, nil
 }
 
-func (s *Store) Create(ctx context.Context, id string, at uint64, parts map[string][]byte, trash map[string]*colabpage.Trashed) error {
+func (s *Store) Create(ctx context.Context, id string, at uint64, parts map[string][]byte, trash map[string]*pagerecord.Trashed) error {
 	p, err := s.Fresh(id)
 	if err != nil {
 		return err
@@ -231,10 +231,10 @@ func (s *Store) Create(ctx context.Context, id string, at uint64, parts map[stri
 	return s.owner(ctx, nil, func(t *tx) error { return s.create(t, p, at, parts, trash) })
 }
 
-func (s *Store) create(t *tx, p *colabpage.Page, at uint64, parts map[string][]byte, trash map[string]*colabpage.Trashed) error {
+func (s *Store) create(t *tx, p *pagerecord.Page, at uint64, parts map[string][]byte, trash map[string]*pagerecord.Trashed) error {
 	h, ok := p.Handle.(*handle)
 	if !ok || h.store != s || p.ID != s.id {
-		return colabpage.ErrNotOwner
+		return pagerecord.ErrNotOwner
 	}
 	t.seed = h.seed
 	t.query(schema)
@@ -242,7 +242,7 @@ func (s *Store) create(t *tx, p *colabpage.Page, at uint64, parts map[string][]b
 		return errors.New("page exists")
 	}
 	t.query("INSERT INTO page(id,revision,seed,size) VALUES(?,1,?,0)", s.id, hex.EncodeToString(h.seed[:]))
-	t.rows(&colabpage.Step{Change: colabpage.Change{Revision: 1, At: at}, Parts: parts, Trash: trash})
+	t.rows(&pagerecord.Step{Change: pagerecord.Change{Revision: 1, At: at}, Parts: parts, Trash: trash})
 	return t.measure()
 }
 
@@ -276,16 +276,16 @@ func (s *Store) Delete(ctx context.Context, ids ...string) error {
 	return err
 }
 
-func (s *Store) Load(ctx context.Context, id string) (*colabpage.Page, error) {
+func (s *Store) Load(ctx context.Context, id string) (*pagerecord.Page, error) {
 	h := &handle{store: s}
-	p := &colabpage.Page{ID: id, Handle: h, Devices: map[string]bool{}}
+	p := &pagerecord.Page{ID: id, Handle: h, Devices: map[string]bool{}}
 	err := s.run(ctx, nil, func(t *tx) error {
 		if id != s.id || !t.exists() {
-			return colabpage.ErrNoPage
+			return pagerecord.ErrNoPage
 		}
 		rows := t.query("SELECT revision,seed,size FROM page WHERE id=?", id)
 		if len(rows) != 1 {
-			return colabpage.ErrNoPage
+			return pagerecord.ErrNoPage
 		}
 		row := rows[0]
 		if t.number(row[2]) > limit {
@@ -298,7 +298,7 @@ func (s *Store) Load(ctx context.Context, id string) (*colabpage.Page, error) {
 		p.Revision = t.number(row[0])
 		p.Parts = t.parts()
 		for _, r := range t.query("SELECT revision,at,value FROM changes ORDER BY revision") {
-			p.Changes = append(p.Changes, colabpage.Change{Revision: t.number(r[0]), At: t.number(r[1]), Value: []byte(r[2])})
+			p.Changes = append(p.Changes, pagerecord.Change{Revision: t.number(r[0]), At: t.number(r[1]), Value: []byte(r[2])})
 			h.kept = append(h.kept, kept{t.number(r[0]), len(r[2])})
 		}
 		for _, r := range t.query("SELECT id FROM devices") {
@@ -319,11 +319,11 @@ func (s *Store) Load(ctx context.Context, id string) (*colabpage.Page, error) {
 func (s *Store) Meta(ctx context.Context) (meta []byte, err error) {
 	err = s.run(ctx, nil, func(t *tx) error {
 		if !t.exists() {
-			return colabpage.ErrNoPage
+			return pagerecord.ErrNoPage
 		}
 		rows := t.query("SELECT value FROM packs WHERE id='meta'")
 		if len(rows) != 1 {
-			return colabpage.ErrNoPage
+			return pagerecord.ErrNoPage
 		}
 		meta = []byte(rows[0][0])
 		return nil
@@ -331,31 +331,31 @@ func (s *Store) Meta(ctx context.Context) (meta []byte, err error) {
 	return meta, err
 }
 
-func (s *Store) Reread(ctx context.Context, p *colabpage.Page) (parts map[string][]byte, err error) {
+func (s *Store) Reread(ctx context.Context, p *pagerecord.Page) (parts map[string][]byte, err error) {
 	err = s.run(ctx, p, func(t *tx) error { parts = t.parts(); return nil })
 	return
 }
 
 // writers returns all, or only one.
-func (t *tx) writers(only *string) map[string]colabpage.Writer {
+func (t *tx) writers(only *string) map[string]pagerecord.Writer {
 	q, args := "SELECT id,device,number,revision,hash FROM writers", []any{}
 	if only != nil {
 		q, args = q+" WHERE id=?", []any{*only}
 	}
-	out := map[string]colabpage.Writer{}
+	out := map[string]pagerecord.Writer{}
 	for _, r := range t.query(q, args...) {
 		hash, err := hex.DecodeString(r[4])
 		if err != nil {
 			t.err = err
 			break
 		}
-		out[r[0]] = colabpage.Writer{Device: r[1], Number: t.number(r[2]), Revision: t.number(r[3]), Hash: hash}
+		out[r[0]] = pagerecord.Writer{Device: r[1], Number: t.number(r[2]), Revision: t.number(r[3]), Hash: hash}
 	}
 	return out
 }
 
-func (s *Store) Recount(ctx context.Context, p *colabpage.Page) (writers map[string]colabpage.Writer, err error) {
-	var left colabpage.Left
+func (s *Store) Recount(ctx context.Context, p *pagerecord.Page) (writers map[string]pagerecord.Writer, err error) {
+	var left pagerecord.Left
 	err = s.run(ctx, p, func(t *tx) error { writers = t.writers(s.writer); left = t.left(); return nil })
 	if err == nil {
 		p.Left = left

@@ -16,7 +16,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -49,24 +49,24 @@ type ExportAttachment struct {
 	File           string         `json:"file,omitempty"`
 }
 type manifest struct {
-	Format            string                     `json:"format"`
-	Version           int                        `json:"version"`
-	SpaceID           string                     `json:"spaceId"`
-	PageID            string                     `json:"pageId"`
-	Title             string                     `json:"title"`
-	PageType          string                     `json:"pageType,omitempty"`
-	OriginalAuthor    string                     `json:"originalAuthor,omitempty"`
-	Creator           any                        `json:"creator,omitempty"`
-	Questions         any                        `json:"questions,omitempty"`
-	PublisherAgent    string                     `json:"publisherAgent,omitempty"`
-	CreationRecipient *recipient                 `json:"creationRecipient,omitempty"`
-	ExportedAtMs      uint64                     `json:"exportedAtMs"`
-	MembershipHead    colabmodel.PublicationHead `json:"membershipHead"`
-	Epoch             string                     `json:"epoch"`
-	Plaintext         bool                       `json:"plaintext"`
-	Discussions       disclosure                 `json:"discussions"`
-	Attachments       []ExportAttachment         `json:"attachments"`
-	Files             []FileInfo                 `json:"files"`
+	Format            string                    `json:"format"`
+	Version           int                       `json:"version"`
+	SpaceID           string                    `json:"spaceId"`
+	PageID            string                    `json:"pageId"`
+	Title             string                    `json:"title"`
+	PageType          string                    `json:"pageType,omitempty"`
+	OriginalAuthor    string                    `json:"originalAuthor,omitempty"`
+	Creator           any                       `json:"creator,omitempty"`
+	Questions         any                       `json:"questions,omitempty"`
+	PublisherAgent    string                    `json:"publisherAgent,omitempty"`
+	CreationRecipient *recipient                `json:"creationRecipient,omitempty"`
+	ExportedAtMs      uint64                    `json:"exportedAtMs"`
+	MembershipHead    pagemodel.PublicationHead `json:"membershipHead"`
+	Epoch             string                    `json:"epoch"`
+	Plaintext         bool                      `json:"plaintext"`
+	Discussions       disclosure                `json:"discussions"`
+	Attachments       []ExportAttachment        `json:"attachments"`
+	Files             []FileInfo                `json:"files"`
 }
 type Bundle struct {
 	files map[string][]byte
@@ -216,7 +216,7 @@ func capture(content Object, c Conversations, at uint64, assets ExportAssets) (B
 	add("conversations.md", md, "")
 	budget := 64 << 20
 	for _, r := range m.Attachments {
-		selector, err := colabmodel.ParseAttachmentSelector(r.Reference)
+		selector, err := pagemodel.ParseAttachmentSelector(r.Reference)
 		if err != nil || selector.AttachmentID != r.AttachmentID {
 			return Bundle{}, ErrInvalid
 		}

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageops"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 const pageID = "10000000-0000-4000-8000-000000000001"
@@ -34,17 +34,17 @@ func (v *visit) Read(context.Context) (*pageops.Page, error) {
 	return &p, nil
 }
 
-func (v *visit) Edit(_ context.Context, base uint64, edit map[string]any) (uint64, colabschema.BlockReceipt, error) {
+func (v *visit) Edit(_ context.Context, base uint64, edit map[string]any) (uint64, pageschema.BlockReceipt, error) {
 	if v.fail != nil {
-		return 0, colabschema.BlockReceipt{}, v.fail
+		return 0, pageschema.BlockReceipt{}, v.fail
 	}
 	by := object{"writerId": "30000000-0000-4000-8000-000000000001", "timeMs": json.Number("1798000000000")}
-	r, err := colabschema.ApplyChange(v.page.PageState, nil, []colabschema.PageOp{{Edit: edit}}, by)
+	r, err := pageschema.ApplyChange(v.page.PageState, nil, []pageschema.PageOp{{Edit: edit}}, by)
 	if err == nil {
-		err = colabschema.GuestMay(v.page.PageState, nil, r, func(string) bool { return false }, true)
+		err = pageschema.GuestMay(v.page.PageState, nil, r, func(string) bool { return false }, true)
 	}
 	if err != nil {
-		return 0, colabschema.BlockReceipt{}, err
+		return 0, pageschema.BlockReceipt{}, err
 	}
 	v.page.PageState, v.page.Revision = r.Page, v.page.Revision+1
 	return v.page.Revision, r.Receipt, nil
@@ -63,7 +63,7 @@ func text(kind, pos, s string) object {
 }
 
 func newVisit() *visit {
-	return &visit{page: pageops.Page{ID: pageID, Revision: 7, PageState: colabschema.PageState{
+	return &visit{page: pageops.Page{ID: pageID, Revision: 7, PageState: pageschema.PageState{
 		Meta: object{"title": "Plan", "pageType": "blocks"},
 		Blocks: object{
 			blockID(1): text("paragraph", "a", "one two three"),
@@ -264,11 +264,11 @@ func TestARefusalSaysWhatAndWhyAndWhatNext(t *testing.T) {
 	refused(t, v, "BLOCK_NOT_FOUND", "read_page", "comment", object{"body": "x", "block": blockID(8)})
 	refused(t, v, "QUOTE_NOT_FOUND", "word for word", "comment", object{"body": "x", "block": blockID(1), "quote": "o"})
 	refused(t, v, "INVALID", "either a block or a conversation", "comment", object{"body": "x"})
-	v.fail = errors.Join(pageops.ErrInvalid, colabschema.ErrInvalid)
+	v.fail = errors.Join(pageops.ErrInvalid, pageschema.ErrInvalid)
 	refused(t, v, "INVALID", "64 KiB", "edit_blocks", ops(del))
 	for code, cause := range map[string]error{
 		"SHARE_ENDED": pageops.ErrEnded, "SHARE_VIEW_ONLY": pageops.ErrViewOnly, "SHARE_CHANGED": pageops.ErrTooOld,
-		"SHARE_DISK": pageops.ErrDisk, "FILE_NOT_FOUND": colabschema.ErrAttachment, "CAPACITY": pageops.ErrFull, "UNAVAILABLE": errors.New("a secret detail"),
+		"SHARE_DISK": pageops.ErrDisk, "FILE_NOT_FOUND": pageschema.ErrAttachment, "CAPACITY": pageops.ErrFull, "UNAVAILABLE": errors.New("a secret detail"),
 	} {
 		v.fail = fmt.Errorf("wrapped: %w", cause)
 		refused(t, v, code, ". ", "edit_blocks", ops(del))

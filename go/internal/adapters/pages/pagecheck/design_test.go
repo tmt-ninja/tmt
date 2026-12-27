@@ -16,8 +16,8 @@ func TestCatalog(t *testing.T) {
 	const root = "../../../../../"
 	var c designCatalog
 	c.GeneratedFrom = []string{
-		"extensions/tmt-colab/scripts/page-ui-names.json",
-		"extensions/tmt-colab/contracts/vectors/page-elements-v1.json",
+		"extensions/tmt-page/scripts/page-ui-names.json",
+		"extensions/tmt-page/contracts/vectors/page-elements-v1.json",
 		"design/systems/shared-attributes.json",
 		"design/systems/finding-texts.json",
 	}
@@ -53,7 +53,7 @@ func TestCatalog(t *testing.T) {
 		return
 	}
 	if !reflect.DeepEqual(c, catalog) {
-		t.Fatal("catalog drift: run go test ./internal/adapters/colab/pagecheck -run '^TestCatalog$' -args -update-catalog")
+		t.Fatal("catalog drift: run go test ./internal/adapters/pages/pagecheck -run '^TestCatalog$' -args -update-catalog")
 	}
 }
 

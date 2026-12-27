@@ -7,18 +7,18 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagecheck"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // Built-ins are staged from the same HTML sources as Rust. The generated
 // starter supplies style, but the layout owns the frame and examples.
 func BuiltInSource(tree fs.FS, name, creator string, generate func() string, supplied string) (string, error) {
-	if !colabschema.TemplateSelector(name) {
-		return "", colabstore.ErrInvalid
+	if !pageschema.TemplateSelector(name) {
+		return "", spacestore.ErrInvalid
 	}
 	if tree == nil {
 		return "", ErrUnavailable
@@ -63,11 +63,11 @@ func BuiltInSource(tree fs.FS, name, creator string, generate func() string, sup
 				ids[key] = generate()
 			} else {
 				if len(supplied) < b.Len()+36 {
-					return "", colabstore.ErrInvalid
+					return "", spacestore.ErrInvalid
 				}
 				id := supplied[b.Len() : b.Len()+36]
-				if !colabmodel.ValidGeneratedID(id) {
-					return "", colabstore.ErrInvalid
+				if !pagemodel.ValidGeneratedID(id) {
+					return "", spacestore.ErrInvalid
 				}
 				ids[key] = id
 			}
@@ -91,7 +91,7 @@ func (c *Create) CopyTemplate(ctx context.Context, tree fs.FS, row TemplateRow, 
 	c.Template, c.TemplatePage = row.Name, row.ID
 	c.Layout = object{"kind": row.Layout}
 	if row.ID == "" {
-		source, err := BuiltInSource(tree, row.Name, c.OwnerName(), colabmodel.NewGeneratedID, "")
+		source, err := BuiltInSource(tree, row.Name, c.OwnerName(), pagemodel.NewGeneratedID, "")
 		c.Source = source
 		return err
 	}
@@ -121,22 +121,22 @@ func (c *Create) CopyTemplate(ctx context.Context, tree fs.FS, row TemplateRow, 
 // from the owner's template under the writer lock, never from client metadata.
 func (s *Server) admitTemplate(ctx context.Context, c Create, meta object) error {
 	if c.PageType != "" || c.Template == "" {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	from := object{"name": c.Template}
 	var entries []any
 	if c.TemplatePage == "" {
 		row, ok := builtin(c.Template)
 		if s.app == nil || !ok || row.Layout != meta["layout"] {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 		expected, err := BuiltInSource(s.app.embedded, c.Template, c.OwnerName(), nil, c.Source)
 		if err != nil || expected != c.Source {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 		report, err := pagecheck.Check(c.Source)
 		if err != nil || len(report.QuestionSources) != len(report.Questions) {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 		for _, q := range report.Questions {
 			entry := object{"id": q.ID, "title": q.Title}
@@ -146,8 +146,8 @@ func (s *Server) admitTemplate(ctx context.Context, c Create, meta object) error
 			entries = append(entries, entry)
 		}
 	} else {
-		if !colabmodel.ValidGeneratedID(c.TemplatePage) {
-			return colabstore.ErrInvalid
+		if !pagemodel.ValidGeneratedID(c.TemplatePage) {
+			return spacestore.ErrInvalid
 		}
 		v, err := s.owner.Read(ctx, c.TemplatePage)
 		if err != nil {
@@ -188,7 +188,7 @@ func (s *Server) admitTemplate(ctx context.Context, c Create, meta object) error
 }
 
 func builtin(name string) (TemplateRow, bool) {
-	for _, b := range colabschema.BuiltInTemplates() {
+	for _, b := range pageschema.BuiltInTemplates() {
 		if b.Name == name {
 			return TemplateRow{Name: b.Name, Layout: b.Layout, Summary: b.Summary, Source: "builtIn"}, true
 		}

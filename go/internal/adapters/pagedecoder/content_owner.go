@@ -1,9 +1,9 @@
-package colabdecoder
+package pagedecoder
 
 import (
 	"encoding/json"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"reflect"
 	"slices"
 )
@@ -54,7 +54,7 @@ func baselineView(req object, text string) (object, error) {
 			return nil, ErrInvalidInput
 		}
 	}
-	return view, colabschema.ValidateContent(view)
+	return view, pageschema.ValidateContent(view)
 }
 
 func (o *Owner) contentCall(cmd string, raw []byte, stop func() bool) (object, error) {
@@ -85,7 +85,7 @@ func (o *Owner) InitialUpdates(view object, stop func() bool) ([][]byte, error) 
 	return chunks, err
 }
 func (o *Owner) baseline(view object, initial bool, stop func() bool) ([]byte, [][]byte, error) {
-	if colabschema.ValidateContent(view) != nil {
+	if pageschema.ValidateContent(view) != nil {
 		return nil, nil, ErrInvalidInput
 	}
 	source := []byte(view["html"].(string))
@@ -157,8 +157,8 @@ func (o *Owner) baseline(view object, initial bool, stop func() bool) ([]byte, [
 }
 
 type ContentEdit struct {
-	Attachments        *colabmodel.DocumentAttachmentChange
-	Receipt            *colabschema.BlockReceipt
+	Attachments        *pagemodel.DocumentAttachmentChange
+	Receipt            *pageschema.BlockReceipt
 	Source             string
 	PublisherAgent     *string
 	Layout, Structured object

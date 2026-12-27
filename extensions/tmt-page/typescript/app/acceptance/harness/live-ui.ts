@@ -82,7 +82,7 @@ export async function liveSession(session: Session, { startUI, compatible }: Liv
   const ended = () => existsSync(path.join(session.control, 'end')) || !alive(session.owner);
   const say = (event: string, more: object = {}) =>
     console.log(`live-ui ${JSON.stringify({ event, ...more })}`);
-  const app = path.join(session.root, 'extensions/tmt-colab/typescript/app');
+  const app = path.join(session.root, 'extensions/tmt-page/typescript/app');
   // It goes with the folder. Below a node_modules, so that Vite takes its content for dependencies.
   const cacheDir = path.join(session.control, 'node_modules', '.vite');
   const own = new AcceptanceWorld(undefined, { caseIdentity: { case: 'live UI', worker: 0 } });

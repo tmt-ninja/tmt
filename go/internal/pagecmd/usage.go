@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"fmt"

@@ -1,10 +1,10 @@
-package colabschema
+package pageschema
 
 import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 const (
@@ -20,7 +20,7 @@ func validAgent(value any) bool {
 		return false
 	}
 	id, ok := agent["id"].(string)
-	return ok && colabmodel.ValidCoreID(id) && validPublisherLabel(agent["name"])
+	return ok && pagemodel.ValidCoreID(id) && validPublisherLabel(agent["name"])
 }
 
 func validCreator(value any) bool {

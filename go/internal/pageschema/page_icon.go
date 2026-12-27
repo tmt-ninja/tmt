@@ -1,4 +1,4 @@
-package colabschema
+package pageschema
 
 // validPageIcon matches the encrypted metadata grammar, which is narrower than
 // Unicode grapheme segmentation. It accepts one emoji or the explicit sequences

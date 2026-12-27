@@ -1,16 +1,16 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // Recorded returns only a publication for the caller's exact writer and page.
 func (s *Store) Recorded(ctx context.Context, space, page, epoch, writer, operation string) (*Outcome, error) {
-	if !colabmodel.ValidGeneratedID(operation) {
+	if !pagemodel.ValidGeneratedID(operation) {
 		return nil, ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)

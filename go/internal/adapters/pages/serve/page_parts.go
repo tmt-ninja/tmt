@@ -4,14 +4,14 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // changeBytes is the most that one change of a tab may take: what one batch may
 // hold, and room for what names it.
-const changeBytes = colabschema.BlockBatchBytes + 64<<10
+const changeBytes = pageschema.BlockBatchBytes + 64<<10
 
 // partWait is how long the next part of a change may take.
 var partWait = 30 * time.Second
@@ -36,16 +36,16 @@ func (c *changeParts) take(whole json.RawMessage, index, count int, bytes string
 	}()
 	if whole != nil {
 		if c.count > 0 {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		return whole, nil
 	}
 	if index != c.next || c.count != 0 && count != c.count || count < 1 || index >= count || count > (changeBytes+chunkSize-1)/chunkSize {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
-	part, ok := colabmodel.Binary(bytes, chunkSize)
+	part, ok := pagemodel.Binary(bytes, chunkSize)
 	if !ok || len(part) == 0 || index+1 < count && len(part) != chunkSize {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	if c.late != nil {
 		c.late.Stop()

@@ -1,12 +1,12 @@
 ---
 name: tmt-colab
-description: Build, run and verify Colab (`tmt-colab` executable, `tmt colab ...`, the local page app, the browser client and the native packaging path). Load when changing extensions/tmt-colab or running its checks. Owner - the tmt-gui squad.
+description: Build, run and verify Colab (`tmt-colab` executable, `tmt colab ...`, the local page app, the browser client and the native packaging path). Load when changing extensions/tmt-page or running its checks. Owner - the tmt-gui squad.
 ---
 
 # Colab development
 
 Behavior and wire shapes are owned by
-[`extensions/tmt-colab/contracts/colab-v1.md`](../../../extensions/tmt-colab/contracts/colab-v1.md)
+[`extensions/tmt-page/contracts/colab-v1.md`](../../../extensions/tmt-page/contracts/colab-v1.md)
 and [ARCHITECTURE.md](../../../ARCHITECTURE.md); this skill covers how to build, run,
 package and verify. Shared gates are in [development procedures](../tmt-dev/references/development.md).
 Design-system pages and their compiler/runtime are described in

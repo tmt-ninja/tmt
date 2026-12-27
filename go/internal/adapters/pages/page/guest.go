@@ -6,16 +6,16 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // PrepareGuestComment makes a guest's comment, signed by their writer w. ids
 // are the new thread's and the new comment's.
 func (o *Owner) PrepareGuestComment(ctx context.Context, v *View, w Writer, name, op string, ids [2]string, c GuestComment, at uint64) (*Publication, error) {
 	if !v.snapshot.Guests[w.ID] {
-		return nil, colabstore.ErrDenied
+		return nil, spacestore.ErrDenied
 	}
 	all := v.Conversations()
 	record := func(kind, revision string, more Object) Object {
@@ -31,8 +31,8 @@ func (o *Owner) PrepareGuestComment(ctx context.Context, v *View, w Writer, name
 		return block != nil && block["deleted"] == nil
 	}
 	to, err := c.Place(all.Threads, live, w.ID, ids)
-	if errors.Is(err, colabpage.ErrStale) {
-		err = colabstore.ErrConflict
+	if errors.Is(err, pagerecord.ErrStale) {
+		err = spacestore.ErrConflict
 	}
 	if err != nil {
 		return nil, err
@@ -51,7 +51,7 @@ func (o *Owner) PrepareGuestComment(ctx context.Context, v *View, w Writer, name
 	add("messages", to.ID, record("comment", number(to.Revision), Object{"messageId": to.ID, "sequence": number(to.Sequence), "deleted": to.Deleted, "body": to.Body,
 		"thread": Object{"writer": to.Thread.Writer, "id": to.Thread.Id}}))
 	for _, r := range records {
-		if colabschema.ValidateOwnRecord(r.Root, r.Key, r.Value) != nil {
+		if pageschema.ValidateOwnRecord(r.Root, r.Key, r.Value) != nil {
 			return nil, ErrInvalid
 		}
 	}
@@ -59,7 +59,7 @@ func (o *Owner) PrepareGuestComment(ctx context.Context, v *View, w Writer, name
 }
 
 // GuestThreads are the page's comments as a guest gets them.
-func (c Conversations) GuestThreads() []Thread { return colabpage.GuestThreads(c.Threads) }
+func (c Conversations) GuestThreads() []Thread { return pagerecord.GuestThreads(c.Threads) }
 
 // About are the conversations on these blocks, as an archived topic keeps them
 // (#9479): a record that is only shown. What a deleted comment said is not in it.
@@ -133,6 +133,6 @@ func (v *View) GuestWrote(writer, operation string, c GuestComment) bool {
 	if c.Message != "" {
 		return false
 	}
-	_, own := colabpage.GuestOwn(v.Conversations().Threads, writer, operation)
+	_, own := pagerecord.GuestOwn(v.Conversations().Threads, writer, operation)
 	return own != nil && own.Body == c.Body
 }

@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // ErrDiffers reports a page that the two stores do not hold alike.
@@ -241,9 +241,9 @@ func (s *Set) follow(ctx context.Context, id string, c Content, at time.Time) (o
 	if err != nil {
 		return nil, err
 	}
-	want.Blocks = colabschema.PurgeBlocks(want.Blocks, now, false)
+	want.Blocks = pageschema.PurgeBlocks(want.Blocks, now, false)
 	p, err := s.open(ctx, id, at)
-	if errors.Is(err, colabpage.ErrNoPage) {
+	if errors.Is(err, pagerecord.ErrNoPage) {
 		if s.admits != nil && !s.admits(id) {
 			return c.Page, nil
 		}
@@ -272,7 +272,7 @@ func (s *Set) follow(ctx context.Context, id string, c Content, at time.Time) (o
 }
 
 // PageState reads a page's content with the types it has after it was stored.
-func PageState(content object) (p colabschema.PageState, err error) {
+func PageState(content object) (p pageschema.PageState, err error) {
 	raw, err := json.Marshal(content)
 	if err != nil {
 		return p, err
@@ -283,7 +283,7 @@ func PageState(content object) (p colabschema.PageState, err error) {
 
 var errAhead = errors.New("the page store is ahead")
 
-func create(ctx context.Context, store Store, id string, page colabschema.PageState, now uint64) error {
+func create(ctx context.Context, store Store, id string, page pageschema.PageState, now uint64) error {
 	step, err := firstStep(page, now)
 	if err != nil {
 		return err
@@ -291,10 +291,10 @@ func create(ctx context.Context, store Store, id string, page colabschema.PageSt
 	return store.Create(ctx, id, now, step.Parts, step.Trash)
 }
 
-func firstStep(page colabschema.PageState, now uint64) (*colabpage.Step, error) {
+func firstStep(page pageschema.PageState, now uint64) (*pagerecord.Step, error) {
 	empty := state{sizes: map[string]int{}}
-	result := colabschema.ReplaceContent(empty.PageState, nil, page)
-	_, step, err := empty.step(colabschema.AppliedChange{Revision: 1}, result, nil, nil, maker{}, now)
+	result := pageschema.ReplaceContent(empty.PageState, nil, page)
+	_, step, err := empty.step(pageschema.AppliedChange{Revision: 1}, result, nil, nil, maker{}, now)
 	if err != nil {
 		return nil, err
 	}
@@ -306,7 +306,7 @@ func firstStep(page colabschema.PageState, now uint64) (*colabpage.Step, error) 
 
 // follow makes the change that leads from what is stored to this content,
 // reads the page back from the disk and compares.
-func (p *Page) follow(ctx context.Context, want colabschema.PageState, revision string, now uint64) (colabschema.PageState, error) {
+func (p *Page) follow(ctx context.Context, want pageschema.PageState, revision string, now uint64) (pageschema.PageState, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.unwritten {
@@ -320,8 +320,8 @@ func (p *Page) follow(ctx context.Context, want colabschema.PageState, revision 
 	if err != nil {
 		return want, err
 	}
-	result := colabschema.ReplaceContent(p.now.PageState, blocks, want)
-	applied := colabschema.AppliedChange{Revision: p.now.revision + 1, Ops: result.Ops}
+	result := pageschema.ReplaceContent(p.now.PageState, blocks, want)
+	applied := pageschema.AppliedChange{Revision: p.now.revision + 1, Ops: result.Ops}
 	// space.db does not say who typed, so each earlier text is kept.
 	next, step, err := p.now.step(applied, result, rows, blocks, maker{who: p.edited.by(p.content, revision)}, now)
 	if err != nil {
@@ -329,7 +329,7 @@ func (p *Page) follow(ctx context.Context, want colabschema.PageState, revision 
 	}
 	if len(step.Parts)+len(step.Trash) > 0 {
 		applied.Blocks = p.now.moved(next, rows)
-		if err = p.save(ctx, []*colabpage.Step{step}, next); err != nil {
+		if err = p.save(ctx, []*pagerecord.Step{step}, next); err != nil {
 			return want, err
 		}
 		p.tell(applied)
@@ -345,10 +345,10 @@ func (p *Page) follow(ctx context.Context, want colabschema.PageState, revision 
 }
 
 // stored reads the page back from the disk, with its deleted blocks.
-func (p *Page) stored(ctx context.Context, now uint64) (colabschema.PageState, error) {
+func (p *Page) stored(ctx context.Context, now uint64) (pageschema.PageState, error) {
 	parts, err := p.store.Reread(ctx, p.page)
 	if err != nil {
-		return colabschema.PageState{}, err
+		return pageschema.PageState{}, err
 	}
 	s, err := parse(parts)
 	if err != nil {
@@ -365,7 +365,7 @@ func (p *Page) stored(ctx context.Context, now uint64) (colabschema.PageState, e
 
 // Unwritten returns a page that space.db does not have yet, with its deleted
 // blocks and its revision here. It returns nil for any other page.
-func (s *Set) Unwritten(ctx context.Context, id string, now time.Time) (*colabschema.PageState, uint64, error) {
+func (s *Set) Unwritten(ctx context.Context, id string, now time.Time) (*pageschema.PageState, uint64, error) {
 	s.mu.Lock()
 	p := s.pages[id]
 	if p == nil && s.recovered[id] {
@@ -394,19 +394,19 @@ func (s *Set) Unwritten(ctx context.Context, id string, now time.Time) (*colabsc
 // edited is the last edit of space.db whose maker is known.
 type edited struct {
 	from, to string
-	who      colabpage.Who
+	who      pagerecord.Who
 }
 
-func (e edited) by(from, to string) colabpage.Who {
+func (e edited) by(from, to string) pagerecord.Who {
 	if from == "" || e.from != from || e.to != to {
-		return colabpage.Who{}
+		return pagerecord.Who{}
 	}
 	return e.who
 }
 
 // Edited says who took a page in space.db from one content to the next, before
 // the set follows it.
-func (s *Set) Edited(id, from, to string, who colabpage.Who) {
+func (s *Set) Edited(id, from, to string, who pagerecord.Who) {
 	s.mu.Lock()
 	p := s.pages[id]
 	s.mu.Unlock()

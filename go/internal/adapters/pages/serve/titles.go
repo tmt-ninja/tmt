@@ -9,20 +9,20 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 func displayOf(v *page.View, summary json.RawMessage) pageDisplay {
 	meta, _ := v.Content["meta"].(object)
 	title, _ := meta["title"].(string)
-	id, _ := colabschema.PageOwner(meta)["id"].(string)
+	id, _ := pageschema.PageOwner(meta)["id"].(string)
 	links, err := linksOf(meta)
 	if err != nil {
 		summary = nil
 	}
-	return pageDisplay{revision: v.Revision, id: id, title: colabstore.DisplayTitle(title), links: links, summary: summary}
+	return pageDisplay{revision: v.Revision, id: id, title: spacestore.DisplayTitle(title), links: links, summary: summary}
 }
 
 // The writer already folded the committed HTML for compaction. Keep its
@@ -54,7 +54,7 @@ func (s *Server) rememberDisplay(id string, row pageDisplay) {
 // behind an admitted edit for optional display data or omit a catalog row
 // to make room for a title. An archived topic's page is in the list only for who
 // opens it.
-func (s *Server) listed(ctx context.Context, open string) (*colabstore.Catalog, error) {
+func (s *Server) listed(ctx context.Context, open string) (*spacestore.Catalog, error) {
 	c, err := s.Catalog(ctx)
 	if err != nil {
 		return nil, err
@@ -130,14 +130,14 @@ func (s *Server) listed(ctx context.Context, open string) (*colabstore.Catalog, 
 		}
 	}
 	if size > 2<<20 {
-		return nil, colabstore.ErrCapacity
+		return nil, spacestore.ErrCapacity
 	}
 	return c, nil
 }
 
 // readDisplay reads one listed page and keeps its title and summary. It reads
 // without the write lock, so a write never waits for a list.
-func (s *Server) readDisplay(ctx context.Context, p *colabstore.CatalogPage) (pageDisplay, bool) {
+func (s *Server) readDisplay(ctx context.Context, p *spacestore.CatalogPage) (pageDisplay, bool) {
 	v, err := s.owner.Read(ctx, p.ID)
 	if err != nil {
 		return pageDisplay{}, false
@@ -149,7 +149,7 @@ func (s *Server) readDisplay(ctx context.Context, p *colabstore.CatalogPage) (pa
 // for this one page and then checks that the page still has the listed
 // revision: a page written since is left out, so its row never mixes two
 // revisions and the row its save kept is not replaced by an older one.
-func (s *Server) recordDisplay(ctx context.Context, p *colabstore.CatalogPage, v *page.View) (pageDisplay, bool) {
+func (s *Server) recordDisplay(ctx context.Context, p *spacestore.CatalogPage, v *page.View) (pageDisplay, bool) {
 	none := pageDisplay{}
 	if v.Revision != p.Revision {
 		return none, false
@@ -173,7 +173,7 @@ func (s *Server) recordDisplay(ctx context.Context, p *colabstore.CatalogPage, v
 		if s.owner.Store.RecordDisplay(ctx, *p, title, todos) != nil {
 			return none, false
 		}
-		p.Title = colabstore.DisplayTitle(title)
+		p.Title = spacestore.DisplayTitle(title)
 	}
 	if meta["pageType"] == "blocks" {
 		states, err := s.owner.QuestionStates(ctx, v, true)
@@ -252,7 +252,7 @@ func (s *Server) todoNumbers(ctx context.Context, id string, ids []string) (map[
 
 // Derive both directions from the same fresh folds. A missing child
 // summary still counts toward total, so a partial list cannot look complete.
-func (s *Server) addListLinks(ctx context.Context, c *colabstore.Catalog, owners map[string]pageDisplay) {
+func (s *Server) addListLinks(ctx context.Context, c *spacestore.Catalog, owners map[string]pageDisplay) {
 	graph := make(workGraph, len(owners))
 	for id, display := range owners {
 		graph[id] = display.links
@@ -323,7 +323,7 @@ type OrderRequest struct {
 }
 
 type OrderReply struct {
-	Current  colabstore.ProjectOrder `json:"current"`
+	Current  spacestore.ProjectOrder `json:"current"`
 	Details  []object                `json:"details,omitempty"`
 	Conflict bool                    `json:"conflict"`
 }
@@ -334,7 +334,7 @@ const orderPath = local + "work-order"
 func WorkOrder(ctx context.Context, root, exe string, req OrderRequest) (OrderReply, error) {
 	var reply OrderReply
 	s, err := openOwner(ctx, root, exe, false)
-	if errors.Is(err, colabstore.ErrAlreadyServing) {
+	if errors.Is(err, spacestore.ErrAlreadyServing) {
 		raw, err := json.Marshal(req)
 		if err != nil {
 			return reply, err
@@ -349,20 +349,20 @@ func WorkOrder(ctx context.Context, root, exe string, req OrderRequest) (OrderRe
 				return reply, nil
 			}
 		case 400:
-			return reply, colabstore.ErrInvalid
+			return reply, spacestore.ErrInvalid
 		case 404:
 			var e struct {
 				Code string `json:"code"`
 			}
 			if strict(data, &e) == nil {
-				for _, reason := range []error{colabstore.ErrProjectNotFound, colabstore.ErrWorkItemNotFound} {
+				for _, reason := range []error{spacestore.ErrProjectNotFound, spacestore.ErrWorkItemNotFound} {
 					if e.Code == reason.Error() {
 						return reply, reason
 					}
 				}
 			}
 		case 413:
-			return reply, colabstore.ErrCapacity
+			return reply, spacestore.ErrCapacity
 		}
 		return reply, ErrUnavailable
 	}
@@ -377,14 +377,14 @@ func WorkOrder(ctx context.Context, root, exe string, req OrderRequest) (OrderRe
 // discarding its rank. A missing key is confirmed gone from this project.
 type orderMembers map[string]object
 
-func (members orderMembers) visible(order colabstore.ProjectOrder) colabstore.ProjectOrder {
+func (members orderMembers) visible(order spacestore.ProjectOrder) spacestore.ProjectOrder {
 	order.Items = slices.DeleteFunc(slices.Clone(order.Items), func(id string) bool { return members[id] == nil })
 	return order
 }
 
 func (members orderMembers) move(previous []string, req OrderRequest) ([]string, error) {
 	if members[req.Item] == nil {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	if req.Position == "before" && req.Item == req.Before && slices.Contains(previous, req.Item) {
 		return previous, nil
@@ -401,12 +401,12 @@ func (members orderMembers) move(previous []string, req OrderRequest) ([]string,
 	case "before":
 		at := slices.Index(keys, req.Before)
 		if at < 0 || members[req.Before] == nil {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		keys = slices.Insert(keys, at, req.Item)
 	case "unrank":
 	default:
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	return keys, nil
 }
@@ -414,7 +414,7 @@ func (members orderMembers) move(previous []string, req OrderRequest) ([]string,
 func (s *Server) workOrder(ctx context.Context, req OrderRequest, live bool) (OrderReply, error) {
 	var reply OrderReply
 	if req.Revision < 0 || req.Revision > 9_007_199_254_740_991 || (req.Position == "") != (req.Item == "") || (req.Position == "before") != (req.Before != "") {
-		return reply, colabstore.ErrInvalid
+		return reply, spacestore.ErrInvalid
 	}
 	s.writer.Lock()
 	defer s.writer.Unlock()
@@ -453,7 +453,7 @@ func (s *Server) workOrder(ctx context.Context, req OrderRequest, live bool) (Or
 	if err := store.SaveProjectOrder(ctx, req.Project, order.Revision, next); err != nil {
 		return reply, err
 	}
-	reply.Current = members.visible(colabstore.ProjectOrder{Revision: order.Revision + 1, Items: next})
+	reply.Current = members.visible(spacestore.ProjectOrder{Revision: order.Revision + 1, Items: next})
 	return reply, nil
 }
 
@@ -493,7 +493,7 @@ func (s *Server) orderMembers(ctx context.Context, project string, ids []string,
 			}
 		}
 		if !orderCompleted(v, row.ComputedStatus) {
-			members[row.ID] = object{"id": row.ID, "number": row.WorkNumber, "title": colabstore.DisplayTitle(title)}
+			members[row.ID] = object{"id": row.ID, "number": row.WorkNumber, "title": spacestore.DisplayTitle(title)}
 		}
 		todos := v.TodoIDs()
 		if len(todos) == 0 {

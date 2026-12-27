@@ -5,7 +5,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives import serialization
 ROOT = Path(__file__).resolve().parents[4]
-DEST = ROOT / 'extensions/tmt-colab/contracts/vectors/model-v1.json'
+DEST = ROOT / 'extensions/tmt-page/contracts/vectors/model-v1.json'
 
 def lp(*fields):
     return b''.join(struct.pack('>I', len(f)) + f for f in fields)

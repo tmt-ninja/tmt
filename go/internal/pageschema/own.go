@@ -1,4 +1,4 @@
-package colabschema
+package pageschema
 
 import (
 	"bytes"
@@ -9,7 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 const (
@@ -93,7 +93,7 @@ func ValidateOwnRecord(root, key string, value any) error {
 	case "attachment-publication":
 		raw, ok := marshalProjection(value)
 		if ok {
-			publication, err := colabmodel.ParseAttachmentPublication(raw)
+			publication, err := pagemodel.ParseAttachmentPublication(raw)
 			valid = err == nil && root == "intents" && key == publication.AttachmentID
 		} else {
 			valid = false
@@ -138,14 +138,14 @@ func kindOf(value any) string {
 
 // scope is the common envelope of a discussion record.
 func validScope(version uint8, space, page, epoch, sender, revision, name string) bool {
-	_, epochOK := colabmodel.Decimal(epoch, false)
-	_, revisionOK := colabmodel.Decimal(revision, false)
-	return version == 1 && len(name) <= 128 && colabmodel.ValidSpaceID(space) &&
-		colabmodel.ValidGeneratedID(page) && colabmodel.ValidGeneratedID(sender) && epochOK && revisionOK
+	_, epochOK := pagemodel.Decimal(epoch, false)
+	_, revisionOK := pagemodel.Decimal(revision, false)
+	return version == 1 && len(name) <= 128 && pagemodel.ValidSpaceID(space) &&
+		pagemodel.ValidGeneratedID(page) && pagemodel.ValidGeneratedID(sender) && epochOK && revisionOK
 }
 
 func validTimestamp(at string) bool {
-	n, ok := colabmodel.Decimal(at, true)
+	n, ok := pagemodel.Decimal(at, true)
 	return ok && n <= 8_640_000_000_000_000
 }
 
@@ -199,7 +199,7 @@ func validAnchor(value any) bool {
 		return false
 	}
 	block, ok := m["block"].(string)
-	if !ok || !colabmodel.ValidGeneratedID(block) {
+	if !ok || !pagemodel.ValidGeneratedID(block) {
 		return false
 	}
 	quote, found := m["quote"]
@@ -229,7 +229,7 @@ func validThread(root, key string, value any) bool {
 	thread, threadOK := m["threadId"].(string)
 	_, resolvedOK := m["resolved"].(bool)
 	if !ok || !threadOK || !resolvedOK || root != "threads" || kind != "thread" ||
-		key != thread+":"+revision || !colabmodel.ValidGeneratedID(thread) {
+		key != thread+":"+revision || !pagemodel.ValidGeneratedID(thread) {
 		return false
 	}
 	anchor, anchored := m["anchor"]
@@ -274,7 +274,7 @@ func validComment(root, key string, value any) bool {
 	kind, revision, deleted, ok := envelope(m)
 	text, textOK := texts(m, "messageId", "questionId", "body", "sequence", "spaceId", "pageId")
 	if !ok || !textOK || root != "messages" || kind != "comment" || key != text[0]+":"+revision ||
-		!colabmodel.ValidGeneratedID(text[0]) {
+		!pagemodel.ValidGeneratedID(text[0]) {
 		return false
 	}
 	if has(m, "questionId") && !questionID(text[1]) {
@@ -285,11 +285,11 @@ func validComment(root, key string, value any) bool {
 		return false
 	}
 	ref, ok := texts(thread, "writer", "id")
-	if !ok || !colabmodel.ValidGeneratedID(ref[0]) || !colabmodel.ValidGeneratedID(ref[1]) {
+	if !ok || !pagemodel.ValidGeneratedID(ref[0]) || !pagemodel.ValidGeneratedID(ref[1]) {
 		return false
 	}
 	if has(m, "sequence") {
-		if n, ok := colabmodel.Decimal(text[3], false); !ok || n > maxSequence {
+		if n, ok := pagemodel.Decimal(text[3], false); !ok || n > maxSequence {
 			return false
 		}
 	}
@@ -304,8 +304,8 @@ func validComment(root, key string, value any) bool {
 			return false
 		}
 		ids, ok := texts(page, "pageId", "blockId")
-		if !ok || !colabmodel.ValidGeneratedID(ids[0]) || ids[0] == text[5] ||
-			has(page, "blockId") && !colabmodel.ValidGeneratedID(ids[1]) {
+		if !ok || !pagemodel.ValidGeneratedID(ids[0]) || ids[0] == text[5] ||
+			has(page, "blockId") && !pagemodel.ValidGeneratedID(ids[1]) {
 			return false
 		}
 	}
@@ -313,7 +313,7 @@ func validComment(root, key string, value any) bool {
 	if list, found := m["attachments"]; found {
 		items, ok := list.([]any)
 		raw, encoded := marshalProjection(list)
-		if !ok || !encoded || !colabmodel.ValidMessageAttachments(raw, text[4], text[5]) {
+		if !ok || !encoded || !pagemodel.ValidMessageAttachments(raw, text[4], text[5]) {
 			return false
 		}
 		attachments = len(items)
@@ -330,7 +330,7 @@ func validReference(value any) bool {
 		return false
 	}
 	ref, ok := texts(m, "writer", "id")
-	return ok && colabmodel.ValidGeneratedID(ref[0]) && colabmodel.ValidGeneratedID(ref[1])
+	return ok && pagemodel.ValidGeneratedID(ref[0]) && pagemodel.ValidGeneratedID(ref[1])
 }
 
 func validStatusRecord(root, key string, value any) bool {
@@ -353,7 +353,7 @@ func validStatusRecord(root, key string, value any) bool {
 		text, textOK := texts(m, "actionId", "actor", "agentName")
 		resolved, resolvedOK := m["resolved"].(bool)
 		recipients, listOK := m["recipients"].([]any)
-		if !ok || !textOK || !resolvedOK || !listOK || !colabmodel.ValidGeneratedID(text[0]) ||
+		if !ok || !textOK || !resolvedOK || !listOK || !pagemodel.ValidGeneratedID(text[0]) ||
 			!validReference(m["thread"]) || has(m, "previous") && !validReference(m["previous"]) ||
 			kind != "thread-status" || revision != "1" || deleted ||
 			text[1] != "person" && text[1] != "agent" {
@@ -377,8 +377,8 @@ func validStatusRecord(root, key string, value any) bool {
 			}
 			f, ok := texts(r, "machine", "agent", "agentName", "operationId")
 			pair := [2]string{f[0], f[1]}
-			if !ok || !colabmodel.ValidGeneratedID(f[0]) || !colabmodel.ValidCoreID(f[1]) ||
-				!colabmodel.ValidGeneratedID(f[3]) || len(f[2]) > 128 || agents[pair] || operations[f[3]] {
+			if !ok || !pagemodel.ValidGeneratedID(f[0]) || !pagemodel.ValidCoreID(f[1]) ||
+				!pagemodel.ValidGeneratedID(f[3]) || len(f[2]) > 128 || agents[pair] || operations[f[3]] {
 				return false
 			}
 			agents[pair] = true
@@ -395,7 +395,7 @@ func validStatusRecord(root, key string, value any) bool {
 	kind, revision, deleted, ok := envelope(m)
 	text, textOK := texts(m, "operationId", "reason", "senderDevice")
 	status, statusOK := record(m["status"], fieldsOf(required, "writer", "id"))
-	if !ok || !textOK || !statusOK || !validReference(m["status"]) || !colabmodel.ValidGeneratedID(text[0]) {
+	if !ok || !textOK || !statusOK || !validReference(m["status"]) || !pagemodel.ValidGeneratedID(text[0]) {
 		return false
 	}
 	writer, _ := texts(status, "writer")
@@ -433,10 +433,10 @@ func validAskRecord(root, key string, value any) bool {
 		version, versionOK := u8Field(m["version"])
 		text, textOK := texts(m, "kind", "operationId", "revision", "state", "requestId", "reason")
 		if !versionOK || !textOK || root != "messages" || version != 1 || text[0] != "ask-state" ||
-			key != text[1]+":"+text[2] || !colabmodel.ValidGeneratedID(text[1]) {
+			key != text[1]+":"+text[2] || !pagemodel.ValidGeneratedID(text[1]) {
 			return false
 		}
-		if _, ok := colabmodel.Decimal(text[2], false); !ok {
+		if _, ok := pagemodel.Decimal(text[2], false); !ok {
 			return false
 		}
 		if !slices.Contains([]string{"dispatching", "held", "accepted", "uncertain", "failed",
@@ -466,31 +466,31 @@ func validAskRecord(root, key string, value any) bool {
 		version, versionOK := u8Field(m["version"])
 		text, textOK := texts(m, "kind", "operationId", "requestId", "agentId", "body")
 		return versionOK && textOK && root == "replies" && version == 1 && text[0] == "ask-reply" &&
-			key == text[1] && len(text[4]) <= askReplyBytes && colabmodel.ValidGeneratedID(text[1]) &&
-			colabmodel.ValidCoreID(text[3]) && validRequestID(text[2])
+			key == text[1] && len(text[4]) <= askReplyBytes && pagemodel.ValidGeneratedID(text[1]) &&
+			pagemodel.ValidCoreID(text[3]) && validRequestID(text[2])
 	}
 }
 
 func validRequestID(id string) bool {
 	core, found := strings.CutPrefix(id, "req_")
-	return found && colabmodel.ValidCoreID(core)
+	return found && pagemodel.ValidCoreID(core)
 }
 
 // validSignedAsk decodes a signed Ask's framed input and checks its syntax
 // and digest, not its signature or live authority.
 func validSignedAsk(ask []string) bool {
 	operation, sender, input, signature, final := ask[0], ask[1], ask[2], ask[3], ask[4]
-	if !colabmodel.ValidGeneratedID(operation) || !colabmodel.ValidGeneratedID(sender) {
+	if !pagemodel.ValidGeneratedID(operation) || !pagemodel.ValidGeneratedID(sender) {
 		return false
 	}
-	if raw, ok := colabmodel.Binary(signature, 64); !ok || len(raw) != 64 {
+	if raw, ok := pagemodel.Binary(signature, 64); !ok || len(raw) != 64 {
 		return false
 	}
-	raw, ok := colabmodel.Binary(input, askInputBytes)
+	raw, ok := pagemodel.Binary(input, askInputBytes)
 	if !ok {
 		return false
 	}
-	f, ok := colabmodel.Fields(raw, 15, askInputBytes)
+	f, ok := pagemodel.Fields(raw, 15, askInputBytes)
 	if !ok || string(f[0]) != "tmt-colab-send-v1" || string(f[1]) != "1" {
 		return false
 	}
@@ -500,24 +500,24 @@ func validSignedAsk(ask []string) bool {
 		}
 	}
 	at := func(i int) string { return string(f[i]) }
-	if !colabmodel.ValidSpaceID(at(2)) || !colabmodel.ValidCoreID(at(7)) {
+	if !pagemodel.ValidSpaceID(at(2)) || !pagemodel.ValidCoreID(at(7)) {
 		return false
 	}
 	for _, i := range []int{3, 4, 6, 8, 10} {
-		if !colabmodel.ValidGeneratedID(at(i)) {
+		if !pagemodel.ValidGeneratedID(at(i)) {
 			return false
 		}
 	}
-	if _, ok := colabmodel.Decimal(at(11), false); !ok {
+	if _, ok := pagemodel.Decimal(at(11), false); !ok {
 		return false
 	}
 	if at(12) != "none" {
-		if expiry, ok := colabmodel.Decimal(at(12), true); !ok || expiry > maxSequence {
+		if expiry, ok := pagemodel.Decimal(at(12), true); !ok || expiry > maxSequence {
 			return false
 		}
 	}
-	issued, issuedOK := colabmodel.Decimal(at(13), true)
-	expires, expiresOK := colabmodel.Decimal(at(14), true)
+	issued, issuedOK := pagemodel.Decimal(at(13), true)
+	expires, expiresOK := pagemodel.Decimal(at(14), true)
 	if !issuedOK || !expiresOK || issued > maxSequence || expires > maxSequence ||
 		expires <= issued || expires-issued > 86_400_000 || at(8) != operation || at(10) != sender {
 		return false
@@ -526,7 +526,7 @@ func validSignedAsk(ask []string) bool {
 		return false
 	}
 	count := int(binary.BigEndian.Uint32(f[5]))
-	idFields, ok := colabmodel.Fields(f[5][4:], count, 10_240)
+	idFields, ok := pagemodel.Fields(f[5][4:], count, 10_240)
 	if !ok {
 		return false
 	}
@@ -537,11 +537,11 @@ func validSignedAsk(ask []string) bool {
 		}
 		ids[i] = string(id)
 	}
-	list, ok := colabmodel.IDList(ids, false)
+	list, ok := pagemodel.IDList(ids, false)
 	if !ok || !bytes.Equal(list, f[5]) {
 		return false
 	}
-	message, ok := colabmodel.Binary(final, askMessageBytes)
+	message, ok := pagemodel.Binary(final, askMessageBytes)
 	digest := sha256.Sum256(message)
 	return ok && bytes.Equal(f[9], digest[:]) && utf8.Valid(message)
 }
@@ -563,14 +563,14 @@ func validEditRequest(root, key string, value any) bool {
 	version, versionOK := u8Field(m["version"])
 	text, textOK := texts(m, "kind", "operationId", "baseSha256", "sourceSha256", "source")
 	if !versionOK || !textOK || root != "intents" || version != 1 || text[1] != key ||
-		!colabmodel.ValidGeneratedID(text[1]) {
+		!pagemodel.ValidGeneratedID(text[1]) {
 		return false
 	}
-	if base, ok := colabmodel.Binary(text[2], 32); !ok || len(base) != 32 {
+	if base, ok := pagemodel.Binary(text[2], 32); !ok || len(base) != 32 {
 		return false
 	}
 	digest := sha256.Sum256([]byte(text[4]))
-	if sum, ok := colabmodel.Binary(text[3], 32); len(text[4]) > editSourceBytes || !ok || !bytes.Equal(sum, digest[:]) {
+	if sum, ok := pagemodel.Binary(text[3], 32); len(text[4]) > editSourceBytes || !ok || !bytes.Equal(sum, digest[:]) {
 		return false
 	}
 	if list, found := m["hunks"]; found {
@@ -604,7 +604,7 @@ func validMetadataRequest(root, key string, value any) bool {
 	}
 	version, versionOK := u8Field(m["version"])
 	text, textOK := texts(m, "kind", "operationId", "action")
-	if !versionOK || !textOK || !colabmodel.ValidGeneratedID(text[1]) || root != "intents" ||
+	if !versionOK || !textOK || !pagemodel.ValidGeneratedID(text[1]) || root != "intents" ||
 		key != text[1] || version != 2 || text[0] != "edit-request" || !projectionWithinBytes(value, 8192) ||
 		!fieldKeys(m["target"]) {
 		return false
@@ -683,12 +683,12 @@ func validEditResult(root, key string, value any) bool {
 	writer, writerOK := m["writer"].(string)
 	operation, operationOK := m["operationId"].(string)
 	digest, digestOK := m["requestSha256"].(string)
-	if !writerOK || !operationOK || !colabmodel.ValidGeneratedID(writer) || !colabmodel.ValidGeneratedID(operation) ||
+	if !writerOK || !operationOK || !pagemodel.ValidGeneratedID(writer) || !pagemodel.ValidGeneratedID(operation) ||
 		root != "messages" || m["kind"] != "edit-result" || !isOne(m["version"]) ||
 		key != writer+":"+operation+":edit-result" || !digestOK {
 		return false
 	}
-	if sum, ok := colabmodel.Binary(digest, 32); !ok || len(sum) != 32 {
+	if sum, ok := pagemodel.Binary(digest, 32); !ok || len(sum) != 32 {
 		return false
 	}
 	r, ok := closedObject(m["result"], []string{"operationId", "state"}, []string{"revision", "code", "message"})
@@ -699,7 +699,7 @@ func validEditResult(root, key string, value any) bool {
 	case "committed", "unchanged":
 		revision, ok := r["revision"].(string)
 		hex, prefixed := strings.CutPrefix(revision, "v1:")
-		return ok && prefixed && colabmodel.ValidObjectID(hex) && !has(r, "code") && !has(r, "message")
+		return ok && prefixed && pagemodel.ValidObjectID(hex) && !has(r, "code") && !has(r, "message")
 	case "rejected":
 		code, codeOK := r["code"].(string)
 		message, messageOK := r["message"].(string)
@@ -732,11 +732,11 @@ func editLock(root, key string, value any) (EditLock, bool) {
 		return EditLock{}, false
 	}
 	who, ok := texts(holder, "id", "name")
-	_, epochOK := colabmodel.Decimal(text[3], false)
-	revision, revisionOK := colabmodel.Decimal(text[5], false)
-	if !ok || !colabmodel.ValidSpaceID(text[1]) || !colabmodel.ValidGeneratedID(text[2]) || !epochOK ||
-		!colabmodel.ValidGeneratedID(text[4]) || !colabmodel.ValidGeneratedID(text[6]) || !revisionOK ||
-		revision > maxSequence || !colabmodel.ValidCoreID(who[0]) || who[1] == "" || len(who[1]) > 128 ||
+	_, epochOK := pagemodel.Decimal(text[3], false)
+	revision, revisionOK := pagemodel.Decimal(text[5], false)
+	if !ok || !pagemodel.ValidSpaceID(text[1]) || !pagemodel.ValidGeneratedID(text[2]) || !epochOK ||
+		!pagemodel.ValidGeneratedID(text[4]) || !pagemodel.ValidGeneratedID(text[6]) || !revisionOK ||
+		revision > maxSequence || !pagemodel.ValidCoreID(who[0]) || who[1] == "" || len(who[1]) > 128 ||
 		strings.IndexFunc(who[1], unicode.IsControl) != -1 || !validLockTarget(m["target"]) ||
 		key != who[0]+":edit-lock" {
 		return EditLock{}, false
@@ -765,7 +765,7 @@ func validLockBlocks(value any) bool {
 	seen := make(map[string]bool, len(ids))
 	for _, raw := range ids {
 		id, ok := raw.(string)
-		if !ok || !colabmodel.ValidGeneratedID(id) || seen[id] {
+		if !ok || !pagemodel.ValidGeneratedID(id) || seen[id] {
 			return false
 		}
 		seen[id] = true

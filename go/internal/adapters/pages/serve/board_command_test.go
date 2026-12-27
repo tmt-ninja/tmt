@@ -12,10 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/boardowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/boardowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // asksAgent signs a message of a device to an agent, as its tab does.
@@ -36,13 +36,13 @@ func (f *fixture) asksAgent(t *testing.T, w page.Writer, n int, thread, agent st
 	must(t, json.Unmarshal(wire(t, object{"version": 1, "kind": "ask", "agentName": "sol", "deviceName": "Laptop", "signed": object{
 		"operationId": id(n), "senderDevice": w.ID, "input": text(input), "signature": text(ed25519.Sign(ed25519.NewKeyFromSeed(w.Seed[:]), input)), "finalBytes": text(final)}}), &value))
 	f.commitPage(t, func(v *page.View) (*page.Publication, error) {
-		return f.owner.PrepareOwn(t.Context(), v, w, colabmodel.NewGeneratedID(), []page.Record{{Root: "intents", Key: id(n), Value: value}})
+		return f.owner.PrepareOwn(t.Context(), v, w, pagemodel.NewGeneratedID(), []page.Record{{Root: "intents", Key: id(n), Value: value}})
 	})
 }
 
 func refusedWith(t *testing.T, err error, code string) {
 	t.Helper()
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	if !errors.As(err, &refused) || refused.Code != code {
 		t.Fatalf("%v, not %s", err, code)
 	}

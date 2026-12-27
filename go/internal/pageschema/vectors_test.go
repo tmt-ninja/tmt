@@ -1,4 +1,4 @@
-package colabschema
+package pageschema
 
 import (
 	"bytes"
@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const vectors = "../../../extensions/tmt-colab/contracts/vectors/"
+const vectors = "../../../extensions/tmt-page/contracts/vectors/"
 
 // readVector decodes a shared vector keeping each number's literal, as the
 // native arbitrary-precision JSON does.

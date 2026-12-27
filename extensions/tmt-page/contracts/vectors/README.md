@@ -19,7 +19,7 @@ write owner and appear in none; a refused task-era action shows the old actions 
 
 `blocks-v1.json` contains closed `blocks` values of a structured page (#6004): the valid documents and,
 for every rule, a value that breaks only that rule (shapes, tree and parent rules, every type's props,
-text and marks, table cells, limits at their exact edges). The native schema (`colabschema`) and
+text and marks, table cells, limits at their exact edges). The native schema (`pageschema`) and
 the browser fold validator both run it. `blocks-reference.py` is an independent model of the rules,
 not either implementation: `python3 blocks-reference.py` checks the file, `--write` regenerates it
 after review.
@@ -28,7 +28,7 @@ after review.
 blocks may carry (work, attachments, fromTemplate, a state, convertedAt, and an `html` holding the frozen legacy
 source of a converted page; a reverted page's emptied `blocks` root) and refuse (a template, a layout, convertedAt anywhere else). Each case is a content document run through the isolated decoder and through the
 browser fold's Worker. `block-attachments-v1.json` (written by the same script) holds the attachment rules of a batch on a page of blocks: which
-references it may add and which descriptors it may remove, run by the Go `colabschema` and the browser's
+references it may add and which descriptors it may remove, run by the Go `pageschema` and the browser's
 `admitAttachments`. `blocks-html-v1.json` holds pages of blocks with the HTML export renders for them; the
 Go `RenderBlocksHTML` and the browser's `renderBlocks` must both match it byte for byte.
 
@@ -42,12 +42,12 @@ bound. The open page's `liveSections` runs every case.
 `block-text-merge-v1.json` holds hand-derived cases of the three-way text merge of one block
 (`diff` hunks, `merges` with overlap `remote`, `mergesBoth` with overlap `both`), and
 `block-text-merge-generated-v1.json` 500 seeded random triples merged under both modes. The Go
-merge (`colabschema`) and `textMerge` in `@tmt/colab-client` run both.
+merge (`pageschema`) and `textMerge` in `@tmt/colab-client` run both.
 
 `page-change-v1.json` holds the rules of [ordered changes](../colab-v1.md#a-change) (#8101): `over` moves two
 changes of one text over each other, `pages` makes changes of one page in their stored order, with composed
 input, emoji, two tabs of one device, table cells and the trash. The inputs are written by hand. The Go rules
-fill in the results (`TMT_BLESS_VECTORS=1 go test ./internal/colabschema -run WriteExpected`), which are
+fill in the results (`TMT_BLESS_VECTORS=1 go test ./internal/pageschema -run WriteExpected`), which are
 reviewed by reading them. The browser's `page-change.ts` runs the same cases: it must move its own changes to
 the same place and reach `result` from `applied`.
 
@@ -158,7 +158,7 @@ log (`member.add`, `bridge.add` and, per case, a `device.revoke` of the signer o
 device), the signer's and the covered device's owner-member chains, and catch-up frames (an anchor
 frame, then a fold frame), each case marked `admit` or `reject`. The browser test
 `test/fold-own.test.ts` replays every frame through `Admission` and `Objects`. The Go
-model test (`colabmodel/fold_test.go`) replays the part
+model test (`pagemodel/fold_test.go`) replays the part
 the model decides: each fold's header and covered device, the anchor check and whether the signer's
 `device.revoke` lists the fold.
 Like the bridge vector it has no Python reference, and nothing regenerates it.
@@ -242,10 +242,10 @@ at their edges on each side.
 
 `page-head-v1.json` holds the page head rule (#8178, colab-v1 "Page head"): one payload of every
 statement operation with the one page it is confined to, or null when it can concern every page, and
-the revision a writer cites for a log head and a page head. `colabmodel` and the app's `admission.ts`
+the revision a writer cites for a log head and a page head. `pagemodel` and the app's `admission.ts`
 both read it.
 
 `page-icon-v1.json` holds the page icon grammar (#6997, colab-v1 "Page icon"): one emoji of at
 most 32 UTF-8 bytes, with VS16, skin tones, ZWJ sequences, flag pairs, keycaps and subdivision
-flags, and the near misses each side must refuse. The serve's decoder (`colabschema`)
+flags, and the near misses each side must refuse. The serve's decoder (`pageschema`)
 and the browser's fold (`validPageIcon`) each read it. Edit the cases by hand and run both tests.

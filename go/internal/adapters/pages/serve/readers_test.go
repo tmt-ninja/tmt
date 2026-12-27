@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 func (f *fixture) manage(t testing.TB, operation string, payload object) object {
@@ -49,15 +49,15 @@ func (f *fixture) addPagesLink(t *testing.T, link string, seed [32]byte, pages [
 	t.Helper()
 	ack := f.manage(t, "link.add", object{"linkId": link, "role": "viewer", "pages": pages, "seed": encode(seed[:])})
 	head := ack["membershipHead"].(object)
-	hash, ok := colabmodel.Binary(head["statementHash"].(string), 32)
+	hash, ok := pagemodel.Binary(head["statementHash"].(string), 32)
 	if !ok {
 		t.Fatal(ack)
 	}
-	chain, err := colabmodel.LinkDeviceChain(seed, f.Space(), link, head["revision"].(string), [32]byte(hash), colabmodel.LinkDoor)
+	chain, err := pagemodel.LinkDeviceChain(seed, f.Space(), link, head["revision"].(string), [32]byte(hash), pagemodel.LinkDoor)
 	must(t, err)
 	raw, err := chain.JSON()
 	must(t, err)
-	_, signSeed, err := colabmodel.LinkDevice(seed, f.Space(), link, colabmodel.LinkDoor)
+	_, signSeed, err := pagemodel.LinkDevice(seed, f.Space(), link, pagemodel.LinkDoor)
 	must(t, err)
 	return linkReader{raw, ed25519.NewKeyFromSeed(signSeed[:])}
 }
@@ -71,9 +71,9 @@ func (f *fixture) session(t *testing.T, r linkReader, want int) object {
 	}
 	var c object
 	must(t, json.Unmarshal(raw, &c))
-	nonce, _ := colabmodel.Binary(c["nonce"].(string), 32)
-	digest, _ := colabmodel.Binary(c["chainDigest"].(string), 32)
-	input, err := colabmodel.ReaderSessionInput(c["challengeId"].(string), [32]byte(nonce), f.Space(), id(1), c["epoch"].(string), [32]byte(digest), uint64(c["expiresAt"].(float64)))
+	nonce, _ := pagemodel.Binary(c["nonce"].(string), 32)
+	digest, _ := pagemodel.Binary(c["chainDigest"].(string), 32)
+	input, err := pagemodel.ReaderSessionInput(c["challengeId"].(string), [32]byte(nonce), f.Space(), id(1), c["epoch"].(string), [32]byte(digest), uint64(c["expiresAt"].(float64)))
 	must(t, err)
 	if r.sign == nil {
 		input = append(input, 0)
@@ -144,13 +144,13 @@ func TestLinkReaderSessionReadsOnlyWhileTheLinkLives(t *testing.T) {
 			out := receive(t, c, "catchup")
 			list, _ := out["wraps"].([]any)
 			for _, w := range list {
-				raw, _ := colabmodel.Binary(w.(string), 2048)
-				wrap, err := colabmodel.ParseWrapJSON(raw)
+				raw, _ := pagemodel.Binary(w.(string), 2048)
+				wrap, err := pagemodel.ParseWrapJSON(raw)
 				must(t, err)
 				h, err := wrap.Header()
 				must(t, err)
 				if h.RecipientKind == "link" && h.RecipientID == link && h.Epoch == epoch {
-					keys, err := colabmodel.DeriveLinkKeys(seed, f.Space(), link)
+					keys, err := pagemodel.DeriveLinkKeys(seed, f.Space(), link)
 					must(t, err)
 					if _, err = wrap.Open(h, keys.Recipient(), f.owner.Key.OwnerPublic()); err != nil {
 						t.Fatal("link wrap does not open", err)
@@ -193,13 +193,13 @@ func TestLinkReaderSessionReadsOnlyWhileTheLinkLives(t *testing.T) {
 	ack := f.manage(t, "link.remove", object{"linkId": link, "pages": []string{id(1)}, "replacement": object{"linkId": id(51), "role": "viewer", "pages": []string{id(1)}, "seed": encode(seed[:])}})
 	f.session(t, old, 403)
 	head := ack["membershipHead"].(object)
-	hash, _ := colabmodel.Binary(head["statementHash"].(string), 32)
+	hash, _ := pagemodel.Binary(head["statementHash"].(string), 32)
 	link = id(51)
-	chain, err := colabmodel.LinkDeviceChain(seed, f.Space(), link, head["revision"].(string), [32]byte(hash), colabmodel.LinkDoor)
+	chain, err := pagemodel.LinkDeviceChain(seed, f.Space(), link, head["revision"].(string), [32]byte(hash), pagemodel.LinkDoor)
 	must(t, err)
 	rawChain, err := chain.JSON()
 	must(t, err)
-	_, signSeed, err := colabmodel.LinkDevice(seed, f.Space(), link, colabmodel.LinkDoor)
+	_, signSeed, err := pagemodel.LinkDevice(seed, f.Space(), link, pagemodel.LinkDoor)
 	must(t, err)
 	r = linkReader{rawChain, ed25519.NewKeyFromSeed(signSeed[:])}
 	_, err = f.owner.FreshKey(t.Context(), id(1))
@@ -328,8 +328,8 @@ func TestWideningAsksLiveOwnerToResyncBeforeAppending(t *testing.T) {
 	receive(t, c, "usageresult")
 	snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
 	must(t, err)
-	header := colabmodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: "own", AuthorDevice: id(4), MembershipRevision: number(snap.Authority.Head.Revision), StreamSeq: "1"}
-	update, err := colabmodel.SealObject(header, snap.Secret, [32]byte{4}, []byte("pending"))
+	header := pagemodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: "own", AuthorDevice: id(4), MembershipRevision: number(snap.Authority.Head.Revision), StreamSeq: "1"}
+	update, err := pagemodel.SealObject(header, snap.Secret, [32]byte{4}, []byte("pending"))
 	must(t, err)
 	hash, err := update.Hash()
 	must(t, err)
@@ -445,8 +445,8 @@ func TestOwnerAnnotationAfterUnrelatedPageCreation(t *testing.T) {
 	ctx := t.Context()
 	snap, err := f.owner.Store.Snapshot(ctx, f.owner.Key, id(1))
 	must(t, err)
-	header := colabmodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: "own", AuthorDevice: id(4), MembershipRevision: number(snap.Authority.Head.Revision), StreamSeq: "1"}
-	update, err := colabmodel.SealObject(header, snap.Secret, [32]byte{4}, []byte("annotation"))
+	header := pagemodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: "own", AuthorDevice: id(4), MembershipRevision: number(snap.Authority.Head.Revision), StreamSeq: "1"}
+	update, err := pagemodel.SealObject(header, snap.Secret, [32]byte{4}, []byte("annotation"))
 	must(t, err)
 	hash, err := update.Hash()
 	must(t, err)

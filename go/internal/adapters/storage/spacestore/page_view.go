@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	_ "embed"
 	"errors"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // A page view is this machine's sealed copy of a page as it was last decoded,
@@ -42,8 +42,8 @@ func addOptional(ctx context.Context, db *sql.DB, objects string) error {
 // maxPageView keeps an extreme page from being copied on every cold read.
 const maxPageView = 8 << 20
 
-func viewContext(a *colabmodel.Authority, name string) colabmodel.PageViewContext {
-	return colabmodel.PageViewContext{Space: a.Space, Page: a.Page, Epoch: a.Policy.Epoch, Name: name}
+func viewContext(a *pagemodel.Authority, name string) pagemodel.PageViewContext {
+	return pagemodel.PageViewContext{Space: a.Space, Page: a.Page, Epoch: a.Policy.Epoch, Name: name}
 }
 
 // PageView opens the view stored for this snapshot's page under this name, or
@@ -57,7 +57,7 @@ func (s *Store) PageView(ctx context.Context, p *PageSnapshot, name string) ([]b
 	if err != nil {
 		return nil, err
 	}
-	body, err := colabmodel.OpenPageView(viewContext(p.Authority, name), p.Secret, sealed)
+	body, err := pagemodel.OpenPageView(viewContext(p.Authority, name), p.Secret, sealed)
 	if err != nil {
 		return nil, nil // A copy of something else, or a damaged one, is a missing one.
 	}
@@ -71,7 +71,7 @@ func (s *Store) RecordPageView(ctx context.Context, key *Keyring, p *PageSnapsho
 	if p.Frozen || len(body) > maxPageView {
 		return nil
 	}
-	sealed, err := colabmodel.SealPageView(viewContext(a, name), p.Secret, body)
+	sealed, err := pagemodel.SealPageView(viewContext(a, name), p.Secret, body)
 	if err != nil {
 		return err
 	}

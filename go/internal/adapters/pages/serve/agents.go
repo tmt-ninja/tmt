@@ -13,11 +13,11 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 type savedAgent struct {
@@ -26,7 +26,7 @@ type savedAgent struct {
 }
 
 func (a savedAgent) valid() bool {
-	return colabmodel.ValidCoreID(a.ID) && a.Name != "" && len(a.Name) <= 128 && !strings.ContainsFunc(a.Name, unicode.IsControl)
+	return pagemodel.ValidCoreID(a.ID) && a.Name != "" && len(a.Name) <= 128 && !strings.ContainsFunc(a.Name, unicode.IsControl)
 }
 func (a savedAgent) identity() object { return object{"id": a.ID, "name": a.Name} }
 func boundAgent(v *page.View) savedAgent {
@@ -52,12 +52,12 @@ func savedAgents(ctx context.Context, core string) (agents []savedAgent, listed 
 		return nil, nil, errIdentities
 	}
 	var person struct{ Person *struct{ IdentityID string } }
-	if ok, _ := callCore(ctx, core, "user.person", object{}, &person, 1<<20); !ok || person.Person != nil && !colabmodel.ValidCoreID(person.Person.IdentityID) {
+	if ok, _ := callCore(ctx, core, "user.person", object{}, &person, 1<<20); !ok || person.Person != nil && !pagemodel.ValidCoreID(person.Person.IdentityID) {
 		return nil, nil, errIdentities
 	}
 	listed = map[string]string{}
 	for _, row := range list.Identities {
-		if _, twice := listed[row.ID]; twice || !colabmodel.ValidCoreID(row.ID) || row.Lifetime == "" {
+		if _, twice := listed[row.ID]; twice || !pagemodel.ValidCoreID(row.ID) || row.Lifetime == "" {
 			return nil, nil, errIdentities
 		}
 		listed[row.ID] = row.Name
@@ -95,7 +95,7 @@ func agentParents(ctx context.Context, core string, teams map[string]string) (ma
 			return nil, errIdentities
 		}
 		for _, m := range reply.Members {
-			if !colabmodel.ValidCoreID(m.ID) {
+			if !pagemodel.ValidCoreID(m.ID) {
 				return nil, errIdentities
 			}
 			// Several matching squads leave placement to the person.
@@ -292,12 +292,12 @@ func createAgentPage(ctx context.Context, root, exe, space string, a savedAgent,
 	if err != nil || parent == "" {
 		return "", err
 	}
-	_, err = Edit(ctx, root, exe, parent, colabmodel.NewGeneratedID(), func(v *page.View) (colabdecoder.ContentEdit, error) {
+	_, err = Edit(ctx, root, exe, parent, pagemodel.NewGeneratedID(), func(v *page.View) (pagedecoder.ContentEdit, error) {
 		m, _ := v.Content["meta"].(object)
 		if teams[str(m["team"])] != parent {
-			return colabdecoder.ContentEdit{}, ErrStaleBase
+			return pagedecoder.ContentEdit{}, ErrStaleBase
 		}
-		return colabdecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attach", "body": object{"pageId": id}}}, nil
+		return pagedecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attach", "body": object{"pageId": id}}}, nil
 	})
 	if err != nil {
 		return "", nil
@@ -307,11 +307,11 @@ func createAgentPage(ctx context.Context, root, exe, space string, a savedAgent,
 
 func renameAgent(ctx context.Context, root, exe string, p agentPage, a savedAgent) error {
 	edit := func(kind, action string, body object) error {
-		out, err := Edit(ctx, root, exe, p.id, colabmodel.NewGeneratedID(), func(v *page.View) (colabdecoder.ContentEdit, error) {
+		out, err := Edit(ctx, root, exe, p.id, pagemodel.NewGeneratedID(), func(v *page.View) (pagedecoder.ContentEdit, error) {
 			if v.Revision != p.revision || boundAgent(v).ID != a.ID {
-				return colabdecoder.ContentEdit{}, ErrStaleBase
+				return pagedecoder.ContentEdit{}, ErrStaleBase
 			}
-			return colabdecoder.ContentEdit{Structured: object{"kind": kind, "action": action, "body": body}}, nil
+			return pagedecoder.ContentEdit{Structured: object{"kind": kind, "action": action, "body": body}}, nil
 		})
 		if err == nil {
 			p.revision = out.Revision
@@ -352,7 +352,7 @@ func MarkAgents(ctx context.Context, root string) error {
 	if err != nil || doc == nil {
 		return err
 	}
-	return doc.Update(ctx, func([]byte) ([]byte, error) { return []byte(colabmodel.NewGeneratedID()), nil })
+	return doc.Update(ctx, func([]byte) ([]byte, error) { return []byte(pagemodel.NewGeneratedID()), nil })
 }
 func markerValue(root string) string {
 	doc, err := agentMarker(root)
@@ -437,7 +437,7 @@ func LockPresence(ctx context.Context, core string) (map[string]string, error) {
 	}
 	states := map[string]string{}
 	for _, row := range list.Identities {
-		if !colabmodel.ValidCoreID(row.ID) || states[row.ID] != "" {
+		if !pagemodel.ValidCoreID(row.ID) || states[row.ID] != "" {
 			return nil, errIdentities
 		}
 		switch row.Presence {

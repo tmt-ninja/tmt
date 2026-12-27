@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
 )
 
 // A board that somebody keeps as a page stays where it is, and gets a mark that
@@ -106,7 +106,7 @@ func (b *Board) mark(ctx context.Context, m pagestore.Mark) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.page == nil {
-		return colabpage.ErrNoPage
+		return pagerecord.ErrNoPage
 	}
 	return b.store.Keep(ctx, b.page, m)
 }

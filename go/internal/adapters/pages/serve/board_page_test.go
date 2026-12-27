@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/boardowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/boardowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
 )
 
 // keepsBoard makes the page that keeps the whiteboard of a page's Chat.

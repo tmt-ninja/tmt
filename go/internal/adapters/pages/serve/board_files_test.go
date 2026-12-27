@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/boardowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/boardowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 func (tab *openTab) sendsPart(board string, value []byte, index int) object {
@@ -53,7 +53,7 @@ func TestAPictureCrossesInPartsAndAStrokeGoesBetweenThem(t *testing.T) {
 	for i := range count {
 		bob.put("board-file-read", object{"board": "chat", "file": boardowner.FileID(value), "index": i})
 		got := bob.next("board-file")
-		part, ok := colabmodel.Binary(got["bytes"].(string), chunkSize)
+		part, ok := pagemodel.Binary(got["bytes"].(string), chunkSize)
 		if !ok || got["kind"] != "image/png" {
 			t.Fatal(got["kind"])
 		}
@@ -96,7 +96,7 @@ func (w *switchSpace) drawnBoard(t *testing.T) string {
 	must(t, err)
 	file, err := board.AddFile(t.Context(), sub, []byte("GIF89a, a picture"), 1)
 	must(t, err)
-	var c colabschema.BoardChange
+	var c pageschema.BoardChange
 	d := json.NewDecoder(bytes.NewReader(wire(t, object{"number": 1, "ops": []any{boxNamed("a")}})))
 	d.UseNumber()
 	must(t, d.Decode(&c))

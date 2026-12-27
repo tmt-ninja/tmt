@@ -4,7 +4,7 @@
 // It does not compare tables made outside the numbered lists with CREATE TABLE IF NOT EXISTS, so a
 // changed column there stays unnoticed on a database that already has the table: networkSchema in
 // remotestore/migrations.go; page_usage.sql, page_view.sql, topic_pages.go, agent_pages.go,
-// unwritten.go, pagestore/addresses.go and pagestore/guests.go in colabstore; hook_queue_schema.go;
+// unwritten.go, pagestore/addresses.go and pagestore/guests.go in spacestore; hook_queue_schema.go;
 // and all of digesthistory.
 import { fileURLToPath } from 'node:url';
 import { runPackedCommand } from './packed-command.mjs';
@@ -57,16 +57,19 @@ function coreSteps({ show, files }) {
   });
 }
 
-function colabSteps({ show }) {
-  const parts = show(`${STORAGE}/colabstore/schema.sql`)
+// Historical tags and pre-move base commits keep the old source path.
+function spaceRoot(files) {
+  return files(`${STORAGE}/spacestore/schema.go`).length
+    ? `${STORAGE}/spacestore`
+    : `${STORAGE}/colabstore`;
+}
+
+function colabSteps({ show, files }) {
+  const parts = show(`${spaceRoot(files)}/schema.sql`)
     .split(/^-- colab schema /m)
     .slice(1);
   const version = Number(
-    only(
-      show(`${STORAGE}/colabstore/schema.go`),
-      /^const SchemaVersion = (\d+)$/gm,
-      'SchemaVersion'
-    )
+    only(show(`${spaceRoot(files)}/schema.go`), /^const SchemaVersion = (\d+)$/gm, 'SchemaVersion')
   );
   parts.forEach((part, index) => {
     const number = part.split('\n', 1)[0];
@@ -78,8 +81,8 @@ function colabSteps({ show }) {
   return parts;
 }
 
-function pageSteps({ show }) {
-  const source = show(`${STORAGE}/colabstore/pagestore/store.go`);
+function pageSteps({ show, files }) {
+  const source = show(`${spaceRoot(files)}/pagestore/store.go`);
   const version = Number(only(source, /^const schemaVersion = (\d+)$/gm, 'schemaVersion'));
   const body = only(source, /^var migrations = \[\]string\{\n([\s\S]*?)^\}$/gm, 'migration list');
   const steps = entries(body, /^\t"(?:[^"\\\n]|\\.)*",$/gm, 'migrations');

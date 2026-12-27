@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 func TestSubpageCreateAttachAndSummary(t *testing.T) {
@@ -177,13 +177,13 @@ func TestListStateAndExpiry(t *testing.T) {
 
 func TestArchiveDeadline(t *testing.T) {
 	days, active := uint64(7), int64(123)
-	p := colabstore.CatalogPage{Activity: &active}
+	p := spacestore.CatalogPage{Activity: &active}
 	r := listRow(p, &days)
 	if !r.expiring(active+7*dayMS) || r.expiring(active+7*dayMS-1) || !r.expiring(active+9*dayMS) {
 		t.Fatal(r)
 	}
-	huge := uint64(colabmodel.MaxTimestamp)
-	for _, p := range []colabstore.CatalogPage{{}, {Activity: &active, Archived: true}, {Activity: &active, RetentionSet: true}, {Activity: &active, RetentionSet: true, Retention: &huge}} {
+	huge := uint64(pagemodel.MaxTimestamp)
+	for _, p := range []spacestore.CatalogPage{{}, {Activity: &active, Archived: true}, {Activity: &active, RetentionSet: true}, {Activity: &active, RetentionSet: true, Retention: &huge}} {
 		if r := listRow(p, &days); r.Due != nil {
 			t.Fatal(r)
 		}
@@ -491,12 +491,12 @@ func TestWorkOrderNumberedTodo(t *testing.T) {
 	item := id + ":" + block
 	// As in the browser, issue a number when displaying the todo.
 	func() {
-		key, err := colabstore.OpenKeyring(c.root)
+		key, err := spacestore.OpenKeyring(c.root)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer key.Close()
-		db, err := colabstore.Open(ctx, c.root, nil)
+		db, err := spacestore.Open(ctx, c.root, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -633,7 +633,7 @@ func TestPagePinLimitKeepsTheFirstTwenty(t *testing.T) {
 			run("pin", id)
 		}
 	}
-	if err := c.local(t.Context(), []string{"pin", ids[20]}); !errors.Is(err, colabstore.ErrCapacity) {
+	if err := c.local(t.Context(), []string{"pin", ids[20]}); !errors.Is(err, spacestore.ErrCapacity) {
 		t.Fatal(err)
 	}
 	if got := run("pin", ids[0]); got["changed"] != false {

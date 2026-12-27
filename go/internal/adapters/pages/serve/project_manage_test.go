@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 // The browser's project.manage follows the rules of the command line, names
@@ -62,7 +62,7 @@ func TestABrowserManagesTheSpacesProjects(t *testing.T) {
 	ok(object{"action": "create", "name": "research"})
 	is("[research] [] []")
 	f.create(t)
-	must(t, f.owner.Store.SetProjects(t.Context(), []colabstore.ProjectChange{{Page: id(1), Projects: []string{"research"}}}))
+	must(t, f.owner.Store.SetProjects(t.Context(), []spacestore.ProjectChange{{Page: id(1), Projects: []string{"research"}}}))
 	ok(object{"action": "pins", "names": []any{"research"}})
 	ok(object{"action": "rename", "name": "research", "to": "field work"})
 	is("[field work] [field work] [field work]")
@@ -142,7 +142,7 @@ func TestARepeatedProjectRequestChangesNothingAgain(t *testing.T) {
 	f.create(t)
 	assign := func(name string) {
 		t.Helper()
-		must(t, f.owner.Store.SetProjects(t.Context(), []colabstore.ProjectChange{{Page: id(1), Projects: []string{name}}}))
+		must(t, f.owner.Store.SetProjects(t.Context(), []spacestore.ProjectChange{{Page: id(1), Projects: []string{name}}}))
 	}
 	projects := func() string {
 		t.Helper()

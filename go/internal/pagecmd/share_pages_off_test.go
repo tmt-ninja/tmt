@@ -1,6 +1,6 @@
 //go:build !colabshare
 
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 func TestAReleasedBuildHasNoCommandOfTheShareService(t *testing.T) {
@@ -30,7 +30,7 @@ func TestAReleasedBuildHasNoCommandOfTheShareService(t *testing.T) {
 		if known, err := c.shareService(t.Context(), args); known || err != nil {
 			t.Error(args, known, err)
 		}
-		if err := c.local(t.Context(), append([]string{"share"}, args...)); !errors.Is(err, colabstore.ErrInvalid) {
+		if err := c.local(t.Context(), append([]string{"share"}, args...)); !errors.Is(err, spacestore.ErrInvalid) {
 			t.Error(args, err)
 		}
 	}

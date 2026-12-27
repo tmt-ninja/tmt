@@ -7,11 +7,11 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageops"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // A visitor adds a file: the bytes come first and are on the disk and in the
@@ -25,7 +25,7 @@ const uploads = 16
 const uploadWithin = 2 * time.Minute
 
 func (h *ShareService) takeFile(w http.ResponseWriter, r *http.Request, page string, release func()) {
-	a, err := h.pages.Address(r.Context(), page, bearer(r), colabpage.BrowserAddress)
+	a, err := h.pages.Address(r.Context(), page, bearer(r), pagerecord.BrowserAddress)
 	if err == nil && !a.Edit {
 		err = pageops.ErrViewOnly
 	}
@@ -44,7 +44,7 @@ func (h *ShareService) takeFile(w http.ResponseWriter, r *http.Request, page str
 	limits := http.NewResponseController(w)
 	_ = limits.SetReadDeadline(time.Now().Add(uploadWithin))
 	_ = limits.SetWriteDeadline(time.Now().Add(uploadWithin + writeWithin))
-	r.Body = http.MaxBytesReader(w, r.Body, colabmodel.AttachmentPlaintextBytes+64<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, pagemodel.AttachmentPlaintextBytes+64<<10)
 	f, err := readUpload(r)
 	if err == nil {
 		err = h.change(func() error { return h.pages.AddFile(context.WithoutCancel(r.Context()), a.ID, f, time.Now()) })
@@ -68,14 +68,14 @@ func readUpload(r *http.Request) (f sharepage.File, err error) {
 		return f, tooLarge(err)
 	}
 	f = sharepage.File{ID: part.FormName(), Name: part.FileName()}
-	if !colabmodel.ValidGeneratedID(f.ID) || !colabmodel.ValidAttachmentLabels(f.Name, "application/octet-stream") {
+	if !pagemodel.ValidGeneratedID(f.ID) || !pagemodel.ValidAttachmentLabels(f.Name, "application/octet-stream") {
 		return f, sharepage.ErrInvalid
 	}
-	if f.Data, err = io.ReadAll(io.LimitReader(part, colabmodel.AttachmentPlaintextBytes+1)); err != nil {
+	if f.Data, err = io.ReadAll(io.LimitReader(part, pagemodel.AttachmentPlaintextBytes+1)); err != nil {
 		return f, tooLarge(err)
 	}
-	if len(f.Data) > colabmodel.AttachmentPlaintextBytes {
-		return f, colabstore.ErrCapacity
+	if len(f.Data) > pagemodel.AttachmentPlaintextBytes {
+		return f, spacestore.ErrCapacity
 	}
 	if _, err = form.NextPart(); !errors.Is(err, io.EOF) || len(f.Data) == 0 {
 		return f, sharepage.ErrInvalid

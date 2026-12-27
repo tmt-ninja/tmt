@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // MostOps is how many operations one batch takes.
@@ -166,14 +166,14 @@ func Edit(ctx context.Context, v Visit, ops []any) (*Edited, error) {
 		return nil, ErrViewOnly
 	}
 	if raw, err := json.Marshal(ops); err != nil || len(ops) == 0 || len(ops) > MostOps || len(raw) > MostBytes {
-		return nil, colabmodel.ErrInvalid
+		return nil, pagemodel.ErrInvalid
 	}
 	if err := Complete(ops, true); err != nil {
 		return nil, err
 	}
 	for _, raw := range ops {
 		if op := raw.(object); op["op"] == "table" && op["action"] == "add-row" && op["row"] == nil {
-			op["row"] = colabmodel.NewGeneratedID()
+			op["row"] = pagemodel.NewGeneratedID()
 		}
 	}
 	p, err := v.Read(ctx)
@@ -191,7 +191,7 @@ func Edit(ctx context.Context, v Visit, ops []any) (*Edited, error) {
 }
 
 // NewBlocks are the blocks and table rows that a batch made.
-func NewBlocks(receipt colabschema.BlockReceipt) []string {
+func NewBlocks(receipt pageschema.BlockReceipt) []string {
 	ids := []string{}
 	for _, op := range receipt.Ops {
 		if op["op"] == "insert" || op["op"] == "table.add-row" {
@@ -238,7 +238,7 @@ func Say(ctx context.Context, v Visit, thread, block, quote, text string) (*Comm
 			c.Quote, c.Before, c.After = quote, lastOf(before), firstOf(after)
 		}
 	}
-	id := colabmodel.NewGeneratedID()
+	id := pagemodel.NewGeneratedID()
 	if err := v.Comment(ctx, id, c); err != nil {
 		return nil, err
 	}
@@ -263,5 +263,5 @@ func lastOf(s string) string {
 
 // VisitorTypes is Types without what a visitor may not make.
 func VisitorTypes() []map[string]any {
-	return slices.DeleteFunc(Types(), func(t object) bool { return !colabschema.GuestMakes(t["type"].(string)) })
+	return slices.DeleteFunc(Types(), func(t object) bool { return !pageschema.GuestMakes(t["type"].(string)) })
 }

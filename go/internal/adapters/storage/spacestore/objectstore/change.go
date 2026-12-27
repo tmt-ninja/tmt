@@ -7,9 +7,9 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 const (
@@ -21,14 +21,14 @@ const (
 	mostGone = 64
 	// mostHeld is the most that the earlier versions take until Clean has run. A
 	// version that has no room below it is not kept.
-	mostHeld = 2 * colabpage.VersionBytes
+	mostHeld = 2 * pagerecord.VersionBytes
 	// cleaned is how many rows one step of the cleanup removes at most.
 	cleaned = 512
 )
 
 var ErrCapacity = errors.New("COLAB_CAPACITY")
 
-func (s *Store) Admit(ctx context.Context, p *colabpage.Page, device string, may bool) error {
+func (s *Store) Admit(ctx context.Context, p *pagerecord.Page, device string, may bool) error {
 	return s.owner(ctx, p, func(t *tx) error {
 		if may {
 			t.query("INSERT OR IGNORE INTO devices VALUES(?)", device)
@@ -49,7 +49,7 @@ func (t *tx) may(device, guest string) bool {
 	return guest == device && len(t.query("SELECT 1 FROM addresses WHERE id=? AND edit=1 AND ended=0", guest)) == 1
 }
 
-func (s *Store) Know(ctx context.Context, p *colabpage.Page, writer, device, guest string, at uint64) error {
+func (s *Store) Know(ctx context.Context, p *pagerecord.Page, writer, device, guest string, at uint64) error {
 	err := s.run(ctx, p, func(t *tx) error {
 		if err := t.guestMay(device, guest); err != nil {
 			return err
@@ -58,27 +58,27 @@ func (s *Store) Know(ctx context.Context, p *colabpage.Page, writer, device, gue
 			return ErrCapacity
 		}
 		if len(t.query("INSERT OR IGNORE INTO writers VALUES(?,?,0,0,'',?) RETURNING id", writer, device, at)) != 1 {
-			return colabpage.ErrDenied
+			return pagerecord.ErrDenied
 		}
 		return nil
 	})
-	if errors.Is(err, colabpage.ErrNotOwner) {
-		return colabpage.ErrDenied
+	if errors.Is(err, pagerecord.ErrNotOwner) {
+		return pagerecord.ErrDenied
 	}
 	return err
 }
 
-func (s *Store) Save(ctx context.Context, p *colabpage.Page, steps []*colabpage.Step) error {
+func (s *Store) Save(ctx context.Context, p *pagerecord.Page, steps []*pagerecord.Step) error {
 	rev, left, over := p.Revision, p.Left, false
 	var changes []kept
 	err := s.run(ctx, p, func(t *tx) error {
 		changes = s.current.kept
 		for _, step := range steps {
 			if step.Change.Revision != rev+1 {
-				return colabpage.ErrNotOwner
+				return pagerecord.ErrNotOwner
 			}
 			if t.guest != "" && step.Guest != t.guest {
-				return colabpage.ErrDenied
+				return pagerecord.ErrDenied
 			}
 			if step.Writer != "" {
 				w := step.From
@@ -86,7 +86,7 @@ func (s *Store) Save(ctx context.Context, p *colabpage.Page, steps []*colabpage.
 					return err
 				}
 				if len(t.query("UPDATE writers SET number=?,revision=?,hash=?,at=? WHERE id=? AND device=? AND number=?-1 RETURNING id", w.Number, rev+1, hex.EncodeToString(w.Hash), step.Change.At, step.Writer, w.Device, w.Number)) != 1 {
-					return colabpage.ErrDenied
+					return pagerecord.ErrDenied
 				}
 			} else if step.Guest != "" {
 				if err := t.guestMay(step.Guest, step.Guest); err != nil {
@@ -105,7 +105,7 @@ func (s *Store) Save(ctx context.Context, p *colabpage.Page, steps []*colabpage.
 			rev++
 		}
 		if len(t.query("UPDATE page SET revision=? WHERE revision=? AND id=? RETURNING id", rev, p.Revision, s.id)) != 1 {
-			return colabpage.ErrNotOwner
+			return pagerecord.ErrNotOwner
 		}
 		return nil
 	})
@@ -115,7 +115,7 @@ func (s *Store) Save(ctx context.Context, p *colabpage.Page, steps []*colabpage.
 	return err
 }
 
-func (t *tx) rows(step *colabpage.Step) {
+func (t *tx) rows(step *pagerecord.Step) {
 	t.put(step.Parts)
 	var count, bytes, held int
 	for id, v := range step.Trash {
@@ -127,7 +127,7 @@ func (t *tx) rows(step *colabpage.Step) {
 		if v == nil {
 			continue
 		}
-		size := colabschema.TrashBytes(id, v.Value)
+		size := pageschema.TrashBytes(id, v.Value)
 		t.query("INSERT INTO trash VALUES(?,?,?,?)", id, v.Until, size, t.encode(v))
 		count++
 		bytes += size
@@ -140,7 +140,7 @@ func (t *tx) rows(step *colabpage.Step) {
 
 // keepChange stores a step's change and removes the oldest that are too many.
 // Each turn reads all of them. A tab that missed more gets a snapshot on rejoin.
-func (t *tx) keepChange(step *colabpage.Step, list []kept) []kept {
+func (t *tx) keepChange(step *pagerecord.Step, list []kept) []kept {
 	c := step.Change
 	if c.Value == nil {
 		return list
@@ -164,7 +164,7 @@ func (t *tx) keepChange(step *colabpage.Step, list []kept) []kept {
 // keepVersions stores a step's versions and removes the oldest that are too many.
 // The page has the sum of their sizes, so that no edit reads them all. over tells
 // that too many are left.
-func (t *tx) keepVersions(step *colabpage.Step) (over bool) {
+func (t *tx) keepVersions(step *pagerecord.Step) (over bool) {
 	if len(step.Versions) == 0 {
 		return false
 	}
@@ -179,18 +179,18 @@ func (t *tx) keepVersions(step *colabpage.Step) (over bool) {
 			continue
 		}
 		v.Revision, v.At = c.Revision, c.At
-		bytes += len(v.Value) * len(t.query("INSERT INTO versions SELECT ?1,?2,?3,?4,?5,?6 WHERE ?4='' OR NOT EXISTS(SELECT 1 FROM versions WHERE id=?1 AND person=?4 AND at>?3-?7) RETURNING 1", v.ID, v.Revision, v.At, v.Person, len(v.Value), t.encode(v), colabpage.TypingVersion))
+		bytes += len(v.Value) * len(t.query("INSERT INTO versions SELECT ?1,?2,?3,?4,?5,?6 WHERE ?4='' OR NOT EXISTS(SELECT 1 FROM versions WHERE id=?1 AND person=?4 AND at>?3-?7) RETURNING 1", v.ID, v.Revision, v.At, v.Person, len(v.Value), t.encode(v), pagerecord.TypingVersion))
 	}
 	bytes = t.fit(bytes, mostGone)
 	if bytes != before {
 		t.query("UPDATE page SET version_bytes=?", bytes)
 	}
-	return bytes > colabpage.VersionBytes
+	return bytes > pagerecord.VersionBytes
 }
 
 // fit removes the oldest versions, but only so many, and returns what is left.
 func (t *tx) fit(bytes, most int) int {
-	for ; most > 0 && bytes > colabpage.VersionBytes && t.err == nil; most-- {
+	for ; most > 0 && bytes > pagerecord.VersionBytes && t.err == nil; most-- {
 		gone := t.query("DELETE FROM versions WHERE (id,revision)=(SELECT id,revision FROM versions ORDER BY at,revision,id DESC LIMIT 1) RETURNING size")
 		if len(gone) != 1 {
 			t.err = cmp.Or(t.err, errors.New("the sizes of the versions do not add up"))
@@ -238,14 +238,14 @@ func (t *tx) trashed(count, bytes, held int) {
 	}
 }
 
-func (t *tx) left() (out colabpage.Left) {
+func (t *tx) left() (out pagerecord.Left) {
 	for _, r := range t.query("SELECT trash_count,trash_bytes,trash_held>0 FROM page") {
-		out = colabpage.Left{Blocks: int(t.number(r[0])), Bytes: int(t.number(r[1])), Held: r[2] == "1"}
+		out = pagerecord.Left{Blocks: int(t.number(r[0])), Bytes: int(t.number(r[1])), Held: r[2] == "1"}
 	}
 	return
 }
 
-func (s *Store) InTrash(ctx context.Context, p *colabpage.Page, ids []string) (found bool, err error) {
+func (s *Store) InTrash(ctx context.Context, p *pagerecord.Page, ids []string) (found bool, err error) {
 	err = s.run(ctx, p, func(t *tx) error {
 		for _, id := range ids {
 			if len(t.query("SELECT 1 FROM trash WHERE id=?", id)) != 0 {
@@ -258,11 +258,11 @@ func (s *Store) InTrash(ctx context.Context, p *colabpage.Page, ids []string) (f
 	return
 }
 
-func (s *Store) Trash(ctx context.Context, p *colabpage.Page, now uint64) (map[string]*colabpage.Trashed, error) {
-	out := map[string]*colabpage.Trashed{}
+func (s *Store) Trash(ctx context.Context, p *pagerecord.Page, now uint64) (map[string]*pagerecord.Trashed, error) {
+	out := map[string]*pagerecord.Trashed{}
 	err := s.run(ctx, p, func(t *tx) error {
 		for _, r := range t.query("SELECT id,value FROM trash WHERE until=0 OR until>=?", now) {
-			var v colabpage.Trashed
+			var v pagerecord.Trashed
 			t.decode(r[1], &v)
 			out[r[0]] = &v
 		}
@@ -271,18 +271,18 @@ func (s *Store) Trash(ctx context.Context, p *colabpage.Page, now uint64) (map[s
 	return out, err
 }
 
-func (s *Store) Versions(ctx context.Context, p *colabpage.Page, id string, now uint64) ([]colabpage.Version, error) {
+func (s *Store) Versions(ctx context.Context, p *pagerecord.Page, id string, now uint64) ([]pagerecord.Version, error) {
 	return s.versions(ctx, p, now, " AND id=? ORDER BY revision DESC", id)
 }
 
-func (s *Store) AllVersions(ctx context.Context, p *colabpage.Page, now uint64) ([]colabpage.Version, error) {
+func (s *Store) AllVersions(ctx context.Context, p *pagerecord.Page, now uint64) ([]pagerecord.Version, error) {
 	return s.versions(ctx, p, now, " ORDER BY id,revision")
 }
 
-func (s *Store) versions(ctx context.Context, p *colabpage.Page, now uint64, suffix string, args ...any) (list []colabpage.Version, err error) {
+func (s *Store) versions(ctx context.Context, p *pagerecord.Page, now uint64, suffix string, args ...any) (list []pagerecord.Version, err error) {
 	err = s.run(ctx, p, func(t *tx) error {
-		for _, r := range t.query("SELECT value FROM versions WHERE at>=?"+suffix, append([]any{int64(now) - colabpage.KeptFor}, args...)...) {
-			var v colabpage.Version
+		for _, r := range t.query("SELECT value FROM versions WHERE at>=?"+suffix, append([]any{int64(now) - pagerecord.KeptFor}, args...)...) {
+			var v pagerecord.Version
 			t.decode(r[0], &v)
 			list = append(list, v)
 		}
@@ -306,7 +306,7 @@ func (s *Store) Clean(ctx context.Context, now uint64) (more bool, err error) {
 		if !t.exists() {
 			return nil
 		}
-		left, old := cleaned, int64(now)-colabpage.KeptFor
+		left, old := cleaned, int64(now)-pagerecord.KeptFor
 		gone := func(q string, before int64) (bytes int) {
 			for _, r := range t.query(q, before, left) {
 				left--
@@ -318,7 +318,7 @@ func (s *Store) Clean(ctx context.Context, now uint64) (more bool, err error) {
 		trash := gone("DELETE FROM trash WHERE id IN (SELECT id FROM trash WHERE until>0 AND until<? LIMIT ?) RETURNING size", int64(now))
 		t.trashed(left-cleaned, -trash, 0)
 		gone("DELETE FROM changes WHERE revision IN (SELECT revision FROM changes WHERE at<? LIMIT ?) RETURNING 0", old)
-		gone("DELETE FROM writers WHERE id IN (SELECT id FROM writers WHERE at<? LIMIT ?) RETURNING 0", int64(now)-colabpage.WriterKeptFor)
+		gone("DELETE FROM writers WHERE id IN (SELECT id FROM writers WHERE at<? LIMIT ?) RETURNING 0", int64(now)-pagerecord.WriterKeptFor)
 		bytes := gone("DELETE FROM versions WHERE (id,revision) IN (SELECT id,revision FROM versions WHERE at<? ORDER BY at LIMIT ?) RETURNING size", old)
 		for _, r := range t.query("SELECT version_bytes FROM page") {
 			before := int(t.number(r[0]))
@@ -326,7 +326,7 @@ func (s *Store) Clean(ctx context.Context, now uint64) (more bool, err error) {
 			if after != before {
 				t.query("UPDATE page SET version_bytes=?", after)
 			}
-			more = left == 0 || after > colabpage.VersionBytes
+			more = left == 0 || after > pagerecord.VersionBytes
 		}
 		return nil
 	})

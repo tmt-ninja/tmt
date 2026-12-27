@@ -38,7 +38,7 @@ export interface ReaderSeat {
 }
 
 /** The one page a statement is confined to, or null when it can concern every page. An operation
- * this list does not name concerns every page. Mirrors `statementPage` in `colabmodel`. */
+ * this list does not name concerns every page. Mirrors `statementPage` in `pagemodel`. */
 export function statementPage(p: statement.Verified['payload']): string | null {
   switch (p.operation) {
     case 'epoch.advance':

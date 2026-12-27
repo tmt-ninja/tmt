@@ -1,9 +1,9 @@
-package colabcmd
+package pagecmd
 
 import (
 	"errors"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
 	"io"
 	"net"
 	"net/http"

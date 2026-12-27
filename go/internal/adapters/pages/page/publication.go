@@ -10,10 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"maps"
 	"reflect"
 	"slices"
@@ -26,19 +26,19 @@ var (
 	ErrAgentTaken = errors.New("COLAB_AGENT_TAKEN")
 )
 
-func entry(obj *colabmodel.ObjectEnvelope, stream string) (colabstore.Envelope, error) {
+func entry(obj *pagemodel.ObjectEnvelope, stream string) (spacestore.Envelope, error) {
 	h, err := obj.Header()
 	if err != nil {
-		return colabstore.Envelope{}, err
+		return spacestore.Envelope{}, err
 	}
 	c := h.Context
-	epoch, _ := colabmodel.Decimal(c.Epoch, false)
-	seq, _ := colabmodel.Decimal(c.StreamSeq, false)
+	epoch, _ := pagemodel.Decimal(c.Epoch, false)
+	seq, _ := pagemodel.Decimal(c.StreamSeq, false)
 	hash, err := obj.Hash()
-	return colabstore.Envelope{Stream: colabstore.Stream{Page: c.Page, ID: stream, Epoch: epoch}, Namespace: colabstore.Namespace(c.Namespace), Sequence: seq, Hash: hash, Previous: c.PrevHash, Bytes: obj.Bytes()}, err
+	return spacestore.Envelope{Stream: spacestore.Stream{Page: c.Page, ID: stream, Epoch: epoch}, Namespace: spacestore.Namespace(c.Namespace), Sequence: seq, Hash: hash, Previous: c.PrevHash, Bytes: obj.Bytes()}, err
 }
-func writerContext(a *colabmodel.Authority, w Writer, ns string) colabmodel.ObjectContext {
-	return colabmodel.ObjectContext{Space: a.Space, Page: a.Page, Epoch: number(a.Policy.Epoch), Kind: "update", Namespace: ns, AuthorDevice: w.ID, MembershipRevision: a.Citation().Revision}
+func writerContext(a *pagemodel.Authority, w Writer, ns string) pagemodel.ObjectContext {
+	return pagemodel.ObjectContext{Space: a.Space, Page: a.Page, Epoch: number(a.Policy.Epoch), Kind: "update", Namespace: ns, AuthorDevice: w.ID, MembershipRevision: a.Citation().Revision}
 }
 
 func (o *Owner) Create(ctx context.Context, page string, w Writer, content Object) error {
@@ -75,17 +75,17 @@ func (o *Owner) CreateChecked(ctx context.Context, page string, w Writer, c *New
 }
 
 func (o *Owner) createChecked(ctx context.Context, page string, w Writer, content *NewContent, project string) error {
-	return o.Store.NewPage(ctx, o.Key, page, content.shell, project, func(a *colabmodel.Authority, secret [32]byte) ([]colabstore.Envelope, error) {
+	return o.Store.NewPage(ctx, o.Key, page, content.shell, project, func(a *pagemodel.Authority, secret [32]byte) ([]spacestore.Envelope, error) {
 		return content.seal(a, w, secret)
 	})
 }
 
-func (content *NewContent) seal(a *colabmodel.Authority, w Writer, secret [32]byte) ([]colabstore.Envelope, error) {
+func (content *NewContent) seal(a *pagemodel.Authority, w Writer, secret [32]byte) ([]spacestore.Envelope, error) {
 	c := writerContext(a, w, "content")
-	var entries []colabstore.Envelope
+	var entries []spacestore.Envelope
 	for i, chunk := range content.chunks {
 		c.StreamSeq = number(uint64(i + 1))
-		obj, err := colabmodel.SealObject(c, secret, w.Seed, chunk)
+		obj, err := pagemodel.SealObject(c, secret, w.Seed, chunk)
 		if err != nil {
 			return nil, err
 		}
@@ -100,8 +100,8 @@ func (content *NewContent) seal(a *colabmodel.Authority, w Writer, secret [32]by
 }
 
 type Publication struct {
-	base   *colabstore.PageSnapshot
-	job    colabmodel.SignedJob
+	base   *spacestore.PageSnapshot
+	job    pagemodel.SignedJob
 	packet []byte
 	// Agent names who makes a command's edit, for a page's earlier texts.
 	Agent string
@@ -110,7 +110,7 @@ type Publication struct {
 	EndsTopic bool
 }
 
-func (p *Publication) Manifest() colabmodel.Manifest {
+func (p *Publication) Manifest() pagemodel.Manifest {
 	m := p.job.Manifest
 	m.Entries = slices.Clone(m.Entries)
 	return m
@@ -118,31 +118,31 @@ func (p *Publication) Manifest() colabmodel.Manifest {
 
 // Updates returns the signed updates this publication appends, with their
 // writer's certificate.
-func (p *Publication) Updates() ([]colabstore.Envelope, *colabmodel.CertificateChain, error) {
+func (p *Publication) Updates() ([]spacestore.Envelope, *pagemodel.CertificateChain, error) {
 	writer := p.base.Devices[p.job.Manifest.StreamID]
 	if writer == nil {
 		return nil, nil, ErrInvalid
 	}
-	updates, err := colabstore.JobUpdates(p.job, p.packet, writer)
+	updates, err := spacestore.JobUpdates(p.job, p.packet, writer)
 	return updates, writer, err
 }
-func (o *Owner) Commit(ctx context.Context, p *Publication) ([]byte, colabstore.Accepted, error) {
+func (o *Owner) Commit(ctx context.Context, p *Publication) ([]byte, spacestore.Accepted, error) {
 	return o.Store.Publish(ctx, o.Key, p.base, p.job, p.packet)
 }
 
 // CommitBatch commits the update that lists a batch's pages, with its request.
-func (o *Owner) CommitBatch(ctx context.Context, p *Publication, batch colabstore.Batch) ([]byte, colabstore.Accepted, error) {
+func (o *Owner) CommitBatch(ctx context.Context, p *Publication, batch spacestore.Batch) ([]byte, spacestore.Accepted, error) {
 	return o.Store.PublishBatch(ctx, o.Key, p.base, p.job, p.packet, batch)
 }
 
 // CommitTogether commits publications to several pages, all of them or none. A
 // refusal comes back as the one outcome.
-func (o *Owner) CommitTogether(ctx context.Context, all ...*Publication) ([]colabstore.Outcome, colabstore.Accepted, error) {
+func (o *Owner) CommitTogether(ctx context.Context, all ...*Publication) ([]spacestore.Outcome, spacestore.Accepted, error) {
 	raws, accepted, err := o.Store.PublishTogether(ctx, o.Key, jointly(all))
 	if err != nil {
 		return nil, 0, err
 	}
-	outcomes := make([]colabstore.Outcome, len(raws))
+	outcomes := make([]spacestore.Outcome, len(raws))
 	for i, raw := range raws {
 		if err = json.Unmarshal(raw, &outcomes[i]); err != nil {
 			return nil, 0, err
@@ -151,10 +151,10 @@ func (o *Owner) CommitTogether(ctx context.Context, all ...*Publication) ([]cola
 	return outcomes, accepted, nil
 }
 
-func jointly(all []*Publication) []colabstore.Joint {
-	joint := make([]colabstore.Joint, len(all))
+func jointly(all []*Publication) []spacestore.Joint {
+	joint := make([]spacestore.Joint, len(all))
 	for i, p := range all {
-		joint[i] = colabstore.Joint{Base: p.base, Job: p.job, Packet: p.packet, EndsTopic: p.EndsTopic}
+		joint[i] = spacestore.Joint{Base: p.base, Job: p.job, Packet: p.packet, EndsTopic: p.EndsTopic}
 	}
 	return joint
 }
@@ -165,13 +165,13 @@ func (o *Owner) Status(ctx context.Context, p *Publication) ([]byte, error) {
 
 // onlyFiles reports an edit that lists files and changes nothing that the page
 // says. A shared page takes its new files home that way, before its text.
-func onlyFiles(edit colabdecoder.ContentEdit) bool {
+func onlyFiles(edit pagedecoder.ContentEdit) bool {
 	body := object(edit.Structured["body"])
 	ops, ok := body["ops"].([]any)
 	return ok && edit.Structured["kind"] == "blocks" && len(ops) == 0 && body["attachments"] != nil
 }
 
-func (o *Owner) PrepareContent(ctx context.Context, v *View, w Writer, op string, edit colabdecoder.ContentEdit) (*Publication, error) {
+func (o *Owner) PrepareContent(ctx context.Context, v *View, w Writer, op string, edit pagedecoder.ContentEdit) (*Publication, error) {
 	if edit.Structured["kind"] != "content" && !onlyFiles(edit) && o.Away.Has(v.snapshot.Authority.Page) {
 		return nil, pageowner.ErrShared
 	}
@@ -181,7 +181,7 @@ func (o *Owner) PrepareContent(ctx context.Context, v *View, w Writer, op string
 	return o.withRoom(ctx, v, w, func(v *View) (*Publication, error) { return o.prepareContent(ctx, v, w, op, edit) })
 }
 
-func (o *Owner) prepareContent(ctx context.Context, v *View, w Writer, op string, edit colabdecoder.ContentEdit) (*Publication, error) {
+func (o *Owner) prepareContent(ctx context.Context, v *View, w Writer, op string, edit pagedecoder.ContentEdit) (*Publication, error) {
 	attachments := edit.Attachments
 	if edit.Structured["kind"] == "blocks" {
 		if value, ok := object(edit.Structured["body"])["attachments"]; ok {
@@ -189,7 +189,7 @@ func (o *Owner) prepareContent(ctx context.Context, v *View, w Writer, op string
 			if err != nil {
 				return nil, ErrInvalid
 			}
-			change, err := colabmodel.ParseDocumentAttachmentChange(raw)
+			change, err := pagemodel.ParseDocumentAttachmentChange(raw)
 			if err != nil || len(change.Set)+len(change.Remove) == 0 {
 				return nil, ErrInvalid
 			}
@@ -207,7 +207,7 @@ func (o *Owner) prepareContent(ctx context.Context, v *View, w Writer, op string
 			if err != nil {
 				return nil, ErrInvalid
 			}
-			proof, err := colabmodel.ParseAttachmentPublication(raw)
+			proof, err := pagemodel.ParseAttachmentPublication(raw)
 			if err != nil || proof.Matches(d) != nil {
 				return nil, ErrInvalid
 			}
@@ -278,7 +278,7 @@ func (o *Owner) prepareOwn(ctx context.Context, v *View, w Writer, op string, re
 	if err != nil {
 		return nil, err
 	}
-	batch := colabdecoder.Batch{Namespace: "own", Updates: v.streams[w.ID][colabstore.Own], Records: raw}
+	batch := pagedecoder.Batch{Namespace: "own", Updates: v.streams[w.ID][spacestore.Own], Records: raw}
 	decoded, err := o.Decoder.Decode(batch, stopped(ctx))
 	if err != nil {
 		return nil, err
@@ -294,7 +294,7 @@ func (o *Owner) prepareOwn(ctx context.Context, v *View, w Writer, op string, re
 		}
 	}
 	if threads > 1000 {
-		return nil, colabstore.ErrCapacity
+		return nil, spacestore.ErrCapacity
 	}
 	if reflect.DeepEqual(own, v.Own[w.ID]) {
 		return nil, nil
@@ -308,7 +308,7 @@ func prepare(v *View, w Writer, op, ns string, updates [][]byte, source string) 
 	p := v.snapshot
 	a := p.Authority
 	cert, err := a.Writer(p.Devices[w.ID], w.ID, ns, a.Head.Revision, nil)
-	if err != nil || cert.SigningKey != colabmodel.SigningPublicKey(w.Seed) || p.Revoked[w.ID] || p.Frozen {
+	if err != nil || cert.SigningKey != pagemodel.SigningPublicKey(w.Seed) || p.Revoked[w.ID] || p.Frozen {
 		return nil, ErrInvalid
 	}
 	if err = v.admit(updates); err != nil {
@@ -320,11 +320,11 @@ func prepare(v *View, w Writer, op, ns string, updates [][]byte, source string) 
 		seq = st.Last
 		c.PrevHash = st.Hash
 	}
-	var objects []*colabmodel.ObjectEnvelope
+	var objects []*pagemodel.ObjectEnvelope
 	for _, update := range updates {
 		seq++
 		c.StreamSeq = number(seq)
-		obj, err := colabmodel.SealObject(c, p.Secret, w.Seed, update)
+		obj, err := pagemodel.SealObject(c, p.Secret, w.Seed, update)
 		if err != nil {
 			return nil, err
 		}
@@ -334,15 +334,15 @@ func prepare(v *View, w Writer, op, ns string, updates [][]byte, source string) 
 		}
 		objects = append(objects, obj)
 	}
-	m := colabmodel.Manifest{OperationID: op, SpaceID: a.Space, PageID: a.Page, Epoch: c.Epoch, StreamID: w.ID, Kind: ns, Head: a.Citation(), BaseRevision: p.Revision}
+	m := pagemodel.Manifest{OperationID: op, SpaceID: a.Space, PageID: a.Page, Epoch: c.Epoch, StreamID: w.ID, Kind: ns, Head: a.Citation(), BaseRevision: p.Revision}
 	chain, err := p.Devices[w.ID].JSON()
 	if err != nil {
 		return nil, err
 	}
 	sourceHash := sha256.Sum256([]byte(source))
 	chainHash := sha256.Sum256(chain)
-	m.Evidence = &colabmodel.NativeEvidence{SourceSHA256: hex.EncodeToString(sourceHash[:]), ChainHash: binary(chainHash[:]), MemoryLimit: colabdecoder.MemoryLimit()}
-	job, packet, err := colabmodel.SignPublication(m, objects, w.Seed)
+	m.Evidence = &pagemodel.NativeEvidence{SourceSHA256: hex.EncodeToString(sourceHash[:]), ChainHash: binary(chainHash[:]), MemoryLimit: pagedecoder.MemoryLimit()}
+	job, packet, err := pagemodel.SignPublication(m, objects, w.Seed)
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +361,7 @@ func (v *View) admit(updates [][]byte) error {
 	if u.StateBytes+added <= gzipLimit {
 		return nil
 	}
-	if _, err := v.compressed(updates, gzipLimit); errors.Is(err, colabstore.ErrCapacity) {
+	if _, err := v.compressed(updates, gzipLimit); errors.Is(err, spacestore.ErrCapacity) {
 		return ErrCompressedCapacity
 	} else {
 		return err
@@ -370,17 +370,17 @@ func (v *View) admit(updates [][]byte) error {
 
 // errTailFull reports a write past the page's limit of recent changes, which
 // combining them makes room for.
-var errTailFull = fmt.Errorf("%w", colabstore.ErrCapacity)
+var errTailFull = fmt.Errorf("%w", spacestore.ErrCapacity)
 
 // ErrCompressedCapacity reports a write past the page's compressed limit,
 // which only discarding the page's content history can make room for.
-var ErrCompressedCapacity = fmt.Errorf("%w: the page's stored history is past its compressed limit", colabstore.ErrCapacity)
+var ErrCompressedCapacity = fmt.Errorf("%w: the page's stored history is past its compressed limit", spacestore.ErrCapacity)
 
 func (v *View) compressed(updates [][]byte, limit int) (int, error) {
 	parts := [][]byte{v.batch.Baseline}
 	parts = append(parts, v.batch.Updates...)
 	for _, id := range slices.Sorted(maps.Keys(v.streams)) {
-		parts = append(parts, v.streams[id][colabstore.Own]...)
+		parts = append(parts, v.streams[id][spacestore.Own]...)
 	}
 	return gzipSize(append(parts, updates...), limit)
 }
@@ -393,14 +393,14 @@ func gzipSize(parts [][]byte, limit int) (int, error) {
 			return 0, err
 		}
 		if limit > 0 && out.Len() > limit {
-			return 0, colabstore.ErrCapacity
+			return 0, spacestore.ErrCapacity
 		}
 	}
 	if err := writer.Close(); err != nil {
 		return 0, err
 	}
 	if limit > 0 && out.Len() > limit {
-		return 0, colabstore.ErrCapacity
+		return 0, spacestore.ErrCapacity
 	}
 	return out.Len(), nil
 }
@@ -427,8 +427,8 @@ type NativeAttachment struct {
 	Secret      [32]byte
 	Source      [32]byte
 	Blocks      bool
-	Listed      []colabmodel.AttachmentDescriptor
-	Proofs      []colabmodel.AttachmentPublication
+	Listed      []pagemodel.AttachmentDescriptor
+	Proofs      []pagemodel.AttachmentPublication
 	Sequence    uint64
 }
 
@@ -452,7 +452,7 @@ func (v *View) NativeAttachment(writer string) (NativeAttachment, error) {
 		if err != nil {
 			return NativeAttachment{}, err
 		}
-		if n.Listed, err = colabmodel.ParseDocumentAttachments(raw); err != nil {
+		if n.Listed, err = pagemodel.ParseDocumentAttachments(raw); err != nil {
 			return NativeAttachment{}, err
 		}
 	}
@@ -464,7 +464,7 @@ func (v *View) NativeAttachment(writer string) (NativeAttachment, error) {
 		if err != nil {
 			return NativeAttachment{}, err
 		}
-		proof, err := colabmodel.ParseAttachmentPublication(raw)
+		proof, err := pagemodel.ParseAttachmentPublication(raw)
 		if err != nil || proof.SenderDevice != writer {
 			continue
 		}
@@ -487,21 +487,21 @@ var ErrAttachmentMissing = errors.New("COLAB_STATE_MISSING")
 // document attachment listed at the selector's revision with its creator's
 // own-stream proof, or a file of a live comment. Only current-epoch assets
 // resolve.
-func (v *View) ResolveAttachment(sel colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, error) {
+func (v *View) ResolveAttachment(sel pagemodel.AttachmentSelector) (pagemodel.AttachmentDescriptor, error) {
 	return v.resolveAttachment(sel, false)
 }
 
 // ResolveEarlierAttachment authenticates a current document attachment
 // sealed under an earlier epoch, which the owner's re-seal reads once more.
-func (v *View) ResolveEarlierAttachment(sel colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, error) {
+func (v *View) ResolveEarlierAttachment(sel pagemodel.AttachmentSelector) (pagemodel.AttachmentDescriptor, error) {
 	if sel.Kind != "document-current" {
-		return colabmodel.AttachmentDescriptor{}, ErrInvalid
+		return pagemodel.AttachmentDescriptor{}, ErrInvalid
 	}
 	return v.resolveAttachment(sel, true)
 }
 
-func (v *View) resolveAttachment(sel colabmodel.AttachmentSelector, earlier bool) (colabmodel.AttachmentDescriptor, error) {
-	var none colabmodel.AttachmentDescriptor
+func (v *View) resolveAttachment(sel pagemodel.AttachmentSelector, earlier bool) (pagemodel.AttachmentDescriptor, error) {
+	var none pagemodel.AttachmentDescriptor
 	if _, err := sel.JSON(); err != nil {
 		return none, ErrInvalid
 	}
@@ -530,7 +530,7 @@ func (v *View) resolveAttachment(sel colabmodel.AttachmentSelector, earlier bool
 		if err != nil {
 			return none, err
 		}
-		d, err := colabmodel.ParseAttachmentDescriptor(raw)
+		d, err := pagemodel.ParseAttachmentDescriptor(raw)
 		if err != nil || d.AttachmentID != sel.AttachmentID {
 			continue
 		}
@@ -538,7 +538,7 @@ func (v *View) resolveAttachment(sel colabmodel.AttachmentSelector, earlier bool
 		if err != nil || hex.EncodeToString(hash[:]) != sel.DescriptorHash || d.Space != a.Space || d.Page != a.Page {
 			return none, ErrInvalid
 		}
-		if epoch, _ := colabmodel.Decimal(d.Epoch, false); earlier != (epoch != a.Policy.Epoch) || epoch == 0 || epoch > a.Policy.Epoch {
+		if epoch, _ := pagemodel.Decimal(d.Epoch, false); earlier != (epoch != a.Policy.Epoch) || epoch == 0 || epoch > a.Policy.Epoch {
 			return none, ErrInvalid
 		}
 		// The creator's proof lives in its own stream of the epoch it was
@@ -550,7 +550,7 @@ func (v *View) resolveAttachment(sel colabmodel.AttachmentSelector, earlier bool
 			if err != nil {
 				return none, ErrInvalid
 			}
-			proof, err := colabmodel.ParseAttachmentPublication(raw)
+			proof, err := pagemodel.ParseAttachmentPublication(raw)
 			if err != nil || proof.Matches(d) != nil {
 				return none, ErrInvalid
 			}
@@ -568,8 +568,8 @@ func anyList(v any) []any {
 // AttachmentCandidate is one attachment a page lists, in export order.
 type AttachmentCandidate struct {
 	Source     string
-	Selector   colabmodel.AttachmentSelector
-	Descriptor colabmodel.AttachmentDescriptor
+	Selector   pagemodel.AttachmentSelector
+	Descriptor pagemodel.AttachmentDescriptor
 }
 
 // AttachmentCandidates lists the document attachments, then each writer's
@@ -578,12 +578,12 @@ type AttachmentCandidate struct {
 func (v *View) AttachmentCandidates() []AttachmentCandidate {
 	a := v.snapshot.Authority
 	var out []AttachmentCandidate
-	add := func(source string, value any, sel colabmodel.AttachmentSelector) {
+	add := func(source string, value any, sel pagemodel.AttachmentSelector) {
 		raw, err := json.Marshal(value)
 		if err != nil {
 			return
 		}
-		d, err := colabmodel.ParseAttachmentDescriptor(raw)
+		d, err := pagemodel.ParseAttachmentDescriptor(raw)
 		if err != nil {
 			return
 		}
@@ -595,7 +595,7 @@ func (v *View) AttachmentCandidates() []AttachmentCandidate {
 		out = append(out, AttachmentCandidate{source, sel, d})
 	}
 	for _, value := range anyList(object(v.Content["meta"])["attachments"]) {
-		add("document", value, colabmodel.AttachmentSelector{Kind: "document-current", ContentRevision: v.Revision})
+		add("document", value, pagemodel.AttachmentSelector{Kind: "document-current", ContentRevision: v.Revision})
 	}
 	writers := make([]string, 0, len(v.Own))
 	for writer := range v.Own {
@@ -627,7 +627,7 @@ func (v *View) AttachmentCandidates() []AttachmentCandidate {
 		})
 		for _, m := range messages {
 			for _, file := range anyList(m.message["attachments"]) {
-				add("message", file, colabmodel.AttachmentSelector{Kind: "message", WriterID: writer, MessageID: m.id, MessageRevision: str(m.message["revision"])})
+				add("message", file, pagemodel.AttachmentSelector{Kind: "message", WriterID: writer, MessageID: m.id, MessageRevision: str(m.message["revision"])})
 			}
 		}
 	}
@@ -635,8 +635,8 @@ func (v *View) AttachmentCandidates() []AttachmentCandidate {
 }
 
 // AttachmentSelectors lists the attachments whose ID starts with prefix.
-func (v *View) AttachmentSelectors(prefix string) []colabmodel.AttachmentSelector {
-	var out []colabmodel.AttachmentSelector
+func (v *View) AttachmentSelectors(prefix string) []pagemodel.AttachmentSelector {
+	var out []pagemodel.AttachmentSelector
 	for _, c := range v.AttachmentCandidates() {
 		if strings.HasPrefix(c.Selector.AttachmentID, prefix) {
 			out = append(out, c.Selector)
@@ -647,9 +647,9 @@ func (v *View) AttachmentSelectors(prefix string) []colabmodel.AttachmentSelecto
 
 // EarlierAttachmentKey returns the retained key of the earlier epoch an
 // asset resolved by ResolveEarlierAttachment was sealed under.
-func (o *Owner) EarlierAttachmentKey(ctx context.Context, v *View, d colabmodel.AttachmentDescriptor) ([32]byte, [32]byte, error) {
+func (o *Owner) EarlierAttachmentKey(ctx context.Context, v *View, d pagemodel.AttachmentDescriptor) ([32]byte, [32]byte, error) {
 	chain := v.snapshot.Devices[d.AuthorDevice]
-	epoch, ok := colabmodel.Decimal(d.Epoch, false)
+	epoch, ok := pagemodel.Decimal(d.Epoch, false)
 	if chain == nil || !ok {
 		return [32]byte{}, [32]byte{}, ErrInvalid
 	}
@@ -663,7 +663,7 @@ func (o *Owner) EarlierAttachmentKey(ctx context.Context, v *View, d colabmodel.
 
 // AttachmentKey returns the current epoch's key and the author's signing key
 // for a resolved current-epoch asset.
-func (v *View) AttachmentKey(d colabmodel.AttachmentDescriptor) ([32]byte, [32]byte, error) {
+func (v *View) AttachmentKey(d pagemodel.AttachmentDescriptor) ([32]byte, [32]byte, error) {
 	p := v.snapshot
 	chain := p.Devices[d.AuthorDevice]
 	if chain == nil || d.Epoch != number(p.Authority.Policy.Epoch) {
@@ -679,8 +679,8 @@ func (v *View) AttachmentKey(d colabmodel.AttachmentDescriptor) ([32]byte, [32]b
 // ResolveHistoricalMessage reopens the signed message in its original
 // epoch. A selector supplies no epoch, so search only the retained wrap
 // window, checking current owner admission and the live cut on every read.
-func (o *Owner) ResolveHistoricalMessage(ctx context.Context, device colabstore.DeviceContext, page string, live uint64, revision string, sel colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, error) {
-	var none colabmodel.AttachmentDescriptor
+func (o *Owner) ResolveHistoricalMessage(ctx context.Context, device spacestore.DeviceContext, page string, live uint64, revision string, sel pagemodel.AttachmentSelector) (pagemodel.AttachmentDescriptor, error) {
+	var none pagemodel.AttachmentDescriptor
 	if sel.Kind != "message" || live < 2 {
 		return none, ErrAttachmentMissing
 	}

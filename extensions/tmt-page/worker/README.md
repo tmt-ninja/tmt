@@ -13,13 +13,13 @@ configured host, local assets, a sign-in of its own with its own keys, and a sta
 
 ```sh
 out=$(mktemp -d)
-sh extensions/tmt-colab/worker/build.sh "$out"
-node extensions/tmt-colab/qa/worker/smoke.mjs "$out"
-node extensions/tmt-colab/qa/worker/comments.mjs "$out"
-node extensions/tmt-colab/qa/worker/presence.mjs "$out"
-node extensions/tmt-colab/qa/worker/rows.mjs "$out"
-node extensions/tmt-colab/qa/worker/sign-in.mjs "$out"
-node extensions/tmt-colab/qa/worker/memory.mjs "$out" --hour
+sh extensions/tmt-page/worker/build.sh "$out"
+node extensions/tmt-page/qa/worker/smoke.mjs "$out"
+node extensions/tmt-page/qa/worker/comments.mjs "$out"
+node extensions/tmt-page/qa/worker/presence.mjs "$out"
+node extensions/tmt-page/qa/worker/rows.mjs "$out"
+node extensions/tmt-page/qa/worker/sign-in.mjs "$out"
+node extensions/tmt-page/qa/worker/memory.mjs "$out" --hour
 ```
 
 Use the repository's heavy slot for the memory run. Omit `--hour` for a short
@@ -38,7 +38,7 @@ takes 75 minutes and changes nothing. Exit 0 means it sleeps, 1 that it does not
 on made-up answers and without a network.
 
 ```sh
-node extensions/tmt-colab/qa/worker/sleep.mjs share.example.com
+node extensions/tmt-page/qa/worker/sleep.mjs share.example.com
 ```
 
 ## Request path
@@ -57,8 +57,8 @@ node extensions/tmt-colab/qa/worker/sleep.mjs share.example.com
   if its own are others. `CLOSED=true` leaves owner recovery available. Every
   deployment resets running objects.
 - `PAGE` selects one SQLite object per page. `bridge.mjs` runs a synchronous
-  transaction around each Go turn. `go/cmd/tmt-colab/worker` uses
-  `colabstore/objectstore` with the same page owner, schema, sharing service
+  transaction around each Go turn. `go/cmd/tmt-page/worker` uses
+  `spacestore/objectstore` with the same page owner, schema, sharing service
   as the native server. Tabs in `tabs.mjs` retain their identities across
   hibernation, and the object's alarm ends them in time. A new operation
   reads current permissions.

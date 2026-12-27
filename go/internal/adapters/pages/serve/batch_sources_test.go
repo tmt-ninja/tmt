@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 func startBatches(t *testing.T) (*fixture, func(int, object) object) {
@@ -42,17 +42,17 @@ func (f *fixture) edit(t *testing.T, operation, action string, body object) {
 	defer f.writer.Unlock()
 	view, err := f.owner.Read(t.Context(), id(1))
 	must(t, err)
-	pub, err := f.owner.PrepareContent(t.Context(), view, f.local, operation, colabdecoder.ContentEdit{Structured: object{"kind": "work", "action": action, "body": body}})
+	pub, err := f.owner.PrepareContent(t.Context(), view, f.local, operation, pagedecoder.ContentEdit{Structured: object{"kind": "work", "action": action, "body": body}})
 	must(t, err)
 	_, _, err = f.owner.Commit(t.Context(), pub)
 	must(t, err)
 }
 
-func (f *fixture) catalogRows(t *testing.T) map[string]colabstore.CatalogPage {
+func (f *fixture) catalogRows(t *testing.T) map[string]spacestore.CatalogPage {
 	t.Helper()
 	catalog, err := f.Catalog(t.Context())
 	must(t, err)
-	rows := map[string]colabstore.CatalogPage{}
+	rows := map[string]spacestore.CatalogPage{}
 	for _, row := range catalog.Pages {
 		rows[row.ID] = row
 	}
@@ -65,7 +65,7 @@ func admitted(body object, batch bool) bool {
 }
 
 func TestBatchRequestShape(t *testing.T) {
-	raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/subpage-batch-v1.json")
+	raw, err := os.ReadFile("../../../../../extensions/tmt-page/contracts/vectors/subpage-batch-v1.json")
 	must(t, err)
 	var vector struct {
 		Cases []struct {
@@ -138,7 +138,7 @@ func TestBatchMakesEachPageWithItsSource(t *testing.T) {
 		}
 		// An ordinary save continues that stream.
 		f.writer.Lock()
-		pub, err := f.owner.PrepareContent(t.Context(), view, f.local, id(60+i), colabdecoder.ContentEdit{Source: sources[i] + "<p>edited</p>"})
+		pub, err := f.owner.PrepareContent(t.Context(), view, f.local, id(60+i), pagedecoder.ContentEdit{Source: sources[i] + "<p>edited</p>"})
 		must(t, err)
 		_, _, err = f.owner.Commit(t.Context(), pub)
 		f.writer.Unlock()

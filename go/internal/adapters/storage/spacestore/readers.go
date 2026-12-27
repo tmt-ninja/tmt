@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
@@ -6,14 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // AdmitReader checks a reader against the live owner log: a public reader
 // needs a public page; a link reader needs a live link that lists the page,
 // a link or public page and an unrevoked device. It returns the current epoch
 // and, for a link reader, the link ID.
-func (s *Store) AdmitReader(ctx context.Context, key *Keyring, page string, chain *colabmodel.CertificateChain, now uint64) (uint64, string, error) {
+func (s *Store) AdmitReader(ctx context.Context, key *Keyring, page string, chain *pagemodel.CertificateChain, now uint64) (uint64, string, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, "", err
@@ -26,7 +26,7 @@ func (s *Store) AdmitReader(ctx context.Context, key *Keyring, page string, chai
 	return a.Policy.Epoch, link, nil
 }
 
-func admitReader(ctx context.Context, tx *sql.Tx, key *Keyring, page string, chain *colabmodel.CertificateChain, now uint64) (*colabmodel.Authority, string, error) {
+func admitReader(ctx context.Context, tx *sql.Tx, key *Keyring, page string, chain *pagemodel.CertificateChain, now uint64) (*pagemodel.Authority, string, error) {
 	a, err := readLog(ctx, tx, key, page)
 	if err != nil {
 		return nil, "", err
@@ -67,7 +67,7 @@ func admitReader(ctx context.Context, tx *sql.Tx, key *Keyring, page string, cha
 // BootstrapReader is a reader's catch-up: the log, the page's current streams
 // and, for a link reader, the link's epoch keys. A public reader takes its
 // keys from the signed share statement.
-func (s *Store) BootstrapReader(ctx context.Context, key *Keyring, page string, chain *colabmodel.CertificateChain, now, epoch, after uint64) (*Bootstrap, error) {
+func (s *Store) BootstrapReader(ctx context.Context, key *Keyring, page string, chain *pagemodel.CertificateChain, now, epoch, after uint64) (*Bootstrap, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err

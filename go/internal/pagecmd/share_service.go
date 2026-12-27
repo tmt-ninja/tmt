@@ -1,6 +1,6 @@
 //go:build colabshare
 
-package colabcmd
+package pagecmd
 
 import (
 	"context"
@@ -14,8 +14,8 @@ import (
 	"strconv"
 	"sync/atomic"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
 )
 
 const (

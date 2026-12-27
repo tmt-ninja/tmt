@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // EditDecisionLimit bounds one page epoch's settled edit requests, as Rust's
@@ -36,7 +36,7 @@ func (s *Store) EditDecisions(ctx context.Context, page string, epoch uint64) (m
 // DecideEdit records one request's decision (applied, conflict or refused).
 // The first decision stands; earlier epochs' decisions are dropped.
 func (s *Store) DecideEdit(ctx context.Context, page string, epoch uint64, writer, operation, state string) error {
-	if !colabmodel.ValidGeneratedID(writer) || !colabmodel.ValidGeneratedID(operation) || state != "applied" && state != "conflict" && state != "refused" {
+	if !pagemodel.ValidGeneratedID(writer) || !pagemodel.ValidGeneratedID(operation) || state != "applied" && state != "conflict" && state != "refused" {
 		return ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -78,7 +78,7 @@ func (s *Store) EditResult(ctx context.Context, page string, epoch uint64, write
 // DecideMetadata records a metadata request's decision with its terminal
 // result before the result is published. The first result wins.
 func (s *Store) DecideMetadata(ctx context.Context, page string, epoch uint64, writer, operation, state string, result []byte) error {
-	if !colabmodel.ValidGeneratedID(writer) || !colabmodel.ValidGeneratedID(operation) || state != "applied" && state != "conflict" && state != "refused" || !json.Valid(result) {
+	if !pagemodel.ValidGeneratedID(writer) || !pagemodel.ValidGeneratedID(operation) || state != "applied" && state != "conflict" && state != "refused" || !json.Valid(result) {
 		return ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)

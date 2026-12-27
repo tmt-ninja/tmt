@@ -23,12 +23,12 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	objects "github.com/tmt-ninja/tmt/go/internal/extobjects"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/colabpages"
 )
@@ -78,7 +78,7 @@ func startWithCore(t testing.TB, core string) *fixture {
 	t.Cleanup(func() { must(t, colabpages.RemoveAll(root)) })
 	exe, err := os.Executable()
 	must(t, err)
-	if colabdecoder.RaceScale > 1 {
+	if pagedecoder.RaceScale > 1 {
 		// The decoder runs this race-instrumented test binary. Go's default
 		// one-second exit sleep alone exceeds a list fold's 500 ms and
 		// consumes ReadStorage's entire one-second socket budget (#8428).
@@ -151,9 +151,9 @@ func (f *fixture) folded(page, revision string) bool {
 // Waits bound by decoder children, so race builds scale them as they scale the
 // decoder's own deadline.
 const (
-	requestWait     = colabdecoder.RaceScale * 6 * time.Second
-	receiveWait     = colabdecoder.RaceScale * 8 * time.Second
-	publicationWait = colabdecoder.RaceScale * 5 * time.Second
+	requestWait     = pagedecoder.RaceScale * 6 * time.Second
+	receiveWait     = pagedecoder.RaceScale * 8 * time.Second
+	publicationWait = pagedecoder.RaceScale * 5 * time.Second
 )
 
 func (f *fixture) request(t testing.TB, method, path string, body []byte, h http.Header, want int) []byte {
@@ -177,11 +177,11 @@ func (f *fixture) request(t testing.TB, method, path string, body []byte, h http
 }
 
 func device(t testing.TB, n int) http.Header {
-	remote := colabmodel.SigningPublicKey([32]byte{9})
-	c := colabstore.DeviceContext{ID: id(n), Revision: 1, Owner: true, Name: "Laptop", Origin: "http://localhost", PublicKey: encode(remote[:]), Kind: "browser"}
+	remote := pagemodel.SigningPublicKey([32]byte{9})
+	c := spacestore.DeviceContext{ID: id(n), Revision: 1, Owner: true, Name: "Laptop", Origin: "http://localhost", PublicKey: encode(remote[:]), Kind: "browser"}
 	return http.Header{"Tmt-Device-Context": {string(wire(t, c))}}
 }
-func proof(purpose string, key [32]byte, issued uint64) colabmodel.DeviceProof {
+func proof(purpose string, key [32]byte, issued uint64) pagemodel.DeviceProof {
 	var input []byte
 	for _, b := range [][]byte{[]byte("tmt-ext-cert-v1"), []byte("colab"), []byte(purpose), key[:], []byte(number(issued))} {
 		input = binary.BigEndian.AppendUint32(input, uint32(len(b)))
@@ -189,12 +189,12 @@ func proof(purpose string, key [32]byte, issued uint64) colabmodel.DeviceProof {
 	}
 	seed := [32]byte{9}
 	sig := ed25519.Sign(ed25519.NewKeyFromSeed(seed[:]), input)
-	return colabmodel.DeviceProof{PublicKey: encode(key[:]), IssuedAt: issued, Signature: encode(sig)}
+	return pagemodel.DeviceProof{PublicKey: encode(key[:]), IssuedAt: issued, Signature: encode(sig)}
 }
 
 func (f *fixture) register(t testing.TB, n int) {
 	now := uint64(time.Now().UnixMilli())
-	req := colabstore.Registration{ID: id(n), Sign: proof("sign", colabmodel.SigningPublicKey([32]byte{byte(n)}), now), Enc: proof("enc", [32]byte{7}, now)}
+	req := spacestore.Registration{ID: id(n), Sign: proof("sign", pagemodel.SigningPublicKey([32]byte{byte(n)}), now), Enc: proof("enc", [32]byte{7}, now)}
 	h := device(t, n)
 	const path = "/api/devices/register"
 	first := f.request(t, "POST", path, wire(t, req), h, 200)
@@ -256,7 +256,7 @@ func TestStorageRoutesRefuseForwardedLocalAndUnpairedBrowserRequests(t *testing.
 		if name == "/api/storage" {
 			h = device(t, 4)
 		}
-		var result colabstore.Usage
+		var result spacestore.Usage
 		must(t, json.Unmarshal(f.request(t, "POST", name, body, h, 200), &result))
 		if result.Content <= 0 || result.Page != id(1) {
 			t.Fatal(result)
@@ -334,7 +334,7 @@ func TestTwoOwnerTabsAppendBroadcastRetryAndCatchUpOverMountedSocketTwice(t *tes
 				if snap.Authority.Head.Revision != 2 {
 					t.Fatal("missing signed initial page share")
 				}
-				obj, err := colabmodel.SealObject(colabmodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: "content", AuthorDevice: id(n), MembershipRevision: "2", StreamSeq: "1"}, snap.Secret, [32]byte{byte(n)}, []byte("opaque update"))
+				obj, err := pagemodel.SealObject(pagemodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: "content", AuthorDevice: id(n), MembershipRevision: "2", StreamSeq: "1"}, snap.Secret, [32]byte{byte(n)}, []byte("opaque update"))
 				must(t, err)
 				hash, err := obj.Hash()
 				must(t, err)
@@ -352,7 +352,7 @@ func TestTwoOwnerTabsAppendBroadcastRetryAndCatchUpOverMountedSocketTwice(t *tes
 						t.Fatal("wrong broadcast")
 					}
 				}
-				raw, err := f.owner.Store.Payload(t.Context(), colabstore.Stream{Page: id(1), ID: id(n), Epoch: 1}, 1)
+				raw, err := f.owner.Store.Payload(t.Context(), spacestore.Stream{Page: id(1), ID: id(n), Epoch: 1}, 1)
 				must(t, err)
 				if !bytes.Equal(raw, obj.Bytes()) {
 					t.Fatal("stored bytes changed")
@@ -470,7 +470,7 @@ func TestASecondServeIsRefusedWhileOneOwnsTheSpace(t *testing.T) {
 	// passed the lock fails in another way.
 	key := filepath.Join(f.root, "colab", "owner.key")
 	must(t, os.Rename(key, key+".away"))
-	if _, err = Bind(t.Context(), f.root, exe, nil); !errors.Is(err, colabstore.ErrAlreadyServing) {
+	if _, err = Bind(t.Context(), f.root, exe, nil); !errors.Is(err, spacestore.ErrAlreadyServing) {
 		t.Fatal("a second serve", err)
 	}
 	must(t, os.Rename(key+".away", key))
@@ -496,7 +496,7 @@ func TestRemoteEventsRotateOnceAndTombstoneUnknownDevices(t *testing.T) {
 	f.request(t, "POST", path, event(3, 2), h, 200)
 	f.request(t, "POST", path, wire(t, object{"type": "device.renamed", "deviceId": id(2), "grantRevision": 2, "name": "Office"}), h, 200)
 	now := uint64(time.Now().UnixMilli())
-	req := colabstore.Registration{ID: id(3), Sign: proof("sign", colabmodel.SigningPublicKey([32]byte{3}), now), Enc: proof("enc", [32]byte{7}, now)}
+	req := spacestore.Registration{ID: id(3), Sign: proof("sign", pagemodel.SigningPublicKey([32]byte{3}), now), Enc: proof("enc", [32]byte{7}, now)}
 	f.request(t, "POST", "/api/devices/register", wire(t, req), device(t, 3), 403)
 	f.register(t, 2)
 	catalog, err := f.Catalog(t.Context())
@@ -557,19 +557,19 @@ func TestListedTitleRequiresCurrentVerifiedProgress(t *testing.T) {
 	f.create(t)
 	f.request(t, "GET", "/api/pages", nil, nil, 403)
 	var tokens []string
-	read := func() colabstore.Catalog {
+	read := func() spacestore.Catalog {
 		t.Helper()
 		tokens = tokens[:0]
-		c := settle(func() colabstore.Catalog {
+		c := settle(func() spacestore.Catalog {
 			raw := f.request(t, "GET", "/api/pages", nil, device(t, 4), 200)
 			if bytes.Contains(raw, []byte(`"expiresAtMs":`)) || bytes.Contains(raw, []byte(`"warnings":`)) {
 				t.Fatal("retired cloud fields in page discovery")
 			}
-			var c colabstore.Catalog
+			var c spacestore.Catalog
 			must(t, json.Unmarshal(raw, &c))
 			tokens = append(tokens, c.Token)
 			return c
-		}, func(c colabstore.Catalog) bool { return len(c.Pages) == 1 && c.Pages[0].Title != "" })
+		}, func(c spacestore.Catalog) bool { return len(c.Pages) == 1 && c.Pages[0].Title != "" })
 		if len(c.Pages) != 1 || c.Pages[0].Title != "Welcome" {
 			t.Fatal("missing display title")
 		}
@@ -592,13 +592,13 @@ func TestListedTitleRequiresCurrentVerifiedProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.signed(t) // Signed in the background, and that moves the list too.
-	if err := f.owner.Store.RecordDisplay(t.Context(), cached.Pages[0], "stale", []string{id(99)}); !errors.Is(err, colabstore.ErrConflict) {
+	if err := f.owner.Store.RecordDisplay(t.Context(), cached.Pages[0], "stale", []string{id(99)}); !errors.Is(err, spacestore.ErrConflict) {
 		t.Fatal("accepted stale title", err)
 	}
 	if next := read(); next.Token == first.Token {
 		t.Fatal("unchanged list after rotation")
 	}
-	if got := colabstore.DisplayTitle(" \tA\u202e  B\u2067 C "); got != "A B C" {
+	if got := spacestore.DisplayTitle(" \tA\u202e  B\u2067 C "); got != "A B C" {
 		t.Fatal(got)
 	}
 }
@@ -662,15 +662,15 @@ func TestWorkNumbersOnlyReturnIssuedLabelsForRequestedBlocks(t *testing.T) {
 	}
 	exe, err := os.Executable()
 	must(t, err)
-	_, err = Edit(ctx, f.root, exe, id(1), id(35), func(*page.View) (colabdecoder.ContentEdit, error) {
+	_, err = Edit(ctx, f.root, exe, id(1), id(35), func(*page.View) (pagedecoder.ContentEdit, error) {
 		ops := []any{object{"op": "insert", "id": id(8), "type": "todo", "text": "first", "props": object{"assignee": "Release reviewer", "checked": true}}, object{"op": "insert", "id": id(7), "type": "todo", "text": "second", "after": id(8)}, object{"op": "insert", "id": id(9), "type": "paragraph", "text": "not numbered"}}
-		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
+		return pagedecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
 	})
 	must(t, err)
-	catalog := settle(func() (c colabstore.Catalog) {
+	catalog := settle(func() (c spacestore.Catalog) {
 		must(t, json.Unmarshal(f.request(t, "GET", "/api/pages", nil, owner, 200), &c))
 		return c
-	}, func(c colabstore.Catalog) bool { return len(c.Pages) == 1 && len(c.Pages[0].Summary) > 0 })
+	}, func(c spacestore.Catalog) bool { return len(c.Pages) == 1 && len(c.Pages[0].Summary) > 0 })
 	if len(catalog.Pages) != 1 || catalog.Pages[0].WorkNumber != "W-1" {
 		t.Fatalf("catalog: %+v", catalog.Pages)
 	}
@@ -689,7 +689,7 @@ func TestWorkNumbersOnlyReturnIssuedLabelsForRequestedBlocks(t *testing.T) {
 	if first.ID != id(8) || first.Number != "W-2" || first.Text != "first" || first.Assignee != "Release reviewer" || !first.Checked || second.ID != id(7) || second.Number != "W-3" || second.Checked {
 		t.Fatal(summary)
 	}
-	var cached colabstore.Catalog
+	var cached spacestore.Catalog
 	must(t, json.Unmarshal(f.request(t, "GET", "/api/pages", nil, owner, 200), &cached))
 	if !bytes.Equal(catalog.Pages[0].Summary, cached.Pages[0].Summary) {
 		t.Fatal("cached projection changed")
@@ -710,9 +710,9 @@ func TestWorkNumbersOnlyReturnIssuedLabelsForRequestedBlocks(t *testing.T) {
 	f.request(t, "POST", path, request(many), owner, 400)
 	// No page-list request follows this live edit. Request the new to-dos
 	// out of order, along with an ID that the page never published.
-	_, err = Edit(ctx, f.root, exe, id(1), id(36), func(*page.View) (colabdecoder.ContentEdit, error) {
+	_, err = Edit(ctx, f.root, exe, id(1), id(36), func(*page.View) (pagedecoder.ContentEdit, error) {
 		ops := []any{object{"op": "insert", "id": id(11), "type": "todo", "text": "third", "after": id(7)}, object{"op": "insert", "id": id(12), "type": "todo", "text": "fourth", "after": id(11)}}
-		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
+		return pagedecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
 	})
 	must(t, err)
 	if got := read(id(12), id(10), id(11)); len(got) != 2 || got[id(11)] != "W-4" || got[id(12)] != "W-5" {
@@ -1202,8 +1202,8 @@ func TestARefusedSubpageSaysWhy(t *testing.T) {
 		must(t, f.owner.Create(t.Context(), id(n), f.local, object{"html": "", "meta": object{"title": "Page " + strconv.Itoa(n), "pageType": "blocks"}, "blocks": object{}}))
 	}
 	attach := func(parent, child string) error {
-		_, err := Edit(t.Context(), f.root, f.exe, parent, colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
-			return colabdecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attach", "body": object{"pageId": child}}}, nil
+		_, err := Edit(t.Context(), f.root, f.exe, parent, pagemodel.NewGeneratedID(), func(*page.View) (pagedecoder.ContentEdit, error) {
+			return pagedecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attach", "body": object{"pageId": child}}}, nil
 		})
 		return err
 	}
@@ -1222,7 +1222,7 @@ func TestARefusedSubpageSaysWhy(t *testing.T) {
 		}
 	}
 	// A member who may have no access to the other page does not read its title.
-	member := &peer{server: f.Server, device: colabstore.DeviceContext{MemberID: id(50)}}
+	member := &peer{server: f.Server, device: spacestore.DeviceContext{MemberID: id(50)}}
 	refused := &LinkRefused{Reason: "second-parent", ParentTitle: "Page 2", message: "of another page"}
 	if got := member.linkRejected(frame{}, refused); got["message"] != "of another page" {
 		t.Errorf("%v", got)
@@ -1457,7 +1457,7 @@ func TestUploadRechecksDocument(t *testing.T) {
 	must(t, err)
 	base, err := snap.ContentRevision()
 	must(t, err)
-	d := colabmodel.AttachmentDescriptor{Space: f.Space(), Page: id(1), AuthorDevice: id(4), Epoch: "1", MembershipRevision: number(snap.Authority.Head.Revision), Source: colabmodel.AttachmentSource{Kind: "document", SourceDigest: fmt.Sprintf("%x", sha256.Sum256([]byte("first")))}}
+	d := pagemodel.AttachmentDescriptor{Space: f.Space(), Page: id(1), AuthorDevice: id(4), Epoch: "1", MembershipRevision: number(snap.Authority.Head.Revision), Source: pagemodel.AttachmentSource{Kind: "document", SourceDigest: fmt.Sprintf("%x", sha256.Sum256([]byte("first")))}}
 	// A page opened before the base changed names the whole revision: refused, never attached.
 	if _, err = check(t.Context(), objects.MethodBegin, d, snap.Revision); !errors.Is(err, objectchannel.ErrStale) {
 		t.Fatal(err)
@@ -1511,13 +1511,13 @@ func TestFreshHelloAfterRotationEstablishesMembershipAlongsideBaseline(t *testin
 	if first["baselineObject"] == nil || first["baseline"] == nil {
 		t.Fatal("missing epoch baseline")
 	}
-	var head *colabmodel.StatementHead
+	var head *pagemodel.StatementHead
 	for _, statement := range membership["statements"].([]any) {
-		raw, ok := colabmodel.Binary(statement.(string), 32<<10)
+		raw, ok := pagemodel.Binary(statement.(string), 32<<10)
 		if !ok {
 			t.Fatal("invalid statement")
 		}
-		env, err := colabmodel.ParseStatementJSON(raw)
+		env, err := pagemodel.ParseStatementJSON(raw)
 		must(t, err)
 		verified, err := env.VerifyNext(f.Space(), f.owner.Key.OwnerPublic(), head)
 		must(t, err)
@@ -1553,7 +1553,7 @@ func TestWideLivePublicationPreservesSocketAndWireOrder(t *testing.T) {
 	// Retain the signed entries as the oracle for the pre-compaction frames.
 	v, err := f.owner.Read(t.Context(), id(1))
 	must(t, err)
-	pub, err := f.owner.PrepareContent(t.Context(), v, f.local, id(71), colabdecoder.ContentEdit{Source: source.String()})
+	pub, err := f.owner.PrepareContent(t.Context(), v, f.local, id(71), pagedecoder.ContentEdit{Source: source.String()})
 	must(t, err)
 	body, err := pub.LocalWrite()
 	must(t, err)
@@ -1605,15 +1605,15 @@ func TestWideLivePublicationPreservesSocketAndWireOrder(t *testing.T) {
 	snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
 	must(t, err)
 	var job struct {
-		SignedJob colabmodel.SignedJob
+		SignedJob pagemodel.SignedJob
 		Packet    string
 	}
 	must(t, json.Unmarshal(body, &job))
-	packet, ok := colabmodel.Binary(job.Packet, job.SignedJob.Manifest.PacketBytes)
+	packet, ok := pagemodel.Binary(job.Packet, job.SignedJob.Manifest.PacketBytes)
 	if !ok {
 		t.Fatal("invalid publication packet")
 	}
-	public := colabmodel.SigningPublicKey(f.local.Seed)
+	public := pagemodel.SigningPublicKey(f.local.Seed)
 	updates, err := job.SignedJob.Verify(packet, public[:])
 	must(t, err)
 	for i, env := range updates {
@@ -1641,7 +1641,7 @@ func TestWideLivePublicationPreservesSocketAndWireOrder(t *testing.T) {
 			frames = frames[1:]
 		}
 	}
-	for _, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
+	for _, ns := range []spacestore.Namespace{spacestore.Content, spacestore.Own} {
 		cp, ok := snap.Streams[f.local.ID].Checkpoints[ns]
 		if !ok || len(frames) == 0 || frames[0]["type"] != "checkpoint" || frames[0]["namespace"] != string(ns) || frames[0]["envelopeHash"] != encode(cp.Hash[:]) {
 			t.Fatal("missing paired checkpoint notice", ns)
@@ -1676,8 +1676,8 @@ func TestBrowserSaveCombinesBeforeExactCapCLIFollowup(t *testing.T) {
 	}
 	cli := func(source string, op int) {
 		t.Helper()
-		_, err := Edit(t.Context(), f.root, f.Server.exe, id(1), id(op), func(*page.View) (colabdecoder.ContentEdit, error) {
-			return colabdecoder.ContentEdit{Source: source}, nil
+		_, err := Edit(t.Context(), f.root, f.Server.exe, id(1), id(op), func(*page.View) (pagedecoder.ContentEdit, error) {
+			return pagedecoder.ContentEdit{Source: source}, nil
 		})
 		must(t, err)
 	}
@@ -1713,10 +1713,10 @@ func TestBlockImageAndDescriptorCommitTogether(t *testing.T) {
 	f.register(t, 4)
 	f.manage(t, "page.create", object{"pageId": id(1), "title": "Files", "pageType": "blocks", "source": ""})
 	ctx := t.Context()
-	raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/block-attachments-v1.json")
+	raw, err := os.ReadFile("../../../../../extensions/tmt-page/contracts/vectors/block-attachments-v1.json")
 	must(t, err)
 	var vector struct {
-		Descriptor colabmodel.AttachmentDescriptor
+		Descriptor pagemodel.AttachmentDescriptor
 	}
 	must(t, json.Unmarshal(raw, &vector))
 	d := vector.Descriptor
@@ -1728,7 +1728,7 @@ func TestBlockImageAndDescriptorCommitTogether(t *testing.T) {
 		t.Helper()
 		image := object{"src": "colab-attachment:" + d.AttachmentID}
 		insert := object{"op": "insert", "id": id(70), "type": "image", "props": object{"images": []any{image}}}
-		f.send(t, c, "blocks", object{"operationId": id(n), "ops": []any{insert}, "attachments": colabmodel.DocumentAttachmentChange{Set: []colabmodel.AttachmentDescriptor{d}}})
+		f.send(t, c, "blocks", object{"operationId": id(n), "ops": []any{insert}, "attachments": pagemodel.DocumentAttachmentChange{Set: []pagemodel.AttachmentDescriptor{d}}})
 		return receive(t, c, "blocksresult")
 	}
 	if got := send(81); got["code"] != "COLAB_INVALID" {
@@ -1744,7 +1744,7 @@ func TestBlockImageAndDescriptorCommitTogether(t *testing.T) {
 		}
 		h, err := d.Hash()
 		must(t, err)
-		proof := colabmodel.AttachmentPublication{Version: 1, Kind: "attachment-publication", SpaceID: d.Space, PageID: d.Page, Epoch: d.Epoch, SenderDevice: d.AuthorDevice, MembershipRevision: d.MembershipRevision, AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h), Source: d.Source, BaseRevision: base.Revision}
+		proof := pagemodel.AttachmentPublication{Version: 1, Kind: "attachment-publication", SpaceID: d.Space, PageID: d.Page, Epoch: d.Epoch, SenderDevice: d.AuthorDevice, MembershipRevision: d.MembershipRevision, AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h), Source: d.Source, BaseRevision: base.Revision}
 		var value object
 		must(t, json.Unmarshal(wire(t, proof), &value))
 		seed, err := f.owner.PrepareOwn(ctx, base, f.local, id(82), []page.Record{{Root: "intents", Key: d.AttachmentID, Value: value}})
@@ -1772,10 +1772,10 @@ func TestImageRechecksReuseOneFoldUntilThePageOrDeviceChanges(t *testing.T) {
 	f.register(t, 4)
 	f.manage(t, "page.create", object{"pageId": id(1), "title": "Files", "pageType": "blocks", "source": ""})
 	ctx := t.Context()
-	raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/block-attachments-v1.json")
+	raw, err := os.ReadFile("../../../../../extensions/tmt-page/contracts/vectors/block-attachments-v1.json")
 	must(t, err)
 	var vector struct {
-		Descriptor colabmodel.AttachmentDescriptor
+		Descriptor pagemodel.AttachmentDescriptor
 	}
 	must(t, json.Unmarshal(raw, &vector))
 	d := vector.Descriptor
@@ -1790,19 +1790,19 @@ func TestImageRechecksReuseOneFoldUntilThePageOrDeviceChanges(t *testing.T) {
 	must(t, err)
 	cut, err := nativePage{f.Server}.Capture(ctx, id(1))
 	must(t, err)
-	must(t, nativePage{f.Server}.PublishProof(ctx, cut.Writer.Base, colabmodel.AttachmentPublication{Version: 1, Kind: "attachment-publication", SpaceID: d.Space, PageID: d.Page, Epoch: d.Epoch, SenderDevice: d.AuthorDevice, MembershipRevision: d.MembershipRevision, AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h), Source: d.Source, BaseRevision: base.Revision}))
+	must(t, nativePage{f.Server}.PublishProof(ctx, cut.Writer.Base, pagemodel.AttachmentPublication{Version: 1, Kind: "attachment-publication", SpaceID: d.Space, PageID: d.Page, Epoch: d.Epoch, SenderDevice: d.AuthorDevice, MembershipRevision: d.MembershipRevision, AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h), Source: d.Source, BaseRevision: base.Revision}))
 	c := f.dial(t, 4, "colab-commit-position-v1")
-	f.send(t, c, "blocks", object{"operationId": id(83), "ops": []any{}, "attachments": colabmodel.DocumentAttachmentChange{Set: []colabmodel.AttachmentDescriptor{d}}})
+	f.send(t, c, "blocks", object{"operationId": id(83), "ops": []any{}, "attachments": pagemodel.DocumentAttachmentChange{Set: []pagemodel.AttachmentDescriptor{d}}})
 	if got := receive(t, c, "blocksresult"); got["state"] != "committed" {
 		t.Fatal(got)
 	}
 	p := &peer{server: f.Server}
 	must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &p.device))
 	resolve := p.objectReference(scope{f.Space(), id(1), "1"})
-	reference := func() colabmodel.AttachmentSelector {
+	reference := func() pagemodel.AttachmentSelector {
 		snap, err := f.owner.Store.Snapshot(ctx, f.owner.Key, id(1))
 		must(t, err)
-		return colabmodel.AttachmentSelector{Kind: "document-current", AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h), ContentRevision: snap.Revision}
+		return pagemodel.AttachmentSelector{Kind: "document-current", AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h), ContentRevision: snap.Revision}
 	}
 	ref := reference()
 	got, check, err := resolve(ctx, ref)
@@ -1878,7 +1878,7 @@ func TestClosedPeerReleasesItsFold(t *testing.T) {
 	}
 	f.hub.Unlock()
 	// No attachment is named, but the page is folded to find that out.
-	missing := colabmodel.AttachmentSelector{Kind: "message", WriterID: id(5), MessageID: id(79), MessageRevision: "1", AttachmentID: id(80), DescriptorHash: strings.Repeat("0", 64)}
+	missing := pagemodel.AttachmentSelector{Kind: "message", WriterID: id(5), MessageID: id(79), MessageRevision: "1", AttachmentID: id(80), DescriptorHash: strings.Repeat("0", 64)}
 	if _, _, err := p.objectReference(scope{f.Space(), id(1), "1"})(t.Context(), missing); err == nil {
 		t.Fatal("resolved a missing attachment")
 	}
@@ -1973,17 +1973,17 @@ func TestHistoricalMessageReadChecksSelectorAndCurrentOwner(t *testing.T) {
 	ctx := t.Context()
 	v, err := f.owner.Read(ctx, id(1))
 	must(t, err)
-	raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/block-attachments-v1.json")
+	raw, err := os.ReadFile("../../../../../extensions/tmt-page/contracts/vectors/block-attachments-v1.json")
 	must(t, err)
 	var vector struct {
-		Descriptor colabmodel.AttachmentDescriptor
+		Descriptor pagemodel.AttachmentDescriptor
 	}
 	must(t, json.Unmarshal(raw, &vector))
 	d := vector.Descriptor
 	w := page.Writer{ID: id(5), Seed: [32]byte{5}}
 	d.Space, d.Page, d.AuthorDevice, d.AttachmentID = f.Space(), id(1), w.ID, id(80)
 	d.Epoch, d.Namespace, d.MembershipRevision = "1", "own", "2"
-	d.Source = colabmodel.AttachmentSource{Kind: "message", WriterID: w.ID, MessageID: id(79), Revision: "1"}
+	d.Source = pagemodel.AttachmentSource{Kind: "message", WriterID: w.ID, MessageID: id(79), Revision: "1"}
 	d.Signature = encode(bytes.Repeat([]byte{1}, 64))
 	h, err := d.Hash()
 	must(t, err)
@@ -1998,7 +1998,7 @@ func TestHistoricalMessageReadChecksSelectorAndCurrentOwner(t *testing.T) {
 	f.manage(t, "page.share", object{"pageId": id(1), "mode": "private"})
 	p := &peer{server: f.Server}
 	must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &p.device))
-	ref := colabmodel.AttachmentSelector{Kind: "message", WriterID: w.ID, MessageID: id(79), MessageRevision: "1", AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h)}
+	ref := pagemodel.AttachmentSelector{Kind: "message", WriterID: w.ID, MessageID: id(79), MessageRevision: "1", AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h)}
 	check := func(epoch string) objectchannel.Check {
 		t.Helper()
 		resolve := p.objectReference(scope{f.Space(), id(1), epoch})
@@ -2032,7 +2032,7 @@ func TestDesignScaleCatalogMatchesVerifiedPageRevisions(t *testing.T) {
 		must(t, f.owner.Create(ctx, id(1000+i), f.local, object{"meta": object{"title": fmt.Sprintf("Page %d", i)}, "html": "<h1>Document</h1>"}))
 	}
 	f.register(t, 4)
-	var deviceContext colabstore.DeviceContext
+	var deviceContext spacestore.DeviceContext
 	must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &deviceContext))
 	boot, err := f.owner.Store.BootstrapOwner(ctx, f.owner.Key, deviceContext, id(1000), 1, 0)
 	must(t, err)
@@ -2119,7 +2119,7 @@ func TestStorageReclaimCombinesOnlyOnceAndPreservesSource(t *testing.T) {
 				h = device(t, 2)
 			}
 
-			usage := func() *colabstore.Usage {
+			usage := func() *spacestore.Usage {
 				u, err := f.owner.Store.Usage(t.Context(), f.owner.Key, id(1))
 				must(t, err)
 				return u
@@ -2152,7 +2152,7 @@ func TestStorageReclaimCombinesOnlyOnceAndPreservesSource(t *testing.T) {
 			}
 			snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
 			must(t, err)
-			for _, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
+			for _, ns := range []spacestore.Namespace{spacestore.Content, spacestore.Own} {
 				cp := snap.Streams[f.local.ID].Checkpoints[ns]
 				got := receive(t, conn, "checkpoint")
 				if cp.Sequence == 0 || got["envelopeHash"] != encode(cp.Hash[:]) {

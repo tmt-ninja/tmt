@@ -12,14 +12,14 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagemcp"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagemcp"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageops"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // The door of a share service. What this file and share_owner.go do not name
@@ -84,7 +84,7 @@ func (h *ShareService) ownPage(r *http.Request) bool {
 // the address names.
 func (h *ShareService) appFile(w http.ResponseWriter, r *http.Request) {
 	name := r.URL.Path
-	if colabmodel.ValidGeneratedID(name[1:]) {
+	if pagemodel.ValidGeneratedID(name[1:]) {
 		name = "/"
 	} else if !strings.HasPrefix(name, "/assets/") && name != "/renderer.html" && name != "/mockup-renderer.html" {
 		h.refuse(w, http.StatusNotFound, "NOT_FOUND")
@@ -112,17 +112,17 @@ func (h *ShareService) failed(w http.ResponseWriter, err error) {
 		h.refuse(w, http.StatusForbidden, "SHARE_VIEW_ONLY")
 	case errors.Is(err, sharepage.ErrFiles):
 		h.refuse(w, http.StatusConflict, "FILES_FULL")
-	case colabstore.DiskRefuses(err):
+	case spacestore.DiskRefuses(err):
 		h.refuse(w, http.StatusInsufficientStorage, shareDisk)
 	case errors.Is(err, sharepage.ErrUnknown), errors.Is(err, sharepage.ErrNoFile):
 		h.refuse(w, http.StatusNotFound, "NOT_FOUND")
-	case errors.Is(err, colabpage.ErrFrozen):
+	case errors.Is(err, pagerecord.ErrFrozen):
 		h.refuse(w, http.StatusConflict, shareFrozen)
 	case errors.Is(err, sharepage.ErrOpen):
 		h.refuse(w, http.StatusConflict, "SHARE_OPEN")
-	case errors.Is(err, sharepage.ErrTaken), errors.Is(err, colabpage.ErrPageTaken), errors.Is(err, colabpage.ErrAddressTaken):
+	case errors.Is(err, sharepage.ErrTaken), errors.Is(err, pagerecord.ErrPageTaken), errors.Is(err, pagerecord.ErrAddressTaken):
 		h.refuse(w, http.StatusConflict, "SHARE_EXISTS")
-	case errors.Is(err, colabstore.ErrCapacity):
+	case errors.Is(err, spacestore.ErrCapacity):
 		h.refuse(w, http.StatusRequestEntityTooLarge, "CAPACITY")
 	case errors.Is(err, sharepage.ErrInvalid):
 		h.refuse(w, http.StatusBadRequest, "INVALID")
@@ -141,12 +141,12 @@ func bearer(r *http.Request) string {
 
 // guest answers a browser that has an address.
 func (h *ShareService) guest(w http.ResponseWriter, r *http.Request, rest string, release func()) {
-	if page, ok := strings.CutSuffix(rest, "/files"); ok && r.Method == http.MethodPost && colabmodel.ValidGeneratedID(page) {
+	if page, ok := strings.CutSuffix(rest, "/files"); ok && r.Method == http.MethodPost && pagemodel.ValidGeneratedID(page) {
 		h.takeFile(w, r, page, release)
 		return
 	}
 	page, file, isFile := strings.Cut(rest, "/files/")
-	if r.Method != http.MethodGet || !colabmodel.ValidGeneratedID(page) || isFile && !colabmodel.ValidGeneratedID(file) {
+	if r.Method != http.MethodGet || !pagemodel.ValidGeneratedID(page) || isFile && !pagemodel.ValidGeneratedID(file) {
 		release()
 		h.refuse(w, http.StatusNotFound, "NOT_FOUND")
 		return
@@ -157,7 +157,7 @@ func (h *ShareService) guest(w http.ResponseWriter, r *http.Request, rest string
 		return
 	}
 	defer release()
-	a, err := h.pages.Address(r.Context(), page, bearer(r), colabpage.BrowserAddress)
+	a, err := h.pages.Address(r.Context(), page, bearer(r), pagerecord.BrowserAddress)
 	if err != nil {
 		h.failed(w, err)
 		return
@@ -224,10 +224,10 @@ func (h *ShareService) guestTab(w http.ResponseWriter, r *http.Request, page str
 		Secret string `json:"secret"`
 		Person string `json:"person"`
 	}
-	if err != nil || kind != websocket.MessageText || strict(raw, &open) != nil || open.Type != "open" || !colabmodel.ValidGeneratedID(open.Person) {
+	if err != nil || kind != websocket.MessageText || strict(raw, &open) != nil || open.Type != "open" || !pagemodel.ValidGeneratedID(open.Person) {
 		return
 	}
-	a, err := h.pages.Address(ctx, page, open.Secret, colabpage.BrowserAddress)
+	a, err := h.pages.Address(ctx, page, open.Secret, pagerecord.BrowserAddress)
 	if err != nil {
 		return // the tab asks by GET, and hears why
 	}
@@ -240,7 +240,7 @@ func (h *ShareService) guestTab(w http.ResponseWriter, r *http.Request, page str
 	p.run()
 }
 
-func (h *ShareService) admitTab(ctx context.Context, conn *websocket.Conn, a colabpage.Address, person string) *guestPeer {
+func (h *ShareService) admitTab(ctx context.Context, conn *websocket.Conn, a pagerecord.Address, person string) *guestPeer {
 	s := h.Server
 	s.hub.Lock()
 	defer s.hub.Unlock()
@@ -261,14 +261,14 @@ func (h *ShareService) admitTab(ctx context.Context, conn *websocket.Conn, a col
 }
 
 // visitorOf is one person at one address. The person is what their browser says.
-func (h *ShareService) visitorOf(a colabpage.Address, person string) visitor {
-	return visitor{page: a.Page, member: a.ID, device: a.ID, person: person, view: !a.Edit, shared: true, host: h, check: func(ctx context.Context, op colabstore.MemberOperation) error {
+func (h *ShareService) visitorOf(a pagerecord.Address, person string) visitor {
+	return visitor{page: a.Page, member: a.ID, device: a.ID, person: person, view: !a.Edit, shared: true, host: h, check: func(ctx context.Context, op spacestore.MemberOperation) error {
 		now, err := h.pages.StillOpen(ctx, a.ID)
 		if err != nil {
 			return err
 		}
-		if op != colabstore.MemberRead && !now.Edit {
-			return colabstore.ErrDenied
+		if op != spacestore.MemberRead && !now.Edit {
+			return spacestore.ErrDenied
 		}
 		return nil
 	}}
@@ -318,7 +318,7 @@ func (h *ShareService) mcpRequest(w http.ResponseWriter, r *http.Request, rest s
 		h.refuse(w, http.StatusNotFound, "NOT_FOUND")
 		return
 	}
-	a, err := h.pages.Address(r.Context(), page, secret, colabpage.MCPAddress)
+	a, err := h.pages.Address(r.Context(), page, secret, pagerecord.MCPAddress)
 	if errors.Is(err, pageops.ErrEnded) {
 		h.refuse(w, http.StatusNotFound, shareEnded) // 401 starts a sign-in in a client
 		return

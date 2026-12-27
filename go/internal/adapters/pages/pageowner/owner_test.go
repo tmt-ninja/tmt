@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -133,8 +133,8 @@ type tabEnd struct {
 	tab
 	device string
 	sub    *Sub
-	up     *colabschema.PageChange // sent, not yet at the owner
-	sleep  int                     // steps it stays away
+	up     *pageschema.PageChange // sent, not yet at the owner
+	sleep  int                    // steps it stays away
 }
 
 func newWorld(t testing.TB, seed int64, tabs int) *world {
@@ -211,7 +211,7 @@ func (w *world) edit(e *tabEnd) {
 	case n < 14:
 		if length := len([]rune(e.text(id))); length > 1 {
 			from := w.r.Intn(length - 1)
-			e.add(op{ID: id, Format: &colabschema.TextFormat{From: from, To: from + 1 + w.r.Intn(length-from-1), Mark: "bold", Value: w.r.Intn(2) == 0}})
+			e.add(op{ID: id, Format: &pageschema.TextFormat{From: from, To: from + 1 + w.r.Intn(length-from-1), Mark: "bold", Value: w.r.Intn(2) == 0}})
 		}
 	case n < 15:
 		w.nextID++
@@ -236,7 +236,7 @@ func steps(all ...step) (d []step) {
 	return slices.DeleteFunc(all, func(s step) bool { return s == (step{}) })
 }
 
-func (w *world) change(e *tabEnd, c colabschema.PageChange) bool {
+func (w *world) change(e *tabEnd, c pageschema.PageChange) bool {
 	w.at += uint64(w.r.Intn(60_000))
 	out, err := w.page.Change(context.Background(), e.sub, c, attribution(w.at))
 	if errors.Is(err, ErrTooOld) {
@@ -488,7 +488,7 @@ func typeAt(b *tab, at int, letters string) {
 	b.add(typed(blockID(0), steps(step{Keep: at}, step{Insert: letters})...))
 }
 
-func send(t *testing.T, p *Page, sub *Sub, b *tab) colabschema.AppliedChange {
+func send(t *testing.T, p *Page, sub *Sub, b *tab) pageschema.AppliedChange {
 	t.Helper()
 	c, ok := b.next()
 	if !ok {
@@ -520,7 +520,7 @@ func TestTwoTabsOfOneDeviceBothKeepTheirFirstChange(t *testing.T) {
 		t.Fatal(got)
 	}
 	// The same number with other content is refused, not taken for a repeat.
-	other := colabschema.PageChange{Number: 1, Base: 1, Ops: []op{typed(blockID(0), step{Insert: "Z"})}}
+	other := pageschema.PageChange{Number: 1, Base: 1, Ops: []op{typed(blockID(0), step{Insert: "Z"})}}
 	if _, err := page.Change(t.Context(), subA, other, attribution(start)); !errors.Is(err, ErrOther) {
 		t.Fatal(err)
 	}
@@ -686,8 +686,8 @@ func TestWaitingChangesShareOneSave(t *testing.T) {
 			case 7:
 				ops = []op{edit(object{"op": "restore", "id": blockID(3)})}
 			}
-			_, err := page.Change(t.Context(), sub, colabschema.PageChange{Number: 1, Base: 1, Ops: ops}, attribution(start))
-			if n%8 == 6 && errors.Is(err, colabschema.ErrDelta) {
+			_, err := page.Change(t.Context(), sub, pageschema.PageChange{Number: 1, Base: 1, Ops: ops}, attribution(start))
+			if n%8 == 6 && errors.Is(err, pageschema.ErrDelta) {
 				err = nil
 			}
 			results <- err
@@ -718,10 +718,10 @@ func TestWaitingChangesShareOneSave(t *testing.T) {
 	}
 }
 
-func change(t *testing.T, p *Page, sub *Sub, at uint64, ops ...op) (colabschema.AppliedChange, error) {
+func change(t *testing.T, p *Page, sub *Sub, at uint64, ops ...op) (pageschema.AppliedChange, error) {
 	t.Helper()
 	p.mu.Lock()
-	c := colabschema.PageChange{Number: p.now.writers[sub.Writer].Number + 1, Base: p.now.revision, Ops: ops}
+	c := pageschema.PageChange{Number: p.now.writers[sub.Writer].Number + 1, Base: p.now.revision, Ops: ops}
 	p.mu.Unlock()
 	return p.Change(t.Context(), sub, c, attribution(at))
 }
@@ -777,7 +777,7 @@ func TestDeletedBlocksCountInTheLimits(t *testing.T) {
 		return err
 	}
 	must(t, insert(5000, "One more"))
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	if err = insert(5001, "Too many"); !errors.As(err, &refused) || refused.Code != "COLAB_CAPACITY" || !strings.Contains(refused.Reason, "2049 blocks") {
 		t.Fatal(err)
 	}
@@ -808,10 +808,10 @@ func TestWaitingChangesCountInTheLimits(t *testing.T) {
 	for n, ops := range [][]op{{edit(object{"op": "delete", "id": blockID(0)})}, grow(1, 11), grow(11, 51)} {
 		sub, _, err := page.Join(t.Context(), "a", "", fmt.Sprint(n), true, 0, start)
 		must(t, err)
-		all = append(all, &waiting{ctx: t.Context(), from: sub, change: colabschema.PageChange{Number: 1, Base: 1, Ops: ops}, attribution: attribution(start), at: start})
+		all = append(all, &waiting{ctx: t.Context(), from: sub, change: pageschema.PageChange{Number: 1, Base: 1, Ops: ops}, attribution: attribution(start), at: start})
 	}
 	page.together(all)
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	if all[0].err != nil || all[1].err != nil || !errors.As(all[2].err, &refused) || !strings.Contains(refused.Reason, "4 MiB") {
 		t.Fatal(all[0].err, all[1].err, all[2].err)
 	}
@@ -830,7 +830,7 @@ func TestAChangeThatIsTooOldIsRefused(t *testing.T) {
 	}
 	for i, want := range []error{ErrTooOld, nil} {
 		base := uint64(i + 1)
-		_, err = page.Change(t.Context(), a, colabschema.PageChange{Number: 1, Base: base, Ops: []op{typed(blockID(0), step{Insert: "a"})}}, attribution(start))
+		_, err = page.Change(t.Context(), a, pageschema.PageChange{Number: 1, Base: base, Ops: []op{typed(blockID(0), step{Insert: "a"})}}, attribution(start))
 		if !errors.Is(err, want) {
 			t.Errorf("base %d: %v", base, err)
 		}
@@ -888,7 +888,7 @@ func typists(root, round string) {
 				case 1, 2:
 					ops = append(ops, edit(object{"op": "restore", "id": blockID(r.Intn(4))}))
 				}
-				_, err := page.Change(ctx, sub, colabschema.PageChange{Number: n, Base: j.Revision, Ops: ops}, attribution(start))
+				_, err := page.Change(ctx, sub, pageschema.PageChange{Number: n, Base: j.Revision, Ops: ops}, attribution(start))
 				die(err)
 				out.Lock()
 				fmt.Println(letter)
@@ -988,7 +988,7 @@ func TestLargeChangesAreNotAllKept(t *testing.T) {
 	if _, joined := page.Watch(1); joined.Page == nil {
 		t.Fatal(len(joined.Missed))
 	}
-	_, err = page.Change(t.Context(), a, colabschema.PageChange{Number: 1, Base: page.now.revision - 1, Ops: []op{typed(blockID(1), step{Insert: "a"})}}, attribution(start))
+	_, err = page.Change(t.Context(), a, pageschema.PageChange{Number: 1, Base: page.now.revision - 1, Ops: []op{typed(blockID(1), step{Insert: "a"})}}, attribution(start))
 	must(t, err)
 	if again := reopen(t, store); kept(again) != kept(page) || len(again.now.changes) != len(page.now.changes) {
 		t.Fatal(kept(again), kept(page))

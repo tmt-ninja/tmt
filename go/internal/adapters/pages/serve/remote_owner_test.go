@@ -13,15 +13,15 @@ import (
 	"github.com/coder/websocket"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/mount"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/session"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
-func remoteOwner(t *testing.T, n int, change func(*colabstore.DeviceContext)) http.Header {
+func remoteOwner(t *testing.T, n int, change func(*spacestore.DeviceContext)) http.Header {
 	t.Helper()
-	key := colabmodel.SigningPublicKey([32]byte{9})
-	c := colabstore.DeviceContext{ID: id(n), Revision: 1, Owner: true, Name: "Laptop", Origin: "https://desk.example.ts.net",
+	key := pagemodel.SigningPublicKey([32]byte{9})
+	c := spacestore.DeviceContext{ID: id(n), Revision: 1, Owner: true, Name: "Laptop", Origin: "https://desk.example.ts.net",
 		PublicKey: encode(key[:]), Kind: "browser", MemberID: id(70), MemberRole: "owner", MemberKind: "person", Confirmed: true}
 	if change != nil {
 		change(&c)
@@ -41,17 +41,17 @@ func TestRemoteOwnerWorksOnPagesOnly(t *testing.T) {
 	f := start(t)
 	f.create(t)
 	now := uint64(time.Now().UnixMilli())
-	req := wire(t, colabstore.Registration{ID: id(5), Sign: proof("sign", colabmodel.SigningPublicKey([32]byte{5}), now), Enc: proof("enc", [32]byte{7}, now)})
+	req := wire(t, spacestore.Registration{ID: id(5), Sign: proof("sign", pagemodel.SigningPublicKey([32]byte{5}), now), Enc: proof("enc", [32]byte{7}, now)})
 	const register = "/api/devices/register"
-	for name, change := range map[string]func(*colabstore.DeviceContext){
-		"not confirmed": func(c *colabstore.DeviceContext) { c.Confirmed = false },
-		"a user":        func(c *colabstore.DeviceContext) { c.Owner, c.MemberRole = false, "user" },
-		"an agent": func(c *colabstore.DeviceContext) {
+	for name, change := range map[string]func(*spacestore.DeviceContext){
+		"not confirmed": func(c *spacestore.DeviceContext) { c.Confirmed = false },
+		"a user":        func(c *spacestore.DeviceContext) { c.Owner, c.MemberRole = false, "user" },
+		"an agent": func(c *spacestore.DeviceContext) {
 			c.Owner, c.MemberRole, c.MemberKind, c.Kind = false, "user", "agent", "cli"
 		},
-		"no member":            func(c *colabstore.DeviceContext) { c.MemberID, c.MemberRole, c.MemberKind = "", "", "" },
-		"a loopback origin":    func(c *colabstore.DeviceContext) { c.Origin = "http://localhost" },
-		"a command-line owner": func(c *colabstore.DeviceContext) { c.Kind = "cli" },
+		"no member":            func(c *spacestore.DeviceContext) { c.MemberID, c.MemberRole, c.MemberKind = "", "", "" },
+		"a loopback origin":    func(c *spacestore.DeviceContext) { c.Origin = "http://localhost" },
+		"a command-line owner": func(c *spacestore.DeviceContext) { c.Kind = "cli" },
 	} {
 		t.Log(name)
 		f.request(t, "POST", register, req, remoteOwner(t, 5, change), 403)
@@ -60,8 +60,8 @@ func TestRemoteOwnerWorksOnPagesOnly(t *testing.T) {
 	f.request(t, "POST", register, req, h, 200)
 	// The registration belongs to this member at this origin.
 	f.request(t, "POST", register, req, device(t, 5), 403)
-	f.request(t, "POST", register, req, remoteOwner(t, 5, func(c *colabstore.DeviceContext) { c.Origin = "https://other.example" }), 403)
-	f.request(t, "POST", register, req, remoteOwner(t, 5, func(c *colabstore.DeviceContext) { c.MemberID = id(71) }), 403)
+	f.request(t, "POST", register, req, remoteOwner(t, 5, func(c *spacestore.DeviceContext) { c.Origin = "https://other.example" }), 403)
+	f.request(t, "POST", register, req, remoteOwner(t, 5, func(c *spacestore.DeviceContext) { c.MemberID = id(71) }), 403)
 
 	f.request(t, "GET", "/api/pages", nil, h, 200)
 	f.request(t, "GET", "/api/session", nil, h, 200)
@@ -72,9 +72,9 @@ func TestRemoteOwnerWorksOnPagesOnly(t *testing.T) {
 	}
 	f.request(t, "GET", "/api/templates", nil, h, 403)
 
-	var c colabstore.DeviceContext
+	var c spacestore.DeviceContext
 	must(t, json.Unmarshal([]byte(h.Get("Tmt-Device-Context")), &c))
-	if _, err := f.owner.Store.ManagementSigner(t.Context(), f.owner.Key, c); err != colabstore.ErrDenied {
+	if _, err := f.owner.Store.ManagementSigner(t.Context(), f.owner.Key, c); err != spacestore.ErrDenied {
 		t.Fatalf("management signer = %v", err)
 	}
 
@@ -90,7 +90,7 @@ func TestRemoteOwnerWorksOnPagesOnly(t *testing.T) {
 	for _, bad := range []frame{{Type: "compact"}, {Type: "usage"}, {Type: "metadata", Action: "page.set"}, {Type: "metadata", Action: "creator.set"},
 		{Type: "metadata", Action: "question.agent"}, {Type: "metadata", Action: "template.clear"}, {Type: "work", Action: "subpage.create"}, {Type: "unknown"}} {
 		bad.scope = sc
-		if err := p.admitFrame(t.Context(), bad); err != colabstore.ErrDenied {
+		if err := p.admitFrame(t.Context(), bad); err != spacestore.ErrDenied {
 			t.Fatalf("%s %s = %v", bad.Type, bad.Action, err)
 		}
 	}
@@ -118,7 +118,7 @@ func TestRemoteOwnerFramesThroughTheOwnersMount(t *testing.T) {
 	f := typedFixture(t)
 	const origin, prefix = "https://desk.example.ts.net", "/r/test"
 	browser := &mountedBrowser{state: session.NewState(time.Now), device: session.DeviceContext{DeviceID: id(5), GrantRevision: 1, Name: "Laptop", Origin: origin,
-		PublicKey: colabmodel.SigningPublicKey([32]byte{9}), Kind: "browser", MemberID: id(70), MemberRole: "owner", MemberKind: "person", Confirmed: true}}
+		PublicKey: pagemodel.SigningPublicKey([32]byte{9}), Kind: "browser", MemberID: id(70), MemberRole: "owner", MemberKind: "person", Confirmed: true}}
 	mounts := mount.New(mount.Config{Root: f.root, Origin: origin, Prefix: prefix, OwnerOnly: true, Sessions: browser})
 	door := httptest.NewServer(mounts)
 	t.Cleanup(func() { mounts.Shutdown(); door.Close() })
@@ -164,14 +164,14 @@ func carriedRefusals(t *testing.T, f *fixture) {
 	f.command(t, object{"op": "insert", "id": id(22), "type": "todo", "text": "Check"})
 	now := uint64(time.Now().UnixMilli())
 	h := remoteOwner(t, 5, nil)
-	f.request(t, "POST", "/api/devices/register", wire(t, colabstore.Registration{ID: id(5), Sign: proof("sign", colabmodel.SigningPublicKey([32]byte{5}), now), Enc: proof("enc", [32]byte{7}, now)}), h, 200)
+	f.request(t, "POST", "/api/devices/register", wire(t, spacestore.Registration{ID: id(5), Sign: proof("sign", pagemodel.SigningPublicKey([32]byte{5}), now), Enc: proof("enc", [32]byte{7}, now)}), h, 200)
 
 	seal := func(kind, namespace string, previous [32]byte) (object, [32]byte) {
 		t.Helper()
 		snap := f.snapshot(t)
-		c := colabmodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: number(snap.Authority.Policy.Epoch), Kind: kind, Namespace: namespace,
+		c := pagemodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: number(snap.Authority.Policy.Epoch), Kind: kind, Namespace: namespace,
 			AuthorDevice: id(5), MembershipRevision: number(snap.Authority.PageHead.Revision), StreamSeq: "1", PrevHash: previous}
-		o, err := colabmodel.SealObject(c, snap.Secret, [32]byte{5}, []byte{0, 0}) // an empty Yjs update
+		o, err := pagemodel.SealObject(c, snap.Secret, [32]byte{5}, []byte{0, 0}) // an empty Yjs update
 		must(t, err)
 		hash, err := o.Hash()
 		must(t, err)
@@ -184,9 +184,9 @@ func carriedRefusals(t *testing.T, f *fixture) {
 	joined := func() (*openTab, pageJoined) {
 		t.Helper()
 		tab := f.openTab(t, f.dialAs(t, h), id(5))
-		return tab, tab.join(colabmodel.NewGeneratedID(), true)
+		return tab, tab.join(pagemodel.NewGeneratedID(), true)
 	}
-	agent := func(page *colabschema.PageState) any {
+	agent := func(page *pageschema.PageState) any {
 		return page.Blocks[id(question)].(object)["props"].(object)["agent"]
 	}
 	unchanged := func(name string) {
@@ -234,7 +234,7 @@ func carriedRefusals(t *testing.T, f *fixture) {
 		"title":          {"kind": "title", "action": "page.title", "body": object{"title": "Other"}},
 	} {
 		tab, _ := joined()
-		tab.send(colabschema.PageOp{Edit: edit})
+		tab.send(pageschema.PageOp{Edit: edit})
 		if got := denied(tab); got != "DENIED" {
 			t.Fatalf("%s = %v", name, got)
 		}
@@ -248,11 +248,11 @@ func carriedRefusals(t *testing.T, f *fixture) {
 		"add a question":  {"op": "insert", "id": id(23), "type": "question", "text": "New?", "props": object{"kind": "short", "description": "Say.", "agent": "Pat"}},
 		"turn into one":   {"op": "retype", "id": id(typedBlock), "type": "question", "props": object{"kind": "short", "description": "Say.", "agent": "Pat"}},
 	} {
-		tab.put("blocks", object{"operationId": colabmodel.NewGeneratedID(), "ops": []any{op}})
+		tab.put("blocks", object{"operationId": pagemodel.NewGeneratedID(), "ops": []any{op}})
 		if got := tab.next("blocksresult"); got["state"] != "rejected" || got["code"] != "COLAB_INVALID" {
 			t.Fatalf("%s by blocks = %v", name, got)
 		}
-		tab.send(colabschema.PageOp{Edit: batch(op)})
+		tab.send(pageschema.PageOp{Edit: batch(op)})
 		if got := tab.next("page-refused"); got["code"] != "COLAB_INPUT_INVALID" || got["message"] == "" {
 			t.Fatalf("%s by page-change = %v", name, got)
 		}
@@ -261,7 +261,7 @@ func carriedRefusals(t *testing.T, f *fixture) {
 	}
 
 	// The same connection still edits, and its own statements are taken.
-	tab.send(colabschema.PageOp{Edit: batch(object{"op": "props", "id": id(22), "set": object{"assignee": "Pat"}})})
+	tab.send(pageschema.PageOp{Edit: batch(object{"op": "props", "id": id(22), "set": object{"assignee": "Pat"}})})
 	if got := tab.changed(); len(got.Ops) == 0 {
 		t.Fatalf("assignee = %v", got)
 	}

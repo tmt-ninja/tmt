@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // The owner's browser on another machine works on pages: it reads, edits and
@@ -42,17 +42,17 @@ func remoteOwnerFrame(f frame) bool {
 
 // remoteOwnerChange closes the page store's way to an edit: a change may type,
 // format and edit blocks. Any other edit goes through the actions above.
-func remoteOwnerChange(c colabschema.PageChange) error {
+func remoteOwnerChange(c pageschema.PageChange) error {
 	for i, op := range c.Ops {
 		if op.Edit == nil {
 			continue
 		}
 		body, _ := op.Edit["body"].(object)
 		if op.Edit["kind"] != "blocks" || op.Edit["action"] != "block.batch" {
-			return colabstore.ErrDenied
+			return spacestore.ErrDenied
 		}
 		if setsQuestionAgent(body) {
-			return &colabschema.BlockRefused{Operation: i + 1, Op: "question", Code: "COLAB_INPUT_INVALID",
+			return &pageschema.BlockRefused{Operation: i + 1, Op: "question", Code: "COLAB_INPUT_INVALID",
 				Reason: "only a browser on the machine that runs TMT can choose which agent a question asks"}
 		}
 	}

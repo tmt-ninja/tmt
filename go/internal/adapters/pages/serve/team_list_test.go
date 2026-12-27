@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // A team Work page that holds a waiting question still lists its team, so
@@ -22,14 +22,14 @@ func TestATeamPageWithAQuestionListsItsTeamAndWhatNeedsYou(t *testing.T) {
 	newPage := func(op string, payload object) {
 		raw := wire(t, payload)
 		now := uint64(time.Now().UnixMilli())
-		r := colabmodel.ManagementRequest{Space: f.Space(), Page: colabmodel.SpaceScopePage, OperationID: op, Operation: "page.new", Payload: raw, SenderDevice: id(2), IssuedAt: now, ExpiresAt: now + 60_000}
+		r := pagemodel.ManagementRequest{Space: f.Space(), Page: pagemodel.SpaceScopePage, OperationID: op, Operation: "page.new", Payload: raw, SenderDevice: id(2), IssuedAt: now, ExpiresAt: now + 60_000}
 		input, err := r.Encode()
 		must(t, err)
 		f.request(t, "POST", BrowserManagementPath, wire(t, object{"request": encode(input), "payload": encode(raw), "signature": encode(ed25519.Sign(sign, input))}), device(t, 2), 200)
 	}
 	edit := func(target, op string, structured object) {
-		_, err := Edit(t.Context(), f.root, f.Server.exe, target, op, func(*page.View) (colabdecoder.ContentEdit, error) {
-			return colabdecoder.ContentEdit{Structured: structured}, nil
+		_, err := Edit(t.Context(), f.root, f.Server.exe, target, op, func(*page.View) (pagedecoder.ContentEdit, error) {
+			return pagedecoder.ContentEdit{Structured: structured}, nil
 		})
 		must(t, err)
 	}

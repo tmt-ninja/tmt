@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -57,7 +57,7 @@ func (s *Set) tab(t testing.TB, writer string, from uint64) (*tab, Joined) {
 }
 
 func (w *tab) do(ops string) error {
-	var c colabschema.BoardChange
+	var c pageschema.BoardChange
 	must(w.t, decode([]byte(fmt.Sprintf(`{"number":%d,"ops":%s}`, w.number+1, ops)), &c))
 	err := w.board.Change(context.Background(), w.sub, c, start)
 	if err == nil {
@@ -226,7 +226,7 @@ func TestAFullBoardForgetsWhatWasDeletedFirst(t *testing.T) {
 	if got := ann.board.page.Left.Blocks; got != 2000 {
 		t.Fatalf("%d deleted things are kept", got)
 	}
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	if err := ann.do(many("c", 2001, put)); !errors.As(err, &refused) || refused.Code != "COLAB_CAPACITY" {
 		t.Fatal(err)
 	}

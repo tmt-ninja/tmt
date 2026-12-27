@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"context"
@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 // threadStatus publishes one local-device Resolve or Reopen. Already in that
@@ -39,7 +39,7 @@ func (c *command) threadStatus(ctx context.Context, verb, selector, thread strin
 	result := object{"spaceId": space, "pageId": id, "threadId": thread, "resolved": edit.Resolved, "changed": action != nil, "operationId": nil, "action": nil}
 	if action != nil {
 		if out.Status != "committed" {
-			return colabstore.ErrConflict
+			return spacestore.ErrConflict
 		}
 		result["operationId"], result["action"] = operation, action
 	}

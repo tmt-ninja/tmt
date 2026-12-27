@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objecthub"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/test/clitest"

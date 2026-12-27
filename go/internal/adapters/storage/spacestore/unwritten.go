@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // The page store holds what people do in open tabs a little before this store
@@ -32,7 +32,7 @@ func (s *Store) MarkUnwritten(ctx context.Context, key *Keyring, page, content s
 		return err
 	}
 	if now, err := contentRevision(ctx, tx, a); err != nil || now != content {
-		return errors.Join(err, colabpage.ErrBehind)
+		return errors.Join(err, pagerecord.ErrBehind)
 	}
 	if _, err = tx.ExecContext(ctx, unwrittenSQL); err != nil {
 		return err
@@ -55,7 +55,7 @@ func (s *Store) ClearUnwritten(ctx context.Context, key *Keyring, page, content 
 		return err
 	}
 	if now, err := contentRevision(ctx, tx, a); err != nil || now != content {
-		return errors.Join(err, colabpage.ErrBehind)
+		return errors.Join(err, pagerecord.ErrBehind)
 	}
 	if err = setUnwritten(ctx, tx, page, false); err != nil {
 		return err
@@ -85,7 +85,7 @@ func (s *Store) Unwritten(ctx context.Context) ([]string, error) {
 	return pages, rows.Err()
 }
 
-func writablePage(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*colabmodel.Authority, error) {
+func writablePage(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*pagemodel.Authority, error) {
 	a, err := readLog(ctx, tx, key, page)
 	if err != nil {
 		return nil, err
@@ -96,7 +96,7 @@ func writablePage(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*
 	return a, nil
 }
 
-func contentRevision(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (string, error) {
+func contentRevision(ctx context.Context, tx *sql.Tx, a *pagemodel.Authority) (string, error) {
 	cuts, err := listedCuts(ctx, tx, a)
 	if err != nil {
 		return "", err

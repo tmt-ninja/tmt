@@ -1,4 +1,4 @@
-package colabdecoder
+package pagedecoder
 
 import (
 	"bytes"
@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/reearth/ygo/crdt"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 func TestContentBaselineAndEdit(t *testing.T) {
@@ -97,7 +97,7 @@ func TestBlocksPageMetadata(t *testing.T) {
 			Valid                  bool
 		}
 	}
-	file, err := os.Open("../../../../extensions/tmt-colab/contracts/vectors/blocks-page-v1.json")
+	file, err := os.Open("../../../../extensions/tmt-page/contracts/vectors/blocks-page-v1.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestBlocksPageMetadata(t *testing.T) {
 }
 
 func TestBaselineKnownAnswersAndConcurrentReplay(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("../../../../extensions/tmt-colab/contracts/vectors", "baseline-v1.json"))
+	raw, err := os.ReadFile(filepath.Join("../../../../extensions/tmt-page/contracts/vectors", "baseline-v1.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,7 +557,7 @@ func TestThePageIsValidAfterEachUpdateOfALargeChange(t *testing.T) {
 	several := 0
 	for run := range 60 {
 		before, next := page(200), page(900)
-		if colabschema.ValidateContent(before) != nil || colabschema.ValidateContent(next) != nil {
+		if pageschema.ValidateContent(before) != nil || pageschema.ValidateContent(next) != nil {
 			t.Fatal("the test makes a page that is not valid", run)
 		}
 		d, empty, err := contentDoc(nil)
@@ -577,7 +577,7 @@ func TestThePageIsValidAfterEachUpdateOfALargeChange(t *testing.T) {
 		}
 		for n, update := range updates {
 			inputs = append(inputs, update)
-			if _, view, err := contentDoc(inputs); err != nil || colabschema.ValidateContent(view) != nil {
+			if _, view, err := contentDoc(inputs); err != nil || pageschema.ValidateContent(view) != nil {
 				t.Fatalf("run %d: the page is not valid after update %d of %d: %v", run, n+1, len(updates), err)
 			}
 		}
@@ -599,8 +599,8 @@ func TestOnlyTheMarksThatChangeAreWritten(t *testing.T) {
 		return s
 	}
 	names := []string{"bold", "italic", "link"}
-	value := func(runs []colabschema.TextRun) object {
-		v, ok := colabschema.RichTextValue(runs)
+	value := func(runs []pageschema.TextRun) object {
+		v, ok := pageschema.RichTextValue(runs)
 		if !ok {
 			t.Fatal("bad runs", runs)
 		}
@@ -609,14 +609,14 @@ func TestOnlyTheMarksThatChangeAreWritten(t *testing.T) {
 	d := crdt.New()
 	text := d.GetText("text")
 	var old object
-	var runs []colabschema.TextRun
+	var runs []pageschema.TextRun
 	for step := range 400 {
 		// Replace a few runs by others, with other marks.
 		from := random.IntN(len(runs) + 1)
 		to := min(len(runs), from+random.IntN(3))
-		var fresh []colabschema.TextRun
+		var fresh []pageschema.TextRun
 		for range random.IntN(4) {
-			run := colabschema.TextRun{Text: some(1 + random.IntN(4)), Marks: map[string]*string{}}
+			run := pageschema.TextRun{Text: some(1 + random.IntN(4)), Marks: map[string]*string{}}
 			for _, name := range names {
 				if random.IntN(2) == 0 {
 					continue
@@ -643,13 +643,13 @@ func TestOnlyTheMarksThatChangeAreWritten(t *testing.T) {
 	}
 
 	const pairs = 10_000
-	var many []colabschema.TextRun
+	var many []pageschema.TextRun
 	for range pairs {
-		many = append(many, colabschema.TextRun{Text: "a", Marks: map[string]*string{"bold": nil}}, colabschema.TextRun{Text: "b"})
+		many = append(many, pageschema.TextRun{Text: "a", Marks: map[string]*string{"bold": nil}}, pageschema.TextRun{Text: "b"})
 	}
 	d = crdt.New()
 	text = d.GetText("text")
-	before, next := value(many), value(append([]colabschema.TextRun{{Text: "x"}}, many...))
+	before, next := value(many), value(append([]pageschema.TextRun{{Text: "x"}}, many...))
 	for _, op := range patchText(text, nil, before) {
 		if _, err := changeUpdate(d, op.apply); err != nil {
 			t.Fatal(err)

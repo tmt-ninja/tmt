@@ -1,20 +1,20 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
 	"database/sql"
 	"errors"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
-type CommitRotation func(*colabmodel.StatementEnvelope, *EpochChange) ([]byte, error)
+type CommitRotation func(*pagemodel.StatementEnvelope, *EpochChange) ([]byte, error)
 
 // RevokeRemote ends a device's access. It reads no page and signs nothing, so it
 // takes as long in a large space as in a small one. SignEnd and ChangeDueKey do
 // what follows.
 func (s *Store) RevokeRemote(ctx context.Context, id string, grant uint64) (bool, error) {
-	if !colabmodel.ValidGeneratedID(id) || grant == 0 || grant > 9007199254740991 {
+	if !pagemodel.ValidGeneratedID(id) || grant == 0 || grant > 9007199254740991 {
 		return false, ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)

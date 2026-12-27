@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -25,7 +25,7 @@ func TestEveryBareCodeHasASentence(t *testing.T) {
 	// These always come with a text of their own.
 	worded := []string{"COLAB_INPUT_INVALID", "COLAB_LOCK_REQUIRED", "COLAB_REGION_LOCKED", "COLAB_PATCH_CONFLICT", "COLAB_LINK_REFUSED"}
 	seen := 0
-	for _, dir := range []string{".", "../adapters/colab/serve", "../adapters/colab/page", "../adapters/colab/pagecheck", "../adapters/colab/objectchannel", "../adapters/storage/colabstore"} {
+	for _, dir := range []string{".", "../adapters/pages/serve", "../adapters/pages/page", "../adapters/pages/pagecheck", "../adapters/pages/objectchannel", "../adapters/storage/spacestore"} {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		if err != nil {
 			t.Fatal(err)
@@ -186,7 +186,7 @@ func TestRefusalsSayWhatToDoNext(t *testing.T) {
 	refuse("COLAB_INPUT_INVALID", "Usage: tmt page block text PAGE BLOCK", "block", "text", id, block)
 	// A page of blocks names its own limit, not that of an HTML page (#9237).
 	most := filepath.Join(t.TempDir(), "over")
-	if err := os.WriteFile(most, bytes.Repeat([]byte(" "), colabschema.BlockBatchBytes+1), 0o600); err != nil {
+	if err := os.WriteFile(most, bytes.Repeat([]byte(" "), pageschema.BlockBatchBytes+1), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	refuse("COLAB_CAPACITY", "larger than 4 MiB, which is all that a page holds", "block", "batch", id, "--file", most)
@@ -250,7 +250,7 @@ func TestRefusalTextKeepsItsOwnSentence(t *testing.T) {
 			t.Errorf("%q, want %q", got, text)
 		}
 	}
-	if code, text := c.refusal([]string{"show", "W-2"}, colabstore.ErrConflict); code != "COLAB_STALE_BASE" || text != moved {
+	if code, text := c.refusal([]string{"show", "W-2"}, spacestore.ErrConflict); code != "COLAB_STALE_BASE" || text != moved {
 		t.Error(code, text)
 	}
 }
@@ -273,7 +273,7 @@ func TestRefusalNamesThePageAsOneWord(t *testing.T) {
 	if named < 10 {
 		t.Fatal("the page was not named", named)
 	}
-	code, text := c.refusal(args, colabstore.ErrDenied)
+	code, text := c.refusal(args, spacestore.ErrDenied)
 	if code != "COLAB_DENIED" || !strings.Contains(text, "Run the command again in a moment.") {
 		t.Fatal(code, text)
 	}

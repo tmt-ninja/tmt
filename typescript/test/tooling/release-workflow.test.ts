@@ -993,7 +993,7 @@ describe('release bundle pipeline (native-release-bundle.yml)', () => {
     expect(step).toContain(
       'corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match install --frozen-lockfile --ignore-scripts\n' +
         '          corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match build\n' +
-        '          mv ../extensions/tmt-colab/typescript/app/dist "$RUNNER_TEMP/colab-app"'
+        '          mv ../extensions/tmt-page/typescript/app/dist "$RUNNER_TEMP/colab-app"'
     );
   });
 
@@ -1022,8 +1022,8 @@ describe('release bundle pipeline (native-release-bundle.yml)', () => {
         '#!/bin/sh\nset -eu\n' +
           'case "$*" in\n' +
           '  *install*) ;;\n' +
-          '  *build*) mkdir -p ../extensions/tmt-colab/typescript/app/dist; ' +
-          'cp app-source ../extensions/tmt-colab/typescript/app/dist/index.html ;;\n' +
+          '  *build*) mkdir -p ../extensions/tmt-page/typescript/app/dist; ' +
+          'cp app-source ../extensions/tmt-page/typescript/app/dist/index.html ;;\n' +
           '  *) exit 2 ;;\nesac\n'
       );
       const result = spawnSync('bash', ['-euo', 'pipefail', '-c', script], {
@@ -1058,7 +1058,7 @@ describe('release bundle pipeline (native-release-bundle.yml)', () => {
       'corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match build'
     );
     expect(verify).toContain(
-      'mv ../extensions/tmt-colab/typescript/app/dist "$RUNNER_TEMP/colab-app"'
+      'mv ../extensions/tmt-page/typescript/app/dist "$RUNNER_TEMP/colab-app"'
     );
     expect(verify).toContain(
       '--archive "target/distrib/tmt-$PRODUCT-$TARGET.tar.gz" --target "$TARGET"'
@@ -2779,7 +2779,7 @@ describe('cli release version source (#6938, phase 2)', () => {
     const cli = step.indexOf('if [ "$PRODUCT" = cli ]; then\n            # The Go CLI');
     expect(cli).toBeGreaterThan(0);
     expect(step).toContain(
-      '            version=$(cat go/VERSION)\n          elif [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then\n            version=$(cat go/internal/ops/VERSION)\n          elif [ "$PRODUCT" = page ] && [ -f go/internal/colabcmd/VERSION ]; then\n            version=$(cat go/internal/colabcmd/VERSION)\n          elif [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then\n            version=$(cat go/internal/remotecmd/VERSION)\n            echo "go-remote=true" >> "$GITHUB_OUTPUT"\n          elif [ "$PRODUCT" = digest ] && [ -f go/internal/digestcmd/VERSION ]; then\n            version=$(cat go/internal/digestcmd/VERSION)\n          elif [ "$PRODUCT" = driver-herdr ] && [ -f go/cmd/tmt-driver-herdr/VERSION ]; then\n            version=$(cat go/cmd/tmt-driver-herdr/VERSION)\n          else\n'
+      '            version=$(cat go/VERSION)\n          elif [ "$PRODUCT" = ops ] && [ -f go/internal/ops/VERSION ]; then\n            version=$(cat go/internal/ops/VERSION)\n          elif [ "$PRODUCT" = page ] && [ -f go/internal/pagecmd/VERSION ]; then\n            version=$(cat go/internal/pagecmd/VERSION)\n          elif [ "$PRODUCT" = remote ] && [ -f go/internal/remotecmd/VERSION ]; then\n            version=$(cat go/internal/remotecmd/VERSION)\n            echo "go-remote=true" >> "$GITHUB_OUTPUT"\n          elif [ "$PRODUCT" = digest ] && [ -f go/internal/digestcmd/VERSION ]; then\n            version=$(cat go/internal/digestcmd/VERSION)\n          elif [ "$PRODUCT" = driver-herdr ] && [ -f go/cmd/tmt-driver-herdr/VERSION ]; then\n            version=$(cat go/cmd/tmt-driver-herdr/VERSION)\n          else\n'
     );
     expect(step.match(/cargo metadata/g)).toHaveLength(1);
     expect(step.indexOf('cargo metadata')).toBeGreaterThan(

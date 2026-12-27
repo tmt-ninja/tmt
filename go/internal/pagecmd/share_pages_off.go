@@ -1,6 +1,6 @@
 //go:build !colabshare
 
-package colabcmd
+package pagecmd
 
 import "context"
 

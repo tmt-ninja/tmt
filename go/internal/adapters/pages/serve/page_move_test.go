@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -46,12 +46,12 @@ func TestWholeSpaceSwitch(t *testing.T) {
 	chat := w.s.local.ID
 	thread := object{"version": 1, "kind": "thread", "spaceId": w.s.Space(), "pageId": id(1), "epoch": "1",
 		"senderDevice": chat, "revision": "1", "deleted": false, "deviceName": "Owner", "at": "1", "threadId": chat, "anchor": nil, "resolved": false}
-	pub, err := w.s.owner.PrepareOwn(t.Context(), v, w.s.local, colabmodel.NewGeneratedID(), []page.Record{{Root: "threads", Key: chat + ":1", Value: thread}})
+	pub, err := w.s.owner.PrepareOwn(t.Context(), v, w.s.local, pagemodel.NewGeneratedID(), []page.Record{{Root: "threads", Key: chat + ":1", Value: thread}})
 	must(t, err)
 	_, _, err = w.s.owner.Commit(t.Context(), pub)
 	must(t, err)
 	must(t, w.s.owner.Create(t.Context(), id(3), w.s.local, object{"html": "legacy", "meta": object{"title": "Old"}}))
-	if _, err := SwitchPages(t.Context(), w.root, w.exe, "", "on"); !errors.Is(err, colabstore.ErrAlreadyServing) {
+	if _, err := SwitchPages(t.Context(), w.root, w.exe, "", "on"); !errors.Is(err, spacestore.ErrAlreadyServing) {
 		t.Fatal("switched under another owner", err)
 	}
 	first := w.switchTo("on")
@@ -210,11 +210,11 @@ func TestDamagedSettingsDoNotAuthorizeExpiry(t *testing.T) {
 func TestOffDrainsAcknowledgedTypingWithoutABackup(t *testing.T) {
 	f := typedFixture(t)
 	tab := f.openTab(t, f.dial(t, 4), id(4))
-	tab.join(colabmodel.NewGeneratedID(), true)
+	tab.join(pagemodel.NewGeneratedID(), true)
 	tab.send(typing("Keep this. "))
 	tab.changed()
 	root := f.crashed(t)
-	if formatOf(t, root) != colabstore.SchemaVersion+1 {
+	if formatOf(t, root) != spacestore.SchemaVersion+1 {
 		t.Fatal("no pending edit")
 	}
 	was := pageowner.ForTests
@@ -225,7 +225,7 @@ func TestOffDrainsAcknowledgedTypingWithoutABackup(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(root, "colab", "settings.json"), []byte(`{"pageStore":1}`), 0600))
 	report, err := CheckPages(t.Context(), root, exe)
 	must(t, err)
-	if report.Ready || report.Failures["pending-write-back"].Active != 1 || formatOf(t, root) != colabstore.SchemaVersion+1 {
+	if report.Ready || report.Failures["pending-write-back"].Active != 1 || formatOf(t, root) != spacestore.SchemaVersion+1 {
 		t.Fatal(report)
 	}
 	key, err := PageStoreKey(root)
@@ -241,14 +241,14 @@ func TestOffDrainsAcknowledgedTypingWithoutABackup(t *testing.T) {
 		}
 		settings, err := readSwitch(root)
 		must(t, err)
-		if settings.PageStore != 1 || formatOf(t, root) != colabstore.SchemaVersion+1 {
+		if settings.PageStore != 1 || formatOf(t, root) != spacestore.SchemaVersion+1 {
 			t.Fatal("lost the switch or the pending mark")
 		}
 		must(t, os.Rename(file+".away", file))
 	}
 	_, err = SwitchPages(t.Context(), root, exe, "", "off")
 	must(t, err)
-	if formatOf(t, root) != colabstore.SchemaVersion || f.reads(t, root) != "Keep this. Start." {
+	if formatOf(t, root) != spacestore.SchemaVersion || f.reads(t, root) != "Keep this. Start." {
 		t.Fatal("lost acknowledged text")
 	}
 }
@@ -285,7 +285,7 @@ func TestOffReportsUnreadablePagesOutsideTheStore(t *testing.T) {
 			}
 			w.restart()
 			w.read(1)
-			if _, err = w.s.owner.Read(t.Context(), id(2)); !errors.Is(err, colabstore.ErrInvalid) {
+			if _, err = w.s.owner.Read(t.Context(), id(2)); !errors.Is(err, spacestore.ErrInvalid) {
 				t.Fatal("rollback changed an unreadable page", err)
 			}
 			if w.s.owner.Pages != nil || w.file("pages.db") != (scenario == "HTML") {

@@ -13,12 +13,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	objects "github.com/tmt-ninja/tmt/go/internal/extobjects"
 	"github.com/tmt-ninja/tmt/go/internal/extobjects/carrier"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // net/http canonicalizes the request, losing duplicate Host fields and
@@ -115,18 +115,18 @@ func (p *peer) objectRequest(ctx context.Context, f frame) error {
 	// One fold serves every selector of this request. Released checks keep
 	// only their descriptor, so an idle peer retains no decoded page.
 	defer func() { p.objects.fold = nil }()
-	if !colabmodel.ValidGeneratedID(f.RequestID) {
-		return colabstore.ErrInvalid
+	if !pagemodel.ValidGeneratedID(f.RequestID) {
+		return spacestore.ErrInvalid
 	}
 	s := p.server
 	s.hub.Lock()
 	same := p.scope == f.scope && p.objects.hello == f.scope
 	s.hub.Unlock()
 	if !same {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	if !s.admit() {
-		return colabstore.ErrResync
+		return spacestore.ErrResync
 	}
 	defer s.admitted.Done()
 	reply := func(result object) error {
@@ -234,7 +234,7 @@ func mintSelectors(raw []byte) ([]json.RawMessage, bool, error) {
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil || len(fields) != 2 || len(req.Selectors) == 0 || len(req.Selectors) > mintBatch {
-		return nil, true, colabstore.ErrInvalid
+		return nil, true, spacestore.ErrInvalid
 	}
 	return req.Selectors, true, nil
 }
@@ -296,7 +296,7 @@ var errUnchecked = errors.New("the reader could not be checked")
 // refused reports whether an admission error is an answer, rather than a
 // store that could not give one.
 func refused(err error) bool {
-	for _, refusal := range []error{colabstore.ErrDenied, colabstore.ErrStaleEpoch, colabstore.ErrConflict, colabstore.ErrInvalid, colabmodel.ErrInvalid} {
+	for _, refusal := range []error{spacestore.ErrDenied, spacestore.ErrStaleEpoch, spacestore.ErrConflict, spacestore.ErrInvalid, pagemodel.ErrInvalid} {
 		if errors.Is(err, refusal) {
 			return true
 		}
@@ -304,14 +304,14 @@ func refused(err error) bool {
 	return false
 }
 
-func (p *peer) objectAuthority(sc scope) func(context.Context, objects.Method, colabmodel.AttachmentDescriptor, string) ([32]byte, error) {
+func (p *peer) objectAuthority(sc scope) func(context.Context, objects.Method, pagemodel.AttachmentDescriptor, string) ([32]byte, error) {
 	s := p.server
-	epoch, _ := colabmodel.Decimal(sc.Epoch, false)
+	epoch, _ := pagemodel.Decimal(sc.Epoch, false)
 	// Reopen the authority on every callback. Decode the source only once
 	// for unchanged content, including transfers resumed through status.
 	var mu sync.Mutex
 	var decoded, sourceDigest string
-	return func(ctx context.Context, method objects.Method, d colabmodel.AttachmentDescriptor, base string) ([32]byte, error) {
+	return func(ctx context.Context, method objects.Method, d pagemodel.AttachmentDescriptor, base string) ([32]byte, error) {
 		var zero [32]byte
 		if err := p.admitObject(ctx, sc); err != nil {
 			return zero, err
@@ -364,7 +364,7 @@ func (p *peer) objectAuthority(sc scope) func(context.Context, objects.Method, c
 				return zero, objectchannel.ErrStale
 			}
 		case "message":
-			expected, err := colabmodel.MessageAttachmentFence(sc.Space, sc.Page, sc.Epoch, d.MembershipRevision, a.PageHead.Hash, p.device.ID)
+			expected, err := pagemodel.MessageAttachmentFence(sc.Space, sc.Page, sc.Epoch, d.MembershipRevision, a.PageHead.Hash, p.device.ID)
 			if err != nil || d.Source.WriterID != p.device.ID || expected != base {
 				return zero, objectchannel.ErrDenied
 			}
@@ -380,7 +380,7 @@ func (p *peer) objectAuthority(sc scope) func(context.Context, objects.Method, c
 // A revision binds the page head, epoch and every stream cut, so an
 // unchanged one resolves the same descriptor without decoding the page again:
 // a heavy page's images must not hold the peer's other requests.
-func (p *peer) objectReference(sc scope) func(context.Context, colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, objectchannel.Check, error) {
+func (p *peer) objectReference(sc scope) func(context.Context, pagemodel.AttachmentSelector) (pagemodel.AttachmentDescriptor, objectchannel.Check, error) {
 	s := p.server
 	current := func(ctx context.Context) (string, error) {
 		if err := p.admitObject(ctx, sc); err != nil {
@@ -388,13 +388,13 @@ func (p *peer) objectReference(sc scope) func(context.Context, colabmodel.Attach
 		}
 		return s.owner.Store.PageRevision(ctx, s.owner.Key, sc.Page)
 	}
-	resolve := func(ctx context.Context, v *page.View, ref colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, error) {
+	resolve := func(ctx context.Context, v *page.View, ref pagemodel.AttachmentSelector) (pagemodel.AttachmentDescriptor, error) {
 		d, err := v.ResolveAttachment(ref)
 		if errors.Is(err, page.ErrStaleAttachment) {
 			return d, objectchannel.ErrStale
 		}
 		if errors.Is(err, page.ErrAttachmentMissing) && ref.Kind == "message" && p.reader == "" {
-			live, _ := colabmodel.Decimal(sc.Epoch, false)
+			live, _ := pagemodel.Decimal(sc.Epoch, false)
 			return s.owner.ResolveHistoricalMessage(ctx, p.device, sc.Page, live, v.Revision, ref)
 		}
 		if err != nil || d.Epoch != sc.Epoch {
@@ -402,8 +402,8 @@ func (p *peer) objectReference(sc scope) func(context.Context, colabmodel.Attach
 		}
 		return d, nil
 	}
-	return func(ctx context.Context, ref colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, objectchannel.Check, error) {
-		var none colabmodel.AttachmentDescriptor
+	return func(ctx context.Context, ref pagemodel.AttachmentSelector) (pagemodel.AttachmentDescriptor, objectchannel.Check, error) {
+		var none pagemodel.AttachmentDescriptor
 		revision, err := current(ctx)
 		if err != nil {
 			return none, nil, err

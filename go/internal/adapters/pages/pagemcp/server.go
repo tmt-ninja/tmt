@@ -11,7 +11,7 @@ import (
 	"mime"
 	"net/http"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageops"
 )
 
 const (

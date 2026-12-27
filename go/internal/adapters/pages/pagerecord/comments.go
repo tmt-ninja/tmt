@@ -1,12 +1,12 @@
-package colabpage
+package pagerecord
 
 import (
 	"errors"
 	"slices"
 	"strconv"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 var (
@@ -100,7 +100,7 @@ type Thread struct {
 // never Chat, the page's or a topic's.
 func (t Thread) ForGuests() bool {
 	at, onBlock := t.Anchor.(BlockAnchor)
-	return onBlock && !t.Deleted && t.Id != colabschema.TopicChatID(t.Writer, at.Block)
+	return onBlock && !t.Deleted && t.Id != pageschema.TopicChatID(t.Writer, at.Block)
 }
 
 // GuestComment is the only thing that a guest writes beside the page: a new
@@ -136,7 +136,7 @@ func (c GuestComment) Place(threads []Thread, live func(block string) bool, writ
 	switch {
 	case c.Message != "":
 		if c.Thread != nil || c.Block != "" || c.Quote != nil || c.Delete != (c.Body == "") {
-			return Placed{}, colabmodel.ErrInvalid
+			return Placed{}, pagemodel.ErrInvalid
 		}
 		thread, own := GuestOwn(threads, writer, c.Message)
 		if own == nil {
@@ -152,10 +152,10 @@ func (c GuestComment) Place(threads []Thread, live func(block string) bool, writ
 		sequence, err := strconv.ParseUint(own.Sequence, 10, 64)
 		return Placed{Thread: Reference{thread.Writer, thread.Id}, ID: own.Id, Revision: revision + 1, Sequence: sequence, Deleted: c.Delete, Body: c.Body}, err
 	case c.Body == "" || c.Delete || c.Revision != "":
-		return Placed{}, colabmodel.ErrInvalid
+		return Placed{}, pagemodel.ErrInvalid
 	case c.Thread != nil:
 		if c.Block != "" || c.Quote != nil {
-			return Placed{}, colabmodel.ErrInvalid
+			return Placed{}, pagemodel.ErrInvalid
 		}
 		i := slices.IndexFunc(threads, func(t Thread) bool { return t.Writer == c.Thread.Writer && t.Id == c.Thread.Id })
 		if i < 0 || !threads[i].ForGuests() {

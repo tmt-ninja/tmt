@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	model "github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	model "github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // Page is the publication boundary owned by the page fold. Capture must

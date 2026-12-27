@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // agentPagesSQL remembers who archived a page or brought it back last (#9613):
@@ -29,15 +29,15 @@ var ErrAgentPageKept = errors.New("COLAB_AGENT_PAGE_KEPT")
 // ArchiveAgentPage archives a page that no agent has any more. It refuses one
 // that a person archived or brought back before, and one that anything in the
 // space belongs to. The caller checks the content and the other stores.
-func (s *Store) ArchiveAgentPage(ctx context.Context, key *Keyring, base *PageSnapshot, statement *colabmodel.StatementEnvelope, operation string) ([]byte, error) {
-	return s.transition(ctx, key, base, statement, nil, operation, nil, agentArchived, func(tx *sql.Tx, a *colabmodel.Authority) error {
+func (s *Store) ArchiveAgentPage(ctx context.Context, key *Keyring, base *PageSnapshot, statement *pagemodel.StatementEnvelope, operation string) ([]byte, error) {
+	return s.transition(ctx, key, base, statement, nil, operation, nil, agentArchived, func(tx *sql.Tx, a *pagemodel.Authority) error {
 		return mayArchiveAgent(ctx, tx, a)
 	})
 }
 
 // RestoreAgentPage brings back a page that the sync archived.
-func (s *Store) RestoreAgentPage(ctx context.Context, key *Keyring, base *PageSnapshot, statement *colabmodel.StatementEnvelope, operation string) ([]byte, error) {
-	return s.transition(ctx, key, base, statement, nil, operation, nil, agentRestored, func(tx *sql.Tx, a *colabmodel.Authority) error {
+func (s *Store) RestoreAgentPage(ctx context.Context, key *Keyring, base *PageSnapshot, statement *pagemodel.StatementEnvelope, operation string) ([]byte, error) {
+	return s.transition(ctx, key, base, statement, nil, operation, nil, agentRestored, func(tx *sql.Tx, a *pagemodel.Authority) error {
 		state, err := agentMark(ctx, tx, a.Page)
 		if err == nil && state != agentArchived {
 			err = ErrAgentPageKept
@@ -66,7 +66,7 @@ func (s *Store) AgentArchived(ctx context.Context, page string) (bool, error) {
 	return state == agentArchived, err
 }
 
-func mayArchiveAgent(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) error {
+func mayArchiveAgent(ctx context.Context, tx *sql.Tx, a *pagemodel.Authority) error {
 	state, err := agentMark(ctx, tx, a.Page)
 	if err != nil {
 		return err

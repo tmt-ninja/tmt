@@ -23,10 +23,10 @@ Before drawing a surface, read the code that draws it today, not a memory of it:
 
 - The shell, sidebar (rail) and module menu are in `design/browser-ui/src/shell.ts` and
   `shell.css`. Colab's sidebar menu is defined in
-  `extensions/tmt-colab/typescript/app/src/colab-shell.tsx`.
-- Colab's screens are in `extensions/tmt-colab/typescript/app/src/` (for example `home.tsx`
+  `extensions/tmt-page/typescript/app/src/colab-shell.tsx`.
+- Colab's screens are in `extensions/tmt-page/typescript/app/src/` (for example `home.tsx`
   for the page list and `project-dialogs.tsx` for the project drawer).
-- Copy UI text exactly from the product's strings (`extensions/tmt-colab/typescript/app/src/strings.ts`,
+- Copy UI text exactly from the product's strings (`extensions/tmt-page/typescript/app/src/strings.ts`,
   `extensions/tmt-remote/typescript/remote-client/src/`). The product's UI is English, so a
   mockup's UI text is English too, even when the explanation around it is in the reader's language.
 - Read sizes and colours from the tokens in `design/browser-ui/generated/static.css`. Check what
@@ -61,7 +61,7 @@ move-up and move-down icon actions, Edit and Delete, and a primary create action
 
 - Run `tmt colab page check FILE --json` and fix every `unknown-ui-class` and `unknown-icon`;
   an unknown name draws nothing. The checker's list of classes and icons is
-  `go/internal/adapters/colab/pagecheck/catalog.json`.
+  `go/internal/adapters/pages/pagecheck/catalog.json`.
 - Read the published page back and compare it with the file (see the Colab skill).
 - Say what you verified. If you checked only markup and did not see it rendered, say so and ask
   the reader to point at what looks wrong.

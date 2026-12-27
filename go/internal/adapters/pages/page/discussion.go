@@ -7,10 +7,10 @@ import (
 	wire "encoding/binary"
 	"encoding/json"
 	"errors"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"maps"
 	"slices"
 	"strings"
@@ -18,13 +18,13 @@ import (
 
 // The page store has these too, for a page without signed records.
 type (
-	Quote             = colabpage.Quote
-	BlockAnchor       = colabpage.BlockAnchor
-	Reference         = colabpage.Reference
-	Comment           = colabpage.Comment
-	CommentAttachment = colabpage.CommentAttachment
-	Thread            = colabpage.Thread
-	GuestComment      = colabpage.GuestComment
+	Quote             = pagerecord.Quote
+	BlockAnchor       = pagerecord.BlockAnchor
+	Reference         = pagerecord.Reference
+	Comment           = pagerecord.Comment
+	CommentAttachment = pagerecord.CommentAttachment
+	Thread            = pagerecord.Thread
+	GuestComment      = pagerecord.GuestComment
 )
 
 type Reply struct {
@@ -51,19 +51,19 @@ type Ask struct {
 	Reply       *Reply   `json:"reply"`
 }
 type Conversations struct {
-	Format         string                     `json:"format"`
-	Version        int                        `json:"version"`
-	SpaceID        string                     `json:"spaceId"`
-	PageID         string                     `json:"pageId"`
-	Title          string                     `json:"title"`
-	Epoch          string                     `json:"epoch"`
-	MembershipHead colabmodel.PublicationHead `json:"membershipHead"`
-	Threads        []Thread                   `json:"threads"`
-	Asks           []Ask                      `json:"asks"`
+	Format         string                    `json:"format"`
+	Version        int                       `json:"version"`
+	SpaceID        string                    `json:"spaceId"`
+	PageID         string                    `json:"pageId"`
+	Title          string                    `json:"title"`
+	Epoch          string                    `json:"epoch"`
+	MembershipHead pagemodel.PublicationHead `json:"membershipHead"`
+	Threads        []Thread                  `json:"threads"`
+	Asks           []Ask                     `json:"asks"`
 }
 
 func str(v any) string     { s, _ := v.(string); return s }
-func integer(v any) uint64 { n, _ := colabmodel.Decimal(str(v), true); return n }
+func integer(v any) uint64 { n, _ := pagemodel.Decimal(str(v), true); return n }
 func ref(v any) Reference {
 	m := object(v)
 	return Reference{Writer: str(m["writer"]), Id: str(m["id"])}
@@ -172,7 +172,7 @@ func (c *Conversations) project(own map[string]Object, keys map[string][32]byte,
 		for _, root := range []string{"threads", "messages"} {
 			for cell, value := range object(roots[root]) {
 				r := object(value)
-				if r["senderDevice"] != writer || r["spaceId"] != c.SpaceID || r["pageId"] != c.PageID || r["epoch"] != c.Epoch || colabschema.ValidateOwnRecord(root, cell, r) != nil {
+				if r["senderDevice"] != writer || r["spaceId"] != c.SpaceID || r["pageId"] != c.PageID || r["epoch"] != c.Epoch || pageschema.ValidateOwnRecord(root, cell, r) != nil {
 					continue
 				}
 				switch r["kind"] {
@@ -239,21 +239,21 @@ func (c *Conversations) markGuests(owners map[string]bool) {
 
 func (c *Conversations) ask(writer, op string, key [32]byte, roots Object) *Ask {
 	value := object(object(roots["intents"])[op])
-	if value["kind"] != "ask" || colabschema.ValidateOwnRecord("intents", op, value) != nil {
+	if value["kind"] != "ask" || pageschema.ValidateOwnRecord("intents", op, value) != nil {
 		return nil
 	}
 	signed := object(value["signed"])
-	input, _ := colabmodel.Binary(str(signed["input"]), 16<<10)
-	signature, _ := colabmodel.Binary(str(signed["signature"]), 64)
-	f, ok := colabmodel.Fields(input, 15, 16<<10)
-	if !ok || !colabmodel.VerifySignature(key[:], input, signature) || string(f[2]) != c.SpaceID || string(f[3]) != c.PageID || string(f[8]) != op || string(f[10]) != writer || len(f[5]) < 4 {
+	input, _ := pagemodel.Binary(str(signed["input"]), 16<<10)
+	signature, _ := pagemodel.Binary(str(signed["signature"]), 64)
+	f, ok := pagemodel.Fields(input, 15, 16<<10)
+	if !ok || !pagemodel.VerifySignature(key[:], input, signature) || string(f[2]) != c.SpaceID || string(f[3]) != c.PageID || string(f[8]) != op || string(f[10]) != writer || len(f[5]) < 4 {
 		return nil
 	}
-	ids, ok := colabmodel.Fields(f[5][4:], int(wire.BigEndian.Uint32(f[5])), 10240)
+	ids, ok := pagemodel.Fields(f[5][4:], int(wire.BigEndian.Uint32(f[5])), 10240)
 	if !ok {
 		return nil
 	}
-	message, _ := colabmodel.Binary(str(signed["finalBytes"]), 64<<10)
+	message, _ := pagemodel.Binary(str(signed["finalBytes"]), 64<<10)
 	a := &Ask{Writer: writer, OperationID: op, DeviceName: str(value["deviceName"]), AgentName: str(value["agentName"]), Machine: string(f[6]), Agent: string(f[7]), Thread: string(f[4]), IssuedAt: integer(string(f[13])), ExpiresAt: integer(string(f[14])), Message: string(message), State: "uncertain"}
 	for _, id := range ids {
 		a.MessageIDs = append(a.MessageIDs, string(id))
@@ -305,11 +305,11 @@ func (c Conversations) Questions(registry []any, devices map[string]bool) ([]any
 	return rows, pending
 }
 
-func (c Conversations) questionRows(registry []any, devices map[string]bool, current map[string]*string, recorded map[colabstore.AnswerKey]*string) ([]any, []string, error) {
+func (c Conversations) questionRows(registry []any, devices map[string]bool, current map[string]*string, recorded map[spacestore.AnswerKey]*string) ([]any, []string, error) {
 	latest, earlier := map[string]Comment{}, map[string]Comment{}
 	c.eachAnswer(devices, func(comment Comment) {
 		slot := latest
-		form, bound := recorded[colabstore.AnswerKey{Writer: comment.Writer, Message: comment.Id}]
+		form, bound := recorded[spacestore.AnswerKey{Writer: comment.Writer, Message: comment.Id}]
 		if bound && !FormApplies(form, current[comment.QuestionID]) {
 			slot = earlier
 		}
@@ -329,7 +329,7 @@ func (c Conversations) questionRows(registry []any, devices map[string]bool, cur
 			}
 			body := answer.Body
 			var prompt any
-			if raw := recorded[colabstore.AnswerKey{Writer: answer.Writer, Message: answer.Id}]; raw != nil {
+			if raw := recorded[spacestore.AnswerKey{Writer: answer.Writer, Message: answer.Id}]; raw != nil {
 				form, err := ParseForm([]byte(*raw))
 				if err != nil {
 					return nil, nil, err
@@ -358,7 +358,7 @@ func (c Conversations) questionRows(registry []any, devices map[string]bool, cur
 
 // ErrThreadNotFound reports a status change naming no live thread on the page.
 var (
-	ErrThreadNotFound = colabpage.ErrNoThread
+	ErrThreadNotFound = pagerecord.ErrNoThread
 	ErrThreadInactive = errors.New("COLAB_THREAD_INACTIVE")
 )
 
@@ -372,7 +372,7 @@ type StatusEdit struct {
 // PrepareStatus freezes one immutable thread-status action from the local
 // writer. An unchanged status returns no publication. Labels grant no authority.
 func (o *Owner) PrepareStatus(ctx context.Context, v *View, w Writer, op string, e StatusEdit) (*Publication, Object, error) {
-	if !colabmodel.ValidGeneratedID(e.Thread) || !colabmodel.ValidGeneratedID(e.ActionID) {
+	if !pagemodel.ValidGeneratedID(e.Thread) || !pagemodel.ValidGeneratedID(e.ActionID) {
 		return nil, nil, ErrInvalid
 	}
 	c := v.Conversations()
@@ -416,7 +416,7 @@ func (o *Owner) PrepareStatus(ctx context.Context, v *View, w Writer, op string,
 	key := e.ActionID + ":thread-status"
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
-	if err = d.Decode(&stored); err != nil || colabschema.ValidateOwnRecord("messages", key, stored) != nil {
+	if err = d.Decode(&stored); err != nil || pageschema.ValidateOwnRecord("messages", key, stored) != nil {
 		return nil, nil, ErrInvalid
 	}
 	p, err := o.PrepareOwn(ctx, v, w, op, []Record{{Root: "messages", Key: key, Value: stored}})

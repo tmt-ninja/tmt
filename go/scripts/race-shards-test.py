@@ -32,7 +32,7 @@ class PartitionTest(unittest.TestCase):
         self.assertEqual({pkg: len(names) for pkg, names in suite["TARGETS"].items()}, {
             suite["CLI"]: 4, suite["STORAGE"]: 6,
             "internal/adapters/remote/session": 2, "internal/adapters/remote/objects": 1,
-            "internal/adapters/colab/serve": 4, "internal/adapters/colabdecoder": 2,
+            "internal/adapters/pages/serve": 4, "internal/adapters/pagedecoder": 2,
         })
         with patch.dict(os.environ):
             os.environ.pop("WORKSPACE_BUDGET_TESTS", None)
@@ -214,13 +214,13 @@ class PartitionTest(unittest.TestCase):
                     path = self.directory / f"go-race-{shard}" / f"race-{shard}.json"
                     self.assertEqual(runner(shard, path), 0)
             self.assertEqual(suite["verify"](self.directory), 0)
-            path = self.directory / "go-race-colabcmd-0/race-colabcmd-0.json"
+            path = self.directory / "go-race-pagecmd-0/race-pagecmd-0.json"
             original = path.read_text()
             record = json.loads(original)
             starts = record["started"]
             for invalid in (starts[1:], starts + starts[:1]):
                 path.write_text(json.dumps({**record, "started": invalid}))
-                with self.assertRaisesRegex(ValueError, "colabcmd-0"):
+                with self.assertRaisesRegex(ValueError, "pagecmd-0"):
                     suite["verify"](self.directory)
             path.write_text(original)
             with patch.dict(os.environ, WORKSPACE_BUDGET_COUNT="3"), self.assertRaises(ValueError):

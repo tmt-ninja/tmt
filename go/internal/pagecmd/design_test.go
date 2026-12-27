@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -14,11 +14,11 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
 )
 
 func TestDesignBundleAndPublishedVector(t *testing.T) {
-	for _, file := range []string{"design/systems/tmt-gui/generated/bundle.json", "extensions/tmt-colab/contracts/vectors/design-release-bundle-v1.json"} {
+	for _, file := range []string{"design/systems/tmt-gui/generated/bundle.json", "extensions/tmt-page/contracts/vectors/design-release-bundle-v1.json"} {
 		raw, err := os.ReadFile("../../../" + file)
 		if err != nil {
 			t.Fatal(err)
@@ -72,7 +72,7 @@ func TestDesignLocalRootAndRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.app = fstest.MapFS{"design.json": {Data: gui}}
-	published, err := os.ReadFile("../../../extensions/tmt-colab/contracts/vectors/design-release-bundle-v1.json")
+	published, err := os.ReadFile("../../../extensions/tmt-page/contracts/vectors/design-release-bundle-v1.json")
 	if err != nil {
 		t.Fatal(err)
 	}

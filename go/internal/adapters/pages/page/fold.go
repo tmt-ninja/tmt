@@ -10,10 +10,10 @@ import (
 	"encoding/base64"
 	json "encoding/json/v2"
 	"errors"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"maps"
 	"slices"
 	"strconv"
@@ -27,12 +27,12 @@ func number(n uint64) string                  { return strconv.FormatUint(n, 10)
 func binary(raw []byte) string                { return base64.RawURLEncoding.EncodeToString(raw) }
 func stopped(ctx context.Context) func() bool { return func() bool { return ctx.Err() != nil } }
 
-var ErrInvalid = colabmodel.ErrInvalid
+var ErrInvalid = pagemodel.ErrInvalid
 
 type Owner struct {
-	Store   *colabstore.Store
-	Key     *colabstore.Keyring
-	Decoder *colabdecoder.Owner
+	Store   *spacestore.Store
+	Key     *spacestore.Keyring
+	Decoder *pagedecoder.Owner
 	Pages   *Pages // nil while the page store is off
 	// Away are the pages whose text is on a share service. Only a whole
 	// text that comes from elsewhere is written to them.
@@ -43,7 +43,7 @@ type Owner struct {
 	// reads the space. Without it, this owner combines them.
 	Room func(ctx context.Context, page string) error
 	// Folded hears of each checkpoint that made room for a write.
-	Folded func(colabstore.Envelope)
+	Folded func(spacestore.Envelope)
 	// Deleted hears of a page that was deleted.
 	Deleted func(ctx context.Context, page string)
 }
@@ -55,9 +55,9 @@ type View struct {
 	Content  Object
 	Own      map[string]Object
 	Revision string
-	snapshot *colabstore.PageSnapshot
-	batch    colabdecoder.Batch
-	streams  map[string]map[colabstore.Namespace][][]byte
+	snapshot *spacestore.PageSnapshot
+	batch    pagedecoder.Batch
+	streams  map[string]map[spacestore.Namespace][][]byte
 	content  map[string]bool // whose streams and signatures the content has
 }
 type baselineBody struct {
@@ -67,7 +67,7 @@ type baselineBody struct {
 
 // baseline opens the state this epoch began with, or returns nil for a page in
 // its first epoch. Its projection still has to match: see matches.
-func baseline(p *colabstore.PageSnapshot) (*openedBaseline, error) {
+func baseline(p *spacestore.PageSnapshot) (*openedBaseline, error) {
 	a := p.Authority
 	if a.Policy.Baseline == nil {
 		if len(p.Baseline) > 0 || a.Policy.Epoch != 1 {
@@ -75,7 +75,7 @@ func baseline(p *colabstore.PageSnapshot) (*openedBaseline, error) {
 		}
 		return nil, nil
 	}
-	desc, err := colabmodel.DecodeBaseline(p.Descriptor)
+	desc, err := pagemodel.DecodeBaseline(p.Descriptor)
 	if err != nil || desc.Title == nil {
 		return nil, ErrInvalid
 	}
@@ -87,7 +87,7 @@ func baseline(p *colabstore.PageSnapshot) (*openedBaseline, error) {
 	if expected != desc {
 		return nil, ErrInvalid
 	}
-	envelope, err := colabmodel.ParseObjectBytes(p.Baseline)
+	envelope, err := pagemodel.ParseObjectBytes(p.Baseline)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +96,7 @@ func baseline(p *colabstore.PageSnapshot) (*openedBaseline, error) {
 		return nil, ErrInvalid
 	}
 	member := a.Head.OwnerMember
-	c := colabmodel.ObjectContext{Space: a.Space, Page: a.Page, Epoch: number(a.Policy.Epoch), Kind: "html", Namespace: "content", AuthorDevice: member.ID, MembershipRevision: desc.MembershipRevision, StreamSeq: "0"}
+	c := pagemodel.ObjectContext{Space: a.Space, Page: a.Page, Epoch: number(a.Policy.Epoch), Kind: "html", Namespace: "content", AuthorDevice: member.ID, MembershipRevision: desc.MembershipRevision, StreamSeq: "0"}
 	raw, err := envelope.OpenObject(c, p.Secret, member.SigningKey)
 	if err != nil {
 		return nil, err
@@ -105,10 +105,10 @@ func baseline(p *colabstore.PageSnapshot) (*openedBaseline, error) {
 	if json.Unmarshal(raw, &body, json.RejectUnknownMembers(true)) != nil {
 		return nil, ErrInvalid
 	}
-	update, ok := colabmodel.Binary(body.Update, colabdecoder.MaxStateBytes)
+	update, ok := pagemodel.Binary(body.Update, pagedecoder.MaxStateBytes)
 	source := []byte(body.Source)
 	digest := sha256.Sum256(source)
-	commitment := colabdecoder.Commitment(source, update)
+	commitment := pagedecoder.Commitment(source, update)
 	if !ok || len(source) > 2<<20 || binary(digest[:]) != desc.SourceDigest || binary(commitment[:]) != desc.BaselineCommitment {
 		return nil, ErrInvalid
 	}
@@ -126,8 +126,8 @@ func (b *openedBaseline) matches(view Object) bool {
 
 // openEntry opens one verified object and names the device that signed it: the
 // stream's own, or the owner's device that folded it.
-func openEntry(p *colabstore.PageSnapshot, e colabstore.Envelope, checkpoint bool) (raw []byte, signer string, err error) {
-	obj, err := colabmodel.ParseObjectBytes(e.Bytes)
+func openEntry(p *spacestore.PageSnapshot, e spacestore.Envelope, checkpoint bool) (raw []byte, signer string, err error) {
+	obj, err := pagemodel.ParseObjectBytes(e.Bytes)
 	if err != nil {
 		return nil, "", err
 	}
@@ -140,11 +140,11 @@ func openEntry(p *colabstore.PageSnapshot, e colabstore.Envelope, checkpoint boo
 		return nil, "", ErrInvalid
 	}
 	a := p.Authority
-	expected := colabmodel.ObjectContext{Space: a.Space, Page: a.Page, Epoch: number(a.Policy.Epoch), Kind: "update", Namespace: string(e.Namespace), AuthorDevice: e.Stream.ID, MembershipRevision: h.Context.MembershipRevision, StreamSeq: number(e.Sequence), PrevHash: e.Previous}
+	expected := pagemodel.ObjectContext{Space: a.Space, Page: a.Page, Epoch: number(a.Policy.Epoch), Kind: "update", Namespace: string(e.Namespace), AuthorDevice: e.Stream.ID, MembershipRevision: h.Context.MembershipRevision, StreamSeq: number(e.Sequence), PrevHash: e.Previous}
 	if checkpoint {
 		expected.Kind = "checkpoint"
 	}
-	rev, _ := colabmodel.Decimal(expected.MembershipRevision, false)
+	rev, _ := pagemodel.Decimal(expected.MembershipRevision, false)
 	cert, err := a.Writer(p.Devices[e.Stream.ID], e.Stream.ID, expected.Namespace, rev, nil)
 	if err != nil {
 		return nil, "", err
@@ -165,8 +165,8 @@ func openEntry(p *colabstore.PageSnapshot, e colabstore.Envelope, checkpoint boo
 	if err != nil || folder.IssuerKind != "member" || cert.IssuerKind != "member" || folder.IssuerID != a.Head.OwnerMember.ID || cert.IssuerID != folder.IssuerID || !a.AdmitFold(expected.AuthorDevice, hash) {
 		return nil, "", ErrInvalid
 	}
-	anchor, err := colabmodel.ParseObjectBytes(p.Streams[e.Stream.ID].Anchors[e.Sequence].Bytes)
-	if err != nil || colabmodel.CheckFoldAnchor(h, anchor, cert.SigningKey) != nil {
+	anchor, err := pagemodel.ParseObjectBytes(p.Streams[e.Stream.ID].Anchors[e.Sequence].Bytes)
+	if err != nil || pagemodel.CheckFoldAnchor(h, anchor, cert.SigningKey) != nil {
 		return nil, "", ErrInvalid
 	}
 	raw, err = obj.OpenFold(expected, e.Stream.ID, p.Secret, folder.SigningKey)
@@ -213,7 +213,7 @@ func (o *Owner) readStored(ctx context.Context, page string) (*View, error) {
 
 // Fold decodes a snapshot the caller already took. It never follows or writes
 // back a page.
-func (o *Owner) Fold(ctx context.Context, p *colabstore.PageSnapshot) (*View, error) {
+func (o *Owner) Fold(ctx context.Context, p *spacestore.PageSnapshot) (*View, error) {
 	return o.fold(ctx, p, pageCopy{ctx, o, p})
 }
 
@@ -236,11 +236,11 @@ func (o *Owner) Check(ctx context.Context, id string) (*View, string, error) {
 
 // foldSnapshot decodes a snapshot inside the store transaction that read it.
 // It uses no stored copy: the store has one connection, and that holds it.
-func (o *Owner) foldSnapshot(ctx context.Context, p *colabstore.PageSnapshot) (*View, error) {
+func (o *Owner) foldSnapshot(ctx context.Context, p *spacestore.PageSnapshot) (*View, error) {
 	return o.fold(ctx, p, nil)
 }
 
-func (o *Owner) fold(ctx context.Context, p *colabstore.PageSnapshot, stored colabdecoder.PageCopy) (*View, error) {
+func (o *Owner) fold(ctx context.Context, p *spacestore.PageSnapshot, stored pagedecoder.PageCopy) (*View, error) {
 	if p.Authority.Policy.Deleted {
 		return nil, ErrInvalid
 	}
@@ -248,17 +248,17 @@ func (o *Owner) fold(ctx context.Context, p *colabstore.PageSnapshot, stored col
 	if err != nil {
 		return nil, err
 	}
-	v := &View{snapshot: p, Revision: p.Revision, Own: map[string]Object{}, batch: colabdecoder.Batch{Namespace: "content"}, streams: map[string]map[colabstore.Namespace][][]byte{}, content: map[string]bool{}}
+	v := &View{snapshot: p, Revision: p.Revision, Own: map[string]Object{}, batch: pagedecoder.Batch{Namespace: "content"}, streams: map[string]map[spacestore.Namespace][][]byte{}, content: map[string]bool{}}
 	threads := 0
 	var writers []string
-	var batches []colabdecoder.Batch
+	var batches []pagedecoder.Batch
 	if base != nil {
 		v.batch.Baseline = base.update
 		batches = append(batches, v.batch)
 	}
 	for _, id := range slices.Sorted(maps.Keys(p.Streams)) {
 		stream := p.Streams[id]
-		parts := map[colabstore.Namespace][][]byte{}
+		parts := map[spacestore.Namespace][][]byte{}
 		v.streams[id] = parts
 		for ns, cp := range stream.Checkpoints {
 			raw, signer, err := openEntry(p, cp, true)
@@ -276,10 +276,10 @@ func (o *Owner) fold(ctx context.Context, p *colabstore.PageSnapshot, stored col
 			v.wrote(e.Namespace, id, signer, raw)
 			parts[e.Namespace] = append(parts[e.Namespace], raw)
 		}
-		v.batch.Updates = append(v.batch.Updates, parts[colabstore.Content]...)
-		if updates := parts[colabstore.Own]; len(updates) > 0 {
+		v.batch.Updates = append(v.batch.Updates, parts[spacestore.Content]...)
+		if updates := parts[spacestore.Own]; len(updates) > 0 {
 			writers = append(writers, id)
-			batches = append(batches, colabdecoder.Batch{Namespace: "own", Updates: updates})
+			batches = append(batches, pagedecoder.Batch{Namespace: "own", Updates: updates})
 		}
 	}
 	batches = append(batches, v.batch)
@@ -301,7 +301,7 @@ func (o *Owner) fold(ctx context.Context, p *colabstore.PageSnapshot, stored col
 		}
 		threads += len(object(own["threads"]))
 		if threads > 1000 {
-			return nil, colabstore.ErrCapacity
+			return nil, spacestore.ErrCapacity
 		}
 		v.Own[id] = own
 	}
@@ -310,8 +310,8 @@ func (o *Owner) fold(ctx context.Context, p *colabstore.PageSnapshot, stored col
 
 // wrote notes whose content a page holds. An empty one changes nothing: a
 // namespace with no change holds an empty checkpoint.
-func (v *View) wrote(ns colabstore.Namespace, stream, signer string, raw []byte) {
-	if ns == colabstore.Content && !bytes.Equal(raw, []byte{0, 0}) {
+func (v *View) wrote(ns spacestore.Namespace, stream, signer string, raw []byte) {
+	if ns == spacestore.Content && !bytes.Equal(raw, []byte{0, 0}) {
 		v.content[stream], v.content[signer] = true, true
 	}
 }
@@ -334,7 +334,7 @@ func (v *View) onlyFrom(w Writer) bool {
 type pageCopy struct {
 	ctx context.Context
 	o   *Owner
-	p   *colabstore.PageSnapshot
+	p   *spacestore.PageSnapshot
 }
 
 func (c pageCopy) Load(name string) []byte {
@@ -349,7 +349,7 @@ func (c pageCopy) Store(name string, view []byte) {
 	_ = c.o.Store.RecordPageView(c.ctx, c.o.Key, c.p, name, view)
 }
 
-func scoped(own Object, a *colabmodel.Authority, id string) bool {
+func scoped(own Object, a *pagemodel.Authority, id string) bool {
 	for _, root := range own {
 		for _, value := range object(root) {
 			r := object(value)
@@ -391,7 +391,7 @@ var ErrArchived = errors.New("COLAB_PAGE_ARCHIVED")
 func (v *View) Archived() bool { return v.snapshot.Authority.Policy.Archived }
 
 // ReadHead returns the page epoch and membership head of this exact fold.
-func (v *View) ReadHead() (string, colabmodel.PublicationHead) {
+func (v *View) ReadHead() (string, pagemodel.PublicationHead) {
 	a := v.snapshot.Authority
 	return number(a.Policy.Epoch), a.PublicationHead()
 }

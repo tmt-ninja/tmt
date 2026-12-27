@@ -21,7 +21,7 @@ set -eu
 
 product=cli
 case "${1:-}" in
-  --page) product=page; package=colabcmd; shift ;;
+  --page) product=page; package=pagecmd; shift ;;
   --remote) product=remote; package=remotecmd; shift ;;
   --ops) product=ops; package=ops; shift ;;
   --digest) product=digest; package=digestcmd; shift ;;
@@ -72,7 +72,6 @@ fi
 if [ "$product" != cli ]; then
   name="tmt-$product-$target" binary="tmt-$product"
   set -- "./cmd/$binary"
-  if [ "$product" = page ]; then set -- ./cmd/tmt-colab; fi
   if [ "$product" = driver-herdr ]; then
     test "$(cat "$repo/go/cmd/tmt-driver-herdr/VERSION")" = "$version" || {
       echo "Herdr VERSION differs from the requested driver version." >&2
@@ -145,7 +144,7 @@ fi
   if [ "$product" = driver-herdr ]; then
     go build -trimpath -tags "$tags" -ldflags '-s -w' -o "$stage/$binary" ./cmd/tmt-driver-herdr
   elif [ "$product" = page ]; then
-    app="$repo/extensions/tmt-colab/typescript/app/dist"
+    app="$repo/extensions/tmt-page/typescript/app/dist"
     test -s "$app/index.html" && test -d "$app/assets" && test -s "$app/THIRD-PARTY-NOTICES.txt" || {
       echo "Pages needs the complete app build and its notices." >&2
       exit 1
@@ -177,7 +176,6 @@ if [ "$product" != cli ] && [ "$product" != driver-herdr ]; then
   cp "$repo/rust/target/native-declaration/TMT-USES.json" "$stage/TMT-USES.json"
   if [ "$product" = ops ] || [ "$product" = digest ] || [ "$product" = page ]; then
     source_dir=$binary
-    if [ "$product" = page ]; then source_dir=tmt-colab; fi
     cp -R "$repo/extensions/$source_dir/skills" "$stage/skills"
   fi
   chmod 0644 "$stage/TMT-USES.json"

@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"bytes"
@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
-func registrationProof(purpose string, key [32]byte, issued uint64) colabmodel.DeviceProof {
+func registrationProof(purpose string, key [32]byte, issued uint64) pagemodel.DeviceProof {
 	var input []byte
 	for _, b := range [][]byte{[]byte("tmt-ext-cert-v1"), []byte("colab"), []byte(purpose), key[:], strconv.AppendUint(nil, issued, 10)} {
 		input = binary.BigEndian.AppendUint32(input, uint32(len(b)))
@@ -21,11 +21,11 @@ func registrationProof(purpose string, key [32]byte, issued uint64) colabmodel.D
 	}
 	seed := [32]byte{9}
 	sig := ed25519.Sign(ed25519.NewKeyFromSeed(seed[:]), input)
-	return colabmodel.DeviceProof{PublicKey: base64.RawURLEncoding.EncodeToString(key[:]), IssuedAt: issued, Signature: base64.RawURLEncoding.EncodeToString(sig)}
+	return pagemodel.DeviceProof{PublicKey: base64.RawURLEncoding.EncodeToString(key[:]), IssuedAt: issued, Signature: base64.RawURLEncoding.EncodeToString(sig)}
 }
 
 func TestRemotePrincipalDoesNotConferOwnerAccess(t *testing.T) {
-	public := colabmodel.SigningPublicKey([32]byte{9})
+	public := pagemodel.SigningPublicKey([32]byte{9})
 	user := DeviceContext{
 		ID: "00000000-0000-4000-8000-000000000001", Kind: "browser", Origin: "https://team.example",
 		MemberID: "00000000-0000-4000-8000-000000000002", MemberKind: "person", MemberRole: "user",
@@ -86,15 +86,15 @@ func TestConcurrentIdenticalFirstRegistrationsBothSucceed(t *testing.T) {
 	clock.Store(1000)
 	s.now = func() time.Time { return time.UnixMilli(clock.Load()) }
 	key := &Keyring{}
-	key.owner = colabmodel.SigningPublicKey(key.seed)
+	key.owner = pagemodel.SigningPublicKey(key.seed)
 	var err error
-	if key.space, err = colabmodel.SpaceID(key.owner); err != nil {
+	if key.space, err = pagemodel.SpaceID(key.owner); err != nil {
 		t.Fatal(err)
 	}
 	defer key.Close()
-	remote := colabmodel.SigningPublicKey([32]byte{9})
+	remote := pagemodel.SigningPublicKey([32]byte{9})
 	device := DeviceContext{ID: "00000000-0000-4000-8000-000000000001", Kind: "browser", Origin: "http://localhost", Name: "Laptop", PublicKey: base64.RawURLEncoding.EncodeToString(remote[:]), Owner: true, Revision: 1}
-	req := Registration{ID: device.ID, Sign: registrationProof("sign", colabmodel.SigningPublicKey([32]byte{1}), 1000), Enc: registrationProof("enc", [32]byte{7}, 1000)}
+	req := Registration{ID: device.ID, Sign: registrationProof("sign", pagemodel.SigningPublicKey([32]byte{1}), 1000), Enc: registrationProof("enc", [32]byte{7}, 1000)}
 
 	ctx := t.Context()
 	held, err := s.db.Conn(ctx)

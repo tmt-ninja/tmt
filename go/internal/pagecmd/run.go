@@ -1,5 +1,5 @@
-// Package colabcmd implements the Colab extension's public command surface.
-package colabcmd
+// Package pagecmd implements the Colab extension's public command surface.
+package pagecmd
 
 import (
 	"bufio"
@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"golang.org/x/term"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"io"
 	"io/fs"
 	"os"
@@ -22,10 +22,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
@@ -94,7 +94,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		return shareService(args[1:], stdout, stderr, app)
 	}
 	if len(args) > 0 && args[0] == "__decoder" {
-		return colabdecoder.RunChild(args[1:], stdin, stdout, stderr)
+		return pagedecoder.RunChild(args[1:], stdin, stdout, stderr)
 	}
 	if len(args) == 1 && (args[0] == "--version" || args[0] == "-V") {
 		fmt.Fprintln(stdout, "page", Version)
@@ -138,7 +138,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 	}
 	if err := c.execute(args); err != nil {
 		code, msg := c.refusal(args, err)
-		var diagrams *colabschema.DiagramRefused
+		var diagrams *pageschema.DiagramRefused
 		errors.As(err, &diagrams)
 		// A page check refusal carries its whole report, on stdout as Rust
 		// prints it, so a script reads the findings with the error.
@@ -205,10 +205,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 func (c *command) refusal(args []string, err error) (string, string) {
 	code := "COLAB_ERROR"
 	msg := err.Error()
-	if errors.Is(err, colabstore.ErrCapacity) {
+	if errors.Is(err, spacestore.ErrCapacity) {
 		code = "COLAB_CAPACITY"
 	}
-	if errors.Is(err, colabstore.ErrSpaceFull) {
+	if errors.Is(err, spacestore.ErrSpaceFull) {
 		code = "COLAB_SPACE_FULL"
 	}
 	if errors.Is(err, page.ErrSourcePublication) {
@@ -231,10 +231,10 @@ func (c *command) refusal(args []string, err error) (string, string) {
 	if errors.Is(err, serve.ErrNotServing) {
 		code = "COLAB_UNAVAILABLE"
 	}
-	if errors.Is(err, colabstore.ErrDenied) {
+	if errors.Is(err, spacestore.ErrDenied) {
 		code = "COLAB_DENIED"
 	}
-	if errors.Is(err, colabstore.ErrUnsigned) {
+	if errors.Is(err, spacestore.ErrUnsigned) {
 		code = "COLAB_LINK_STOPPED"
 	}
 	if errors.Is(err, page.ErrKeyStuck) {
@@ -247,7 +247,7 @@ func (c *command) refusal(args []string, err error) (string, string) {
 	if errors.As(err, &said) && codedRefusal.MatchString(said.cause.Error()) {
 		code = said.cause.Error()
 	}
-	if errors.Is(err, colabstore.ErrConflict) && code == "COLAB_ERROR" {
+	if errors.Is(err, spacestore.ErrConflict) && code == "COLAB_ERROR" {
 		code = "COLAB_STALE_BASE"
 	}
 	if own := ownCode(msg); own != "" && code == "COLAB_ERROR" {
@@ -257,11 +257,11 @@ func (c *command) refusal(args []string, err error) (string, string) {
 	if errors.As(err, &start) {
 		code, msg = start.Code, start.Message
 	}
-	var diagrams *colabschema.DiagramRefused
+	var diagrams *pageschema.DiagramRefused
 	if errors.As(err, &diagrams) {
 		code = "COLAB_INPUT_INVALID"
 	}
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	if errors.As(err, &refused) {
 		code = refused.Code
 	}

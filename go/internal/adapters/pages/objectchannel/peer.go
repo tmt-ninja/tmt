@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"sync"
 
-	model "github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	wire "github.com/tmt-ninja/tmt/go/internal/extobjects"
+	model "github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // PeerScope is captured by the accepted sync peer, never decoded from a

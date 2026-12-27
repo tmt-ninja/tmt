@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	model "github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	wire "github.com/tmt-ninja/tmt/go/internal/extobjects"
 	"github.com/tmt-ninja/tmt/go/internal/extobjects/carrier"
+	model "github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 type peer struct {

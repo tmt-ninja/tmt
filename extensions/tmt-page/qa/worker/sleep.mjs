@@ -1,7 +1,7 @@
 // Does Cloudflare let the service sleep while the owner's Mac holds its line?
 //
-//   node extensions/tmt-colab/qa/worker/sleep.mjs HOST
-//   node extensions/tmt-colab/qa/worker/sleep.mjs --try    (made-up answers, no network)
+//   node extensions/tmt-page/qa/worker/sleep.mjs HOST
+//   node extensions/tmt-page/qa/worker/sleep.mjs --try    (made-up answers, no network)
 //
 // It watches the line for an hour, waits until Cloudflare has counted, and reads
 // how long the service's objects were active. It changes nothing: it runs `tmt
@@ -27,7 +27,7 @@ const need = (value, why) => {
   return value;
 };
 
-/** The Worker's name, as `Site.Worker` in go/internal/adapters/colab/sharehost makes it. */
+/** The Worker's name, as `Site.Worker` in go/internal/adapters/pages/sharehost makes it. */
 export const workerOf = (host) =>
   ('tmt-' + host.replaceAll('.', '-')).slice(0, 63).replace(/-+$/, '');
 

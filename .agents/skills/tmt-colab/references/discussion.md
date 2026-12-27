@@ -1,6 +1,6 @@
 # Discussion modules
 
-The [colab-v1 contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#own-stream-discussion-records-1427)
+The [colab-v1 contract](../../../../extensions/tmt-page/contracts/colab-v1.md#own-stream-discussion-records-1427)
 owns record fields, limits, revision semantics and trust boundaries.
 
 - `thread-records.ts` admits strict inert thread/comment JSON and projects
@@ -39,23 +39,23 @@ owns record fields, limits, revision semantics and trust boundaries.
   discussion before Ask freezing, then projects held/refused/failure/uncertain outcomes
   without granting dispatch. `thread-status-view.ts` owns the shared status metadata,
   non-Chat open count and browser-local attention cleared only by an explicit parent open.
-- The [Go record schema](../../../../go/internal/colabschema/own.go) validates typed records.
-  After the [page fold](../../../../go/internal/adapters/colab/page/fold.go) verifies the streams,
-  [`View.Conversations`](../../../../go/internal/adapters/colab/page/export.go) derives owner-device
+- The [Go record schema](../../../../go/internal/pageschema/own.go) validates typed records.
+  After the [page fold](../../../../go/internal/adapters/pages/page/fold.go) verifies the streams,
+  [`View.Conversations`](../../../../go/internal/adapters/pages/page/export.go) derives owner-device
   authority from certificate issuers separately from signing keys. The
-  [discussion projection](../../../../go/internal/adapters/colab/page/discussion.go) folds only
+  [discussion projection](../../../../go/internal/adapters/pages/page/discussion.go) folds only
   owner-device status actions in causal order. An owner action admitted at the revocation
   cut remains effective, but the revoked device cannot publish again. The browser uses
   `Admission.readAuthor` for admission and `Objects.statusWriter` for status authority.
-  [CLI thread reads](../../../../go/internal/colabcmd/local.go) use the same projection as export.
-  [Resolve and reopen](../../../../go/internal/colabcmd/threads.go) prepare agent status actions
-  without recipients or dispatch. [`PrepareOwn`](../../../../go/internal/adapters/colab/page/publication.go)
-  uses the isolated decoder for that writer's own stream. [`serve.Publish`](../../../../go/internal/adapters/colab/serve/local.go)
+  [CLI thread reads](../../../../go/internal/pagecmd/local.go) use the same projection as export.
+  [Resolve and reopen](../../../../go/internal/pagecmd/threads.go) prepare agent status actions
+  without recipients or dispatch. [`PrepareOwn`](../../../../go/internal/adapters/pages/page/publication.go)
+  uses the isolated decoder for that writer's own stream. [`serve.Publish`](../../../../go/internal/adapters/pages/serve/local.go)
   commits under the offline lock or through the root-local `page-publish` route.
   `inline-slots.ts` measures the question, reading and review overlays; `renderer.ts`
   admits their cosmetic spacers on the existing channel. The iframe holds no record
   authority. A thread reference activates only a thread in the parent's admitted projection;
-  the [contract](../../../../extensions/tmt-colab/contracts/colab-v1.md) owns its markup.
+  the [contract](../../../../extensions/tmt-page/contracts/colab-v1.md) owns its markup.
 - Answer blocks: `questions.ts` validates inert authored structure and fixed plain-text
   answers; `question-layer.tsx` associates verified ordinary annotations by the
   renderer's existing normal quote resolver. `components/question-group-card.tsx`
@@ -78,10 +78,10 @@ owns record fields, limits, revision semantics and trust boundaries.
   edits read admitted records rather than copying projection metadata. Agent replies
   cannot supply Answered. The canonical thread prefers a verified device answer,
   with writer/thread identity order breaking ties or choosing an unanswered thread;
-  its latest verified answer matching the current form wins ([question metadata](../../../../extensions/tmt-colab/contracts/colab-v1.md#question-metadata-5052)), and later answers append there. `comment-send.ts` and
+  its latest verified answer matching the current form wins ([question metadata](../../../../extensions/tmt-page/contracts/colab-v1.md#question-metadata-5052)), and later answers append there. `comment-send.ts` and
   `comment-send-failures.tsx` share annotation/answer preparation and explicit retry
-  behavior. Grammar and bounds live in [Answer blocks](../../../../extensions/tmt-colab/contracts/colab-v1.md#answer-blocks).
-- Review sections: `questions.ts` and the [Go review check](../../../../go/internal/adapters/colab/pagecheck/review.go)
+  behavior. Grammar and bounds live in [Answer blocks](../../../../extensions/tmt-page/contracts/colab-v1.md#answer-blocks).
+- Review sections: `questions.ts` and the [Go review check](../../../../go/internal/adapters/pages/pagecheck/review.go)
   admit inert `tmt-review` sections in the same ID namespace as questions.
   `reviews.ts` is pure: the fixed section comments,
   the canonical thread, the person-only closed rule and the derived pending state. `review-layer.tsx`
@@ -92,12 +92,12 @@ owns record fields, limits, revision semantics and trust boundaries.
   change (comment, then the existing Ask), Reopen, and closing a section whose questions a trusted
   Send just answered. `AdmittedView` waits for the admitted fold before the next step. The frame
   only fades a closed section and reports heading quotes on the questions handshake. Grammar,
-  state rules and limits live in [Review sections](../../../../extensions/tmt-colab/contracts/colab-v1.md#review-sections).
+  state rules and limits live in [Review sections](../../../../extensions/tmt-page/contracts/colab-v1.md#review-sections).
 - Recipient Ask again: `CommentExchange` supplies the original own comment and
   preceding conversation to the shared `ask-again.tsx` action; `AnnotationInput`
   retains only authoritative pre-adoption failures for its current send capture.
   `AskPanel` groups own signed outcomes by recipient without hiding older records.
-  Eligibility, reload and pair-lock rules live in the [discussion contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#inline-annotation-conversations-1587).
+  Eligibility, reload and pair-lock rules live in the [discussion contract](../../../../extensions/tmt-page/contracts/colab-v1.md#inline-annotation-conversations-1587).
 - Attachments (#1854): `attachment-file.ts` owns bounds, filename shortening and the
   header-only PNG/JPEG/WebP parse; `attachment-service.ts` (`AttachmentService`, held by
   `ThreadStore.attachments`) owns seal, begin/part/commit, status resume, discard, the
@@ -313,11 +313,11 @@ the derived states; `e2e/reviews.spec.ts` checks the bands, forged page claims a
 `test/questions.test.ts` checks answer bounds and verified Lamport selection;
 `e2e/questions.spec.ts` checks kinds, normal anchors, changes, recipient isolation,
 concurrent readers, retained delivery failures and shared slot/theme captures.
-`test/thread-records.test.ts` and the [Go schema tests](../../../../go/internal/colabschema/own_vectors_test.go)
+`test/thread-records.test.ts` and the [Go schema tests](../../../../go/internal/pageschema/own_vectors_test.go)
 consume `contracts/vectors/discussion-v1.json`. `test/thread-status.test.ts` and the
-[Go discussion tests](../../../../go/internal/adapters/colab/page/discussion_test.go) check causal
-status resolution. The [page tests](../../../../go/internal/adapters/colab/page/page_test.go)
-cover publication replay and stale-base refusal. The [CLI tests](../../../../go/internal/colabcmd/threads_test.go)
+[Go discussion tests](../../../../go/internal/adapters/pages/page/discussion_test.go) check causal
+status resolution. The [page tests](../../../../go/internal/adapters/pages/page/page_test.go)
+cover publication replay and stale-base refusal. The [CLI tests](../../../../go/internal/pagecmd/threads_test.go)
 check that resolve and reopen each publish once. `test/own-fold.test.ts` checks
 atomic preparation and immutable rejection; `test/live-ask.test.ts` checks real
 comment IDs in signed Ask framing. `e2e/renderer.spec.ts` tests bounded DOM quote
@@ -328,26 +328,26 @@ and [commands](development.md); no separate server or state store is introduced.
 
 ## Advisory agent edit locks
 
-The [Go record schema](../../../../go/internal/colabschema/own.go) and `edit-locks.ts`
-share the [`edit-lock-v1.json` vectors](../../../../extensions/tmt-colab/contracts/vectors/edit-lock-v1.json).
+The [Go record schema](../../../../go/internal/pageschema/own.go) and `edit-locks.ts`
+share the [`edit-lock-v1.json` vectors](../../../../extensions/tmt-page/contracts/vectors/edit-lock-v1.json).
 Owner-member own streams hold one versioned `messages["<identity>:edit-lock"]` cell per
 identity. Only a strictly higher revision in the same scope/writer/holder can replace
 a cell; other typed discussion records remain immutable. Effective state chooses
 `(revision, writer)` across writers. Normal own compaction collects replaced values.
-The [page lock projection](../../../../go/internal/adapters/colab/page/locks.go) selects
-the current locks and prepares replacements. The [CLI](../../../../go/internal/colabcmd/locks.go)
-checks revisions, reads [Core presence](../../../../go/internal/adapters/colab/serve/agents.go)
+The [page lock projection](../../../../go/internal/adapters/pages/page/locks.go) selects
+the current locks and prepares replacements. The [CLI](../../../../go/internal/pagecmd/locks.go)
+checks revisions, reads [Core presence](../../../../go/internal/adapters/pages/serve/agents.go)
 and releases locks after a patch. A failed release leaves the source edit committed.
-The [CLI lock tests](../../../../go/internal/colabcmd/locks_test.go) cover agent patches.
+The [CLI lock tests](../../../../go/internal/pagecmd/locks_test.go) cover agent patches.
 The wire and lifecycle rules are owned by the contract's
-[edit-lock section](../../../../extensions/tmt-colab/contracts/colab-v1.md#agent-edit-locks-5293).
+[edit-lock section](../../../../extensions/tmt-page/contracts/colab-v1.md#agent-edit-locks-5293).
 
-On a page of blocks a lock names block IDs. [`block_locks.go`](../../../../go/internal/colabcmd/block_locks.go)
+On a page of blocks a lock names block IDs. [`block_locks.go`](../../../../go/internal/pagecmd/block_locks.go)
 takes the lock and refuses an agent's change without one. `block-lock-visits.ts` turns the locks into visits (what
 an agent's mark says and when it ends), `block-lock-frames.ts` joins block IDs into regions, and
 `block-lock-layer.tsx` draws them. `e2e/block-lock-region.spec.ts` checks one region with one name frame by
 frame, `e2e/block-locks.spec.ts` layout shift, contrast and the order of states; see the contract's
-[frames section](../../../../extensions/tmt-colab/contracts/colab-v1.md#frames-on-a-page-of-blocks-8722).
+[frames section](../../../../extensions/tmt-page/contracts/colab-v1.md#frames-on-a-page-of-blocks-8722).
 
 `edit-lock-layer.tsx` owns read-only parent identity chips and public-presence
 filtering. The renderer's closed lock port carries only IDs and source selectors;

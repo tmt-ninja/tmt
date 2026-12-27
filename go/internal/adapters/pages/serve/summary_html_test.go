@@ -7,15 +7,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagecheck"
 )
 
 // The shared needs-you vectors Rust's summary_pending also passes: the
 // markup rule without a registry, and an explicit empty registry that
 // replaces the markup's answers.
 func TestHTMLPendingItemsFollowTheSharedVectors(t *testing.T) {
-	raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/needs-you-v1.json")
+	raw, err := os.ReadFile("../../../../../extensions/tmt-page/contracts/vectors/needs-you-v1.json")
 	must(t, err)
 	var v struct {
 		Cases []struct {

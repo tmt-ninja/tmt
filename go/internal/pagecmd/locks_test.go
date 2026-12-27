@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"errors"
@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 func TestEditLocksAndAgentPatches(t *testing.T) {
@@ -66,7 +66,7 @@ esac
 	if view["source"] != src || len(view["editLocks"].([]any)) != 1 {
 		t.Fatal(view)
 	}
-	if err := c.patch(ctx, id, []string{"--find", "Notes", "--replace", "Other", "--expected-revision", before}); !errors.Is(err, colabstore.ErrConflict) || read()["revision"] != view["revision"] {
+	if err := c.patch(ctx, id, []string{"--find", "Notes", "--replace", "Other", "--expected-revision", before}); !errors.Is(err, spacestore.ErrConflict) || read()["revision"] != view["revision"] {
 		t.Fatal(err)
 	}
 	got := run("patch", id, "--find", "Notes", "--replace", "Other", "--expected-revision", view["revision"].(string))
@@ -111,7 +111,7 @@ func TestLockRanges(t *testing.T) {
 	}{
 		{"a中b", "a中b", false}, {"a中b", "aX中b", true}, {"a中b", "a中Xb", true}, {"a中b", "a丰b", true}, {"中中", "中", true}, {"a", "b", true}, {"a\n中\nb", "x\n中\ny", false},
 	} {
-		if got := overlapsLock(target, tc.old, colabschema.ChangedRanges(tc.old, tc.next)); got != tc.want {
+		if got := overlapsLock(target, tc.old, pageschema.ChangedRanges(tc.old, tc.next)); got != tc.want {
 			t.Errorf("%+v: %v", tc, got)
 		}
 	}

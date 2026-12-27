@@ -1,4 +1,4 @@
-package colabdecoder
+package pagedecoder
 
 import (
 	"bytes"
@@ -169,7 +169,7 @@ func appendJSON(out []byte, value any) []byte {
 		}
 		return append(out, '}')
 	}
-	panic("colabdecoder: unexpected projection value")
+	panic("pagedecoder: unexpected projection value")
 }
 
 func appendJSONString(out []byte, text string) []byte {

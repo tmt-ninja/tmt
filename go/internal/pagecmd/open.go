@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"context"
@@ -9,22 +9,22 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageops"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // A pageFinder is the store, or one read of it.
 type pageFinder interface {
-	NamedPages(ctx context.Context, selector string) (*colabstore.NamedPages, error)
+	NamedPages(ctx context.Context, selector string) (*spacestore.NamedPages, error)
 }
 
 type ownerPages struct{ *page.Owner }
 
-func (o ownerPages) NamedPages(ctx context.Context, selector string) (*colabstore.NamedPages, error) {
+func (o ownerPages) NamedPages(ctx context.Context, selector string) (*spacestore.NamedPages, error) {
 	return o.Store.NamedPages(ctx, o.Key, selector)
 }
 
@@ -39,7 +39,7 @@ func resolvePage(ctx context.Context, o *page.Owner, selector string) (string, e
 func onePage(ctx context.Context, pages pageFinder, selector string) (string, error) {
 	// Messages keep their original reference even after the public name changes.
 	for _, prefix := range []string{"tmt/page/", "tmt/colab/"} {
-		if raw, ok := strings.CutPrefix(selector, prefix); ok && colabstore.WorkNumber(raw) != "" {
+		if raw, ok := strings.CutPrefix(selector, prefix); ok && spacestore.WorkNumber(raw) != "" {
 			selector = raw
 			break
 		}
@@ -59,8 +59,8 @@ func onePage(ctx context.Context, pages pageFinder, selector string) (string, er
 }
 
 func serving(root string) (bool, error) {
-	lock, err := colabstore.AcquireServeLock(root)
-	if errors.Is(err, colabstore.ErrAlreadyServing) {
+	lock, err := spacestore.AcquireServeLock(root)
+	if errors.Is(err, spacestore.ErrAlreadyServing) {
 		return true, nil
 	}
 	if err != nil {
@@ -83,7 +83,7 @@ func checkBlock(ctx context.Context, o *page.Owner, id, block string) error {
 
 func linkableBlock(blocks object, block string) error {
 	entry, ok := blocks[block].(object)
-	if !ok || colabschema.BlockHidden(blocks, block) || entry["type"] == "row" {
+	if !ok || pageschema.BlockHidden(blocks, block) || entry["type"] == "row" {
 		return pageops.ErrNoBlock
 	}
 	return nil
@@ -136,18 +136,18 @@ func (c *command) open(ctx context.Context, args []string) error {
 			launch, away = word == "--open", false
 		case "--block":
 			if len(args) == 0 || args[0] == "" || block != "" {
-				return colabstore.ErrInvalid
+				return spacestore.ErrInvalid
 			}
 			block, args = args[0], args[1:]
 		default:
 			if operand != "" || word == "" || strings.HasPrefix(word, "-") {
-				return colabstore.ErrInvalid
+				return spacestore.ErrInvalid
 			}
 			operand = word
 		}
 	}
 	if block != "" && operand == "" {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	door := serve.CreationDoor(c.core, c.stop.Load)
 	path := pageHome(ctx, door.Origin)

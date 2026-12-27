@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"encoding/json"
@@ -6,17 +6,17 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
-func membershipText(head colabmodel.PublicationHead) string {
+func membershipText(head pagemodel.PublicationHead) string {
 	return fmt.Sprintf("revision %s · %.12s", head.Revision, head.StatementHash)
 }
 
-func (c *command) retentionReceipt(m serve.Management, head colabmodel.PublicationHead) error {
+func (c *command) retentionReceipt(m serve.Management, head pagemodel.PublicationHead) error {
 	return clistyle.WriteDetail(c.out, clistyle.Terminal{}, "COLAB", []clistyle.DetailField{
 		{Label: "expected revision", Value: m.Revision},
 		{Label: "membership", Value: membershipText(head)},
@@ -25,7 +25,7 @@ func (c *command) retentionReceipt(m serve.Management, head colabmodel.Publicati
 	})
 }
 
-func (c *command) readRetention(catalog *colabstore.Catalog, id string) error {
+func (c *command) readRetention(catalog *spacestore.Catalog, id string) error {
 	for _, p := range catalog.Pages {
 		if p.ID != id {
 			continue
@@ -35,7 +35,7 @@ func (c *command) readRetention(catalog *colabstore.Catalog, id string) error {
 			settings = nil
 		}
 		r := listRow(p, expiryDays(settings))
-		head := colabmodel.PublicationHead{Revision: catalog.Revision, StatementHash: catalog.StatementHash}
+		head := pagemodel.PublicationHead{Revision: catalog.Revision, StatementHash: catalog.StatementHash}
 		if c.json {
 			return c.print(object{"membershipHead": head, "page": object{
 				"pageId": id, "retentionDays": r.Retention, "lastUpdateAtMs": r.Updated,
@@ -69,7 +69,7 @@ func (r listedPage) archiveText(now int64) string {
 	return mark + "in " + retentionInterval(remaining)
 }
 
-func (c *command) printRetention(r listedPage, head colabmodel.PublicationHead, now int64) error {
+func (c *command) printRetention(r listedPage, head pagemodel.PublicationHead, now int64) error {
 	const note = "Expiry never deletes your local copy."
 	policy := "forever"
 	if r.Retention != nil {

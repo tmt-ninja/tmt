@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // An agent reads a board as things and words, and writes it so. `structure.ts`
@@ -58,7 +58,7 @@ func (p place) has(at point, by float64) bool {
 }
 
 // inOrder lists the things from below to above, as they are drawn.
-func inOrder(board colabschema.Board) []item {
+func inOrder(board pageschema.Board) []item {
 	return slices.SortedFunc(maps.Values(board), func(a, b item) int {
 		return cmp.Or(cmp.Compare(text(a, "order"), text(b, "order")), cmp.Compare(text(a, "id"), text(b, "id")))
 	})
@@ -66,7 +66,7 @@ func inOrder(board colabschema.Board) []item {
 
 // Words is what an agent gets of a board: each thing without what only its
 // drawing needs, and what the pen's marks are about.
-func Words(board colabschema.Board) []map[string]any {
+func Words(board pageschema.Board) []map[string]any {
 	items := inOrder(board)
 	things, pictures := []item{}, []item{}
 	for _, i := range items {

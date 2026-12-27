@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagecheck"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 const attachmentScheme = "colab-attachment:"
@@ -168,7 +168,7 @@ func (s *Server) repairPage(ctx context.Context, id, revision string, digestWant
 	if repaired == source {
 		return nil
 	}
-	pub, err := s.owner.PrepareContent(ctx, v, s.local, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Source: repaired})
+	pub, err := s.owner.PrepareContent(ctx, v, s.local, pagemodel.NewGeneratedID(), pagedecoder.ContentEdit{Source: repaired})
 	if err != nil || pub == nil {
 		return err
 	}
@@ -178,14 +178,14 @@ func (s *Server) repairPage(ctx context.Context, id, revision string, digestWant
 	if err != nil {
 		return err
 	}
-	var out colabstore.Outcome
+	var out spacestore.Outcome
 	if json.Unmarshal(data, &out) != nil {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	if out.Status != "committed" {
 		return objectchannel.ErrStale
 	}
-	if accepted == colabstore.New {
+	if accepted == spacestore.New {
 		s.announce(ctx, pub)
 	}
 	return nil

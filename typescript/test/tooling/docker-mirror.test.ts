@@ -119,7 +119,7 @@ docker() {
   it('retries only the pull of the exact image used by Pages offline recovery', () => {
     const ci = readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');
     const job = ci.split('\n  colab-container:\n')[1].split(/\n  [a-z0-9-]+:\n/)[0];
-    const file = 'extensions/tmt-colab/scripts/container-recovery.mjs';
+    const file = 'extensions/tmt-page/scripts/container-recovery.mjs';
     const source = readFileSync(path.join(root, file), 'utf8');
     const pin = source.match(
       /\.\.\.options,\s*'(node:[^']+@sha256:[a-f0-9]{64})',\s*\.\.\.command/
@@ -162,7 +162,7 @@ docker() {
     expect(ci.match(/uses: \.\/\.github\/actions\/setup-docker-mirror/g)).toHaveLength(3);
     const recovery = ci.split('\n  colab-container:\n')[1].split(/\n  [a-z0-9-]+:\n/)[0];
     expect(recovery).toMatch(
-      /uses: \.\/\.github\/actions\/setup-docker-mirror[\s\S]*run: node extensions\/tmt-colab\/scripts\/container-recovery.mjs/
+      /uses: \.\/\.github\/actions\/setup-docker-mirror[\s\S]*run: node extensions\/tmt-page\/scripts\/container-recovery.mjs/
     );
     expect(ci).toContain('steps: *docker-e2e-steps');
     expect(ci.indexOf('Configure the hosted Docker mirror')).toBeLessThan(

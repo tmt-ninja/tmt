@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 func TestDiscardHistoryKeepsTheCurrentPageAndFreesItsHistory(t *testing.T) {
@@ -27,18 +27,18 @@ func TestDiscardHistoryKeepsTheCurrentPageAndFreesItsHistory(t *testing.T) {
 		return v
 	}
 	for i := range 6 {
-		job, err := f.PrepareContent(ctx, read(), f.local, id(100+i), colabdecoder.ContentEdit{Source: strings.Repeat(string(rune('a'+i)), 40_000)})
+		job, err := f.PrepareContent(ctx, read(), f.local, id(100+i), pagedecoder.ContentEdit{Source: strings.Repeat(string(rune('a'+i)), 40_000)})
 		check(t, err)
-		f.commit(t, job, colabstore.New)
+		f.commit(t, job, spacestore.New)
 	}
 	before := read()
 	used, err := before.Usage(f.local.ID)
 	check(t, err)
-	candidate, err := f.Decoder.RebuildContent(before.streams[f.local.ID][colabstore.Content], nil)
+	candidate, err := f.Decoder.RebuildContent(before.streams[f.local.ID][spacestore.Content], nil)
 	check(t, err)
 	check(t, f.DiscardHistory(ctx, before, f.local, 1_700_000_000_000))
 	after := read()
-	if parts := after.streams[f.local.ID][colabstore.Content]; len(parts) != 1 || !bytes.Equal(parts[0], candidate.Merged) {
+	if parts := after.streams[f.local.ID][spacestore.Content]; len(parts) != 1 || !bytes.Equal(parts[0], candidate.Merged) {
 		t.Fatal("stored checkpoint differs from the clock-preserving candidate")
 	}
 	if after.Content["html"] != before.Content["html"] || !equalMeta(after, before) {
@@ -61,9 +61,9 @@ func TestDiscardHistoryKeepsTheCurrentPageAndFreesItsHistory(t *testing.T) {
 		t.Fatal("discarded an already current page", err)
 	}
 	// The next edit lands on the rebuilt checkpoint.
-	job, err := f.PrepareContent(ctx, after, f.local, id(120), colabdecoder.ContentEdit{Source: "after"})
+	job, err := f.PrepareContent(ctx, after, f.local, id(120), pagedecoder.ContentEdit{Source: "after"})
 	check(t, err)
-	f.commit(t, job, colabstore.New)
+	f.commit(t, job, spacestore.New)
 	if read().Content["html"] != "after" {
 		t.Fatal("edit after discard")
 	}
@@ -88,12 +88,12 @@ func TestDiscardHistoryKeepsAPageOfBlocks(t *testing.T) {
 		return v
 	}
 	for i := range 4 {
-		edit := colabdecoder.ContentEdit{Structured: Object{"kind": "blocks", "action": "block.batch", "attribution": Object{"writerId": f.local.ID, "timeMs": json.Number("1700000000000")}, "body": Object{"ops": []any{
+		edit := pagedecoder.ContentEdit{Structured: Object{"kind": "blocks", "action": "block.batch", "attribution": Object{"writerId": f.local.ID, "timeMs": json.Number("1700000000000")}, "body": Object{"ops": []any{
 			Object{"op": "insert", "id": id(200 + i), "type": "paragraph", "text": strings.Repeat("x", 9000+i)},
 		}}}}
 		job, err := f.PrepareContent(ctx, read(), f.local, id(150+i), edit)
 		check(t, err)
-		f.commit(t, job, colabstore.New)
+		f.commit(t, job, spacestore.New)
 	}
 	before := read()
 	check(t, f.DiscardHistory(ctx, before, f.local, 1))
@@ -114,9 +114,9 @@ func TestCombiningWaitsForItsTriggerAndKeepsThePage(t *testing.T) {
 		return v
 	}
 	edit := func(i int) {
-		job, err := f.PrepareContent(ctx, read(), f.local, id(400+i), colabdecoder.ContentEdit{Source: strings.Repeat(string(rune('p'+i)), 600_000)})
+		job, err := f.PrepareContent(ctx, read(), f.local, id(400+i), pagedecoder.ContentEdit{Source: strings.Repeat(string(rune('p'+i)), 600_000)})
 		check(t, err)
-		f.commit(t, job, colabstore.New)
+		f.commit(t, job, spacestore.New)
 	}
 	edit(0)
 	if due := read().DueTails(f.local); len(due) > 0 {
@@ -160,9 +160,9 @@ func TestSmallEditsOfALargePageWriteOnlyTheChange(t *testing.T) {
 		return u
 	}
 	edit := func(i int, next string) {
-		job, err := f.PrepareContent(ctx, read(), f.local, id(500+i), colabdecoder.ContentEdit{Source: next})
+		job, err := f.PrepareContent(ctx, read(), f.local, id(500+i), pagedecoder.ContentEdit{Source: next})
 		check(t, err)
-		f.commit(t, job, colabstore.New)
+		f.commit(t, job, spacestore.New)
 		if read().Content["html"] != next {
 			t.Fatal("edit", i, "did not read back")
 		}
@@ -217,12 +217,12 @@ func TestAPageIsTheSameWithoutTheBlocksDeletedLongAgo(t *testing.T) {
 // When the changes cannot be combined, a write is refused with what to do.
 func TestAFullPageThatCannotBeCombinedNamesTheCommand(t *testing.T) {
 	f := setup(t)
-	f.Room = func(context.Context, string) error { return colabstore.ErrCapacity }
+	f.Room = func(context.Context, string) error { return spacestore.ErrCapacity }
 	half := strings.Repeat("a", 2<<20)
 	f.write(t, f.local, 60, half, nil)
 	before := f.read(t)
-	_, err := f.PrepareContent(t.Context(), before, f.local, id(61), colabdecoder.ContentEdit{Source: strings.Repeat("z", len(half))})
-	if !errors.Is(err, colabstore.ErrCapacity) || !strings.Contains(err.Error(), "4 MiB") || !strings.Contains(err.Error(), "tmt page compact "+id(1)) || !strings.Contains(err.Error(), "tmt page export "+id(1)) {
+	_, err := f.PrepareContent(t.Context(), before, f.local, id(61), pagedecoder.ContentEdit{Source: strings.Repeat("z", len(half))})
+	if !errors.Is(err, spacestore.ErrCapacity) || !strings.Contains(err.Error(), "4 MiB") || !strings.Contains(err.Error(), "tmt page compact "+id(1)) || !strings.Contains(err.Error(), "tmt page export "+id(1)) {
 		t.Fatal(err)
 	}
 	if f.read(t).Revision != before.Revision {

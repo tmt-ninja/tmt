@@ -1,18 +1,18 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
 	"database/sql"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"strconv"
 )
 
 type admittedDevice struct {
 	binding
-	chain *colabmodel.CertificateChain
+	chain *pagemodel.CertificateChain
 }
 
-func (s *Store) admitDevice(ctx context.Context, tx *sql.Tx, key *Keyring, c DeviceContext, page string, epoch uint64) (*colabmodel.Authority, admittedDevice, error) {
+func (s *Store) admitDevice(ctx context.Context, tx *sql.Tx, key *Keyring, c DeviceContext, page string, epoch uint64) (*pagemodel.Authority, admittedDevice, error) {
 	var empty admittedDevice
 	if _, err := c.PageKey(); err != nil {
 		return nil, empty, err
@@ -28,7 +28,7 @@ func (s *Store) admitDevice(ctx context.Context, tx *sql.Tx, key *Keyring, c Dev
 	if a.Policy.Deleted {
 		return nil, empty, ErrDenied
 	}
-	if page != colabmodel.SpaceScopePage {
+	if page != pagemodel.SpaceScopePage {
 		if a.Policy.Epoch != epoch {
 			return nil, empty, ErrStaleEpoch
 		}
@@ -65,11 +65,11 @@ func (s *Store) AdmitDevice(ctx context.Context, key *Keyring, c DeviceContext, 
 // AppendDevice keeps live admission, signed routing, replay and fork freezes
 // in the same immediate transaction. An update returns the verified writer
 // chain for live subscribers. Sync never decodes the Yjs payload.
-func (s *Store) AppendDevice(ctx context.Context, key *Keyring, c DeviceContext, e Envelope, checkpoint bool) (Accepted, *colabmodel.CertificateChain, error) {
-	if !e.valid() || e.Stream.ID != c.ID || e.Stream.Page == colabmodel.SpaceScopePage {
+func (s *Store) AppendDevice(ctx context.Context, key *Keyring, c DeviceContext, e Envelope, checkpoint bool) (Accepted, *pagemodel.CertificateChain, error) {
+	if !e.valid() || e.Stream.ID != c.ID || e.Stream.Page == pagemodel.SpaceScopePage {
 		return 0, nil, ErrInvalid
 	}
-	obj, err := colabmodel.ParseObjectBytes(e.Bytes)
+	obj, err := pagemodel.ParseObjectBytes(e.Bytes)
 	if err != nil {
 		return 0, nil, ErrInvalid
 	}
@@ -94,7 +94,7 @@ func (s *Store) AppendDevice(ctx context.Context, key *Keyring, c DeviceContext,
 	if checkpoint {
 		kind = "checkpoint"
 	}
-	expected := colabmodel.ObjectContext{Space: key.space, Page: e.Stream.Page, Epoch: e.Stream.epochKey(), Kind: kind, Namespace: string(e.Namespace), AuthorDevice: c.ID, MembershipRevision: h.Context.MembershipRevision, StreamSeq: strconv.FormatUint(e.Sequence, 10), PrevHash: e.Previous}
+	expected := pagemodel.ObjectContext{Space: key.space, Page: e.Stream.Page, Epoch: e.Stream.epochKey(), Kind: kind, Namespace: string(e.Namespace), AuthorDevice: c.ID, MembershipRevision: h.Context.MembershipRevision, StreamSeq: strconv.FormatUint(e.Sequence, 10), PrevHash: e.Previous}
 	topic, err := topicPage(ctx, tx, e.Stream.Page)
 	if err != nil {
 		return 0, nil, err
@@ -131,9 +131,9 @@ func (s *Store) AppendDevice(ctx context.Context, key *Keyring, c DeviceContext,
 // admitCitation decides whether a write may cite this revision. Who may write
 // is already decided at the head of the same log, so the citation only has to
 // hold every statement that can concern the page or its writer.
-func admitCitation(a *colabmodel.Authority, cert colabmodel.Certificate, revision string) error {
-	issued, valid := colabmodel.Decimal(cert.MembershipRevision, false)
-	cited, ok := colabmodel.Decimal(revision, false)
+func admitCitation(a *pagemodel.Authority, cert pagemodel.Certificate, revision string) error {
+	issued, valid := pagemodel.Decimal(cert.MembershipRevision, false)
+	cited, ok := pagemodel.Decimal(revision, false)
 	if !valid || !ok || cited < issued || cited > a.Head.Revision {
 		return ErrDenied
 	}
@@ -179,7 +179,7 @@ type wrapTarget struct {
 	key       [32]byte
 }
 
-func bootstrapPage(ctx context.Context, tx *sql.Tx, key *Keyring, a *colabmodel.Authority, page string, epoch, after uint64, target wrapTarget) (*Bootstrap, error) {
+func bootstrapPage(ctx context.Context, tx *sql.Tx, key *Keyring, a *pagemodel.Authority, page string, epoch, after uint64, target wrapTarget) (*Bootstrap, error) {
 	if after > a.Head.Revision {
 		return nil, ErrResync
 	}
@@ -227,12 +227,12 @@ func bootstrapPage(ctx context.Context, tx *sql.Tx, key *Keyring, a *colabmodel.
 		if len(raw) > 2048 || len(result.Wraps) >= 512 {
 			return nil, ErrCapacity
 		}
-		w, err := colabmodel.ParseWrapJSON(raw)
+		w, err := pagemodel.ParseWrapJSON(raw)
 		if err != nil || w.VerifyOwner(key.owner) != nil {
 			return nil, ErrInvalid
 		}
 		h, err := w.Header()
-		n, ok := colabmodel.Decimal(h.Epoch, false)
+		n, ok := pagemodel.Decimal(h.Epoch, false)
 		if err != nil || !ok || n > epoch || h.Space != key.space || h.Page != page || !(h.RecipientKind == "device" && h.RecipientID == target.device && h.RecipientKey == target.deviceKey || h.RecipientKind == target.kind && h.RecipientID == target.id && h.RecipientKey == target.key) {
 			return nil, ErrInvalid
 		}
@@ -258,7 +258,7 @@ func (s *Store) ManagementSigner(ctx context.Context, key *Keyring, c DeviceCont
 		return [32]byte{}, err
 	}
 	defer tx.Rollback()
-	_, b, err := s.admitDevice(ctx, tx, key, c, colabmodel.SpaceScopePage, 0)
+	_, b, err := s.admitDevice(ctx, tx, key, c, pagemodel.SpaceScopePage, 0)
 	if err != nil {
 		return [32]byte{}, err
 	}

@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"context"
@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -24,7 +24,7 @@ func storageSize(n int64) string {
 	return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/unit), ".0") + suffix
 }
 
-func storageTitle(u *colabstore.Usage) string {
+func storageTitle(u *spacestore.Usage) string {
 	if u.Title == nil {
 		return u.Page
 	}
@@ -173,7 +173,7 @@ func spaceSummary(rows []serve.CleanupPage, dry bool, uncertain error) (*spaceCl
 	freed := serve.CleanupBytes{History: new(int64)}
 	for _, r := range rows {
 		if r.Freeable["history"] > math.MaxInt64-estimate {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		estimate += r.Freeable["history"]
 		switch {
@@ -181,7 +181,7 @@ func spaceSummary(rows []serve.CleanupPage, dry bool, uncertain error) (*spaceCl
 			freed.History = nil
 		case freed.History != nil:
 			if *r.Freed.History > math.MaxInt64-*freed.History {
-				return nil, colabstore.ErrInvalid
+				return nil, spacestore.ErrInvalid
 			}
 			*freed.History += *r.Freed.History
 		}

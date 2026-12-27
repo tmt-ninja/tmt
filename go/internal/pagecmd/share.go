@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"context"
@@ -10,10 +10,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 func (c *command) share(ctx context.Context, args []string) error {
@@ -48,10 +48,10 @@ func (c *command) share(ctx context.Context, args []string) error {
 		flags[key] = value
 	}
 	operation, revision := flags["--operation-id"], flags["--expected-revision"]
-	if operation != "" && !colabmodel.ValidGeneratedID(operation) {
+	if operation != "" && !pagemodel.ValidGeneratedID(operation) {
 		return errInputInvalid
 	}
-	if _, ok := colabmodel.Decimal(revision, false); revision != "" && !ok {
+	if _, ok := pagemodel.Decimal(revision, false); revision != "" && !ok {
 		return errInputInvalid
 	}
 	args = words
@@ -65,7 +65,7 @@ func (c *command) share(ctx context.Context, args []string) error {
 		operation = newID()
 	}
 	if len(args) != 3 {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	kind, selector, mode := args[0], args[1], args[2]
 	var op string
@@ -76,11 +76,11 @@ func (c *command) share(ctx context.Context, args []string) error {
 	case "history":
 		op, levels = "page.history", []string{"current", "shared"}
 	default:
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	level := slices.Index(levels, mode)
 	if level < 0 {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	var m serve.Management
 	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
@@ -132,15 +132,15 @@ func (c *command) submitTransition(ctx context.Context, m serve.Management, desc
 	}
 	var ack struct {
 		OperationID    string
-		MembershipHead colabmodel.PublicationHead
+		MembershipHead pagemodel.PublicationHead
 		Storage        string
 	}
 	if json.Unmarshal(raw, &ack) != nil || ack.OperationID != m.ID {
 		return errors.New("COLAB_OUTCOME_UNKNOWN")
 	}
-	hash, ok := colabmodel.Binary(ack.MembershipHead.StatementHash, 32)
-	before, valid := colabmodel.Decimal(m.Revision, false)
-	after, next := colabmodel.Decimal(ack.MembershipHead.Revision, false)
+	hash, ok := pagemodel.Binary(ack.MembershipHead.StatementHash, 32)
+	before, valid := pagemodel.Decimal(m.Revision, false)
+	after, next := pagemodel.Decimal(ack.MembershipHead.Revision, false)
 	// A sharing change can also advance page epochs.
 	rotates := m.Operation == "page.share"
 	if !ok || len(hash) != 32 || !valid || !next || after <= before || !rotates && after != before+1 {
@@ -174,12 +174,12 @@ func (c *command) pagePolicy(ctx context.Context, verb string, args []string) er
 			yes = true
 		case arg == "--operation-id" && operation == "" && len(args) > 0:
 			operation, args = args[0], args[1:]
-			if !colabmodel.ValidGeneratedID(operation) {
+			if !pagemodel.ValidGeneratedID(operation) {
 				return errInputInvalid
 			}
 		case arg == "--expected-revision" && revision == "" && len(args) > 0:
 			revision, args = args[0], args[1:]
-			if _, ok := colabmodel.Decimal(revision, false); !ok {
+			if _, ok := pagemodel.Decimal(revision, false); !ok {
 				return errInputInvalid
 			}
 		case selector == "" && arg != "" && !strings.HasPrefix(arg, "-"):
@@ -217,8 +217,8 @@ func (c *command) pagePolicy(ctx context.Context, verb string, args []string) er
 			action = "retention.set"
 			fields["days"] = nil
 			if days != "forever" {
-				n, ok := colabmodel.Decimal(days, false)
-				if !ok || n > colabmodel.MaxTimestamp {
+				n, ok := pagemodel.Decimal(days, false)
+				if !ok || n > pagemodel.MaxTimestamp {
 					return says(errInputInvalid, "The retention was not changed: give a whole number of days, 1 day or more, or forever.")
 				}
 				fields["days"] = n
@@ -234,10 +234,10 @@ func (c *command) pagePolicy(ctx context.Context, verb string, args []string) er
 			}
 			a := snap.Authority
 			if a.PublicationHead().Revision != revision {
-				return colabstore.ErrConflict
+				return spacestore.ErrConflict
 			}
 			if a.Policy.Archived == (verb == "archive") {
-				unchanged = object{"pageId": id, "changed": false, "membershipHead": colabmodel.PublicationHead{Revision: revision, StatementHash: base64.RawURLEncoding.EncodeToString(a.Head.Hash[:])}}
+				unchanged = object{"pageId": id, "changed": false, "membershipHead": pagemodel.PublicationHead{Revision: revision, StatementHash: base64.RawURLEncoding.EncodeToString(a.Head.Hash[:])}}
 				return nil
 			}
 		}
@@ -276,12 +276,12 @@ func (c *command) pagePolicy(ctx context.Context, verb string, args []string) er
 // prints the new seed, inside the reader link's fragment.
 func (c *command) shareLink(ctx context.Context, args []string, flags map[string]string, yes bool) error {
 	if len(args) < 2 {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	verb, selector, args := args[0], args[1], args[2:]
 	if verb == "ls" || verb == "list" {
 		if len(args) != 0 || yes || len(flags) != 0 {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 		return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
 			id, err := resolvePage(ctx, o, selector)
@@ -304,18 +304,18 @@ func (c *command) shareLink(ctx context.Context, args []string, flags map[string
 			return errInputInvalid
 		}
 	case "remove", "reset":
-		if len(args) != 1 || !colabmodel.ValidGeneratedID(args[0]) || role != "" || verb == "remove" && (linkID != "" || flags["--seed-file"] != "") {
+		if len(args) != 1 || !pagemodel.ValidGeneratedID(args[0]) || role != "" || verb == "remove" && (linkID != "" || flags["--seed-file"] != "") {
 			return errInputInvalid
 		}
 		link = args[0]
 	default:
 		return errInputInvalid
 	}
-	if linkID != "" && !colabmodel.ValidGeneratedID(linkID) {
+	if linkID != "" && !pagemodel.ValidGeneratedID(linkID) {
 		return errInputInvalid
 	}
 	op, revision := flags["--operation-id"], flags["--expected-revision"]
-	expected, _ := colabmodel.Decimal(revision, false)
+	expected, _ := pagemodel.Decimal(revision, false)
 	frozen := revision != "" && op != ""
 	if op == "" {
 		op = newID()
@@ -340,9 +340,9 @@ func (c *command) shareLink(ctx context.Context, args []string, flags map[string
 			// A revoked grant has no live role. Only an older frozen retry
 			// may use its last assigned role to reconstruct the receipt digest.
 			grants := snap.Authority.PagePrincipals("link")
-			index := slices.IndexFunc(grants, func(g colabmodel.PagePrincipal) bool { return g.ID == link })
+			index := slices.IndexFunc(grants, func(g pagemodel.PagePrincipal) bool { return g.ID == link })
 			if index < 0 || grants[index].Revoked && (!frozen || expected >= snap.Authority.Head.Revision) {
-				return says(colabstore.ErrInvalid, "The page has no link %q that still works, so nothing was changed. tmt page share link ls PAGE lists its links.", link)
+				return says(spacestore.ErrInvalid, "The page has no link %q that still works, so nothing was changed. tmt page share link ls PAGE lists its links.", link)
 			}
 			pages, role = grants[index].Pages, grants[index].Role
 		}
@@ -391,7 +391,7 @@ func (c *command) shareLink(ctx context.Context, args []string, flags map[string
 	}
 	var ack struct {
 		OperationID    string
-		MembershipHead colabmodel.PublicationHead
+		MembershipHead pagemodel.PublicationHead
 	}
 	if json.Unmarshal(raw, &ack) != nil || ack.OperationID != m.ID {
 		return errors.New("COLAB_OUTCOME_UNKNOWN")
@@ -460,7 +460,7 @@ func (c *command) linkSeed(path string) (string, error) {
 	}
 	defer clear(raw)
 	value := strings.TrimRight(string(raw), "\r\n")
-	decoded, ok := colabmodel.Binary(value, 32)
+	decoded, ok := pagemodel.Binary(value, 32)
 	defer clear(decoded)
 	if !ok || len(decoded) != 32 {
 		return "", fmt.Errorf("%w: Seed must be canonical base64url seed32.", errInputInvalid)

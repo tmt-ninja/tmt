@@ -1,15 +1,15 @@
-package colabstore
+package spacestore
 
 import (
 	"errors"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 func TestACitationMustHoldEveryStatementThatConcernsThePage(t *testing.T) {
-	a := &colabmodel.Authority{Head: colabmodel.StatementHead{Revision: 300}, PageHead: colabmodel.StatementHead{Revision: 42}}
-	cert := colabmodel.Certificate{MembershipRevision: "43"}
+	a := &pagemodel.Authority{Head: pagemodel.StatementHead{Revision: 300}, PageHead: pagemodel.StatementHead{Revision: 42}}
+	cert := pagemodel.Certificate{MembershipRevision: "43"}
 	for _, c := range []struct {
 		name, cited string
 		pageHead    uint64

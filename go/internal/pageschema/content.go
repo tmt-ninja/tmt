@@ -1,6 +1,6 @@
-package colabschema
+package pageschema
 
-import "github.com/tmt-ninja/tmt/go/internal/colabmodel"
+import "github.com/tmt-ninja/tmt/go/internal/pagemodel"
 
 // MaxStateBytes bounds a page's decoded state and its projected source.
 const MaxStateBytes = 24 * 1024 * 1024
@@ -77,7 +77,7 @@ func ValidMetaValue(key string, value any) bool {
 		}
 		agent, ok := recipient["agentId"].(string)
 		_, machine := generatedProjectionID(recipient["machineId"])
-		return ok && machine && colabmodel.ValidCoreID(agent)
+		return ok && machine && pagemodel.ValidCoreID(agent)
 	case "creator":
 		return validCreator(value)
 	case "questions":
@@ -86,7 +86,7 @@ func ValidMetaValue(key string, value any) bool {
 		return validTemplateMetadata(key, value)
 	case "attachments":
 		raw, ok := marshalProjection(value)
-		return ok && colabmodel.ValidDocumentAttachments(raw)
+		return ok && pagemodel.ValidDocumentAttachments(raw)
 	case "layout":
 		return value == "column" || value == "full" || value == "canvas"
 	case "layoutReason":

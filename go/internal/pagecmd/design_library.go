@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -109,19 +109,19 @@ func (c *command) proposeLibrary(ctx context.Context, name, spec string, flags [
 		proposal.Proposer = *publisher
 	}
 	operation := newID()
-	out, err := serve.Edit(ctx, c.root, c.exe, system.id, operation, func(v *page.View) (colabdecoder.ContentEdit, error) {
-		var edit colabdecoder.ContentEdit
+	out, err := serve.Edit(ctx, c.root, c.exe, system.id, operation, func(v *page.View) (pagedecoder.ContentEdit, error) {
+		var edit pagedecoder.ContentEdit
 		source, ok := v.Content["html"].(string)
 		meta, _ := v.Content["meta"].(object)
 		if !ok || meta["pageType"] == "blocks" {
-			return edit, colabstore.ErrInvalid
+			return edit, spacestore.ErrInvalid
 		}
 		next, err := withProposal(source, proposal)
 		if err != nil {
 			return edit, err
 		}
 		if len(next) > 2<<20 {
-			return edit, colabstore.ErrCapacity
+			return edit, spacestore.ErrCapacity
 		}
 		edit.Source, edit.PublisherAgent = next, publisher
 		return edit, nil

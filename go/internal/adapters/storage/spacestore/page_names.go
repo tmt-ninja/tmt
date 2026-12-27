@@ -1,11 +1,11 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
 	"strconv"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 const (
@@ -64,7 +64,7 @@ func (r *Reading) NamedPages(ctx context.Context, selector string) (*NamedPages,
 		if err := rows.Scan(&p.ID, &p.WorkNumber); err != nil {
 			return nil, err
 		}
-		if !colabmodel.ValidGeneratedID(p.ID) {
+		if !pagemodel.ValidGeneratedID(p.ID) {
 			return nil, ErrInvalid
 		}
 		out.Pages = append(out.Pages, p)

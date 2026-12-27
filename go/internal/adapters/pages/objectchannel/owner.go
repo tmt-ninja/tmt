@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
-	model "github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	wire "github.com/tmt-ninja/tmt/go/internal/extobjects"
 	"github.com/tmt-ninja/tmt/go/internal/extobjects/carrier"
+	model "github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // Owner is the extension socket's generation slot. Serve handles the

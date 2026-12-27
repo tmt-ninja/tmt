@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 const space, page, now = "space", "10000000-0000-4000-8000-000000000001", uint64(1_900_000_000_000)
@@ -67,7 +67,7 @@ func parts(texts ...string) map[string][]byte {
 	return out
 }
 
-func load(t testing.TB, s *Store, id string) *colabpage.Page {
+func load(t testing.TB, s *Store, id string) *pagerecord.Page {
 	t.Helper()
 	p, err := s.Load(t.Context(), id)
 	must(t, err)
@@ -75,14 +75,14 @@ func load(t testing.TB, s *Store, id string) *colabpage.Page {
 }
 
 // store saves one step that nobody in particular made.
-func store(t testing.TB, s *Store, p *colabpage.Page, at uint64, step colabpage.Step) {
+func store(t testing.TB, s *Store, p *pagerecord.Page, at uint64, step pagerecord.Step) {
 	t.Helper()
 	step.Change.Revision, step.Change.At = p.Revision+1, at
-	must(t, s.Save(t.Context(), p, []*colabpage.Step{&step}))
+	must(t, s.Save(t.Context(), p, []*pagerecord.Step{&step}))
 }
 
-func trash(root string, until uint64, text string) *colabpage.Trashed {
-	return &colabpage.Trashed{HiddenBlock: colabschema.HiddenBlock{Root: root, Until: until}, Value: block(text)}
+func trash(root string, until uint64, text string) *pagerecord.Trashed {
+	return &pagerecord.Trashed{HiddenBlock: pageschema.HiddenBlock{Root: root, Until: until}, Value: block(text)}
 }
 
 // files are the store's files as they lie on the disk.
@@ -117,9 +117,9 @@ func TestASaveWaitsForTheDisk(t *testing.T) {
 func TestNothingReadableIsStored(t *testing.T) {
 	root := newRoot(t)
 	s := openAt(t, root)
-	must(t, s.Create(t.Context(), page, now, parts("Visible words"), map[string]*colabpage.Trashed{"gone": trash("gone", now+colabpage.KeptFor, "Deleted words")}))
+	must(t, s.Create(t.Context(), page, now, parts("Visible words"), map[string]*pagerecord.Trashed{"gone": trash("gone", now+pagerecord.KeptFor, "Deleted words")}))
 	p := load(t, s, page)
-	store(t, s, p, now, colabpage.Step{Change: colabpage.Change{Value: []byte(`{"ops":"Changed words"}`)}, Versions: []colabpage.Version{{ID: "block-0", Value: block("Earlier words"), Who: colabpage.Who{Name: "Somebody"}}}})
+	store(t, s, p, now, pagerecord.Step{Change: pagerecord.Change{Value: []byte(`{"ops":"Changed words"}`)}, Versions: []pagerecord.Version{{ID: "block-0", Value: block("Earlier words"), Who: pagerecord.Who{Name: "Somebody"}}}})
 	raw := files(t, root)
 	for _, word := range []string{"words", "Somebody", "Visible", "Deleted", "Changed", "Earlier", "Secret", "title", "paragraph"} {
 		if bytes.Contains(raw, []byte(word)) {
@@ -176,7 +176,7 @@ func TestARowOpensOnlyInItsPlace(t *testing.T) {
 			for _, id := range []string{page, other} {
 				must(t, s.Create(t.Context(), id, now, parts("One", "Two"), nil))
 			}
-			store(t, s, load(t, s, page), now, colabpage.Step{Change: colabpage.Change{Value: []byte(`{}`)}, Trash: map[string]*colabpage.Trashed{"gone": {HiddenBlock: colabschema.HiddenBlock{Root: "gone", Until: now + 10}, Value: block("Gone"), Who: colabpage.Who{Name: "One"}}}, Versions: []colabpage.Version{{ID: "block-0", Value: block("Old"), Who: colabpage.Who{Name: "Two"}}}})
+			store(t, s, load(t, s, page), now, pagerecord.Step{Change: pagerecord.Change{Value: []byte(`{}`)}, Trash: map[string]*pagerecord.Trashed{"gone": {HiddenBlock: pageschema.HiddenBlock{Root: "gone", Until: now + 10}, Value: block("Gone"), Who: pagerecord.Who{Name: "One"}}}, Versions: []pagerecord.Version{{ID: "block-0", Value: block("Old"), Who: pagerecord.Who{Name: "Two"}}}})
 			everything := func() error {
 				p, err := s.Load(t.Context(), page)
 				if err != nil {
@@ -205,21 +205,21 @@ func TestARowOpensOnlyInItsPlace(t *testing.T) {
 func TestRemovedRowsLeaveNoBytes(t *testing.T) {
 	root := newRoot(t)
 	s := openAt(t, root)
-	gone := map[string]*colabpage.Trashed{}
+	gone := map[string]*pagerecord.Trashed{}
 	for n := range 300 {
 		gone[fmt.Sprint("gone-", n)] = trash(fmt.Sprint("gone-", n), now+uint64(n%2), strings.Repeat("Deleted words ", 1+n%90))
 	}
 	gone["asked"] = trash("asked", 0, "Asked for")
-	must(t, s.Create(t.Context(), page, now-colabpage.KeptFor, parts("Visible words"), gone))
+	must(t, s.Create(t.Context(), page, now-pagerecord.KeptFor, parts("Visible words"), gone))
 	p := load(t, s, page)
 	for n := range 60 {
-		store(t, s, p, now-colabpage.KeptFor+uint64(n%2), colabpage.Step{Change: colabpage.Change{Value: block("Changed words")}, Versions: []colabpage.Version{{ID: "block-0", Value: block(strings.Repeat("Earlier words ", 1+n))}}})
+		store(t, s, p, now-pagerecord.KeptFor+uint64(n%2), pagerecord.Step{Change: pagerecord.Change{Value: block("Changed words")}, Versions: []pagerecord.Version{{ID: "block-0", Value: block(strings.Repeat("Earlier words ", 1+n))}}})
 	}
 	sealed := map[string][][]byte{}
 	for table, old := range map[string]string{"trash": "until<?", "versions": "at<?", "changes": "at<?"} {
 		than := int64(now + 1)
 		if table != "trash" {
-			than = int64(now + 1 - colabpage.KeptFor)
+			than = int64(now + 1 - pagerecord.KeptFor)
 		}
 		rows, err := s.db.QueryContext(t.Context(), "SELECT value FROM "+table+" WHERE "+old, than)
 		must(t, err)
@@ -521,7 +521,7 @@ func TestABackupNeedsItsKey(t *testing.T) {
 // no other with it.
 func TestSavesTogetherStandAlone(t *testing.T) {
 	s := openAt(t, newRoot(t))
-	pages := make([]*colabpage.Page, 12)
+	pages := make([]*pagerecord.Page, 12)
 	for i := range pages {
 		id := fmt.Sprintf("10000000-0000-4000-8000-%012d", i)
 		must(t, s.Create(t.Context(), id, now, parts("0"), nil))
@@ -534,8 +534,8 @@ func TestSavesTogetherStandAlone(t *testing.T) {
 	release := holdSaves(s)
 	for i, p := range pages {
 		go func() {
-			err := s.Save(t.Context(), p, []*colabpage.Step{{Change: colabpage.Change{Revision: 2, At: now}, Parts: map[string][]byte{"block-0": block(fmt.Sprint(i))}}})
-			if errors.Is(err, colabpage.ErrNotOwner) == (i%4 == 0) {
+			err := s.Save(t.Context(), p, []*pagerecord.Step{{Change: pagerecord.Change{Revision: 2, At: now}, Parts: map[string][]byte{"block-0": block(fmt.Sprint(i))}}})
+			if errors.Is(err, pagerecord.ErrNotOwner) == (i%4 == 0) {
 				err = nil
 			} else {
 				err = fmt.Errorf("page %d: %v", i, err)
@@ -593,8 +593,8 @@ func TestOnlyTheBoardsHaveFiles(t *testing.T) {
 func TestAStoreFromBeforeTheNamesGoesOn(t *testing.T) {
 	root := newRoot(t)
 	s := openAt(t, root)
-	must(t, s.Create(t.Context(), page, now, parts("One"), map[string]*colabpage.Trashed{"gone": trash("gone", now+10, "Gone")}))
-	store(t, s, load(t, s, page), now, colabpage.Step{Versions: []colabpage.Version{{ID: "block-0", Value: block("Old")}}})
+	must(t, s.Create(t.Context(), page, now, parts("One"), map[string]*pagerecord.Trashed{"gone": trash("gone", now+10, "Gone")}))
+	store(t, s, load(t, s, page), now, pagerecord.Step{Versions: []pagerecord.Version{{ID: "block-0", Value: block("Old")}}})
 	tables := func() (sql string) {
 		must(t, s.db.QueryRowContext(t.Context(), "SELECT group_concat(sql,char(10)) FROM (SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name)").Scan(&sql))
 		return sql
@@ -608,12 +608,12 @@ func TestAStoreFromBeforeTheNamesGoesOn(t *testing.T) {
 		t.Fatal(got)
 	}
 	p := load(t, s, page)
-	store(t, s, p, now, colabpage.Step{Versions: []colabpage.Version{{ID: "block-0", Value: block("Newer"), Who: colabpage.Who{Name: "One", Agent: true}}}})
+	store(t, s, p, now, pagerecord.Step{Versions: []pagerecord.Version{{ID: "block-0", Value: block("Newer"), Who: pagerecord.Who{Name: "One", Agent: true}}}})
 	gone, err := s.Trash(t.Context(), p, now)
 	must(t, err)
 	list, err := s.Versions(t.Context(), p, "block-0", now)
 	must(t, err)
-	if len(gone) != 1 || gone["gone"].Who != (colabpage.Who{}) || len(list) != 2 || list[0].Who != (colabpage.Who{Name: "One", Agent: true}) || list[1].Who != (colabpage.Who{}) {
+	if len(gone) != 1 || gone["gone"].Who != (pagerecord.Who{}) || len(list) != 2 || list[0].Who != (pagerecord.Who{Name: "One", Agent: true}) || list[1].Who != (pagerecord.Who{}) {
 		t.Fatal(gone, list)
 	}
 }
@@ -647,17 +647,17 @@ func TestAfterManyChangesNothingRemovedIsLeft(t *testing.T) {
 	for n := range 800 {
 		at += uint64(r.Intn(2 * 3600 * 1000))
 		id := fmt.Sprint("b", r.Intn(60))
-		step := colabpage.Step{Change: colabpage.Change{Value: block(strings.Repeat("c", r.Intn(300)))}, KeepFrom: uint64(max(0, n-100))}
+		step := pagerecord.Step{Change: pagerecord.Change{Value: block(strings.Repeat("c", r.Intn(300)))}, KeepFrom: uint64(max(0, n-100))}
 		if live[id] {
-			step.Parts, step.Trash = map[string][]byte{id: nil}, map[string]*colabpage.Trashed{id: trash(id, at+colabpage.KeptFor, strings.Repeat("t", r.Intn(6000)))}
+			step.Parts, step.Trash = map[string][]byte{id: nil}, map[string]*pagerecord.Trashed{id: trash(id, at+pagerecord.KeptFor, strings.Repeat("t", r.Intn(6000)))}
 		} else {
-			step.Parts, step.Trash = map[string][]byte{id: block(strings.Repeat("p", r.Intn(6000)))}, map[string]*colabpage.Trashed{id: nil}
-			step.Versions = []colabpage.Version{{ID: id, Value: block(strings.Repeat("v", r.Intn(6000)))}}
+			step.Parts, step.Trash = map[string][]byte{id: block(strings.Repeat("p", r.Intn(6000)))}, map[string]*pagerecord.Trashed{id: nil}
+			step.Versions = []pagerecord.Version{{ID: id, Value: block(strings.Repeat("v", r.Intn(6000)))}}
 		}
 		live[id] = !live[id]
 		store(t, s, p, at, step)
 		if n%200 == 199 {
-			rows, err := s.db.QueryContext(t.Context(), "SELECT value FROM trash WHERE until<?1 UNION ALL SELECT value FROM versions WHERE at<?1-?2", int64(at), int64(colabpage.KeptFor))
+			rows, err := s.db.QueryContext(t.Context(), "SELECT value FROM trash WHERE until<?1 UNION ALL SELECT value FROM versions WHERE at<?1-?2", int64(at), int64(pagerecord.KeptFor))
 			must(t, err)
 			for rows.Next() {
 				var value []byte
@@ -685,7 +685,7 @@ func TestAfterManyChangesNothingRemovedIsLeft(t *testing.T) {
 func TestAnInterruptedRemovalIsFinished(t *testing.T) {
 	root := newRoot(t)
 	s := openAt(t, root)
-	must(t, s.Create(t.Context(), page, now, parts("One"), map[string]*colabpage.Trashed{"gone": trash("gone", now, strings.Repeat("Gone", 2000))}))
+	must(t, s.Create(t.Context(), page, now, parts("One"), map[string]*pagerecord.Trashed{"gone": trash("gone", now, strings.Repeat("Gone", 2000))}))
 	var value []byte
 	must(t, s.db.QueryRowContext(t.Context(), "SELECT value FROM trash").Scan(&value))
 	_, err := s.db.ExecContext(t.Context(), "BEGIN; DELETE FROM trash; UPDATE store SET removed=1; COMMIT")
@@ -704,16 +704,16 @@ func BenchmarkExpire(b *testing.B) {
 		b.Run(fmt.Sprint(size, "MB"), func(b *testing.B) {
 			s := openAt(b, newRoot(b))
 			for n := range size / 4 {
-				kept := map[string]*colabpage.Trashed{}
+				kept := map[string]*pagerecord.Trashed{}
 				for i := range 1000 {
-					kept[fmt.Sprint(i)] = trash("r", now+colabpage.KeptFor, strings.Repeat("t", 3900))
+					kept[fmt.Sprint(i)] = trash("r", now+pagerecord.KeptFor, strings.Repeat("t", 3900))
 				}
 				must(b, s.Create(b.Context(), fmt.Sprint(n), now, parts("One"), kept))
 			}
 			must(b, s.Create(b.Context(), page, now, parts("One"), nil))
 			p := load(b, s, page)
 			for b.Loop() {
-				store(b, s, p, now, colabpage.Step{Trash: map[string]*colabpage.Trashed{"one": trash("one", now, "t")}})
+				store(b, s, p, now, pagerecord.Step{Trash: map[string]*pagerecord.Trashed{"one": trash("one", now, "t")}})
 				must(b, s.Expire(b.Context(), now+1))
 			}
 		})
@@ -771,7 +771,7 @@ func TestAMarkTakesNoNewVersion(t *testing.T) {
 	if got := s.Kept(load(t, s, page)); got != want || marks[page] != want || tables() != 1 || pragma(t, s, "user_version") != version {
 		t.Fatal(got, marks)
 	}
-	if err = s.Keep(t.Context(), p, want); !errors.Is(err, colabpage.ErrNotOwner) {
+	if err = s.Keep(t.Context(), p, want); !errors.Is(err, pagerecord.ErrNotOwner) {
 		t.Fatal("a former owner marked the board", err)
 	}
 	must(t, s.Delete(t.Context(), page))

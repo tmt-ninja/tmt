@@ -1,6 +1,6 @@
 //go:build linux
 
-package colabdecoder
+package pagedecoder
 
 import (
 	"errors"

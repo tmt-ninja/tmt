@@ -17,11 +17,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"modernc.org/sqlite"
 )
 
@@ -111,7 +111,7 @@ func openBench(b *testing.B, fixture string) *benchServe {
 	copyRoot(b, fixture, root)
 	// Kept pages may have an older schema. Its migration is not measured, and
 	// opens connections of its own.
-	store, err := colabstore.Open(b.Context(), root, nil)
+	store, err := spacestore.Open(b.Context(), root, nil)
 	must(b, err)
 	must(b, store.Close())
 	return serveBench(b, root)
@@ -138,11 +138,11 @@ func runDecoder() int {
 	input := heldInput()
 	record, err := os.OpenFile(os.Args[0]+".io", os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
-		return colabdecoder.RunChild(os.Args[2:], input, os.Stdout, os.Stderr)
+		return pagedecoder.RunChild(os.Args[2:], input, os.Stdout, os.Stderr)
 	}
 	defer record.Close()
 	in, out := &counter{Reader: input}, &counter{Writer: os.Stdout}
-	code := colabdecoder.RunChild(os.Args[2:], in, out, os.Stderr)
+	code := pagedecoder.RunChild(os.Args[2:], in, out, os.Stderr)
 	fmt.Fprintln(record, in.n+out.n)
 	return code
 }
@@ -300,7 +300,7 @@ func benchRestart(b *testing.B, s *benchServe) {
 	s.measure(b, func() {
 		s.writer.Lock()
 		defer s.writer.Unlock()
-		decoder, err := colabdecoder.NewOwner(s.program)
+		decoder, err := pagedecoder.NewOwner(s.program)
 		must(b, err)
 		must(b, decoder.SetDeadline(time.Minute))
 		first := page.Owner{Store: s.owner.Store, Key: s.owner.Key, Decoder: decoder}
@@ -362,7 +362,7 @@ func benchAnswer(b *testing.B, s *benchServe) {
 		// Past the prepared ones an answer is one the page already has.
 		body := answers[seq%len(answers)]
 		seq++
-		obj, err := colabmodel.SealObject(colabmodel.ObjectContext{Space: s.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: "own", AuthorDevice: id(4), MembershipRevision: number(snap.Authority.Head.Revision), StreamSeq: fmt.Sprint(seq), PrevHash: previous}, snap.Secret, [32]byte{4}, body)
+		obj, err := pagemodel.SealObject(pagemodel.ObjectContext{Space: s.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: "own", AuthorDevice: id(4), MembershipRevision: number(snap.Authority.Head.Revision), StreamSeq: fmt.Sprint(seq), PrevHash: previous}, snap.Secret, [32]byte{4}, body)
 		must(b, err)
 		previous, err = obj.Hash()
 		must(b, err)
@@ -395,7 +395,7 @@ func (s *benchServe) answers(b *testing.B) [][]byte {
 			{Root: "threads", Key: id(41000+n) + ":1", Value: record("thread", object{"threadId": id(41000 + n), "anchor": nil, "resolved": false})},
 			{Root: "messages", Key: id(40000+n) + ":1", Value: record("comment", object{"messageId": id(40000 + n), "thread": object{"writer": id(4), "id": id(41000 + n)}, "questionId": id(20000 + n%benchQuestions), "body": fmt.Sprint("answer ", n)})},
 		})
-		decoded, err := s.owner.Decoder.Decode(colabdecoder.Batch{Namespace: "own", Updates: updates, Records: raw}, nil)
+		decoded, err := s.owner.Decoder.Decode(pagedecoder.Batch{Namespace: "own", Updates: updates, Records: raw}, nil)
 		must(b, err)
 		updates = append(updates, decoded.Merged)
 	}
@@ -495,7 +495,7 @@ func (s *benchServe) fill(b *testing.B, spec benchPage) {
 		return text.String()
 	}
 	batches := 0
-	write := func(ops []any, files *colabmodel.DocumentAttachmentChange) {
+	write := func(ops []any, files *pagemodel.DocumentAttachmentChange) {
 		b.Helper()
 		batches++
 		v, err := s.owner.Read(b.Context(), id(1))
@@ -507,7 +507,7 @@ func (s *benchServe) fill(b *testing.B, spec benchPage) {
 		edit, err := structuredEdit(f)
 		must(b, err)
 		attribute(edit.Structured, s.local.ID)
-		edit.Receipt = &colabschema.BlockReceipt{}
+		edit.Receipt = &pageschema.BlockReceipt{}
 		pub, err := s.owner.PrepareContent(b.Context(), v, s.local, id(1000+batches), edit)
 		must(b, err)
 		_, _, err = s.owner.Commit(b.Context(), pub)
@@ -553,22 +553,22 @@ func (s *benchServe) fill(b *testing.B, spec benchPage) {
 
 // images publishes each image's creation proof, then returns the list change
 // and the blocks that show them. Their bytes never existed.
-func (s *benchServe) images(b *testing.B) (colabmodel.DocumentAttachmentChange, []any) {
+func (s *benchServe) images(b *testing.B) (pagemodel.DocumentAttachmentChange, []any) {
 	b.Helper()
-	var change colabmodel.DocumentAttachmentChange
+	var change pagemodel.DocumentAttachmentChange
 	var records []page.Record
 	var ops []any
 	v, err := s.owner.Read(b.Context(), id(1))
 	must(b, err)
 	_, head := v.ReadHead()
 	for i := range benchImages {
-		d := colabmodel.AttachmentDescriptor{Version: 1, AttachmentID: id(30000 + i), Space: s.Space(), Page: id(1), Epoch: "1", Namespace: "content",
+		d := pagemodel.AttachmentDescriptor{Version: 1, AttachmentID: id(30000 + i), Space: s.Space(), Page: id(1), Epoch: "1", Namespace: "content",
 			ObjectID: strings.Repeat("a", 64), AuthorDevice: s.local.ID, MembershipRevision: head.Revision,
-			Source:       colabmodel.AttachmentSource{Kind: "document", SourceDigest: fmt.Sprintf("%x", sha256.Sum256(nil))},
+			Source:       pagemodel.AttachmentSource{Kind: "document", SourceDigest: fmt.Sprintf("%x", sha256.Sum256(nil))},
 			EnvelopeHash: strings.Repeat("c", 64), Signature: encode(bytes.Repeat([]byte{1}, 64)), PayloadSHA256: strings.Repeat("d", 64), PayloadBytes: "10", PlaintextBytes: "5", Filename: "a.png", MediaType: "image/png"}
 		hash, err := d.Hash()
 		must(b, err)
-		proof := colabmodel.AttachmentPublication{Version: 1, Kind: "attachment-publication", SpaceID: d.Space, PageID: d.Page, Epoch: d.Epoch, SenderDevice: d.AuthorDevice, MembershipRevision: d.MembershipRevision, AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", hash), Source: d.Source, BaseRevision: v.Revision}
+		proof := pagemodel.AttachmentPublication{Version: 1, Kind: "attachment-publication", SpaceID: d.Space, PageID: d.Page, Epoch: d.Epoch, SenderDevice: d.AuthorDevice, MembershipRevision: d.MembershipRevision, AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", hash), Source: d.Source, BaseRevision: v.Revision}
 		var value object
 		must(b, json.Unmarshal(wire(b, proof), &value))
 		records = append(records, page.Record{Root: "intents", Key: d.AttachmentID, Value: value})

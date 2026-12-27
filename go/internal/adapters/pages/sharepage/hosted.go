@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // HostedLimit bounds the content admitted by both ends of a hosted share.
@@ -13,7 +13,7 @@ const HostedLimit = 4 << 20
 // HostedBytes counts a publication before any bytes are sent. A descriptor
 // is only known after upload, so every file gets the same allowance.
 func HostedBytes(meta, blocks map[string]any, files int) (int, error) {
-	if files < 0 || files > colabmodel.DocumentAttachments {
+	if files < 0 || files > pagemodel.DocumentAttachments {
 		return 0, ErrInvalid
 	}
 	meta = maps.Clone(meta)
@@ -22,7 +22,7 @@ func HostedBytes(meta, blocks map[string]any, files int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	n := len(raw) + files*colabmodel.AttachmentDescriptorBytes
+	n := len(raw) + files*pagemodel.AttachmentDescriptorBytes
 	for id, b := range blocks {
 		value, err := json.Marshal(b)
 		if err != nil {

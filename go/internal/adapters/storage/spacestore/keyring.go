@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -148,8 +148,8 @@ func readKeyring(dir *os.File) (*Keyring, error) {
 		return nil, ErrInvalidOwnerKey
 	}
 	key := &Keyring{seed: [ed25519.SeedSize]byte(raw)}
-	key.owner = colabmodel.SigningPublicKey(key.seed)
-	key.space, err = colabmodel.SpaceID(key.owner)
+	key.owner = pagemodel.SigningPublicKey(key.seed)
+	key.space, err = pagemodel.SpaceID(key.owner)
 	if err != nil {
 		key.Close()
 		return nil, ErrInvalidOwnerKey
@@ -166,26 +166,26 @@ func (k *Keyring) Close() {
 func (k *Keyring) SpaceID() string       { return k.space }
 func (k *Keyring) OwnerPublic() [32]byte { return k.owner }
 
-func (k *Keyring) SignStatement(previous *colabmodel.StatementHead, op string, payload []byte) (*colabmodel.StatementEnvelope, error) {
+func (k *Keyring) SignStatement(previous *pagemodel.StatementHead, op string, payload []byte) (*pagemodel.StatementEnvelope, error) {
 	if k.closed {
 		return nil, os.ErrClosed
 	}
-	return colabmodel.SignStatement(k.space, previous, op, payload, k.seed)
+	return pagemodel.SignStatement(k.space, previous, op, payload, k.seed)
 }
 
-func (k *Keyring) SealWrap(header colabmodel.WrapHeader, secret [32]byte) (*colabmodel.WrapEnvelope, error) {
+func (k *Keyring) SealWrap(header pagemodel.WrapHeader, secret [32]byte) (*pagemodel.WrapEnvelope, error) {
 	if k.closed {
 		return nil, os.ErrClosed
 	}
-	return colabmodel.SealWrap(header, secret, k.seed)
+	return pagemodel.SealWrap(header, secret, k.seed)
 }
 
 // ManagementMember derives the stable owner-local management principal.
-func (k *Keyring) ManagementMember() (colabmodel.OwnerMember, error) {
+func (k *Keyring) ManagementMember() (pagemodel.OwnerMember, error) {
 	if k.closed {
-		return colabmodel.OwnerMember{}, os.ErrClosed
+		return pagemodel.OwnerMember{}, os.ErrClosed
 	}
-	return colabmodel.ManagementMember(k.seed, k.space)
+	return pagemodel.ManagementMember(k.seed, k.space)
 }
 
 // AdoptServeLock accepts the previous process's open description only

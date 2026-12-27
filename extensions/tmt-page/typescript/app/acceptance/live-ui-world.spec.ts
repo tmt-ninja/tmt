@@ -7,8 +7,8 @@ import { AcceptanceWorld } from './harness/world.js';
 
 // The command a member runs (#9597), started as they start it, twice at the same time.
 const repository = path.resolve('../../../..');
-const appPath = 'extensions/tmt-colab/typescript/app';
-const script = path.join(repository, 'extensions/tmt-colab/scripts/live-ui.mjs');
+const appPath = 'extensions/tmt-page/typescript/app';
+const script = path.join(repository, 'extensions/tmt-page/scripts/live-ui.mjs');
 
 const running = new Set<Command>();
 /** A test that times out leaves no command: each one ends its own world. */

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // BenchmarkPageGrowth runs the operations of BenchmarkPagePath on one page
@@ -105,7 +105,7 @@ func (s *benchServe) grow(b *testing.B, n int, ops func(blocks object) []any) {
 	edit, err := structuredEdit(frame{Type: "blocks", Ops: wire(b, ops(v.Content["blocks"].(object)))})
 	must(b, err)
 	attribute(edit.Structured, s.local.ID)
-	edit.Receipt = &colabschema.BlockReceipt{}
+	edit.Receipt = &pageschema.BlockReceipt{}
 	pub, err := s.owner.PrepareContent(b.Context(), v, s.local, id(600000+n), edit)
 	must(b, err)
 	_, _, err = s.owner.Commit(b.Context(), pub)

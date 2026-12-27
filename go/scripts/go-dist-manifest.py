@@ -60,7 +60,7 @@ def main():
             planned = sorted(asset["path"] for asset in artifact.get("assets", []))
             if release["app_name"] in ("tmt-ops", "tmt-digest", "tmt-page"):
                 # Resolve against the checked-out cut, not the tooling checkout.
-                source_dir = "tmt-colab" if release["app_name"] == "tmt-page" else release["app_name"]
+                source_dir = release["app_name"]
                 skills = Path("extensions") / source_dir / "skills"
                 if "skills" not in planned or not skills.is_dir():
                     fail("Missing extension skills inventory")

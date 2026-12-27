@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // only returns the server's one peer.
@@ -262,7 +262,7 @@ func TestAttachmentsResolveBesideASave(t *testing.T) {
 	p, stranger := &peer{server: f.Server}, &peer{server: f.Server}
 	must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &p.device))
 	must(t, json.Unmarshal([]byte(device(t, 9).Get("Tmt-Device-Context")), &stranger.device))
-	missing := colabmodel.AttachmentSelector{Kind: "document-current", AttachmentID: id(80), DescriptorHash: strings.Repeat("0", 64)}
+	missing := pagemodel.AttachmentSelector{Kind: "document-current", AttachmentID: id(80), DescriptorHash: strings.Repeat("0", 64)}
 	resolve := func(p *peer) error {
 		done := make(chan error, 1)
 		go func() {
@@ -317,8 +317,8 @@ func TestObjectRepliesNeverSplitAChunkedBroadcast(t *testing.T) {
 		source.WriteString(digest([]byte(fmt.Sprint(i))))
 	}
 	go func() {
-		_, err := Edit(t.Context(), f.root, f.Server.exe, id(1), id(60), func(*page.View) (colabdecoder.ContentEdit, error) {
-			return colabdecoder.ContentEdit{Source: source.String()}, nil
+		_, err := Edit(t.Context(), f.root, f.Server.exe, id(1), id(60), func(*page.View) (pagedecoder.ContentEdit, error) {
+			return pagedecoder.ContentEdit{Source: source.String()}, nil
 		})
 		if err != nil {
 			t.Error(err)

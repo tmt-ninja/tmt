@@ -1,4 +1,4 @@
-package colabschema
+package pageschema
 
 import (
 	"slices"
@@ -6,7 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 const (
@@ -400,7 +400,7 @@ func ValidateBlocks(value any) error {
 	rows := make(map[string]int)
 	codes := make(map[string]bool)
 	for key, block := range all {
-		if !colabmodel.ValidGeneratedID(key) || !validBlock(key, block, all) {
+		if !pagemodel.ValidGeneratedID(key) || !validBlock(key, block, all) {
 			return ErrInvalid
 		}
 		fields := block.(map[string]any)

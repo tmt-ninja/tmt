@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
 )
 
 // earlierBytes bounds the earlier texts in one answer.
@@ -14,19 +14,19 @@ var earlierBytes = 2 << 20 // tests take less
 
 // EarlierText is a text that a block had until At, when Who changed it.
 type EarlierText struct {
-	Revision uint64        `json:"revision"`
-	At       uint64        `json:"at"`
-	Who      colabpage.Who `json:"who,omitzero"`
-	Text     any           `json:"text"`
+	Revision uint64         `json:"revision"`
+	At       uint64         `json:"at"`
+	Who      pagerecord.Who `json:"who,omitzero"`
+	Text     any            `json:"text"`
 }
 
 // Removed is a deleted block that can come back with all that is under it.
 type Removed struct {
-	ID    string        `json:"id"`
-	At    uint64        `json:"at"`
-	Who   colabpage.Who `json:"who,omitzero"`
-	Block object        `json:"block"`
-	Under int           `json:"under"` // how many blocks are under it
+	ID    string         `json:"id"`
+	At    uint64         `json:"at"`
+	Who   pagerecord.Who `json:"who,omitzero"`
+	Block object         `json:"block"`
+	Under int            `json:"under"` // how many blocks are under it
 }
 
 // reads reports whether a connection may see what left the page: only a device
@@ -126,9 +126,9 @@ func (p *Page) RemovedBlocks(ctx context.Context, s *Sub, now uint64) ([]Removed
 }
 
 // named is who it was as a reader sees it: nobody without a name.
-func named(w colabpage.Who) colabpage.Who {
+func named(w pagerecord.Who) pagerecord.Who {
 	if w.Name == "" {
-		return colabpage.Who{}
+		return pagerecord.Who{}
 	}
-	return colabpage.Who{Name: w.Name, Agent: w.Agent}
+	return pagerecord.Who{Name: w.Name, Agent: w.Agent}
 }

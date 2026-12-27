@@ -1,9 +1,9 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
 	"crypto/sha256"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // CheckpointPair installs both namespaces atomically. A new replica can
@@ -63,7 +63,7 @@ func (s *Store) checkpointPair(ctx context.Context, key *Keyring, base *PageSnap
 			}
 			continue
 		}
-		obj, err := colabmodel.ParseObjectBytes(e.Bytes)
+		obj, err := pagemodel.ParseObjectBytes(e.Bytes)
 		if err != nil {
 			return err
 		}
@@ -72,13 +72,13 @@ func (s *Store) checkpointPair(ctx context.Context, key *Keyring, base *PageSnap
 			return err
 		}
 		c := header.Context
-		rev, _ := colabmodel.Decimal(c.MembershipRevision, false)
+		rev, _ := pagemodel.Decimal(c.MembershipRevision, false)
 		cert, err := current.Authority.Writer(current.Devices[stream.ID], stream.ID, string(e.Namespace), rev, nil)
 		if err != nil {
 			return err
 		}
 		hash, err := obj.Hash()
-		n, _ := colabmodel.Decimal(c.StreamSeq, false)
+		n, _ := pagemodel.Decimal(c.StreamSeq, false)
 		if err != nil || hash != e.Hash || c.Kind != "checkpoint" || c.Namespace != string(e.Namespace) || c.Space != key.space || c.Page != stream.Page || c.Epoch != epoch || c.AuthorDevice != stream.ID || n != e.Sequence || c.PrevHash != e.Previous {
 			return ErrInvalid
 		}

@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"context"
@@ -8,10 +8,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageops"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 var errLockRequired = errors.New("COLAB_LOCK_REQUIRED")
@@ -160,7 +160,7 @@ func (c *command) blockLock(ctx context.Context, id string, args []string) error
 			}
 		}
 		if count, frames = len(named), places(blocks, ids); frames > lockPlaces {
-			return lockChange{}, fmt.Errorf("%w: These blocks are in %d separate places; one lock takes at most %d. Lock and change fewer places at a time.", colabstore.ErrCapacity, frames, lockPlaces)
+			return lockChange{}, fmt.Errorf("%w: These blocks are in %d separate places; one lock takes at most %d. Lock and change fewer places at a time.", spacestore.ErrCapacity, frames, lockPlaces)
 		}
 		if e := c.othersHold(ctx, v, local, id, who.id, blocks, ids); e != nil {
 			return lockChange{}, e

@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // boardTab opens a tab that knows whiteboards.
@@ -182,7 +182,7 @@ func (f *fixture) thread(t *testing.T, w page.Writer, thread string, revision in
 	must(t, json.Unmarshal(wire(t, object{"version": 1, "kind": "thread", "spaceId": f.Space(), "pageId": id(1), "epoch": "1", "senderDevice": w.ID,
 		"revision": fmt.Sprint(revision), "deleted": deleted, "deviceName": "Laptop", "at": "1000", "threadId": thread, "anchor": nil, "resolved": false}), &value))
 	f.commitPage(t, func(v *page.View) (*page.Publication, error) {
-		return f.owner.PrepareOwn(t.Context(), v, w, colabmodel.NewGeneratedID(), []page.Record{{Root: "threads", Key: fmt.Sprint(thread, ":", revision), Value: value}})
+		return f.owner.PrepareOwn(t.Context(), v, w, pagemodel.NewGeneratedID(), []page.Record{{Root: "threads", Key: fmt.Sprint(thread, ":", revision), Value: value}})
 	})
 }
 
@@ -194,7 +194,7 @@ func (f *fixture) resolves(t *testing.T, w page.Writer, thread, action string, r
 	var value object
 	must(t, json.Unmarshal(wire(t, record), &value))
 	f.commitPage(t, func(v *page.View) (*page.Publication, error) {
-		return f.owner.PrepareOwn(t.Context(), v, w, colabmodel.NewGeneratedID(), []page.Record{{Root: "messages", Key: action + ":thread-status", Value: value}})
+		return f.owner.PrepareOwn(t.Context(), v, w, pagemodel.NewGeneratedID(), []page.Record{{Root: "messages", Key: action + ":thread-status", Value: value}})
 	})
 }
 
@@ -259,10 +259,10 @@ func TestADeletedThreadsBoardGoesAfterSevenDays(t *testing.T) {
 		return len(boards)
 	}
 	const deleted = 1000
-	if n := left(deleted + colabpage.KeptFor - 1); n != 1 {
+	if n := left(deleted + pagerecord.KeptFor - 1); n != 1 {
 		t.Fatal("it went before its time")
 	}
-	if n := left(deleted + 2*colabpage.KeptFor); n != 0 {
+	if n := left(deleted + 2*pagerecord.KeptFor); n != 0 {
 		t.Fatal("it is still there")
 	}
 }

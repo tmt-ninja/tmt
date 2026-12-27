@@ -9,10 +9,10 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 func attribute(edit object, writer string) {
@@ -21,8 +21,8 @@ func attribute(edit object, writer string) {
 
 // parseFrame has already rejected duplicate keys and unknown frame fields.
 // Retain integer literals for the same schema checks as local block batches.
-func structuredEdit(f frame) (colabdecoder.ContentEdit, error) {
-	var invalid colabdecoder.ContentEdit
+func structuredEdit(f frame) (pagedecoder.ContentEdit, error) {
+	var invalid pagedecoder.ContentEdit
 	raw := f.Body
 	if f.Type == "blocks" {
 		raw = f.Ops
@@ -31,18 +31,18 @@ func structuredEdit(f frame) (colabdecoder.ContentEdit, error) {
 	d.UseNumber()
 	var value any
 	if err := d.Decode(&value); err != nil {
-		return invalid, colabstore.ErrInvalid
+		return invalid, spacestore.ErrInvalid
 	}
 	body, _ := value.(object)
 	if f.Type != "blocks" && body == nil {
-		return invalid, colabstore.ErrInvalid
+		return invalid, spacestore.ErrInvalid
 	}
 	kind, action := "", f.Action
 	switch f.Type {
 	case "blocks":
 		ops, ok := value.([]any)
 		if !ok || (len(ops) == 0 && f.Attachments == nil) || len(ops) > 256 {
-			return invalid, colabstore.ErrInvalid
+			return invalid, spacestore.ErrInvalid
 		}
 		kind, action, body = "blocks", "block.batch", object{"ops": ops}
 		if f.Attachments != nil {
@@ -50,17 +50,17 @@ func structuredEdit(f frame) (colabdecoder.ContentEdit, error) {
 		}
 	case "metadata":
 		if len(f.Expected) == 0 || len(f.Expected) > 128 {
-			return invalid, colabstore.ErrInvalid
+			return invalid, spacestore.ErrInvalid
 		}
 		for _, b := range f.Expected {
 			if b < 0x21 || b > 0x7e {
-				return invalid, colabstore.ErrInvalid
+				return invalid, spacestore.ErrInvalid
 			}
 		}
 		switch action {
 		case "page.resource":
 			if body["op"] == "agentUpdate" {
-				return invalid, colabstore.ErrInvalid
+				return invalid, spacestore.ErrInvalid
 			}
 			kind = "resources"
 		case "html.checkbox":
@@ -68,7 +68,7 @@ func structuredEdit(f frame) (colabdecoder.ContentEdit, error) {
 			_, boolean := body["checked"].(bool)
 			index, err := input.Int64()
 			if !ok || err != nil || index < 0 || index >= (2<<20)/6 || !boolean || len(body) != 2 {
-				return invalid, colabstore.ErrInvalid
+				return invalid, spacestore.ErrInvalid
 			}
 			kind = "checkbox"
 		case "page.title":
@@ -80,12 +80,12 @@ func structuredEdit(f frame) (colabdecoder.ContentEdit, error) {
 		case "page.set":
 			// Only Core can resolve owner selectors. The agent binding is CLI-only.
 			if _, agent := body["agent"]; agent || body["owner"] != nil && !validSelector(body["owner"]) {
-				return invalid, colabstore.ErrInvalid
+				return invalid, spacestore.ErrInvalid
 			}
 			kind = "workfields"
 		case "page.convert", "page.revert":
 			if len(body) != 0 {
-				return invalid, colabstore.ErrInvalid
+				return invalid, spacestore.ErrInvalid
 			}
 			if action == "page.convert" {
 				body["convertedAt"] = json.Number(number(uint64(time.Now().UnixMilli())))
@@ -93,7 +93,7 @@ func structuredEdit(f frame) (colabdecoder.ContentEdit, error) {
 			kind = "conversion"
 		case "template.clear":
 			if len(body) != 0 {
-				return invalid, colabstore.ErrInvalid
+				return invalid, spacestore.ErrInvalid
 			}
 			kind = "template"
 		case "template.set":
@@ -101,31 +101,31 @@ func structuredEdit(f frame) (colabdecoder.ContentEdit, error) {
 			description, described := body["description"]
 			_, words := description.(string)
 			if !named || described != words || described && len(body) != 2 || !described && len(body) != 1 {
-				return invalid, colabstore.ErrInvalid
+				return invalid, spacestore.ErrInvalid
 			}
 			kind = "template"
 		case "question.agent":
 			_, selected := body["selector"]
 			if body["id"] == nil || (selected && (!validSelector(body["selector"]) || len(body) != 2)) || (!selected && len(body) != 1) {
-				return invalid, colabstore.ErrInvalid
+				return invalid, spacestore.ErrInvalid
 			}
 			kind = "questions"
 		case "question.handle", "question.reopen":
 			kind = "questions"
 		default:
-			return invalid, colabstore.ErrInvalid
+			return invalid, spacestore.ErrInvalid
 		}
 	case "work":
 		switch action {
 		case "summary.set", "summary.clear", "subpage.create", "subpage.createBatch", "subpage.detach", "subpage.move", "subpage.attach":
 		default:
-			return invalid, colabstore.ErrInvalid
+			return invalid, spacestore.ErrInvalid
 		}
 		kind = "work"
 	default:
-		return invalid, colabstore.ErrInvalid
+		return invalid, spacestore.ErrInvalid
 	}
-	return colabdecoder.ContentEdit{Structured: object{"kind": kind, "action": action, "body": body}}, nil
+	return pagedecoder.ContentEdit{Structured: object{"kind": kind, "action": action, "body": body}}, nil
 }
 
 var ErrIdentityUnknown = errors.New("COLAB_IDENTITY_UNKNOWN")
@@ -146,7 +146,7 @@ func LookupIdentity(core, selector string, stop func() bool) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	if id == "" || colabmodel.ValidCoreID(selector) && selector != id {
+	if id == "" || pagemodel.ValidCoreID(selector) && selector != id {
 		return nil, ErrIdentityUnverified
 	}
 	return object{"id": id, "name": name}, nil
@@ -172,7 +172,7 @@ func observeIdentity(core, selector string, stop func() bool) (string, string, e
 	if failure == nil && json.Unmarshal(out.Stdout, &result) == nil {
 		if out.Status.Success() {
 			id, name := result.Identity.ID, result.Identity.Name
-			if !colabmodel.ValidCoreID(id) {
+			if !pagemodel.ValidCoreID(id) {
 				id = ""
 			}
 			if name != "" && len(name) <= 128 && !strings.ContainsFunc(name, unicode.IsControl) {

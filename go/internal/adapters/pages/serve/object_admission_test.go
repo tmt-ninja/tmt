@@ -6,9 +6,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 // A browser gives up on a file that is denied, so only a real refusal may say
@@ -53,8 +53,8 @@ func TestAReadConfirmationKeepsUnfinishedApartFromRefused(t *testing.T) {
 	for _, tc := range []struct{ err, want error }{
 		{nil, nil}, {busy, busy}, {objectchannel.ErrUnavailable, objectchannel.ErrUnavailable},
 		{page.ErrStaleAttachment, objectchannel.ErrStale}, {objectchannel.ErrStale, objectchannel.ErrStale},
-		{page.ErrAttachmentMissing, objectchannel.ErrDenied}, {colabstore.ErrDenied, objectchannel.ErrDenied},
-		{colabstore.ErrStaleEpoch, objectchannel.ErrDenied}, {objectchannel.ErrDenied, objectchannel.ErrDenied},
+		{page.ErrAttachmentMissing, objectchannel.ErrDenied}, {spacestore.ErrDenied, objectchannel.ErrDenied},
+		{spacestore.ErrStaleEpoch, objectchannel.ErrDenied}, {objectchannel.ErrDenied, objectchannel.ErrDenied},
 	} {
 		if got := checked(tc.err); !errors.Is(got, tc.want) {
 			t.Errorf("%v became %v, want %v", tc.err, got, tc.want)

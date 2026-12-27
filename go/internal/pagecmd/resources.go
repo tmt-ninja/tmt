@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"context"
@@ -6,10 +6,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 func (c *command) resource(ctx context.Context, args []string) error {
@@ -104,7 +104,7 @@ func (c *command) resource(ctx context.Context, args []string) error {
 	operation := newID()
 	out, err := serve.Publish(ctx, c.root, c.exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
 		if expected != "" && expected != v.Revision {
-			return nil, colabstore.ErrConflict
+			return nil, spacestore.ErrConflict
 		}
 		if !slices.ContainsFunc(v.Resources(base), func(row page.Resource) bool { return row.Key == body["key"] }) {
 			return nil, fmt.Errorf("%w: Resource key is not in the current index. Run tmt page resource ls again.", errInputInvalid)
@@ -113,7 +113,7 @@ func (c *command) resource(ctx context.Context, args []string) error {
 		if err := serve.AttributeResource(edit, w.ID, c.core, c.stop.Load); err != nil {
 			return nil, err
 		}
-		return o.PrepareContent(ctx, v, w, operation, colabdecoder.ContentEdit{Structured: edit})
+		return o.PrepareContent(ctx, v, w, operation, pagedecoder.ContentEdit{Structured: edit})
 	})
 	if err != nil {
 		return err

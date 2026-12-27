@@ -10,11 +10,11 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/boardowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/boardowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // A command reads a conversation's whiteboard, and an agent draws on it. The
@@ -43,7 +43,7 @@ type BoardShown struct {
 	Removed      []string         `json:"removed"`
 }
 
-var errNotAsked = &colabschema.BlockRefused{Code: "COLAB_NOT_ASKED", Reason: "no message of this conversation went to you, so its board is not yours to use; a person asks you there first"}
+var errNotAsked = &pageschema.BlockRefused{Code: "COLAB_NOT_ASKED", Reason: "no message of this conversation went to you, so its board is not yours to use; a person asks you there first"}
 
 type boardAnswered struct {
 	BoardShown
@@ -69,7 +69,7 @@ func AskBoard(ctx context.Context, root string, command BoardCommand) (*BoardSho
 	case code == http.StatusNotFound:
 		return nil, errors.New("the running page server has no whiteboards; restart it with tmt page stop and tmt page serve")
 	case code != http.StatusOK:
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	var out boardAnswered
 	d := json.NewDecoder(bytes.NewReader(reply))
@@ -78,7 +78,7 @@ func AskBoard(ctx context.Context, root string, command BoardCommand) (*BoardSho
 		return nil, err
 	}
 	if out.Code != "" {
-		return nil, &colabschema.BlockRefused{Code: out.Code, Reason: out.Message}
+		return nil, &pageschema.BlockRefused{Code: out.Code, Reason: out.Message}
 	}
 	// Lists that a program can go through, also when nothing is in them.
 	if out.VisitorItems == nil {
@@ -95,11 +95,11 @@ func (s *Server) boardCommand(ctx context.Context, raw []byte) (any, error) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	d.UseNumber()
-	if d.Decode(&c) != nil || c.Version != 1 || !colabmodel.ValidGeneratedID(c.Page) || c.Board != boardowner.Chat && !colabmodel.ValidGeneratedID(c.Board) || c.Name != "" && !colabschema.ValidMetaValue("publisherAgent", c.Name) || (c.Agent == "") != (c.Name == "") {
-		return nil, colabstore.ErrInvalid
+	if d.Decode(&c) != nil || c.Version != 1 || !pagemodel.ValidGeneratedID(c.Page) || c.Board != boardowner.Chat && !pagemodel.ValidGeneratedID(c.Board) || c.Name != "" && !pageschema.ValidMetaValue("publisherAgent", c.Name) || (c.Agent == "") != (c.Name == "") {
+		return nil, spacestore.ErrInvalid
 	}
 	shown, err := s.useBoard(ctx, c)
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	switch {
 	case errors.As(err, &refused):
 		return boardAnswered{Code: refused.Code, Message: refused.Reason}, nil
@@ -130,12 +130,12 @@ func (s *Server) useBoard(ctx context.Context, c BoardCommand) (*BoardShown, err
 		return nil, err
 	}
 	if set == nil {
-		return nil, &colabschema.BlockRefused{Code: "COLAB_UNAVAILABLE", Reason: "whiteboards are not available here"}
+		return nil, &pageschema.BlockRefused{Code: "COLAB_UNAVAILABLE", Reason: "whiteboards are not available here"}
 	}
 	// The page of a kept whiteboard has that one as the board of its Chat.
 	place, err := s.placeOf(ctx, set, c.Page, c.Board)
 	if errors.Is(err, boardowner.ErrMark) {
-		return nil, &colabschema.BlockRefused{Code: "COLAB_UNAVAILABLE", Reason: err.Error()}
+		return nil, &pageschema.BlockRefused{Code: "COLAB_UNAVAILABLE", Reason: err.Error()}
 	}
 	if err != nil {
 		return nil, err
@@ -166,7 +166,7 @@ func (s *Server) useBoard(ctx context.Context, c BoardCommand) (*BoardShown, err
 	defer board.Leave(joined)
 	drawn, err := board.Draw(ctx, joined, c.Draw, uint64(time.Now().UnixMilli()))
 	if errors.Is(err, boardowner.ErrClosed) {
-		return nil, fmt.Errorf("%w: another command of the same agent drew on this board just now", colabstore.ErrConflict)
+		return nil, fmt.Errorf("%w: another command of the same agent drew on this board just now", spacestore.ErrConflict)
 	}
 	if err != nil {
 		return nil, err

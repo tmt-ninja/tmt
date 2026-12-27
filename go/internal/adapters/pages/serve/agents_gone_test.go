@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // agentSpace is a served space beside a Core that lists what a test says.
@@ -105,7 +105,7 @@ func (a *agentSpace) change(t *testing.T, id string, w page.Writer, kind, action
 	must(t, err)
 	edit := object{"kind": kind, "action": action, "body": body}
 	attribute(edit, w.ID)
-	p, err := a.owner.PrepareContent(t.Context(), v, w, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Structured: edit})
+	p, err := a.owner.PrepareContent(t.Context(), v, w, pagemodel.NewGeneratedID(), pagedecoder.ContentEdit{Structured: edit})
 	must(t, err)
 	_, _, err = a.owner.Commit(t.Context(), p)
 	must(t, err)
@@ -117,7 +117,7 @@ func (a *agentSpace) says(t *testing.T, id string, records func(*page.View) []pa
 	defer a.writer.Unlock()
 	v, err := a.owner.Read(t.Context(), id)
 	must(t, err)
-	p, err := a.owner.PrepareOwn(t.Context(), v, a.local, colabmodel.NewGeneratedID(), records(v))
+	p, err := a.owner.PrepareOwn(t.Context(), v, a.local, pagemodel.NewGeneratedID(), records(v))
 	must(t, err)
 	_, _, err = a.owner.Commit(t.Context(), p)
 	must(t, err)
@@ -137,7 +137,7 @@ func (a *agentSpace) record(t *testing.T, on, root, key string, more object) fun
 
 func (a *agentSpace) lock(t *testing.T, on string, release bool) {
 	t.Helper()
-	made := colabmodel.NewGeneratedID()
+	made := pagemodel.NewGeneratedID()
 	take := func(free []string, holder, target object, id string) {
 		a.says(t, on, func(v *page.View) []page.Record {
 			records, err := v.LockRecords(a.local.ID, free, holder, target, id)
@@ -275,7 +275,7 @@ func keptKinds() []keptKind {
 		}),
 		// The space's tables.
 		{name: "a project", make: func(t *testing.T, a *agentSpace, page string) {
-			must(t, a.owner.Store.SetProjects(t.Context(), []colabstore.ProjectChange{{Page: page, Projects: []string{"docs"}}}))
+			must(t, a.owner.Store.SetProjects(t.Context(), []spacestore.ProjectChange{{Page: page, Projects: []string{"docs"}}}))
 		}},
 		{name: "a pin", make: func(t *testing.T, a *agentSpace, page string) {
 			must(t, a.owner.Store.SetPinned(t.Context(), page, true))
@@ -534,8 +534,8 @@ func TestWhatAPersonArchivedStaysArchived(t *testing.T) {
 			t.Fatal(out)
 		}
 	}
-	_, _, err := Manage(t.Context(), f.root, f.exe, Management{Page: page, ID: colabmodel.NewGeneratedID(), Operation: "agent.restore", Payload: encode(wire(t, object{"id": id(82)}))})
-	if !errors.Is(err, colabstore.ErrAgentPageKept) {
+	_, _, err := Manage(t.Context(), f.root, f.exe, Management{Page: page, ID: pagemodel.NewGeneratedID(), Operation: "agent.restore", Payload: encode(wire(t, object{"id": id(82)}))})
+	if !errors.Is(err, spacestore.ErrAgentPageKept) {
 		t.Fatal(err)
 	}
 	a.list(t, builder, bound)
@@ -584,8 +584,8 @@ func TestAnArchivedPageStaysBesideAnotherOfItsAgent(t *testing.T) {
 		t.Fatal(out)
 	}
 	payload := encode(wire(t, object{"id": id(82)}))
-	_, _, err := Manage(t.Context(), f.root, f.exe, Management{Page: a.pageOf(82), ID: colabmodel.NewGeneratedID(), Operation: "agent.restore", Payload: payload})
-	if !errors.Is(err, colabstore.ErrAgentPageKept) {
+	_, _, err := Manage(t.Context(), f.root, f.exe, Management{Page: a.pageOf(82), ID: pagemodel.NewGeneratedID(), Operation: "agent.restore", Payload: payload})
+	if !errors.Is(err, spacestore.ErrAgentPageKept) {
 		t.Fatal(err)
 	}
 }
@@ -689,8 +689,8 @@ func TestAPageThatAPersonBoundStays(t *testing.T) {
 		{Page: a.pageOf(81), Payload: encode(wire(t, object{"id": id(81), "name": "builder"}))},
 		{Page: a.pageOf(81), Payload: encode(wire(t, object{"id": id(82)}))},
 	} {
-		m.ID, m.Operation = colabmodel.NewGeneratedID(), "agent.archive"
-		if _, _, err := Manage(t.Context(), f.root, f.exe, m); !errors.Is(err, colabstore.ErrInvalid) {
+		m.ID, m.Operation = pagemodel.NewGeneratedID(), "agent.archive"
+		if _, _, err := Manage(t.Context(), f.root, f.exe, m); !errors.Is(err, spacestore.ErrInvalid) {
 			t.Error(m.Page, err)
 		}
 	}

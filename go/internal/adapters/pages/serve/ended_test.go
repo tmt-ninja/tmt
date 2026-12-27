@@ -18,12 +18,12 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	"github.com/tmt-ninja/tmt/go/internal/extobjects"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 func (f *fixture) database(t *testing.T) *sql.DB {
@@ -88,7 +88,7 @@ func (f *fixture) holders(t *testing.T, page string) (ids []string) {
 	return ids
 }
 
-func (f *fixture) context(t *testing.T, n int) (c colabstore.DeviceContext) {
+func (f *fixture) context(t *testing.T, n int) (c spacestore.DeviceContext) {
 	t.Helper()
 	must(t, json.Unmarshal([]byte(device(t, n).Get("Tmt-Device-Context")), &c))
 	return c
@@ -124,7 +124,7 @@ func TestRemovingADeviceThatWroteMorePagesThanOneStatementHolds(t *testing.T) {
 	f.register(t, 4)
 	content, err := f.owner.NewContent(t.Context(), object{"html": "text", "meta": object{"title": "Page"}})
 	must(t, err)
-	const pages = colabstore.StatementCuts/2 + 3
+	const pages = spacestore.StatementCuts/2 + 3
 	for n := range pages {
 		must(t, f.owner.CreateChecked(t.Context(), id(1000+n), page.Writer{ID: id(2), Seed: [32]byte{2}}, content))
 	}
@@ -150,8 +150,8 @@ func TestRemovingADeviceThatWroteMorePagesThanOneStatementHolds(t *testing.T) {
 		}
 	}
 	last := id(1000 + pages - 1)
-	_, err = Edit(t.Context(), f.root, f.exe, last, colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
-		return colabdecoder.ContentEdit{Source: "next"}, nil
+	_, err = Edit(t.Context(), f.root, f.exe, last, pagemodel.NewGeneratedID(), func(*page.View) (pagedecoder.ContentEdit, error) {
+		return pagedecoder.ContentEdit{Source: "next"}, nil
 	})
 	must(t, err)
 	if held := f.holders(t, last); f.epochOf(t, last) != "2" || slices.Contains(held, id(2)) || !slices.Contains(held, id(4)) {
@@ -182,13 +182,13 @@ func TestARemovalSignedLaterLosesNoEditAndNoListChange(t *testing.T) {
 		t.Fatal("the fixture signed the statement")
 	}
 	edit := func(meanwhile func()) error {
-		_, err := Edit(t.Context(), f.root, f.exe, id(1), colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
+		_, err := Edit(t.Context(), f.root, f.exe, id(1), pagemodel.NewGeneratedID(), func(*page.View) (pagedecoder.ContentEdit, error) {
 			meanwhile()
-			return colabdecoder.ContentEdit{Source: "next"}, nil
+			return pagedecoder.ContentEdit{Source: "next"}, nil
 		})
 		return err
 	}
-	holds := func(html string) colabstore.CatalogPage {
+	holds := func(html string) spacestore.CatalogPage {
 		t.Helper()
 		list, err := f.Catalog(t.Context())
 		must(t, err)
@@ -208,8 +208,8 @@ func TestARemovalSignedLaterLosesNoEditAndNoListChange(t *testing.T) {
 	}
 	must(t, edit(func() {}))
 	holds("next")
-	raw := wire(t, Management{Space: f.Space(), Page: id(1), Revision: listed.Revision, ID: colabmodel.NewGeneratedID(), Operation: "page.archive", Payload: encode([]byte(`{"pageId":"` + id(1) + `"}`))})
-	if _, err := f.Server.manage(t.Context(), raw, ""); !errors.Is(err, colabstore.ErrConflict) {
+	raw := wire(t, Management{Space: f.Space(), Page: id(1), Revision: listed.Revision, ID: pagemodel.NewGeneratedID(), Operation: "page.archive", Payload: encode([]byte(`{"pageId":"` + id(1) + `"}`))})
+	if _, err := f.Server.manage(t.Context(), raw, ""); !errors.Is(err, spacestore.ErrConflict) {
 		t.Fatal("a request for the old list was taken", err)
 	}
 	if holds("next").Archived {
@@ -233,8 +233,8 @@ func TestOnePageThatCannotChangeItsKeyHoldsUpNothingElse(t *testing.T) {
 	f.refusesDevice(t, 2)
 	f.signed(t)
 	edit := func(id, text string) error {
-		_, err := Edit(t.Context(), f.root, f.exe, id, colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
-			return colabdecoder.ContentEdit{Source: text}, nil
+		_, err := Edit(t.Context(), f.root, f.exe, id, pagemodel.NewGeneratedID(), func(*page.View) (pagedecoder.ContentEdit, error) {
+			return pagedecoder.ContentEdit{Source: text}, nil
 		})
 		return err
 	}
@@ -276,10 +276,10 @@ func TestARemovalHoldsBeforeItsStatement(t *testing.T) {
 		return err
 	}
 	must(t, append(1))
-	ends := func() (cuts []colabmodel.StreamCut) {
+	ends := func() (cuts []pagemodel.StreamCut) {
 		for _, cut := range f.snapshot(t).Cuts {
 			if cut.StreamID == id(2) {
-				cuts = slices.Concat(cuts, []colabmodel.StreamCut{cut})
+				cuts = slices.Concat(cuts, []pagemodel.StreamCut{cut})
 			}
 		}
 		return cuts
@@ -288,7 +288,7 @@ func TestARemovalHoldsBeforeItsStatement(t *testing.T) {
 	allow := f.refusesStatements(t)
 	f.removeDevice(t, 2)
 	f.refusesDevice(t, 2)
-	if err := append(2); !errors.Is(err, colabstore.ErrDenied) {
+	if err := append(2); !errors.Is(err, spacestore.ErrDenied) {
 		t.Fatal("a write was taken", err)
 	}
 	if f.unsigned(t) != 1 {
@@ -303,7 +303,7 @@ func TestARemovalHoldsBeforeItsStatement(t *testing.T) {
 	}
 	var raw []byte
 	must(t, f.database(t).QueryRow("SELECT * FROM (SELECT envelope FROM membership_log ORDER BY revision DESC LIMIT 1)").Scan(&raw))
-	statement, err := colabmodel.ParseStatementJSON(raw)
+	statement, err := pagemodel.ParseStatementJSON(raw)
 	must(t, err)
 	signed, err := statement.VerifyNext(f.Space(), f.owner.Key.OwnerPublic(), &opened.Authority.Head)
 	must(t, err)
@@ -313,12 +313,12 @@ func TestARemovalHoldsBeforeItsStatement(t *testing.T) {
 		must(t, err)
 		cuts = slices.Concat(cuts, []string{encode(raw)})
 	}
-	var named []colabmodel.StatementCut
-	must(t, json.Unmarshal(signed.Payload.(colabmodel.StatementDeviceRevoke).Cuts, &named))
+	var named []pagemodel.StatementCut
+	must(t, json.Unmarshal(signed.Payload.(pagemodel.StatementDeviceRevoke).Cuts, &named))
 	if len(named) != 2 || named[0].Cut != cuts[0] || named[1].Cut != cuts[1] {
 		t.Fatal("the statement names other ends", named, cuts)
 	}
-	if err := append(2); !errors.Is(err, colabstore.ErrDenied) {
+	if err := append(2); !errors.Is(err, spacestore.ErrDenied) {
 		t.Fatal("a write was taken", err)
 	}
 }
@@ -340,19 +340,19 @@ func TestALinkIsRefusedBeforeItsStatement(t *testing.T) {
 	writes := [32]byte{51}
 	ack := f.manage(t, "link.add", object{"linkId": id(51), "role": "commenter", "pages": []string{id(1)}, "seed": encode(writes[:])})
 	head := ack["membershipHead"].(object)
-	hash, _ := colabmodel.Binary(head["statementHash"].(string), 32)
-	chain, err := colabmodel.LinkDeviceChain(writes, f.Space(), id(51), head["revision"].(string), [32]byte(hash), colabmodel.LinkDoor)
+	hash, _ := pagemodel.Binary(head["statementHash"].(string), 32)
+	chain, err := pagemodel.LinkDeviceChain(writes, f.Space(), id(51), head["revision"].(string), [32]byte(hash), pagemodel.LinkDoor)
 	must(t, err)
-	link, sign, err := colabmodel.LinkDevice(writes, f.Space(), id(51), colabmodel.LinkDoor)
+	link, sign, err := pagemodel.LinkDevice(writes, f.Space(), id(51), pagemodel.LinkDoor)
 	must(t, err)
 	comment := func(f *fixture) error {
 		opened := f.snapshot(t)
 		a := opened.Authority
-		obj, err := colabmodel.SealObject(colabmodel.ObjectContext{Space: a.Space, Page: a.Page, Epoch: number(a.Policy.Epoch), Kind: "update", Namespace: "own", AuthorDevice: link, MembershipRevision: a.Citation().Revision, StreamSeq: "1"}, opened.Secret, sign, []byte{0, 0})
+		obj, err := pagemodel.SealObject(pagemodel.ObjectContext{Space: a.Space, Page: a.Page, Epoch: number(a.Policy.Epoch), Kind: "update", Namespace: "own", AuthorDevice: link, MembershipRevision: a.Citation().Revision, StreamSeq: "1"}, opened.Secret, sign, []byte{0, 0})
 		must(t, err)
 		hash, err := obj.Hash()
 		must(t, err)
-		_, err = f.owner.Store.AppendLink(t.Context(), f.owner.Key, chain, colabstore.Envelope{Stream: colabstore.Stream{Page: a.Page, ID: link, Epoch: a.Policy.Epoch}, Namespace: colabstore.Own, Sequence: 1, Hash: hash, Bytes: obj.Bytes()}, readerNow())
+		_, err = f.owner.Store.AppendLink(t.Context(), f.owner.Key, chain, spacestore.Envelope{Stream: spacestore.Stream{Page: a.Page, ID: link, Epoch: a.Policy.Epoch}, Namespace: spacestore.Own, Sequence: 1, Hash: hash, Bytes: obj.Bytes()}, readerNow())
 		return err
 	}
 	must(t, comment(f))
@@ -385,7 +385,7 @@ func TestALinkIsRefusedBeforeItsStatement(t *testing.T) {
 	refused := func(f *fixture) {
 		t.Helper()
 		f.session(t, reader, 403)
-		if err := comment(f); !errors.Is(err, colabstore.ErrDenied) {
+		if err := comment(f); !errors.Is(err, spacestore.ErrDenied) {
 			t.Fatal("a write was taken", err)
 		}
 		if n := f.unsigned(t); n != 2 {
@@ -447,12 +447,12 @@ func TestAFileForAPageThatChangesItsKeyIsSealedWithTheNewOne(t *testing.T) {
 			}
 			p := peer{server: f.Server, device: f.context(t, 4)}
 			check := p.objectAuthority(scope{f.Space(), id(1), "1"})
-			if _, err := check(t.Context(), extobjects.MethodConfig, colabmodel.AttachmentDescriptor{}, ""); err != nil || f.epochOf(t, id(1)) != "1" {
+			if _, err := check(t.Context(), extobjects.MethodConfig, pagemodel.AttachmentDescriptor{}, ""); err != nil || f.epochOf(t, id(1)) != "1" {
 				t.Fatal("reading changed the key", err)
 			}
-			base, err := colabmodel.MessageAttachmentFence(f.Space(), id(1), "1", number(head.Revision), head.Hash, id(4))
+			base, err := pagemodel.MessageAttachmentFence(f.Space(), id(1), "1", number(head.Revision), head.Hash, id(4))
 			must(t, err)
-			d := colabmodel.AttachmentDescriptor{Space: f.Space(), Page: id(1), AuthorDevice: id(4), Epoch: "1", MembershipRevision: number(head.Revision), Source: colabmodel.AttachmentSource{Kind: "message", WriterID: id(4)}}
+			d := pagemodel.AttachmentDescriptor{Space: f.Space(), Page: id(1), AuthorDevice: id(4), Epoch: "1", MembershipRevision: number(head.Revision), Source: pagemodel.AttachmentSource{Kind: "message", WriterID: id(4)}}
 			if _, err := check(t.Context(), extobjects.MethodBegin, d, base); !errors.Is(err, objectchannel.ErrStale) || f.epochOf(t, id(1)) != "2" {
 				t.Fatal("the upload went on under the old key", err)
 			}
@@ -469,8 +469,8 @@ func TestTheStoreTakesNothingUnderAKeyThatIsDue(t *testing.T) {
 	f.register(t, 4)
 	ctx := t.Context()
 	for n := range 3 {
-		_, err := Edit(ctx, f.root, f.exe, id(1), colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
-			return colabdecoder.ContentEdit{Source: fmt.Sprint("text ", n)}, nil
+		_, err := Edit(ctx, f.root, f.exe, id(1), pagemodel.NewGeneratedID(), func(*page.View) (pagedecoder.ContentEdit, error) {
+			return pagedecoder.ContentEdit{Source: fmt.Sprint("text ", n)}, nil
 		})
 		must(t, err)
 	}
@@ -478,14 +478,14 @@ func TestTheStoreTakesNothingUnderAKeyThatIsDue(t *testing.T) {
 	f.signed(t)
 	v, err := f.owner.Read(ctx, id(1))
 	must(t, err)
-	pub, err := f.owner.PrepareContent(ctx, v, f.local, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Source: "next"})
+	pub, err := f.owner.PrepareContent(ctx, v, f.local, pagemodel.NewGeneratedID(), pagedecoder.ContentEdit{Source: "next"})
 	must(t, err)
 	_, _, publish := f.owner.Commit(ctx, pub)
 	_, compact := f.owner.Compact(ctx, v, f.local, f.local.ID)
 	opened := f.snapshot(t)
 	_, _, appended := f.owner.Store.AppendDevice(ctx, f.owner.Key, f.context(t, 4), envelopeOf(t, f.citing(t, opened, page.Writer{ID: id(4), Seed: [32]byte{4}}, opened.Authority.Citation().Revision), 1), false)
 	for name, err := range map[string]error{"publish": publish, "compact": compact, "append": appended, "discard history": f.owner.DiscardHistory(ctx, v, f.local, readerNow())} {
-		if !errors.Is(err, colabstore.ErrKeyDue) {
+		if !errors.Is(err, spacestore.ErrKeyDue) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -524,8 +524,8 @@ func TestAnArchivedPageChangesItsKeyAfterItIsBack(t *testing.T) {
 		t.Fatal(changed, err)
 	}
 	f.manage(t, "page.unarchive", object{"pageId": id(1)})
-	_, err := Edit(t.Context(), f.root, f.exe, id(1), colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
-		return colabdecoder.ContentEdit{Source: "next"}, nil
+	_, err := Edit(t.Context(), f.root, f.exe, id(1), pagemodel.NewGeneratedID(), func(*page.View) (pagedecoder.ContentEdit, error) {
+		return pagedecoder.ContentEdit{Source: "next"}, nil
 	})
 	must(t, err)
 	if f.epochOf(t, id(1)) != "2" || slices.Contains(f.holders(t, id(1)), id(2)) {
@@ -540,13 +540,13 @@ func TestTypedTextIsWrittenBackUnderTheNewKey(t *testing.T) {
 	f.register(t, 2)
 	f.openedBy(t, id(1), 2, 4)
 	tab := f.openTab(t, f.dial(t, 4), id(4))
-	tab.join(colabmodel.NewGeneratedID(), true)
+	tab.join(pagemodel.NewGeneratedID(), true)
 	before := f.epochOf(t, id(1))
 	tab.send(typing("Typed. "))
 	tab.changed()
 	f.removeDevice(t, 2)
 	must(t, f.settle(t.Context(), ""))
-	if got := f.reads(t, f.root); got != "Typed. Start." || formatOf(t, f.root) != colabstore.SchemaVersion {
+	if got := f.reads(t, f.root); got != "Typed. Start." || formatOf(t, f.root) != spacestore.SchemaVersion {
 		t.Fatal("the text was not written back", got)
 	}
 	if held := f.holders(t, id(1)); f.epochOf(t, id(1)) == before || slices.Contains(held, id(2)) || !slices.Contains(held, id(4)) {
@@ -565,7 +565,7 @@ func TestARemovalThatIsNeverSignedHolds(t *testing.T) {
 	f.register(t, 5)
 	f.openedBy(t, id(1), 2, 4, 5)
 	db := f.database(t)
-	for n := range colabstore.StatementCuts + 1 {
+	for n := range spacestore.StatementCuts + 1 {
 		hash := sha256.Sum256([]byte(strconv.Itoa(n)))
 		_, err := db.Exec(`INSERT INTO checkpoints(page,epoch,stream,namespace,seq,hash,digest,head,payload,signer) VALUES(?,'1',?,'own',?,?,?,?,x'00',?)`,
 			id(999), id(998), fmt.Sprintf("%020d", n+1), hash[:], hash[:], hash[:], id(2))
@@ -578,8 +578,8 @@ func TestARemovalThatIsNeverSignedHolds(t *testing.T) {
 	}
 	f.refusesDevice(t, 2)
 	f.refusesDevice(t, 5)
-	_, err := Edit(t.Context(), f.root, f.exe, id(1), colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
-		return colabdecoder.ContentEdit{Source: "next"}, nil
+	_, err := Edit(t.Context(), f.root, f.exe, id(1), pagemodel.NewGeneratedID(), func(*page.View) (pagedecoder.ContentEdit, error) {
+		return pagedecoder.ContentEdit{Source: "next"}, nil
 	})
 	must(t, err)
 	if held := f.holders(t, id(1)); slices.Contains(held, id(2)) || slices.Contains(held, id(5)) || !slices.Contains(held, id(4)) {
@@ -626,8 +626,8 @@ func TestReplacingALinkGoesOnAfterAStop(t *testing.T) {
 			allow := f.refusesStatements(t)
 			// Asked of the owner itself, so that the worker is not told and
 			// the test says which of the two comes first.
-			expected, _ := colabmodel.Decimal(c.Revision, false)
-			if _, err := f.owner.ChangeLink(t.Context(), operation, expected, id(50), &colabstore.LinkSpec{ID: id(51), Role: "viewer", Pages: []string{id(1)}, Seed: seed}); !errors.Is(err, colabstore.ErrUnsigned) {
+			expected, _ := pagemodel.Decimal(c.Revision, false)
+			if _, err := f.owner.ChangeLink(t.Context(), operation, expected, id(50), &spacestore.LinkSpec{ID: id(51), Role: "viewer", Pages: []string{id(1)}, Seed: seed}); !errors.Is(err, spacestore.ErrUnsigned) {
 				t.Fatal("the fixture signed the statement", err)
 			}
 			allow()

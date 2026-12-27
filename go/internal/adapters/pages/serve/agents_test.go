@@ -2,12 +2,12 @@ package serve
 
 import (
 	"fmt"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"os"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
 )
 
 func TestSavedAgentPagesOnMountedOwner(t *testing.T) {
@@ -79,8 +79,8 @@ esac
 	if out := sync(); len(out["renamed"].([]object)) != 1 || read(builder).Content["meta"].(object)["title"] != "renamed" {
 		t.Fatal(out)
 	}
-	_, err = Edit(ctx, f.root, f.exe, builder, colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
-		return colabdecoder.ContentEdit{Structured: object{"kind": "title", "action": "page.title", "body": object{"title": "My page"}}}, nil
+	_, err = Edit(ctx, f.root, f.exe, builder, pagemodel.NewGeneratedID(), func(*page.View) (pagedecoder.ContentEdit, error) {
+		return pagedecoder.ContentEdit{Structured: object{"kind": "title", "action": "page.title", "body": object{"title": "My page"}}}, nil
 	})
 	must(t, err)
 	roster("changed")

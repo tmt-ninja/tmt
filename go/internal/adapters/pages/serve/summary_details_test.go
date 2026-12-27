@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 func TestSummaryDetailsAnswerBlockAndHTMLPages(t *testing.T) {
@@ -28,7 +28,7 @@ func TestSummaryDetailsAnswerBlockAndHTMLPages(t *testing.T) {
 	sign := ed25519.NewKeyFromSeed(seed[:])
 	raw := wire(t, object{"pageId": newPageID(f.Space(), id(80)), "title": "Blocks"})
 	now := uint64(time.Now().UnixMilli())
-	r := colabmodel.ManagementRequest{Space: f.Space(), Page: colabmodel.SpaceScopePage, OperationID: id(80), Operation: "page.new", Payload: raw, SenderDevice: id(2), IssuedAt: now, ExpiresAt: now + 60_000}
+	r := pagemodel.ManagementRequest{Space: f.Space(), Page: pagemodel.SpaceScopePage, OperationID: id(80), Operation: "page.new", Payload: raw, SenderDevice: id(2), IssuedAt: now, ExpiresAt: now + 60_000}
 	input, err := r.Encode()
 	must(t, err)
 	f.request(t, "POST", BrowserManagementPath, wire(t, object{"request": encode(input), "payload": encode(raw), "signature": encode(ed25519.Sign(sign, input))}), device(t, 2), 200)

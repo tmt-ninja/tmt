@@ -11,15 +11,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagefile"
-	model "github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagefile"
 	wire "github.com/tmt-ninja/tmt/go/internal/extobjects"
 	"github.com/tmt-ninja/tmt/go/internal/extobjects/carrier"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
+	model "github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 func TestMedia(t *testing.T) {
-	raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/attachment-media-type-v1.json")
+	raw, err := os.ReadFile("../../../../../extensions/tmt-page/contracts/vectors/attachment-media-type-v1.json")
 	check(t, err)
 	var v struct {
 		Cases []struct{ Name, Hex, MediaType string }

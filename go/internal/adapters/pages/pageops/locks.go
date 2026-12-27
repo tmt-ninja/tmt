@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // The rule that an agent locks a block before it changes it, for the command and
@@ -81,7 +81,7 @@ func lockedFor(blocks object, ops []any, attachments object) []string {
 			if op["op"] == "topic" {
 				// It takes these in, as a move would.
 				through, _ := op["through"].(string)
-				held, _ := colabschema.TopicHolds(blocks, id, through)
+				held, _ := pageschema.TopicHolds(blocks, id, through)
 				for _, held := range held {
 					if block, _ := blocks[held].(object); block["deleted"] == nil {
 						need(held)

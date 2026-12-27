@@ -1,4 +1,4 @@
-package colabmodel
+package pagemodel
 
 import (
 	"crypto/ecdh"

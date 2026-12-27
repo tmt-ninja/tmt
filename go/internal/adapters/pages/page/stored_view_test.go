@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 func (f *fixture) database(t *testing.T) *sql.DB {
@@ -141,7 +141,7 @@ func TestNoStoredCopyOutlivesWhatItWasMadeFrom(t *testing.T) {
 			check(t, err)
 		},
 		"page deletion": func(t *testing.T, b *board) {
-			_, err := b.Transition(t.Context(), b.read(t), b.next(), "page.delete", nil, &colabstore.DeleteActor{Kind: "device", ID: &b.local.ID})
+			_, err := b.Transition(t.Context(), b.read(t), b.next(), "page.delete", nil, &spacestore.DeleteActor{Kind: "device", ID: &b.local.ID})
 			check(t, err)
 		},
 	} {
@@ -216,7 +216,7 @@ func TestACopyOfAPageThatMovedOnIsNotStored(t *testing.T) {
 func TestAReadOnlyOwnerReadsWithAndWithoutACopy(t *testing.T) {
 	f := setup(t)
 	db := f.database(t)
-	store, err := colabstore.Read(t.Context(), f.root)
+	store, err := spacestore.Read(t.Context(), f.root)
 	check(t, err)
 	defer store.Close()
 	reader := func() *fixture {
@@ -245,22 +245,22 @@ func TestABaselineShowsTheTextAndTitleItNames(t *testing.T) {
 		check(t, err)
 		base, err := baseline(p)
 		check(t, err)
-		desc, err := colabmodel.DecodeBaseline(p.Descriptor)
+		desc, err := pagemodel.DecodeBaseline(p.Descriptor)
 		check(t, err)
 		source, title := base.source, base.title
 		change(&source, &title)
-		digest, commitment := sha256.Sum256([]byte(source)), colabdecoder.Commitment([]byte(source), base.update)
+		digest, commitment := sha256.Sum256([]byte(source)), pagedecoder.Commitment([]byte(source), base.update)
 		body, err := json.Marshal(baselineBody{source, binary(base.update)})
 		check(t, err)
 		a := p.Authority
-		sealed, err := colabmodel.SealObject(colabmodel.ObjectContext{Space: a.Space, Page: a.Page, Epoch: number(a.Policy.Epoch), Kind: "html", Namespace: "content", AuthorDevice: a.Head.OwnerMember.ID, MembershipRevision: desc.MembershipRevision, StreamSeq: "0"}, p.Secret, seed, body)
+		sealed, err := pagemodel.SealObject(pagemodel.ObjectContext{Space: a.Space, Page: a.Page, Epoch: number(a.Policy.Epoch), Kind: "html", Namespace: "content", AuthorDevice: a.Head.OwnerMember.ID, MembershipRevision: desc.MembershipRevision, StreamSeq: "0"}, p.Secret, seed, body)
 		check(t, err)
 		hash, err := sealed.Hash()
 		check(t, err)
 		desc.SourceDigest, desc.BaselineCommitment, desc.ObjectEnvelopeHash, desc.Title = binary(digest[:]), binary(commitment[:]), binary(hash[:]), &title
 		p.Descriptor, err = json.Marshal(desc)
 		check(t, err)
-		p.Baseline, a.Policy.Baseline, a.Head.OwnerMember.SigningKey = sealed.Bytes(), &desc, colabmodel.SigningPublicKey(seed)
+		p.Baseline, a.Policy.Baseline, a.Head.OwnerMember.SigningKey = sealed.Bytes(), &desc, pagemodel.SigningPublicKey(seed)
 		_, err = f.foldSnapshot(t.Context(), p)
 		return err
 	}
@@ -288,7 +288,7 @@ func TestACopyMadeByAnotherProgramIsNotUsed(t *testing.T) {
 	}
 	started := func(path string) *fixture {
 		other := f.restarted(t)
-		other.Decoder, err = colabdecoder.NewOwner(path)
+		other.Decoder, err = pagedecoder.NewOwner(path)
 		check(t, err)
 		return other
 	}
@@ -321,7 +321,7 @@ func TestAnAnswerKeepsTheStoredContent(t *testing.T) {
 	v.Thread["spaceId"] = f.Key.SpaceID()
 	job, err := f.PrepareOwn(t.Context(), f.read(t), f.other, id(6), []Record{{"threads", id(3) + ":1", v.Thread}})
 	check(t, err)
-	f.commit(t, job, colabstore.New)
+	f.commit(t, job, spacestore.New)
 	f.sameAsDecoded(t, f.restarted(t).read(t), "after an answer")
 	if bytes.Equal(storedView(t, db, id(1)), before) {
 		t.Fatal("the copy still lacks the answer")

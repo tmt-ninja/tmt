@@ -1,10 +1,10 @@
-// Package colabpage holds the records exchanged by a page owner and its store.
-package colabpage
+// Package pagerecord holds the records exchanged by a page owner and its store.
+package pagerecord
 
 import (
 	"errors"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 const (
@@ -12,7 +12,7 @@ const (
 
 	// KeptFor is how long what left a page can come back, and the longest that
 	// anything in the list of changes stays.
-	KeptFor = colabschema.PurgeAfterMillis
+	KeptFor = pageschema.PurgeAfterMillis
 	// WriterKeptFor is how long a writer's last number is known.
 	WriterKeptFor = 30 * day
 	// TypingVersion is the time of one person's typing in one block that keeps
@@ -100,7 +100,7 @@ type Who struct {
 
 // Trashed is a deleted block, and who deleted it.
 type Trashed struct {
-	colabschema.HiddenBlock
+	pageschema.HiddenBlock
 	Value []byte
 	Who   Who
 }

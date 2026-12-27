@@ -1,5 +1,5 @@
-// Package colabdecoder owns the byte and memory boundary of the Colab decoder child.
-package colabdecoder
+// Package pagedecoder owns the byte and memory boundary of the Colab decoder child.
+package pagedecoder
 
 import (
 	"crypto/sha256"

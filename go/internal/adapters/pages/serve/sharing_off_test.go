@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 func TestAReleasedBuildDoesNotNameSharing(t *testing.T) {
@@ -21,12 +21,12 @@ func TestAReleasedBuildRefusesToSharePages(t *testing.T) {
 	f := typedFixture(t)
 	for i, operation := range []string{"share.read", "share.start", "share.address", "share.copy", "share.end", "share.stop"} {
 		payload := object{"workspace": "home"}
-		if out, err := f.sharingRequest(t.Context(), operation, id(1), wire(t, payload)); out != nil || !errors.Is(err, colabstore.ErrInvalid) {
+		if out, err := f.sharingRequest(t.Context(), operation, id(1), wire(t, payload)); out != nil || !errors.Is(err, spacestore.ErrInvalid) {
 			t.Error(operation, out, err)
 		}
 		f.guestAction(t, 900+i, operation, payload, 400)
 		command := wire(t, object{"version": 1, "page": id(1), "operation": operation, "payload": payload})
-		if out, err := f.sharingCommand(t.Context(), command); out != nil || !errors.Is(err, colabstore.ErrInvalid) {
+		if out, err := f.sharingCommand(t.Context(), command); out != nil || !errors.Is(err, spacestore.ErrInvalid) {
 			t.Error(operation, out, err)
 		}
 	}

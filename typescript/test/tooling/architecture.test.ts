@@ -196,7 +196,7 @@ describe('retained developer tooling boundaries', () => {
       ['typescript/test/e2e/__fixture__.ts', './harness/fixture.js'],
       ['typescript/test/e2e/__fixture__.ts', './harness/types.js'],
       [
-        'extensions/tmt-colab/typescript/app/e2e/__fixture__.ts',
+        'extensions/tmt-page/typescript/app/e2e/__fixture__.ts',
         '../../../../../typescript/test/e2e/harness/fixture.js',
       ],
     ]) {

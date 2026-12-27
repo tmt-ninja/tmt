@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // stuckWrite follows the connection that first writes the mark. It holds that
@@ -235,7 +235,7 @@ func TestAnEndLeavesNoAnswerOnItsWay(t *testing.T) {
 func TestAnEndLeavesNoRestOfADownload(t *testing.T) {
 	l := &stuckWrite{mark: []byte("a large file"), begun: make(chan struct{})}
 	s := startShareOn(t, newShareFolder(t), func(in net.Listener) net.Listener { l.Listener = in; return l })
-	large := bytes.Repeat([]byte("a large file"), colabmodel.AttachmentPlaintextBytes/len("a large file"))
+	large := bytes.Repeat([]byte("a large file"), pagemodel.AttachmentPlaintextBytes/len("a large file"))
 	code, raw := s.post(sharedPageID, object{"title": "Plan", "blocks": planBlocks(t),
 		"addresses": []sharepage.GivenAddress{givenLink(editLink, true, "browser", "")}}, map[string][]byte{id(pictureID): large})
 	if code != 204 {

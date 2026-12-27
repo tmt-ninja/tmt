@@ -241,7 +241,7 @@ function acceptanceFailure(
         acceptanceShardFiles(n, ACCEPTANCE_SHARDS).includes(failed)
       )!;
   const files = incident ? [failed] : acceptanceShardFiles(shard, ACCEPTANCE_SHARDS);
-  const app = path.join(realpathSync(directory), 'extensions/tmt-colab/typescript/app');
+  const app = path.join(realpathSync(directory), 'extensions/tmt-page/typescript/app');
   mkdirSync(path.join(app, 'acceptance'), { recursive: true });
   // Replay a historical file even if it does not exist at this checkout.
   const scripts = path.join(incident ? directory : repositoryRoot, 'typescript/scripts');

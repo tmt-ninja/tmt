@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // An editor link's edit request, stored from its own stream, is saved by
@@ -22,7 +22,7 @@ func TestAnEditorLinksEditRequestIsAppliedOnceByTheOwner(t *testing.T) {
 	f.create(t)
 	f.manage(t, "page.share", object{"pageId": id(1), "mode": "link"})
 	type link struct {
-		chain  *colabmodel.CertificateChain
+		chain  *pagemodel.CertificateChain
 		writer page.Writer
 	}
 	add := func(n int, role string) link {
@@ -30,10 +30,10 @@ func TestAnEditorLinksEditRequestIsAppliedOnceByTheOwner(t *testing.T) {
 		seed[0] = byte(n)
 		ack := f.manage(t, "link.add", object{"linkId": id(n), "role": role, "pages": []string{id(1)}, "seed": encode(seed[:])})
 		head := ack["membershipHead"].(object)
-		hash, _ := colabmodel.Binary(head["statementHash"].(string), 32)
-		chain, err := colabmodel.LinkDeviceChain(seed, f.Space(), id(n), head["revision"].(string), [32]byte(hash), colabmodel.LinkDoor)
+		hash, _ := pagemodel.Binary(head["statementHash"].(string), 32)
+		chain, err := pagemodel.LinkDeviceChain(seed, f.Space(), id(n), head["revision"].(string), [32]byte(hash), pagemodel.LinkDoor)
 		must(t, err)
-		device, sign, err := colabmodel.LinkDevice(seed, f.Space(), id(n), colabmodel.LinkDoor)
+		device, sign, err := pagemodel.LinkDevice(seed, f.Space(), id(n), pagemodel.LinkDoor)
 		must(t, err)
 		return link{chain, page.Writer{ID: device, Seed: sign}}
 	}
@@ -43,7 +43,7 @@ func TestAnEditorLinksEditRequestIsAppliedOnceByTheOwner(t *testing.T) {
 		return object{"version": 1, "kind": "edit-request", "operationId": op, "baseSha256": base, "sourceSha256": encode(sum[:]), "source": source}
 	}
 	// seal signs the request into the link's own stream.
-	seal := func(l link, op string, value object) ([]*colabmodel.ObjectEnvelope, error) {
+	seal := func(l link, op string, value object) ([]*pagemodel.ObjectEnvelope, error) {
 		v, err := f.owner.Read(t.Context(), id(1))
 		must(t, err)
 		pub, err := f.owner.PrepareOwn(t.Context(), v, l.writer, op, []page.Record{{Root: "intents", Key: op, Value: value}})
@@ -53,11 +53,11 @@ func TestAnEditorLinksEditRequestIsAppliedOnceByTheOwner(t *testing.T) {
 		raw, err := pub.LocalWrite()
 		must(t, err)
 		var w struct {
-			SignedJob colabmodel.SignedJob `json:"signedJob"`
-			Packet    string               `json:"packet"`
+			SignedJob pagemodel.SignedJob `json:"signedJob"`
+			Packet    string              `json:"packet"`
 		}
 		must(t, json.Unmarshal(raw, &w))
-		packet, _ := colabmodel.Binary(w.Packet, 1<<22)
+		packet, _ := pagemodel.Binary(w.Packet, 1<<22)
 		public := ed25519.NewKeyFromSeed(l.writer.Seed[:]).Public().(ed25519.PublicKey)
 		return w.SignedJob.Verify(packet, public)
 	}

@@ -7,10 +7,10 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/boardowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/boardowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // keptBoard names the page that keeps a board.
@@ -20,9 +20,9 @@ type keptBoard struct {
 }
 
 var (
-	errKeepEmpty = &colabschema.BlockRefused{Code: "COLAB_INVALID", Reason: "Draw something first."}
-	errKeepTitle = &colabschema.BlockRefused{Code: "COLAB_INVALID", Reason: "The page needs a name of one line, at most 512 bytes."}
-	errKeepFull  = &colabschema.BlockRefused{Code: "COLAB_CAPACITY", Reason: "This space is full. Delete a page that you no longer need, then try again."}
+	errKeepEmpty = &pageschema.BlockRefused{Code: "COLAB_INVALID", Reason: "Draw something first."}
+	errKeepTitle = &pageschema.BlockRefused{Code: "COLAB_INVALID", Reason: "The page needs a name of one line, at most 512 bytes."}
+	errKeepFull  = &pageschema.BlockRefused{Code: "COLAB_CAPACITY", Reason: "This space is full. Delete a page that you no longer need, then try again."}
 )
 
 // keepsBoards says whether a tab may make pages: a browser that comes over a
@@ -64,7 +64,7 @@ func (s *Server) keepBoard(ctx context.Context, set *boardowner.Set, page, board
 	// It goes on with the page's work: the same agent and the same project.
 	meta := object{"title": title, "pageType": "blocks", "board": object{"page": page, "conversation": board}}
 	from, _ := v.Content["meta"].(object)
-	if owner := colabschema.PageOwner(from); owner != nil {
+	if owner := pageschema.PageOwner(from); owner != nil {
 		meta["owner"] = owner
 	}
 	project := ""
@@ -73,7 +73,7 @@ func (s *Server) keepBoard(ctx context.Context, set *boardowner.Set, page, board
 			project = row.Projects[0]
 		}
 	}
-	by, err := set.Keep(ctx, page, board, colabmodel.NewGeneratedID(), func(id string) error {
+	by, err := set.Keep(ctx, page, board, pagemodel.NewGeneratedID(), func(id string) error {
 		return s.owner.CreateIn(context.WithoutCancel(ctx), id, s.local, object{"html": "", "blocks": object{}, "meta": meta}, project)
 	})
 	if by == "" {
@@ -109,11 +109,11 @@ func (s *Server) keeperOf(ctx context.Context, set *boardowner.Set, page, board 
 // keepBoardAs answers a tab, and tells the others on the page which page keeps
 // the board now.
 func (p *peer) keepBoardAs(ctx context.Context, f frame) error {
-	if f.Board != boardowner.Chat && !colabmodel.ValidGeneratedID(f.Board) || p.scope != f.scope {
-		return colabstore.ErrInvalid
+	if f.Board != boardowner.Chat && !pagemodel.ValidGeneratedID(f.Board) || p.scope != f.scope {
+		return spacestore.ErrInvalid
 	}
 	if !p.boards || p.reader != "" || p.pageMember() || !p.keepsBoards() || !p.server.admit() {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	defer p.server.admitted.Done()
 	refusal := object{"board": f.Board, "code": "COLAB_UNAVAILABLE"}
@@ -131,10 +131,10 @@ func (p *peer) keepBoardAs(ctx context.Context, f frame) error {
 	}
 	if errors.Is(err, boardowner.ErrEmpty) {
 		err = errKeepEmpty
-	} else if errors.Is(err, colabstore.ErrSpaceFull) {
+	} else if errors.Is(err, spacestore.ErrSpaceFull) {
 		err = errKeepFull
 	}
-	if refused := (*colabschema.BlockRefused)(nil); errors.As(err, &refused) {
+	if refused := (*pageschema.BlockRefused)(nil); errors.As(err, &refused) {
 		refusal["code"], refusal["message"] = refused.Code, refused.Reason
 	} else {
 		log.Printf("colab: whiteboards: %v", err)

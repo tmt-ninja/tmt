@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
 )
 
 // The pictures on a whiteboard lie beside it in boards.db, sealed with its key.
@@ -25,7 +25,7 @@ type FileFacts struct {
 }
 
 // PutFile stores a file that the board does not have yet.
-func (s *Store) PutFile(ctx context.Context, p *colabpage.Page, id, kind string, value []byte, at uint64) error {
+func (s *Store) PutFile(ctx context.Context, p *pagerecord.Page, id, kind string, value []byte, at uint64) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		h, err := s.owned(ctx, tx, p)
 		if err != nil {
@@ -33,15 +33,15 @@ func (s *Store) PutFile(ctx context.Context, p *colabpage.Page, id, kind string,
 		}
 		result, err := tx.ExecContext(ctx, "INSERT INTO files SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM pages WHERE page=?1 AND owner=?)",
 			p.ID, id, kind, len(value), int64(at), h.keys.seal(value, "file", p.ID, id, kind), h.owner)
-		return one(result, err, colabpage.ErrNotOwner)
+		return one(result, err, pagerecord.ErrNotOwner)
 	})
 }
 
 // File reads one file.
-func (s *Store) File(ctx context.Context, p *colabpage.Page, id string) (kind string, value []byte, err error) {
+func (s *Store) File(ctx context.Context, p *pagerecord.Page, id string) (kind string, value []byte, err error) {
 	h, ok := p.Handle.(*handle)
 	if !ok || h.store != s {
-		return "", nil, colabpage.ErrNotOwner
+		return "", nil, pagerecord.ErrNotOwner
 	}
 	err = s.db.QueryRowContext(ctx, "SELECT type,value FROM files WHERE page=? AND id=?", p.ID, id).Scan(&kind, &value)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -54,7 +54,7 @@ func (s *Store) File(ctx context.Context, p *colabpage.Page, id string) (kind st
 }
 
 // Files lists a board's files, from the index alone.
-func (s *Store) Files(ctx context.Context, p *colabpage.Page) (map[string]FileFacts, error) {
+func (s *Store) Files(ctx context.Context, p *pagerecord.Page) (map[string]FileFacts, error) {
 	files := map[string]FileFacts{}
 	return files, s.alone(ctx, func(tx *sql.Tx) error {
 		return each(ctx, tx, func(rows *sql.Rows) error {
@@ -79,7 +79,7 @@ func (s *Store) WithFiles(ctx context.Context) (boards []string, err error) {
 
 // DropFiles removes files of a board. The next Expire clears what is left of
 // them in the file, so that nobody who draws waits for that.
-func (s *Store) DropFiles(ctx context.Context, p *colabpage.Page, ids ...string) error {
+func (s *Store) DropFiles(ctx context.Context, p *pagerecord.Page, ids ...string) error {
 	if len(ids) == 0 {
 		return nil
 	}

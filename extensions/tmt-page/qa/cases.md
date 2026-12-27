@@ -143,7 +143,7 @@ IDs are never reused. A removed case leaves a gap.
   change the Owner under the title. The tab of step 5 says to load the page again and changes nothing.
 - **Reproduce:** On alpha.771, change the Owner under the title and write in Chat: A gets the message.
 - **Automated by:** "the Owner under the title gets the page's new Chat, comments and answers" in
-  `acceptance/page-author.spec.ts`; the pages of step 3 by `colabschema/owner_test.go`, and step 5 by
+  `acceptance/page-author.spec.ts`; the pages of step 3 by `pageschema/owner_test.go`, and step 5 by
   `serve/edit_requests_test.go` and `serve/socket_test.go`.
 - **Origin:** #9439
 
@@ -210,7 +210,7 @@ IDs are never reused. A removed case leaves a gap.
 - **Reproduce:** On a version without the fix, step 1 refuses seven of eight with `COLAB_DENIED`, step
   2 some with `COLAB_STALE_BASE`, and step 3 most with "Colab is not running".
 - **Verify:** Three rounds out of three as expected.
-- **Automated by:** `TestCommandsAtTheSameMomentAllSucceed` in `go/internal/colabcmd`. It fails on
+- **Automated by:** `TestCommandsAtTheSameMomentAllSucceed` in `go/internal/pagecmd`. It fails on
   commit `fa24af41e2`.
 - **Origin:** #8997
 
@@ -454,7 +454,7 @@ IDs are never reused. A removed case leaves a gap.
   done, or that the change may be there. No command says that Colab is not running while it runs.
 - **Reproduce:** On `main` 32ca8a3923, 20 commands at once on 1,840 blocks took 11.7 s in the
   median and 18.4 s at worst, and some said that Colab is not running (#9252).
-- **Automated by:** `serve/command_edit_test.go` and `colabcmd/parallel_test.go`
+- **Automated by:** `serve/command_edit_test.go` and `pagecmd/parallel_test.go`
 
 ### QA-076 Read a page's status while an agent changes it
 
@@ -795,7 +795,7 @@ IDs are never reused. A removed case leaves a gap.
 - **Reproduce:** On a version without the fix the window says only that the change was not valid, and every command
   gives the same sentence, without `reason`.
 - **Automated by:** `TestARefusedSubpageSaysWhy` and `TestWorkGraphRefusals` in `serve/socket_test.go`,
-  `TestRefusalsSayWhatToDoNext` in `colabcmd/refusal_text_test.go`, and "a refused attach says why and keeps the
+  `TestRefusalsSayWhatToDoNext` in `pagecmd/refusal_text_test.go`, and "a refused attach says why and keeps the
   window open" in `e2e/work-band.spec.ts`.
 - **Origin:** #9652
 
@@ -1124,7 +1124,7 @@ IDs are never reused. A removed case leaves a gap.
   `go/internal/invoke/run.go` to 0, let one read pass its deadline, then send 50 more. Without the
   fix all 50 are refused with "Colab decoder cleanup is unconfirmed"; with it all 50 are answered.
 - **Automated by:** `TestAChildThatEndsLateBlocksOnlyUntilThen` in
-  `go/internal/adapters/colabdecoder` and `TestAChildThatEndsAfterTheCleanupBudgetIsStillReaped`
+  `go/internal/adapters/pagedecoder` and `TestAChildThatEndsAfterTheCleanupBudgetIsStillReaped`
   in `go/internal/invoke`.
 - **Origin:** #9075
 
@@ -1143,7 +1143,7 @@ IDs are never reused. A removed case leaves a gap.
 - **Verify:** 3 rounds out of 3, in light and dark.
 - **Automated by:** "a visitor without a name takes back what they deleted, and nobody else can" in
   `share/share-page.spec.ts`; `TestOnlyWhoDeletedABlockAtALinkBringsItBack` in
-  `go/internal/adapters/colab/serve`, which also sends Kim's restore by hand.
+  `go/internal/adapters/pages/serve`, which also sends Kim's restore by hand.
 - **Origin:** #9138
 
 ### QA-032 Type in Chat while comments are being resolved
@@ -1565,7 +1565,7 @@ IDs are never reused. A removed case leaves a gap.
   3. After each round, compare the comments on both screens with the ones that were sent.
 - **Expected:** Every stop ends without an error, and nothing in the Colab log says "panic". After each
   start both screens connect again by themselves. No comment that was sent is missing or doubled.
-- **Reproduce:** `TestStoppingWaitsForAGuestsCommentUpdate` in `go/internal/adapters/colab/serve`
+- **Reproduce:** `TestStoppingWaitsForAGuestsCommentUpdate` in `go/internal/adapters/pages/serve`
   fails on a version without the fix.
 - **Verify:** 20 rounds out of 20 as expected.
 - **Automated by:** the same test. It holds one update open while the serve stops, in one process.
@@ -1607,7 +1607,7 @@ IDs are never reused. A removed case leaves a gap.
   the first time and never says `COLAB_CAPACITY`. No comment is missing or doubled.
 - **Reproduce:** On a version without the fix, 200 changes made in a browser lock the page for agents:
   every lock and edit is refused. `TestAPageThatAnotherDeviceWritesStaysBelowItsLimit` in
-  `go/internal/adapters/colab/serve` fails there.
+  `go/internal/adapters/pages/serve` fails there.
 - **Verify:** 3 rounds out of 3, one of them on a page that other people can open.
 - **Automated by:** the same test, with 300 comments from a second device of the owner, and
   `TestAWriteToAFullPageMakesRoomAndGoesOn` for a page that was already full.

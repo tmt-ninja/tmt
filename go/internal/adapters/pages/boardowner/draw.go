@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // DrawOp is one thing that an agent does on a board. Exactly one of its fields
@@ -38,7 +38,7 @@ var (
 )
 
 func wrong(format string, a ...any) error {
-	return &colabschema.BlockRefused{Code: "COLAB_INVALID", Reason: fmt.Sprintf(format, a...)}
+	return &pageschema.BlockRefused{Code: "COLAB_INVALID", Reason: fmt.Sprintf(format, a...)}
 }
 
 // Draw makes an agent's change: all of it or none, on the board as it is now.
@@ -53,12 +53,12 @@ func (b *Board) Draw(ctx context.Context, from *Sub, ops []DrawOp, at uint64) (*
 		return nil, err
 	}
 	last, _ := b.writer(from.Writer)
-	if err = b.change(ctx, from, colabschema.BoardChange{Number: last.Number + 1, Ops: plan}, at); err != nil {
+	if err = b.change(ctx, from, pageschema.BoardChange{Number: last.Number + 1, Ops: plan}, at); err != nil {
 		return nil, err
 	}
 	d := &Drawn{Revision: b.now.revision, Items: []map[string]any{}, Removed: removed}
 	for _, i := range Words(b.now.items) {
-		if slices.ContainsFunc(plan, func(op colabschema.BoardOp) bool { return op.ID == i["id"] }) {
+		if slices.ContainsFunc(plan, func(op pageschema.BoardOp) bool { return op.ID == i["id"] }) {
 			d.Items = append(d.Items, i)
 		}
 	}
@@ -68,10 +68,10 @@ func (b *Board) Draw(ctx context.Context, from *Sub, ops []DrawOp, at uint64) (*
 // keepsDeleted refuses an agent's new thing under the id of a deleted one that a
 // person drew: that one could not be brought back any more.
 func (b *Board) keepsDeleted(ctx context.Context, by *Sub, ops []DrawOp, at uint64) error {
-	var puts []colabschema.BoardOp
+	var puts []pageschema.BoardOp
 	for _, op := range ops {
 		if op.Put != nil {
-			puts = append(puts, colabschema.BoardOp{ID: op.ID, Put: op.Put})
+			puts = append(puts, pageschema.BoardOp{ID: op.ID, Put: op.Put})
 		}
 	}
 	trash, err := b.trash(ctx, puts, at)
@@ -90,13 +90,13 @@ func (b *Board) keepsDeleted(ctx context.Context, by *Sub, ops []DrawOp, at uint
 // planned turns what an agent wrote into operations on the board: with a place
 // for what has none, and with a sentence for what is wrong. It touches only the
 // things that the agent named, and arrows of its own.
-func planned(board colabschema.Board, ops []DrawOp, agent string) (out []colabschema.BoardOp, removed []string, err error) {
+func planned(board pageschema.Board, ops []DrawOp, agent string) (out []pageschema.BoardOp, removed []string, err error) {
 	if len(ops) == 0 {
 		return nil, nil, wrong("the file has no operation; it is a JSON list such as [{\"id\":\"a\",\"put\":{\"kind\":\"box\",\"text\":\"Page\"}}]")
 	}
 	next := maps.Clone(board)
 	if next == nil {
-		next = colabschema.Board{}
+		next = pageschema.Board{}
 	}
 	named, removed := map[string]bool{}, []string{}
 	for n, op := range ops {
@@ -125,7 +125,7 @@ func planned(board colabschema.Board, ops []DrawOp, agent string) (out []colabsc
 		if op.Remove {
 			delete(next, op.ID)
 			removed = append(removed, op.ID)
-			out = append(out, colabschema.BoardOp{ID: op.ID, Delete: true})
+			out = append(out, pageschema.BoardOp{ID: op.ID, Delete: true})
 			continue
 		}
 		var i item
@@ -161,7 +161,7 @@ func planned(board colabschema.Board, ops []DrawOp, agent string) (out []colabsc
 			return nil, nil, err
 		}
 		next[op.ID] = i
-		out = append(out, colabschema.BoardOp{ID: op.ID, Put: i})
+		out = append(out, pageschema.BoardOp{ID: op.ID, Put: i})
 	}
 	for _, op := range out {
 		i := next[op.ID]
@@ -186,7 +186,7 @@ func planned(board colabschema.Board, ops []DrawOp, agent string) (out []colabsc
 			}
 			delete(next, id)
 			removed = append(removed, id)
-			out = append(out, colabschema.BoardOp{ID: id, Delete: true})
+			out = append(out, pageschema.BoardOp{ID: id, Delete: true})
 		}
 	}
 	// In the order of the file, on top of what is there.
@@ -216,14 +216,14 @@ func planned(board colabschema.Board, ops []DrawOp, agent string) (out []colabsc
 				set[key] = nil
 			}
 		}
-		out[n] = colabschema.BoardOp{ID: op.ID, Set: set}
+		out[n] = pageschema.BoardOp{ID: op.ID, Set: set}
 	}
 	// A deleted thing keeps its id for some days, and only restore ends that. An
 	// agent that draws again after an Undo uses the same ids.
-	var again []colabschema.BoardOp
+	var again []pageschema.BoardOp
 	for _, op := range out {
 		if op.Put != nil && board[op.ID] == nil {
-			again = append(again, colabschema.BoardOp{ID: op.ID, Restore: true})
+			again = append(again, pageschema.BoardOp{ID: op.ID, Restore: true})
 		}
 	}
 	return append(again, out...), removed, nil
@@ -271,12 +271,12 @@ func sound(where string, i, old item, op DrawOp) error {
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(i)) {
-		if v := i[key]; key != "id" && !same(v, old[key]) && !colabschema.ValidBoardField(key, v) {
+		if v := i[key]; key != "id" && !same(v, old[key]) && !pageschema.ValidBoardField(key, v) {
 			return wrong("%s: the board does not take this value of %q", where, key)
 		}
 	}
-	if raw, err := json.Marshal(i); err != nil || len(raw) > colabschema.BoardItemBytes {
-		return wrong("%s: one thing on a board takes at most %d KiB", where, colabschema.BoardItemBytes>>10)
+	if raw, err := json.Marshal(i); err != nil || len(raw) > pageschema.BoardItemBytes {
+		return wrong("%s: one thing on a board takes at most %d KiB", where, pageschema.BoardItemBytes>>10)
 	}
 	return nil
 }
@@ -304,7 +304,7 @@ func (b *Board) agents(by *Sub) map[any]bool {
 }
 
 // others names the things in an agent's change that a person had drawn.
-func (b *Board) others(by *Sub, ops []colabschema.BoardOp) (ids []string) {
+func (b *Board) others(by *Sub, ops []pageschema.BoardOp) (ids []string) {
 	agents := b.agents(by)
 	for _, op := range ops {
 		if old := b.now.items[op.ID]; old != nil && !agents[old["by"]] && !slices.Contains(ids, op.ID) {
@@ -315,8 +315,8 @@ func (b *Board) others(by *Sub, ops []colabschema.BoardOp) (ids []string) {
 }
 
 // undoOf is what takes a change back, on a board that it was made on.
-func undoOf(before, after colabschema.Board, ops []colabschema.BoardOp) []colabschema.BoardOp {
-	undo, done := []colabschema.BoardOp{}, map[string]bool{}
+func undoOf(before, after pageschema.Board, ops []pageschema.BoardOp) []pageschema.BoardOp {
+	undo, done := []pageschema.BoardOp{}, map[string]bool{}
 	for _, op := range ops {
 		if done[op.ID] {
 			continue
@@ -325,9 +325,9 @@ func undoOf(before, after colabschema.Board, ops []colabschema.BoardOp) []colabs
 		old, now := before[op.ID], after[op.ID]
 		switch {
 		case old == nil && now != nil:
-			undo = append(undo, colabschema.BoardOp{ID: op.ID, Delete: true})
+			undo = append(undo, pageschema.BoardOp{ID: op.ID, Delete: true})
 		case old != nil && now == nil:
-			undo = append(undo, colabschema.BoardOp{ID: op.ID, Restore: true})
+			undo = append(undo, pageschema.BoardOp{ID: op.ID, Restore: true})
 		case old != nil:
 			set := map[string]any{}
 			for key := range now {
@@ -341,12 +341,12 @@ func undoOf(before, after colabschema.Board, ops []colabschema.BoardOp) []colabs
 				}
 			}
 			if len(set) > 0 && old["kind"] == now["kind"] {
-				undo = append(undo, colabschema.BoardOp{ID: op.ID, Set: set})
+				undo = append(undo, pageschema.BoardOp{ID: op.ID, Set: set})
 			} else if len(set) > 0 {
 				back := maps.Clone(old)
 				delete(back, "by")
 				delete(back, "guest")
-				undo = append(undo, colabschema.BoardOp{ID: op.ID, Put: back})
+				undo = append(undo, pageschema.BoardOp{ID: op.ID, Put: back})
 			}
 		}
 	}

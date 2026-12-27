@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // The serve re-seals a page's document attachments after its epoch advanced,
@@ -131,11 +131,11 @@ func (s *Server) rekeyPage(ctx context.Context, slots *objectchannel.Slots, clie
 }
 
 // ReadKey opens one current document attachment for the re-seal's read.
-func (n nativePage) ReadKey(ctx context.Context, page string, ref colabmodel.AttachmentSelector) (objectchannel.Asset, objectchannel.Check, error) {
-	resolve := func(ctx context.Context) (colabmodel.AttachmentDescriptor, [32]byte, [32]byte, error) {
+func (n nativePage) ReadKey(ctx context.Context, page string, ref pagemodel.AttachmentSelector) (objectchannel.Asset, objectchannel.Check, error) {
+	resolve := func(ctx context.Context) (pagemodel.AttachmentDescriptor, [32]byte, [32]byte, error) {
 		v, err := n.s.attachmentView(ctx, page)
 		if err != nil {
-			return colabmodel.AttachmentDescriptor{}, [32]byte{}, [32]byte{}, err
+			return pagemodel.AttachmentDescriptor{}, [32]byte{}, [32]byte{}, err
 		}
 		d, err := v.ResolveAttachment(ref)
 		if err == nil {

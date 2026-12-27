@@ -6,10 +6,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // editRequestBatch is the most requests one call settles, as in Rust.
@@ -29,7 +29,7 @@ type editRequest struct {
 // never applies one twice. A link that may no longer edit is refused.
 // Version 2 metadata requests are settled by settleMetadata.
 func (s *Server) applyEditRequests(ctx context.Context, sc scope) {
-	epoch, ok := colabmodel.Decimal(sc.Epoch, false)
+	epoch, ok := pagemodel.Decimal(sc.Epoch, false)
 	if !ok || !s.admit() {
 		return
 	}
@@ -134,7 +134,7 @@ func (s *Server) applyEditRequests(ctx context.Context, sc scope) {
 }
 
 // settleEditRequest decides one request; "" leaves it for a later try.
-func (s *Server) settleEditRequest(ctx context.Context, sc scope, snap *colabstore.PageSnapshot, v *page.View, r editRequest) string {
+func (s *Server) settleEditRequest(ctx context.Context, sc scope, snap *spacestore.PageSnapshot, v *page.View, r editRequest) string {
 	now := readerNow()
 	if _, err := snap.Authority.Writer(snap.Devices[r.writer], r.writer, "content", snap.Authority.Head.Revision, &now); err != nil {
 		return "refused"
@@ -154,7 +154,7 @@ func (s *Server) settleEditRequest(ctx context.Context, sc scope, snap *colabsto
 		}
 		source = next
 	}
-	pub, err := s.owner.PrepareContent(ctx, v, s.local, r.operation, colabdecoder.ContentEdit{Source: source})
+	pub, err := s.owner.PrepareContent(ctx, v, s.local, r.operation, pagedecoder.ContentEdit{Source: source})
 	if err != nil {
 		return "refused"
 	}
@@ -167,13 +167,13 @@ func (s *Server) settleEditRequest(ctx context.Context, sc scope, snap *colabsto
 	if err != nil {
 		return ""
 	}
-	var out colabstore.Outcome
+	var out spacestore.Outcome
 	if json.Unmarshal(data, &out) != nil {
 		return ""
 	}
 	switch out.Status {
 	case "committed":
-		if accepted == colabstore.New {
+		if accepted == spacestore.New {
 			s.announce(ctx, pub)
 		}
 		return "applied"

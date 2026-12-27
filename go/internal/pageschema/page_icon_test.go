@@ -1,4 +1,4 @@
-package colabschema
+package pageschema
 
 import (
 	"encoding/json"
@@ -7,7 +7,7 @@ import (
 )
 
 func TestPageIconMatchesNativeAndBrowserVectors(t *testing.T) {
-	raw, err := os.ReadFile("../../../extensions/tmt-colab/contracts/vectors/page-icon-v1.json")
+	raw, err := os.ReadFile("../../../extensions/tmt-page/contracts/vectors/page-icon-v1.json")
 	if err != nil {
 		t.Fatal(err)
 	}

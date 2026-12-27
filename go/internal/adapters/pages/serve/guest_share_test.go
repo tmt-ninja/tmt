@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objecthub"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -47,7 +47,7 @@ func (f *fixture) guestActionOn(t *testing.T, page string, n int, operation stri
 	seed := [32]byte{4}
 	raw := wire(t, payload)
 	now := uint64(time.Now().UnixMilli())
-	r := colabmodel.ManagementRequest{Space: f.Space(), Page: page, OperationID: id(n), Operation: operation, Payload: raw, SenderDevice: id(4), IssuedAt: now, ExpiresAt: now + 60_000}
+	r := pagemodel.ManagementRequest{Space: f.Space(), Page: page, OperationID: id(n), Operation: operation, Payload: raw, SenderDevice: id(4), IssuedAt: now, ExpiresAt: now + 60_000}
 	input, err := r.Encode()
 	must(t, err)
 	body := wire(t, object{"request": encode(input), "payload": encode(raw), "signature": encode(ed25519.Sign(ed25519.NewKeyFromSeed(seed[:]), input))})

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -26,7 +26,7 @@ func Hosted(t *testing.T) *Carrier {
 	if bundle == "" || os.Getenv("WORKERD") == "" {
 		t.Skip("not run: it needs " + WorkerBundle + " and WORKERD")
 	}
-	script, err := filepath.Abs(filepath.Join(repository(t), "extensions/tmt-colab/qa/worker/serve.mjs"))
+	script, err := filepath.Abs(filepath.Join(repository(t), "extensions/tmt-page/qa/worker/serve.mjs"))
 	must(t, err)
 	node, err := exec.LookPath("node")
 	must(t, err)
@@ -82,7 +82,7 @@ func repository(t *testing.T) string {
 	dir, err := os.Getwd()
 	must(t, err)
 	for ; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
-		if _, err := os.Stat(filepath.Join(dir, "extensions/tmt-colab/worker")); err == nil {
+		if _, err := os.Stat(filepath.Join(dir, "extensions/tmt-page/worker")); err == nil {
 			return dir
 		}
 	}

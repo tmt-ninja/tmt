@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // sizeOf returns what the rows of blocks add up to.
@@ -58,7 +58,7 @@ func TestBlocksShareRowsOnTheLargestPage(t *testing.T) {
 	if err := s.Create(ctx, s.id, 1, want, nil); err != nil {
 		t.Fatal(err)
 	}
-	var p *colabpage.Page
+	var p *pagerecord.Page
 	check := func() {
 		t.Helper()
 		var err error
@@ -81,7 +81,7 @@ func TestBlocksShareRowsOnTheLargestPage(t *testing.T) {
 		}
 	}
 	save := func(parts map[string][]byte) error {
-		return s.Save(ctx, p, []*colabpage.Step{{Change: colabpage.Change{Revision: p.Revision + 1}, Parts: parts}})
+		return s.Save(ctx, p, []*pagerecord.Step{{Change: pagerecord.Change{Revision: p.Revision + 1}, Parts: parts}})
 	}
 	check()
 	if err := save(map[string][]byte{id(5000): []byte("{}")}); err != ErrCapacity {
@@ -140,9 +140,9 @@ func TestKeptChangesStayBelowTheirSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 3 {
-		var steps []*colabpage.Step
+		var steps []*pagerecord.Step
 		for i := range 2 {
-			steps = append(steps, &colabpage.Step{KeepFrom: 1, Change: colabpage.Change{Revision: p.Revision + uint64(i) + 1, At: 2, Value: bytes.Repeat([]byte("x"), keptBytes/4)}})
+			steps = append(steps, &pagerecord.Step{KeepFrom: 1, Change: pagerecord.Change{Revision: p.Revision + uint64(i) + 1, At: 2, Value: bytes.Repeat([]byte("x"), keptBytes/4)}})
 		}
 		if err = s.Save(ctx, p, steps); err != nil {
 			t.Fatal(err)
@@ -152,8 +152,8 @@ func TestKeptChangesStayBelowTheirSize(t *testing.T) {
 		t.Fatal(len(p.Changes), err)
 	}
 	// An owner who has already seen more than the page keeps says so.
-	step := &colabpage.Step{KeepFrom: 7, Change: colabpage.Change{Revision: 8, At: 2, Value: []byte("{}")}}
-	if err = s.Save(ctx, p, []*colabpage.Step{step}); err != nil {
+	step := &pagerecord.Step{KeepFrom: 7, Change: pagerecord.Change{Revision: 8, At: 2, Value: []byte("{}")}}
+	if err = s.Save(ctx, p, []*pagerecord.Step{step}); err != nil {
 		t.Fatal(err)
 	}
 	if p, err = s.Load(ctx, s.id); err != nil || len(p.Changes) != 2 {
@@ -192,7 +192,7 @@ func checkTrash(t *testing.T, s *Store, blocks, held int) {
 		t.Fatal(err)
 	}
 	p, err := s.Load(t.Context(), s.id)
-	if err != nil || says != has || has[0] != blocks || has[2] != held || p.Left != (colabpage.Left{Blocks: has[0], Bytes: has[1], Held: held > 0}) {
+	if err != nil || says != has || has[0] != blocks || has[2] != held || p.Left != (pagerecord.Left{Blocks: has[0], Bytes: has[1], Held: held > 0}) {
 		t.Fatal("the page row says", says, "the trash has", has, "want", blocks, held, p.Left, err)
 	}
 }
@@ -200,27 +200,27 @@ func checkTrash(t *testing.T, s *Store, blocks, held int) {
 func TestThePageKnowsWhatItsTrashHolds(t *testing.T) {
 	ctx := t.Context()
 	s := fixture(t).Store.(*Store)
-	gone := func(until uint64, value string) *colabpage.Trashed {
-		return &colabpage.Trashed{HiddenBlock: colabschema.HiddenBlock{Until: until}, Value: []byte(value)}
+	gone := func(until uint64, value string) *pagerecord.Trashed {
+		return &pagerecord.Trashed{HiddenBlock: pageschema.HiddenBlock{Until: until}, Value: []byte(value)}
 	}
-	if err := s.Create(ctx, s.id, 1, map[string][]byte{"meta": []byte("{}")}, map[string]*colabpage.Trashed{"a": gone(0, "{}"), "b": gone(5, "{}")}); err != nil {
+	if err := s.Create(ctx, s.id, 1, map[string][]byte{"meta": []byte("{}")}, map[string]*pagerecord.Trashed{"a": gone(0, "{}"), "b": gone(5, "{}")}); err != nil {
 		t.Fatal(err)
 	}
 	checkTrash(t, s, 2, 1)
 	for _, step := range []struct {
-		trash        map[string]*colabpage.Trashed
+		trash        map[string]*pagerecord.Trashed
 		blocks, held int
 	}{
-		{map[string]*colabpage.Trashed{"c": gone(9, `{"ü":1}`), "never": nil}, 3, 1},
-		{map[string]*colabpage.Trashed{"a": gone(7, `{"longer":1}`), "b": gone(0, "{}")}, 3, 1},
-		{map[string]*colabpage.Trashed{"b": nil}, 2, 0},
+		{map[string]*pagerecord.Trashed{"c": gone(9, `{"ü":1}`), "never": nil}, 3, 1},
+		{map[string]*pagerecord.Trashed{"a": gone(7, `{"longer":1}`), "b": gone(0, "{}")}, 3, 1},
+		{map[string]*pagerecord.Trashed{"b": nil}, 2, 0},
 	} {
 		p, err := s.Load(ctx, s.id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		change := colabpage.Change{Revision: p.Revision + 1}
-		if err = s.Save(ctx, p, []*colabpage.Step{{Change: change, Trash: step.trash}}); err != nil {
+		change := pagerecord.Change{Revision: p.Revision + 1}
+		if err = s.Save(ctx, p, []*pagerecord.Step{{Change: change, Trash: step.trash}}); err != nil {
 			t.Fatal(err)
 		}
 		checkTrash(t, s, step.blocks, step.held)
@@ -229,8 +229,8 @@ func TestThePageKnowsWhatItsTrashHolds(t *testing.T) {
 			t.Fatal(err)
 		}
 		change.Revision++
-		refused := &colabpage.Step{Change: change, Trash: map[string]*colabpage.Trashed{"d": gone(9, "{}")}, Parts: map[string][]byte{"d": bytes.Repeat([]byte("x"), limit)}}
-		if err = s.Save(ctx, p, []*colabpage.Step{refused}); err != ErrCapacity {
+		refused := &pagerecord.Step{Change: change, Trash: map[string]*pagerecord.Trashed{"d": gone(9, "{}")}, Parts: map[string][]byte{"d": bytes.Repeat([]byte("x"), limit)}}
+		if err = s.Save(ctx, p, []*pagerecord.Step{refused}); err != ErrCapacity {
 			t.Fatal(err)
 		}
 		checkTrash(t, s, step.blocks, step.held)

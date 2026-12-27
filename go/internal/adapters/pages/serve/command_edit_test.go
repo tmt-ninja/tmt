@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 // longPage makes a page of n paragraphs, id(100) and on.
@@ -169,11 +169,11 @@ func TestTheAnswersRevisionCanBeExpected(t *testing.T) {
 		all := waitingFor(key, t, edits...)
 		f.editTogether(&commandTurn{}, all)
 		expected := all[i].out.Outcome.Revision
-		out, err := Edit(t.Context(), f.root, f.exe, key, id(700+i), func(v *page.View) (colabdecoder.ContentEdit, error) {
+		out, err := Edit(t.Context(), f.root, f.exe, key, id(700+i), func(v *page.View) (pagedecoder.ContentEdit, error) {
 			if v.Revision != expected {
-				return colabdecoder.ContentEdit{}, colabstore.ErrConflict
+				return pagedecoder.ContentEdit{}, spacestore.ErrConflict
 			}
-			return colabdecoder.ContentEdit{Structured: object{"kind": "title", "action": "page.title", "body": object{"title": "Next"}}}, nil
+			return pagedecoder.ContentEdit{Structured: object{"kind": "title", "action": "page.title", "body": object{"title": "Next"}}}, nil
 		})
 		if err != nil || out.Status != "committed" {
 			t.Errorf("answer %d: %v %v", i, out, err)

@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -9,10 +9,10 @@ import (
 	"io"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/boardowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/boardowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 var errBoardUsage = fmt.Errorf("%w: board takes show PAGE [--thread THREAD], or draw PAGE [--thread THREAD] --file FILE. Without --thread it is the board of the page's Chat.", errInputInvalid)
@@ -44,7 +44,7 @@ func (c *command) board(ctx context.Context, args []string) error {
 	}
 	ask := serve.BoardCommand{Board: boardowner.Chat, Agent: who.id, Name: who.name}
 	if thread := options["--thread"]; thread != "" {
-		if !colabmodel.ValidGeneratedID(thread) {
+		if !pagemodel.ValidGeneratedID(thread) {
 			return fmt.Errorf("%w: --thread takes the full ID of a conversation; tmt page threads PAGE lists them", errInputInvalid)
 		}
 		ask.Board = thread
@@ -53,7 +53,7 @@ func (c *command) board(ctx context.Context, args []string) error {
 		if options["--file"] == "" {
 			return errBoardUsage
 		}
-		raw, err := readInput(c.stdin, options["--file"], colabschema.BoardBytes, func(int) error {
+		raw, err := readInput(c.stdin, options["--file"], pageschema.BoardBytes, func(int) error {
 			return fmt.Errorf("%w: the file is larger than a board can be", errInputInvalid)
 		})
 		if err != nil {
@@ -71,7 +71,7 @@ func (c *command) board(ctx context.Context, args []string) error {
 		shown, err = serve.AskBoard(ctx, c.root, ask)
 		return err
 	}); err != nil {
-		var refused *colabschema.BlockRefused
+		var refused *pageschema.BlockRefused
 		if !errors.As(err, &refused) {
 			return err
 		}

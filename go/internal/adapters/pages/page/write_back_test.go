@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // typist is an open tab on a page of blocks, with the page store on.
@@ -62,7 +62,7 @@ func (f *typist) join() {
 	check(f.t, err)
 	check(f.t, p.Admit(f.t.Context(), id(2)))
 	f.number = 0
-	f.sub, _, err = p.Join(f.t.Context(), id(2), "", colabmodel.NewGeneratedID(), true, 0, uint64(time.Now().UnixMilli()))
+	f.sub, _, err = p.Join(f.t.Context(), id(2), "", pagemodel.NewGeneratedID(), true, 0, uint64(time.Now().UnixMilli()))
 	check(f.t, err)
 }
 
@@ -77,7 +77,7 @@ func (f *typist) tryTyped(text string) error {
 	p, err := f.Pages.Open(f.t.Context(), id(typedPage), time.Now())
 	check(f.t, err)
 	_, revision := p.View()
-	_, err = p.Change(f.t.Context(), f.sub, colabschema.PageChange{Number: f.number + 1, Base: revision, Ops: []colabschema.PageOp{{ID: id(firstBlock), Text: colabschema.Delta{{Insert: text}}}}},
+	_, err = p.Change(f.t.Context(), f.sub, pageschema.PageChange{Number: f.number + 1, Base: revision, Ops: []pageschema.PageOp{{ID: id(firstBlock), Text: pageschema.Delta{{Insert: text}}}}},
 		Object{"writerId": id(2), "timeMs": json.Number(number(uint64(time.Now().UnixMilli())))})
 	if err == nil {
 		f.number++
@@ -116,7 +116,7 @@ func (f *typist) edit(v *View, text string) ([]byte, error) {
 // batch is a block edit that goes to space.db, as a command's.
 func (f *typist) batch(v *View, op Object) ([]byte, error) {
 	f.t.Helper()
-	p, err := f.PrepareContent(f.t.Context(), v, f.local, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Structured: Object{"kind": "blocks", "action": "block.batch",
+	p, err := f.PrepareContent(f.t.Context(), v, f.local, pagemodel.NewGeneratedID(), pagedecoder.ContentEdit{Structured: Object{"kind": "blocks", "action": "block.batch",
 		"body":        Object{"ops": []any{op}},
 		"attribution": Object{"writerId": f.local.ID, "timeMs": json.Number("1")}}})
 	check(f.t, err)
@@ -127,13 +127,13 @@ func (f *typist) batch(v *View, op Object) ([]byte, error) {
 func TestTypedTextIsWrittenBackBeforeAnyoneReadsThePage(t *testing.T) {
 	f := newTypist(t)
 	f.typed("One. ")
-	if f.stored() != "Start." || f.format(t) != colabstore.SchemaVersion+1 {
+	if f.stored() != "Start." || f.format(t) != spacestore.SchemaVersion+1 {
 		t.Fatal("space.db does not say that newer text exists")
 	}
 	f.typed("Two. ")
 	v, err := f.Read(t.Context(), id(typedPage))
 	check(t, err)
-	if got := blockText(t, v); got != f.text || f.stored() != f.text || f.format(t) != colabstore.SchemaVersion {
+	if got := blockText(t, v); got != f.text || f.stored() != f.text || f.format(t) != spacestore.SchemaVersion {
 		t.Fatal(got, f.stored(), f.format(t))
 	}
 	// Nothing is left to do, and the next letter starts over.
@@ -141,7 +141,7 @@ func TestTypedTextIsWrittenBackBeforeAnyoneReadsThePage(t *testing.T) {
 		t.Fatal("written back, and still due", due)
 	}
 	f.typed("Three. ")
-	if f.format(t) != colabstore.SchemaVersion+1 {
+	if f.format(t) != spacestore.SchemaVersion+1 {
 		t.Fatal("the second time was not marked")
 	}
 }
@@ -173,13 +173,13 @@ func TestNobodyElseWritesAPageThatIsNotWrittenBack(t *testing.T) {
 	f.typed("Typed. ")
 	raw, err := f.edit(before, "Overwritten.")
 	check(t, err)
-	var out colabstore.Outcome
+	var out spacestore.Outcome
 	check(t, json.Unmarshal(raw, &out))
 	if out.Status != "rejected" || out.Code != "COLAB_STALE_BASE" || f.stored() != "Start." {
 		t.Fatal(out, f.stored())
 	}
 	// Archiving would end every later write. Comments go on.
-	if _, err = f.Transition(t.Context(), before, colabmodel.NewGeneratedID(), "page.archive", Object{}, nil); !errors.Is(err, colabstore.ErrConflict) {
+	if _, err = f.Transition(t.Context(), before, pagemodel.NewGeneratedID(), "page.archive", Object{}, nil); !errors.Is(err, spacestore.ErrConflict) {
 		t.Fatal(err)
 	}
 	// After a fresh read the same edit works, and the typed text is in it.
@@ -215,7 +215,7 @@ func TestANewServeWritesBackWhatACrashLeft(t *testing.T) {
 		check(t, err)
 		check(t, f.MarkUnwritten(t.Context(), id(typedPage), content))
 		f.startPages(t)
-		if f.stored() != "Start." || f.format(t) != colabstore.SchemaVersion {
+		if f.stored() != "Start." || f.format(t) != spacestore.SchemaVersion {
 			t.Fatal(f.stored(), f.format(t))
 		}
 	})
@@ -224,7 +224,7 @@ func TestANewServeWritesBackWhatACrashLeft(t *testing.T) {
 		f.typed("One. ")
 		f.typed("Two. ")
 		f.startPages(t)
-		if f.stored() != f.text || f.format(t) != colabstore.SchemaVersion {
+		if f.stored() != f.text || f.format(t) != spacestore.SchemaVersion {
 			t.Fatal(f.stored(), f.format(t))
 		}
 		f.join()
@@ -242,7 +242,7 @@ func TestANewServeWritesBackWhatACrashLeft(t *testing.T) {
 		v, err := f.readStored(t.Context(), id(typedPage))
 		check(t, err)
 		f.typed("Two. ")
-		p, err := f.PrepareContent(t.Context(), v, f.local, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Structured: Object{"kind": "content", "action": "page.write-back", "body": Object{"html": newest.HTML, "meta": newest.Meta, "blocks": newest.Blocks}}})
+		p, err := f.PrepareContent(t.Context(), v, f.local, pagemodel.NewGeneratedID(), pagedecoder.ContentEdit{Structured: Object{"kind": "content", "action": "page.write-back", "body": Object{"html": newest.HTML, "meta": newest.Meta, "blocks": newest.Blocks}}})
 		check(t, err)
 		check(t, f.Pages.WriteBack(id(typedPage), revision, func(last bool) (string, error) {
 			if last {
@@ -251,11 +251,11 @@ func TestANewServeWritesBackWhatACrashLeft(t *testing.T) {
 			_, content, err := f.Store.PublishWriteBack(t.Context(), f.Key, p.base, p.job, p.packet, last)
 			return content, err
 		}))
-		if f.stored() != "One. Start." || f.format(t) != colabstore.SchemaVersion+1 {
+		if f.stored() != "One. Start." || f.format(t) != spacestore.SchemaVersion+1 {
 			t.Fatal(f.stored(), f.format(t))
 		}
 		f.startPages(t)
-		if f.stored() != f.text || f.format(t) != colabstore.SchemaVersion {
+		if f.stored() != f.text || f.format(t) != spacestore.SchemaVersion {
 			t.Fatal(f.stored(), f.format(t))
 		}
 	})
@@ -286,31 +286,31 @@ func TestAWriteBackWaitsForNobody(t *testing.T) {
 	close(stop)
 	check(t, <-done)
 	check(t, f.WriteBack(t.Context(), id(typedPage)))
-	if f.stored() != f.text || f.format(t) != colabstore.SchemaVersion {
+	if f.stored() != f.text || f.format(t) != spacestore.SchemaVersion {
 		t.Fatal(f.stored(), f.format(t))
 	}
 }
 
 // change is one change of the tab, which the page confirms.
-func (f *typist) change(ops ...colabschema.PageOp) {
+func (f *typist) change(ops ...pageschema.PageOp) {
 	f.t.Helper()
 	p, err := f.Pages.Open(f.t.Context(), id(typedPage), time.Now())
 	check(f.t, err)
 	_, revision := p.View()
 	f.number++
-	_, err = p.Change(f.t.Context(), f.sub, colabschema.PageChange{Number: f.number, Base: revision, Ops: ops}, Object{"writerId": id(2), "timeMs": json.Number("1")})
+	_, err = p.Change(f.t.Context(), f.sub, pageschema.PageChange{Number: f.number, Base: revision, Ops: ops}, Object{"writerId": id(2), "timeMs": json.Number("1")})
 	check(f.t, err)
 }
 
 // Many changes between two write-backs, or one alone, can be more than one
 // signed update holds.
 func TestAnyAmountOfTextIsWrittenBack(t *testing.T) {
-	inserts := func(from, count int) (edit colabschema.PageOp) {
+	inserts := func(from, count int) (edit pageschema.PageOp) {
 		var ops []any
 		for n := range count {
 			ops = append(ops, Object{"op": "insert", "id": id(from + n), "type": "paragraph", "text": strings.Repeat("w", 64_000)})
 		}
-		return colabschema.PageOp{Edit: Object{"kind": "blocks", "action": "block.batch", "body": Object{"ops": ops}}}
+		return pageschema.PageOp{Edit: Object{"kind": "blocks", "action": "block.batch", "body": Object{"ops": ops}}}
 	}
 	for name, write := range map[string]func(*typist){
 		"one change": func(f *typist) { f.change(inserts(100, 15)) },
@@ -345,12 +345,12 @@ func TestAPageFullOfMarksIsWrittenBack(t *testing.T) {
 	f := newTypist(t)
 	p, err := f.Pages.Open(t.Context(), id(typedPage), time.Now())
 	check(t, err)
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	blocks := 0
 	for ; refused == nil && blocks < 20; blocks++ {
 		_, revision := p.View()
 		insert := Object{"op": "insert", "id": id(100 + blocks), "type": "paragraph", "markdown": true, "text": strings.Repeat("**a**b", 5000)}
-		_, err = p.Change(t.Context(), f.sub, colabschema.PageChange{Number: f.number + 1, Base: revision, Ops: []colabschema.PageOp{
+		_, err = p.Change(t.Context(), f.sub, pageschema.PageChange{Number: f.number + 1, Base: revision, Ops: []pageschema.PageOp{
 			{Edit: Object{"kind": "blocks", "action": "block.batch", "body": Object{"ops": []any{insert}}}},
 		}}, Object{"writerId": id(2), "timeMs": json.Number("1")})
 		if err == nil {
@@ -381,11 +381,11 @@ func TestAPageFullOfMarksIsWrittenBack(t *testing.T) {
 // A page from before the limit can hold more marks than that. It opens, exports
 // and takes what makes it smaller, until it can be typed into again.
 func TestAPageWithTooManyMarksCanShrink(t *testing.T) {
-	var runs []colabschema.TextRun
+	var runs []pageschema.TextRun
 	for range 5000 {
-		runs = append(runs, colabschema.TextRun{Text: "a", Marks: map[string]*string{"bold": nil}}, colabschema.TextRun{Text: "b"})
+		runs = append(runs, pageschema.TextRun{Text: "a", Marks: map[string]*string{"bold": nil}}, pageschema.TextRun{Text: "b"})
 	}
-	text, ok := colabschema.RichTextValue(runs)
+	text, ok := pageschema.RichTextValue(runs)
 	if !ok {
 		t.Fatal("no text")
 	}
@@ -397,7 +397,7 @@ func TestAPageWithTooManyMarksCanShrink(t *testing.T) {
 	space := setup(t)
 	check(t, space.Decoder.SetDeadline(time.Minute))
 	f := typistWith(t, space, blocks)
-	check(t, space.Decoder.SetDeadline(colabdecoder.Deadline))
+	check(t, space.Decoder.SetDeadline(pagedecoder.Deadline))
 	v, err := f.Read(t.Context(), id(typedPage))
 	check(t, err)
 	bundle, err := v.Export(10, ExportAssets{RenderBlocks: RenderBlocksHTML})
@@ -405,12 +405,12 @@ func TestAPageWithTooManyMarksCanShrink(t *testing.T) {
 	if n := strings.Count(string(bundle.File("page.html")), "<strong>"); n != 30_000 || len(object(v.Content["blocks"])) != 7 {
 		t.Fatal(n, len(object(v.Content["blocks"])))
 	}
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	if err = f.tryTyped("x"); !errors.As(err, &refused) || !strings.Contains(refused.Reason, "remove formatting or split the page") {
 		t.Fatal(err)
 	}
-	f.change(colabschema.PageOp{ID: id(100), Format: &colabschema.TextFormat{From: 0, To: 10_000, Mark: "bold", Value: false}})
-	f.change(colabschema.PageOp{Edit: Object{"kind": "blocks", "action": "block.batch", "body": Object{"ops": []any{Object{"op": "delete", "id": id(101)}}}}})
+	f.change(pageschema.PageOp{ID: id(100), Format: &pageschema.TextFormat{From: 0, To: 10_000, Mark: "bold", Value: false}})
+	f.change(pageschema.PageOp{Edit: Object{"kind": "blocks", "action": "block.batch", "body": Object{"ops": []any{Object{"op": "delete", "id": id(101)}}}}})
 	f.typed("More. ")
 	check(t, f.WriteBack(t.Context(), id(typedPage)))
 	if f.stored() != "More. Start." {

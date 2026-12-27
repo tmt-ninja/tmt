@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"encoding/json"
@@ -8,13 +8,13 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
 )
 
 // The CLI checks names with the rules compiler.mjs and the intake use.
 func TestLibraryNamesMatchTheSharedVectors(t *testing.T) {
-	raw, err := os.ReadFile("../../../extensions/tmt-colab/contracts/vectors/design-library-names-v1.json")
+	raw, err := os.ReadFile("../../../extensions/tmt-page/contracts/vectors/design-library-names-v1.json")
 	if err != nil {
 		t.Fatal(err)
 	}

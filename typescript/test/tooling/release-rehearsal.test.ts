@@ -115,7 +115,7 @@ describe('release rehearsal selection', () => {
 
   it.each([
     ['go/internal/remotecmd/VERSION', ['remote']],
-    ['go/internal/colabcmd/VERSION', ['page']],
+    ['go/internal/pagecmd/VERSION', ['page']],
     ['go/scripts/build-colab.sh', ['page']],
     ['go/scripts/page-upgrade.go', ['page']],
     ['go/internal/digestcmd/VERSION', ['digest']],
@@ -142,7 +142,7 @@ describe('release rehearsal selection', () => {
 
   it('unions upgrade proof with an extension version and keeps shared inputs conservative', () => {
     const upgrade = 'go/internal/adapters/install/upgrade_test.go';
-    expect(select(upgrade, 'go/internal/colabcmd/VERSION')).toEqual(['cli', 'page']);
+    expect(select(upgrade, 'go/internal/pagecmd/VERSION')).toEqual(['cli', 'page']);
     expect(select(upgrade, 'typescript/scripts/bundled-license-policy.toml')).toEqual(all);
   });
 
@@ -158,8 +158,8 @@ describe('release rehearsal selection', () => {
 
   it.each([
     // Bundled frontend sources are checked by their own jobs; alone they never select a rehearsal.
-    'extensions/tmt-colab/typescript/app/src/main.ts',
-    'extensions/tmt-colab/typescript/colab-client/src/index.ts',
+    'extensions/tmt-page/typescript/app/src/main.ts',
+    'extensions/tmt-page/typescript/colab-client/src/index.ts',
     'extensions/tmt-office/typescript/apps/office/src/App.tsx',
     'go/cmd/tmt/main.go',
     'go/internal/cli/upgrade_entry.go.backup',
@@ -167,14 +167,14 @@ describe('release rehearsal selection', () => {
     'go/internal/adapters/install_other/mod.go',
     'go/internal/adapters/skills_other/refresh.go',
     'go/internal/adapters/process/run.go',
-    'extensions/tmt-colab/rust/tmt-page/src/main.rs',
+    'extensions/tmt-page/rust/tmt-page/src/main.rs',
     'rust/Cargo.lock',
     'rust/Cargo.toml',
     'rust/rust-toolchain.toml',
     'rust/about.toml',
     'rust/licenses/Apache-2.0.txt',
     'rust/crates/tmt-invoke/Cargo.toml',
-    'extensions/tmt-colab/rust/tmt-page/Cargo.toml',
+    'extensions/tmt-page/rust/tmt-page/Cargo.toml',
     'extensions/tmt-ops/Cargo.toml',
     'typescript/test/fixtures/cargo/rust-toolchain.toml',
     'docs/guide.md',
@@ -187,11 +187,11 @@ describe('release rehearsal selection', () => {
 
   it('keeps a frontend edit from hiding a release input in the same change', () => {
     expect(
-      select('extensions/tmt-colab/typescript/app/src/main.ts', 'go/internal/colabcmd/VERSION')
+      select('extensions/tmt-page/typescript/app/src/main.ts', 'go/internal/pagecmd/VERSION')
     ).toEqual(['page']);
     expect(
       select(
-        'extensions/tmt-colab/typescript/app/src/main.ts',
+        'extensions/tmt-page/typescript/app/src/main.ts',
         'typescript/scripts/bundled-license-policy.toml'
       )
     ).toEqual(all);
@@ -238,7 +238,7 @@ describe('selection from a real git diff', () => {
     expect(diffRepository(['typescript/scripts/bundled-license-policy.toml'])).toBe(
       `release_rehearsal=true\nrelease_rehearsal_products=${JSON.stringify(all)}\n`
     );
-    expect(diffRepository(['extensions/tmt-colab/typescript/app/src/main.ts'])).toBe(
+    expect(diffRepository(['extensions/tmt-page/typescript/app/src/main.ts'])).toBe(
       'release_rehearsal=false\nrelease_rehearsal_products=[]\n'
     );
     expect(diffRepository(['go/internal/adapters/install/upgrade_test.go'])).toBe(
@@ -286,7 +286,7 @@ describe('shared release runtime proof contracts (#6052)', () => {
     expect(() => assertRemoteCommands('  serve  Serve\n  pair  Pair')).not.toThrow();
     expect(() => assertRemoteCommands('  pair  Pair')).toThrow('missing serve');
     expect(() => assertRemoteCommands('  serve  Serve')).toThrow('missing pair');
-    const source = path.resolve(import.meta.dirname, '../../../extensions/tmt-colab');
+    const source = path.resolve(import.meta.dirname, '../../../extensions/tmt-page');
     const references = readColabReferences(source);
     const skill = readFileSync(path.join(source, 'skills/tmt-page/SKILL.md'), 'utf8');
     expect(skill).toMatch(/^---\nname: tmt-page\n/);

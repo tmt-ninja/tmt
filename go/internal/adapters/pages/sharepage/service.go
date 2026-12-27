@@ -12,11 +12,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageops"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 var (
@@ -33,15 +33,15 @@ type Store interface {
 	pageowner.SharedStore
 	// MakeAddresses stores more addresses of pages, all or none. The same ones
 	// again change nothing. ErrAddressTaken reports an ID or secret in use.
-	MakeAddresses(ctx context.Context, hashes [][32]byte, list []colabpage.Address) error
+	MakeAddresses(ctx context.Context, hashes [][32]byte, list []pagerecord.Address) error
 	// EndAddresses ends an address, every one of a page, or with both an address
 	// if it is one of this page. It returns those.
 	EndAddresses(ctx context.Context, id, page string, now uint64) ([]string, error)
 	// FindAddress and OpenAddress return an open address, or ErrDenied.
-	FindAddress(ctx context.Context, page string, hash [32]byte, kind string) (colabpage.Address, error)
-	OpenAddress(ctx context.Context, id string) (colabpage.Address, error)
+	FindAddress(ctx context.Context, page string, hash [32]byte, kind string) (pagerecord.Address, error)
+	OpenAddress(ctx context.Context, id string) (pagerecord.Address, error)
 	// Addresses lists all, the ended ones too.
-	Addresses(ctx context.Context) ([]colabpage.Address, error)
+	Addresses(ctx context.Context) ([]pagerecord.Address, error)
 }
 
 // Files keeps the sealed bytes of files. What Put stored stays when it returns.
@@ -85,26 +85,26 @@ type Publication struct {
 	Blocks      map[string]any
 	Files       []File
 	Hashes      [][32]byte
-	Addresses   []colabpage.Address
+	Addresses   []pagerecord.Address
 	// Receipt is the SHA-256 of the request's JSON in hex. Whoever shares can
 	// tell from it whether a request without an answer was done.
 	Receipt string
 }
 
-func (p Publication) content(ids []string) (colabschema.PageState, error) {
+func (p Publication) content(ids []string) (pageschema.PageState, error) {
 	if len(p.Addresses) == 0 {
-		return colabschema.PageState{}, ErrInvalid
+		return pageschema.PageState{}, ErrInvalid
 	}
 	meta := map[string]any{"title": p.Title, "pageType": "blocks"}
 	if p.Icon != nil {
 		meta["icon"] = p.Icon
 	}
-	content := colabschema.PageState{Meta: meta, Blocks: p.Blocks}
-	if err := colabschema.ValidateContent(map[string]any{"html": "", "meta": meta, "blocks": p.Blocks}); err != nil {
-		return colabschema.PageState{}, errors.Join(ErrInvalid, err)
+	content := pageschema.PageState{Meta: meta, Blocks: p.Blocks}
+	if err := pageschema.ValidateContent(map[string]any{"html": "", "meta": meta, "blocks": p.Blocks}); err != nil {
+		return pageschema.PageState{}, errors.Join(ErrInvalid, err)
 	}
-	if !colabschema.ShowsExactly(p.Blocks, ids) { // also when an ID comes twice
-		return colabschema.PageState{}, ErrInvalid
+	if !pageschema.ShowsExactly(p.Blocks, ids) { // also when an ID comes twice
+		return pageschema.PageState{}, ErrInvalid
 	}
 	return content, nil
 }
@@ -153,27 +153,27 @@ func (s *Service) Publish(ctx context.Context, p Publication, now time.Time) err
 // sameAgain reports whether this request made the page before.
 func (s *Service) sameAgain(ctx context.Context, p Publication) (bool, error) {
 	at, err := s.store.Standing(ctx, p.Page)
-	if err != nil || at.State == colabpage.None {
+	if err != nil || at.State == pagerecord.None {
 		return false, err
 	}
-	if at.State == colabpage.Retired || at.Receipt != p.Receipt {
-		return false, colabpage.ErrPageTaken
+	if at.State == pagerecord.Retired || at.Receipt != p.Receipt {
+		return false, pagerecord.ErrPageTaken
 	}
-	return at.State != colabpage.Staged, nil
+	return at.State != pagerecord.Staged, nil
 }
 
 // Stage notes a page before anything of it comes, and tells how it stands.
-func (s *Service) Stage(ctx context.Context, id, receipt string) (colabpage.Standing, error) {
+func (s *Service) Stage(ctx context.Context, id, receipt string) (pagerecord.Standing, error) {
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	if sum, err := hex.DecodeString(receipt); err != nil || len(sum) != 32 || hex.EncodeToString(sum) != receipt {
-		return colabpage.Standing{}, ErrInvalid
+		return pagerecord.Standing{}, ErrInvalid
 	}
 	return s.store.Stage(ctx, id, receipt)
 }
 
 // Standing tells how a page stands, also one that is not here.
-func (s *Service) Standing(ctx context.Context, id string) (colabpage.Standing, error) {
+func (s *Service) Standing(ctx context.Context, id string) (pagerecord.Standing, error) {
 	return s.store.Standing(ctx, id)
 }
 
@@ -182,7 +182,7 @@ func (s *Service) Freeze(ctx context.Context, id string) (uint64, error) {
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	revision, err := s.store.Freeze(ctx, id)
-	if errors.Is(err, colabpage.ErrNoPage) {
+	if errors.Is(err, pagerecord.ErrNoPage) {
 		err = ErrUnknown
 	}
 	return revision, err
@@ -191,7 +191,7 @@ func (s *Service) Freeze(ctx context.Context, id string) (uint64, error) {
 // Listed is a page with its open addresses.
 type Listed struct {
 	ID, Title string
-	Open      []colabpage.Address
+	Open      []pagerecord.Address
 }
 
 // List lists the pages, also those without an open address.
@@ -226,20 +226,20 @@ func (s *Service) List(ctx context.Context) ([]Listed, error) {
 // Page returns a page that the service has, or ErrUnknown.
 func (s *Service) Page(ctx context.Context, id string) (*pageowner.Page, error) {
 	p, err := s.Pages.Open(ctx, id, time.Now())
-	if errors.Is(err, colabpage.ErrNoPage) {
+	if errors.Is(err, pagerecord.ErrNoPage) {
 		err = ErrUnknown
 	}
 	return p, err
 }
 
 // AddAddress makes one more address of a page.
-func (s *Service) AddAddress(ctx context.Context, hash [32]byte, a colabpage.Address) error {
+func (s *Service) AddAddress(ctx context.Context, hash [32]byte, a pagerecord.Address) error {
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	if _, err := s.Page(ctx, a.Page); err != nil {
 		return err
 	}
-	return s.store.MakeAddresses(ctx, [][32]byte{hash}, []colabpage.Address{a})
+	return s.store.MakeAddresses(ctx, [][32]byte{hash}, []pagerecord.Address{a})
 }
 
 // End ends one address, or all of a page. ended hears of each before anybody can
@@ -262,11 +262,11 @@ func (s *Service) Remove(ctx context.Context, id string) error {
 	switch {
 	case err != nil:
 		return err
-	case at.State == colabpage.Live:
+	case at.State == pagerecord.Live:
 		return ErrOpen
-	case at.State == colabpage.None, at.State == colabpage.Staged:
+	case at.State == pagerecord.None, at.State == pagerecord.Staged:
 		return s.store.Delete(ctx, id)
-	case at.State == colabpage.Retired:
+	case at.State == pagerecord.Retired:
 		return nil
 	}
 	p, err := s.Page(ctx, id)
@@ -300,9 +300,9 @@ func (s *Service) Retire(ctx context.Context, id string) error {
 	switch {
 	case err != nil:
 		return err
-	case at.State == colabpage.None, at.State == colabpage.Staged:
+	case at.State == pagerecord.None, at.State == pagerecord.Staged:
 		return s.store.Delete(ctx, id)
-	case at.State == colabpage.Retired:
+	case at.State == pagerecord.Retired:
 		return nil
 	}
 	return ErrOpen
@@ -310,33 +310,33 @@ func (s *Service) Retire(ctx context.Context, id string) error {
 
 // Address finds the open address of a page that has this secret. Whatever is
 // wrong with them, the answer is pageops.ErrEnded.
-func (s *Service) Address(ctx context.Context, page, secret, kind string) (colabpage.Address, error) {
-	raw, ok := colabmodel.Binary(secret, 32)
-	if !ok || len(raw) != 32 || !colabmodel.ValidGeneratedID(page) {
-		return colabpage.Address{}, pageops.ErrEnded
+func (s *Service) Address(ctx context.Context, page, secret, kind string) (pagerecord.Address, error) {
+	raw, ok := pagemodel.Binary(secret, 32)
+	if !ok || len(raw) != 32 || !pagemodel.ValidGeneratedID(page) {
+		return pagerecord.Address{}, pageops.ErrEnded
 	}
 	a, err := s.store.FindAddress(ctx, page, sha256.Sum256(raw), kind)
 	return a, ended(err)
 }
 
 // Person returns what lets the person who signed in use a page.
-func (s *Service) Person(ctx context.Context, page, hash string) (colabpage.Address, error) {
+func (s *Service) Person(ctx context.Context, page, hash string) (pagerecord.Address, error) {
 	raw, err := hex.DecodeString(hash)
-	if err != nil || len(raw) != 32 || !colabmodel.ValidGeneratedID(page) {
-		return colabpage.Address{}, pageops.ErrEnded
+	if err != nil || len(raw) != 32 || !pagemodel.ValidGeneratedID(page) {
+		return pagerecord.Address{}, pageops.ErrEnded
 	}
-	a, err := s.store.FindAddress(ctx, page, [32]byte(raw), colabpage.PersonAddress)
+	a, err := s.store.FindAddress(ctx, page, [32]byte(raw), pagerecord.PersonAddress)
 	return a, ended(err)
 }
 
 // StillOpen returns an address as it is now, or pageops.ErrEnded.
-func (s *Service) StillOpen(ctx context.Context, id string) (colabpage.Address, error) {
+func (s *Service) StillOpen(ctx context.Context, id string) (pagerecord.Address, error) {
 	a, err := s.store.OpenAddress(ctx, id)
 	return a, ended(err)
 }
 
 func ended(err error) error {
-	if errors.Is(err, colabpage.ErrDenied) {
+	if errors.Is(err, pagerecord.ErrDenied) {
 		return pageops.ErrEnded
 	}
 	return err

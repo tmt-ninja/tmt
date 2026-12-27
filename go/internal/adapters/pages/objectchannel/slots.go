@@ -13,8 +13,8 @@ import (
 	"strings"
 	"sync"
 
-	model "github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
+	model "github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 

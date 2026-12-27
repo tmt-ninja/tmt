@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"context"
@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 var handshake = extserve.Handshake{
@@ -125,7 +125,7 @@ func (c *command) serve(ctx context.Context, o serveOptions, h *extserve.Handoff
 	var server *serve.Server
 	fail := func(err error, confirmed bool) error {
 		failure := extserve.NewStartupError("COLAB_START_FAILED", err.Error())
-		if errors.Is(err, colabstore.ErrAlreadyServing) {
+		if errors.Is(err, spacestore.ErrAlreadyServing) {
 			failure.Code = "COLAB_ALREADY_SERVING"
 		}
 		if c.stop.Load() {
@@ -150,19 +150,19 @@ func (c *command) serve(ctx context.Context, o serveOptions, h *extserve.Handoff
 		if app == nil {
 			return errors.New("the installed release has no usable browser app")
 		}
-		key, err := colabstore.ReadKeyring(c.root)
+		key, err := spacestore.ReadKeyring(c.root)
 		if err != nil {
 			return err
 		}
 		defer key.Close()
-		store, err := colabstore.Read(ctx, c.root)
+		store, err := spacestore.Read(ctx, c.root)
 		if err != nil {
 			return err
 		}
 		if err = store.Close(); err != nil {
 			return err
 		}
-		return c.print(object{"state": "prepared", "version": Version, "spaceId": key.SpaceID(), "schema": colabstore.SchemaVersion})
+		return c.print(object{"state": "prepared", "version": Version, "spaceId": key.SpaceID(), "schema": spacestore.SchemaVersion})
 	}
 	// The command link follows the next install. This serve keeps running its own
 	// release, also for the decoder, when that one cannot take over.
@@ -192,7 +192,7 @@ func (c *command) serve(ctx context.Context, o serveOptions, h *extserve.Handoff
 	return server.Run(ctx, door.State)
 }
 func status(ctx context.Context, s *serve.Server, d serve.Door) object {
-	value := object{"state": "mounted", "profile": "colab-sync-v2", "socket": s.Path, "spaceId": s.Space(), "door": d.State, "origin": nil, "url": nil, "paired": nil, "devices": d.Devices, "pages": nil, "page": nil, "shortLink": nil, "opened": false, "warning": nil, "memoryLimit": colabdecoder.MemoryLimit()}
+	value := object{"state": "mounted", "profile": "colab-sync-v2", "socket": s.Path, "spaceId": s.Space(), "door": d.State, "origin": nil, "url": nil, "paired": nil, "devices": d.Devices, "pages": nil, "page": nil, "shortLink": nil, "opened": false, "warning": nil, "memoryLimit": pagedecoder.MemoryLimit()}
 	home := pageHome(ctx, d.Origin)
 	next := []string{}
 	if d.Origin != "" {
@@ -286,7 +286,7 @@ func (c *command) stopServe(ctx context.Context) error {
 				return err
 			}
 		}
-		lock, err := colabstore.AcquireServeLock(c.root)
+		lock, err := spacestore.AcquireServeLock(c.root)
 		if err == nil {
 			confirmed := state == "not-running" || serve.CleanupConfirmed(c.root)
 			if err := lock.Close(); err != nil {
@@ -297,7 +297,7 @@ func (c *command) stopServe(ctx context.Context) error {
 			}
 			break
 		}
-		if !errors.Is(err, colabstore.ErrAlreadyServing) {
+		if !errors.Is(err, spacestore.ErrAlreadyServing) {
 			return err
 		}
 		state = "stopped"

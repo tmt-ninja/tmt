@@ -10,7 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 const (
@@ -141,7 +141,7 @@ func Check(source string) (Report, error) {
 				}
 			}
 		case "tmt-thread-ref":
-			if !colabmodel.ValidGeneratedID(n.attr("data-writer")) || !colabmodel.ValidGeneratedID(n.attr("data-thread")) || n.attrCount() != 2 {
+			if !pagemodel.ValidGeneratedID(n.attr("data-writer")) || !pagemodel.ValidGeneratedID(n.attr("data-thread")) || n.attrCount() != 2 {
 				r.add(n, "warning", "thread-ref-invalid").ID = nil
 			}
 		}
@@ -162,5 +162,5 @@ func over(s string, limit int) bool { return utf8.RuneCountInString(s) > limit }
 
 // Markup accepts lowercase UUID syntax, including the nil UUID.
 func ValidQuestionID(s string) bool {
-	return s == "00000000-0000-0000-0000-000000000000" || colabmodel.ValidCoreID(s)
+	return s == "00000000-0000-0000-0000-000000000000" || pagemodel.ValidCoreID(s)
 }

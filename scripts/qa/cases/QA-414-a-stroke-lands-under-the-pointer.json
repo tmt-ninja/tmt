@@ -17,5 +17,5 @@
   "symptom": ["The stroke is beside the pointer, by up to the width of Chat."],
   "control": "A board that has not moved since it opened.",
   "needs": { "platform": ["macos", "linux"], "tools": ["node", "chromium"], "provider": "none" },
-  "automated_by": "extensions/tmt-colab/typescript/app/acceptance/whiteboard-pointer.spec.ts"
+  "automated_by": "extensions/tmt-page/typescript/app/acceptance/whiteboard-pointer.spec.ts"
 }

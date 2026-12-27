@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // The file is private because it holds the keys and the addresses.
@@ -171,7 +171,7 @@ func (w *Workspaces) Add(x Workspace) error {
 	if err != nil {
 		return err
 	}
-	if key, ok := colabmodel.Binary(x.Key, 32); !ok || len(key) != 32 {
+	if key, ok := pagemodel.Binary(x.Key, 32); !ok || len(key) != 32 {
 		return ErrKey
 	}
 	if w.index(x.Name) >= 0 {

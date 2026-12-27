@@ -5,8 +5,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // Emit a display row only for a verified block page. Pages requiring an
@@ -51,7 +51,7 @@ func blockActivity(v *page.View, ids []string, numbers map[string]string, needsY
 		row["icon"] = icon
 	}
 	fields := object{}
-	if owner := colabschema.PageOwner(meta); owner != nil {
+	if owner := pageschema.PageOwner(meta); owner != nil {
 		fields["owner"] = owner
 	}
 	for _, key := range []string{"priority", "next", "blocked", "team", "agent"} {
@@ -66,7 +66,7 @@ func blockActivity(v *page.View, ids []string, numbers map[string]string, needsY
 	var todos []object
 	for _, id := range ids {
 		block, _ := blocks[id].(object)
-		if colabschema.BlockHidden(blocks, id) {
+		if pageschema.BlockHidden(blocks, id) {
 			continue
 		}
 		props, _ := block["props"].(object)
@@ -125,7 +125,7 @@ func hasQuestions(v *page.View) bool {
 	}
 	blocks, _ := v.Content["blocks"].(object)
 	for id, raw := range blocks {
-		if block, _ := raw.(object); block["type"] == "question" && !colabschema.BlockHidden(blocks, id) {
+		if block, _ := raw.(object); block["type"] == "question" && !pageschema.BlockHidden(blocks, id) {
 			return true
 		}
 	}
@@ -140,7 +140,7 @@ func openQuestions(v *page.View, states []any) int {
 	open := 0
 	for _, item := range states {
 		q, _ := item.(object)
-		if id := str(q["id"]); q["state"] == "open" && (!structured || blocks[id] != nil && !colabschema.BlockHidden(blocks, id)) {
+		if id := str(q["id"]); q["state"] == "open" && (!structured || blocks[id] != nil && !pageschema.BlockHidden(blocks, id)) {
 			open++
 		}
 	}

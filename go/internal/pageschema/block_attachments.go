@@ -1,4 +1,4 @@
-package colabschema
+package pageschema
 
 import (
 	"bytes"
@@ -11,8 +11,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagecheck"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 var ErrAttachment = errors.New("unresolved Colab block attachment")
@@ -134,7 +134,7 @@ func KeptAttachments(blocks fieldsMap, source string, ids []string) []string {
 
 var shortAttachment = regexp.MustCompile(`colab-attachment:([a-f0-9]{8})(?:["'[:space:]>]|/?>|$)`)
 
-func admitAttachments(before, after fieldsMap, current []colabmodel.AttachmentDescriptor, change colabmodel.DocumentAttachmentChange, source string) ([]colabmodel.AttachmentDescriptor, error) {
+func admitAttachments(before, after fieldsMap, current []pagemodel.AttachmentDescriptor, change pagemodel.DocumentAttachmentChange, source string) ([]pagemodel.AttachmentDescriptor, error) {
 	next := current
 	changed := len(change.Set)+len(change.Remove) > 0
 	if changed {
@@ -147,7 +147,7 @@ func admitAttachments(before, after fieldsMap, current []colabmodel.AttachmentDe
 			return nil, ErrInvalid
 		}
 	}
-	resolve := func(token string, list []colabmodel.AttachmentDescriptor) (int, string) {
+	resolve := func(token string, list []pagemodel.AttachmentDescriptor) (int, string) {
 		count, id := 0, ""
 		for _, d := range list {
 			if matches(token, d.AttachmentID) {
@@ -188,26 +188,26 @@ func admitAttachments(before, after fieldsMap, current []colabmodel.AttachmentDe
 		return nil, nil
 	}
 	if next == nil {
-		next = []colabmodel.AttachmentDescriptor{}
+		next = []pagemodel.AttachmentDescriptor{}
 	}
 	return next, nil
 }
 
 func editAttachments(before, after, meta fieldsMap, value any, source string) error {
-	var current []colabmodel.AttachmentDescriptor
+	var current []pagemodel.AttachmentDescriptor
 	if list := meta["attachments"]; list != nil {
 		raw, err := json.Marshal(list)
 		if err != nil || json.Unmarshal(raw, &current) != nil {
 			return ErrInvalid
 		}
 	}
-	var change colabmodel.DocumentAttachmentChange
+	var change pagemodel.DocumentAttachmentChange
 	if value != nil {
 		raw, err := json.Marshal(value)
 		if err != nil {
 			return err
 		}
-		change, err = colabmodel.ParseDocumentAttachmentChange(raw)
+		change, err = pagemodel.ParseDocumentAttachmentChange(raw)
 		if err != nil {
 			return err
 		}

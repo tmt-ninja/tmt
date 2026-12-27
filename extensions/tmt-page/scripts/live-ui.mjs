@@ -18,7 +18,7 @@ import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const base = '/__colab_ui__/';
-const appPath = 'extensions/tmt-colab/typescript/app';
+const appPath = 'extensions/tmt-page/typescript/app';
 const load = (root, name) =>
   import(pathToFileURL(createRequire(join(root, appPath, 'package.json')).resolve(name)));
 const token = () => randomBytes(24).toString('hex');
@@ -48,10 +48,10 @@ export function compatible(root, version) {
         '--quiet',
         'tmt-page-v' + version,
         '--',
-        'go/internal/adapters/colab/serve/routes.go',
-        'go/internal/colabmodel',
+        'go/internal/adapters/pages/serve/routes.go',
+        'go/internal/pagemodel',
         'contracts/proto',
-        'extensions/tmt-colab/typescript/colab-client/src',
+        'extensions/tmt-page/typescript/colab-client/src',
         'extensions/tmt-remote/typescript/remote-client/src',
         'design/browser-ui/src',
         'typescript/packages/wire/src',
@@ -433,14 +433,14 @@ async function runSession({ name, root, window, page, shots }) {
   }
 }
 
-const usage = `node extensions/tmt-colab/scripts/live-ui.mjs [W-number] [worktree]
+const usage = `node extensions/tmt-page/scripts/live-ui.mjs [W-number] [worktree]
 Defaults to the Pages home and the checkout containing this script.
 Requires installed app dependencies, Playwright Chromium, the local release tag
 and a running Remote on 127.0.0.1:50711. Use only a trusted checkout.
 This creates a private backup of Pages, then opens a dedicated development tab.
 Pair once in that tab. Edits and comments are real. Close the tab to stop Vite.
 
-node extensions/tmt-colab/scripts/live-ui.mjs --world [--window | --shots FOLDER] [--page FILE] [worktree]
+node extensions/tmt-page/scripts/live-ui.mjs --world [--window | --shots FOLDER] [--page FILE] [worktree]
 For members: a sample page in a world of its own, never the running service. Several at once.
 Needs the built programs in go/bin or TMT_ACCEPTANCE_BIN_DIR.
 It shows nothing. Every hot update writes captures at 1440 and 390, light and dark; --shots

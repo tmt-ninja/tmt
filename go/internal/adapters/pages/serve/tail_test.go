@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 var otherDevice = page.Writer{ID: id(4), Seed: [32]byte{4}}
@@ -28,31 +28,31 @@ func (f *fixture) commentRecord(t *testing.T, w page.Writer, n int) page.Record 
 // prepareComment signs one comment of a device, as its tab does.
 func (f *fixture) prepareComment(t *testing.T, w page.Writer, n int) *page.Publication {
 	t.Helper()
-	p, err := f.owner.PrepareOwn(t.Context(), f.read(t, id(1)), w, colabmodel.NewGeneratedID(), []page.Record{f.commentRecord(t, w, n)})
+	p, err := f.owner.PrepareOwn(t.Context(), f.read(t, id(1)), w, pagemodel.NewGeneratedID(), []page.Record{f.commentRecord(t, w, n)})
 	must(t, err)
 	return p
 }
 
 // smallUpdate signs a change that adds nothing, which counts like any other
 // and needs no decoder.
-func (f *fixture) smallUpdate(t *testing.T, w page.Writer) colabstore.Envelope {
+func (f *fixture) smallUpdate(t *testing.T, w page.Writer) spacestore.Envelope {
 	t.Helper()
 	return smallUpdates(t, f.snapshot(t), f.Space(), id(1), w, 1)[0]
 }
 
 // smallUpdates signs the next n such changes of one writer.
-func smallUpdates(t *testing.T, snap *colabstore.PageSnapshot, space, page string, w page.Writer, n int) (out []colabstore.Envelope) {
+func smallUpdates(t *testing.T, snap *spacestore.PageSnapshot, space, page string, w page.Writer, n int) (out []spacestore.Envelope) {
 	t.Helper()
-	next := colabstore.Envelope{Stream: colabstore.Stream{Page: page, ID: w.ID, Epoch: 1}, Namespace: colabstore.Own, Sequence: 1}
+	next := spacestore.Envelope{Stream: spacestore.Stream{Page: page, ID: w.ID, Epoch: 1}, Namespace: spacestore.Own, Sequence: 1}
 	if st := snap.Streams[w.ID]; st != nil {
 		next.Sequence, next.Previous = st.Last+1, st.Hash
 	}
 	for range n {
-		c := colabmodel.ObjectContext{Space: space, Page: page, Epoch: "1", Kind: "update", Namespace: "own", AuthorDevice: w.ID, MembershipRevision: number(snap.Authority.Head.Revision), StreamSeq: "1"}
+		c := pagemodel.ObjectContext{Space: space, Page: page, Epoch: "1", Kind: "update", Namespace: "own", AuthorDevice: w.ID, MembershipRevision: number(snap.Authority.Head.Revision), StreamSeq: "1"}
 		if next.Sequence > 1 {
 			c.StreamSeq, c.PrevHash = number(next.Sequence), next.Previous
 		}
-		obj, err := colabmodel.SealObject(c, snap.Secret, w.Seed, []byte{0, 0})
+		obj, err := pagemodel.SealObject(c, snap.Secret, w.Seed, []byte{0, 0})
 		must(t, err)
 		next.Hash, err = obj.Hash()
 		must(t, err)
@@ -86,10 +86,10 @@ func (f *fixture) agentWrites(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return o.PrepareOwn(t.Context(), v, w, colabmodel.NewGeneratedID(), records)
+		return o.PrepareOwn(t.Context(), v, w, pagemodel.NewGeneratedID(), records)
 	})
 	publish("edit", func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
-		return o.PrepareContent(t.Context(), v, w, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Source: "by the agent"})
+		return o.PrepareContent(t.Context(), v, w, pagemodel.NewGeneratedID(), pagedecoder.ContentEdit{Source: "by the agent"})
 	})
 }
 
@@ -105,7 +105,7 @@ func TestAPageThatAnotherDeviceWritesStaysBelowItsLimit(t *testing.T) {
 	// Every fifth change is a comment.
 	const changes, comments = 300, 60
 	for i := range changes {
-		updates := []colabstore.Envelope{f.smallUpdate(t, otherDevice)}
+		updates := []spacestore.Envelope{f.smallUpdate(t, otherDevice)}
 		if i%5 == 0 {
 			var err error
 			updates, _, err = f.prepareComment(t, otherDevice, 1000+i).Updates()
@@ -195,7 +195,7 @@ func TestAWriteToAFullPageMakesRoomAndGoesOn(t *testing.T) {
 		}},
 		"a subpage": {typedFixture, func(t *testing.T, f *fixture) {
 			must(t, nativePage{f.Server}.commit(t.Context(), id(1), func(v *page.View) (*page.Publication, error) {
-				edit := colabdecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attach", "body": object{"pageId": id(94)}}}
+				edit := pagedecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attach", "body": object{"pageId": id(94)}}}
 				attribute(edit.Structured, f.local.ID)
 				return f.owner.PrepareContent(t.Context(), v, f.local, id(95), edit)
 			}))
@@ -206,7 +206,7 @@ func TestAWriteToAFullPageMakesRoomAndGoesOn(t *testing.T) {
 		"typing in the browser": {typedFixture, func(t *testing.T, f *fixture) {
 			tab := f.openTab(t, f.dial(t, 4), id(4))
 			tab.c.SetReadLimit(-1)
-			tab.join(colabmodel.NewGeneratedID(), true)
+			tab.join(pagemodel.NewGeneratedID(), true)
 			tab.send(typing("Typed. "))
 			tab.changed()
 			must(t, f.owner.WriteBack(t.Context(), id(1)))
@@ -324,7 +324,7 @@ func (f *fixture) decodesOnlyWithoutTheHub(t *testing.T) {
 	}
 	released := func(r lockRank, _ string) {
 		if r == broadcastRank {
-			_ = f.owner.Decoder.SetDeadline(colabdecoder.Deadline)
+			_ = f.owner.Decoder.SetDeadline(pagedecoder.Deadline)
 		}
 	}
 	lockTaken.Store(&taken)

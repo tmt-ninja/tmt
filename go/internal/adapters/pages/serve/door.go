@@ -3,7 +3,7 @@ package serve
 import (
 	"encoding/json"
 	"errors"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"regexp"
 	"strconv"
 	"strings"
@@ -205,7 +205,7 @@ func (r remote) machine() (string, string, string) {
 		Path    string `json:"path"`
 		Machine string `json:"machineId"`
 	}
-	if r.query(&raw, "status", "--machine", "--json") != nil || strict(raw, &status) != nil || !status.Running || !colabmodel.ValidGeneratedID(status.Machine) || !mountPath.MatchString(status.Path+"/x/colab/") {
+	if r.query(&raw, "status", "--machine", "--json") != nil || strict(raw, &status) != nil || !status.Running || !pagemodel.ValidGeneratedID(status.Machine) || !mountPath.MatchString(status.Path+"/x/colab/") {
 		return "", "", ""
 	}
 	port, err := strconv.ParseUint(strings.TrimPrefix(status.Origin, "http://127.0.0.1:"), 10, 16)

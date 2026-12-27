@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 // Writes through the CLI and HTML saves compact a page as they land. Block
@@ -205,7 +205,7 @@ func (s *Server) idlePass(ctx context.Context, pages map[string]idlePage, now ti
 	if pick == "" {
 		return ""
 	}
-	ctx, cancel := context.WithTimeout(ctx, 4*colabdecoder.Deadline)
+	ctx, cancel := context.WithTimeout(ctx, 4*pagedecoder.Deadline)
 	defer cancel()
 	visited := pages[pick]
 	visited.next = s.cleanIdle(ctx, pick, now, now.Sub(visited.since))
@@ -216,12 +216,12 @@ func (s *Server) idlePass(ctx context.Context, pages map[string]idlePage, now ti
 // cleanIdle compacts one idle page when that frees something, and returns
 // when an unchanged page is worth reading again.
 func (s *Server) cleanIdle(ctx context.Context, id string, now time.Time, idle time.Duration) time.Time {
-	decoder, err := colabdecoder.NewOwner(s.exe)
+	decoder, err := pagedecoder.NewOwner(s.exe)
 	if err != nil {
 		return now.Add(idleLocked)
 	}
 	// A full page is combined below, so its purge does not make room first.
-	noRoom := func(context.Context, string) error { return colabstore.ErrCapacity }
+	noRoom := func(context.Context, string) error { return spacestore.ErrCapacity }
 	o := &page.Owner{Store: s.owner.Store, Key: s.owner.Key, Decoder: decoder, Pages: s.owner.Pages, Room: noRoom}
 	_ = s.owner.Store.Recount(ctx, id)
 	v, err := o.Read(ctx, id)

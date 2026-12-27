@@ -14,11 +14,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 type object = map[string]any
@@ -88,7 +88,7 @@ func result(w http.ResponseWriter, data any, err error) {
 	switch {
 	case err == nil:
 		respond(w, 200, data)
-	case errors.Is(err, colabstore.ErrUnsigned):
+	case errors.Is(err, spacestore.ErrUnsigned):
 		respond(w, 409, object{"code": "STOPPED"})
 	case errors.As(err, &coded):
 		respond(w, coded.status, object{"code": coded.code})
@@ -96,15 +96,15 @@ func result(w http.ResponseWriter, data any, err error) {
 		respond(w, 409, object{"code": sharedCode})
 	case errors.Is(err, pageowner.ErrTopic):
 		respond(w, 409, object{"code": topicCode})
-	case errors.Is(err, colabstore.ErrDenied):
+	case errors.Is(err, spacestore.ErrDenied):
 		deny(w, 403)
-	case errors.Is(err, colabstore.ErrConflict), errors.Is(err, colabstore.ErrStaleEpoch):
+	case errors.Is(err, spacestore.ErrConflict), errors.Is(err, spacestore.ErrStaleEpoch):
 		deny(w, 409)
-	case errors.Is(err, colabstore.ErrInvalid), errors.Is(err, colabmodel.ErrInvalid):
+	case errors.Is(err, spacestore.ErrInvalid), errors.Is(err, pagemodel.ErrInvalid):
 		deny(w, 400)
-	case errors.Is(err, colabstore.ErrSpaceFull):
+	case errors.Is(err, spacestore.ErrSpaceFull):
 		respond(w, 409, object{"code": spaceFull})
-	case errors.Is(err, colabstore.ErrCapacity):
+	case errors.Is(err, spacestore.ErrCapacity):
 		deny(w, 413)
 	default:
 		deny(w, 503)
@@ -200,7 +200,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.readerRequest(w, r, name)
 		return
 	}
-	var device colabstore.DeviceContext
+	var device spacestore.DeviceContext
 	if raw := r.Header.Get("Tmt-Device-Context"); raw != "" {
 		if strict([]byte(raw), &device) != nil {
 			deny(w, 403)
@@ -291,7 +291,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer s.admitted.Done()
 	}
 	if name == libraryIntakePath {
-		if s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, colabmodel.SpaceScopePage, 0) != nil {
+		if s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, pagemodel.SpaceScopePage, 0) != nil {
 			respond(w, 403, object{"code": "owner-required"})
 			return
 		}
@@ -300,7 +300,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if name == libraryLookupPath {
-		if s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, colabmodel.SpaceScopePage, 0) != nil {
+		if s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, pagemodel.SpaceScopePage, 0) != nil {
 			respond(w, 403, object{"code": "owner-required"})
 			return
 		}
@@ -373,7 +373,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if name == "/api/devices/register" && r.Method == "POST" {
-		var req colabstore.Registration
+		var req spacestore.Registration
 		if strict(body, &req) != nil {
 			deny(w, 400)
 			return
@@ -418,7 +418,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !private && s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, colabmodel.SpaceScopePage, 0) != nil {
+	if !private && s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, pagemodel.SpaceScopePage, 0) != nil {
 		deny(w, 403)
 		return
 	}
@@ -446,7 +446,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		data, err := s.workOrder(ctx, req, true)
-		if errors.Is(err, colabstore.ErrProjectNotFound) || errors.Is(err, colabstore.ErrWorkItemNotFound) {
+		if errors.Is(err, spacestore.ErrProjectNotFound) || errors.Is(err, spacestore.ErrWorkItemNotFound) {
 			err = codedError{404, err.Error(), err}
 		}
 		result(w, data, err)
@@ -457,10 +457,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		err := s.setProject(ctx, change)
-		if errors.Is(err, colabstore.ErrPrefixIssued) {
+		if errors.Is(err, spacestore.ErrPrefixIssued) {
 			err = codedError{409, err.Error(), err}
 		}
-		if errors.Is(err, colabstore.ErrProjectNotFound) {
+		if errors.Is(err, spacestore.ErrProjectNotFound) {
 			err = codedError{404, err.Error(), err}
 		}
 		result(w, change, err)
@@ -518,7 +518,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Version int    `json:"version"`
 			Page    string `json:"page"`
 		}
-		if strict(body, &req) != nil || req.Version != 1 || !colabmodel.ValidGeneratedID(req.Page) {
+		if strict(body, &req) != nil || req.Version != 1 || !pagemodel.ValidGeneratedID(req.Page) {
 			deny(w, 400)
 			return
 		}
@@ -557,7 +557,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Version int    `json:"version"`
 			Page    string `json:"page"`
 		}
-		if strict(body, &req) != nil || req.Version != 1 || req.Page != "" && !colabmodel.ValidGeneratedID(req.Page) {
+		if strict(body, &req) != nil || req.Version != 1 || req.Page != "" && !pagemodel.ValidGeneratedID(req.Page) {
 			deny(w, 400)
 			return
 		}
@@ -567,7 +567,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Version int    `json:"version"`
 			Page    string `json:"page"`
 		}
-		if strict(body, &req) != nil || req.Version != 1 || !colabmodel.ValidGeneratedID(req.Page) {
+		if strict(body, &req) != nil || req.Version != 1 || !pagemodel.ValidGeneratedID(req.Page) {
 			deny(w, 400)
 			return
 		}
@@ -602,7 +602,7 @@ func navigation(features string) object {
 	return out
 }
 func (s *Server) hold(ctx context.Context, w http.ResponseWriter, device, after string) {
-	if !colabmodel.ValidObjectID(after) {
+	if !pagemodel.ValidObjectID(after) {
 		deny(w, 400)
 		return
 	}

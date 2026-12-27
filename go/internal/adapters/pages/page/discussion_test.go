@@ -5,8 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	v2 "encoding/json/v2"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"os"
 	"reflect"
 	"testing"
@@ -47,11 +47,11 @@ func TestQuestionAnswers(t *testing.T) {
 func TestQuestionFormBoundToFirstAnswer(t *testing.T) {
 	f := setup(t)
 	v := f.read(t)
-	key := colabstore.AnswerKey{Writer: f.local.ID, Message: id(12)}
+	key := spacestore.AnswerKey{Writer: f.local.ID, Message: id(12)}
 	first := `[1,"Which day?","short",[]]`
 	second := `[2,2,"Which day?","short",[]]`
-	save := func(raw string) map[colabstore.AnswerKey]*string {
-		result, err := f.Store.AnswerForms(t.Context(), f.Key, id(1), v.Revision, map[colabstore.AnswerKey]*string{key: &raw})
+	save := func(raw string) map[spacestore.AnswerKey]*string {
+		result, err := f.Store.AnswerForms(t.Context(), f.Key, id(1), v.Revision, map[spacestore.AnswerKey]*string{key: &raw})
 		check(t, err)
 		return result
 	}
@@ -77,7 +77,7 @@ func TestQuestionFormBoundToFirstAnswer(t *testing.T) {
 		t.Fatal("removed an unrelated prefix")
 	}
 	f.write(t, f.local, 35, "new", nil)
-	if _, err := f.Store.AnswerForms(t.Context(), f.Key, id(1), v.Revision, map[colabstore.AnswerKey]*string{key: &second}); err != colabstore.ErrConflict {
+	if _, err := f.Store.AnswerForms(t.Context(), f.Key, id(1), v.Revision, map[spacestore.AnswerKey]*string{key: &second}); err != spacestore.ErrConflict {
 		t.Fatalf("stale binding: %v", err)
 	}
 }
@@ -129,7 +129,7 @@ func TestExport(t *testing.T) {
 			CreationRecipient                     Object
 			Attachments                           []ExportAttachment
 			AttachmentBytes                       map[string]string
-			MembershipHead                        colabmodel.PublicationHead
+			MembershipHead                        pagemodel.PublicationHead
 			Own                                   map[string]Object
 			SigningKeys                           map[string]string
 		}
@@ -155,7 +155,7 @@ func TestExport(t *testing.T) {
 	content := Object{"html": in.Source, "meta": meta}
 	assets := ExportAssets{Attachments: in.Attachments, Bytes: map[string][]byte{}}
 	for path, data := range in.AttachmentBytes {
-		decoded, ok := colabmodel.Binary(data, 64<<20)
+		decoded, ok := pagemodel.Binary(data, 64<<20)
 		if !ok {
 			t.Fatal(path)
 		}
@@ -272,16 +272,16 @@ func TestAuthenticatedFoldVectors(t *testing.T) {
 		t.Fatal(len(v.Cases))
 	}
 	decode := func(s string) []byte {
-		raw, ok := colabmodel.Binary(s, 1<<20)
+		raw, ok := pagemodel.Binary(s, 1<<20)
 		if !ok {
 			t.Fatal("bad vector encoding")
 		}
 		return raw
 	}
 	owner := [32]byte(decode(v.OwnerKey))
-	devices := map[string]*colabmodel.CertificateChain{}
+	devices := map[string]*pagemodel.CertificateChain{}
 	for _, row := range v.Chains {
-		chain, err := colabmodel.ParseCertificateChain(decode(row.Chain))
+		chain, err := pagemodel.ParseCertificateChain(decode(row.Chain))
 		check(t, err)
 		devices[row.DeviceID] = chain
 	}
@@ -291,32 +291,32 @@ func TestAuthenticatedFoldVectors(t *testing.T) {
 			for _, s := range v.Logs[row.Log] {
 				log = append(log, decode(s))
 			}
-			first, err := colabmodel.ParseStatementJSON(log[0])
+			first, err := pagemodel.ParseStatementJSON(log[0])
 			check(t, err)
 			genesis, err := first.VerifyNext(v.SpaceID, owner, nil)
 			check(t, err)
-			verified, err := colabmodel.VerifyLog(v.SpaceID, owner, genesis.Head.OwnerMember, log)
+			verified, err := pagemodel.VerifyLog(v.SpaceID, owner, genesis.Head.OwnerMember, log)
 			check(t, err)
 			a, err := verified.Fold(v.PageID)
 			check(t, err)
 			a.Policy.Epoch = integer(v.Epoch)
-			p := &colabstore.PageSnapshot{Authority: a, Devices: devices, Secret: [32]byte(decode(v.EpochSecret)), Streams: map[string]*colabstore.PageStream{}}
-			var folds []colabstore.Envelope
+			p := &spacestore.PageSnapshot{Authority: a, Devices: devices, Secret: [32]byte(decode(v.EpochSecret)), Streams: map[string]*spacestore.PageStream{}}
+			var folds []spacestore.Envelope
 			for _, f := range row.Frames {
 				if p.Streams[f.StreamID] == nil {
-					p.Streams[f.StreamID] = &colabstore.PageStream{Anchors: map[uint64]colabstore.Envelope{}}
+					p.Streams[f.StreamID] = &spacestore.PageStream{Anchors: map[uint64]spacestore.Envelope{}}
 				}
 				for _, r := range []*stored{f.Anchor, f.Checkpoint} {
 					if r == nil {
 						continue
 					}
-					o, err := colabmodel.ParseObjectJSON(decode(r.Envelope))
+					o, err := pagemodel.ParseObjectJSON(decode(r.Envelope))
 					check(t, err)
 					e, err := entry(o, f.StreamID)
 					check(t, err)
 					e.Sequence = integer(r.Seq)
 					e.Hash = [32]byte(decode(r.EnvelopeHash))
-					e.Namespace = colabstore.Namespace(f.Namespace)
+					e.Namespace = spacestore.Namespace(f.Namespace)
 					if r == f.Anchor {
 						p.Streams[f.StreamID].Anchors[e.Sequence] = e
 					} else {

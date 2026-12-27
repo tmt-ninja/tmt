@@ -1,4 +1,4 @@
-package colabschema
+package pageschema
 
 import (
 	"bytes"
@@ -9,7 +9,7 @@ import (
 )
 
 func TestShellActionsFollowTheSharedVectors(t *testing.T) {
-	raw, err := os.ReadFile("../../../extensions/tmt-colab/contracts/vectors/shell-v1.json")
+	raw, err := os.ReadFile("../../../extensions/tmt-page/contracts/vectors/shell-v1.json")
 	if err != nil {
 		t.Fatal(err)
 	}

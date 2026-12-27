@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 type object = map[string]any
@@ -26,7 +26,7 @@ const blockLink = "colab://block/"
 // Types is the reference of the block types, each with an example.
 func Types() []map[string]any {
 	var types []object
-	for _, spec := range colabschema.BlockCatalog() {
+	for _, spec := range pageschema.BlockCatalog() {
 		example := object{}
 		if spec.ExampleProps != "" {
 			example["props"] = json.RawMessage(spec.ExampleProps)
@@ -35,7 +35,7 @@ func Types() []map[string]any {
 			example["text"] = spec.ExampleText
 		}
 		types = append(types, object{"type": spec.Name, "purpose": spec.Purpose, "hasText": spec.HasText,
-			"richText": spec.RichText, "retypeable": colabschema.Retypeable(spec.Name), "props": spec.Props, "example": example})
+			"richText": spec.RichText, "retypeable": pageschema.Retypeable(spec.Name), "props": spec.Props, "example": example})
 	}
 	return types
 }
@@ -52,7 +52,7 @@ func List(blocks map[string]any, all bool) []map[string]any {
 		}
 		row := maps.Clone(b)
 		row["id"] = id
-		if b["deleted"] == nil && colabschema.BlockHidden(blocks, id) {
+		if b["deleted"] == nil && pageschema.BlockHidden(blocks, id) {
 			row["hidden"] = true
 		}
 		parent := row["parent"].(string)
@@ -82,15 +82,15 @@ func Complete(ops []any, markdown bool) error {
 	for _, raw := range ops {
 		op, ok := raw.(object)
 		if !ok {
-			return colabmodel.ErrInvalid
+			return pagemodel.ErrInvalid
 		}
 		if op["op"] == "insert" {
 			if _, exists := op["id"]; !exists {
-				op["id"] = colabmodel.NewGeneratedID()
+				op["id"] = pagemodel.NewGeneratedID()
 			}
 			id, _ := op["id"].(string)
-			if !colabmodel.ValidGeneratedID(id) {
-				return colabmodel.ErrInvalid
+			if !pagemodel.ValidGeneratedID(id) {
+				return pagemodel.ErrInvalid
 			}
 		}
 		if !writesText(op) {
@@ -134,8 +134,8 @@ func IsReference(value string) bool {
 func Resolve(page string, blocks map[string]any, value string) (string, error) {
 	if ref, ok := strings.CutPrefix(value, blockLink); ok {
 		on, id, ok := strings.Cut(ref, "/")
-		if !ok || !colabmodel.ValidGeneratedID(id) {
-			return "", colabmodel.ErrInvalid
+		if !ok || !pagemodel.ValidGeneratedID(id) {
+			return "", pagemodel.ErrInvalid
 		}
 		if on != page {
 			return "", ErrNoBlock
@@ -143,7 +143,7 @@ func Resolve(page string, blocks map[string]any, value string) (string, error) {
 		return id, nil
 	}
 	if strings.HasPrefix(value, "T-") {
-		for id, code := range colabschema.TopicCodes(blocks) {
+		for id, code := range pageschema.TopicCodes(blocks) {
 			if code == value {
 				return id, nil
 			}

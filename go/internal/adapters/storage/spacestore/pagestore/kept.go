@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
 )
 
 // A whiteboard that somebody kept as a page stays where it is stored, with a
@@ -33,7 +33,7 @@ func (s *Store) findKept(ctx context.Context) error {
 }
 
 // Kept is the mark of a loaded board.
-func (s *Store) Kept(p *colabpage.Page) Mark {
+func (s *Store) Kept(p *pagerecord.Page) Mark {
 	if h, ok := p.Handle.(*handle); ok {
 		return h.kept
 	}
@@ -41,7 +41,7 @@ func (s *Store) Kept(p *colabpage.Page) Mark {
 }
 
 // Keep marks a board, in the place of an earlier mark.
-func (s *Store) Keep(ctx context.Context, p *colabpage.Page, m Mark) error {
+func (s *Store) Keep(ctx context.Context, p *pagerecord.Page, m Mark) error {
 	raw, err := json.Marshal(m)
 	if err != nil {
 		return err

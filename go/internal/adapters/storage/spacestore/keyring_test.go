@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"encoding/hex"
@@ -8,14 +8,14 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 func TestColabOwnerKeyMatchesCommittedManagementVector(t *testing.T) {
 	var vector struct {
 		OwnerSeed, Space, MemberID, SigningPublic, EncryptionPublic string
 	}
-	raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/management-key-v1.json")
+	raw, err := os.ReadFile("../../../../../extensions/tmt-page/contracts/vectors/management-key-v1.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,9 +179,9 @@ func TestVerifiedMembershipStillChecksEveryRowAndPinnedHead(t *testing.T) {
 	s, _ := fixtureStore(t)
 	ctx := t.Context()
 	key := &Keyring{}
-	key.owner = colabmodel.SigningPublicKey(key.seed)
+	key.owner = pagemodel.SigningPublicKey(key.seed)
 	var err error
-	key.space, err = colabmodel.SpaceID(key.owner)
+	key.space, err = pagemodel.SpaceID(key.owner)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestVerifiedMembershipStillChecksEveryRowAndPinnedHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	a, err := bootstrap(ctx, tx, key, colabmodel.SpaceScopePage)
+	a, err := bootstrap(ctx, tx, key, pagemodel.SpaceScopePage)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,13 +208,13 @@ func TestVerifiedMembershipStillChecksEveryRowAndPinnedHead(t *testing.T) {
 		if _, err = tx.ExecContext(ctx, query); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = readLog(ctx, tx, key, colabmodel.SpaceScopePage); err == nil {
+		if _, err = readLog(ctx, tx, key, pagemodel.SpaceScopePage); err == nil {
 			t.Fatal("accepted", query)
 		}
 		if _, err = tx.ExecContext(ctx, "ROLLBACK TO original; RELEASE original"); err != nil {
 			t.Fatal(err)
 		}
-		restored, err := readLog(ctx, tx, key, colabmodel.SpaceScopePage)
+		restored, err := readLog(ctx, tx, key, pagemodel.SpaceScopePage)
 		if err != nil || restored.Head != a.Head {
 			t.Fatal(query, err)
 		}
@@ -235,8 +235,8 @@ func TestDeletionAuditRequiresMatchingSignedRevision(t *testing.T) {
 	if got, err := readDeletions(ctx, tx, nil); err != nil || got == nil || len(got) != 0 {
 		t.Fatal("unsigned deletion", got, err)
 	}
-	for _, d := range []colabmodel.Deletion{{PageID: "legacy", Revision: "2"}, {PageID: "page", Revision: "8"}} {
-		got, err := readDeletions(ctx, tx, []colabmodel.Deletion{d})
+	for _, d := range []pagemodel.Deletion{{PageID: "legacy", Revision: "2"}, {PageID: "page", Revision: "8"}} {
+		got, err := readDeletions(ctx, tx, []pagemodel.Deletion{d})
 		if err != nil || len(got) != 1 || got[0].Deletion != d || got[0].At != nil || got[0].By != nil {
 			t.Fatal("unrelated audit", got, err)
 		}

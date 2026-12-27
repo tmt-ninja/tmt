@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"bytes"
@@ -6,7 +6,7 @@ import (
 	"database/sql"
 	json "encoding/json/v2"
 	"errors"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"strconv"
 )
 
@@ -23,13 +23,13 @@ type Position struct {
 	Hash string `json:"envelopeHash"`
 }
 type Outcome struct {
-	Status   string                     `json:"status"`
-	Key      JobKey                     `json:"key"`
-	Count    int                        `json:"count,omitzero"`
-	Position *Position                  `json:"finalPosition,omitzero"`
-	Revision string                     `json:"committedRevision,omitzero"`
-	Evidence *colabmodel.NativeEvidence `json:"nativeEvidence,omitzero"`
-	Code     string                     `json:"code,omitzero"`
+	Status   string                    `json:"status"`
+	Key      JobKey                    `json:"key"`
+	Count    int                       `json:"count,omitzero"`
+	Position *Position                 `json:"finalPosition,omitzero"`
+	Revision string                    `json:"committedRevision,omitzero"`
+	Evidence *pagemodel.NativeEvidence `json:"nativeEvidence,omitzero"`
+	Code     string                    `json:"code,omitzero"`
 	// Reclaimed is when the owner discarded the page's content history to
 	// admit this write.
 	Reclaimed uint64 `json:"historyReclaimedAtMs,omitzero"`
@@ -44,7 +44,7 @@ type Batch struct {
 	Digest string `json:"digest"`
 }
 
-func publicationKey(m colabmodel.Manifest) (JobKey, error) {
+func publicationKey(m pagemodel.Manifest) (JobKey, error) {
 	digest, err := m.Digest()
 	return JobKey{m.OperationID, digest, m.SpaceID, m.PageID, m.Epoch, m.StreamID}, err
 }
@@ -68,14 +68,14 @@ func lookup(ctx context.Context, tx *sql.Tx, key JobKey) ([]byte, error) {
 	}
 	return raw, nil
 }
-func (s *Store) admitJob(ctx context.Context, tx *sql.Tx, ring *Keyring, m colabmodel.Manifest) (*PageSnapshot, colabmodel.Certificate, JobKey, []byte, error) {
+func (s *Store) admitJob(ctx context.Context, tx *sql.Tx, ring *Keyring, m pagemodel.Manifest) (*PageSnapshot, pagemodel.Certificate, JobKey, []byte, error) {
 	key, err := publicationKey(m)
 	if err != nil || key.SpaceID != ring.space {
-		return nil, colabmodel.Certificate{}, key, nil, ErrInvalid
+		return nil, pagemodel.Certificate{}, key, nil, ErrInvalid
 	}
 	p, err := snapshot(ctx, tx, ring, m.PageID)
 	if err != nil {
-		return nil, colabmodel.Certificate{}, key, nil, err
+		return nil, pagemodel.Certificate{}, key, nil, err
 	}
 	now := uint64(s.now().UnixMilli())
 	cert, err := p.Authority.Writer(p.Devices[m.StreamID], m.StreamID, m.Kind, p.Authority.Head.Revision, &now)
@@ -88,7 +88,7 @@ func (s *Store) admitJob(ctx context.Context, tx *sql.Tx, ring *Keyring, m colab
 	raw, err := lookup(ctx, tx, key)
 	return p, cert, key, raw, err
 }
-func (s *Store) PublicationStatus(ctx context.Context, ring *Keyring, m colabmodel.Manifest) ([]byte, error) {
+func (s *Store) PublicationStatus(ctx context.Context, ring *Keyring, m pagemodel.Manifest) ([]byte, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -103,7 +103,7 @@ func (s *Store) PublicationStatus(ctx context.Context, ring *Keyring, m colabmod
 
 // JobUpdates opens a signed job's packet as the stream updates it appends, so
 // a caller that committed it can announce them without reading the page again.
-func JobUpdates(job colabmodel.SignedJob, packet []byte, writer *colabmodel.CertificateChain) ([]Envelope, error) {
+func JobUpdates(job pagemodel.SignedJob, packet []byte, writer *pagemodel.CertificateChain) ([]Envelope, error) {
 	cert, err := writer.Certificate()
 	if err != nil {
 		return nil, err
@@ -115,8 +115,8 @@ func JobUpdates(job colabmodel.SignedJob, packet []byte, writer *colabmodel.Cert
 	return jobEnvelopes(job.Manifest, objects)
 }
 
-func jobEnvelopes(m colabmodel.Manifest, objects []*colabmodel.ObjectEnvelope) ([]Envelope, error) {
-	epoch, _ := colabmodel.Decimal(m.Epoch, false)
+func jobEnvelopes(m pagemodel.Manifest, objects []*pagemodel.ObjectEnvelope) ([]Envelope, error) {
+	epoch, _ := pagemodel.Decimal(m.Epoch, false)
 	stream := Stream{m.PageID, m.StreamID, epoch}
 	out := make([]Envelope, len(objects))
 	for i, obj := range objects {
@@ -128,7 +128,7 @@ func jobEnvelopes(m colabmodel.Manifest, objects []*colabmodel.ObjectEnvelope) (
 		if err != nil {
 			return nil, err
 		}
-		seq, _ := colabmodel.Decimal(h.Context.StreamSeq, false)
+		seq, _ := pagemodel.Decimal(h.Context.StreamSeq, false)
 		out[i] = Envelope{stream, Namespace(m.Kind), seq, hash, h.Context.PrevHash, obj.Bytes()}
 	}
 	return out, nil
@@ -136,26 +136,26 @@ func jobEnvelopes(m colabmodel.Manifest, objects []*colabmodel.ObjectEnvelope) (
 
 // Publish accepts the batch checked by the page owner outside SQLite. It
 // reauthenticates the exact bytes and rechecks all preparation fences.
-func (s *Store) Publish(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte) ([]byte, Accepted, error) {
+func (s *Store) Publish(ctx context.Context, ring *Keyring, base *PageSnapshot, job pagemodel.SignedJob, packet []byte) ([]byte, Accepted, error) {
 	return s.publish(ctx, ring, base, job, packet, publication{})
 }
 
 // PublishBatch is Publish for the update that lists a batch's pages. It keeps
 // the request with the outcome, in the transaction that commits the update.
-func (s *Store) PublishBatch(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte, batch Batch) ([]byte, Accepted, error) {
+func (s *Store) PublishBatch(ctx context.Context, ring *Keyring, base *PageSnapshot, job pagemodel.SignedJob, packet []byte, batch Batch) ([]byte, Accepted, error) {
 	return s.publish(ctx, ring, base, job, packet, publication{batch: &batch})
 }
 
 // PublishPurge is Publish for a removal of deleted content: it refuses with
 // ErrConflict unless the page still qualifies for collection.
-func (s *Store) PublishPurge(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte) ([]byte, Accepted, error) {
+func (s *Store) PublishPurge(ctx context.Context, ring *Keyring, base *PageSnapshot, job pagemodel.SignedJob, packet []byte) ([]byte, Accepted, error) {
 	return s.publish(ctx, ring, base, job, packet, publication{collect: true})
 }
 
 // PublishWriteBack is Publish for what the page store held before this store
 // did. last ends the page's mark, in the same transaction: nothing newer is
 // only there. It returns the page's content revision with the outcome.
-func (s *Store) PublishWriteBack(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte, last bool) ([]byte, string, error) {
+func (s *Store) PublishWriteBack(ctx context.Context, ring *Keyring, base *PageSnapshot, job pagemodel.SignedJob, packet []byte, last bool) ([]byte, string, error) {
 	back := writeBack{last: last}
 	raw, _, err := s.publish(ctx, ring, base, job, packet, publication{back: &back})
 	return raw, back.content, err
@@ -173,7 +173,7 @@ type publication struct {
 	back    *writeBack
 }
 
-func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte, as publication) ([]byte, Accepted, error) {
+func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, job pagemodel.SignedJob, packet []byte, as publication) ([]byte, Accepted, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, 0, err
@@ -192,7 +192,7 @@ func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, 
 // Joint is one of the publications that PublishTogether commits.
 type Joint struct {
 	Base   *PageSnapshot
-	Job    colabmodel.SignedJob
+	Job    pagemodel.SignedJob
 	Packet []byte
 	// EndsTopic takes the page out of the topics' pages in the same transaction.
 	EndsTopic bool
@@ -260,7 +260,7 @@ func (s *Store) publishNew(ctx context.Context, tx *sql.Tx, ring *Keyring, p Joi
 }
 
 // publishIn is publish in a transaction that the caller commits.
-func (s *Store) publishIn(ctx context.Context, tx *sql.Tx, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte, as publication) ([]byte, Accepted, error) {
+func (s *Store) publishIn(ctx context.Context, tx *sql.Tx, ring *Keyring, base *PageSnapshot, job pagemodel.SignedJob, packet []byte, as publication) ([]byte, Accepted, error) {
 	m := job.Manifest
 	current, cert, key, saved, err := s.admitJob(ctx, tx, ring, m)
 	if err != nil {
@@ -355,7 +355,7 @@ func (s *Store) publishIn(ctx context.Context, tx *sql.Tx, ring *Keyring, base *
 	if err = s.capacity(ctx, tx, m.PageID, charge+len(raw), 1); err != nil {
 		return nil, 0, err
 	}
-	digest, _ := colabmodel.Binary(key.JobDigest, 32)
+	digest, _ := pagemodel.Binary(key.JobDigest, 32)
 	if _, err = tx.ExecContext(ctx, `INSERT INTO owner_operations(id,digest,outcome,publication_kind,space,page,original_epoch,original_stream) VALUES (?,?,?,'content',?,?,?,?)`, m.OperationID, digest, raw, m.SpaceID, m.PageID, m.Epoch, m.StreamID); err != nil {
 		return nil, 0, err
 	}

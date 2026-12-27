@@ -51,7 +51,7 @@ const workspace = {
   },
   goSources: {
     'tmt-page': {
-      packages: ['go/cmd/tmt-colab', 'go/internal/colabmodel', 'go/internal/colabcmd'],
+      packages: ['go/cmd/tmt-page', 'go/internal/pagemodel', 'go/internal/pagecmd'],
       embedded: [],
     },
     'tmt-remote': { packages: ['go/cmd/tmt-remote'], embedded: [] },
@@ -71,7 +71,7 @@ describe('Project-only never-shipped declarations', () => {
     }
     const base = parseComponentMap(JSON.stringify(original));
     const files = runGitFiles();
-    const paths = [...files, 'unmapped/input', 'extensions/tmt-colab/rust/tmt-page/new-input'];
+    const paths = [...files, 'unmapped/input', 'extensions/tmt-page/rust/tmt-page/new-input'];
     for (const path of paths) {
       expect(ownerOf(path, map), path).toBe(ownerOf(path, base));
       expect(selectCiAreas([path], map), path).toEqual(selectCiAreas([path], base));
@@ -102,17 +102,17 @@ describe('Project-only never-shipped declarations', () => {
 
   it('keeps actual skills, build, app, dependency and undeclared inputs attributed', () => {
     for (const path of [
-      'extensions/tmt-colab/skills/tmt-page/SKILL.md',
-      'extensions/tmt-colab/guides/future.md',
+      'extensions/tmt-page/skills/tmt-page/SKILL.md',
+      'extensions/tmt-page/guides/future.md',
       'go/scripts/build-colab.sh',
       'go/internal/ops/testdata/board/home/tests/oracle.json',
       'go/internal/clistyle/theme.go',
       'go/go.sum',
-      'go/internal/colabcmd/VERSION',
-      'go/cmd/tmt-colab/main.go',
-      'extensions/tmt-colab/typescript/app/src/main.ts',
-      'extensions/tmt-colab/typescript/colab-client/src/index.ts',
-      'go/internal/colabmodel/object.go',
+      'go/internal/pagecmd/VERSION',
+      'go/cmd/tmt-page/main.go',
+      'extensions/tmt-page/typescript/app/src/main.ts',
+      'extensions/tmt-page/typescript/colab-client/src/index.ts',
+      'go/internal/pagemodel/object.go',
     ])
       expect(affectedProducts([path], map, workspace).products, path).toContain('page');
     expect(
@@ -127,20 +127,20 @@ function runGitFiles(): string[] {
   return result.stdout.split('\0').filter(Boolean);
 }
 const sha = 'a'.repeat(40);
-const page = 'go/cmd/tmt-colab/main.go';
+const page = 'go/cmd/tmt-page/main.go';
 const cli = 'go/cmd/tmt/main.go';
 // Cuts before retirement used closure-only roots to exclude deleted source trees.
 const snapshot = JSON.parse(source);
 snapshot.components.cli.go.closureOnly.push('rust/crates');
-snapshot.components['tmt-page'].go.closureOnly.push('extensions/tmt-colab/rust');
+snapshot.components['tmt-page'].go.closureOnly.push('extensions/tmt-page/rust');
 const transitionMap = parseComponentMap(JSON.stringify(snapshot));
 it('keeps the frozen Rust baseline out of the historical Go Pages release closure', () => {
   const map = transitionMap;
   for (const path of [
-    'extensions/tmt-colab/rust/tmt-page/build.rs',
-    'extensions/tmt-colab/rust/tmt-page/Cargo.toml',
-    'extensions/tmt-colab/rust/tmt-page/src/main.rs',
-    'extensions/tmt-colab/rust/tmt-colab-model/src/lib.rs',
+    'extensions/tmt-page/rust/tmt-page/build.rs',
+    'extensions/tmt-page/rust/tmt-page/Cargo.toml',
+    'extensions/tmt-page/rust/tmt-page/src/main.rs',
+    'extensions/tmt-page/rust/tmt-colab-model/src/lib.rs',
   ]) {
     expect(releasedComponentsForPath(path, map, workspace), path).toEqual([]);
     expect(
@@ -171,9 +171,9 @@ it('adds Pages to the design bundle consumers without changing CLI ownership', (
     ).toHaveLength(1);
 });
 it.each([
-  'go/internal/colabmodel/object.go',
-  ...readdirSync(join(root, 'go/internal/colabcmd/templates')).map(
-    (name) => 'go/internal/colabcmd/templates/' + name
+  'go/internal/pagemodel/object.go',
+  ...readdirSync(join(root, 'go/internal/pagecmd/templates')).map(
+    (name) => 'go/internal/pagecmd/templates/' + name
   ),
 ])('attributes the Go Pages input %s to Pages alone', (path) => {
   expect(releasedComponentsForPath(path, map, workspace).map((c) => c.name)).toEqual(['tmt-page']);
@@ -220,14 +220,14 @@ it('preserves Herdr attribution and CI selection', () => {
   // Release ownership must not change CI selection, including the pre-activation map.
   before.components['tmt-page'].release = false;
   before.components['tmt-remote'].release = false;
-  const paths = [cli, page, 'extensions/tmt-colab/typescript/app/src/main.ts'];
+  const paths = [cli, page, 'extensions/tmt-page/typescript/app/src/main.ts'];
   expect(selectCiAreas(paths, map)).toEqual(
     selectCiAreas(paths, parseComponentMap(JSON.stringify(before)))
   );
 });
 it('attributes embedded app changes to Pages, rejecting invalid marker combinations', () => {
   expect(
-    affectedProducts(['extensions/tmt-colab/typescript/app/src/main.ts'], map, workspace)
+    affectedProducts(['extensions/tmt-page/typescript/app/src/main.ts'], map, workspace)
   ).toEqual({ products: ['page'], unpublished: [] });
   for (const patch of [
     { releaseStatus: 'unknown' },
@@ -342,7 +342,7 @@ describe('explicit private delivery status', () => {
       waiting: ['Awaiting cli', 'Awaiting page'],
     });
   });
-  it.each(['go/cmd/tmt-colab/main.go', 'go/cmd/tmt-remote/main.go'])(
+  it.each(['go/cmd/tmt-page/main.go', 'go/cmd/tmt-remote/main.go'])(
     'keeps activated products Merged until their containing release publishes: %s',
     (path) => {
       expect(evidence([path], map)?.status).toBe('Merged');
@@ -520,7 +520,7 @@ describe('historical Cargo extension objects leaf attribution', () => {
   const members = {
     'tmt-cli': 'rust/crates/tmt-cli',
     'tmt-remote': 'extensions/tmt-remote/rust/tmt-remote',
-    'tmt-page': 'extensions/tmt-colab/rust/tmt-page',
+    'tmt-page': 'extensions/tmt-page/rust/tmt-page',
     'tmt-digest': 'stubs/tmt-digest',
     'tmt-office': 'extensions/tmt-office/rust/tmt-office',
     'tmt-ops': 'stubs/tmt-ops',

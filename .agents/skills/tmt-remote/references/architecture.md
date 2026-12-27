@@ -277,5 +277,5 @@ See [ARCHITECTURE](../../../../ARCHITECTURE.md#remote-extension) for these bound
 
 ```bash
 (cd go && go test ./internal/extstate ./internal/extobjects/... ./internal/adapters/extserve ./internal/archtest)
-(cd go && go test -tags nativecompat ./internal/adapters/storage/remotestore ./internal/adapters/storage/colabstore)
+(cd go && go test -tags nativecompat ./internal/adapters/storage/remotestore ./internal/adapters/storage/spacestore)
 ```

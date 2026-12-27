@@ -11,12 +11,12 @@ import (
 	"syscall/js"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagefile"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/objectstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagefile"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/objectstore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 func bytesOf(v js.Value) []byte {
@@ -49,11 +49,11 @@ func (t *turn) piece(op string) error {
 		if len(raw) > 512<<10 {
 			return sharepage.ErrInvalid
 		}
-		var d colabmodel.AttachmentDescriptor
+		var d pagemodel.AttachmentDescriptor
 		d, data, err = sharepage.Stage(p, t.text("file"), raw)
 		t.out["descriptor"] = encode(d)
 	} else {
-		var d colabmodel.AttachmentDescriptor
+		var d pagemodel.AttachmentDescriptor
 		if json.Unmarshal([]byte(t.text("descriptor")), &d) != nil || d.AttachmentID != t.text("file") {
 			return sharepage.ErrInvalid
 		}
@@ -100,7 +100,7 @@ func (t *turn) owner(op string) error {
 		if op == "room" {
 			// No other transfer can start on this page until this one ends.
 			// Search the native store's rounded accounting for the last byte.
-			n := sort.Search(colabmodel.AttachmentPlaintextBytes, func(i int) bool {
+			n := sort.Search(pagemodel.AttachmentPlaintextBytes, func(i int) bool {
 				fits, err := pagefile.Room(nil, limit, append(sizes, uint64(i+1))...)
 				return err != nil || !fits
 			})
@@ -180,7 +180,7 @@ func (t *turn) file(shown bool) error {
 	}
 	state, revision := p.View()
 	id := t.text("file")
-	if shown && !colabschema.GuestFile(state.Blocks, id) {
+	if shown && !pageschema.GuestFile(state.Blocks, id) {
 		return sharepage.ErrNoFile
 	}
 	list, err := sharepage.FilesOf(p)
@@ -231,13 +231,13 @@ func (t *turn) publish() error {
 		return sharepage.ErrInvalid
 	}
 	var staged map[string]struct {
-		Descriptor colabmodel.AttachmentDescriptor
+		Descriptor pagemodel.AttachmentDescriptor
 		SHA256     string
 	}
 	if json.Unmarshal([]byte(t.text("staged")), &staged) != nil {
 		return sharepage.ErrInvalid
 	}
-	files := []colabmodel.AttachmentDescriptor{}
+	files := []pagemodel.AttachmentDescriptor{}
 	for _, f := range given.Files {
 		found, ok := staged[f.ID]
 		d := found.Descriptor
@@ -281,7 +281,7 @@ func (t *turn) read() error {
 	}
 	files := []object{}
 	for _, d := range list {
-		if colabschema.GuestFile(state.Blocks, d.AttachmentID) {
+		if pageschema.GuestFile(state.Blocks, d.AttachmentID) {
 			size, err := strconv.Atoi(d.PlaintextBytes)
 			if err != nil {
 				return err
@@ -298,6 +298,6 @@ func (t *turn) read() error {
 	if err != nil {
 		return err
 	}
-	t.out["threads"] = encode(colabpage.GuestThreads(threads))
+	t.out["threads"] = encode(pagerecord.GuestThreads(threads))
 	return nil
 }

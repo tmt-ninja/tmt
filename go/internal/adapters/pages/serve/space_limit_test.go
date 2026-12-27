@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // seedPages adds pages that hold nothing, as rows alone: a thousand real ones
@@ -54,7 +54,7 @@ func (f *fixture) deleteSeeded(t *testing.T, from, count int) {
 	must(t, rows.Err())
 	member, err := f.owner.Key.ManagementMember()
 	must(t, err)
-	verified, err := colabmodel.VerifyLog(f.Space(), f.owner.Key.OwnerPublic(), member, log)
+	verified, err := pagemodel.VerifyLog(f.Space(), f.owner.Key.OwnerPublic(), member, log)
 	must(t, err)
 	head := verified.Head()
 	tx, err := db.BeginTx(t.Context(), nil)
@@ -101,7 +101,7 @@ func (f *fixture) tryCreate(t *testing.T, page int) error {
 func (f *fixture) mustRefuse(t *testing.T, page int, says string) {
 	t.Helper()
 	live, known, revision := f.counts(t)
-	if err := f.tryCreate(t, page); !errors.Is(err, colabstore.ErrSpaceFull) || !strings.Contains(err.Error(), says) {
+	if err := f.tryCreate(t, page); !errors.Is(err, spacestore.ErrSpaceFull) || !strings.Contains(err.Error(), says) {
 		t.Fatalf("page %d with %d live and %d known: %v", page, live, known, err)
 	}
 	if l, k, r := f.counts(t); l != live || k != known || r != revision {
@@ -194,7 +194,7 @@ func TestTwoPagesAtOnceNeverPassTheLimit(t *testing.T) {
 	for range 2 {
 		if err := <-results; err == nil {
 			made++
-		} else if !errors.Is(err, colabstore.ErrSpaceFull) {
+		} else if !errors.Is(err, spacestore.ErrSpaceFull) {
 			t.Fatal(err)
 		}
 	}
@@ -232,7 +232,7 @@ func TestASpaceWithThousandsOfDeletedPagesStillTakesNewOnes(t *testing.T) {
 	for more := true; more; parts++ {
 		part, err := f.owner.Store.DeletedPages(t.Context(), f.owner.Key, from)
 		must(t, err)
-		if len(part.Deleted) > colabstore.MaxDeletedPages {
+		if len(part.Deleted) > spacestore.MaxDeletedPages {
 			t.Fatal(len(part.Deleted))
 		}
 		for _, page := range part.Deleted {
@@ -241,7 +241,7 @@ func TestASpaceWithThousandsOfDeletedPagesStillTakesNewOnes(t *testing.T) {
 			}
 			gone[page.PageID] = true
 		}
-		from, more = colabmodel.Decimal(part.Next, false)
+		from, more = pagemodel.Decimal(part.Next, false)
 	}
 	if len(gone) != deleted+1 || parts != 5 || !gone[id(2)] {
 		t.Fatal(len(gone), parts)
@@ -341,7 +341,7 @@ func TestAShortLinkOfADeletedPageNeverNamesAnotherPage(t *testing.T) {
 	if short := c.ShortID(id(1 << 21)); len(short) >= 36 || !strings.HasPrefix(id(1<<21), short) {
 		t.Fatal(short)
 	}
-	read := func(selector string) (named colabstore.NamedPages) {
+	read := func(selector string) (named spacestore.NamedPages) {
 		t.Helper()
 		must(t, json.Unmarshal(f.request(t, "GET", "/api/pages/named/"+selector, nil, device(t, 4), 200), &named))
 		return named
@@ -362,13 +362,13 @@ func TestAShortLinkOfADeletedPageNeverNamesAnotherPage(t *testing.T) {
 		}
 	}
 	f.seedPages(t, 1<<22, 30)
-	if n := read(id(1)[:8]); len(n.Pages) != colabstore.MaxNamedPages || !n.More {
+	if n := read(id(1)[:8]); len(n.Pages) != spacestore.MaxNamedPages || !n.More {
 		t.Fatal(len(n.Pages), n.More)
 	}
 	// The number of a deleted page stays its own.
 	number := read(c.Number(id(1)))
 	f.managePage(t, id(1), "page.delete", object{"pageId": id(1)})
-	if gone := read(c.Number(id(1))); len(number.Pages) != 1 || len(gone.Pages) != 1 || gone.Pages[0] != (colabstore.NamedPage{ID: id(1), Deleted: true}) {
+	if gone := read(c.Number(id(1))); len(number.Pages) != 1 || len(gone.Pages) != 1 || gone.Pages[0] != (spacestore.NamedPage{ID: id(1), Deleted: true}) {
 		t.Fatal(number, gone)
 	}
 	f.request(t, "GET", "/api/pages/named/"+id(1), nil, nil, 403)

@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 func TestWorkActivityUsesOnlyCurrentFoldAndRetainsCursorHits(t *testing.T) {
@@ -56,10 +56,10 @@ esac
 	if got := read(); len(got) != 0 {
 		t.Fatal(got)
 	}
-	pages := settle(func() (c colabstore.Catalog) {
+	pages := settle(func() (c spacestore.Catalog) {
 		must(t, json.Unmarshal(f.request(t, "GET", "/api/pages", nil, header, 200), &c))
 		return c
-	}, func(c colabstore.Catalog) bool {
+	}, func(c spacestore.Catalog) bool {
 		return len(c.Pages) == 1 && f.folded(c.Pages[0].ID, c.Pages[0].Revision)
 	})
 	if !f.folded(pages.Pages[0].ID, pages.Pages[0].Revision) {

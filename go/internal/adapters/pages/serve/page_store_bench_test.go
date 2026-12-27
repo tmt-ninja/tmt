@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // BenchmarkPageStore measures the page store (#8101) on the pages of the two
@@ -86,19 +86,19 @@ func benchPageStore(b *testing.B, s *benchServe) {
 		}
 	}
 	number := uint64(0)
-	change := func(op colabschema.PageOp) {
+	change := func(op pageschema.PageOp) {
 		number++
 		_, revision := p.View()
-		_, err := p.Change(b.Context(), sub, colabschema.PageChange{Number: number, Base: revision, Ops: []colabschema.PageOp{op}},
+		_, err := p.Change(b.Context(), sub, pageschema.PageChange{Number: number, Base: revision, Ops: []pageschema.PageOp{op}},
 			object{"writerId": id(2), "timeMs": json.Number(fmt.Sprint(at.UnixMilli()))})
 		must(b, err)
 		<-sub.Out
 	}
 	edit := func(op object) {
-		change(colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{op}}}})
+		change(pageschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{op}}}})
 	}
 	timed("type", func(int) {
-		change(colabschema.PageOp{ID: block, Text: colabschema.Delta{{Keep: 1}, {Insert: "x"}}})
+		change(pageschema.PageOp{ID: block, Text: pageschema.Delta{{Keep: 1}, {Insert: "x"}}})
 	})
 	timed("rewrite", func(n int) { // an agent's edit, which keeps the earlier text
 		now, _ := p.View()

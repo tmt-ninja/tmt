@@ -8,19 +8,19 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // The sync archives the page that it made for an agent once the agent is gone,
 // if nobody used the page, and brings it back with the agent (#9613). See
 // "Agent pages" in colab-v1.md.
 
-var agentPageKept = codedError{409, "COLAB_AGENT_PAGE_KEPT", colabstore.ErrAgentPageKept}
+var agentPageKept = codedError{409, "COLAB_AGENT_PAGE_KEPT", spacestore.ErrAgentPageKept}
 
 func ownAgentPage(space, agent string) string {
 	return newPageID(space, workID("agent-page", space, agent))
@@ -28,12 +28,12 @@ func ownAgentPage(space, agent string) string {
 
 // moveAgentPage archives an agent's page or brings it back. The caller holds
 // the locks of a write, so what anybody wrote before this counts.
-func (s *Server) moveAgentPage(ctx context.Context, m Management, payload []byte, catalog *colabstore.Catalog) (any, error) {
+func (s *Server) moveAgentPage(ctx context.Context, m Management, payload []byte, catalog *spacestore.Catalog) (any, error) {
 	var agent struct {
 		ID string `json:"id"`
 	}
-	if strict(payload, &agent) != nil || !colabmodel.ValidCoreID(agent.ID) || m.Page != ownAgentPage(m.Space, agent.ID) || m.Actor != "" {
-		return nil, colabstore.ErrInvalid
+	if strict(payload, &agent) != nil || !pagemodel.ValidCoreID(agent.ID) || m.Page != ownAgentPage(m.Space, agent.ID) || m.Actor != "" {
+		return nil, spacestore.ErrInvalid
 	}
 	v, err := s.owner.Read(ctx, m.Page)
 	if err != nil {
@@ -66,7 +66,7 @@ func (s *Server) moveAgentPage(ctx context.Context, m Management, payload []byte
 		}
 	}
 	data, err := change(ctx, v, m.ID)
-	if errors.Is(err, colabstore.ErrAgentPageKept) {
+	if errors.Is(err, spacestore.ErrAgentPageKept) {
 		return nil, agentPageKept
 	}
 	if err != nil {
@@ -78,7 +78,7 @@ func (s *Server) moveAgentPage(ctx context.Context, m Management, payload []byte
 
 // agentPageEmpty looks in every place that can hold something of a page. The
 // caller holds the lock of the boards.
-func (s *Server) agentPageEmpty(ctx context.Context, v *page.View, catalog *colabstore.Catalog) (bool, error) {
+func (s *Server) agentPageEmpty(ctx context.Context, v *page.View, catalog *spacestore.Catalog) (bool, error) {
 	id := ownAgentPage(catalog.Space, boundAgent(v).ID)
 	if empty, err := s.owner.AgentPageEmpty(ctx, v, s.local); err != nil || !empty {
 		return false, err
@@ -171,9 +171,9 @@ type goneAgents struct {
 func (g goneAgents) move(ctx context.Context, operation, group string, a savedAgent) (bool, error) {
 	payload, err := json.Marshal(object{"id": a.ID})
 	if err == nil {
-		_, _, err = Manage(ctx, g.root, g.exe, Management{Space: g.space, Page: ownAgentPage(g.space, a.ID), ID: colabmodel.NewGeneratedID(), Operation: operation, Payload: encode(payload)})
+		_, _, err = Manage(ctx, g.root, g.exe, Management{Space: g.space, Page: ownAgentPage(g.space, a.ID), ID: pagemodel.NewGeneratedID(), Operation: operation, Payload: encode(payload)})
 	}
-	if errors.Is(err, colabstore.ErrAgentPageKept) {
+	if errors.Is(err, spacestore.ErrAgentPageKept) {
 		return false, nil
 	}
 	if err != nil {

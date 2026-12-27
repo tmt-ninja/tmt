@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // DiscardHistory replaces one writer's content history with a rebuilt
@@ -92,7 +92,7 @@ func (k *Keyring) LocalWriterID() (string, error) {
 	if k.closed {
 		return "", ErrDenied
 	}
-	id, seed, _, err := colabmodel.LocalWriter(k.seed, k.space)
+	id, seed, _, err := pagemodel.LocalWriter(k.seed, k.space)
 	clear(seed[:])
 	return id, err
 }

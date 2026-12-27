@@ -422,7 +422,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }
   }
   if (products.includes('page')) {
-    const source = path.join(root, 'extensions/tmt-colab');
+    const source = path.join(root, 'extensions/tmt-page');
     const references = readColabReferences(source);
     assertColabReferences(
       fs.readFileSync(path.join(source, 'skills/tmt-page/SKILL.md'), 'utf8'),

@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
@@ -29,12 +29,12 @@ type DeviceContext struct {
 }
 
 func (c DeviceContext) Key() ([32]byte, error) {
-	raw, ok := colabmodel.Binary(c.PublicKey, 32)
+	raw, ok := pagemodel.Binary(c.PublicKey, 32)
 	if c.MemberID != "" || c.MemberRole != "" || c.MemberKind != "" || c.Confirmed || strings.HasPrefix(c.Origin, "https://") {
 		// Registration and owner-device operations require the local owner.
 		return [32]byte{}, ErrDenied
 	}
-	if !c.Owner || c.Revision == 0 || !colabmodel.ValidGeneratedID(c.ID) || !ok || !colabmodel.ValidSigningKey(raw) || c.Kind != "browser" && c.Kind != "addon" && c.Kind != "cli" {
+	if !c.Owner || c.Revision == 0 || !pagemodel.ValidGeneratedID(c.ID) || !ok || !pagemodel.ValidSigningKey(raw) || c.Kind != "browser" && c.Kind != "addon" && c.Kind != "cli" {
 		return [32]byte{}, ErrDenied
 	}
 	return [32]byte(raw), nil
@@ -43,12 +43,12 @@ func (c DeviceContext) Key() ([32]byte, error) {
 // A network identity is separate from the local owner even when Remote
 // calls it an owner. Remote authenticates the context on the private socket.
 func (c DeviceContext) validMember() bool {
-	if !colabmodel.ValidGeneratedID(c.MemberID) || !colabmodel.ValidGeneratedID(c.ID) ||
+	if !pagemodel.ValidGeneratedID(c.MemberID) || !pagemodel.ValidGeneratedID(c.ID) ||
 		c.Revision == 0 || !remoteprotocol.NetworkOrigin(c.Origin) {
 		return false
 	}
-	key, ok := colabmodel.Binary(c.PublicKey, 32)
-	if !ok || !colabmodel.ValidSigningKey(key) {
+	key, ok := pagemodel.Binary(c.PublicKey, 32)
+	if !ok || !pagemodel.ValidSigningKey(key) {
 		return false
 	}
 	switch c.MemberKind {
@@ -73,7 +73,7 @@ func (c DeviceContext) PageKey() ([32]byte, error) {
 	if !c.RemoteOwner() {
 		return c.Key()
 	}
-	raw, _ := colabmodel.Binary(c.PublicKey, 32)
+	raw, _ := pagemodel.Binary(c.PublicKey, 32)
 	return [32]byte(raw), nil
 }
 
@@ -83,7 +83,7 @@ func (c DeviceContext) GuestKey() (key [32]byte, ok bool) {
 	if !c.validMember() || c.MemberKind != "person" || c.Owner {
 		return key, false
 	}
-	raw, ok := colabmodel.Binary(c.PublicKey, 32)
+	raw, ok := pagemodel.Binary(c.PublicKey, 32)
 	copy(key[:], raw)
 	return key, ok
 }
@@ -105,7 +105,7 @@ const (
 // does not issue a device certificate, return keys, or authorize owner APIs.
 // Epoch 0 stands for the page's current one, for a guest, who has no page key.
 func (s *Store) AdmitMember(ctx context.Context, key *Keyring, c DeviceContext, page string, epoch uint64, op MemberOperation, lookup PageRole) error {
-	if lookup == nil || !c.validMember() || !colabmodel.ValidGeneratedID(page) || page == colabmodel.SpaceScopePage {
+	if lookup == nil || !c.validMember() || !pagemodel.ValidGeneratedID(page) || page == pagemodel.SpaceScopePage {
 		return ErrDenied
 	}
 	// Resolve before opening the snapshot so the provider can use its own
@@ -158,9 +158,9 @@ func (s *Store) AdmitMember(ctx context.Context, key *Keyring, c DeviceContext, 
 var ErrDenied = errors.New("Colab device access denied")
 
 type Registration struct {
-	ID   string                 `json:"deviceId"`
-	Sign colabmodel.DeviceProof `json:"sign"`
-	Enc  colabmodel.DeviceProof `json:"enc"`
+	ID   string                `json:"deviceId"`
+	Sign pagemodel.DeviceProof `json:"sign"`
+	Enc  pagemodel.DeviceProof `json:"enc"`
 }
 type binding struct {
 	Context    DeviceContext `json:"context"`
@@ -169,7 +169,7 @@ type binding struct {
 	Outcome    []int         `json:"outcome"`
 }
 
-func deviceChain(ctx context.Context, tx *sql.Tx, id string) (*colabmodel.CertificateChain, error) {
+func deviceChain(ctx context.Context, tx *sql.Tx, id string) (*pagemodel.CertificateChain, error) {
 	var record []byte
 	if err := tx.QueryRowContext(ctx, "SELECT record FROM devices WHERE id=?", id).Scan(&record); err != nil {
 		return nil, err
@@ -181,7 +181,7 @@ func deviceChain(ctx context.Context, tx *sql.Tx, id string) (*colabmodel.Certif
 	if json.Unmarshal(record, &d) != nil || d.Revoked {
 		return nil, ErrDenied
 	}
-	return colabmodel.ParseCertificateChain(d.Chain)
+	return pagemodel.ParseCertificateChain(d.Chain)
 }
 
 func (s *Store) LocalWriter(ctx context.Context, key *Keyring) (string, [32]byte, error) {
@@ -191,7 +191,7 @@ func (s *Store) LocalWriter(ctx context.Context, key *Keyring) (string, [32]byte
 // GuestWriter is the device that the hub signs a member's comments with. It
 // never speaks for the owner: see PageSnapshot.OwnerDevice.
 func (s *Store) GuestWriter(ctx context.Context, key *Keyring, member string) (string, [32]byte, error) {
-	if !colabmodel.ValidGeneratedID(member) {
+	if !pagemodel.ValidGeneratedID(member) {
 		return "", [32]byte{}, ErrInvalid
 	}
 	return s.derivedWriter(ctx, key, member)
@@ -202,7 +202,7 @@ func (k *Keyring) GuestWriterID(member string) (string, error) {
 	if k.closed {
 		return "", ErrDenied
 	}
-	id, sign, enc, err := colabmodel.GuestWriter(k.seed, k.space, member)
+	id, sign, enc, err := pagemodel.GuestWriter(k.seed, k.space, member)
 	clear(sign[:])
 	clear(enc[:])
 	return id, err
@@ -213,16 +213,16 @@ func (s *Store) derivedWriter(ctx context.Context, key *Keyring, guest string) (
 	if key.closed {
 		return "", zero, ErrDenied
 	}
-	derive := func() (string, [32]byte, [32]byte, error) { return colabmodel.LocalWriter(key.seed, key.space) }
+	derive := func() (string, [32]byte, [32]byte, error) { return pagemodel.LocalWriter(key.seed, key.space) }
 	if guest != "" {
-		derive = func() (string, [32]byte, [32]byte, error) { return colabmodel.GuestWriter(key.seed, key.space, guest) }
+		derive = func() (string, [32]byte, [32]byte, error) { return pagemodel.GuestWriter(key.seed, key.space, guest) }
 	}
 	id, seed, enc, err := derive()
 	if err != nil {
 		return "", zero, err
 	}
 	defer clear(seed[:])
-	sign := colabmodel.SigningPublicKey(seed)
+	sign := pagemodel.SigningPublicKey(seed)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return "", zero, err
@@ -230,7 +230,7 @@ func (s *Store) derivedWriter(ctx context.Context, key *Keyring, guest string) (
 	defer tx.Rollback()
 	chain, err := deviceChain(ctx, tx, id)
 	if errors.Is(err, sql.ErrNoRows) {
-		if err = s.issueDevice(ctx, tx, key, id, sign, enc, colabmodel.MaxTimestamp, guest); err != nil {
+		if err = s.issueDevice(ctx, tx, key, id, sign, enc, pagemodel.MaxTimestamp, guest); err != nil {
 			return "", zero, err
 		}
 	} else if err != nil {
@@ -307,10 +307,10 @@ func saveBinding(ctx context.Context, tx *sql.Tx, b binding) error {
 	return err
 }
 
-func checkBinding(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority, b binding) (colabmodel.Certificate, *colabmodel.CertificateChain, error) {
+func checkBinding(ctx context.Context, tx *sql.Tx, a *pagemodel.Authority, b binding) (pagemodel.Certificate, *pagemodel.CertificateChain, error) {
 	chain, err := deviceChain(ctx, tx, b.Context.ID)
 	if err != nil {
-		return colabmodel.Certificate{}, nil, ErrDenied
+		return pagemodel.Certificate{}, nil, ErrDenied
 	}
 	cert, err := chain.Certificate()
 	var initial []byte
@@ -348,7 +348,7 @@ func (s *Store) Register(ctx context.Context, key *Keyring, c DeviceContext, r R
 	if err != nil {
 		return nil, ErrDenied
 	}
-	a, err := bootstrap(ctx, tx, key, colabmodel.SpaceScopePage)
+	a, err := bootstrap(ctx, tx, key, pagemodel.SpaceScopePage)
 	if err != nil {
 		return nil, err
 	}
@@ -415,7 +415,7 @@ func forwardWraps(ctx context.Context, tx *sql.Tx, key *Keyring, b binding, rev 
 		return err
 	}
 	defer rows.Close()
-	var membership *colabmodel.VerifiedLog
+	var membership *pagemodel.VerifiedLog
 	for rows.Next() {
 		var page, epoch string
 		var raw []byte
@@ -438,7 +438,7 @@ func forwardWraps(ctx context.Context, tx *sql.Tx, key *Keyring, b binding, rev 
 		if a.Policy.Deleted || epoch != strconv.FormatUint(a.Policy.Epoch, 10) {
 			continue
 		}
-		h := colabmodel.WrapHeader{Space: key.space, Page: page, Epoch: epoch, RecipientKind: "device", RecipientID: b.Context.ID, RecipientKey: b.Encryption, SignerKey: key.owner, MembershipRevision: strconv.FormatUint(rev, 10)}
+		h := pagemodel.WrapHeader{Space: key.space, Page: page, Epoch: epoch, RecipientKind: "device", RecipientID: b.Context.ID, RecipientKey: b.Encryption, SignerKey: key.owner, MembershipRevision: strconv.FormatUint(rev, 10)}
 		wrap, err := key.SealWrap(h, [32]byte(raw))
 		clear(raw)
 		if err != nil {

@@ -1,14 +1,14 @@
-package colabcmd
+package pagecmd
 
 import (
 	"context"
 	"fmt"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagecheck"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 // checkRefusal is a page check that found something: under --json the
@@ -40,7 +40,7 @@ func (c *command) pageCheck(ctx context.Context, args []string) error {
 	}
 	report, err := pagecheck.Check(source)
 	if err != nil {
-		return fmt.Errorf("%w: Page source is over the page size cap.", colabstore.ErrCapacity)
+		return fmt.Errorf("%w: Page source is over the page size cap.", spacestore.ErrCapacity)
 	}
 	if id != "" && len(report.References) > 0 {
 		err = serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {

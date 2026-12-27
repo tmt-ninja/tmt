@@ -3,9 +3,9 @@ package objectchannel
 import (
 	"crypto/rand"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagefile"
-	model "github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagefile"
 	wire "github.com/tmt-ninja/tmt/go/internal/extobjects"
+	model "github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 func freshID() string {

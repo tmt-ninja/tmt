@@ -16,10 +16,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // board is a private page of blocks that only the local writer wrote.
@@ -49,14 +49,14 @@ func (b *board) read(t *testing.T) *View {
 }
 func (b *board) next() string { b.op++; return id(b.op) }
 func (b *board) prepare(t *testing.T, v *View, at uint64, ops ...any) (*Publication, error) {
-	return b.PrepareContent(t.Context(), v, b.local, b.next(), colabdecoder.ContentEdit{Structured: Object{"kind": "blocks", "action": "block.batch", "body": Object{"ops": ops}, "attribution": Object{"writerId": b.local.ID, "timeMs": json.Number(number(at))}}})
+	return b.PrepareContent(t.Context(), v, b.local, b.next(), pagedecoder.ContentEdit{Structured: Object{"kind": "blocks", "action": "block.batch", "body": Object{"ops": ops}, "attribution": Object{"writerId": b.local.ID, "timeMs": json.Number(number(at))}}})
 }
 func (b *board) edit(t *testing.T, at uint64, ops ...any) {
 	t.Helper()
 	p, err := b.prepare(t, b.read(t), at, ops...)
 	check(t, err)
 	if p != nil {
-		b.commit(t, p, colabstore.New)
+		b.commit(t, p, spacestore.New)
 	}
 }
 
@@ -74,11 +74,11 @@ func insert(n int, text string) Object {
 }
 func remove(n int) Object { return Object{"op": "delete", "id": id(n)} }
 
-const week = colabschema.PurgeAfterMillis
+const week = pageschema.PurgeAfterMillis
 
 func stored(v *View) (n int) {
 	for _, parts := range v.streams {
-		for _, part := range parts[colabstore.Content] {
+		for _, part := range parts[spacestore.Content] {
 			n += len(part)
 		}
 	}
@@ -102,7 +102,7 @@ func TestPurgeGivesEveryDeviceTheSamePage(t *testing.T) {
 			var devices []device
 			var history [][]byte // every content update in order
 			update := func() {
-				parts := b.read(t).streams[b.local.ID][colabstore.Content]
+				parts := b.read(t).streams[b.local.ID][spacestore.Content]
 				history = append(history, parts[len(parts)-1])
 			}
 			update()
@@ -182,7 +182,7 @@ func TestPurgeGivesEveryDeviceTheSamePage(t *testing.T) {
 						t.Fatal("a live block changed", n)
 					}
 				}
-				checkpoint := after.streams[b.local.ID][colabstore.Content]
+				checkpoint := after.streams[b.local.ID][spacestore.Content]
 				if len(checkpoint) != 1 {
 					t.Fatal("not combined", len(checkpoint))
 				}
@@ -192,7 +192,7 @@ func TestPurgeGivesEveryDeviceTheSamePage(t *testing.T) {
 						"in full":    append(append(append([][]byte{}, d.seen...), history...), checkpoint[0]),
 						"reversed":   append(append([][]byte{}, checkpoint[0]), d.seen...),
 					} {
-						got, err := b.Decoder.Decode(colabdecoder.Batch{Namespace: "content", Updates: updates}, nil)
+						got, err := b.Decoder.Decode(pagedecoder.Batch{Namespace: "content", Updates: updates}, nil)
 						if err != nil || !reflect.DeepEqual(got.Projection, any(after.Content)) {
 							t.Fatal("device", i, name, "shows another page", err)
 						}
@@ -280,7 +280,7 @@ func TestPurgeOfALargePageAndWhatPointsAtIt(t *testing.T) {
 	if object(blocks[id(2002)])["parent"] != id(2000) || object(blocks[id(2000)])["deleted"] == nil {
 		t.Fatal("an Ask's to-do was purged")
 	}
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	for _, late := range []Object{
 		{"op": "restore", "id": id(2001)},
 		{"op": "insert", "id": id(2500), "type": "paragraph", "parent": id(2001), "text": "late"},
@@ -312,7 +312,7 @@ func TestPurgeSurvivesACrashBeforeItsCheckpoint(t *testing.T) {
 	check(t, err)
 	// Reopen the durable store with a cold decoder before attempting the pair.
 	check(t, b.Store.Close())
-	b.Store, err = colabstore.Open(t.Context(), b.root, nil)
+	b.Store, err = spacestore.Open(t.Context(), b.root, nil)
 	check(t, err)
 	b.fixture = b.restarted(t)
 	between := b.read(t)
@@ -343,7 +343,7 @@ func (b *board) discuss(t *testing.T) {
 		{"threads", id(3) + ":1", d.Thread}, {"threads", b.other.ID + ":1", chat},
 	})
 	check(t, err)
-	b.commit(t, p, colabstore.New)
+	b.commit(t, p, spacestore.New)
 	_, err = b.Compact(t.Context(), b.read(t), b.other, b.other.ID)
 	check(t, err)
 	message := maps.Clone(d.Comment)
@@ -354,7 +354,7 @@ func (b *board) discuss(t *testing.T) {
 		{"messages", id(5) + ":1", d.Comment}, {"messages", id(6) + ":1", message}, {"messages", id(7) + ":1", answer},
 	})
 	check(t, err)
-	b.commit(t, p, colabstore.New)
+	b.commit(t, p, spacestore.New)
 }
 
 func TestContentCollectionAndItsCommitFences(t *testing.T) {
@@ -379,7 +379,7 @@ func TestContentCollectionAndItsCommitFences(t *testing.T) {
 		// A page created before member sharing was retired can still have a
 		// signed grant. Load it as history without a member management API.
 		head := b.read(t).snapshot.Authority.Head
-		sign, encryption := colabmodel.SigningPublicKey([32]byte{70}), enc(t)
+		sign, encryption := pagemodel.SigningPublicKey([32]byte{70}), enc(t)
 		body, err := json.Marshal(Object{"memberId": id(70), "role": "viewer", "pages": []string{b.page},
 			"signKey": base64.RawURLEncoding.EncodeToString(sign[:]), "encKey": base64.RawURLEncoding.EncodeToString(encryption[:])})
 		check(t, err)
@@ -411,9 +411,9 @@ func TestContentCollectionAndItsCommitFences(t *testing.T) {
 			exec(t, b, "UPDATE checkpoints SET pinned=1 WHERE page=? AND namespace='content'", b.page)
 		},
 		"another writer": func(t *testing.T, b *board) {
-			p, err := b.PrepareContent(t.Context(), b.read(t), b.other, b.next(), colabdecoder.ContentEdit{Structured: Object{"kind": "title", "action": "page.title", "body": Object{"title": "Theirs"}, "attribution": Object{"writerId": b.other.ID, "timeMs": json.Number("1")}}})
+			p, err := b.PrepareContent(t.Context(), b.read(t), b.other, b.next(), pagedecoder.ContentEdit{Structured: Object{"kind": "title", "action": "page.title", "body": Object{"title": "Theirs"}, "attribution": Object{"writerId": b.other.ID, "timeMs": json.Number("1")}}})
 			check(t, err)
-			b.commit(t, p, colabstore.New)
+			b.commit(t, p, spacestore.New)
 		},
 	}
 	filled := func(t *testing.T) *board {
@@ -524,13 +524,13 @@ func TestContentCollectionAndItsCommitFences(t *testing.T) {
 			err = b.CommitPurge(t.Context(), p)
 			if !before.snapshot.Authority.Policy.Writable() {
 				// An archive denies the writer at admission, before the commit fence.
-				if !errors.Is(err, colabmodel.ErrInvalid) {
+				if !errors.Is(err, pagemodel.ErrInvalid) {
 					t.Fatal("archived writer", err)
 				}
-			} else if !errors.Is(err, colabstore.ErrConflict) && !errors.Is(err, colabstore.ErrStaleEpoch) {
+			} else if !errors.Is(err, spacestore.ErrConflict) && !errors.Is(err, spacestore.ErrStaleEpoch) {
 				t.Fatal("stale purge", err)
 			}
-			if err := b.CommitCompact(t.Context(), c); !errors.Is(err, colabstore.ErrConflict) {
+			if err := b.CommitCompact(t.Context(), c); !errors.Is(err, spacestore.ErrConflict) {
 				t.Fatal("stale checkpoint", err)
 			}
 			if after := b.read(t); after.Revision != before.Revision || !reflect.DeepEqual(after.Content, before.Content) {
@@ -545,14 +545,14 @@ func TestCollectedReplayMismatchCommitsTheOrdinaryMerge(t *testing.T) {
 	b.share(t, "link")
 	b.edit(t, 1, insert(2000, "earlier"))
 	ctx := t.Context()
-	stale, err := b.Decoder.RebuildContent(b.read(t).streams[b.local.ID][colabstore.Content], nil)
+	stale, err := b.Decoder.RebuildContent(b.read(t).streams[b.local.ID][spacestore.Content], nil)
 	check(t, err)
 	b.edit(t, 2, Object{"op": "text", "id": id(2000), "base": "earlier", "set": "latest"})
 	v := b.read(t)
-	if err := b.checkReplacement(ctx, v, b.local.ID, colabstore.Content, stale.Merged); !errors.Is(err, ErrInvalid) {
+	if err := b.checkReplacement(ctx, v, b.local.ID, spacestore.Content, stale.Merged); !errors.Is(err, ErrInvalid) {
 		t.Fatal("expected a valid checkpoint of a different page state", err)
 	}
-	want, err := b.Decoder.Merge("content", v.streams[b.local.ID][colabstore.Content], nil)
+	want, err := b.Decoder.Merge("content", v.streams[b.local.ID][spacestore.Content], nil)
 	check(t, err)
 	c, err := b.preparePair(ctx, v, b.local, b.local.ID, stale.Merged)
 	check(t, err)
@@ -561,7 +561,7 @@ func TestCollectedReplayMismatchCommitsTheOrdinaryMerge(t *testing.T) {
 	}
 	check(t, b.CommitCompact(ctx, c))
 	got := b.read(t)
-	parts := got.streams[b.local.ID][colabstore.Content]
+	parts := got.streams[b.local.ID][spacestore.Content]
 	if len(parts) != 1 || !bytes.Equal(parts[0], want) || !reflect.DeepEqual(got.Content, v.Content) {
 		t.Fatal("stored checkpoint differs from the ordinary merge")
 	}
@@ -590,10 +590,10 @@ func TestACleanupPreparedBeforeAWriteIsRefused(t *testing.T) {
 		reflect.DeepEqual(before.snapshot.Cuts, v.snapshot.Cuts) || before.Revision == v.Revision {
 		t.Fatal("expected only the stream cuts to move under a fixed head and epoch")
 	}
-	if err := b.CommitPurge(t.Context(), purge); !errors.Is(err, colabstore.ErrConflict) {
+	if err := b.CommitPurge(t.Context(), purge); !errors.Is(err, spacestore.ErrConflict) {
 		t.Fatal("purge", err)
 	}
-	if err := b.CommitCompact(t.Context(), compaction); !errors.Is(err, colabstore.ErrConflict) {
+	if err := b.CommitCompact(t.Context(), compaction); !errors.Is(err, spacestore.ErrConflict) {
 		t.Fatal("compaction", err)
 	}
 	if after := b.read(t); after.Revision != before.Revision || !reflect.DeepEqual(after.Content, before.Content) {

@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
 )
 
 // ShareService lets people and agents use single pages by an address. It has
@@ -57,7 +57,7 @@ func OpenShare(ctx context.Context, dir, exe string, port int, app *App) (_ *Sha
 		return nil, err
 	}
 	h := &ShareService{requests: make(chan struct{}, shareRequests), opening: make(chan struct{}, shareOpening), uploads: make(chan struct{}, uploads), mcp: map[string]int{}, answers: map[*answer]bool{}}
-	if err = h.open(ctx, root); errors.Is(err, colabstore.ErrAlreadyServing) {
+	if err = h.open(ctx, root); errors.Is(err, spacestore.ErrAlreadyServing) {
 		return nil, errors.New("a share service is running already on " + root)
 	}
 	if err != nil {
@@ -260,6 +260,6 @@ func (h *ShareService) Commented(page string) {
 	h.guestThreadsDue(page)
 }
 
-func (h *ShareService) DiskRefuses(err error) bool { return colabstore.DiskRefuses(err) }
+func (h *ShareService) DiskRefuses(err error) bool { return spacestore.DiskRefuses(err) }
 
 func (h *ShareService) Report(err error) { log.Printf("colab share: %v", err) }

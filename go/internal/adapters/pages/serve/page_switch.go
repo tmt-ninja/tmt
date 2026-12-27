@@ -12,10 +12,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
@@ -127,7 +127,7 @@ func readSwitch(root string) (switchSettings, error) {
 
 // PageStoreKey names the key file of the space's page store.
 func PageStoreKey(root string) (pagestore.KeyFile, error) {
-	key, err := colabstore.ReadKeyring(root)
+	key, err := spacestore.ReadKeyring(root)
 	if err != nil {
 		return pagestore.KeyFile{}, err
 	}
@@ -204,7 +204,7 @@ func (s *Server) pageProblem(err error) {
 		return
 	}
 	// Anything else, such as a full disk, is over with the next start.
-	waits := errors.Is(err, page.ErrNotWrittenBack) && (errors.Is(err, pageowner.ErrDiffers) || errors.Is(err, colabstore.ErrCapacity))
+	waits := errors.Is(err, page.ErrNotWrittenBack) && (errors.Is(err, pageowner.ErrDiffers) || errors.Is(err, spacestore.ErrCapacity))
 	if !waits && !errors.Is(err, pageowner.ErrDiffers) && !errors.Is(err, pagestore.ErrSealed) {
 		return
 	}

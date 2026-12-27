@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // Ending a device or a link is one short write that every check here reads. Two
@@ -148,17 +148,17 @@ func (s *Store) Unsigned(ctx context.Context, key *Keyring) ([]Ended, error) {
 }
 
 // signedLog is the space's authority without what only this store knows.
-func signedLog(ctx context.Context, tx *sql.Tx, key *Keyring) (*colabmodel.Authority, error) {
+func signedLog(ctx context.Context, tx *sql.Tx, key *Keyring) (*pagemodel.Authority, error) {
 	log, err := readMembership(ctx, tx, key)
 	if err != nil {
 		return nil, err
 	}
-	return log.Fold(colabmodel.SpaceScopePage)
+	return log.Fold(pagemodel.SpaceScopePage)
 }
 
 // isSigned also answers true when there is nothing to sign: a device that never
 // registered is not in the log.
-func isSigned(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority, e Ended) (bool, error) {
+func isSigned(ctx context.Context, tx *sql.Tx, a *pagemodel.Authority, e Ended) (bool, error) {
 	if e.Kind == "link" {
 		grant, ok := a.Principal("link", e.ID)
 		return !ok || grant.Revoked, nil
@@ -201,7 +201,7 @@ func (s *Store) signEnd(ctx context.Context, tx *sql.Tx, key *Keyring, e Ended, 
 	if err != nil {
 		return nil, nil, err
 	}
-	a, err := log.Fold(colabmodel.SpaceScopePage)
+	a, err := log.Fold(pagemodel.SpaceScopePage)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -242,7 +242,7 @@ func (s *Store) signEnd(ctx context.Context, tx *sql.Tx, key *Keyring, e Ended, 
 
 // endCuts says how far these devices wrote on every page, archived ones too:
 // without its cut, what they wrote there could not be read any more.
-func endCuts(ctx context.Context, tx *sql.Tx, log *colabmodel.VerifiedLog, devices []string) ([]colabmodel.StatementCut, []PageCuts, error) {
+func endCuts(ctx context.Context, tx *sql.Tx, log *pagemodel.VerifiedLog, devices []string) ([]pagemodel.StatementCut, []PageCuts, error) {
 	written := map[string][]string{}
 	for _, id := range devices {
 		pages, err := catalogNames(ctx, tx, "SELECT s.page FROM streams s JOIN pages p ON p.page=s.page AND p.epoch=s.epoch WHERE s.stream=?", id)
@@ -253,7 +253,7 @@ func endCuts(ctx context.Context, tx *sql.Tx, log *colabmodel.VerifiedLog, devic
 			written[page] = append(written[page], id)
 		}
 	}
-	cuts, counts := []colabmodel.StatementCut{}, []PageCuts{}
+	cuts, counts := []pagemodel.StatementCut{}, []PageCuts{}
 	for page, ids := range sortedPages(written) {
 		a, err := log.Fold(page)
 		if err != nil {
@@ -277,7 +277,7 @@ func endCuts(ctx context.Context, tx *sql.Tx, log *colabmodel.VerifiedLog, devic
 			if err != nil {
 				return nil, nil, err
 			}
-			cuts = append(cuts, colabmodel.StatementCut{PageID: page, Epoch: strconv.FormatUint(epoch, 10), Namespace: cut.Namespace, Cut: b64(raw)})
+			cuts = append(cuts, pagemodel.StatementCut{PageID: page, Epoch: strconv.FormatUint(epoch, 10), Namespace: cut.Namespace, Cut: b64(raw)})
 		}
 		counts = append(counts, PageCuts{page, len(list)})
 	}

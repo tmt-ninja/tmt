@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
 )
 
 // A hosted service is on the internet. It takes a page in pieces: each file

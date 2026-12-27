@@ -1,4 +1,4 @@
-package colabdecoder
+package pagedecoder
 
 import (
 	"cmp"
@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/reearth/ygo/crdt"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"maps"
 	"math"
 	"reflect"
@@ -222,7 +222,7 @@ func patchText(text *crdt.YText, old, next object) []mutation {
 		// to restore. Estimate 32 bytes per end for the V1 origins and
 		// framing. Packing still leaves half the update for splits.
 		overhead := itemBytes
-		if len(had[name]) == 0 && colabschema.IsFlagMark(name) {
+		if len(had[name]) == 0 && pageschema.IsFlagMark(name) {
 			overhead = 32
 		}
 		changes := changedSpans(had[name], want[name], left, len(a)-right, len(b)-right)
@@ -345,7 +345,7 @@ type htmlStep struct {
 // most chunk bytes, the first of which removes the old text. Steps share an
 // update until their new text would pass the chunk size.
 func changeHTML(html *crdt.YText, old, source string, chunk int) []mutation {
-	hunks := colabschema.ContentHunks(old, source)
+	hunks := pageschema.ContentHunks(old, source)
 	starts := make([]int, len(hunks))
 	at, units := 0, 0
 	for i, hunk := range hunks {
@@ -440,7 +440,7 @@ func changeInSteps(d *crdt.Doc, inputs [][]byte, before, next object, chunk int)
 }
 
 func replayedChange(d *crdt.Doc, inputs [][]byte, steps bool, before, next object, chunk int) ([][]byte, error) {
-	if colabschema.ValidateContent(next) != nil {
+	if pageschema.ValidateContent(next) != nil {
 		return nil, ErrInvalidInput
 	}
 	updates, err := contentUpdates(d, len(inputs) == 0, steps, before, next, chunk)

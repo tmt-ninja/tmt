@@ -10,12 +10,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // Pages is the page store of a space whose owner runs here.
@@ -35,22 +35,22 @@ type Pages struct {
 
 	mu    sync.Mutex
 	moves map[string][]string
-	last  map[string]*colabstore.Outcome
+	last  map[string]*spacestore.Outcome
 }
 
 // LastWritten is the outcome of the page's last write-back since the serve
 // started, or nil.
-func (p *Pages) LastWritten(page string) *colabstore.Outcome {
+func (p *Pages) LastWritten(page string) *spacestore.Outcome {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.last[page]
 }
 
-func (p *Pages) written(page string, out *colabstore.Outcome) {
+func (p *Pages) written(page string, out *spacestore.Outcome) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.last == nil {
-		p.last = map[string]*colabstore.Outcome{}
+		p.last = map[string]*spacestore.Outcome{}
 	}
 	p.last[page] = out
 }
@@ -161,7 +161,7 @@ func (o *Owner) writeBack(ctx context.Context, page string) error {
 				return content, err
 			}
 			err = o.Store.ClearUnwritten(ctx, o.Key, page, content)
-			if errors.Is(err, colabpage.ErrBehind) {
+			if errors.Is(err, pagerecord.ErrBehind) {
 				err = errMoved
 			}
 			return content, err
@@ -169,10 +169,10 @@ func (o *Owner) writeBack(ctx context.Context, page string) error {
 	}
 	// The decoder makes the edit and answers only if the page then reads as
 	// this one, so a write-back that would differ is never published.
-	p, err := o.PrepareContent(ctx, v, o.Pages.Writer, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Structured: Object{
+	p, err := o.PrepareContent(ctx, v, o.Pages.Writer, pagemodel.NewGeneratedID(), pagedecoder.ContentEdit{Structured: Object{
 		"kind": "content", "action": "page.write-back", "body": Object{"html": newest.HTML, "meta": newest.Meta, "blocks": newest.Blocks},
 	}})
-	if errors.Is(err, colabstore.ErrConflict) {
+	if errors.Is(err, spacestore.ErrConflict) {
 		return errMoved
 	}
 	if err != nil {
@@ -186,7 +186,7 @@ func (o *Owner) writeBack(ctx context.Context, page string) error {
 		if err != nil {
 			return "", err
 		}
-		var out colabstore.Outcome
+		var out spacestore.Outcome
 		if err = json.Unmarshal(raw, &out); err != nil {
 			return "", err
 		}
@@ -198,9 +198,9 @@ func (o *Owner) writeBack(ctx context.Context, page string) error {
 		case out.Code == "COLAB_STALE_BASE":
 			return "", errMoved
 		case out.Code == "COLAB_CAPACITY":
-			return "", colabstore.ErrCapacity
+			return "", spacestore.ErrCapacity
 		}
-		return "", fmt.Errorf("%w: %s", colabstore.ErrConflict, out.Code)
+		return "", fmt.Errorf("%w: %s", spacestore.ErrConflict, out.Code)
 	})
 	if err == nil && o.Pages.Wrote != nil {
 		o.Pages.Wrote(p)

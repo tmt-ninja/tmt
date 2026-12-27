@@ -20,9 +20,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -53,10 +53,10 @@ func TestPowerCutWrites(t *testing.T) {
 	pagestore.FastForTests = false
 	space := openSpace(t, root)
 	check(t, space.Store.UseLog(t.Context()))
-	enc, err := colabmodel.EncryptionPublicKey([32]byte{9})
+	enc, err := pagemodel.EncryptionPublicKey([32]byte{9})
 	check(t, err)
 	for _, w := range []Writer{space.local, space.other} {
-		check(t, space.Store.RegisterOwnerDevice(t.Context(), space.Key, w.ID, colabmodel.SigningPublicKey(w.Seed), enc, colabmodel.MaxTimestamp))
+		check(t, space.Store.RegisterOwnerDevice(t.Context(), space.Key, w.ID, pagemodel.SigningPublicKey(w.Seed), enc, pagemodel.MaxTimestamp))
 	}
 	f := typistOn(t, space)
 	texts, home := []string{f.text}, t.TempDir()
@@ -90,7 +90,7 @@ func TestPowerCutWrites(t *testing.T) {
 			reopen := func() {
 				check(t, f.Store.Close())
 				var err error
-				f.Store, err = colabstore.Open(t.Context(), root, nil)
+				f.Store, err = spacestore.Open(t.Context(), root, nil)
 				check(t, err)
 			}
 			reopen()
@@ -229,7 +229,7 @@ func afterPowerCut(t *testing.T, disk *os.File) string {
 	stored, err := f.readStored(t.Context(), id(typedPage))
 	check(t, err)
 	text := blockText(t, v)
-	if blockText(t, stored) != text || f.format(t) != colabstore.SchemaVersion {
+	if blockText(t, stored) != text || f.format(t) != spacestore.SchemaVersion {
 		t.Errorf("after the start space.db reads %.200q at version %d, and the page store %.200q", blockText(t, stored), f.format(t), text)
 	}
 	return text

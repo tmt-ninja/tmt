@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/colabpages"
 )
@@ -68,7 +68,7 @@ func TestABackupOpensOnAnEmptyMachine(t *testing.T) {
 	blob := filepath.Join("colab", "objects", "blobs", "aa", "bb")
 	must(t, errors.Join(os.MkdirAll(filepath.Dir(filepath.Join(f.root, blob)), 0o700), os.WriteFile(filepath.Join(f.root, blob), []byte("sealed"), 0o600)))
 	tab := f.openTab(t, f.dial(t, 4), id(4))
-	tab.join(colabmodel.NewGeneratedID(), true)
+	tab.join(pagemodel.NewGeneratedID(), true)
 	tab.send(typing("Typed. "))
 	tab.changed()
 
@@ -82,7 +82,7 @@ func TestABackupOpensOnAnEmptyMachine(t *testing.T) {
 	if got := listed(t, to); !slices.Equal(got, files) || report.Files != len(files) || report.Pages != 1 || report.Attachments != 3 || report.Space != f.Space() {
 		t.Fatalf("%v %+v", got, report)
 	}
-	if formatOf(t, to) != colabstore.SchemaVersion || formatOf(t, f.root) != colabstore.SchemaVersion+1 {
+	if formatOf(t, to) != spacestore.SchemaVersion || formatOf(t, f.root) != spacestore.SchemaVersion+1 {
 		t.Fatal("the backup needs the page store to be read, or the original changed")
 	}
 	original, err := os.ReadFile(report.KeyFile)
@@ -111,7 +111,7 @@ func TestABackupOpensOnAnEmptyMachine(t *testing.T) {
 func TestBackupsWhilePeopleWork(t *testing.T) {
 	f := typedFixture(t)
 	tab := f.openTab(t, f.dial(t, 4), id(4))
-	tab.join(colabmodel.NewGeneratedID(), true)
+	tab.join(pagemodel.NewGeneratedID(), true)
 	folder := t.TempDir()
 	done := make(chan error, 1)
 	exe, err := os.Executable()
@@ -134,7 +134,7 @@ func TestBackupsWhilePeopleWork(t *testing.T) {
 			tab.send(typing("x"))
 			tab.changed()
 			if typed%7 == 3 {
-				f.command(t, object{"op": "insert", "id": colabmodel.NewGeneratedID(), "type": "paragraph", "text": "From a command."})
+				f.command(t, object{"op": "insert", "id": pagemodel.NewGeneratedID(), "type": "paragraph", "text": "From a command."})
 				tab.changed()
 			}
 		}

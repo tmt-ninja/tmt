@@ -4,7 +4,7 @@ import { expect, test } from 'vite-plus/test';
 const guide = readFileSync(new URL('../../../guides/components.md', import.meta.url), 'utf8');
 const { Classes: classes, Icons: iconNames } = JSON.parse(
   readFileSync(
-    new URL('../../../../../go/internal/adapters/colab/pagecheck/catalog.json', import.meta.url),
+    new URL('../../../../../go/internal/adapters/pages/pagecheck/catalog.json', import.meta.url),
     'utf8',
   ),
 ) as { Classes: string[]; Icons: string[] };

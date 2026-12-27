@@ -183,7 +183,7 @@ export function verifiedQuestionStates(
   return questionStates(view.questions, view.threads, forms);
 }
 
-/** The page's one agent (#9439), as `PageOwner` in `colabschema` reads it: its Owner, and who gets
+/** The page's one agent (#9439), as `PageOwner` in `pageschema` reads it: its Owner, and who gets
  * new questions, comments and Chat. A page from before may hold a creator or a creation recipient
  * instead; both read as the owner until the first owner write removes them. */
 export function pageOwner(meta: {

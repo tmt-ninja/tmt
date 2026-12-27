@@ -1,4 +1,4 @@
-package colabschema
+package pageschema
 
 // The native own records are typed with serde derives over a JSON value. A
 // derived struct reads an object (unknown members refused) or, positionally,

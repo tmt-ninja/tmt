@@ -7,10 +7,10 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/boardowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/boardowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // A picture crosses the page socket in parts, and the tab asks for each one or
@@ -29,7 +29,7 @@ func parts(size int) int { return (size + chunkSize - 1) / chunkSize }
 
 func (p *peer) onBoard(f frame) (*boardowner.Board, *boardowner.Sub, error) {
 	if !boardFileID.MatchString(f.File) || f.Index < 0 {
-		return nil, nil, colabstore.ErrInvalid
+		return nil, nil, spacestore.ErrInvalid
 	}
 	if p.joinedBoard.sub == nil || p.joinedBoard.name != f.Board || p.scope != f.scope {
 		return nil, nil, nil // the board went away while this was on its way
@@ -39,12 +39,12 @@ func (p *peer) onBoard(f frame) (*boardowner.Board, *boardowner.Sub, error) {
 
 func (p *peer) refuseFile(f frame, err error) error {
 	out := object{"board": f.Board, "file": f.File, "code": "COLAB_UNAVAILABLE"}
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	switch {
 	case errors.Is(err, boardowner.ErrClosed):
 		return nil // that connection has heard that the board ended
 	case errors.Is(err, boardowner.ErrDenied):
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	case errors.Is(err, boardowner.ErrNoFile):
 		out["code"] = "COLAB_STATE_MISSING"
 	case errors.As(err, &refused):
@@ -72,7 +72,7 @@ func (p *peer) readBoardFile(ctx context.Context, f frame) error {
 	}
 	r := p.boardRead
 	if f.Index >= r.count {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	if f.Index == r.count-1 {
 		p.boardRead = boardFile{}
@@ -84,16 +84,16 @@ func (p *peer) readBoardFile(ctx context.Context, f frame) error {
 // addBoardFile takes one part of a picture and says which one is next. After
 // the first part the tab knows whether the board takes the picture, or has it.
 func (p *peer) addBoardFile(ctx context.Context, f frame) error {
-	part, ok := colabmodel.Binary(f.Bytes, chunkSize)
+	part, ok := pagemodel.Binary(f.Bytes, chunkSize)
 	if !ok || len(part) == 0 || f.Count < 1 || f.Index >= f.Count || f.Index+1 < f.Count && len(part) != chunkSize {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	board, sub, err := p.onBoard(f)
 	if board == nil {
 		return err
 	}
 	if !p.server.admit() {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	defer p.server.admitted.Done()
 	next := func(n int) error {
@@ -122,7 +122,7 @@ func (p *peer) addBoardFile(ctx context.Context, f frame) error {
 	}
 	a := &p.boardAdd
 	if a.id != f.File || a.count != f.Count || f.Index*chunkSize != len(a.raw) {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	a.raw = append(a.raw, part...)
 	if f.Index+1 < f.Count {
@@ -131,7 +131,7 @@ func (p *peer) addBoardFile(ctx context.Context, f frame) error {
 	raw := a.raw
 	p.boardAdd = boardFile{}
 	if boardowner.FileID(raw) != f.File {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	// Asked again: the thread can have been resolved since the first part.
 	if err = p.server.mayDraw(ctx, p.server.openedBoards(), f.Page, f.Board); err == nil {

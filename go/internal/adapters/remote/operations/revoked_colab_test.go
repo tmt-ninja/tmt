@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 

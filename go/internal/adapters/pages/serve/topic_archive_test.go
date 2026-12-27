@@ -17,14 +17,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"github.com/tmt-ninja/tmt/go/test/colabpages"
 )
 
@@ -90,7 +90,7 @@ func (f *fixture) commentOn(t *testing.T, block string, thread int) {
 	}
 	of := object{"writer": w.ID, "id": id(thread)}
 	f.commitPage(t, func(v *page.View) (*page.Publication, error) {
-		return f.owner.PrepareOwn(t.Context(), v, w, colabmodel.NewGeneratedID(), []page.Record{
+		return f.owner.PrepareOwn(t.Context(), v, w, pagemodel.NewGeneratedID(), []page.Record{
 			record("threads", id(thread), object{"kind": "thread", "threadId": id(thread), "anchor": object{"block": block}, "resolved": false}),
 			record("messages", id(thread+1), object{"kind": "comment", "messageId": id(thread + 1), "thread": of, "body": "Is it ready?"}),
 			record("messages", id(thread+2), object{"kind": "comment", "messageId": id(thread + 2), "thread": of, "body": "", "deleted": true}),
@@ -133,7 +133,7 @@ func TestATopicIsArchivedAndBroughtBackWithItsFilesAndComments(t *testing.T) {
 	if err != nil || !bytes.Equal(got, data) {
 		t.Fatal(err)
 	}
-	record, err := f.Server.fileOf(t.Context(), id(71), colabschema.TopicRecordOf(own))
+	record, err := f.Server.fileOf(t.Context(), id(71), pageschema.TopicRecordOf(own))
 	if err != nil || !strings.Contains(string(record), "Is it ready?") {
 		t.Fatal(string(record), err)
 	}
@@ -188,13 +188,13 @@ func TestThePageOfAnArchivedTopicIsNotListedAndTakesNoChange(t *testing.T) {
 	list = nil
 	must(t, json.Unmarshal(f.request(t, "GET", "/api/pages/with/"+id(71), nil, device(t, 4), 200), &list))
 	f.request(t, "GET", "/api/pages/with/"+id(71), nil, nil, 403)
-	if len(list.Pages) != 2 || !slices.ContainsFunc(list.Pages, func(p colabstore.CatalogPage) bool { return p.ID == id(71) }) {
+	if len(list.Pages) != 2 || !slices.ContainsFunc(list.Pages, func(p spacestore.CatalogPage) bool { return p.ID == id(71) }) {
 		t.Fatal(string(wire(t, list)))
 	}
 	exe, err := os.Executable()
 	must(t, err)
-	_, err = Edit(t.Context(), f.root, exe, id(71), colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
-		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "delete", "id": id(73)}}}}}, nil
+	_, err = Edit(t.Context(), f.root, exe, id(71), pagemodel.NewGeneratedID(), func(*page.View) (pagedecoder.ContentEdit, error) {
+		return pagedecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "delete", "id": id(73)}}}}}, nil
 	})
 	if !errors.Is(err, pageowner.ErrTopic) {
 		t.Fatal(err)
@@ -380,14 +380,14 @@ func TestATopicsOwnPageSaysWhetherItIsArchived(t *testing.T) {
 	must(t, err)
 	must(t, f.topicPage(t.Context(), l, ask))
 	record := []byte(`{"threads":[{"writer":"` + id(300) + `","id":"` + id(301) + `","comments":[{"body":"Only here."}]}],"asks":[]}`)
-	_, err = f.putFiles(t.Context(), id(71), []wantedFile{{colabmodel.NewGeneratedID(), colabschema.TopicRecord, uint64(len(record)), func() ([]byte, error) { return record, nil }}})
+	_, err = f.putFiles(t.Context(), id(71), []wantedFile{{pagemodel.NewGeneratedID(), pageschema.TopicRecord, uint64(len(record)), func() ([]byte, error) { return record, nil }}})
 	must(t, err)
 	f.topic(t, "archive", false, 200)
 	if n := listed(); n != 2 {
 		t.Fatal(n)
 	}
 	f.topic(t, "unarchive", false, 200)
-	if colabschema.TopicRecordOf(f.contentOf(t, id(71))) == "" {
+	if pageschema.TopicRecordOf(f.contentOf(t, id(71))) == "" {
 		t.Fatal("the record is gone, so this test shows nothing")
 	}
 	if n := listed(); n != 1 {
@@ -431,7 +431,7 @@ func TestATopicComesBackAfterACleanUpInACopy(t *testing.T) {
 	if text(blocks[id(73)]) != "Two levels down." || text(blocks[id(74)]) != "Ship?" || blocks[id(72)].(object)["parent"] != id(71) {
 		t.Fatal(blocks)
 	}
-	if colabschema.TopicRecordOf(f.contentOf(t, id(71))) == "" {
+	if pageschema.TopicRecordOf(f.contentOf(t, id(71))) == "" {
 		t.Fatal("a record that could not be read is gone")
 	}
 	v, err := f.owner.Read(t.Context(), id(1))
@@ -511,7 +511,7 @@ func TestPagesAreCommittedTogetherOrNotAtAll(t *testing.T) {
 	}
 	first, late := title(id(1), "Moved"), title(id(2), "Too late")
 	must(t, f.commitPages(t.Context(), []*page.Publication{title(id(2), "Earlier")}))
-	if err := f.commitPages(t.Context(), []*page.Publication{first, late}); !errors.Is(err, errTopicMoving) && !errors.Is(err, colabstore.ErrConflict) {
+	if err := f.commitPages(t.Context(), []*page.Publication{first, late}); !errors.Is(err, errTopicMoving) && !errors.Is(err, spacestore.ErrConflict) {
 		t.Fatal(err)
 	}
 	if one, two := f.contentOf(t, id(1))["meta"].(object)["title"], f.contentOf(t, id(2))["meta"].(object)["title"]; one != "Typed" || two != "Earlier" {
@@ -581,7 +581,7 @@ func TestATopicStaysWhileItsPageIsSharedOrLocked(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return o.PrepareOwn(t.Context(), v, w, colabmodel.NewGeneratedID(), records)
+		return o.PrepareOwn(t.Context(), v, w, pagemodel.NewGeneratedID(), records)
 	})
 	if err != nil || out.Status != "committed" {
 		t.Fatal(out, err)
@@ -663,14 +663,14 @@ func TestATopicIsNotDeletedWithoutThePageOfItsLine(t *testing.T) {
 		_, err = f.commitManagement(t.Context(), wire(t, Management{Space: f.Space(), Page: id(71), Revision: c.Revision, ID: newTestID(t), Operation: "page.delete", Payload: encode(wire(t, object{"pageId": id(71)}))}), "", home)
 		return err
 	}
-	if err := erase(""); !errors.Is(err, colabstore.ErrConflict) {
+	if err := erase(""); !errors.Is(err, spacestore.ErrConflict) {
 		t.Fatal("deleted while its line stayed", err)
 	}
 	if line := f.blocks(t)[id(71)].(object); line["deleted"] != nil {
 		t.Fatal(line)
 	}
 	f.topic(t, "unarchive", false, 200)
-	if err := erase(id(1)); !errors.Is(err, colabstore.ErrConflict) {
+	if err := erase(id(1)); !errors.Is(err, spacestore.ErrConflict) {
 		t.Fatal("deleted as archived after it was brought back", err)
 	}
 	if topic := f.blocks(t)[id(71)].(object); topic["deleted"] != nil {
@@ -709,7 +709,7 @@ func (f *fixture) refused(t *testing.T, page, operation string, payload object, 
 func TestATopicWithAsManyFilesAsAPageTakes(t *testing.T) {
 	f, _ := withFiles(t)
 	f.launch(t)
-	f.manyFiles(t, 0, colabmodel.DocumentAttachments)
+	f.manyFiles(t, 0, pagemodel.DocumentAttachments)
 	f.commentOn(t, id(73), 80)
 	pages := func() int {
 		t.Helper()
@@ -734,7 +734,7 @@ func TestATopicWithAsManyFilesAsAPageTakes(t *testing.T) {
 		must(t, f.topicPage(t.Context(), l, ask))
 		_, _, err = f.topicFiles(t.Context(), id(71), l, "")
 		must(t, err)
-		if n := len(f.contentOf(t, id(71))["meta"].(object)["attachments"].([]any)); n != colabmodel.DocumentAttachments {
+		if n := len(f.contentOf(t, id(71))["meta"].(object)["attachments"].([]any)); n != pagemodel.DocumentAttachments {
 			t.Fatal(n)
 		}
 	}
@@ -743,7 +743,7 @@ func TestATopicWithAsManyFilesAsAPageTakes(t *testing.T) {
 	f.commentOn(t, id(73), 90)
 	stage() // with another record
 	f.topic(t, "archive", false, 200)
-	if got, err := f.Server.fileOf(t.Context(), id(71), colabschema.TopicRecordOf(f.contentOf(t, id(71)))); err != nil || strings.Count(string(got), "Is it ready?") != 2 {
+	if got, err := f.Server.fileOf(t.Context(), id(71), pageschema.TopicRecordOf(f.contentOf(t, id(71)))); err != nil || strings.Count(string(got), "Is it ready?") != 2 {
 		t.Fatal(string(got), err)
 	}
 }
@@ -782,8 +782,8 @@ func (f *fixture) manyFiles(t *testing.T, from, to int) {
 	}
 	_, err := f.putFiles(t.Context(), id(1), files)
 	must(t, err)
-	_, err = Edit(t.Context(), f.root, f.exe, id(1), colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
-		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
+	_, err = Edit(t.Context(), f.root, f.exe, id(1), pagemodel.NewGeneratedID(), func(*page.View) (pagedecoder.ContentEdit, error) {
+		return pagedecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
 	})
 	must(t, err)
 }
@@ -794,7 +794,7 @@ func TestATopicStaysArchivedWhileAnAgentIsAtWorkAroundIt(t *testing.T) {
 	f.topic(t, "archive", false, 200)
 	lock := func(release []string, target object) string {
 		t.Helper()
-		made := colabmodel.NewGeneratedID()
+		made := pagemodel.NewGeneratedID()
 		f.commitPage(t, func(v *page.View) (*page.Publication, error) {
 			var holder object
 			if target != nil {
@@ -804,7 +804,7 @@ func TestATopicStaysArchivedWhileAnAgentIsAtWorkAroundIt(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			return f.owner.PrepareOwn(t.Context(), v, f.local, colabmodel.NewGeneratedID(), records)
+			return f.owner.PrepareOwn(t.Context(), v, f.local, pagemodel.NewGeneratedID(), records)
 		})
 		return made
 	}
@@ -832,7 +832,7 @@ func TestATopicStaysArchivedWhileAnAgentIsAtWorkAroundIt(t *testing.T) {
 func TestARecordThatIsTheOnlyCopyStays(t *testing.T) {
 	f, _ := withFiles(t)
 	f.launch(t)
-	f.manyFiles(t, 0, colabmodel.DocumentAttachments-2)
+	f.manyFiles(t, 0, pagemodel.DocumentAttachments-2)
 	f.commentOn(t, id(73), 80)
 	ask := TopicAsk{Version: 1, Operation: "archive", Page: id(1), Topic: id(71), By: "Ada"}
 	l, err := f.readTopic(t.Context(), ask)
@@ -840,19 +840,19 @@ func TestARecordThatIsTheOnlyCopyStays(t *testing.T) {
 	must(t, f.topicPage(t.Context(), l, ask))
 	put := func(record string) {
 		t.Helper()
-		_, err := f.putFiles(t.Context(), id(71), []wantedFile{{colabmodel.NewGeneratedID(), colabschema.TopicRecord, uint64(len(record)), func() ([]byte, error) { return []byte(record), nil }}})
+		_, err := f.putFiles(t.Context(), id(71), []wantedFile{{pagemodel.NewGeneratedID(), pageschema.TopicRecord, uint64(len(record)), func() ([]byte, error) { return []byte(record), nil }}})
 		must(t, err)
 	}
 	put(`{"threads":[{"writer":"` + id(300) + `","id":"` + id(301) + `","comments":[{"body":"Only here."}]}],"asks":[]}`)
 	saved := func() string {
 		t.Helper()
-		raw, err := f.Server.fileOf(t.Context(), id(71), colabschema.TopicRecordOf(f.contentOf(t, id(71))))
+		raw, err := f.Server.fileOf(t.Context(), id(71), pageschema.TopicRecordOf(f.contentOf(t, id(71))))
 		must(t, err)
 		return string(raw)
 	}
 	for turn := range 2 {
 		if turn == 1 {
-			f.manyFiles(t, colabmodel.DocumentAttachments-2, colabmodel.DocumentAttachments-1)
+			f.manyFiles(t, pagemodel.DocumentAttachments-2, pagemodel.DocumentAttachments-1)
 			f.topic(t, "archive", true, 200)
 		}
 		f.topic(t, "archive", false, 200)
@@ -863,7 +863,7 @@ func TestARecordThatIsTheOnlyCopyStays(t *testing.T) {
 			t.Fatal(back)
 		}
 		// The page has its files once, however often the topic goes and comes.
-		if n := len(f.contentOf(t, id(1))["meta"].(object)["attachments"].([]any)); n != colabmodel.DocumentAttachments-2+turn {
+		if n := len(f.contentOf(t, id(1))["meta"].(object)["attachments"].([]any)); n != pagemodel.DocumentAttachments-2+turn {
 			t.Fatal(n)
 		}
 		if text := string(wire(t, f.blocks(t)[id(200)])); !strings.Contains(text, id(400)) {
@@ -894,12 +894,12 @@ func TestARecordThatCannotBeReadIsNotReplaced(t *testing.T) {
 	l, err := f.readTopic(t.Context(), ask)
 	must(t, err)
 	must(t, f.topicPage(t.Context(), l, ask))
-	_, err = f.putFiles(t.Context(), id(71), []wantedFile{{id(310), colabschema.TopicRecord, 4, func() ([]byte, error) { return []byte("torn"), nil }}})
+	_, err = f.putFiles(t.Context(), id(71), []wantedFile{{id(310), pageschema.TopicRecord, 4, func() ([]byte, error) { return []byte("torn"), nil }}})
 	must(t, err)
 	if _, raw := f.topic(t, "archive", false, 503); !strings.Contains(raw, `"COLAB_TOPIC_FILES"`) {
 		t.Fatal(raw)
 	}
-	if colabschema.TopicRecordOf(f.contentOf(t, id(71))) != id(310) || f.blocks(t)[id(71)].(object)["props"].(object)["archived"] != nil {
+	if pageschema.TopicRecordOf(f.contentOf(t, id(71))) != id(310) || f.blocks(t)[id(71)].(object)["props"].(object)["archived"] != nil {
 		t.Fatal("changed something")
 	}
 }
@@ -950,11 +950,11 @@ func (f *fixture) cleanUp(t *testing.T) {
 	defer f.pause(id(1))()
 	v, err := f.owner.ReadToWrite(t.Context(), id(1))
 	must(t, err)
-	late := uint64(time.Now().UnixMilli()) + 2*colabpage.KeptFor
+	late := uint64(time.Now().UnixMilli()) + 2*pagerecord.KeptFor
 	must(t, f.owner.DiscardHistory(t.Context(), v, f.local, late))
 	v, err = f.owner.ReadToWrite(t.Context(), id(1))
 	must(t, err)
-	if _, err = f.owner.PurgeDeleted(t.Context(), v, f.local, colabmodel.NewGeneratedID(), late); err != nil {
+	if _, err = f.owner.PurgeDeleted(t.Context(), v, f.local, pagemodel.NewGeneratedID(), late); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -1019,7 +1019,7 @@ func TestATopicComesBackFromABackup(t *testing.T) {
 		if got, err := r.Server.fileOf(t.Context(), id(1), strings.TrimPrefix(shown, "colab-attachment:")); withList && (err != nil || !bytes.Equal(got, data)) {
 			t.Fatal(name, err)
 		}
-		if kept := colabschema.TopicRecordOf(r.contentOf(t, id(71))) != ""; kept == withList {
+		if kept := pageschema.TopicRecordOf(r.contentOf(t, id(71))) != ""; kept == withList {
 			t.Fatal(name, "the record that could not be read has to stay, and only that one", kept)
 		}
 		v, err := r.owner.Read(t.Context(), id(1))

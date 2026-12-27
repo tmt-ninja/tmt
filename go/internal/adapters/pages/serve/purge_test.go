@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 func sharedBoardWithDeletion(t *testing.T) (*fixture, linkReader) {
@@ -20,7 +20,7 @@ func sharedBoardWithDeletion(t *testing.T) (*fixture, linkReader) {
 	}}, ""))
 	v, err := f.owner.Read(t.Context(), id(1))
 	must(t, err)
-	p, err := f.owner.PrepareContent(t.Context(), v, f.local, id(60), colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "delete", "id": id(51)}}}, "attribution": object{"writerId": f.local.ID, "timeMs": json.Number("5")}}})
+	p, err := f.owner.PrepareContent(t.Context(), v, f.local, id(60), pagedecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "delete", "id": id(51)}}}, "attribution": object{"writerId": f.local.ID, "timeMs": json.Number("5")}}})
 	must(t, err)
 	_, _, err = f.owner.Commit(t.Context(), p)
 	must(t, err)
@@ -65,7 +65,7 @@ func TestPurgeReachesOpenTabsAndResyncsAnOldDevice(t *testing.T) {
 	last := old[len(old)-1]
 	f.register(t, 4)
 	late := f.dial(t, 4)
-	f.send(t, late, "hello", object{"device": id(4), "membershipRevision": "0", "cursors": []any{object{"streamId": f.local.ID, "namespace": string(colabstore.Content), "seq": last["seq"], "envelopeHash": last["envelopeHash"]}}})
+	f.send(t, late, "hello", object{"device": id(4), "membershipRevision": "0", "cursors": []any{object{"streamId": f.local.ID, "namespace": string(spacestore.Content), "seq": last["seq"], "envelopeHash": last["envelopeHash"]}}})
 	if got := receive(t, late, "error"); got["code"] != "RESYNC_REQUIRED" {
 		t.Fatal(got)
 	}
@@ -88,7 +88,7 @@ func TestPurgeReachesOpenTabsAndResyncsAnOldDevice(t *testing.T) {
 		out := receive(t, link, "catchup")
 		for _, raw := range out["streams"].([]any) {
 			stream := raw.(object)
-			ns := colabstore.Namespace(stream["namespace"].(string))
+			ns := spacestore.Namespace(stream["namespace"].(string))
 			cp, ok := checkpoints[ns]
 			if !ok || stream["streamId"] != f.local.ID || len(stream["tail"].([]any)) != 0 || stream["checkpoint"].(object)["envelopeHash"] != encode(cp.Hash[:]) {
 				t.Fatal("link did not receive the current checkpoint", ns)

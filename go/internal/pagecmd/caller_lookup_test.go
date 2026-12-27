@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"errors"
@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
 )
 
 // A busy machine takes longer than a second to say which agent asks (#8836).

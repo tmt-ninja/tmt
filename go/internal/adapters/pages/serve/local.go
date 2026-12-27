@@ -13,12 +13,12 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -37,12 +37,12 @@ func WithDecodeTime(ctx context.Context, limit time.Duration) context.Context {
 
 // readLocal names the page that the caller is about to write, if any.
 func readLocal(ctx context.Context, root, exe, about string, read func(*page.Owner) error) error {
-	key, err := colabstore.ReadKeyring(root)
+	key, err := spacestore.ReadKeyring(root)
 	if err != nil {
 		return err
 	}
 	defer key.Close()
-	dec, err := colabdecoder.NewOwner(exe)
+	dec, err := pagedecoder.NewOwner(exe)
 	if err != nil {
 		return err
 	}
@@ -51,7 +51,7 @@ func readLocal(ctx context.Context, root, exe, about string, read func(*page.Own
 			return err
 		}
 	}
-	db, err := colabstore.Read(ctx, root)
+	db, err := spacestore.Read(ctx, root)
 	if err != nil {
 		return err
 	}
@@ -93,7 +93,7 @@ const WriteWait = 20 * time.Second
 func openToWrite(ctx context.Context, root, exe string) (*Server, error) {
 	for start := time.Now(); ; {
 		s, err := openOwner(ctx, root, exe, false)
-		if !errors.Is(err, colabstore.ErrAlreadyServing) || time.Since(start) > WriteWait {
+		if !errors.Is(err, spacestore.ErrAlreadyServing) || time.Since(start) > WriteWait {
 			return s, err
 		}
 		if Answers(root) {
@@ -139,7 +139,7 @@ func ManageWithAssets(ctx context.Context, root, exe string, m Management, tree 
 	if s != nil && tree != nil {
 		s.app = &App{embedded: tree}
 	}
-	if err != nil && !errors.Is(err, colabstore.ErrAlreadyServing) {
+	if err != nil && !errors.Is(err, spacestore.ErrAlreadyServing) {
 		return "", nil, err
 	}
 	var replay []byte
@@ -151,7 +151,7 @@ func ManageWithAssets(ctx context.Context, root, exe string, m Management, tree 
 		// An audience confirmation is bound to the space and revision the
 		// caller inspected. Never refresh it onto a different policy.
 		if m.Space != "" && m.Space != catalog.Space {
-			return colabstore.ErrConflict
+			return spacestore.ErrConflict
 		}
 		if m.Revision != "" && m.Revision != catalog.Revision {
 			switch m.Operation {
@@ -161,27 +161,27 @@ func ManageWithAssets(ctx context.Context, root, exe string, m Management, tree 
 				return err
 			}
 			if m.Operation != "page.archive" && m.Operation != "page.unarchive" && m.Operation != "page.delete" && m.Operation != "retention.set" {
-				return colabstore.ErrConflict
+				return spacestore.ErrConflict
 			}
-			expected, ok := colabmodel.Decimal(m.Revision, false)
+			expected, ok := pagemodel.Decimal(m.Revision, false)
 			fields := object{"pageId": m.Page}
 			if m.Operation == "retention.set" {
-				raw, valid := colabmodel.Binary(m.Payload, 16<<10)
+				raw, valid := pagemodel.Binary(m.Payload, 16<<10)
 				if !valid {
-					return colabstore.ErrConflict
+					return spacestore.ErrConflict
 				}
-				value, err := colabmodel.DecodeStatementPayload(m.Operation, raw)
-				retention, valid := value.(colabmodel.StatementRetention)
+				value, err := pagemodel.DecodeStatementPayload(m.Operation, raw)
+				retention, valid := value.(pagemodel.StatementRetention)
 				if err != nil || !valid || retention.PageID != m.Page {
-					return colabstore.ErrConflict
+					return spacestore.ErrConflict
 				}
 				fields["days"] = retention.Days
 			}
 			payload, err := json.Marshal(fields)
 			if err != nil || !ok || m.Payload != encode(payload) || (m.Actor != "" && m.Operation != "page.delete") {
-				return colabstore.ErrConflict
+				return spacestore.ErrConflict
 			}
-			digest, err := colabmodel.LocalTransitionDigest(m.Space, m.ID, expected, m.Page, m.Operation, payload)
+			digest, err := pagemodel.LocalTransitionDigest(m.Space, m.ID, expected, m.Page, m.Operation, payload)
 			if err != nil {
 				return err
 			}
@@ -190,7 +190,7 @@ func ManageWithAssets(ctx context.Context, root, exe string, m Management, tree 
 				return err
 			}
 			if saved == nil {
-				return colabstore.ErrConflict
+				return spacestore.ErrConflict
 			}
 			ack, err := transitionAck(m.ID, saved)
 			if err != nil {
@@ -253,22 +253,22 @@ func ManageWithAssets(ctx context.Context, root, exe string, m Management, tree 
 			case errTopicLocked.code:
 				return "", nil, errTopicLocked
 			case spaceFull:
-				return "", nil, colabstore.ErrSpaceFull
+				return "", nil, spacestore.ErrSpaceFull
 			case agentPageKept.code:
-				return "", nil, colabstore.ErrAgentPageKept
+				return "", nil, spacestore.ErrAgentPageKept
 			case "STOPPED":
-				return "", nil, colabstore.ErrUnsigned
+				return "", nil, spacestore.ErrUnsigned
 			case "CAPACITY":
-				return "", nil, colabstore.ErrCapacity
+				return "", nil, spacestore.ErrCapacity
 			case "CONFLICT":
-				return "", nil, colabstore.ErrConflict
+				return "", nil, spacestore.ErrConflict
 			case "INVALID":
-				return "", nil, colabstore.ErrInvalid
+				return "", nil, spacestore.ErrInvalid
 			case "UNAVAILABLE":
 				return "", nil, ErrUnavailable
 			}
 		}
-		return "", nil, colabstore.ErrDenied
+		return "", nil, spacestore.ErrDenied
 	}
 	return m.Space, data, nil
 }
@@ -278,13 +278,13 @@ func ManageWithAssets(ctx context.Context, root, exe string, m Management, tree 
 var ErrLinkRefused = errors.New("COLAB_LINK_REFUSED")
 
 // Edit signs an admitted content edit in the caller through Publish.
-func Edit(ctx context.Context, root, exe, id, operation string, change func(*page.View) (colabdecoder.ContentEdit, error)) (*colabstore.Outcome, error) {
+func Edit(ctx context.Context, root, exe, id, operation string, change func(*page.View) (pagedecoder.ContentEdit, error)) (*spacestore.Outcome, error) {
 	return EditAs(ctx, root, exe, id, operation, func() string { return "" }, change)
 }
 
 // EditAs also names the agent that makes the edit. agent is called once the
 // edit is ready.
-func EditAs(ctx context.Context, root, exe, id, operation string, agent func() string, change func(*page.View) (colabdecoder.ContentEdit, error)) (*colabstore.Outcome, error) {
+func EditAs(ctx context.Context, root, exe, id, operation string, agent func() string, change func(*page.View) (pagedecoder.ContentEdit, error)) (*spacestore.Outcome, error) {
 	return Publish(ctx, root, exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
 		edit, e := change(v)
 		if e != nil {
@@ -311,13 +311,13 @@ func EditAs(ctx context.Context, root, exe, id, operation string, agent func() s
 // Publish signs an admitted snapshot in the caller. A live owner rechecks the
 // snapshot and signature before publication, then broadcasts the commit. A nil
 // publication leaves the page unchanged.
-func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner, *page.View, page.Writer) (*page.Publication, error)) (*colabstore.Outcome, error) {
+func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner, *page.View, page.Writer) (*page.Publication, error)) (*spacestore.Outcome, error) {
 	s, err := openToWrite(ctx, root, exe)
-	if err != nil && !errors.Is(err, colabstore.ErrAlreadyServing) {
+	if err != nil && !errors.Is(err, spacestore.ErrAlreadyServing) {
 		return nil, err
 	}
 	var publication *page.Publication
-	var out colabstore.Outcome
+	var out spacestore.Outcome
 	prepare := func(o *page.Owner) error {
 		read := o.Read
 		if s != nil {
@@ -334,7 +334,7 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 		}
 		defer clear(w.Seed[:])
 		publication, e = freeze(o, v, w)
-		if errors.Is(e, colabmodel.ErrInvalid) && v.Archived() {
+		if errors.Is(e, pagemodel.ErrInvalid) && v.Archived() {
 			return page.ErrArchived
 		}
 		if e == nil && publication == nil {
@@ -382,10 +382,10 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 	var data []byte
 	var combined string
 	if s != nil {
-		var accepted colabstore.Accepted
+		var accepted spacestore.Accepted
 		data, accepted, err = s.owner.Commit(ctx, publication)
-		if err == nil && accepted == colabstore.New {
-			var written colabstore.Outcome
+		if err == nil && accepted == spacestore.New {
+			var written spacestore.Outcome
 			if json.Unmarshal(data, &written) == nil {
 				combined = s.combineTailsFrom(ctx, id, written.Revision)
 			}
@@ -429,7 +429,7 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 	if err != nil {
 		return nil, err
 	}
-	expected := colabstore.JobKey{OperationID: m.OperationID, JobDigest: digest, SpaceID: m.SpaceID, PageID: m.PageID, OriginalEpoch: m.Epoch, StreamID: m.StreamID}
+	expected := spacestore.JobKey{OperationID: m.OperationID, JobDigest: digest, SpaceID: m.SpaceID, PageID: m.PageID, OriginalEpoch: m.Epoch, StreamID: m.StreamID}
 	reclaimed := out.Reclaimed
 	if strict(data, &out) != nil || out.Key != expected {
 		return nil, ErrUnavailable
@@ -438,7 +438,7 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 		return nil, ErrStaleBase
 	}
 	if out.Status != "committed" {
-		return nil, colabstore.ErrConflict
+		return nil, spacestore.ErrConflict
 	}
 	out.Reclaimed = reclaimed
 	if combined != "" {
@@ -450,11 +450,11 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 // ErrStaleBase reports a write the page moved under between its preparation
 // and its commit. Nothing was written; a write without a revision fence may
 // be prepared again.
-var ErrStaleBase = fmt.Errorf("%w: the page changed before this write committed", colabstore.ErrConflict)
+var ErrStaleBase = fmt.Errorf("%w: the page changed before this write committed", spacestore.ErrConflict)
 
 func Compact(ctx context.Context, root, exe, id string) (object, error) {
 	s, err := openOwner(ctx, root, exe, false)
-	if errors.Is(err, colabstore.ErrAlreadyServing) {
+	if errors.Is(err, spacestore.ErrAlreadyServing) {
 		raw, err := json.Marshal(object{"version": 1, "page": id})
 		if err != nil {
 			return nil, err
@@ -508,9 +508,9 @@ func withStorage(ctx context.Context, root string, s *Server, page string, repla
 // An older sharing request can only read the original receipt, never
 // refresh the audience confirmation or submit another write.
 func recordedShare(ctx context.Context, o *page.Owner, m Management) ([]byte, error) {
-	payload, ok := colabmodel.Binary(m.Payload, 64<<10)
+	payload, ok := pagemodel.Binary(m.Payload, 64<<10)
 	if !ok || m.Actor != "" {
-		return nil, colabstore.ErrConflict
+		return nil, spacestore.ErrConflict
 	}
 	var saved []byte
 	var err error
@@ -518,7 +518,7 @@ func recordedShare(ctx context.Context, o *page.Owner, m Management) ([]byte, er
 	case "link.add", "link.remove":
 		remove, add, expected, e := linkSelection(m, payload)
 		if e != nil {
-			return nil, colabstore.ErrConflict
+			return nil, spacestore.ErrConflict
 		}
 		if add != nil {
 			defer clear(add.Seed[:])
@@ -529,9 +529,9 @@ func recordedShare(ctx context.Context, o *page.Owner, m Management) ([]byte, er
 			PageID string `json:"pageId"`
 			Mode   string `json:"mode"`
 		}
-		expected, ok := colabmodel.Decimal(m.Revision, false)
+		expected, ok := pagemodel.Decimal(m.Revision, false)
 		if !ok || strict(payload, &req) != nil || req.PageID != m.Page {
-			return nil, colabstore.ErrConflict
+			return nil, spacestore.ErrConflict
 		}
 		saved, err = o.Store.RecordedPolicy(ctx, o.Key, m.ID, expected, m.Page, m.Operation, req.Mode)
 	}
@@ -539,7 +539,7 @@ func recordedShare(ctx context.Context, o *page.Owner, m Management) ([]byte, er
 		return nil, err
 	}
 	if saved == nil {
-		return nil, colabstore.ErrConflict
+		return nil, spacestore.ErrConflict
 	}
 	ack, err := managementAck(m.ID, json.RawMessage(saved))
 	if err != nil {
@@ -562,7 +562,7 @@ func ReadLinkSeed(stdin io.Reader, path string) ([]byte, error) {
 	} else {
 		file, e := sys.OpenReadOnlyNoFollow(path)
 		if e != nil {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		defer file.Close()
 		info, e := file.Stat()
@@ -573,7 +573,7 @@ func ReadLinkSeed(stdin io.Reader, path string) ([]byte, error) {
 	}
 	if err != nil || len(raw) > limit {
 		clear(raw)
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	return raw, nil
 }

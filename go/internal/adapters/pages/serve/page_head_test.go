@@ -9,14 +9,14 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	"github.com/tmt-ninja/tmt/go/internal/extobjects"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
-func (f *fixture) snapshot(t *testing.T) *colabstore.PageSnapshot {
+func (f *fixture) snapshot(t *testing.T) *spacestore.PageSnapshot {
 	t.Helper()
 	snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
 	must(t, err)
@@ -30,9 +30,9 @@ func (f *fixture) otherPage(t *testing.T, n int) {
 
 // citing seals one comment-stream update of a writer under the given page and
 // returns its append fields.
-func (f *fixture) citing(t *testing.T, snap *colabstore.PageSnapshot, w page.Writer, revision string) object {
+func (f *fixture) citing(t *testing.T, snap *spacestore.PageSnapshot, w page.Writer, revision string) object {
 	t.Helper()
-	obj, err := colabmodel.SealObject(colabmodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: number(snap.Authority.Policy.Epoch), Kind: "update", Namespace: "own", AuthorDevice: w.ID, MembershipRevision: revision, StreamSeq: "1"}, snap.Secret, w.Seed, []byte("opaque update"))
+	obj, err := pagemodel.SealObject(pagemodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: number(snap.Authority.Policy.Epoch), Kind: "update", Namespace: "own", AuthorDevice: w.ID, MembershipRevision: revision, StreamSeq: "1"}, snap.Secret, w.Seed, []byte("opaque update"))
 	must(t, err)
 	hash, err := obj.Hash()
 	must(t, err)
@@ -41,15 +41,15 @@ func (f *fixture) citing(t *testing.T, snap *colabstore.PageSnapshot, w page.Wri
 
 func cited(t *testing.T, frame object) uint64 {
 	t.Helper()
-	raw, ok := colabmodel.Binary(frame["envelope"].(string), 1<<20)
+	raw, ok := pagemodel.Binary(frame["envelope"].(string), 1<<20)
 	if !ok {
 		t.Fatal(frame)
 	}
-	obj, err := colabmodel.ParseObjectBytes(raw)
+	obj, err := pagemodel.ParseObjectBytes(raw)
 	must(t, err)
 	h, err := obj.Header()
 	must(t, err)
-	revision, ok := colabmodel.Decimal(h.Context.MembershipRevision, false)
+	revision, ok := pagemodel.Decimal(h.Context.MembershipRevision, false)
 	if !ok {
 		t.Fatal(h)
 	}
@@ -97,18 +97,18 @@ func TestAWriteFromBeforeAChangeToThePageOrItsWriterIsRefused(t *testing.T) {
 		change func(*testing.T, *fixture)
 		want   error
 	}{
-		{"its own revocation", func(t *testing.T, f *fixture) { f.revoke(t, 4) }, colabstore.ErrDenied},
-		{"another device's revocation", func(t *testing.T, f *fixture) { f.revoke(t, 5) }, colabstore.ErrResync},
+		{"its own revocation", func(t *testing.T, f *fixture) { f.revoke(t, 4) }, spacestore.ErrDenied},
+		{"another device's revocation", func(t *testing.T, f *fixture) { f.revoke(t, 5) }, spacestore.ErrResync},
 		{"an epoch advance", func(t *testing.T, f *fixture) {
 			v, err := f.owner.Read(t.Context(), id(1))
 			must(t, err)
 			_, err = f.owner.AdvanceEpoch(t.Context(), v, id(51), readerNow())
 			must(t, err)
-		}, colabstore.ErrStaleEpoch},
-		{"an archive", func(t *testing.T, f *fixture) { f.manage(t, "page.archive", object{"pageId": id(1)}) }, colabstore.ErrDenied},
+		}, spacestore.ErrStaleEpoch},
+		{"an archive", func(t *testing.T, f *fixture) { f.manage(t, "page.archive", object{"pageId": id(1)}) }, spacestore.ErrDenied},
 		{"a change to the page's history", func(t *testing.T, f *fixture) {
 			f.manage(t, "page.history", object{"pageId": id(1), "mode": "current"})
-		}, colabstore.ErrResync},
+		}, spacestore.ErrResync},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			f := start(t)
@@ -118,7 +118,7 @@ func TestAWriteFromBeforeAChangeToThePageOrItsWriterIsRefused(t *testing.T) {
 			opened := f.snapshot(t)
 			row.change(t, f)
 			f.otherPage(t, 70)
-			var context colabstore.DeviceContext
+			var context spacestore.DeviceContext
 			must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &context))
 			fields := f.citing(t, opened, page.Writer{ID: id(4), Seed: [32]byte{4}}, number(opened.Authority.PageHead.Revision))
 			_, _, err := f.owner.Store.AppendDevice(t.Context(), f.owner.Key, context, envelopeOf(t, fields, opened.Authority.Policy.Epoch), false)
@@ -139,11 +139,11 @@ func (f *fixture) revoke(t *testing.T, n int) {
 	}
 }
 
-func envelopeOf(t *testing.T, fields object, epoch uint64) colabstore.Envelope {
+func envelopeOf(t *testing.T, fields object, epoch uint64) spacestore.Envelope {
 	t.Helper()
-	raw, _ := colabmodel.Binary(fields["envelope"].(string), 1<<20)
-	hash, _ := colabmodel.Binary(fields["envelopeHash"].(string), 32)
-	return colabstore.Envelope{Stream: colabstore.Stream{Page: id(1), ID: fields["streamId"].(string), Epoch: epoch}, Namespace: colabstore.Own, Sequence: 1, Hash: [32]byte(hash), Bytes: raw}
+	raw, _ := pagemodel.Binary(fields["envelope"].(string), 1<<20)
+	hash, _ := pagemodel.Binary(fields["envelopeHash"].(string), 32)
+	return spacestore.Envelope{Stream: spacestore.Stream{Page: id(1), ID: fields["streamId"].(string), Epoch: epoch}, Namespace: spacestore.Own, Sequence: 1, Hash: [32]byte(hash), Bytes: raw}
 }
 
 // A link visitor's comment is taken after another page is created, and refused
@@ -153,7 +153,7 @@ func TestALinkVisitorCommentsAfterAnotherPageIsCreated(t *testing.T) {
 		name    string
 		removed bool
 		want    error
-	}{{"another page", false, nil}, {"the link removed", true, colabstore.ErrDenied}} {
+	}{{"another page", false, nil}, {"the link removed", true, spacestore.ErrDenied}} {
 		t.Run(row.name, func(t *testing.T) {
 			f := start(t)
 			f.register(t, 2)
@@ -162,10 +162,10 @@ func TestALinkVisitorCommentsAfterAnotherPageIsCreated(t *testing.T) {
 			seed := [32]byte{51}
 			ack := f.manage(t, "link.add", object{"linkId": id(51), "role": "commenter", "pages": []string{id(1)}, "seed": encode(seed[:])})
 			head := ack["membershipHead"].(object)
-			hash, _ := colabmodel.Binary(head["statementHash"].(string), 32)
-			chain, err := colabmodel.LinkDeviceChain(seed, f.Space(), id(51), head["revision"].(string), [32]byte(hash), colabmodel.LinkDoor)
+			hash, _ := pagemodel.Binary(head["statementHash"].(string), 32)
+			chain, err := pagemodel.LinkDeviceChain(seed, f.Space(), id(51), head["revision"].(string), [32]byte(hash), pagemodel.LinkDoor)
 			must(t, err)
-			link, sign, err := colabmodel.LinkDevice(seed, f.Space(), id(51), colabmodel.LinkDoor)
+			link, sign, err := pagemodel.LinkDevice(seed, f.Space(), id(51), pagemodel.LinkDoor)
 			must(t, err)
 			opened := f.snapshot(t)
 			if row.removed {
@@ -204,9 +204,9 @@ func TestAnUploadGoesOnAfterAnotherPageIsCreated(t *testing.T) {
 			must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &p.device))
 			check := p.objectAuthority(scope{f.Space(), id(1), "1"})
 			head := f.snapshot(t).Authority.PageHead
-			base, err := colabmodel.MessageAttachmentFence(f.Space(), id(1), "1", number(head.Revision), head.Hash, id(4))
+			base, err := pagemodel.MessageAttachmentFence(f.Space(), id(1), "1", number(head.Revision), head.Hash, id(4))
 			must(t, err)
-			d := colabmodel.AttachmentDescriptor{Space: f.Space(), Page: id(1), AuthorDevice: id(4), Epoch: "1", MembershipRevision: number(head.Revision), Source: colabmodel.AttachmentSource{Kind: "message", WriterID: id(4)}}
+			d := pagemodel.AttachmentDescriptor{Space: f.Space(), Page: id(1), AuthorDevice: id(4), Epoch: "1", MembershipRevision: number(head.Revision), Source: pagemodel.AttachmentSource{Kind: "message", WriterID: id(4)}}
 			before, err := check(t.Context(), extobjects.MethodBegin, d, base)
 			must(t, err)
 			f.otherPage(t, 70)
@@ -253,10 +253,10 @@ func TestAPageFarBehindTheLogTakesEditsCommentsAndFiles(t *testing.T) {
 		t.Fatal("the edit cites", got)
 	}
 	writer := page.Writer{ID: id(4), Seed: [32]byte{4}}
-	var context colabstore.DeviceContext
+	var context spacestore.DeviceContext
 	must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &context))
 	old := envelopeOf(t, f.citing(t, f.snapshot(t), writer, number(behind.PageHead.Revision)), 1)
-	if _, _, err := f.owner.Store.AppendDevice(t.Context(), f.owner.Key, context, old, false); !errors.Is(err, colabstore.ErrResync) {
+	if _, _, err := f.owner.Store.AppendDevice(t.Context(), f.owner.Key, context, old, false); !errors.Is(err, spacestore.ErrResync) {
 		t.Fatal("a citation outside the window was taken", err)
 	}
 	f.comment(t, writer, 1_000_000) // Beyond the operation IDs used above.
@@ -265,9 +265,9 @@ func TestAPageFarBehindTheLogTakesEditsCommentsAndFiles(t *testing.T) {
 	p := peer{server: f.Server}
 	p.device = context
 	check := p.objectAuthority(scope{f.Space(), id(1), "1"})
-	base, err := colabmodel.MessageAttachmentFence(f.Space(), id(1), "1", number(behind.PageHead.Revision), behind.PageHead.Hash, id(4))
+	base, err := pagemodel.MessageAttachmentFence(f.Space(), id(1), "1", number(behind.PageHead.Revision), behind.PageHead.Hash, id(4))
 	must(t, err)
-	upload := colabmodel.AttachmentDescriptor{Space: f.Space(), Page: id(1), AuthorDevice: id(4), Epoch: "1", MembershipRevision: number(behind.PageHead.Revision), Source: colabmodel.AttachmentSource{Kind: "message", WriterID: id(4)}}
+	upload := pagemodel.AttachmentDescriptor{Space: f.Space(), Page: id(1), AuthorDevice: id(4), Epoch: "1", MembershipRevision: number(behind.PageHead.Revision), Source: pagemodel.AttachmentSource{Kind: "message", WriterID: id(4)}}
 	_, err = check(t.Context(), extobjects.MethodBegin, upload, base)
 	must(t, err)
 
@@ -276,17 +276,17 @@ func TestAPageFarBehindTheLogTakesEditsCommentsAndFiles(t *testing.T) {
 	cut, err := native.Capture(t.Context(), id(1))
 	must(t, err)
 	file := []byte("release notes")
-	sealed, err := colabmodel.SealObject(cut.Writer.Context, cut.Writer.Secret, cut.Writer.SigningSeed, file)
+	sealed, err := pagemodel.SealObject(cut.Writer.Context, cut.Writer.Secret, cut.Writer.SigningSeed, file)
 	must(t, err)
 	header, err := sealed.Header()
 	must(t, err)
 	hash, err := sealed.Hash()
 	must(t, err)
 	signature := sealed.Signature()
-	d := colabmodel.AttachmentDescriptor{
+	d := pagemodel.AttachmentDescriptor{
 		Version: 1, AttachmentID: id(80), Space: f.Space(), Page: id(1), Epoch: "1", Namespace: "content",
 		ObjectID: header.ObjectID, AuthorDevice: f.local.ID, MembershipRevision: header.Context.MembershipRevision,
-		Source:       colabmodel.AttachmentSource{Kind: "document", SourceDigest: fmt.Sprintf("%x", cut.Writer.SourceDigest)},
+		Source:       pagemodel.AttachmentSource{Kind: "document", SourceDigest: fmt.Sprintf("%x", cut.Writer.SourceDigest)},
 		EnvelopeHash: fmt.Sprintf("%x", hash), Signature: encode(signature[:]),
 		PayloadSHA256: fmt.Sprintf("%x", sha256.Sum256(sealed.Bytes())), PayloadBytes: strconv.Itoa(len(sealed.Bytes())),
 		PlaintextBytes: strconv.Itoa(len(file)), Filename: "notes.txt", MediaType: "text/plain",
@@ -296,11 +296,11 @@ func TestAPageFarBehindTheLogTakesEditsCommentsAndFiles(t *testing.T) {
 	must(t, err)
 	proven, err := d.Hash()
 	must(t, err)
-	must(t, native.PublishProof(t.Context(), cut.Writer.Base, colabmodel.AttachmentPublication{Version: 1, Kind: "attachment-publication", SpaceID: d.Space, PageID: d.Page, Epoch: d.Epoch, SenderDevice: d.AuthorDevice, MembershipRevision: d.MembershipRevision, AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", proven), Source: d.Source, BaseRevision: cut.Writer.Revision}))
-	must(t, native.PublishList(t.Context(), id(1), cut.Writer.Base, cut.Writer.SourceDigest, colabmodel.DocumentAttachmentChange{Set: []colabmodel.AttachmentDescriptor{d}}))
+	must(t, native.PublishProof(t.Context(), cut.Writer.Base, pagemodel.AttachmentPublication{Version: 1, Kind: "attachment-publication", SpaceID: d.Space, PageID: d.Page, Epoch: d.Epoch, SenderDevice: d.AuthorDevice, MembershipRevision: d.MembershipRevision, AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", proven), Source: d.Source, BaseRevision: cut.Writer.Revision}))
+	must(t, native.PublishList(t.Context(), id(1), cut.Writer.Base, cut.Writer.SourceDigest, pagemodel.DocumentAttachmentChange{Set: []pagemodel.AttachmentDescriptor{d}}))
 	v, err := f.owner.Read(t.Context(), id(1))
 	must(t, err)
-	got, err := v.ResolveAttachment(colabmodel.AttachmentSelector{Kind: "document-current", AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", proven), ContentRevision: v.Revision})
+	got, err := v.ResolveAttachment(pagemodel.AttachmentSelector{Kind: "document-current", AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", proven), ContentRevision: v.Revision})
 	if err != nil || got != d {
 		t.Fatal("the file is not on the page", err)
 	}

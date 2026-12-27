@@ -6,9 +6,9 @@ import (
 	"os"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // A heading of a page becomes a topic through the serve, in one change, and back.
@@ -36,8 +36,8 @@ func TestTheServeMakesACopyOfATopic(t *testing.T) {
 	must(t, f.try(t, object{"op": "topic", "id": id(71)}))
 	exe, err := os.Executable()
 	must(t, err)
-	_, err = Edit(t.Context(), f.root, exe, id(1), colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
-		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{
+	_, err = Edit(t.Context(), f.root, exe, id(1), pagemodel.NewGeneratedID(), func(*page.View) (pagedecoder.ContentEdit, error) {
+		return pagedecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{
 			object{"op": "insert", "id": id(73), "type": "topic", "parent": "root", "after": id(71), "props": object{}, "text": "Launch"},
 			object{"op": "insert", "id": id(74), "type": "card", "parent": id(73), "after": nil, "props": object{}},
 			object{"op": "insert", "id": id(75), "type": "todo", "parent": id(74), "after": nil, "props": object{}, "text": "Ship it"},

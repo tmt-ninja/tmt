@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // Page-scoped read capabilities. A reader session never signs or grants
@@ -30,7 +30,7 @@ const (
 
 type readerSession struct {
 	scope   scope
-	chain   *colabmodel.CertificateChain // nil for a public reader
+	chain   *pagemodel.CertificateChain // nil for a public reader
 	expires uint64
 	input   []byte    // the challenge to sign, until exchanged
 	ticket  *[32]byte // the session token's digest, until upgraded
@@ -67,9 +67,9 @@ func (s *Server) readerRequest(w http.ResponseWriter, r *http.Request, name stri
 	switch {
 	case err == nil:
 		respond(w, 200, out)
-	case err == colabstore.ErrCapacity:
+	case err == spacestore.ErrCapacity:
 		respond(w, 503, object{"code": "CAPACITY"})
-	case err == colabstore.ErrInvalid:
+	case err == spacestore.ErrInvalid:
 		respond(w, 400, object{"code": "INVALID"})
 	default:
 		respond(w, 403, object{"code": "DENIED"})
@@ -83,25 +83,25 @@ func (s *Server) readerChallenge(r *http.Request, body []byte) (object, error) {
 		Page  string `json:"page"`
 		Chain string `json:"chain,omitempty"`
 	}
-	if strict(body, &req) != nil || req.Kind != "public" && req.Kind != "link" || req.Kind == "public" && req.Chain != "" || !colabmodel.ValidSpaceID(req.Space) || !colabmodel.ValidGeneratedID(req.Page) {
-		return nil, colabstore.ErrInvalid
+	if strict(body, &req) != nil || req.Kind != "public" && req.Kind != "link" || req.Kind == "public" && req.Chain != "" || !pagemodel.ValidSpaceID(req.Space) || !pagemodel.ValidGeneratedID(req.Page) {
+		return nil, spacestore.ErrInvalid
 	}
 	if req.Space != s.Space() {
-		return nil, colabstore.ErrDenied
+		return nil, spacestore.ErrDenied
 	}
-	var chain *colabmodel.CertificateChain
+	var chain *pagemodel.CertificateChain
 	digest := [32]byte{}
 	if req.Kind == "link" {
-		raw, ok := colabmodel.Binary(req.Chain, 16<<10)
+		raw, ok := pagemodel.Binary(req.Chain, 16<<10)
 		if !ok {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
-		c, err := colabmodel.ParseCertificateChain(raw)
+		c, err := pagemodel.ParseCertificateChain(raw)
 		if err != nil {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		if digest, err = c.Digest(); err != nil {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		chain = c
 	}
@@ -118,7 +118,7 @@ func (s *Server) readerChallenge(r *http.Request, body []byte) (object, error) {
 	rand.Read(nonce[:])
 	expires := now + readerChallengeMS
 	sc := scope{Space: req.Space, Page: req.Page, Epoch: number(epoch)}
-	input, err := colabmodel.ReaderSessionInput(id, nonce, sc.Space, sc.Page, sc.Epoch, digest, expires)
+	input, err := pagemodel.ReaderSessionInput(id, nonce, sc.Space, sc.Page, sc.Epoch, digest, expires)
 	if err != nil {
 		return nil, err
 	}
@@ -130,13 +130,13 @@ func (s *Server) readerChallenge(r *http.Request, body []byte) (object, error) {
 		}
 	}
 	if len(s.readers.m) >= readerCap {
-		return nil, colabstore.ErrCapacity
+		return nil, spacestore.ErrCapacity
 	}
 	if s.readers.m == nil {
 		s.readers.m = map[string]*readerSession{}
 	}
 	if s.readers.m[id] != nil {
-		return nil, colabstore.ErrDenied
+		return nil, spacestore.ErrDenied
 	}
 	s.readers.m[id] = &readerSession{scope: sc, chain: chain, expires: expires, input: input}
 	return object{"challengeId": id, "nonce": encode(nonce[:]), "space": sc.Space, "page": sc.Page, "epoch": sc.Epoch, "chainDigest": encode(digest[:]), "expiresAt": expires}, nil
@@ -152,7 +152,7 @@ func (s *Server) readerID(r *http.Request) (string, error) {
 	id := h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 	known, err := s.owner.Store.KnownDevice(r.Context(), id)
 	if err != nil || known {
-		return "", colabstore.ErrDenied
+		return "", spacestore.ErrDenied
 	}
 	return id, nil
 }
@@ -163,32 +163,32 @@ func (s *Server) readerExchange(r *http.Request, body []byte) (object, error) {
 		ID        string `json:"challengeId"`
 		Signature string `json:"signature,omitempty"`
 	}
-	if strict(body, &req) != nil || req.Kind != "public" && req.Kind != "link" || !colabmodel.ValidGeneratedID(req.ID) {
-		return nil, colabstore.ErrInvalid
+	if strict(body, &req) != nil || req.Kind != "public" && req.Kind != "link" || !pagemodel.ValidGeneratedID(req.ID) {
+		return nil, spacestore.ErrInvalid
 	}
 	s.readers.Lock()
 	defer s.readers.Unlock()
 	// A failed proof consumes its challenge: it never mints two tickets.
 	session := s.readers.m[req.ID]
 	if session == nil || session.input == nil {
-		return nil, colabstore.ErrDenied
+		return nil, spacestore.ErrDenied
 	}
 	delete(s.readers.m, req.ID)
 	now := readerNow()
 	if now >= session.expires || (session.chain == nil) != (req.Kind == "public") {
-		return nil, colabstore.ErrDenied
+		return nil, spacestore.ErrDenied
 	}
 	if _, _, err := s.owner.Store.AdmitReader(r.Context(), s.owner.Key, session.scope.Page, session.chain, now); err != nil {
 		return nil, err
 	}
 	if session.chain != nil {
-		signature, ok := colabmodel.Binary(req.Signature, 64)
+		signature, ok := pagemodel.Binary(req.Signature, 64)
 		cert, err := session.chain.Certificate()
-		if !ok || err != nil || !colabmodel.VerifySignature(cert.SigningKey[:], session.input, signature) {
-			return nil, colabstore.ErrDenied
+		if !ok || err != nil || !pagemodel.VerifySignature(cert.SigningKey[:], session.input, signature) {
+			return nil, spacestore.ErrDenied
 		}
 	} else if req.Signature != "" {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	var token [32]byte
 	rand.Read(token[:])
@@ -208,9 +208,9 @@ func readerToken(offered string) ([32]byte, bool, error) {
 		if !ok {
 			continue
 		}
-		raw, valid := colabmodel.Binary(value, 32)
+		raw, valid := pagemodel.Binary(value, 32)
 		if found || !valid || len(raw) != 32 {
-			return token, false, colabstore.ErrInvalid
+			return token, false, spacestore.ErrInvalid
 		}
 		token, found = [32]byte(raw), true
 	}
@@ -225,13 +225,13 @@ func (s *Server) upgradeReader(token [32]byte) (string, error) {
 	for id, session := range s.readers.m {
 		if session.ticket != nil && hmac.Equal(session.ticket[:], digest[:]) {
 			if readerNow() >= session.expires {
-				return "", colabstore.ErrDenied
+				return "", spacestore.ErrDenied
 			}
 			session.ticket, session.active = nil, true
 			return id, nil
 		}
 	}
-	return "", colabstore.ErrDenied
+	return "", spacestore.ErrDenied
 }
 
 // checkReader returns an active session after checking it against the live
@@ -242,14 +242,14 @@ func (s *Server) checkReader(ctx context.Context, id string, sc scope) (*readerS
 	s.readers.Unlock()
 	now := readerNow()
 	if session == nil || !session.active || session.scope != sc || now >= session.expires {
-		return nil, colabstore.ErrDenied
+		return nil, spacestore.ErrDenied
 	}
 	epoch, _, err := s.owner.Store.AdmitReader(ctx, s.owner.Key, sc.Page, session.chain, now)
 	if err != nil && !refused(err) {
-		return nil, errors.Join(colabstore.ErrDenied, errUnchecked)
+		return nil, errors.Join(spacestore.ErrDenied, errUnchecked)
 	}
 	if err != nil || number(epoch) != sc.Epoch {
-		return nil, colabstore.ErrDenied
+		return nil, spacestore.ErrDenied
 	}
 	return session, nil
 }

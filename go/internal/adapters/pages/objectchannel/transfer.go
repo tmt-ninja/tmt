@@ -5,8 +5,8 @@ import (
 	"crypto/sha256"
 	"errors"
 
-	model "github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	wire "github.com/tmt-ninja/tmt/go/internal/extobjects"
+	model "github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // Target binds one actual peer and one independently captured Colab

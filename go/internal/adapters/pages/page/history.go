@@ -8,15 +8,15 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // ErrHistoryBlocked reports a page whose content history cannot be
 // discarded locally: it is pinned, archived, past its first epoch, or holds
 // content another writer depends on.
-var ErrHistoryBlocked = colabstore.ErrDenied
+var ErrHistoryBlocked = spacestore.ErrDenied
 
 // ErrNoHistory reports a page that already stores nothing behind its current
 // content, so a discard would free nothing.
@@ -35,7 +35,7 @@ func (o *Owner) DiscardHistory(ctx context.Context, v *View, w Writer, at uint64
 		return ErrHistoryBlocked
 	}
 	st := p.Streams[w.ID]
-	if st == nil || st.Last == 0 || len(v.streams[w.ID][colabstore.Content]) == 0 {
+	if st == nil || st.Last == 0 || len(v.streams[w.ID][spacestore.Content]) == 0 {
 		return ErrHistoryBlocked
 	}
 	rebuilt, own, err := o.rebuildHistory(ctx, v, w.ID)
@@ -43,16 +43,16 @@ func (o *Owner) DiscardHistory(ctx context.Context, v *View, w Writer, at uint64
 		return err
 	}
 	stored := 0
-	for _, part := range v.streams[w.ID][colabstore.Content] {
+	for _, part := range v.streams[w.ID][spacestore.Content] {
 		stored += len(part)
 	}
 	if len(rebuilt) >= stored {
 		return ErrNoHistory
 	}
-	c := writerContext(a, w, string(colabstore.Content))
+	c := writerContext(a, w, string(spacestore.Content))
 	c.StreamSeq, c.PrevHash = number(st.Last+1), st.Hash
 	// An empty update advances the signed stream with no document change.
-	anchor, err := colabmodel.SealObject(c, p.Secret, w.Seed, []byte{0, 0})
+	anchor, err := pagemodel.SealObject(c, p.Secret, w.Seed, []byte{0, 0})
 	if err != nil {
 		return err
 	}
@@ -60,22 +60,22 @@ func (o *Owner) DiscardHistory(ctx context.Context, v *View, w Writer, at uint64
 	if c.PrevHash, err = anchor.Hash(); err != nil {
 		return err
 	}
-	content, err := colabmodel.SealObject(c, p.Secret, w.Seed, rebuilt)
+	content, err := pagemodel.SealObject(c, p.Secret, w.Seed, rebuilt)
 	if err != nil {
 		return err
 	}
-	c.Namespace = string(colabstore.Own)
-	owned, err := colabmodel.SealObject(c, p.Secret, w.Seed, own)
+	c.Namespace = string(spacestore.Own)
+	owned, err := pagemodel.SealObject(c, p.Secret, w.Seed, own)
 	if err != nil {
 		return err
 	}
-	var envelopes [3]colabstore.Envelope
-	for i, obj := range []*colabmodel.ObjectEnvelope{anchor, content, owned} {
+	var envelopes [3]spacestore.Envelope
+	for i, obj := range []*pagemodel.ObjectEnvelope{anchor, content, owned} {
 		if envelopes[i], err = entry(obj, w.ID); err != nil {
 			return err
 		}
 	}
-	return o.Store.DiscardHistory(ctx, o.Key, p, envelopes[0], [2]colabstore.Envelope{envelopes[1], envelopes[2]}, at)
+	return o.Store.DiscardHistory(ctx, o.Key, p, envelopes[0], [2]spacestore.Envelope{envelopes[1], envelopes[2]}, at)
 }
 
 // StoredGzipBytes is the compressed size of everything the page stores.
@@ -83,7 +83,7 @@ func (v *View) StoredGzipBytes() (int, error) { return v.compressed(nil, 0) }
 
 // A replacement must replay on its own and preserve every visible field.
 func (o *Owner) rebuildHistory(ctx context.Context, v *View, id string) ([]byte, []byte, error) {
-	result, err := o.Decoder.RebuildContent(v.streams[id][colabstore.Content], stopped(ctx))
+	result, err := o.Decoder.RebuildContent(v.streams[id][spacestore.Content], stopped(ctx))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -91,7 +91,7 @@ func (o *Owner) rebuildHistory(ctx context.Context, v *View, id string) ([]byte,
 		return nil, nil, ErrHistoryBlocked
 	}
 	rebuilt := result.Merged
-	check, err := o.Decoder.Decode(colabdecoder.Batch{Namespace: string(colabstore.Content), Updates: [][]byte{rebuilt}}, stopped(ctx))
+	check, err := o.Decoder.Decode(pagedecoder.Batch{Namespace: string(spacestore.Content), Updates: [][]byte{rebuilt}}, stopped(ctx))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -99,8 +99,8 @@ func (o *Owner) rebuildHistory(ctx context.Context, v *View, id string) ([]byte,
 		return nil, nil, ErrInvalid
 	}
 	own := []byte{0, 0}
-	if parts := v.streams[id][colabstore.Own]; len(parts) > 0 {
-		if own, err = o.Decoder.Merge(string(colabstore.Own), parts, stopped(ctx)); err != nil {
+	if parts := v.streams[id][spacestore.Own]; len(parts) > 0 {
+		if own, err = o.Decoder.Merge(string(spacestore.Own), parts, stopped(ctx)); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -118,14 +118,14 @@ type HistoryPreview struct {
 	Loss       string                     `json:"historyLoss"`
 	Changes    *bool                      `json:"changesHistoryPolicy"`
 	Recipients *int                       `json:"affectedRecipients"`
-	Discard    *colabstore.HistoryDiscard `json:"discard"`
+	Discard    *spacestore.HistoryDiscard `json:"discard"`
 }
 
 func historyBlock(v *View, local, pinned string, seq uint64) (string, error) {
 	a := v.snapshot.Authority
 	p := a.Policy
 	if v.snapshot.Frozen {
-		return "", colabstore.ErrConflict
+		return "", spacestore.ErrConflict
 	}
 	if !p.Writable() {
 		return "Page is archived or deleted.", nil
@@ -143,7 +143,7 @@ func historyBlock(v *View, local, pinned string, seq uint64) (string, error) {
 			return fmt.Sprintf("Content from writer %s must be preserved.", id), nil
 		}
 	}
-	if !v.ownerDevice(local) || len(v.streams[local][colabstore.Content]) == 0 {
+	if !v.ownerDevice(local) || len(v.streams[local][spacestore.Content]) == 0 {
 		return "No local content writer to rebuild.", nil
 	}
 	return "", nil
@@ -152,7 +152,7 @@ func historyBlock(v *View, local, pinned string, seq uint64) (string, error) {
 // PreviewHistory measures the same paired replacement as DiscardHistory, from
 // what was read with the view.
 // Candidate edits only exercise the decoder and admission checks.
-func (o *Owner) PreviewHistory(ctx context.Context, v *View, stored colabstore.StoredHistory, source *string) (*HistoryPreview, error) {
+func (o *Owner) PreviewHistory(ctx context.Context, v *View, stored spacestore.StoredHistory, source *string) (*HistoryPreview, error) {
 	before, err := v.StoredGzipBytes()
 	if err != nil {
 		return nil, err
@@ -179,7 +179,7 @@ func (o *Owner) PreviewHistory(ctx context.Context, v *View, stored colabstore.S
 	if err != nil {
 		return nil, err
 	}
-	if len(content) > colabmodel.MaxPlaintext {
+	if len(content) > pagemodel.MaxPlaintext {
 		reason = "The rebuilt writer exceeds the single checkpoint limit."
 		r.Blocked = &reason
 		return r, nil
@@ -189,10 +189,10 @@ func (o *Owner) PreviewHistory(ctx context.Context, v *View, stored colabstore.S
 	candidate := *v
 	candidate.batch.Updates = [][]byte{content}
 	candidate.streams = maps.Clone(v.streams)
-	candidate.streams[local] = map[colabstore.Namespace][][]byte{colabstore.Content: {content}, colabstore.Own: {own}}
+	candidate.streams[local] = map[spacestore.Namespace][][]byte{spacestore.Content: {content}, spacestore.Own: {own}}
 	snap := *v.snapshot
 	snap.Streams = maps.Clone(snap.Streams)
-	snap.Streams[local] = &colabstore.PageStream{Checkpoints: map[colabstore.Namespace]colabstore.Envelope{colabstore.Content: {}, colabstore.Own: {}}}
+	snap.Streams[local] = &spacestore.PageStream{Checkpoints: map[spacestore.Namespace]spacestore.Envelope{spacestore.Content: {}, spacestore.Own: {}}}
 	candidate.snapshot = &snap
 	after, err := candidate.StoredGzipBytes()
 	if err != nil {
@@ -214,12 +214,12 @@ func (o *Owner) PreviewHistory(ctx context.Context, v *View, stored colabstore.S
 		r.Rewrites = &estimate
 	}
 	if source != nil {
-		updates, _, err := o.Decoder.PrepareContent(candidate.batch, v.Content, colabdecoder.ContentEdit{Source: *source}, stopped(ctx))
+		updates, _, err := o.Decoder.PrepareContent(candidate.batch, v.Content, pagedecoder.ContentEdit{Source: *source}, stopped(ctx))
 		if err == nil {
 			err = candidate.admit(updates)
 		}
 		fits := err == nil
-		if fits || errors.Is(err, colabstore.ErrCapacity) {
+		if fits || errors.Is(err, spacestore.ErrCapacity) {
 			r.Fits = &fits
 		}
 		r.Detail = "The supplied source fits the candidate."

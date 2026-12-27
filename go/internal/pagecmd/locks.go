@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"context"
@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 var (
@@ -305,7 +305,7 @@ func (c *command) patchLocks(ctx context.Context, v *page.View, local, id, calle
 			continue
 		}
 		if ranges == nil && source != next {
-			ranges = colabschema.ChangedRanges(source, next)
+			ranges = pageschema.ChangedRanges(source, next)
 		}
 		target := lock["target"].(object)
 		if !overlapsLock(target, source, ranges) {
@@ -334,7 +334,7 @@ func (c *command) patchLocks(ctx context.Context, v *page.View, local, id, calle
 func (c *command) acquirePatch(ctx context.Context, id, caller, name, expected string, finds []string) (lockResult, error) {
 	return c.publishLocks(ctx, id, func(v *page.View, _ string) (lockChange, error) {
 		if expected != "" && expected != v.Revision {
-			return lockChange{}, colabstore.ErrConflict
+			return lockChange{}, spacestore.ErrConflict
 		}
 		for _, lock := range v.EditLocks() {
 			if lockHolder(lock) == caller && lock["released"] == false {

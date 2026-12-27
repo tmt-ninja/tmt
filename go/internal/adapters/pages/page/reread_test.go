@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 // childless gives every decoder child a deadline it cannot meet, so a read
@@ -18,7 +18,7 @@ import (
 func (f *fixture) childless(t *testing.T, run func()) {
 	t.Helper()
 	check(t, f.Decoder.SetDeadline(time.Nanosecond))
-	defer func() { check(t, f.Decoder.SetDeadline(colabdecoder.Deadline)) }()
+	defer func() { check(t, f.Decoder.SetDeadline(pagedecoder.Deadline)) }()
 	run()
 }
 
@@ -27,7 +27,7 @@ func (f *fixture) restarted(t *testing.T) *fixture {
 	t.Helper()
 	exe, err := os.Executable()
 	check(t, err)
-	fresh, err := colabdecoder.NewOwner(exe)
+	fresh, err := pagedecoder.NewOwner(exe)
 	check(t, err)
 	return &fixture{&Owner{Store: f.Store, Key: f.Key, Decoder: fresh}, f.root, f.local, f.other}
 }
@@ -112,7 +112,7 @@ func TestARememberedPageNeverStandsInForItsCurrentAuthority(t *testing.T) {
 	if after := f.read(t); after.snapshot.Secret == before.snapshot.Secret {
 		t.Fatal("the old epoch was read")
 	}
-	_, err = f.Transition(ctx, f.read(t), id(13), "page.delete", nil, &colabstore.DeleteActor{Kind: "device", ID: &f.local.ID})
+	_, err = f.Transition(ctx, f.read(t), id(13), "page.delete", nil, &spacestore.DeleteActor{Kind: "device", ID: &f.local.ID})
 	check(t, err)
 	if v, err := f.Read(ctx, id(1)); v != nil || err == nil {
 		t.Fatal("a deleted page was read")

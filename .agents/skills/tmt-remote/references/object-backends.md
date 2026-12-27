@@ -2,7 +2,7 @@
 
 Follow [tmt-dev](../../tmt-dev/SKILL.md) and the
 [Remote architecture](architecture.md). The
-[storage proposal](../../../../extensions/tmt-colab/contracts/storage-v1-proposal.md)
+[storage proposal](../../../../extensions/tmt-page/contracts/storage-v1-proposal.md)
 owns the accepted behavior and bounds. The Go backend is in
 `go/internal/adapters/remote/objects` and the service in
 `go/internal/adapters/remote/objecthub`. Only the production

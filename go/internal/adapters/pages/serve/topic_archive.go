@@ -13,15 +13,15 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagefile"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagefile"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageops"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // An archived topic leaves a line on its page, and what it held is on a page of
@@ -67,13 +67,13 @@ type TopicMoved struct {
 }
 
 var (
-	errTopicUnknown = codedError{http.StatusNotFound, "COLAB_TOPIC_UNKNOWN", colabstore.ErrInvalid}
-	errTopicLocked  = codedError{http.StatusConflict, "COLAB_TOPIC_LOCKED", colabstore.ErrConflict}
-	errTopicMoving  = codedError{http.StatusConflict, "COLAB_TOPIC_BUSY", colabstore.ErrConflict}
-	errTopicDeleted = codedError{http.StatusConflict, "COLAB_TOPIC_DELETED", colabstore.ErrInvalid}
+	errTopicUnknown = codedError{http.StatusNotFound, "COLAB_TOPIC_UNKNOWN", spacestore.ErrInvalid}
+	errTopicLocked  = codedError{http.StatusConflict, "COLAB_TOPIC_LOCKED", spacestore.ErrConflict}
+	errTopicMoving  = codedError{http.StatusConflict, "COLAB_TOPIC_BUSY", spacestore.ErrConflict}
+	errTopicDeleted = codedError{http.StatusConflict, "COLAB_TOPIC_DELETED", spacestore.ErrInvalid}
 	// The same request again goes on from there.
 	errTopicUnfinished = codedError{http.StatusServiceUnavailable, "COLAB_TOPIC_UNFINISHED", context.DeadlineExceeded}
-	errTopicNoRoom     = codedError{http.StatusConflict, "COLAB_CAPACITY", colabstore.ErrCapacity}
+	errTopicNoRoom     = codedError{http.StatusConflict, "COLAB_CAPACITY", spacestore.ErrCapacity}
 )
 
 // topicTries is how often a topic that people write in is read again.
@@ -85,8 +85,8 @@ const topicStep = 20 * time.Second
 // topicRequest answers one. by is the browser that asks, whatever it says itself.
 func (s *Server) topicRequest(ctx context.Context, raw []byte, by string) (any, error) {
 	var ask TopicAsk
-	if strict(raw, &ask) != nil || ask.Version != 1 || !colabmodel.ValidGeneratedID(ask.Page) || !colabmodel.ValidGeneratedID(ask.Topic) || ask.Page == ask.Topic {
-		return nil, colabstore.ErrInvalid
+	if strict(raw, &ask) != nil || ask.Version != 1 || !pagemodel.ValidGeneratedID(ask.Page) || !pagemodel.ValidGeneratedID(ask.Topic) || ask.Page == ask.Topic {
+		return nil, spacestore.ErrInvalid
 	}
 	ask.By = cmp.Or(by, ask.By)
 	// The same lock as for sharing: neither starts while the other is at work.
@@ -98,14 +98,14 @@ func (s *Server) topicRequest(ctx context.Context, raw []byte, by string) (any, 
 	var err error
 	switch ask.Operation {
 	case "archive":
-		if !colabschema.ValidMetaValue("publisherAgent", ask.By) {
-			return nil, colabstore.ErrInvalid
+		if !pageschema.ValidMetaValue("publisherAgent", ask.By) {
+			return nil, spacestore.ErrInvalid
 		}
 		out, err = s.archiveTopic(ctx, ask)
 	case "unarchive":
 		out, err = s.bringTopicBack(ctx, ask)
 	default:
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		err = errTopicUnfinished
@@ -118,9 +118,9 @@ func (s *Server) topicRequest(ctx context.Context, raw []byte, by string) (any, 
 
 func topicRefusal(err error) error {
 	var coded codedError
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	switch {
-	case errors.As(err, &coded), errors.Is(err, pageowner.ErrShared), errors.Is(err, colabstore.ErrSpaceFull):
+	case errors.As(err, &coded), errors.Is(err, pageowner.ErrShared), errors.Is(err, spacestore.ErrSpaceFull):
 		return err
 	case errors.As(err, &refused) && refused.Code != "":
 		return codedError{http.StatusConflict, refused.Code, err}
@@ -136,7 +136,7 @@ func topicRefusal(err error) error {
 
 // full reports a page that does not take what it would get.
 func full(err error) bool {
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	page, _ := objectchannel.Full(err)
 	return page || errors.As(err, &refused) || contentCode(err) == "COLAB_CAPACITY"
 }
@@ -146,7 +146,7 @@ type leavingTopic struct {
 	view   *page.View
 	block  object
 	held   object
-	files  []colabmodel.AttachmentDescriptor
+	files  []pagemodel.AttachmentDescriptor
 	kept   page.Conversations
 	record []byte
 	out    TopicMoved
@@ -201,14 +201,14 @@ func (s *Server) readTopic(ctx context.Context, ask TopicAsk) (*leavingTopic, er
 	if props["archived"] != nil {
 		return l, nil
 	}
-	if l.held, err = colabschema.ArchivedTopic(blocks, ask.Topic); err != nil {
+	if l.held, err = pageschema.ArchivedTopic(blocks, ask.Topic); err != nil {
 		return nil, err
 	}
 	if lockedIn(v, ask.Topic, l.held) {
 		return nil, errTopicLocked
 	}
 	for _, c := range v.AttachmentCandidates() {
-		if c.Source == "document" && colabschema.GuestFile(l.held, c.Descriptor.AttachmentID) {
+		if c.Source == "document" && pageschema.GuestFile(l.held, c.Descriptor.AttachmentID) {
 			l.files = append(l.files, c.Descriptor)
 		}
 	}
@@ -252,10 +252,10 @@ func (s *Server) earlierRecord(ctx context.Context, topic string) (id string, si
 	if err != nil {
 		return "", 0, record, err
 	}
-	id = colabschema.TopicRecordOf(own.Content)
+	id = pageschema.TopicRecordOf(own.Content)
 	for _, c := range own.AttachmentCandidates() {
 		if c.Descriptor.AttachmentID == id {
-			size, _ = colabmodel.Decimal(c.Descriptor.PlaintextBytes, true)
+			size, _ = pagemodel.Decimal(c.Descriptor.PlaintextBytes, true)
 		}
 	}
 	if record, err = s.topicRecord(ctx, topic, own); err != nil {
@@ -268,7 +268,7 @@ func (s *Server) earlierRecord(ctx context.Context, topic string) (id string, si
 func (s *Server) filesFit(ctx context.Context, l *leavingTopic, earlier uint64) error {
 	sizes := []uint64{}
 	for _, d := range l.files {
-		size, _ := colabmodel.Decimal(d.PlaintextBytes, true)
+		size, _ := pagemodel.Decimal(d.PlaintextBytes, true)
 		sizes = append(sizes, size)
 	}
 	if l.record != nil {
@@ -382,7 +382,7 @@ func (s *Server) topicPageKept(ctx context.Context, topic string) error {
 // pageThere also finds an archived page.
 func (s *Server) pageThere(ctx context.Context, id string) (bool, error) {
 	c, err := s.Catalog(ctx)
-	return err == nil && slices.ContainsFunc(c.Pages, func(p colabstore.CatalogPage) bool { return p.ID == id }), err
+	return err == nil && slices.ContainsFunc(c.Pages, func(p spacestore.CatalogPage) bool { return p.ID == id }), err
 }
 
 func restsFor(v *page.View, id string) bool {
@@ -422,7 +422,7 @@ func (l *leavingTopic) meta(ask TopicAsk, was object) object {
 	}
 	blocks, _ := l.view.Content["blocks"].(object)
 	meta["title"] = l.out.Title
-	meta["topicOf"] = object{"page": ask.Page, "code": colabschema.TopicCodes(blocks)[ask.Topic]}
+	meta["topicOf"] = object{"page": ask.Page, "code": pageschema.TopicCodes(blocks)[ask.Topic]}
 	props, _ := l.block["props"].(object)
 	if delete(meta, "owner"); props["owner"] != nil {
 		meta["owner"] = props["owner"]
@@ -436,12 +436,12 @@ func (l *leavingTopic) meta(ask TopicAsk, was object) object {
 func (s *Server) topicFiles(ctx context.Context, topic string, l *leavingTopic, earlier string) (names map[string]string, record string, err error) {
 	var files []wantedFile
 	for _, d := range l.files {
-		size, _ := colabmodel.Decimal(d.PlaintextBytes, true)
+		size, _ := pagemodel.Decimal(d.PlaintextBytes, true)
 		files = append(files, wantedFile{d.AttachmentID, d.Filename, size, func() ([]byte, error) { return s.fileOf(ctx, l.out.Page, d.AttachmentID) }})
 	}
 	if l.record != nil {
 		record = recordID(topic, l.record)
-		files = append(files, wantedFile{record, colabschema.TopicRecord, uint64(len(l.record)), func() ([]byte, error) { return bytes.Clone(l.record), nil }})
+		files = append(files, wantedFile{record, pageschema.TopicRecord, uint64(len(l.record)), func() ([]byte, error) { return bytes.Clone(l.record), nil }})
 	}
 	if err = s.dropFiles(ctx, topic, files, earlier); err != nil {
 		return nil, "", err
@@ -579,7 +579,7 @@ func (s *Server) putFiles(ctx context.Context, id string, files []wantedFile) (n
 		return nil, objectchannel.ErrUnavailable
 	}
 	// Nobody writes to the page, and List compares it again.
-	target := objectchannel.Target{Current: func(context.Context, colabmodel.AttachmentDescriptor, string) error { return nil }}
+	target := objectchannel.Target{Current: func(context.Context, pagemodel.AttachmentDescriptor, string) error { return nil }}
 	var some []objectchannel.File
 	size := uint64(0)
 	list := func() error {
@@ -590,7 +590,7 @@ func (s *Server) putFiles(ctx context.Context, id string, files []wantedFile) (n
 		return err
 	}
 	for _, f := range missing {
-		if len(some) == 16 || len(some) > 0 && size+f.bytes > colabmodel.AttachmentPlaintextBytes {
+		if len(some) == 16 || len(some) > 0 && size+f.bytes > pagemodel.AttachmentPlaintextBytes {
 			if err = list(); err != nil {
 				return nil, err
 			}
@@ -648,7 +648,7 @@ func (s *Server) commitArchive(ctx context.Context, ask TopicAsk, was *leavingTo
 	if record != "" && names[record] != "" {
 		record = names[record]
 	}
-	blocks := colabschema.RenameFiles(l.held, names)
+	blocks := pageschema.RenameFiles(l.held, names)
 	line := object{"kind": "topic", "action": "topic.archive", "body": object{"id": ask.Topic, "by": ask.By}}
 	return true, l, s.commitTopic(ctx, l.view, line, own, blocks, keepFiles(l.meta(ask, old), blocks, record))
 }
@@ -659,7 +659,7 @@ func keepFiles(meta, blocks object, record string) object {
 	list, _ := meta["attachments"].([]any)
 	for _, value := range list {
 		file, _ := value.(object)
-		if id := str(file["attachmentId"]); id != "" && (id == record || colabschema.GuestFile(blocks, id)) {
+		if id := str(file["attachmentId"]); id != "" && (id == record || pageschema.GuestFile(blocks, id)) {
 			kept = append(kept, value)
 		}
 	}
@@ -673,7 +673,7 @@ func keepFiles(meta, blocks object, record string) object {
 // caller has the writer, and both pages wait.
 func (s *Server) commitTopic(ctx context.Context, v *page.View, line object, own *page.View, blocks, meta object) error {
 	attribute(line, s.local.ID)
-	first, err := s.owner.PrepareContent(ctx, v, s.local, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Structured: line})
+	first, err := s.owner.PrepareContent(ctx, v, s.local, pagemodel.NewGeneratedID(), pagedecoder.ContentEdit{Structured: line})
 	if err != nil {
 		return err
 	}
@@ -761,8 +761,8 @@ func (s *Server) bringTopicBack(ctx context.Context, ask TopicAsk) (*TopicMoved,
 	out.Threads = len(record.Threads)
 	files := []wantedFile{}
 	for _, c := range own.AttachmentCandidates() {
-		if d := c.Descriptor; c.Source == "document" && colabschema.GuestFile(held, d.AttachmentID) {
-			size, _ := colabmodel.Decimal(d.PlaintextBytes, true)
+		if d := c.Descriptor; c.Source == "document" && pageschema.GuestFile(held, d.AttachmentID) {
+			size, _ := pagemodel.Decimal(d.PlaintextBytes, true)
 			files = append(files, wantedFile{d.AttachmentID, d.Filename, size, func() ([]byte, error) { return s.fileOf(ctx, ask.Topic, d.AttachmentID) }})
 		}
 	}
@@ -832,11 +832,11 @@ func (s *Server) bringTopicBack(ctx context.Context, ask TopicAsk) (*TopicMoved,
 		props["owner"] = meta["owner"]
 	}
 	line := object{"type": "topic", "props": props, "text": object{"s": meta["title"], "marks": []any{}}}
-	edit := object{"kind": "topic", "action": "topic.unarchive", "body": object{"id": ask.Topic, "line": line, "blocks": colabschema.RenameFiles(held, names)}}
+	edit := object{"kind": "topic", "action": "topic.unarchive", "body": object{"id": ask.Topic, "line": line, "blocks": pageschema.RenameFiles(held, names)}}
 	rest := emptied(meta)
 	keep := ""
 	if out.Record || unread != nil { // the only copy of those comments
-		keep = colabschema.TopicRecordOf(own.Content)
+		keep = pageschema.TopicRecordOf(own.Content)
 	}
 	rest = keepFiles(rest, object{}, keep)
 	return out, s.commitTopic(ctx, v, edit, own, object{}, rest)
@@ -852,7 +852,7 @@ func open(v *page.View, topic string) bool {
 // topicRecord reads the comments that the archive kept.
 func (s *Server) topicRecord(ctx context.Context, topic string, own *page.View) (page.Conversations, error) {
 	var record page.Conversations
-	id := colabschema.TopicRecordOf(own.Content)
+	id := pageschema.TopicRecordOf(own.Content)
 	if id == "" {
 		return record, nil
 	}
@@ -888,7 +888,7 @@ func (s *Server) ownPage(ctx context.Context, id string) error {
 // is, or nothing. A page that cannot be read now has none, so who deletes it
 // looks again.
 func (s *Server) lineHome(ctx context.Context, id string) string {
-	if !colabmodel.ValidGeneratedID(id) {
+	if !pagemodel.ValidGeneratedID(id) {
 		return ""
 	}
 	v, err := s.owner.Read(ctx, id)
@@ -944,5 +944,5 @@ func (s *Server) withoutLine(ctx context.Context, home, topic string) (*page.Pub
 	}
 	edit := object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "delete", "id": topic}}}}
 	attribute(edit, s.local.ID)
-	return s.owner.PrepareContent(ctx, v, s.local, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Structured: edit})
+	return s.owner.PrepareContent(ctx, v, s.local, pagemodel.NewGeneratedID(), pagedecoder.ContentEdit{Structured: edit})
 }

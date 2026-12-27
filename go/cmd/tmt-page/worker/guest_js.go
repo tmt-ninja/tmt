@@ -6,13 +6,13 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/objectstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageops"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/objectstore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 func (t *turn) guest(op string) error {
@@ -53,7 +53,7 @@ func (t *turn) guest(op string) error {
 		if !a.Edit {
 			return pageops.ErrViewOnly
 		}
-		var d colabmodel.AttachmentDescriptor
+		var d pagemodel.AttachmentDescriptor
 		if json.Unmarshal([]byte(t.text("descriptor")), &d) != nil || d.Validate() != nil || d.Page != t.id || d.AttachmentID != t.text("file") {
 			return sharepage.ErrInvalid
 		}
@@ -123,7 +123,7 @@ func (t *turn) frame(p *pageowner.Page, f sharepage.GuestFrame) error {
 	case "page-join":
 		var j pageowner.Joined
 		if a.Edit {
-			if !colabmodel.ValidGeneratedID(f.Writer) {
+			if !pagemodel.ValidGeneratedID(f.Writer) {
 				return sharepage.ErrInvalid
 			}
 			_, joined, err := p.JoinGuest(t, a.ID, a.ID, identity, "", f.Writer, f.Fresh, uint64(now.UnixMilli()))
@@ -160,28 +160,28 @@ func (t *turn) frame(p *pageowner.Page, f sharepage.GuestFrame) error {
 			return nil
 		}
 		refusal := object{"number": strconv.FormatUint(c.Number, 10), "code": "COLAB_INVALID"}
-		var r *colabschema.BlockRefused
+		var r *pageschema.BlockRefused
 		switch {
 		case errors.As(err, &r):
 			refusal["code"], refusal["message"] = r.Code, r.Error()
 		case errors.Is(err, objectstore.ErrCapacity):
 			refusal["code"] = "COLAB_CAPACITY"
-		case errors.Is(err, colabschema.ErrInvalid), errors.Is(err, colabschema.ErrDelta), errors.Is(err, colabschema.ErrAttachment), errors.Is(err, pageowner.ErrOther):
+		case errors.Is(err, pageschema.ErrInvalid), errors.Is(err, pageschema.ErrDelta), errors.Is(err, pageschema.ErrAttachment), errors.Is(err, pageowner.ErrOther):
 		default:
 			return err
 		}
 		t.out["refused"] = encode(refusal)
 	case "comment":
-		if !colabmodel.ValidGeneratedID(f.Operation) {
+		if !pagemodel.ValidGeneratedID(f.Operation) {
 			return sharepage.ErrInvalid
 		}
 		answer := object{"operation": f.Operation}
 		err := t.service.Comment(t, t.id, pageowner.Commenter{Address: a.ID, Person: a.ID, Name: a.Name}, f.Operation, f.Comment, now)
 		switch {
 		case err == nil:
-		case errors.Is(err, colabpage.ErrFull):
+		case errors.Is(err, pagerecord.ErrFull):
 			answer["code"] = "COLAB_CAPACITY"
-		case errors.Is(err, colabmodel.ErrInvalid), errors.Is(err, colabpage.ErrNoThread), errors.Is(err, colabpage.ErrStale):
+		case errors.Is(err, pagemodel.ErrInvalid), errors.Is(err, pagerecord.ErrNoThread), errors.Is(err, pagerecord.ErrStale):
 			answer["code"] = "COLAB_INVALID"
 		default:
 			return err

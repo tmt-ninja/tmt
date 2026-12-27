@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
 )
 
 const (
@@ -26,13 +26,13 @@ func sharing(t testing.TB) (string, *Store) {
 	return root, s
 }
 
-func threeAddresses() []colabpage.Address {
-	return []colabpage.Address{{ID: editing, Page: page, Edit: true, Kind: colabpage.BrowserAddress, Made: now},
-		{ID: viewing, Page: page, Kind: colabpage.BrowserAddress, Made: now},
-		{ID: agents, Page: page, Edit: true, Kind: colabpage.MCPAddress, Name: "Robin Secretname", Made: now}}
+func threeAddresses() []pagerecord.Address {
+	return []pagerecord.Address{{ID: editing, Page: page, Edit: true, Kind: pagerecord.BrowserAddress, Made: now},
+		{ID: viewing, Page: page, Kind: pagerecord.BrowserAddress, Made: now},
+		{ID: agents, Page: page, Edit: true, Kind: pagerecord.MCPAddress, Name: "Robin Secretname", Made: now}}
 }
 
-func throughAddress(p *colabpage.Page, id string, number uint64) []*colabpage.Step {
+func throughAddress(p *pagerecord.Page, id string, number uint64) []*pagerecord.Step {
 	steps := typed(p, id, number)
 	steps[0].From.Device = id
 	return steps
@@ -42,11 +42,11 @@ func TestOnlyAShareServiceHasAddresses(t *testing.T) {
 	root := newRoot(t)
 	s := openAt(t, root)
 	must(t, s.Create(t.Context(), page, now, parts("a"), nil))
-	want(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(1)}, threeAddresses()[:1]), colabpage.ErrDenied)
+	want(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(1)}, threeAddresses()[:1]), pagerecord.ErrDenied)
 	_, err := s.EndAddresses(t.Context(), editing, "", now)
-	want(t, err, colabpage.ErrDenied)
-	_, err = s.FindAddress(t.Context(), page, secretOf(1), colabpage.BrowserAddress)
-	want(t, err, colabpage.ErrDenied)
+	want(t, err, pagerecord.ErrDenied)
+	_, err = s.FindAddress(t.Context(), page, secretOf(1), pagerecord.BrowserAddress)
+	want(t, err, pagerecord.ErrDenied)
 	var tables, version int
 	must(t, s.db.QueryRowContext(t.Context(), "SELECT (SELECT count(*) FROM sqlite_schema WHERE name IN ('addresses','gone','threads','comments','standing')), user_version FROM pragma_user_version").Scan(&tables, &version))
 	if tables != 0 || version != schemaVersion {
@@ -61,17 +61,17 @@ func TestOnlyAShareServiceHasAddresses(t *testing.T) {
 
 func TestAnAddressIsFoundByItsSecretAndKind(t *testing.T) {
 	root, s := sharing(t)
-	got, err := s.FindAddress(t.Context(), page, secretOf(3), colabpage.MCPAddress)
+	got, err := s.FindAddress(t.Context(), page, secretOf(3), pagerecord.MCPAddress)
 	must(t, err)
 	if got != threeAddresses()[2] {
 		t.Fatalf("%+v", got)
 	}
-	_, err = s.FindAddress(t.Context(), page, secretOf(3), colabpage.BrowserAddress)
-	want(t, err, colabpage.ErrDenied)
-	_, err = s.FindAddress(t.Context(), page, secretOf(4), colabpage.BrowserAddress)
-	want(t, err, colabpage.ErrDenied)
-	_, err = s.FindAddress(t.Context(), otherPage, secretOf(1), colabpage.BrowserAddress)
-	want(t, err, colabpage.ErrDenied)
+	_, err = s.FindAddress(t.Context(), page, secretOf(3), pagerecord.BrowserAddress)
+	want(t, err, pagerecord.ErrDenied)
+	_, err = s.FindAddress(t.Context(), page, secretOf(4), pagerecord.BrowserAddress)
+	want(t, err, pagerecord.ErrDenied)
+	_, err = s.FindAddress(t.Context(), otherPage, secretOf(1), pagerecord.BrowserAddress)
+	want(t, err, pagerecord.ErrDenied)
 	if bytes.Contains(files(t, root), []byte("Secretname")) {
 		t.Fatal("the name can be read on the disk")
 	}
@@ -83,20 +83,20 @@ func TestMakingAnAddressAgainChangesNothing(t *testing.T) {
 	_, err := s.EndAddresses(t.Context(), editing, "", now)
 	must(t, err)
 	must(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(1)}, all[:1])) // a late repeat
-	_, err = s.FindAddress(t.Context(), page, secretOf(1), colabpage.BrowserAddress)
-	want(t, err, colabpage.ErrDenied)
+	_, err = s.FindAddress(t.Context(), page, secretOf(1), pagerecord.BrowserAddress)
+	want(t, err, pagerecord.ErrDenied)
 
-	fresh := colabpage.Address{ID: phone, Page: page, Edit: true, Kind: colabpage.BrowserAddress, Made: now}
+	fresh := pagerecord.Address{ID: phone, Page: page, Edit: true, Kind: pagerecord.BrowserAddress, Made: now}
 	elsewhere, viewer, renamed := all[0], all[0], all[2]
 	elsewhere.Page, viewer.Edit, renamed.Name = otherPage, false, "Kim"
 	for _, c := range []struct {
 		hash byte
-		a    colabpage.Address
+		a    pagerecord.Address
 	}{{9, all[0]}, {1, elsewhere}, {1, viewer}, {3, renamed}, {1, fresh}} {
 		// The one before it goes with it.
-		want(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(8), secretOf(c.hash)}, []colabpage.Address{{ID: laptop, Page: page, Kind: colabpage.BrowserAddress, Made: now}, c.a}), colabpage.ErrAddressTaken)
+		want(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(8), secretOf(c.hash)}, []pagerecord.Address{{ID: laptop, Page: page, Kind: pagerecord.BrowserAddress, Made: now}, c.a}), pagerecord.ErrAddressTaken)
 	}
-	want(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(8)}, []colabpage.Address{{ID: laptop, Page: phone, Kind: colabpage.BrowserAddress, Made: now}}), colabpage.ErrNoPage)
+	want(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(8)}, []pagerecord.Address{{ID: laptop, Page: phone, Kind: pagerecord.BrowserAddress, Made: now}}), pagerecord.ErrNoPage)
 	list, err := s.Addresses(t.Context())
 	must(t, err)
 	if len(list) != 3 {
@@ -107,14 +107,14 @@ func TestMakingAnAddressAgainChangesNothing(t *testing.T) {
 func TestTheAddressIsCheckedWithEveryChange(t *testing.T) {
 	root, s := sharing(t)
 	p := load(t, s, page)
-	want(t, s.Know(t.Context(), p, tab, viewing, viewing, now), colabpage.ErrDenied)
-	want(t, s.Know(t.Context(), p, tab, phone, editing, now), colabpage.ErrDenied) // the device is the address
-	want(t, s.Know(t.Context(), p, tab, editing, "", now), colabpage.ErrDenied)
-	want(t, s.Know(t.Context(), load(t, s, otherPage), tab, editing, editing, now), colabpage.ErrDenied)
+	want(t, s.Know(t.Context(), p, tab, viewing, viewing, now), pagerecord.ErrDenied)
+	want(t, s.Know(t.Context(), p, tab, phone, editing, now), pagerecord.ErrDenied) // the device is the address
+	want(t, s.Know(t.Context(), p, tab, editing, "", now), pagerecord.ErrDenied)
+	want(t, s.Know(t.Context(), load(t, s, otherPage), tab, editing, editing, now), pagerecord.ErrDenied)
 	must(t, s.Know(t.Context(), p, tab, editing, editing, now))
 	must(t, s.Save(t.Context(), p, throughAddress(p, editing, 1)))
 	for _, other := range []string{viewing, agents, ""} {
-		want(t, s.Save(t.Context(), p, throughAddress(p, other, 2)), colabpage.ErrDenied)
+		want(t, s.Save(t.Context(), p, throughAddress(p, other, 2)), pagerecord.ErrDenied)
 	}
 	// A writer that got in while it could edit does not outlive that.
 	must(t, s.Know(t.Context(), p, secondTab, agents, agents, now))
@@ -124,7 +124,7 @@ func TestTheAddressIsCheckedWithEveryChange(t *testing.T) {
 	if len(ended) != 1 || ended[0] != editing {
 		t.Fatal(ended)
 	}
-	want(t, s.Save(t.Context(), p, throughAddress(p, editing, 2)), colabpage.ErrDenied)
+	want(t, s.Save(t.Context(), p, throughAddress(p, editing, 2)), pagerecord.ErrDenied)
 	again, err := s.EndAddresses(t.Context(), editing, "", now+2)
 	must(t, err)
 	if len(again) != 0 {
@@ -133,9 +133,9 @@ func TestTheAddressIsCheckedWithEveryChange(t *testing.T) {
 	must(t, s.Close())
 	s = openAt(t, root)
 	p = load(t, s, page)
-	want(t, s.Save(t.Context(), p, throughAddress(p, editing, 2)), colabpage.ErrDenied)
-	_, err = s.FindAddress(t.Context(), page, secretOf(1), colabpage.BrowserAddress)
-	want(t, err, colabpage.ErrDenied)
+	want(t, s.Save(t.Context(), p, throughAddress(p, editing, 2)), pagerecord.ErrDenied)
+	_, err = s.FindAddress(t.Context(), page, secretOf(1), pagerecord.BrowserAddress)
+	want(t, err, pagerecord.ErrDenied)
 	if a, err := s.OpenAddress(t.Context(), agents); err != nil || a.Ended != 0 {
 		t.Fatal(a, err)
 	}
@@ -143,7 +143,7 @@ func TestTheAddressIsCheckedWithEveryChange(t *testing.T) {
 
 func TestEveryAddressOfAPageEndsAtOnceAndGoesWithIt(t *testing.T) {
 	_, s := sharing(t)
-	must(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(5)}, []colabpage.Address{{ID: laptop, Page: otherPage, Kind: colabpage.BrowserAddress, Made: now}}))
+	must(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(5)}, []pagerecord.Address{{ID: laptop, Page: otherPage, Kind: pagerecord.BrowserAddress, Made: now}}))
 	if ended, err := s.EndAddresses(t.Context(), laptop, page, now); err != nil || len(ended) != 0 {
 		t.Fatal("an address of another page ended", ended, err)
 	}
@@ -188,28 +188,28 @@ func TestEachChangeOfASharedPageStoresFewRows(t *testing.T) {
 		return err
 	})
 	rows("a page with an address", 5, func() error {
-		return s.Publish(ctx, fresh, now, parts("One"), [][32]byte{secretOf(1)}, []colabpage.Address{address}, "receipt")
+		return s.Publish(ctx, fresh, now, parts("One"), [][32]byte{secretOf(1)}, []pagerecord.Address{address}, "receipt")
 	})
 	p := load(t, s, page)
 	step := func(changed map[string][]byte) func() error {
 		return func() error {
-			return s.Save(ctx, p, []*colabpage.Step{{Change: colabpage.Change{Revision: p.Revision + 1, At: now}, Guest: address.ID, Parts: changed}})
+			return s.Save(ctx, p, []*pagerecord.Step{{Change: pagerecord.Change{Revision: p.Revision + 1, At: now}, Guest: address.ID, Parts: changed}})
 		}
 	}
 	rows("typed text", 4, step(parts("Two")))
 	rows("a file in the page's list", 2, step(map[string][]byte{"meta": []byte(`{"title":"Two"}`)}))
 	const writer, first, second = "20000000-0000-4000-8000-000000000001", "30000000-0000-4000-8000-000000000001", "30000000-0000-4000-8000-000000000002"
-	say := func(id string, g colabpage.GuestComment) func() error {
+	say := func(id string, g pagerecord.GuestComment) func() error {
 		return func() error {
 			threads, err := s.Threads(ctx, p)
 			must(t, err)
 			placed, err := g.Place(threads, func(string) bool { return true }, writer, [2]string{id, id})
 			must(t, err)
-			return s.Say(ctx, p, colabpage.Said{Guest: address.ID, Writer: writer, Name: "Sam", At: now, Placed: placed})
+			return s.Say(ctx, p, pagerecord.Said{Guest: address.ID, Writer: writer, Name: "Sam", At: now, Placed: placed})
 		}
 	}
-	rows("a comment on a block", 2, say(first, colabpage.GuestComment{Block: "block-0", Body: "Why?"}))
-	rows("an answer", 1, say(second, colabpage.GuestComment{Thread: &colabpage.Reference{Writer: writer, Id: first}, Body: "So."}))
+	rows("a comment on a block", 2, say(first, pagerecord.GuestComment{Block: "block-0", Body: "Why?"}))
+	rows("an answer", 1, say(second, pagerecord.GuestComment{Thread: &pagerecord.Reference{Writer: writer, Id: first}, Body: "So."}))
 	// The second row notes that the old text has to be overwritten.
-	rows("a changed comment", 2, say(first, colabpage.GuestComment{Message: first, Revision: "1", Body: "How?"}))
+	rows("a changed comment", 2, say(first, pagerecord.GuestComment{Message: first, Revision: "1", Body: "How?"}))
 }

@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"bytes"
@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 const (
@@ -104,7 +104,7 @@ func intact(raw, hash, digest []byte) bool {
 	if bytes.Equal(digestOf(raw), digest) {
 		return true
 	}
-	object, err := colabmodel.ParseObjectBytes(raw)
+	object, err := pagemodel.ParseObjectBytes(raw)
 	if err != nil {
 		return false
 	}

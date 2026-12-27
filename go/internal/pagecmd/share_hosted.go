@@ -1,6 +1,6 @@
 //go:build colabshare
 
-package colabcmd
+package pagecmd
 
 import (
 	"context"
@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharehost"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharehost"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
 )
 
 var errHostedWorkspace = errors.New("the workspace is hosted")
@@ -426,7 +426,7 @@ func (c *command) accessHosted(ctx context.Context, w shares.Workspace, dir stri
 		{c.reads, "Your team's address, NAME.cloudflareaccess.com", &kept.Team, "the team's address", func(s string) (ok bool) { next.Team, ok = sharehost.Team(s); return ok }},
 		{c.reads, "The application's Audience (AUD) tag", &kept.Audience, "an AUD tag, which has 64 characters", func(s string) bool { next.Audience = s; return sharehost.Audience(s) }},
 		{c.reads, "The email address of the one person who may enter", nil, "an email address", func(s string) bool {
-			hash := colabpage.PersonHash(s)
+			hash := pagerecord.PersonHash(s)
 			who.Person, next.Person = s, base64.RawURLEncoding.EncodeToString(hash[:])
 			return sharehost.Person(s)
 		}},

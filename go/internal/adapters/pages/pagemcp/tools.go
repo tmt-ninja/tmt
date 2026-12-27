@@ -8,10 +8,10 @@ import (
 	"log"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageops"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // errArguments reports arguments that a tool does not take.
@@ -148,11 +148,11 @@ func (t tool) result(ctx context.Context, v pageops.Visit, raw json.RawMessage) 
 
 // refusal says what was not done, why, and what to do next.
 func (t tool) refusal(err error) (code, text string) {
-	var block *colabschema.BlockRefused
+	var block *pageschema.BlockRefused
 	if errors.As(err, &block) {
 		return block.Code, strings.ReplaceAll(block.Error(), "tmt page block types", "block_types")
 	}
-	var diagram *colabschema.DiagramRefused
+	var diagram *pageschema.DiagramRefused
 	if errors.As(err, &diagram) {
 		return "INVALID", "Nothing was written, because a diagram cannot be drawn. " + diagram.Error()
 	}
@@ -161,7 +161,7 @@ func (t tool) refusal(err error) (code, text string) {
 		code, text string
 	}{
 		{pageops.ErrEnded, "SHARE_ENDED", "This address no longer opens the page, so nothing was done. Ask whoever gave it to you for a new one."},
-		{colabpage.ErrFrozen, "SHARE_FROZEN", "Whoever shares the page is taking it back, so nothing was written. It can only be read."},
+		{pagerecord.ErrFrozen, "SHARE_FROZEN", "Whoever shares the page is taking it back, so nothing was written. It can only be read."},
 		{pageops.ErrViewOnly, "SHARE_VIEW_ONLY", "This address only reads, so nothing was written. Ask whoever gave it to you for one that edits."},
 		{pageops.ErrTooOld, "SHARE_CHANGED", "The page has changed too much meanwhile, so nothing was written. Read it again, then make the change on what it says now."},
 		{pageops.ErrDisk, "SHARE_DISK", "The disk of the share service is full or read-only, so nothing was written. Tell whoever shares the page."},
@@ -169,7 +169,7 @@ func (t tool) refusal(err error) (code, text string) {
 		{pageops.ErrQuote, "QUOTE_NOT_FOUND", "The quoted words are not in the block exactly once, so no comment was written. Read the block and quote it word for word, with more words if they occur twice."},
 		{pageops.ErrNoBlock, "BLOCK_NOT_FOUND", "The page has no such block, so nothing was done. read_page lists the blocks with their IDs."},
 		{pageops.ErrFrom, "BLOCK_NOT_FOUND", "The block to go on from is no longer on the page. Read the page from its beginning."},
-		{colabschema.ErrAttachment, "FILE_NOT_FOUND", "A block names a picture or a file that this page does not have, so nothing was written. Use the ID of one that read_page shows in a block. New files cannot be added here."},
+		{pageschema.ErrAttachment, "FILE_NOT_FOUND", "A block names a picture or a file that this page does not have, so nothing was written. Use the ID of one that read_page shows in a block. New files cannot be added here."},
 		{errArguments, "INVALID", "The arguments do not fit this tool, so nothing was done. Its description lists them."},
 	} {
 		if errors.Is(err, known.cause) {
@@ -179,7 +179,7 @@ func (t tool) refusal(err error) (code, text string) {
 	if t.name == "comment" && errors.Is(err, pageops.ErrInvalid) {
 		return "INVALID", "Nothing was written: give a body of at most 16 KiB, and either a block or a conversation that is on the page."
 	}
-	if errors.Is(err, pageops.ErrInvalid) || errors.Is(err, colabmodel.ErrInvalid) || errors.Is(err, colabschema.ErrInvalid) {
+	if errors.Is(err, pageops.ErrInvalid) || errors.Is(err, pagemodel.ErrInvalid) || errors.Is(err, pageschema.ErrInvalid) {
 		return "INVALID", "Nothing was done: an operation has a value that is missing, does not fit or is too large. One call takes 1 to 256 operations and at most 1 MiB, a block 64 KiB of text, and a table cell 4 KiB. The description of edit_blocks shows each form."
 	}
 	log.Printf("share: %s: %v", t.name, err)

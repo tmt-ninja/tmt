@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 // rows is every row of the space's database, by its table.
@@ -87,9 +87,9 @@ func TestATransitionAloneWritesOnlyItsOwnRows(t *testing.T) {
 		{"retention.set", Object{"days": 3}, nil},
 		{"page.delete", nil, map[string]string{"page_deletions": "+", "page_views": "-"}},
 	} {
-		var by *colabstore.DeleteActor
+		var by *spacestore.DeleteActor
 		if step.action == "page.delete" {
-			by = &colabstore.DeleteActor{Kind: "cli"}
+			by = &spacestore.DeleteActor{Kind: "cli"}
 		}
 		v, before := b.read(t), b.rows(t)
 		_, err := b.Transition(t.Context(), v, b.next(), step.action, step.body, by)
@@ -111,12 +111,12 @@ func TestATransitionAloneWritesOnlyItsOwnRows(t *testing.T) {
 func TestADeletionIsUndoneWithTheEditThatIsRefused(t *testing.T) {
 	b := newBoard(t)
 	remove := func(with ...*Publication) error {
-		_, err := b.Transition(t.Context(), b.read(t), b.next(), "page.delete", nil, &colabstore.DeleteActor{Kind: "cli"}, with...)
+		_, err := b.Transition(t.Context(), b.read(t), b.next(), "page.delete", nil, &spacestore.DeleteActor{Kind: "cli"}, with...)
 		return err
 	}
 	prepare := func(text string) *Publication {
 		t.Helper()
-		p, err := b.PrepareContent(t.Context(), b.fixture.read(t), b.local, b.next(), colabdecoder.ContentEdit{Source: text})
+		p, err := b.PrepareContent(t.Context(), b.fixture.read(t), b.local, b.next(), pagedecoder.ContentEdit{Source: text})
 		check(t, err)
 		return p
 	}
@@ -125,12 +125,12 @@ func TestADeletionIsUndoneWithTheEditThatIsRefused(t *testing.T) {
 	b.read(t)
 	b.fixture.read(t)
 	before := b.rows(t)
-	if err := remove(late); !errors.Is(err, colabstore.ErrConflict) {
+	if err := remove(late); !errors.Is(err, spacestore.ErrConflict) {
 		t.Fatal(err)
 	}
 	fresh := prepare("fresh")
 	// A good edit before the refused one is undone with it.
-	if err := remove(fresh, good); !errors.Is(err, colabstore.ErrConflict) {
+	if err := remove(fresh, good); !errors.Is(err, spacestore.ErrConflict) {
 		t.Fatal(err)
 	}
 	if got := changed(before, b.rows(t)); len(got) != 0 {

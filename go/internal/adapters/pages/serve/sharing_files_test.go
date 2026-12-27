@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagefile"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagefile"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
 	"github.com/tmt-ninja/tmt/go/internal/extobjects"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 type withoutList struct {
@@ -27,7 +27,7 @@ type withoutList struct {
 	err error
 }
 
-func (w withoutList) PublishList(context.Context, string, string, [32]byte, colabmodel.DocumentAttachmentChange) error {
+func (w withoutList) PublishList(context.Context, string, string, [32]byte, pagemodel.DocumentAttachmentChange) error {
 	return w.err
 }
 
@@ -111,7 +111,7 @@ func TestAsManyFilesAsAPageHoldsComeHome(t *testing.T) {
 	f.command(t, object{"op": "insert", "id": id(12), "type": "image", "props": object{"images": []any{object{"src": "colab-attachment:" + old, "alt": "Old"}}}})
 	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
 	h.addThere(t, id(12), old, []byte("old"))
-	const added = colabmodel.DocumentAttachments - 1
+	const added = pagemodel.DocumentAttachments - 1
 	for n := range added {
 		h.addThere(t, id(1000+n), id(2000+n), []byte(fmt.Sprint("new ", n)))
 	}
@@ -134,7 +134,7 @@ func TestAsManyFilesAsAPageHoldsComeHome(t *testing.T) {
 	if here := f.blocks(t); len(here) != 2 || text(here[id(typedBlock)]) != "Start." {
 		t.Error("the page here changed:", len(here))
 	}
-	for page, want := range map[string]int{saved: colabmodel.DocumentAttachments, id(1): 2} {
+	for page, want := range map[string]int{saved: pagemodel.DocumentAttachments, id(1): 2} {
 		v, err := f.owner.Read(t.Context(), page)
 		must(t, err)
 		if n := len(v.AttachmentCandidates()); n != want {
@@ -144,12 +144,12 @@ func TestAsManyFilesAsAPageHoldsComeHome(t *testing.T) {
 }
 
 func TestAPageHasRoomForFilesUpToBothLimits(t *testing.T) {
-	const large = colabmodel.AttachmentPlaintextBytes
-	page := func(count int, bytes string) []colabmodel.AttachmentDescriptor {
-		return slices.Repeat([]colabmodel.AttachmentDescriptor{{PlaintextBytes: bytes}}, count)
+	const large = pagemodel.AttachmentPlaintextBytes
+	page := func(count int, bytes string) []pagemodel.AttachmentDescriptor {
+		return slices.Repeat([]pagemodel.AttachmentDescriptor{{PlaintextBytes: bytes}}, count)
 	}
 	for _, c := range []struct {
-		listed []colabmodel.AttachmentDescriptor
+		listed []pagemodel.AttachmentDescriptor
 		more   []uint64
 		room   bool
 	}{

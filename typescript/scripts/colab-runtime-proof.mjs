@@ -13,7 +13,7 @@ const APP_BYTES = 24 * 1024 * 1024;
 const APP_FILES = 160;
 const context = JSON.stringify({ owner: true, deviceId: 'packaging-proof', name: 'Packaging' });
 const shellQuote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
-// Independent packaging expectation for go/internal/adapters/colab/serve/assets.go.
+// Independent packaging expectation for go/internal/adapters/pages/serve/assets.go.
 // HTML is required. Text entries are optional and must be served as plain text.
 const ENTRIES = [
   'html index.html',

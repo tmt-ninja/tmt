@@ -10,7 +10,7 @@ To reproduce the inputs from the repository root:
 
 ```sh
 source_commit=b25244e0487375d4aa5cd58be2a52f5c8171bdf0
-fixtures=extensions/tmt-colab/typescript/app/test/fixtures/page-templates
+fixtures=extensions/tmt-page/typescript/app/test/fixtures/page-templates
 for name in board compare gallery report review starter; do
   git show "$source_commit:extensions/tmt-colab/rust/tmt-colab/templates/$name.html" > "$fixtures/$name.html.txt"
 done

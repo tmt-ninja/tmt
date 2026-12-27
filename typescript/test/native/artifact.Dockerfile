@@ -30,10 +30,10 @@ COPY drivers/claude/plugins/tmt-allowance/ drivers/claude/plugins/tmt-allowance/
 COPY extensions/tmt-ops/ extensions/tmt-ops/
 COPY extensions/tmt-digest/contracts/ extensions/tmt-digest/contracts/
 COPY extensions/tmt-digest/pricing/ extensions/tmt-digest/pricing/
-COPY extensions/tmt-colab/contracts/ extensions/tmt-colab/contracts/
+COPY extensions/tmt-page/contracts/ extensions/tmt-page/contracts/
 COPY extensions/tmt-digest/skills/ extensions/tmt-digest/skills/
-COPY extensions/tmt-colab/skills/ extensions/tmt-colab/skills/
-COPY extensions/tmt-colab/guides/ extensions/tmt-colab/guides/
+COPY extensions/tmt-page/skills/ extensions/tmt-page/skills/
+COPY extensions/tmt-page/guides/ extensions/tmt-page/guides/
 # Build the embedded app from the source cut, including its workspace dependencies.
 COPY design/tokens/ design/tokens/
 COPY design/systems/ design/systems/
@@ -52,8 +52,8 @@ COPY design/browser-ui/generated/static.css design/browser-ui/generated/static.c
 COPY design/browser-ui/generated/editorial.css design/browser-ui/generated/editorial.css
 COPY design/browser-ui/generated/brand-mark-static.svg design/browser-ui/generated/brand-mark-static.svg
 COPY typescript/test/support/private-tmux.ts typescript/test/support/executable-fixture.mjs typescript/test/support/executable-fixture.d.mts typescript/test/support/
-COPY extensions/tmt-colab/typescript/ extensions/tmt-colab/typescript/
-COPY extensions/tmt-colab/scripts/ extensions/tmt-colab/scripts/
+COPY extensions/tmt-page/typescript/ extensions/tmt-page/typescript/
+COPY extensions/tmt-page/scripts/ extensions/tmt-page/scripts/
 COPY extensions/tmt-remote/typescript/remote-client/ extensions/tmt-remote/typescript/remote-client/
 COPY typescript/scripts/bundled-license-fastdom-1.0.12.txt typescript/scripts/bundled-license-khroma-2.1.0.txt typescript/scripts/bundled-license-react-remove-scroll-bar-2.3.8.txt typescript/scripts/
 COPY typescript/scripts/lint-config.d.mts typescript/scripts/bundled-license-output.d.mts typescript/scripts/lint-config.mjs typescript/scripts/bundled-license-output.mjs typescript/scripts/bundled-license-clarification.mjs typescript/scripts/
@@ -115,7 +115,7 @@ COPY typescript/scripts/publication-colab.mjs typescript/scripts/
 COPY typescript/scripts/release-declaration.mjs typescript/scripts/release-cut-read.mjs typescript/scripts/release-upgrade.mjs typescript/scripts/
 COPY typescript/scripts/native-runtime-proof.mjs typescript/scripts/colab-runtime-proof.mjs typescript/scripts/
 COPY typescript/test/support/executable-fixture.mjs typescript/test/support/executable-fixture.mjs
-COPY extensions/tmt-colab/skills/ expected-colab-skills/
+COPY extensions/tmt-page/skills/ expected-colab-skills/
 COPY typescript/scripts/native-install-layout.mjs typescript/scripts/native-database-layout.mjs typescript/scripts/
 COPY typescript/scripts/native-application-schema.mjs typescript/scripts/
 COPY typescript/test/support/performance-contract.mjs typescript/test/support/performance-contract.mjs

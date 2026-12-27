@@ -48,7 +48,7 @@ API, presence stream, periodic polling or new Remote operation is introduced.
 
 The [Colab build](../../../../go/scripts/build-colab.sh) combines the shared static CSS
 with the Colab header, reader and notice styles. Go embeds the resulting `chrome.css`
-and brand mark alongside the built app. The [asset handler](../../../../go/internal/adapters/colab/serve/assets.go)
+and brand mark alongside the built app. The [asset handler](../../../../go/internal/adapters/pages/serve/assets.go)
 serves the embedded CSS at `/assets/chrome.css` and renders the static recovery shell
 without inline script or style exemptions in the parent CSP. The shell loads the
 admitted app's recovery script only when present. Otherwise the details stay visible.
@@ -73,7 +73,7 @@ page heading's own progress (`sectionProgress`), or an empty state. Its footer's
 offered on a page without to-dos too (Ben, #7157), asks the page's Owner to tidy the checklists through Chat's quick send. Send is disabled, with its reason, while
 discussion is unavailable, the Owner is working, a tidy send is pending or Chat holds an
 unsent message. That busy state (`useOwnerActivity`, the [contract's owner busy
-state](../../../../extensions/tmt-colab/contracts/colab-v1.md#agent-working-state-line-3331)) also
+state](../../../../extensions/tmt-page/contracts/colab-v1.md#agent-working-state-line-3331)) also
 holds back a diagram's Tell and sets the shell pill's `pillAgent`, which is `reading` while the page
 opens and until its first answer, so the pill's one mark does not blink between pages (#9242). The
 shell comes with Remote, of any age: what is new to it goes through a new optional method, never as a
@@ -125,7 +125,7 @@ again what the page decides from its width (`widthReaders` in `router.tsx`), scr
 the top of the window stays there, and returns how far the column, its title and the outline have to
 go. A new part of the page that decides something from the width joins `widthReaders`. An HTML page's
 frame keeps its old width until it has said where its line goes in the new one
-([contract](../../../../extensions/tmt-colab/contracts/colab-v1.md)).
+([contract](../../../../extensions/tmt-page/contracts/colab-v1.md)).
 
 A panel's state draws the page view again, not the blocks: `still-blocks.tsx` draws them only when a
 prop that they show changes. A new prop for the blocks keeps its identity between renders; a handler
@@ -269,7 +269,7 @@ and safe-area padding, so opening it does not shift the authored page. Menu rows
 agent. Groups are `Please read`, `Please answer`, then `Please confirm`, each with its count.
 Picking a row finishes menu dismissal before scrolling/opening the existing target and
 focusing its first action. Read-only targets retain content focus and navigation, never writes.
-The [contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#page-summary-2588) owns
+The [contract](../../../../extensions/tmt-page/contracts/colab-v1.md#page-summary-2588) owns
 the shared pending-state and count rules; header state is not another read or publication owner.
 
 The page index uses leaf List/Row presentation with newest-update-first ordering,
@@ -312,7 +312,7 @@ retain coverage of the non-compact before/after protocol without restoring a leg
 
 Question cards follow the actual authored group/standalone bounds measured by the
 opaque frame, through the existing slot owner and its strict cosmetic protocol.
-The [inline slot contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#own-stream-discussion-records-1427)
+The [inline slot contract](../../../../extensions/tmt-page/contracts/colab-v1.md#own-stream-discussion-records-1427)
 owns the exact shapes and admission limits. The parent floating-action placement
 effect reuses its resize/scroll observer to clear attached visible question cards
 containing footers, including answer controls, recipients and Send, and
@@ -331,7 +331,7 @@ bound init/port. The bootstrap sets root `data-theme` before author code and upd
 it without replacing the document. Question cards use Colab’s effective theme throughout. Question frame
 text uses generated browser sheet/text roles; parent-drawn card bodies, controls and
 follow-up composers inherit the same theme. Fixed-look author pages do not override
-that card theme. The [renderer contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#renderer-and-live-anchors)
+that card theme. The [renderer contract](../../../../extensions/tmt-page/contracts/colab-v1.md#renderer-and-live-anchors)
 owns the exact shapes and author CSS selector rule: the bundled starter follows
 Colab's choice, while media-only author CSS follows the OS. Fixed-look pages use
 unconditional CSS palettes, not a pinned root theme attribute; the bundled skill
@@ -452,7 +452,7 @@ An opened page is idle (#4089): the frame measures its height from the body and 
 height and holds it until the body reads differently, so a last block whose bottom margin collapses
 through the body's cannot make the height alternate. An idle or scrolled page sends the app no frame
 message, which `large-page-idle.spec.ts` counts.
-The [UI contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#own-stream-discussion-records-1427)
+The [UI contract](../../../../extensions/tmt-page/contracts/colab-v1.md#own-stream-discussion-records-1427)
 owns draft survival and stale-quote behavior.
 
 The annotation window uses the same `ThreadWindow` as Comments from first

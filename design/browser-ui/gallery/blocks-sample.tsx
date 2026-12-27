@@ -129,7 +129,7 @@ export const sampleBlocks: SampleBlock[] = [
     label: 'Code: answered-strip.css',
     body: (
       <CodeBlock
-        filename="extensions/tmt-colab/typescript/app/src/components/answered-strip.css"
+        filename="extensions/tmt-page/typescript/app/src/components/answered-strip.css"
         language="CSS"
         text={
           '.answered-strip.question-line {\n  display: flex; align-items: center; gap: 8px; height: 30px; min-width: 0;\n}'

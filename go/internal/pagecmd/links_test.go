@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 func TestShareLinkAddResetAndRemove(t *testing.T) {
@@ -27,9 +27,9 @@ func TestShareLinkAddResetAndRemove(t *testing.T) {
 	if err := c.local(t.Context(), []string{"share", "link", "add", id}); err == nil || err.Error() != "COLAB_CONFIRMATION_REQUIRED" || buf.Len() != 0 {
 		t.Fatal("add without --yes", err)
 	}
-	snapshot := func() *colabmodel.Authority {
+	snapshot := func() *pagemodel.Authority {
 		t.Helper()
-		var a *colabmodel.Authority
+		var a *pagemodel.Authority
 		if err := serve.ReadLocal(t.Context(), c.root, c.exe, func(o *page.Owner) error {
 			snap, err := o.Store.Snapshot(t.Context(), o.Key, id)
 			if snap != nil {
@@ -42,7 +42,7 @@ func TestShareLinkAddResetAndRemove(t *testing.T) {
 		return a
 	}
 	// The reader link's fragment carries everything a reader derives its device from.
-	reader := func(out object) (*colabmodel.CertificateChain, string) {
+	reader := func(out object) (*pagemodel.CertificateChain, string) {
 		t.Helper()
 		path := out["readerPath"].(string)
 		link := out["linkId"].(string)
@@ -53,12 +53,12 @@ func TestShareLinkAddResetAndRemove(t *testing.T) {
 		if err != nil || f.Get("page") != id || f.Get("link") != link || f.Get("role") != "viewer" || f.Get("rev") != out["membershipHead"].(object)["revision"] {
 			t.Fatal(path, err)
 		}
-		seed, ok := colabmodel.Binary(f.Get("seed"), 32)
-		hash, valid := colabmodel.Binary(f.Get("st"), 32)
+		seed, ok := pagemodel.Binary(f.Get("seed"), 32)
+		hash, valid := pagemodel.Binary(f.Get("st"), 32)
 		if !ok || !valid {
 			t.Fatal(path)
 		}
-		chain, err := colabmodel.LinkDeviceChain([32]byte(seed), f.Get("space"), link, f.Get("rev"), [32]byte(hash), colabmodel.LinkDoor)
+		chain, err := pagemodel.LinkDeviceChain([32]byte(seed), f.Get("space"), link, f.Get("rev"), [32]byte(hash), pagemodel.LinkDoor)
 		if err != nil {
 			t.Fatal(err)
 		}

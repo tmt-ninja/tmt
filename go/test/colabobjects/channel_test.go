@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	client "github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
+	client "github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objecthub"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
-	model "github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	wire "github.com/tmt-ninja/tmt/go/internal/extobjects"
 	"github.com/tmt-ninja/tmt/go/internal/extobjects/carrier"
+	model "github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -80,7 +80,7 @@ func TestGoHubOwnerAndReader(t *testing.T) {
 	tab.Establish()
 	check(t, c.WaitOrigin(ctx, tab.ID()))
 	binding := client.Binding{Context: wire.Context{Kind: wire.ContextOwnerSession, OriginID: tab.ID(), DeviceID: device, GrantRevision: 1}}
-	raw, err := os.ReadFile("../../../extensions/tmt-colab/contracts/vectors/attachment-v1.json")
+	raw, err := os.ReadFile("../../../extensions/tmt-page/contracts/vectors/attachment-v1.json")
 	check(t, err)
 	var corpus struct {
 		Secret, PublicKey, Plaintext string

@@ -176,7 +176,7 @@ jobs:
         run: pnpm --filter @tmt/colab-app --fail-if-no-match build
       - name: Read pinned Playwright version
         id: playwright
-        working-directory: extensions/tmt-colab/typescript/colab-client
+        working-directory: extensions/tmt-page/typescript/colab-client
         run: node -p '"version=" + require("playwright/package.json").version' >> "$GITHUB_OUTPUT"
       - name: Restore browser binaries
         id: browsers
@@ -285,7 +285,7 @@ jobs:
         run: pnpm --filter @tmt/colab-client --fail-if-no-match install --frozen-lockfile --ignore-scripts
       - name: Read pinned Playwright version
         id: playwright
-        working-directory: extensions/tmt-colab/typescript/colab-client
+        working-directory: extensions/tmt-page/typescript/colab-client
         run: node -p '"version=" + require("playwright/package.json").version' >> "$GITHUB_OUTPUT"
       - name: Restore browser binaries
         id: browsers
@@ -355,7 +355,7 @@ jobs:
       - &app-playwright-version
         name: Read pinned Playwright version
         id: playwright
-        working-directory: extensions/tmt-colab/typescript/app
+        working-directory: extensions/tmt-page/typescript/app
         run: node -p '"version=" + require("@playwright/test/package.json").version' >> "$GITHUB_OUTPUT"
       - &app-chromium-restore
         name: Restore Chromium from the main-owned cache
@@ -435,12 +435,12 @@ jobs:
       - name: Build all three real executables once
         # The release and its acceptance shards use the same Go products.
         run: |
-          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-page "$(cat go/internal/colabcmd/VERSION)"
-          sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-colab/typescript/app/dist go/bin/tmt-page-unpackaged-page-store-on "$(cat go/internal/colabcmd/VERSION)"
+          sh go/scripts/build-colab.sh extensions/tmt-page/typescript/app/dist go/bin/tmt-page "$(cat go/internal/pagecmd/VERSION)"
+          sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-page/typescript/app/dist go/bin/tmt-page-unpackaged-page-store-on "$(cat go/internal/pagecmd/VERSION)"
           sh go/scripts/build-cli.sh go/bin/tmt
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,networkcolab -o bin/tmt-remote-unpackaged-network-colab ./cmd/tmt-remote)
-          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,colabshare -o bin/tmt-page-unpackaged-share ./cmd/tmt-colab)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,colabshare -o bin/tmt-page-unpackaged-share ./cmd/tmt-page)
       - name: Build Core's interpreted provider fixture and the proxy stand-in
         working-directory: go
         run: |
@@ -454,7 +454,7 @@ jobs:
           cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-page "$out/real-binaries/"
           cp go/bin/tmt-page-unpackaged-page-store-on go/bin/tmt-page-unpackaged-share go/bin/tmt-remote-unpackaged-network-colab "$out/real-binaries/"
           cp go/bin/examples/provider-script-fixture go/bin/examples/serve-proxy-fixture "$out/real-binaries/examples/"
-          cp -R extensions/tmt-colab/typescript/app/dist "$out/app-dist"
+          cp -R extensions/tmt-page/typescript/app/dist "$out/app-dist"
           (cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"
           mv "$RUNNER_TEMP/SHA256SUMS" "$out/SHA256SUMS"
       - uses: actions/upload-artifact@v4
@@ -478,7 +478,7 @@ jobs:
     permissions:
       contents: read
     env:
-      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-page/typescript/app/dist
       TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
       # The isolated door runs the verified executables from the shared artifact.
       TMT_REMOTE_BINARY: ${{ github.workspace }}/go/bin/real-binaries/tmt-remote
@@ -517,17 +517,17 @@ jobs:
           (cd "$src" && sha256sum --strict --quiet --check SHA256SUMS)
           # Exactly the listed files arrived: nothing extra rides along unchecked.
           test "$(cd "$src" && find real-binaries app-dist -type f | LC_ALL=C sort)" = "$(cut -c67- "$src/SHA256SUMS" | LC_ALL=C sort)"
-          rm -rf go/bin/real-binaries extensions/tmt-colab/typescript/app/dist
+          rm -rf go/bin/real-binaries extensions/tmt-page/typescript/app/dist
           mkdir -p go/bin
           cp -R "$src/real-binaries" go/bin/real-binaries
-          cp -R "$src/app-dist" extensions/tmt-colab/typescript/app/dist
+          cp -R "$src/app-dist" extensions/tmt-page/typescript/app/dist
           # Artifacts drop the executable bit.
           chmod 0755 go/bin/real-binaries/tmt go/bin/real-binaries/tmt-remote go/bin/real-binaries/tmt-page go/bin/real-binaries/tmt-page-unpackaged-page-store-on go/bin/real-binaries/tmt-page-unpackaged-share go/bin/real-binaries/tmt-remote-unpackaged-network-colab go/bin/real-binaries/examples/provider-script-fixture go/bin/real-binaries/examples/serve-proxy-fixture
       # The share service is behind a build tag (#8980), so it has an executable of its own.
       - name: Run the browser against the real share service
         env:
           COLAB_SHARE_BIN: ${{ github.workspace }}/go/bin/real-binaries/tmt-page-unpackaged-share
-          COLAB_SHARE_APP: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+          COLAB_SHARE_APP: ${{ github.workspace }}/extensions/tmt-page/typescript/app/dist
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match test:share --output "$RUNNER_TEMP/colab-served-results/share-traces"
       # The embedded proof temporarily hides checkout dist, always restoring it on exit.
@@ -546,9 +546,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/colab-served-results"
-          cp -R ../extensions/tmt-colab/typescript/app/dist "$COLAB_SERVE_APP_DIR"
-          mv ../extensions/tmt-colab/typescript/app/dist "$RUNNER_TEMP/colab-served-checkout"
-          trap 'mv "$RUNNER_TEMP/colab-served-checkout" ../extensions/tmt-colab/typescript/app/dist' EXIT
+          cp -R ../extensions/tmt-page/typescript/app/dist "$COLAB_SERVE_APP_DIR"
+          mv ../extensions/tmt-page/typescript/app/dist "$RUNNER_TEMP/colab-served-checkout"
+          trap 'mv "$RUNNER_TEMP/colab-served-checkout" ../extensions/tmt-page/typescript/app/dist' EXIT
           native_specs=(e2e/served.spec.ts e2e/spa-links.spec.ts
             --grep ' served\.spec\.ts | spa-links\.spec\.ts the door serving the TMT app ')
           PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/colab-served-results/list.json" \
@@ -597,7 +597,7 @@ jobs:
     permissions:
       contents: read
     env:
-      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-page/typescript/app/dist
       TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
     steps:
       - name: Record acceptance job start
@@ -634,7 +634,7 @@ jobs:
         run: |
           printf 'pr-head: %s\ntested-merge: %s\n' "$PR_HEAD_SHA" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/colab-acceptance-results/tested-head.txt"
           (cd go/bin/real-binaries && sha256sum tmt tmt-remote tmt-page examples/provider-script-fixture) > "$RUNNER_TEMP/colab-acceptance-results/binaries.sha256"
-          find extensions/tmt-colab/typescript/app/dist -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/colab-acceptance-results/assets.sha256"
+          find extensions/tmt-page/typescript/app/dist -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/colab-acceptance-results/assets.sha256"
       - name: Run this shard of the real-binary suite with one worker
         working-directory: typescript
         shell: bash
@@ -680,7 +680,7 @@ jobs:
     permissions:
       contents: read
     env:
-      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-page/typescript/app/dist
       TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
     steps:
       - uses: actions/checkout@v4

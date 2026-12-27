@@ -2,7 +2,7 @@
 
 Run `tmt page block types` first. Use `tmt page block types --json` as the source of truth
 for the installed version's prop schemas, defaults and minimal insert examples. The command
-reads the [Go block catalog](https://github.com/tmt-ninja/tmt/blob/main/go/internal/colabschema/blocks.go)
+reads the [Go block catalog](https://github.com/tmt-ninja/tmt/blob/main/go/internal/pageschema/blocks.go)
 used for admission.
 
 Create a block page with `tmt page create`. Edit it with `tmt page block`; HTML write and patch
@@ -244,7 +244,7 @@ replacements and batch ops, are refused if the resulting source is empty or fail
 drawability checks. Read the JSON `findings` for the operation, block, source line and reason.
 A refused batch saves none of its changes. `tmt page check` reports the same checks for HTML diagrams.
 Only a browser draw checks Mermaid syntax. The renderer removes styling, directives and links.
-See [Structured pages](https://github.com/tmt-ninja/tmt/blob/main/extensions/tmt-colab/contracts/colab-v1.md#structured-pages-6004)
+See [Structured pages](https://github.com/tmt-ninja/tmt/blob/main/extensions/tmt-page/contracts/colab-v1.md#structured-pages-6004)
 for diagram bounds, chart fields and every block's props.
 
 ## Ops file

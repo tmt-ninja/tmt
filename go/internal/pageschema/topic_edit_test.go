@@ -1,4 +1,4 @@
-package colabschema
+package pageschema
 
 import (
 	"encoding/json"
@@ -10,7 +10,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // inOrder are the blocks of a page as somebody reads them.
@@ -187,7 +187,7 @@ func TestANewTopicHasALongerCode(t *testing.T) {
 func TestAWritersChatOfATopicHasItsOwnID(t *testing.T) {
 	writer, topic := "0f1e2d3c-4b5a-4968-b777-8695a4b3c2d1", "a1b2c3d4-e5f6-4a7b-8c9d-0123456789ab"
 	want := "aeaceee8-aeac-4313-bbea-87b6e1d44b7a"
-	if got := TopicChatID(writer, topic); got != want || !colabmodel.ValidGeneratedID(got) {
+	if got := TopicChatID(writer, topic); got != want || !pagemodel.ValidGeneratedID(got) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 	if got := TopicChatID("somebody", topic); got != "" {

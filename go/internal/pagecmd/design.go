@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -15,11 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagecheck"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 var (
@@ -211,7 +211,7 @@ func (c *command) showDesign(ctx context.Context, space *string, s designSystem,
 			return err
 		}
 		var ok bool
-		raw, ok = colabmodel.Binary(read.Bytes, colabmodel.AttachmentPlaintextBytes)
+		raw, ok = pagemodel.Binary(read.Bytes, pagemodel.AttachmentPlaintextBytes)
 		if !ok {
 			return errDesignInvalid
 		}

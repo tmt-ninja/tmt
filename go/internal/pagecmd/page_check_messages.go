@@ -1,6 +1,6 @@
 // Ported from the Rust page check messages; keep both in step.
 
-package colabcmd
+package pagecmd
 
 // checkMessages is the sentence for each page check reason code. The code is
 // the stable part; this wording may improve.

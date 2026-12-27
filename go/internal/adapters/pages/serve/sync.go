@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 const frameLimit = 64 << 10
@@ -28,7 +28,7 @@ type scope struct {
 }
 type wireCursor struct {
 	Stream    string               `json:"streamId"`
-	Namespace colabstore.Namespace `json:"namespace"`
+	Namespace spacestore.Namespace `json:"namespace"`
 	Seq       string               `json:"seq"`
 	Hash      string               `json:"envelopeHash"`
 }
@@ -77,7 +77,7 @@ type frame struct {
 	Title      string          `json:"title"`
 	File       string          `json:"file"`
 	// batch is the admitted request of a subpage.createBatch, never read from a frame.
-	batch *colabstore.Batch
+	batch *spacestore.Batch
 }
 
 var required = map[string]string{
@@ -96,12 +96,12 @@ var required = map[string]string{
 func parseFrame(raw []byte) (frame, error) {
 	var f frame
 	var fields map[string]json.RawMessage
-	if len(raw) > frameLimit || strict(raw, &f) != nil || json.Unmarshal(raw, &fields) != nil || f.Version != 1 || !colabmodel.ValidGeneratedID(f.Page) || f.Page == colabmodel.SpaceScopePage || !colabmodel.ValidSpaceID(f.Space) {
-		return f, colabstore.ErrInvalid
+	if len(raw) > frameLimit || strict(raw, &f) != nil || json.Unmarshal(raw, &fields) != nil || f.Version != 1 || !pagemodel.ValidGeneratedID(f.Page) || f.Page == pagemodel.SpaceScopePage || !pagemodel.ValidSpaceID(f.Space) {
+		return f, spacestore.ErrInvalid
 	}
 	names, ok := required[f.Type]
 	if !ok {
-		return f, colabstore.ErrInvalid
+		return f, spacestore.ErrInvalid
 	}
 	if _, part := fields["index"]; part && f.Type == "page-change" {
 		names = "index count bytes"
@@ -111,31 +111,31 @@ func parseFrame(raw []byte) (frame, error) {
 	keys := strings.Fields(names)
 	if _, present := fields["hunks"]; present {
 		if f.Type != "save" || len(f.Hunks) == 0 || len(f.Hunks) > 64 {
-			return f, colabstore.ErrInvalid
+			return f, spacestore.ErrInvalid
 		}
 		for _, h := range f.Hunks {
 			if h.OldStart == 0 || h.Old == "" || h.New == nil {
-				return f, colabstore.ErrInvalid
+				return f, spacestore.ErrInvalid
 			}
 		}
 		keys = append(keys, "hunks")
 	}
 	if f.Attachments != nil {
 		if (f.Type != "save" && f.Type != "blocks") || len(f.Hunks) != 0 {
-			return f, colabstore.ErrInvalid
+			return f, spacestore.ErrInvalid
 		}
 		keys = append(keys, "attachments")
 	}
 	if len(fields) != len(keys)+5 {
-		return f, colabstore.ErrInvalid
+		return f, spacestore.ErrInvalid
 	}
 	for _, name := range keys {
 		if v := fields[name]; len(v) == 0 || string(v) == "null" {
-			return f, colabstore.ErrInvalid
+			return f, spacestore.ErrInvalid
 		}
 	}
-	if _, ok := colabmodel.Decimal(f.Epoch, false); !ok {
-		return f, colabstore.ErrInvalid
+	if _, ok := pagemodel.Decimal(f.Epoch, false); !ok {
+		return f, spacestore.ErrInvalid
 	}
 	return f, nil
 }
@@ -169,8 +169,8 @@ type peer struct {
 	mintBatch      bool
 	server         *Server
 	conn           *websocket.Conn
-	device         colabstore.DeviceContext
-	pageRole       colabstore.PageRole
+	device         spacestore.DeviceContext
+	pageRole       spacestore.PageRole
 	scope          scope
 	subscribed     bool
 	catching       bool // under hub, acks belong to the running catchup
@@ -197,17 +197,17 @@ func (p *peer) admit(ctx context.Context, sc scope) error {
 		return err
 	}
 	if p.pageMember() {
-		return p.admitMember(ctx, sc, colabstore.MemberRead)
+		return p.admitMember(ctx, sc, spacestore.MemberRead)
 	}
-	epoch, _ := colabmodel.Decimal(sc.Epoch, false)
+	epoch, _ := pagemodel.Decimal(sc.Epoch, false)
 	return p.server.owner.Store.AdmitDevice(ctx, p.server.owner.Key, p.device, sc.Page, epoch)
 }
 
-func (p *peer) admitMember(ctx context.Context, sc scope, op colabstore.MemberOperation) error {
+func (p *peer) admitMember(ctx context.Context, sc scope, op spacestore.MemberOperation) error {
 	s := p.server
-	epoch, ok := colabmodel.Decimal(sc.Epoch, false)
+	epoch, ok := pagemodel.Decimal(sc.Epoch, false)
 	if !ok || sc.Space != s.Space() || p.lanes.closed.Load() {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	return s.owner.Store.AdmitMember(ctx, s.owner.Key, p.device, sc.Page, epoch, op, p.pageRole)
 }
@@ -227,7 +227,7 @@ func (s *Server) endMemberPeers(memberID, pageID string) {
 // stay on the owner path. An append's actual namespace is checked at commit.
 func (p *peer) admitFrame(ctx context.Context, f frame) error {
 	if p.device.RemoteOwner() && !remoteOwnerFrame(f) {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	if !p.pageMember() {
 		return p.admit(ctx, f.scope)
@@ -237,43 +237,43 @@ func (p *peer) admitFrame(ctx context.Context, f frame) error {
 		return p.admit(ctx, f.scope)
 	case "chunk":
 		if p.partial == nil || p.partial.start.scope != f.scope {
-			return colabstore.ErrDenied
+			return spacestore.ErrDenied
 		}
 		f = p.partial.start
 	}
 	if f.Type == "append" {
 		if p.device.Kind == "cli" {
-			return p.admitMember(ctx, f.scope, colabstore.MemberEdit)
+			return p.admitMember(ctx, f.scope, spacestore.MemberEdit)
 		}
-		return p.admitMember(ctx, f.scope, colabstore.MemberDiscuss)
+		return p.admitMember(ctx, f.scope, spacestore.MemberDiscuss)
 	}
 	if f.Type == "savestatus" || concernsOnePage(f) {
-		return p.admitMember(ctx, f.scope, colabstore.MemberEdit)
+		return p.admitMember(ctx, f.scope, spacestore.MemberEdit)
 	}
-	return colabstore.ErrDenied
+	return spacestore.ErrDenied
 }
 
 // The signed envelope, not an upload's first frame, identifies the stream.
-func (p *peer) admitAppend(ctx context.Context, sc scope, ns colabstore.Namespace) error {
+func (p *peer) admitAppend(ctx context.Context, sc scope, ns spacestore.Namespace) error {
 	if p.device.RemoteOwner() {
 		// Content that this browser signed itself could hold what the closed
 		// list refuses, so the serve writes all of it.
-		if ns != colabstore.Own {
-			return colabstore.ErrDenied
+		if ns != spacestore.Own {
+			return spacestore.ErrDenied
 		}
 		return nil
 	}
 	switch ns {
-	case colabstore.Content:
-		return p.admitMember(ctx, sc, colabstore.MemberEdit)
-	case colabstore.Own:
-		return p.admitMember(ctx, sc, colabstore.MemberDiscuss)
+	case spacestore.Content:
+		return p.admitMember(ctx, sc, spacestore.MemberEdit)
+	case spacestore.Own:
+		return p.admitMember(ctx, sc, spacestore.MemberDiscuss)
 	default:
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 }
 
-func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabstore.DeviceContext) {
+func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device spacestore.DeviceContext) {
 	if r.Method != "GET" || !slices.ContainsFunc(strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ","), func(v string) bool { return strings.TrimSpace(v) == protocol }) {
 		deny(w, 400)
 		return
@@ -290,7 +290,7 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 			return
 		}
 		defer s.releaseReader(reader)
-	} else if !device.Owner || s.owner.Store.AdmitDevice(r.Context(), s.owner.Key, device, colabmodel.SpaceScopePage, 0) != nil {
+	} else if !device.Owner || s.owner.Store.AdmitDevice(r.Context(), s.owner.Key, device, pagemodel.SpaceScopePage, 0) != nil {
 		deny(w, 403)
 		return
 	}
@@ -398,7 +398,7 @@ func (p *peer) send(sc scope, kind string, fields object) error {
 func (p *peer) sendFrame(sc scope, kind string, fields object) error {
 	raw, err := encodeFrame(sc, kind, fields)
 	if err != nil || len(raw) > frameLimit {
-		return colabstore.ErrCapacity
+		return spacestore.ErrCapacity
 	}
 	w := &p.output
 	w.Lock()
@@ -409,7 +409,7 @@ func (p *peer) sendFrame(sc scope, kind string, fields object) error {
 			// updates, with two layers of base64 and per-entry proofs.
 			if len(w.pending) >= 1024 || w.bytes+len(raw) > 12<<20 {
 				p.conn.CloseNow()
-				return colabstore.ErrCapacity
+				return spacestore.ErrCapacity
 			}
 			w.pending = append(w.pending, raw)
 			w.bytes += len(raw)
@@ -432,7 +432,7 @@ func (p *peer) acknowledge() error {
 	w.Lock()
 	defer w.Unlock()
 	if !w.active || w.outstanding == 0 {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	if len(w.pending) == 0 {
 		w.outstanding--
@@ -447,7 +447,7 @@ func (p *peer) acknowledge() error {
 
 func (p *peer) handle(ctx context.Context, f frame) error {
 	s := p.server
-	epoch, _ := colabmodel.Decimal(f.Epoch, false)
+	epoch, _ := pagemodel.Decimal(f.Epoch, false)
 	if p.reader != "" {
 		session, err := s.checkReader(ctx, p.reader, f.scope)
 		if err != nil {
@@ -455,7 +455,7 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		}
 		// Public readers never append, regardless of the envelope encoding.
 		if f.Type == "append" && session.chain == nil {
-			return colabstore.ErrDenied
+			return spacestore.ErrDenied
 		}
 		// Object requests bind a reader context the channel refuses writes for.
 		if f.Type == "object" {
@@ -470,18 +470,18 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		if f.Type == "append" {
 			var value string
 			if json.Unmarshal(f.Envelope, &value) != nil {
-				return colabstore.ErrInvalid
+				return spacestore.ErrInvalid
 			}
-			raw, ok := colabmodel.Binary(value, chunkSize)
+			raw, ok := pagemodel.Binary(value, chunkSize)
 			if !ok {
-				return colabstore.ErrInvalid
+				return spacestore.ErrInvalid
 			}
 			return p.apply(ctx, f, raw)
 		}
 		switch f.Type {
 		case "hello", "subscribe", "ack":
 			if f.Type == "hello" && f.Device != p.reader {
-				return colabstore.ErrDenied
+				return spacestore.ErrDenied
 			}
 			s.hub.Lock()
 			defer s.hub.Unlock()
@@ -491,7 +491,7 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 			}
 			return err
 		}
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	if err := p.admitFrame(ctx, f); err != nil {
 		return err
@@ -505,7 +505,7 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 	switch f.Type {
 	case "usage", "compact":
 		if !s.admit() {
-			return colabstore.ErrDenied
+			return spacestore.ErrDenied
 		}
 		defer s.admitted.Done()
 		s.writer.Lock()
@@ -525,7 +525,7 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 				fields["usage"], err = v.Usage(s.local.ID)
 			} else {
 				s.hub.Lock()
-				fields["report"], err = s.owner.CompactPage(ctx, v, s.local, func(cp colabstore.Envelope) { s.notifyCheckpoint(ctx, cp) })
+				fields["report"], err = s.owner.CompactPage(ctx, v, s.local, func(cp spacestore.Envelope) { s.notifyCheckpoint(ctx, cp) })
 				s.hub.Unlock()
 			}
 		}
@@ -535,7 +535,7 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		return p.send(f.scope, f.Type+"result", fields)
 	case "hello", "subscribe", "ack":
 		if f.Type == "hello" && f.Device != p.device.ID {
-			return colabstore.ErrDenied
+			return spacestore.ErrDenied
 		}
 		s.hub.Lock()
 		defer s.hub.Unlock()
@@ -551,17 +551,17 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		}
 		var value string
 		if json.Unmarshal(payload, &value) == nil {
-			raw, ok := colabmodel.Binary(value, chunkSize)
+			raw, ok := pagemodel.Binary(value, chunkSize)
 			if !ok {
-				return colabstore.ErrInvalid
+				return spacestore.ErrInvalid
 			}
 			return p.apply(ctx, f, raw)
 		}
 		var ref struct {
 			ID string `json:"objectId"`
 		}
-		if strict(payload, &ref) != nil || !colabmodel.ValidObjectID(ref.ID) {
-			return colabstore.ErrInvalid
+		if strict(payload, &ref) != nil || !pagemodel.ValidObjectID(ref.ID) {
+			return spacestore.ErrInvalid
 		}
 		p.partial = &transfer{start: f, id: ref.ID, hash: hash, deadline: time.Now().Add(30 * time.Second)}
 		return nil
@@ -602,12 +602,12 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		return p.saveStatus(ctx, f)
 	case "awareness":
 		if f.Device != p.device.ID || len(f.Data) > 4096 {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 		s.hub.Lock()
 		defer s.hub.Unlock()
 		if p.lanes.closed.Load() || !p.subscribed || p.scope != f.scope {
-			return colabstore.ErrDenied
+			return spacestore.ErrDenied
 		}
 		for q := range s.peers {
 			if q != p && q.subscribed && q.scope == f.scope && q.admit(ctx, f.scope) == nil {
@@ -618,21 +618,21 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		}
 		return nil
 	}
-	return colabstore.ErrInvalid
+	return spacestore.ErrInvalid
 }
 
 func (p *peer) chunk(ctx context.Context, f frame) error {
 	t := p.partial
 	if t == nil || f.Type != "chunk" || t.start.scope != f.scope || t.id != f.ObjectID || t.hash != f.Hash || t.index != f.Index || f.Count <= 0 || f.Index >= f.Count || t.index > 0 && t.count != f.Count || time.Now().After(t.deadline) {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
-	limit := colabmodel.MaxEnvelopeBytes
+	limit := pagemodel.MaxEnvelopeBytes
 	if t.start.Type == "save" {
 		limit = 2 << 20
 	}
-	raw, ok := colabmodel.Binary(f.Bytes, chunkSize)
+	raw, ok := pagemodel.Binary(f.Bytes, chunkSize)
 	if !ok || len(raw) == 0 || f.Count > (limit+chunkSize-1)/chunkSize || len(t.data)+len(raw) > limit || f.Index+1 < f.Count && len(raw) != chunkSize {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	t.data = append(t.data, raw...)
 	t.index++
@@ -644,16 +644,16 @@ func (p *peer) chunk(ctx context.Context, f frame) error {
 	if t.start.Type == "save" {
 		sum := sha256.Sum256(t.data)
 		if hex.EncodeToString(sum[:]) != t.id {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 	} else {
-		obj, err := colabmodel.ParseObjectBytes(t.data)
+		obj, err := pagemodel.ParseObjectBytes(t.data)
 		if err != nil {
 			return err
 		}
 		h, err := obj.Header()
 		if err != nil || h.ObjectID != t.id {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 	}
 	return p.apply(ctx, t.start, t.data)
@@ -669,22 +669,22 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 		// A link session writes as its link device, never as the session.
 		var err error
 		if session, err = p.server.checkReader(ctx, p.reader, f.scope); err != nil || session.chain == nil {
-			return colabstore.ErrDenied
+			return spacestore.ErrDenied
 		}
 		cert, err := session.chain.Certificate()
 		if err != nil {
-			return colabstore.ErrDenied
+			return spacestore.ErrDenied
 		}
 		writer = cert.DeviceID
 	}
 	if f.Stream != writer {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
-	seq, ok := colabmodel.Decimal(f.Seq, false)
+	seq, ok := pagemodel.Decimal(f.Seq, false)
 	if !ok {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
-	obj, err := colabmodel.ParseObjectBytes(raw)
+	obj, err := pagemodel.ParseObjectBytes(raw)
 	if err != nil {
 		return err
 	}
@@ -694,18 +694,18 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 	}
 	hash, err := obj.Hash()
 	if err != nil || encode(hash[:]) != f.Hash {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
-	epoch, _ := colabmodel.Decimal(f.Epoch, false)
-	e := colabstore.Envelope{Stream: colabstore.Stream{Page: f.Page, ID: f.Stream, Epoch: epoch}, Namespace: colabstore.Namespace(h.Context.Namespace), Sequence: seq, Hash: hash, Previous: h.Context.PrevHash, Bytes: raw}
+	epoch, _ := pagemodel.Decimal(f.Epoch, false)
+	e := spacestore.Envelope{Stream: spacestore.Stream{Page: f.Page, ID: f.Stream, Epoch: epoch}, Namespace: spacestore.Namespace(h.Context.Namespace), Sequence: seq, Hash: hash, Previous: h.Context.PrevHash, Bytes: raw}
 	s := p.server
 	if !s.admit() {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	defer s.admitted.Done()
 	checkpoint := h.Context.Kind == "checkpoint"
 	if session != nil && checkpoint {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	settle := false
 	// The owner settles a link's edit requests after the write lock is
@@ -720,11 +720,11 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	if changed, err := s.owner.FreshKey(ctx, f.Page); err != nil || changed {
-		return cmp.Or(err, colabstore.ErrStaleEpoch)
+		return cmp.Or(err, spacestore.ErrStaleEpoch)
 	}
 	s.hub.Lock()
-	var accepted colabstore.Accepted
-	var chain *colabmodel.CertificateChain
+	var accepted spacestore.Accepted
+	var chain *pagemodel.CertificateChain
 	if session != nil {
 		chain = session.chain
 		accepted, err = s.owner.Store.AppendLink(ctx, s.owner.Key, session.chain, e, readerNow())
@@ -741,9 +741,9 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 		s.hub.Unlock()
 		return err
 	}
-	settle = session != nil && accepted == colabstore.New
+	settle = session != nil && accepted == spacestore.New
 	err = p.send(f.scope, "receipt", object{"streamId": f.Stream, "seq": f.Seq, "envelopeHash": f.Hash})
-	if accepted == colabstore.New && !checkpoint {
+	if accepted == spacestore.New && !checkpoint {
 		// A subscriber can predate this writer's registration. Include the
 		// issuer proof admitted with the append, as for CLI publications.
 		rawChain, encodeErr := chain.JSON()
@@ -755,15 +755,15 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 	}
 	// A stored checkpoint is announced to every page socket, never broadcast:
 	// peers hold the updates it covers and only learn its cut.
-	if accepted == colabstore.New && checkpoint {
+	if accepted == spacestore.New && checkpoint {
 		s.announceCheckpoint(ctx, f.scope, f.Stream, e.Namespace, seq)
 	}
 	s.hub.Unlock()
 	// A projection failure cannot undo the durable append. The list
 	// retries missed bindings on its next verified fold.
-	if accepted == colabstore.New && !checkpoint {
+	if accepted == spacestore.New && !checkpoint {
 		if view, readErr := s.owner.Read(ctx, f.Page); readErr == nil {
-			if e.Namespace == colabstore.Own {
+			if e.Namespace == spacestore.Own {
 				_, _ = s.owner.QuestionStates(ctx, view, true)
 			}
 			// This device's changes count toward the page's limit too.
@@ -775,8 +775,8 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 	return err
 }
 
-func (s *Server) broadcast(ctx context.Context, sc scope, e colabstore.Envelope, chains []object) {
-	if e.Namespace == colabstore.Own {
+func (s *Server) broadcast(ctx context.Context, sc scope, e spacestore.Envelope, chains []object) {
+	if e.Namespace == spacestore.Own {
 		s.guestThreadsDue(sc.Page)
 	}
 	s.toPage(ctx, sc, len(e.Bytes), func(ctx context.Context, q *peer) {
@@ -845,7 +845,7 @@ func deliver(send sendFrame, sc scope, kind string, data, entry object, key stri
 		entry[key] = encode(raw)
 		return send(sc, kind, data)
 	}
-	obj, err := colabmodel.ParseObjectBytes(raw)
+	obj, err := pagemodel.ParseObjectBytes(raw)
 	if err != nil {
 		return err
 	}

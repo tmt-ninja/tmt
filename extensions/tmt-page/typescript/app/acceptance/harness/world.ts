@@ -83,7 +83,7 @@ export function resolvePageStoreColab(env = process.env): string {
   const file = path.join(directory, 'tmt-page-unpackaged-page-store-on');
   if (!path.isAbsolute(file) || !fs.existsSync(file))
     throw new Error(
-      `Missing ${file}. Build with: sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-colab/typescript/app/dist go/bin/tmt-page-unpackaged-page-store-on`,
+      `Missing ${file}. Build with: sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-page/typescript/app/dist go/bin/tmt-page-unpackaged-page-store-on`,
     );
   return file;
 }

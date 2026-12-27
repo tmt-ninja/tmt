@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"context"
@@ -15,12 +15,12 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagefile"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagefile"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // attachment runs `attachment attach <page> <file>` or
@@ -58,7 +58,7 @@ func (c *command) attachment(ctx context.Context, args []string) error {
 	case len(rest) == 1:
 		file = rest[0]
 	default:
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	var id string
 	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
@@ -83,8 +83,8 @@ func (c *command) attachment(ctx context.Context, args []string) error {
 	request := map[string]any{"version": 1, "page": id}
 	if file != "" {
 		name := filepath.Base(file)
-		if !colabmodel.ValidAttachmentLabels(name, "application/octet-stream") {
-			return fmt.Errorf("%w: %s is not an attachable file name", colabstore.ErrInvalid, name)
+		if !pagemodel.ValidAttachmentLabels(name, "application/octet-stream") {
+			return fmt.Errorf("%w: %s is not an attachable file name", spacestore.ErrInvalid, name)
 		}
 		source, err := readAttachable(file)
 		if err != nil {
@@ -150,12 +150,12 @@ func readAttachable(path string) ([]byte, error) {
 	if !info.Mode().IsRegular() || !os.SameFile(link, info) {
 		return nil, fmt.Errorf("%w: %s is not a regular file", errInputInvalid, path)
 	}
-	if info.Size() > colabmodel.AttachmentPlaintextBytes {
-		return nil, fmt.Errorf("%w: %s is over the 8 MiB attachment limit", colabstore.ErrCapacity, path)
+	if info.Size() > pagemodel.AttachmentPlaintextBytes {
+		return nil, fmt.Errorf("%w: %s is over the 8 MiB attachment limit", spacestore.ErrCapacity, path)
 	}
-	source, err := io.ReadAll(io.LimitReader(f, colabmodel.AttachmentPlaintextBytes+1))
-	if err == nil && len(source) > colabmodel.AttachmentPlaintextBytes {
-		err = fmt.Errorf("%w: %s is over the 8 MiB attachment limit", colabstore.ErrCapacity, path)
+	source, err := io.ReadAll(io.LimitReader(f, pagemodel.AttachmentPlaintextBytes+1))
+	if err == nil && len(source) > pagemodel.AttachmentPlaintextBytes {
+		err = fmt.Errorf("%w: %s is over the 8 MiB attachment limit", spacestore.ErrCapacity, path)
 	}
 	return source, err
 }
@@ -214,17 +214,17 @@ func (c *command) attachmentRead(ctx context.Context, selector, attachment strin
 			if err != nil {
 				return err
 			}
-			if _, err := colabmodel.ParseAttachmentSelector([]byte(raw)); err != nil {
+			if _, err := pagemodel.ParseAttachmentSelector([]byte(raw)); err != nil {
 				return errInputInvalid
 			}
 			reference = json.RawMessage(raw)
 		default:
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 		args = args[2:]
 	}
 	if len(args) != 0 {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	if (reference == nil) == (attachment == "") || attachment != "" && !attachmentPrefix.MatchString(attachment) {
 		return errInputInvalid
@@ -242,7 +242,7 @@ func (c *command) attachmentRead(ctx context.Context, selector, attachment strin
 	if err := c.post(ctx, serve.AttachReadPath, serve.AttachReadRequest{Version: 1, Page: id, Attachment: attachment, Reference: reference}, &read); err != nil {
 		return err
 	}
-	data, ok := colabmodel.Binary(read.Bytes, colabmodel.AttachmentPlaintextBytes)
+	data, ok := pagemodel.Binary(read.Bytes, pagemodel.AttachmentPlaintextBytes)
 	if !ok {
 		return errors.New("COLAB_OUTCOME_UNKNOWN")
 	}

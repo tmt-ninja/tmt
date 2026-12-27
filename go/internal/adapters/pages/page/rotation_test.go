@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 const rotatedAt = 2000000000000
@@ -23,10 +23,10 @@ func (f *fixture) largeBlocks(t *testing.T) {
 	t.Helper()
 	edit := func(n int, kind, action string, at int, body Object) {
 		t.Helper()
-		e := colabdecoder.ContentEdit{Structured: Object{"kind": kind, "action": action, "body": body, "attribution": Object{"writerId": f.local.ID, "timeMs": json.Number(fmt.Sprint(at))}}}
+		e := pagedecoder.ContentEdit{Structured: Object{"kind": kind, "action": action, "body": body, "attribution": Object{"writerId": f.local.ID, "timeMs": json.Number(fmt.Sprint(at))}}}
 		p, err := f.PrepareContent(t.Context(), f.read(t), f.local, id(n), e)
 		check(t, err)
-		f.commit(t, p, colabstore.New)
+		f.commit(t, p, spacestore.New)
 	}
 	edit(100, "conversion", "page.convert", 100, Object{"convertedAt": json.Number("99")})
 	edit(101, "blocks", "block.batch", 100, Object{"ops": []any{
@@ -57,7 +57,7 @@ func TestEveryRotationCarriesABlockPageOverOneUpdate(t *testing.T) {
 		t.Helper()
 		c, err := f.Store.Catalog(t.Context(), f.Key)
 		check(t, err)
-		n, ok := colabmodel.Decimal(c.Revision, false)
+		n, ok := pagemodel.Decimal(c.Revision, false)
 		if !ok {
 			t.Fatal(c.Revision)
 		}
@@ -67,7 +67,7 @@ func TestEveryRotationCarriesABlockPageOverOneUpdate(t *testing.T) {
 		t.Helper()
 		_, err := f.Transition(t.Context(), f.read(t), id(201), "page.share", Object{"mode": "link"}, nil)
 		check(t, err)
-		_, err = f.ChangeLink(t.Context(), id(202), revision(t, f), "", &colabstore.LinkSpec{ID: id(71), Role: "viewer", Pages: []string{id(1)}, Seed: [32]byte{71}})
+		_, err = f.ChangeLink(t.Context(), id(202), revision(t, f), "", &spacestore.LinkSpec{ID: id(71), Role: "viewer", Pages: []string{id(1)}, Seed: [32]byte{71}})
 		check(t, err)
 	}
 	fresh := func(t *testing.T, f *fixture, _ *View) error {
@@ -123,7 +123,7 @@ func TestEveryRotationCarriesABlockPageOverOneUpdate(t *testing.T) {
 			if err := c.rotate(t, f, before); err == nil || c.prebuilt && !errors.Is(err, ErrBaseline) {
 				t.Fatal("rotation without a baseline", err)
 			}
-			check(t, f.Decoder.SetDeadline(colabdecoder.Deadline))
+			check(t, f.Decoder.SetDeadline(pagedecoder.Deadline))
 			if !same(f.read(t)) {
 				t.Fatal("a failed rotation changed the page")
 			}
@@ -141,9 +141,9 @@ func TestEveryRotationCarriesABlockPageOverOneUpdate(t *testing.T) {
 			if !reflect.DeepEqual(want, got) || !reflect.DeepEqual(before.Content["meta"], after.Content["meta"]) || before.Content["html"] != after.Content["html"] {
 				t.Fatal("the new epoch changed the page")
 			}
-			p, err := f.PrepareContent(t.Context(), after, f.local, id(211), colabdecoder.ContentEdit{Structured: Object{"kind": "blocks", "action": "block.batch", "attribution": Object{"writerId": f.local.ID, "timeMs": json.Number("5")}, "body": Object{"ops": []any{Object{"op": "restore", "id": id(1101)}}}}})
+			p, err := f.PrepareContent(t.Context(), after, f.local, id(211), pagedecoder.ContentEdit{Structured: Object{"kind": "blocks", "action": "block.batch", "attribution": Object{"writerId": f.local.ID, "timeMs": json.Number("5")}, "body": Object{"ops": []any{Object{"op": "restore", "id": id(1101)}}}}})
 			check(t, err)
-			f.commit(t, p, colabstore.New)
+			f.commit(t, p, spacestore.New)
 		})
 	}
 }

@@ -1,6 +1,6 @@
-// Package colabmodel implements Colab's authenticated wire formats.
+// Package pagemodel implements Colab's authenticated wire formats.
 // Callers establish membership and stream authority before opening objects.
-package colabmodel
+package pagemodel
 
 import (
 	"crypto/rand"

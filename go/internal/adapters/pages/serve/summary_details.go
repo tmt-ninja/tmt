@@ -7,9 +7,9 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // summaryDetailsPage names the page of a summary details read, and whether
@@ -29,8 +29,8 @@ func summaryDetailsPage(path string) (string, bool, bool) {
 // was given for. A page whose details this owner cannot derive yet is
 // unavailable, never an empty ready result.
 func (s *Server) summaryDetails(ctx context.Context, id string, bindings bool) (any, error) {
-	if !colabmodel.ValidGeneratedID(id) {
-		return nil, colabstore.ErrInvalid
+	if !pagemodel.ValidGeneratedID(id) {
+		return nil, spacestore.ErrInvalid
 	}
 	c, err := s.Catalog(ctx)
 	if err != nil {
@@ -44,7 +44,7 @@ func (s *Server) summaryDetails(ctx context.Context, id string, bindings bool) (
 		}
 	}
 	if !found || fingerprint == "" {
-		return nil, colabstore.ErrDenied
+		return nil, spacestore.ErrDenied
 	}
 	unavailable := object{"pageId": id, "state": "unavailable"}
 	// A fold reads committed state and never waits behind a write; only a
@@ -125,7 +125,7 @@ func (s *Server) answerBindings(ctx context.Context, v *page.View, states []any)
 			}
 			writer, _ := r["writer"].(string)
 			message, _ := r["id"].(string)
-			form, ok := recorded[colabstore.AnswerKey{Writer: writer, Message: message}]
+			form, ok := recorded[spacestore.AnswerKey{Writer: writer, Message: message}]
 			if writer == "" || message == "" || !ok || len(list) >= 100 {
 				continue
 			}

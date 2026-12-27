@@ -79,7 +79,7 @@ it('draws one focus frame in the design system, the gallery and the Colab and Re
     ...sheets('../src/rich-input/'),
     ...sheets('../src/data-table/'),
     ...sheets('../gallery/'),
-    ...sheets('../../../extensions/tmt-colab/typescript/app/src/'),
+    ...sheets('../../../extensions/tmt-page/typescript/app/src/'),
     ...sheets('../../../extensions/tmt-remote/assets/'),
   ])
     expect(focusProblems(css), name).toEqual([]);

@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 // The contract's outstanding object requests for one peer.
@@ -160,7 +160,7 @@ func (p *peer) run(f frame) (err error) {
 	// A request already in flight can cross RESYNC_REQUIRED. It must
 	// not mutate the page while the client catches up on a new socket.
 	if l.needsHello.Load() && f.Type != "hello" && f.Type != "ack" {
-		err = colabstore.ErrResync
+		err = spacestore.ErrResync
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		err = p.handle(ctx, f)
@@ -174,18 +174,18 @@ func (p *peer) run(f frame) (err error) {
 	}
 	code := "INVALID"
 	switch {
-	case errors.Is(err, colabstore.ErrDenied):
+	case errors.Is(err, spacestore.ErrDenied):
 		code = "DENIED"
-	case errors.Is(err, colabstore.ErrResync):
+	case errors.Is(err, spacestore.ErrResync):
 		l.needsHello.Store(true)
 		code = "RESYNC_REQUIRED"
-	case errors.Is(err, colabstore.ErrStaleEpoch):
+	case errors.Is(err, spacestore.ErrStaleEpoch):
 		code = "STALE_EPOCH"
-	case errors.Is(err, colabstore.ErrConflict):
+	case errors.Is(err, spacestore.ErrConflict):
 		code = "CONFLICT"
-	case errors.Is(err, colabstore.ErrGap):
+	case errors.Is(err, spacestore.ErrGap):
 		code = "GAP"
-	case errors.Is(err, colabstore.ErrCapacity):
+	case errors.Is(err, spacestore.ErrCapacity):
 		code = "CAPACITY"
 	}
 	staleCatchup := code == "STALE_EPOCH" && (f.Type == "hello" || f.Type == "subscribe")

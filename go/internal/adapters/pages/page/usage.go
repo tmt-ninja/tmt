@@ -7,7 +7,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 const gzipLimit = 5_000_000
@@ -70,10 +70,10 @@ func (v *View) Usage(local string) (Usage, error) {
 
 // CompactPage reports each committed pair from the verified post-write
 // snapshot. Later streams can fail independently of an earlier commit.
-func (o *Owner) CompactPage(ctx context.Context, v *View, w Writer, notify func(colabstore.Envelope)) (Object, error) {
+func (o *Owner) CompactPage(ctx context.Context, v *View, w Writer, notify func(spacestore.Envelope)) (Object, error) {
 	a := v.snapshot.Authority
 	if !a.Policy.Writable() || v.snapshot.Frozen {
-		return nil, colabstore.ErrDenied
+		return nil, spacestore.ErrDenied
 	}
 	before, err := v.Usage(w.ID)
 	if err != nil {

@@ -1,4 +1,4 @@
-package colabdecoder
+package pagedecoder
 
 import (
 	"crypto/sha256"

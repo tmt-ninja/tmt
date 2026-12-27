@@ -197,7 +197,7 @@ node typescript/scripts/verify-native-artifact.mjs --product page \
   --manifest /absolute/page-manifest.json \
   --archive /absolute/tmt-page-aarch64-apple-darwin.tar.gz \
   --target aarch64-apple-darwin --app-dir /absolute/expected-page-app \
-  --skills extensions/tmt-colab/skills --version-state /absolute/release-version-state.json \
+  --skills extensions/tmt-page/skills --version-state /absolute/release-version-state.json \
   --notices /absolute/combined-notices.txt --license LICENSE
 ```
 
@@ -290,7 +290,7 @@ kind. Runtime fixture producers transfer it separately.
 [`release-version-injection.mjs`](../../../../typescript/scripts/release-version-injection.mjs)
 captures tracked hashes. Only the selected Go version file may change. Use
 `go/VERSION` for CLI, `go/cmd/tmt-driver-herdr/VERSION` for Herdr and
-`go/internal/<package>/VERSION` for `ops`, `digestcmd`, `remotecmd` and `colabcmd`.
+`go/internal/<package>/VERSION` for `ops`, `digestcmd`, `remotecmd` and `pagecmd`.
 Historical Cargo snapshots allow only the selected manifest version and implied
 local lock entries. Already-versioned reruns require byte-identical inputs.
 Build, assembly, archive and upgrade proofs recheck the contract, including CLI

@@ -1,6 +1,6 @@
 # Layout, state, transitions and admission
 
-The Go packages and the browser app implement [colab-v1](../../../../extensions/tmt-colab/contracts/colab-v1.md),
+The Go packages and the browser app implement [colab-v1](../../../../extensions/tmt-page/contracts/colab-v1.md),
 which owns the DTOs, codes and limits.
 
 ## App and integration ownership
@@ -26,30 +26,30 @@ own parent-admitted thread activation, inline question space, slots and themes.
 [Stream sync and publication](architecture-sync-decoder.md) owns log-anchor and checkpoint
 admission and per-action routing.
 
-[Attachment grammar](../../../../extensions/tmt-colab/contracts/attachment-v1.md)
+[Attachment grammar](../../../../extensions/tmt-page/contracts/attachment-v1.md)
 and colab-v1 own authenticated staging and removal. The mount's object adapter
 joins generation-scoped callbacks, original uploads, committed reads and detached
 history; root-local reads need an established channel. Remote owns backend, quota
 and origin; Colab owns crypto and admission. Snapshot and retained-reference
-persistence remain proposals in the [storage design](../../../../extensions/tmt-colab/contracts/storage-v1-proposal.md).
+persistence remain proposals in the [storage design](../../../../extensions/tmt-page/contracts/storage-v1-proposal.md).
 
 ## Layout
 
-| Path                                                                              | Owns                                                                          |
-| --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `go/internal/colabmodel` and `go/internal/colabschema`                            | Pure codecs, crypto, schema and shared vector checks.                         |
-| `go/internal/colabcmd` and `go/internal/adapters/colab/serve`                     | CLI, app assets, owner-only socket, sync and owner transitions.               |
-| `go/internal/adapters/storage/colabstore` and `go/internal/adapters/colabdecoder` | SQLite store and isolated Yjs operations.                                     |
-| `go/internal/adapters/colab/pageops`                                              | The operations on blocks that every way in uses. Stores nothing.              |
-| `go/internal/adapters/colab/pagemcp`                                              | The MCP tools of a shared page over `pageops.Visit`. Stores nothing.          |
-| `go/internal/adapters/colab/shares`                                               | What this Colab shares, with keys and addresses; client of the service.       |
-| `go/internal/adapters/colab/sharepage`                                            | What a share service does with its pages, wherever it runs. Knows no store.   |
-| `go/internal/adapters/colab/sharehost`                                            | Uploads a hosted share service to its Worker with Wrangler and shuts it down. |
-| `go/internal/adapters/colab/pagefile`                                             | Seals and measures the files of a page.                                       |
-| [Hosted trial](../../../../extensions/tmt-colab/worker/README.md)                 | `go/cmd/tmt-colab/worker` serves pages over `colabstore/objectstore`.         |
-| `go/internal/adapters/colab/pageowner` and `colabstore/pagestore`                 | The owner of each page and its local sealed store.                            |
-| `extensions/tmt-colab/typescript/colab-client`                                    | WebCrypto primitives tested against the shared vectors.                       |
-| `extensions/tmt-colab/typescript/app`                                             | Trusted parent chrome, renderer, fold Worker, writer, Ask and browser tests.  |
+| Path                                                                             | Owns                                                                          |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `go/internal/pagemodel` and `go/internal/pageschema`                             | Pure codecs, crypto, schema and shared vector checks.                         |
+| `go/internal/pagecmd` and `go/internal/adapters/pages/serve`                     | CLI, app assets, owner-only socket, sync and owner transitions.               |
+| `go/internal/adapters/storage/spacestore` and `go/internal/adapters/pagedecoder` | SQLite store and isolated Yjs operations.                                     |
+| `go/internal/adapters/pages/pageops`                                             | The operations on blocks that every way in uses. Stores nothing.              |
+| `go/internal/adapters/pages/pagemcp`                                             | The MCP tools of a shared page over `pageops.Visit`. Stores nothing.          |
+| `go/internal/adapters/pages/shares`                                              | What this Colab shares, with keys and addresses; client of the service.       |
+| `go/internal/adapters/pages/sharepage`                                           | What a share service does with its pages, wherever it runs. Knows no store.   |
+| `go/internal/adapters/pages/sharehost`                                           | Uploads a hosted share service to its Worker with Wrangler and shuts it down. |
+| `go/internal/adapters/pages/pagefile`                                            | Seals and measures the files of a page.                                       |
+| [Hosted trial](../../../../extensions/tmt-page/worker/README.md)                 | `go/cmd/tmt-page/worker` serves pages over `spacestore/objectstore`.          |
+| `go/internal/adapters/pages/pageowner` and `spacestore/pagestore`                | The owner of each page and its local sealed store.                            |
+| `extensions/tmt-page/typescript/colab-client`                                    | WebCrypto primitives tested against the shared vectors.                       |
+| `extensions/tmt-page/typescript/app`                                             | Trusted parent chrome, renderer, fold Worker, writer, Ask and browser tests.  |
 
 ## Native opening and admission
 
@@ -67,13 +67,13 @@ links and reports intent. Neither its render ID nor its messages authenticate a 
 This is a bounded parent-owned exception: same-space navigation requires recent browser user
 activation or trusted confirmation, and outside URLs always require confirmation with the full
 frozen URL. No frame privilege or network policy is widened.
-The [renderer contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#renderer-and-live-anchors)
+The [renderer contract](../../../../extensions/tmt-page/contracts/colab-v1.md#renderer-and-live-anchors)
 owns direct internal activation versus confirmed external/fallback behavior. ReaderApp reuses the
 confirmation owner without receiving same-space app-navigation authority.
 
 Attachment descriptor/selector/publication syntax and asset verification
 live in the native model and client `attachment.ts`, reusing existing crypto.
-[attachment-v1](../../../../extensions/tmt-colab/contracts/attachment-v1.md) owns the bytes.
+[attachment-v1](../../../../extensions/tmt-page/contracts/attachment-v1.md) owns the bytes.
 The app's `FilesSurface` (`files-panel.tsx`) owns the Files drawer and its sibling
 preview/removal dialogs. `FilesUpload` retains the picked-byte draft while the
 one-overlay view switches; `DocumentFiles` remains the typed add/remove owner.
@@ -81,7 +81,7 @@ one-overlay view switches; `DocumentFiles` remains the typed add/remove owner.
 lifetime at trusted activation and drops its display after a disclosure change,
 without replaying the read. Owner and reader hosts share that surface.
 
-The native object channel in `go/internal/adapters/colab/objectchannel` uses
+The native object channel in `go/internal/adapters/pages/objectchannel` uses
 `extobjects/carrier` for the mounted socket generation and Remote calls. Serve
 supplies trusted peer authorization, verified page cuts and writes. Colab never
 opens Remote storage directly. Read-only links take precedence over paired
@@ -91,7 +91,7 @@ Every check of a browser's read reopens the device's admission and the page's cu
 needs the page's fold again only when that revision changed. A page socket runs object requests
 beside its document frames (`serve/lanes.go`), so an answer's receipt does not wait behind images.
 
-Decoding depends only on its input bytes, so `colabdecoder.Owner` remembers its last projections by
+Decoding depends only on its input bytes, so `pagedecoder.Owner` remembers its last projections by
 the digest of their exact input (`memo.go`, at most 64 inputs and 32 MiB of input, in memory only). Every read still loads,
 verifies and decrypts the page's current snapshot; a remembered input saves only the child. A content
 edit was already replayed on the page, so the read after its commit starts no child, and an
@@ -110,10 +110,10 @@ holds the write lock throughout and takes no page lock. The package's tests fail
 of order.
 
 The decoder writes an edit or a record as one update that holds only what that change added and deleted
-(`changeUpdate`, `colabdecoder/canonical.go`). The library's own difference repeats the deletions of the
+(`changeUpdate`, `pagedecoder/canonical.go`). The library's own difference repeats the deletions of the
 whole document, which made every small edit grow with the page's past.
 
-After a start the first read of a page uses its stored copy (`page_views`, `colabstore/page_view.go`):
+After a start the first read of a page uses its stored copy (`page_views`, `spacestore/page_view.go`):
 the same projections, each under the digest of its input, sealed with the page's epoch secret under the
 name of its exact content input and the hash of the decoder program. The copy is derived and never grants access.
 `page.Owner.Read` consults it only after it has loaded, verified and decrypted the current snapshot. A
@@ -124,14 +124,14 @@ update or checkpoint, changes the epoch or deletes the page, so it never outlive
 dropped. A fold inside a store transaction (`foldSnapshot`) uses no copy, because the store has one connection.
 
 Every update a page ever had keeps its row, so an exact retry, a conflicting one and an old position are
-still recognized. Everyday work passes the covered ones by (`colabstore/page_usage.go`): a load starts at
+still recognized. Everyday work passes the covered ones by (`spacestore/page_usage.go`): a load starts at
 the row before the last cut that has a checkpoint in both namespaces, a prune visits only rows that still
 have their bytes, and the page's limits read one counter row (`page_usage`). SQL triggers keep the
 counters, so a build that does not know them keeps them right. A process counts a page's rows itself at its
 first write, and the idle cleanup does so again. That count decides, corrects the counters and logs a
 difference; wrong counters never refuse or admit a write.
 
-Neither table is a schema step (`colabstore/page_view.sql`, `page_usage.sql`). A serve or a stopped write
+Neither table is a schema step (`spacestore/page_view.sql`, `page_usage.sql`). A serve or a stopped write
 adds each with its triggers and indexes, all or nothing, when it opens the space; a space without them is
 decoded and counted. Other builds ignore the tables, and the triggers work in them too. Derived data
 belongs there. Raise `SchemaVersion` only for data that every build must understand: stopped commands
@@ -139,7 +139,7 @@ refuse an older space until a serve has migrated it, and the previous release re
 Colab upgrade proof (read, write, roll back) cannot pass across a step.
 
 The local CLI reads attachments through the serve's owner-only attachment route
-in `go/internal/adapters/colab/serve`. Reads require an established object channel.
+in `go/internal/adapters/pages/serve`. Reads require an established object channel.
 They recheck current authority and exact authenticated references, and verify
 range order and raw digests before Colab asset crypto. Native attach, rekey,
 deletion and retention use the same object channel. The attachment contract owns
@@ -148,19 +148,19 @@ remain display-only and do not acquire current read or write authority.
 
 ## Page markup check
 
-`go/internal/adapters/colab/pagecheck` owns the native parser and rules. The CLI
-adapts it in `go/internal/colabcmd/page_check.go`. The browser `questions.ts` owns
+`go/internal/adapters/pages/pagecheck` owns the native parser and rules. The CLI
+adapts it in `go/internal/pagecmd/page_check.go`. The browser `questions.ts` owns
 the matching question, group, review-section and reading-anchor projection.
 Both run `contracts/vectors/page-markup-v1.json`: the Go `TestPageMarkupVectors`
 and the app's `e2e/question-vectors.spec.ts`. Update rules, vectors and contract
 codes together.
 
-`go/internal/adapters/colab/page/questions.go` owns native question and answer
+`go/internal/adapters/pages/page/questions.go` owns native question and answer
 projection. The Go schema owns template mark validation and the serve resolves
 templates. `metadata-dialogs.tsx` owns the selection and refusal lifetime, and
 `question-registry-view.tsx` shares read-only rows with Reader Info. Verified
 registry and answer projections supply current values. See [page chrome](page-chrome.md)
-and the [question metadata contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#question-metadata-5052).
+and the [question metadata contract](../../../../extensions/tmt-page/contracts/colab-v1.md#question-metadata-5052).
 
 ## App build entries
 
@@ -170,7 +170,7 @@ The app build emits its main entry plus two public standalone entries (`vp build
 - `assets/recovery.js` uses the tab's bounded SDK recovery for private guidance.
 - The read-only reader (`public/reader.html` served at `/read`, `src/reader-main.tsx`) builds as fixed-name
   `assets/reader.js`, `reader.css` and `reader-fold.js` (the decoder worker), so the native allowlist
-  `publicAsset` in `go/internal/adapters/colab/serve/assets.go` is exact. Add a file to the reader entry only together with that list,
+  `publicAsset` in `go/internal/adapters/pages/serve/assets.go` is exact. Add a file to the reader entry only together with that list,
   the contract's anonymous-asset sentence and `served.spec.ts`.
 
 The native `/assets/chrome.css` token/header stylesheet also remains available without
@@ -202,11 +202,11 @@ the existing inline placeholder for its placement anchor and the bounded after
 spacer for its complete trusted height. Authored nodes stay in the canonical
 quote text map. `open(id)` selects and opens a question without publishing.
 The render-bound shapes and publication rules live in
-[Answer blocks](../../../../extensions/tmt-colab/contracts/colab-v1.md#answer-blocks).
+[Answer blocks](../../../../extensions/tmt-page/contracts/colab-v1.md#answer-blocks).
 
 Review sections ride the same renderer handshake and slot batch: `review-layer.tsx` draws the
 parent bands and `review-actions.ts` publishes the explicit actions through the existing thread,
-Ask and status owners; see [Review sections](../../../../extensions/tmt-colab/contracts/colab-v1.md#review-sections).
+Ask and status owners; see [Review sections](../../../../extensions/tmt-page/contracts/colab-v1.md#review-sections).
 Recommended-reading metadata uses the same inert parser and shared check vectors. `reading.ts`
 projects person read state from ordinary verified thread records (the frame and the native page checker locate a reading's heading thread by its quote alone once nearby edits drift its stored context, #5841); `reading-layer.tsx` reuses the shared NeedsYouBar and exposes its ordered read projection and
 cosmetic navigation; `reading-actions.ts` records
@@ -297,13 +297,13 @@ to the draft, never stored or sent. The discussion contract below owns the refer
 codes. The page-owned `creator-default.tsx` preference
 shares metadata-first defaults across composers independently of directory loading
 or presence; existing and deliberately edited drafts take precedence. `pageOwner`
-(`question-registry.ts`) and `PageOwner` (`colabschema/owner.go`) are the one rule for who that is.
+(`question-registry.ts`) and `PageOwner` (`pageschema/owner.go`) are the one rule for who that is.
 Mention-node
 provenance is editing-only. The encrypted v1 draft format accepts pending agent-only
 references and existing paired records, and restores mentions as manual.
 `message-recipient.ts` resolves exact typed names
 and distinct UUID pairs for presentation only; LiveAsk re-admits each frozen Ask.
-The [browser discussion contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#inline-annotation-conversations-1587)
+The [browser discussion contract](../../../../extensions/tmt-page/contracts/colab-v1.md#inline-annotation-conversations-1587)
 owns the default recipient, typed/picked binding, eight-recipient fan-out, offline
 handling and recipient failure rules. `conversationAsks` owns comment/Ask association
 and captured conversation (a batch Ask is associated with every question thread it covers,
@@ -618,33 +618,33 @@ group and socket after stop.
   seconds (`store::BUSY`) for another connection. `Keyring` publishes the owner seed create-only; an existing wrong-length key
   fails closed (`COLAB_KEY_INVALID`) and is never replaced. The seed never leaves
   `Keyring`; callers ask it to sign or seal.
-- Storage and ownership each have one place, so either can be replaced later: only `colabstore` and its
+- Storage and ownership each have one place, so either can be replaced later: only `spacestore` and its
   `pagestore` use SQL, and only `openOwner` and `openPages` (`serve/server.go`) open them, after
   `AcquireServeLock`. `serve/page_switch.go` has the owner's switch and the stop rule, `serve/backup.go` the copy of a
-  space, and `sqliteopen.Hold` keeps a database at one moment while it is written. `go/internal/archtest` guards both, and the [contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#one-owner-and-stored-changes-8101)
-  states what a replacement must keep. The owner takes a `pageowner.Store`. The owner and store exchange `colabpage` records.
+  space, and `sqliteopen.Hold` keeps a database at one moment while it is written. `go/internal/archtest` guards both, and the [contract](../../../../extensions/tmt-page/contracts/colab-v1.md#one-owner-and-stored-changes-8101)
+  states what a replacement must keep. The owner takes a `pageowner.Store`. The owner and store exchange `pagerecord` records.
   Each load hands the owner a handle valid only for that store and page until the next load.
   The local `page.Pages` keeps the SQLite store for backup, guests and addresses. With no `Space` the owner
   has no write-back. Each store runs `go/test/colabpages/storetest.Run` with its own fixture. A server
-  database would take `colabstore`'s place and file storage the place of Remote's attachment files. Several
+  database would take `spacestore`'s place and file storage the place of Remote's attachment files. Several
   serves on one database would need a lease with a number that grows with each owner, checked by the store
   inside every write transaction, so that a serve that lost the lease cannot write (#8232).
 - A share service has a page store and no `space.db`, Remote, devices or agents. `sharepage` has its rules and compiles for WebAssembly; its store
   also runs `storetest.RunBeside`, for addresses and comments. `serve/share_service.go`
   opens and runs it, `share_door.go` and `share_owner.go` are all it answers, `share_store.go` has its folder and files, and
   `pagestore/addresses.go` its addresses. Its browsers use the connection of Remote's guests (`serve/guest.go`). The command
-  exists only in a build with the tag `colabshare`. The [contract](../../../../extensions/tmt-colab/contracts/share-service-v1.md) has the behavior.
-- **The page store is off until the owner moves all block pages.** Under the serve lock, `serve/page_move.go` backs up the space and publishes one settings marker after verification in either direction. Its rules are in `colabschema` (`delta.go`, `page_change.go`,
+  exists only in a build with the tag `colabshare`. The [contract](../../../../extensions/tmt-page/contracts/share-service-v1.md) has the behavior.
+- **The page store is off until the owner moves all block pages.** Under the serve lock, `serve/page_move.go` backs up the space and publishes one settings marker after verification in either direction. Its rules are in `pageschema` (`delta.go`, `page_change.go`,
   `page_trash.go`), its owner in `pageowner`, its tables and key in `pagestore`; the
-  [contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#the-page-store-8101) has the behavior.
+  [contract](../../../../extensions/tmt-page/contracts/colab-v1.md#the-page-store-8101) has the behavior.
   `page.Owner.Read` lets `pageowner.Set` follow `space.db` and compare. `page/write_back.go` takes typed text
-  back to `space.db`, `colabstore/unwritten.go` keeps the mark, and `serve/page_store.go` decides when:
+  back to `space.db`, `spacestore/unwritten.go` keeps the mark, and `serve/page_store.go` decides when:
   anything that reads or writes `space.db` content past `page.Owner` calls `pause` or `settleLocal` first.
   Tabs come in through `serve/page_sync.go`. In the browser `page-change.ts` has the rules,
   `page-channel.ts` the page across connections, and `block-text-sync.ts` the text being typed.
   `pageowner.ForTests` has every
   page come in, and `archtest` refuses a program that sets it. `go/test/colabpages` runs the `page`, `serve` and
-  `colabcmd` tests twice, off and on: a test there must hold for both, and a child process it starts gets
+  `pagecmd` tests twice, off and on: a test there must hold for both, and a child process it starts gets
   `colabpages.Env()`.
 - `space.db` schemas are append-only (the store schema): 1 ciphertext (pages, streams,
   receipts, checkpoints), 2 owner authority (membership log, recipients, devices, epoch
@@ -662,7 +662,7 @@ group and socket after stop.
   read-only connection while migration retains its writer reservation, with no raw source-file opens;
   the snapshot retains schema and row data while SQLite owns its header cache/change counters;
   the store has a rollback journal, and a serve turns the write-ahead log on (`UseLog`) until `Close`:
-  [what is on the disk](../../../../extensions/tmt-colab/contracts/colab-v1.md#what-is-on-the-disk)) and, for a newer store, naming the newest copy this
+  [what is on the disk](../../../../extensions/tmt-page/contracts/colab-v1.md#what-is-on-the-disk)) and, for a newer store, naming the newest copy this
   build can open in the `COLAB_STORE_NEWER` message (`schema::copies`; contract: Copy before a migration).
   `Store::read` and `Store::write_existing` open only
   existing 0600 state owned by the user, create nothing and never migrate;
@@ -807,7 +807,7 @@ group and socket after stop.
   `attach_to_catalog` adds them as `title` newest page first while the reply stays within
   `DISCOVERY_BYTES`; mounted `spaceHome` shows that title instead of the browser's hint.
 - Revocation arrives as a revision-ordered device event and commits one short transaction
-  (`colabstore/ended.go`); the statement and the pages' new keys follow as the contract's
+  (`spacestore/ended.go`); the statement and the pages' new keys follow as the contract's
   "Ending access" says. Every writer calls `Owner.FreshKey` or `ReadToWrite` before it reads the
   page it writes, and the store refuses one that did not (`ErrKeyDue`). Equal or older events and already-revoked
   devices write nothing and close no tunnel.
@@ -1097,7 +1097,7 @@ changed scope, a second stale head and unknown outcomes never rebuild (colab-v1 
   own append does not invalidate its base. Schema 19 retains the first terminal save result with
   the decision; owner-authenticated `edit-result` own records transport it to the local share-link
   reader. Recovery uses the same operation journal before reevaluating a target and republishes
-  only a lost receipt. Source-request behavior is unchanged. The [contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#editor-metadata-requests-5195-a-5256)
+  only a lost receipt. Source-request behavior is unchanged. The [contract](../../../../extensions/tmt-page/contracts/colab-v1.md#editor-metadata-requests-5195-a-5256)
   owns fields, identity refusals, provenance and replay rules. `link-metadata.ts` builds requests
   and retains their receipt observations and UI status across dialog closure, UI recovery and
   same-epoch reconnects;

@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"context"
@@ -10,10 +10,10 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -35,11 +35,11 @@ func (c *command) template(ctx context.Context, args []string) error {
 		return c.saveTemplate(ctx, args[1], args[2:])
 	}
 	if len(args) < 1 || len(args) > 2 {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	if len(args) == 1 {
 		if args[0] != "ls" && args[0] != "list" && args[0] != "default" {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 		listing, err := serve.ListTemplates(ctx, c.root, c.exe)
 		if err != nil {
@@ -66,7 +66,7 @@ func (c *command) template(ctx context.Context, args []string) error {
 		selector = "starter"
 	}
 	if action != "default" && action != "remove" || selector == "" || strings.HasPrefix(selector, "-") {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	row, err := serve.FindTemplate(ctx, c.root, c.exe, selector)
 	if err != nil {
@@ -81,12 +81,12 @@ func (c *command) template(ctx context.Context, args []string) error {
 	if row.ID == "" {
 		return errors.New("COLAB_TEMPLATE_BUILT_IN")
 	}
-	out, err := serve.Edit(ctx, c.root, c.exe, row.ID, newID(), func(v *page.View) (colabdecoder.ContentEdit, error) {
+	out, err := serve.Edit(ctx, c.root, c.exe, row.ID, newID(), func(v *page.View) (pagedecoder.ContentEdit, error) {
 		mark, err := v.Template()
 		if err != nil || mark.Name != row.Name {
-			return colabdecoder.ContentEdit{}, errors.New("COLAB_TEMPLATE_UNKNOWN")
+			return pagedecoder.ContentEdit{}, errors.New("COLAB_TEMPLATE_UNKNOWN")
 		}
-		return colabdecoder.ContentEdit{Structured: object{"kind": "template", "action": "template.clear", "body": object{}}}, nil
+		return pagedecoder.ContentEdit{Structured: object{"kind": "template", "action": "template.clear", "body": object{}}}, nil
 	})
 	if err != nil {
 		return err

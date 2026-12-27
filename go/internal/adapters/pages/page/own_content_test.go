@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
 )
 
 // Only content that one writer wrote and signed is decoded in the process that
@@ -18,7 +18,7 @@ func TestOnlyAWritersOwnContentIsEditedWithoutAChild(t *testing.T) {
 	exe, err := os.Executable()
 	check(t, err)
 	check(t, os.WriteFile(program, []byte(fmt.Sprintf("#!/bin/sh\n: > '%s'\nexec '%s' \"$@\"\n", ran, exe)), 0o700))
-	f.Decoder, err = colabdecoder.NewOwner(program)
+	f.Decoder, err = pagedecoder.NewOwner(program)
 	check(t, err)
 	mine := id(5)
 	check(t, f.Create(t.Context(), mine, f.local, Object{"html": "first", "meta": Object{"title": "Mine"}}))
@@ -32,7 +32,7 @@ func TestOnlyAWritersOwnContentIsEditedWithoutAChild(t *testing.T) {
 		if err := os.Remove(ran); err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
-		p, err := f.PrepareContent(t.Context(), v, w, id(op), colabdecoder.ContentEdit{Source: source})
+		p, err := f.PrepareContent(t.Context(), v, w, id(op), pagedecoder.ContentEdit{Source: source})
 		check(t, err)
 		_, err = os.Stat(ran)
 		here = os.IsNotExist(err)

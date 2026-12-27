@@ -9,14 +9,14 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
-func (s *Server) storage(ctx context.Context, w http.ResponseWriter, body []byte, reclaim, private bool, device colabstore.DeviceContext) {
+func (s *Server) storage(ctx context.Context, w http.ResponseWriter, body []byte, reclaim, private bool, device spacestore.DeviceContext) {
 	usage := s.storageLocked(ctx, w, body, reclaim, private, device)
 	if usage != nil {
 		s.addAttachmentUsage(ctx, usage)
@@ -24,13 +24,13 @@ func (s *Server) storage(ctx context.Context, w http.ResponseWriter, body []byte
 	}
 }
 
-func (s *Server) storageLocked(ctx context.Context, w http.ResponseWriter, body []byte, reclaim, private bool, device colabstore.DeviceContext) *colabstore.Usage {
+func (s *Server) storageLocked(ctx context.Context, w http.ResponseWriter, body []byte, reclaim, private bool, device spacestore.DeviceContext) *spacestore.Usage {
 	// The combine budget includes waiting for the writer. Recheck admission
 	// under the same lock that protects policy and the resulting cuts.
-	until := time.Now().Add(4 * colabdecoder.Deadline)
+	until := time.Now().Add(4 * pagedecoder.Deadline)
 	s.writer.Lock()
 	defer s.writer.Unlock()
-	if !private && (!device.Owner || s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, colabmodel.SpaceScopePage, 0) != nil) {
+	if !private && (!device.Owner || s.owner.Store.AdmitDevice(ctx, s.owner.Key, device, pagemodel.SpaceScopePage, 0) != nil) {
 		deny(w, 403)
 		return nil
 	}
@@ -40,7 +40,7 @@ func (s *Server) storageLocked(ctx context.Context, w http.ResponseWriter, body 
 		DryRun  *bool  `json:"dryRun"`
 	}
 	req.DryRun = new(bool) // Omitted means false. An explicit null must never authorize a write.
-	if strict(body, &req) != nil || req.DryRun == nil || req.Version != 1 || !colabmodel.ValidGeneratedID(req.Page) {
+	if strict(body, &req) != nil || req.DryRun == nil || req.Version != 1 || !pagemodel.ValidGeneratedID(req.Page) {
 		deny(w, 400)
 		return nil
 	}
@@ -86,11 +86,11 @@ type CleanupPage struct {
 	Version  int              `json:"version"`
 }
 
-func cleanupEstimate(usage *colabstore.Usage, dry bool) CleanupPage {
+func cleanupEstimate(usage *spacestore.Usage, dry bool) CleanupPage {
 	return CleanupPage{Version: 1, Page: usage.Page, DryRun: dry, Freeable: usage.Freeable, Freed: CleanupBytes{History: new(int64)}, Kept: []string{"comments", "threads", "archive"}, Skipped: usage.Skipped}
 }
 
-func (s *Server) combineStorage(ctx context.Context, usage *colabstore.Usage, v *page.View, report *CleanupPage, until time.Time) {
+func (s *Server) combineStorage(ctx context.Context, usage *spacestore.Usage, v *page.View, report *CleanupPage, until time.Time) {
 	if usage.Skipped == nil {
 		// Never discard history here. Merge only admitted owner streams and
 		// announce each durable pair just like the explicit compact operation.
@@ -128,7 +128,7 @@ func (s *Server) combineStorage(ctx context.Context, usage *colabstore.Usage, v 
 }
 
 // Optional Remote reads happen after the writer lock is released.
-func (s *Server) addAttachmentUsage(ctx context.Context, u *colabstore.Usage) {
+func (s *Server) addAttachmentUsage(ctx context.Context, u *spacestore.Usage) {
 	client, _ := s.objects.Current()
 	if client == nil {
 		return
@@ -155,11 +155,11 @@ type StorageReport struct {
 	Space   string              `json:"space"`
 	Bytes   int64               `json:"dbBytes"`
 	Free    int64               `json:"dbFreeBytes"`
-	Pages   []*colabstore.Usage `json:"pages"`
+	Pages   []*spacestore.Usage `json:"pages"`
 }
 
 func ReadStorage(ctx context.Context, root, exe string) (StorageReport, error) {
-	report := StorageReport{Version: 1, Pages: []*colabstore.Usage{}}
+	report := StorageReport{Version: 1, Pages: []*spacestore.Usage{}}
 	err := ReadLocal(ctx, root, exe, func(o *page.Owner) error {
 		space, pages, err := storagePages(ctx, o)
 		if err != nil {
@@ -184,7 +184,7 @@ func ReadStorage(ctx context.Context, root, exe string) (StorageReport, error) {
 		if errors.Is(err, ErrNotServing) || budget.Err() != nil {
 			break
 		}
-		var remote colabstore.Usage
+		var remote spacestore.Usage
 		if err == nil && code == 200 && strict(raw, &remote) == nil && remote.Page == u.Page {
 			u.Attachments, u.Unused, u.RemoveAt = remote.Attachments, remote.Unused, remote.RemoveAt
 			measureTotal(u)
@@ -193,7 +193,7 @@ func ReadStorage(ctx context.Context, root, exe string) (StorageReport, error) {
 	return report, ctx.Err()
 }
 
-func measureTotal(u *colabstore.Usage) {
+func measureTotal(u *spacestore.Usage) {
 	if u.Attachments == nil {
 		return
 	}
@@ -207,7 +207,7 @@ func measureTotal(u *colabstore.Usage) {
 	u.Total = &total
 }
 
-func storagePage(ctx context.Context, o *page.Owner, id string) (*colabstore.Usage, *page.View, error) {
+func storagePage(ctx context.Context, o *page.Owner, id string) (*spacestore.Usage, *page.View, error) {
 	u, err := o.Store.Usage(ctx, o.Key, id)
 	if err != nil || u.Skipped != nil && *u.Skipped == "archived" {
 		return u, nil, err
@@ -220,18 +220,18 @@ func storagePage(ctx context.Context, o *page.Owner, id string) (*colabstore.Usa
 	return u, v, nil
 }
 
-func nameUsage(u *colabstore.Usage, v *page.View) {
+func nameUsage(u *spacestore.Usage, v *page.View) {
 	meta, _ := v.Content["meta"].(object)
 	title, _ := meta["title"].(string)
 	u.Title = &title
 }
 
 // storagePages measures every page as the space was at one moment.
-func storagePages(ctx context.Context, o *page.Owner) (string, []*colabstore.Usage, error) {
+func storagePages(ctx context.Context, o *page.Owner) (string, []*spacestore.Usage, error) {
 	var space string
-	pages := []*colabstore.Usage{}
-	snapshots := []*colabstore.PageSnapshot{}
-	err := o.Store.Consistent(ctx, o.Key, func(r *colabstore.Reading) error {
+	pages := []*spacestore.Usage{}
+	snapshots := []*spacestore.PageSnapshot{}
+	err := o.Store.Consistent(ctx, o.Key, func(r *spacestore.Reading) error {
 		catalog, err := r.Catalog(ctx)
 		if err != nil {
 			return err
@@ -294,7 +294,7 @@ func Cleanup(ctx context.Context, root, exe string, ids []string) ([]CleanupPage
 				return pages, err
 			}
 			item := cleanupEstimate(u, false)
-			s.combineStorage(ctx, u, v, &item, time.Now().Add(4*colabdecoder.Deadline))
+			s.combineStorage(ctx, u, v, &item, time.Now().Add(4*pagedecoder.Deadline))
 			pages = append(pages, item)
 			if item.Error != nil {
 				return pages, nil
@@ -303,7 +303,7 @@ func Cleanup(ctx context.Context, root, exe string, ids []string) ([]CleanupPage
 		s.owner.Store.ReclaimFreePages(ctx)
 		return pages, nil
 	}
-	if !errors.Is(err, colabstore.ErrAlreadyServing) {
+	if !errors.Is(err, spacestore.ErrAlreadyServing) {
 		return pages, err
 	}
 	for _, id := range ids {
@@ -352,10 +352,10 @@ func PreviewCleanup(ctx context.Context, root, exe, id string, source *string) (
 		if err != nil {
 			return err
 		}
-		var u *colabstore.Usage
-		var snapshot *colabstore.PageSnapshot
-		var stored colabstore.StoredHistory
-		err = o.Store.Consistent(ctx, o.Key, func(read *colabstore.Reading) error {
+		var u *spacestore.Usage
+		var snapshot *spacestore.PageSnapshot
+		var stored spacestore.StoredHistory
+		err = o.Store.Consistent(ctx, o.Key, func(read *spacestore.Reading) error {
 			if u, snapshot, err = read.Usage(ctx, id); err != nil {
 				return err
 			}

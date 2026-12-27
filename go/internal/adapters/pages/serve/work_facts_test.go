@@ -3,7 +3,7 @@ package serve
 import (
 	"crypto/ed25519"
 	"encoding/json"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagecheck"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 func TestWorkFactsLocalStatusAndQuestionPrecedence(t *testing.T) {
@@ -24,7 +24,7 @@ func TestWorkFactsLocalStatusAndQuestionPrecedence(t *testing.T) {
 	sign := ed25519.NewKeyFromSeed(seed[:])
 	raw := wire(t, object{"pageId": newPageID(f.Space(), id(60)), "title": "Empty parent"})
 	now := uint64(time.Now().UnixMilli())
-	r := colabmodel.ManagementRequest{Space: f.Space(), Page: colabmodel.SpaceScopePage, OperationID: id(60), Operation: "page.new", Payload: raw, SenderDevice: id(2), IssuedAt: now, ExpiresAt: now + 60_000}
+	r := pagemodel.ManagementRequest{Space: f.Space(), Page: pagemodel.SpaceScopePage, OperationID: id(60), Operation: "page.new", Payload: raw, SenderDevice: id(2), IssuedAt: now, ExpiresAt: now + 60_000}
 	input, err := r.Encode()
 	must(t, err)
 	f.request(t, "POST", BrowserManagementPath, wire(t, object{"request": encode(input), "payload": encode(raw), "signature": encode(ed25519.Sign(sign, input))}), device(t, 2), 200)
@@ -36,8 +36,8 @@ func TestWorkFactsLocalStatusAndQuestionPrecedence(t *testing.T) {
 		return out
 	}
 	edit := func(op string, ops ...any) {
-		_, err := Edit(t.Context(), f.root, f.Server.exe, blocks, op, func(*page.View) (colabdecoder.ContentEdit, error) {
-			return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
+		_, err := Edit(t.Context(), f.root, f.Server.exe, blocks, op, func(*page.View) (pagedecoder.ContentEdit, error) {
+			return pagedecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
 		})
 		must(t, err)
 	}

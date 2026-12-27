@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	model "github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	wire "github.com/tmt-ninja/tmt/go/internal/extobjects"
+	model "github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 const transferID = "11111111-1111-4111-8111-111111111111"
@@ -32,7 +32,7 @@ type vector struct {
 
 func vectors(t *testing.T) []vector {
 	t.Helper()
-	raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/attachment-v1.json")
+	raw, err := os.ReadFile("../../../../../extensions/tmt-page/contracts/vectors/attachment-v1.json")
 	check(t, err)
 	var corpus struct {
 		Secret, PublicKey, Plaintext string

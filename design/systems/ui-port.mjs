@@ -3,7 +3,7 @@
 // same element and class structure as the ui component, so a port cannot drift from its source.
 import { createRequire } from 'node:module';
 
-const app = createRequire(new URL('../../extensions/tmt-colab/typescript/app/package.json', import.meta.url));
+const app = createRequire(new URL('../../extensions/tmt-page/typescript/app/package.json', import.meta.url));
 
 /**
  * The classes a port draws with, taken from the ui component it ports. The root's classes for every

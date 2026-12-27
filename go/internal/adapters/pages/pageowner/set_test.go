@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // follower is a set that follows a page, with what it reported.
@@ -242,7 +242,7 @@ func TestUnusedPagesAreClosed(t *testing.T) {
 
 // A page with everything the rules know goes in and out as it was.
 func TestTheSetKeepsEveryKindOfBlock(t *testing.T) {
-	raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/blocks-v1.json")
+	raw, err := os.ReadFile("../../../../../extensions/tmt-page/contracts/vectors/blocks-v1.json")
 	must(t, err)
 	var corpus struct {
 		Valid []struct {
@@ -254,7 +254,7 @@ func TestTheSetKeepsEveryKindOfBlock(t *testing.T) {
 	f := newFollower(t)
 	f.at = time.UnixMilli(1) // before any of their times
 	for _, c := range corpus.Valid {
-		if colabschema.ValidateBlocks(c.Blocks) != nil {
+		if pageschema.ValidateBlocks(c.Blocks) != nil {
 			t.Fatal(c.Name)
 		}
 		if got := f.follow(content(c.Blocks)); !sameJSON(t, got, content(c.Blocks)) || len(f.reports) > 0 {

@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
 )
 
 func decoded(t *testing.T, raw []byte) (out object) {
@@ -168,7 +168,7 @@ func TestBackupAndPageStoreCommands(t *testing.T) {
 // A space that people used before November 2026 can be backed up and edited (#8424).
 func TestBackupOfAnOldSpace(t *testing.T) {
 	c, run := testLocalCommand(t)
-	recorded := filepath.Join("..", "adapters", "colab", "page", "testdata", "october-store")
+	recorded := filepath.Join("..", "adapters", "pages", "page", "testdata", "october-store")
 	file, err := os.Open(filepath.Join(recorded, "space-30.db.gz"))
 	if err != nil {
 		t.Fatal(err)

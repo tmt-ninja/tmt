@@ -15,13 +15,13 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // BrowserManagementPath takes management requests a paired owner browser
@@ -32,7 +32,7 @@ var errExpired = errors.New("EXPIRED")
 
 // browserManage verifies the sender, signature and validity window, then
 // applies the operation through the same owner path as a local request.
-func (s *Server) browserManage(ctx context.Context, w http.ResponseWriter, device colabstore.DeviceContext, body []byte) {
+func (s *Server) browserManage(ctx context.Context, w http.ResponseWriter, device spacestore.DeviceContext, body []byte) {
 	out, err := func() (any, error) {
 		var env struct {
 			Request   string `json:"request"`
@@ -40,27 +40,27 @@ func (s *Server) browserManage(ctx context.Context, w http.ResponseWriter, devic
 			Signature string `json:"signature"`
 		}
 		if strict(body, &env) != nil {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
-		request, okRequest := colabmodel.Binary(env.Request, 1024)
-		payload, okPayload := colabmodel.Binary(env.Payload, 16<<10)
-		signature, okSignature := colabmodel.Binary(env.Signature, 64)
+		request, okRequest := pagemodel.Binary(env.Request, 1024)
+		payload, okPayload := pagemodel.Binary(env.Payload, 16<<10)
+		signature, okSignature := pagemodel.Binary(env.Signature, 64)
 		if !okRequest || !okPayload || !okSignature || len(signature) != 64 {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
-		r, err := colabmodel.DecodeManagement(request, payload)
+		r, err := pagemodel.DecodeManagement(request, payload)
 		if err != nil {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		if r.Space != s.Space() || r.SenderDevice != device.ID {
-			return nil, colabstore.ErrDenied
+			return nil, spacestore.ErrDenied
 		}
 		signer, err := s.owner.Store.ManagementSigner(ctx, s.owner.Key, device)
 		if err != nil {
-			return nil, colabstore.ErrDenied
+			return nil, spacestore.ErrDenied
 		}
-		if !colabmodel.VerifySignature(signer[:], request, signature) {
-			return nil, colabstore.ErrDenied
+		if !pagemodel.VerifySignature(signer[:], request, signature) {
+			return nil, spacestore.ErrDenied
 		}
 		if now := uint64(time.Now().UnixMilli()); now < r.IssuedAt || now >= r.ExpiresAt {
 			return nil, errExpired
@@ -72,7 +72,7 @@ func (s *Server) browserManage(ctx context.Context, w http.ResponseWriter, devic
 			case s.templateSlot <- struct{}{}:
 				defer func() { <-s.templateSlot }()
 			default:
-				return nil, colabstore.ErrCapacity
+				return nil, spacestore.ErrCapacity
 			}
 		} else if r.Operation == "project.manage" {
 			return s.projectRequest(ctx, r, payload, sha256.Sum256(body))
@@ -97,23 +97,23 @@ func (s *Server) browserManage(ctx context.Context, w http.ResponseWriter, devic
 	s.manageFailed(w, err)
 }
 
-func (s *Server) applyManagement(ctx context.Context, r colabmodel.ManagementRequest, payload []byte) (any, error) {
+func (s *Server) applyManagement(ctx context.Context, r pagemodel.ManagementRequest, payload []byte) (any, error) {
 	{
 		// Display-only requests name no revision and change only the owner's list.
 		switch r.Operation {
 		case "page.projects", "page.pin":
 			if r.ExpectedRevision != "" {
-				return nil, colabstore.ErrInvalid
+				return nil, spacestore.ErrInvalid
 			}
 			return s.applyDisplay(ctx, r.OperationID, r.Operation, r.Page, payload)
 		case "guest.read", "guest.invite", "guest.remove":
 			if r.ExpectedRevision != "" {
-				return nil, colabstore.ErrInvalid
+				return nil, spacestore.ErrInvalid
 			}
 			return s.applyGuest(ctx, r.OperationID, r.Operation, r.Page, payload)
 		case "share.read", "share.start", "share.address", "share.copy", "share.end", "share.stop":
 			if r.ExpectedRevision != "" {
-				return nil, colabstore.ErrInvalid
+				return nil, spacestore.ErrInvalid
 			}
 			out, err := s.sharingRequest(ctx, r.Operation, r.Page, payload)
 			if err != nil {
@@ -123,23 +123,23 @@ func (s *Server) applyManagement(ctx context.Context, r colabmodel.ManagementReq
 			out["operationId"] = r.OperationID
 			return out, nil
 		case "template.default":
-			if r.ExpectedRevision != "" || r.Page != colabmodel.SpaceScopePage {
-				return nil, colabstore.ErrInvalid
+			if r.ExpectedRevision != "" || r.Page != pagemodel.SpaceScopePage {
+				return nil, spacestore.ErrInvalid
 			}
 			return s.setTemplateDefault(ctx, r.OperationID, payload)
 		case "project.manage":
-			if r.ExpectedRevision != "" || r.Page != colabmodel.SpaceScopePage {
-				return nil, colabstore.ErrInvalid
+			if r.ExpectedRevision != "" || r.Page != pagemodel.SpaceScopePage {
+				return nil, spacestore.ErrInvalid
 			}
 			return s.manageProject(ctx, r.OperationID, payload)
 		case "page.new":
-			if r.ExpectedRevision != "" || r.Page != colabmodel.SpaceScopePage {
-				return nil, colabstore.ErrInvalid
+			if r.ExpectedRevision != "" || r.Page != pagemodel.SpaceScopePage {
+				return nil, spacestore.ErrInvalid
 			}
 			return s.newPage(ctx, r.OperationID, payload)
 		case "page.share", "page.history", "page.archive", "page.unarchive", "page.delete", "retention.set", "epoch.advance", "link.add", "link.remove":
 		default:
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		m, err := json.Marshal(Management{Space: r.Space, Page: r.Page, Revision: r.ExpectedRevision, ID: r.OperationID, Operation: r.Operation, Payload: base64.RawURLEncoding.EncodeToString(payload)})
 		if err != nil {
@@ -170,7 +170,7 @@ func (s *Server) manageFailed(w http.ResponseWriter, err error) {
 		status, code = 409, sharedCode
 	case errors.Is(err, pageowner.ErrTopic):
 		status, code = 409, topicCode
-	case errors.Is(err, colabstore.ErrUnsigned):
+	case errors.Is(err, spacestore.ErrUnsigned):
 		status, code = 409, "STOPPED"
 	case errors.Is(err, errExpired):
 		status, code = 403, "EXPIRED"
@@ -178,18 +178,18 @@ func (s *Server) manageFailed(w http.ResponseWriter, err error) {
 		status, code = 409, "GUEST_TAKEN"
 	case errors.Is(err, errTemplateChanged):
 		status, code = 409, "TEMPLATE_CHANGED"
-	case errors.Is(err, colabstore.ErrDenied), errors.Is(err, colabpage.ErrDenied):
+	case errors.Is(err, spacestore.ErrDenied), errors.Is(err, pagerecord.ErrDenied):
 		status, code = 403, "DENIED"
-	case errors.Is(err, colabstore.ErrConflict):
+	case errors.Is(err, spacestore.ErrConflict):
 		status, code = 409, "STALE_HEAD"
-	case errors.Is(err, colabstore.ErrSpaceFull):
+	case errors.Is(err, spacestore.ErrSpaceFull):
 		status, code = 409, spaceFull
-	case errors.Is(err, colabstore.ErrCapacity):
+	case errors.Is(err, spacestore.ErrCapacity):
 		status, code = 503, "CAPACITY"
-	case errors.Is(err, colabstore.ErrPrefixIssued):
+	case errors.Is(err, spacestore.ErrPrefixIssued):
 		status, code = 409, "PROJECT_PREFIX_ISSUED"
-	case errors.Is(err, colabstore.ErrInvalid), errors.Is(err, colabmodel.ErrInvalid),
-		errors.Is(err, colabstore.ErrProjectNotFound), errors.Is(err, colabstore.ErrWorkItemNotFound):
+	case errors.Is(err, spacestore.ErrInvalid), errors.Is(err, pagemodel.ErrInvalid),
+		errors.Is(err, spacestore.ErrProjectNotFound), errors.Is(err, spacestore.ErrWorkItemNotFound):
 		status, code = 400, "INVALID"
 	}
 	respond(w, status, object{"code": code})
@@ -207,7 +207,7 @@ func managementAck(operation string, value any) (object, error) {
 	}
 	var receipt struct{ Statements []json.RawMessage }
 	if json.Unmarshal(raw, &receipt) != nil || len(receipt.Statements) == 0 {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	last := receipt.Statements[len(receipt.Statements)-1]
 	return transitionAck(operation, []byte(`{"statements":[`+string(last)+`]}`))
@@ -230,20 +230,20 @@ func (s *Server) displayOnly(ctx context.Context, operation, page string, payloa
 			Page   string `json:"pageId"`
 			Pinned *bool  `json:"pinned"`
 		}
-		if strict(payload, &pin) != nil || pin.Pinned == nil || pin.Page != page || !colabmodel.ValidGeneratedID(page) {
-			return colabstore.ErrInvalid
+		if strict(payload, &pin) != nil || pin.Pinned == nil || pin.Page != page || !pagemodel.ValidGeneratedID(page) {
+			return spacestore.ErrInvalid
 		}
 		return s.owner.Store.SetPinned(ctx, page, *pin.Pinned)
 	}
 	var change struct {
-		Pages []colabstore.ProjectChange `json:"pages"`
+		Pages []spacestore.ProjectChange `json:"pages"`
 	}
 	if strict(payload, &change) != nil || len(change.Pages) == 0 || change.Pages[0].Page != page {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	for _, c := range change.Pages {
-		if !colabmodel.ValidGeneratedID(c.Page) || c.Projects == nil {
-			return colabstore.ErrInvalid
+		if !pagemodel.ValidGeneratedID(c.Page) || c.Projects == nil {
+			return spacestore.ErrInvalid
 		}
 	}
 	return s.owner.Store.SetProjects(ctx, change.Pages)
@@ -256,7 +256,7 @@ func (s *Server) manageProject(ctx context.Context, id string, payload []byte) (
 		Action string `json:"action"`
 	}
 	if json.Unmarshal(payload, &kind) != nil {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	change := ProjectSetting{Space: s.Space(), Action: kind.Action}
 	var err error
@@ -294,10 +294,10 @@ func (s *Server) manageProject(ctx context.Context, id string, payload []byte) (
 	case "order-show", "order-move":
 		return s.manageOrder(ctx, id, kind.Action == "order-move", payload)
 	default:
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	if err != nil {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	// A change of projects leaves the head as it is. Reading it first leaves
 	// nothing to fail between the change and its answer.
@@ -319,7 +319,7 @@ func (s *Server) manageOrder(ctx context.Context, id string, move bool, payload 
 			Name   string `json:"name"`
 		}
 		if strict(payload, &v) != nil {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		req.Project = v.Name
 	} else {
@@ -331,7 +331,7 @@ func (s *Server) manageOrder(ctx context.Context, id string, move bool, payload 
 			Position json.RawMessage `json:"position"`
 		}
 		if strict(payload, &v) != nil || v.Revision == nil || v.Item == "" || v.Position == nil {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		req.Project, req.Item, req.Revision = v.Name, v.Item, *v.Revision
 		var before struct {
@@ -342,7 +342,7 @@ func (s *Server) manageOrder(ctx context.Context, id string, move bool, payload 
 		case strict(v.Position, &before) == nil && before.Before != "":
 			req.Position, req.Before = "before", before.Before
 		default:
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 	}
 	reply, err := s.workOrder(ctx, req, true)
@@ -401,11 +401,11 @@ func (s *Server) newPage(ctx context.Context, operation string, payload []byte) 
 		req.Page != newPageID(s.Space(), operation),
 		req.Kind != "" && (req.Kind != "blocks" && req.Kind != "html" || req.Template != nil),
 		req.Template != nil && (*req.Template == "" || len(*req.Template) > 64),
-		req.Project != nil && !colabstore.ValidProject(*req.Project),
-		req.Parent != "" && !colabmodel.ValidGeneratedID(req.Parent),
+		req.Project != nil && !spacestore.ValidProject(*req.Project),
+		req.Parent != "" && !pagemodel.ValidGeneratedID(req.Parent),
 		// Team pages need the native team admission, which this owner does not offer yet.
 		req.Team != "":
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	reply := func(attached bool) (any, error) {
 		head, err := s.membershipHead(ctx, req.Page)
@@ -431,11 +431,11 @@ func (s *Server) newPage(ctx context.Context, operation string, payload []byte) 
 		v, err := s.owner.Read(ctx, req.Parent)
 		s.writer.Unlock()
 		if err != nil {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		meta, _ := v.Content["meta"].(object)
 		if team, _ := meta["team"].(string); team == "" {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 	}
 	meta := object{"title": title}
@@ -446,7 +446,7 @@ func (s *Server) newPage(ctx context.Context, operation string, payload []byte) 
 		read := func(f func(*page.Owner) error) error { return f(s.owner) }
 		row, _, err := StartTemplate(ctx, s.root, *req.Template, read)
 		if err != nil {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		if s.app == nil {
 			return nil, ErrUnavailable
@@ -494,17 +494,17 @@ func (s *Server) newPage(ctx context.Context, operation string, payload []byte) 
 	// Creation is durable. Answer its ID even if the independent parent edit fails.
 	graph, err := s.workGraph(ctx)
 	attached := err == nil && graph.attachRefusal(req.Parent, req.Page, false) == nil && nativePage{s}.commit(ctx, req.Parent, func(v *page.View) (*page.Publication, error) {
-		edit := colabdecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attach", "body": object{"pageId": req.Page}}}
+		edit := pagedecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attach", "body": object{"pageId": req.Page}}}
 		attribute(edit.Structured, s.local.ID)
-		return s.owner.PrepareContent(ctx, v, s.local, colabmodel.NewGeneratedID(), edit)
+		return s.owner.PrepareContent(ctx, v, s.local, pagemodel.NewGeneratedID(), edit)
 	}) == nil
 	return reply(attached)
 }
 
 // projectRequest answers a repeated request as the first time, also when that
 // was a refusal: by then the project's name can be in use again.
-func (s *Server) projectRequest(ctx context.Context, r colabmodel.ManagementRequest, payload []byte, transport [32]byte) (any, error) {
-	defer s.edits.lock(colabmodel.SpaceScopePage)()
+func (s *Server) projectRequest(ctx context.Context, r pagemodel.ManagementRequest, payload []byte, transport [32]byte) (any, error) {
+	defer s.edits.lock(pagemodel.SpaceScopePage)()
 	now := uint64(time.Now().UnixMilli())
 	if now >= r.ExpiresAt { // it waited for the lock
 		return nil, errExpired
@@ -512,7 +512,7 @@ func (s *Server) projectRequest(ctx context.Context, r colabmodel.ManagementRequ
 	maps.DeleteFunc(s.projects, func(_ string, old projectReply) bool { return now >= old.until })
 	if old, ok := s.projects[r.OperationID]; ok {
 		if old.transport != transport {
-			return nil, colabstore.ErrConflict
+			return nil, spacestore.ErrConflict
 		}
 		return old.ack, old.err
 	}
@@ -523,11 +523,11 @@ func (s *Server) projectRequest(ctx context.Context, r colabmodel.ManagementRequ
 		return s.applyManagement(ctx, r, payload)
 	}
 	if len(s.projects) >= managedReplyLimit {
-		return nil, codedError{503, "PROJECTS_BUSY", colabstore.ErrCapacity}
+		return nil, codedError{503, "PROJECTS_BUSY", spacestore.ErrCapacity}
 	}
 	ack, err := s.applyManagement(ctx, r, payload)
 	settled := err == nil
-	for _, refusal := range []error{colabstore.ErrInvalid, colabstore.ErrProjectNotFound, colabstore.ErrWorkItemNotFound, colabstore.ErrPrefixIssued, colabstore.ErrConflict, colabstore.ErrCapacity} {
+	for _, refusal := range []error{spacestore.ErrInvalid, spacestore.ErrProjectNotFound, spacestore.ErrWorkItemNotFound, spacestore.ErrPrefixIssued, spacestore.ErrConflict, spacestore.ErrCapacity} {
 		settled = settled || errors.Is(err, refusal)
 	}
 	if settled {
@@ -574,7 +574,7 @@ func (m *managedReplies) replay(operation string, transport [32]byte) (any, bool
 	case !ok:
 		return nil, false, nil
 	case reply.transport != transport:
-		return nil, true, colabstore.ErrConflict
+		return nil, true, spacestore.ErrConflict
 	}
 	return reply.ack, true, nil
 }

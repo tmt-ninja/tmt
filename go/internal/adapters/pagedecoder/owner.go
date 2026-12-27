@@ -1,4 +1,4 @@
-package colabdecoder
+package pagedecoder
 
 import (
 	"crypto/sha256"
@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // Deadline is one decoder child's whole budget: 2 s as shipped, scaled only
@@ -317,9 +317,9 @@ func admitReply(stdout []byte, batch Batch, hash [32]byte, mergeOnly, rebuild bo
 		if !ok {
 			return Decoded{}, ErrInvalidOutput
 		}
-		validate := colabschema.ValidateContent
+		validate := pageschema.ValidateContent
 		if batch.Namespace == "own" {
-			validate = colabschema.ValidateOwn
+			validate = pageschema.ValidateOwn
 		}
 		if validate(roots) != nil {
 			return Decoded{}, ErrInvalidOutput

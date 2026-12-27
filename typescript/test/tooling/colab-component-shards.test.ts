@@ -100,7 +100,7 @@ it('runs the measured whole-file split without changing coverage or execution li
     'key: colab-chrome-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}'
   );
   const config = readFileSync(
-    new URL('../../../extensions/tmt-colab/typescript/app/playwright.config.ts', import.meta.url),
+    new URL('../../../extensions/tmt-page/typescript/app/playwright.config.ts', import.meta.url),
     'utf8'
   );
   expect(config).toContain('workers: 2');
@@ -137,7 +137,7 @@ it('puts every component file in exactly one shard and retains unknown files wit
 });
 
 it('discovers the same component spec files as tracked Playwright inputs, without nested omissions', () => {
-  const directory = 'extensions/tmt-colab/typescript/app/e2e';
+  const directory = 'extensions/tmt-page/typescript/app/e2e';
   const tracked = runPackedCommand('git', ['ls-files', '-z', '--', directory], {
     cwd: fileURLToPath(new URL('../../../', import.meta.url)),
     env: process.env,

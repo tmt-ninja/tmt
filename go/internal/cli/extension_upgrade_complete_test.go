@@ -146,7 +146,7 @@ func TestPageReplacement(t *testing.T) {
 	}
 	// Feed the archive the actual package names. Inventing the destination
 	// names here would hide a release that movePageSkills cannot use.
-	const skillRoot = "../../../extensions/tmt-colab/skills"
+	const skillRoot = "../../../extensions/tmt-page/skills"
 	entries, err := os.ReadDir(skillRoot)
 	if err != nil {
 		t.Fatal(err)

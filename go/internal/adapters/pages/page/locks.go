@@ -1,7 +1,7 @@
 package page
 
 import (
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	"slices"
 	"strconv"
 )
@@ -81,12 +81,12 @@ func (v *View) LockRecordsAfter(locks []Object, writer string, release []string,
 	}
 	if holder != nil {
 		if live >= 8 {
-			return nil, colabstore.ErrCapacity
+			return nil, spacestore.ErrCapacity
 		}
 		add(holder, target, id, revision, false)
 	}
 	if len(records) > 32 {
-		return nil, colabstore.ErrCapacity
+		return nil, spacestore.ErrCapacity
 	}
 	return records, nil
 }

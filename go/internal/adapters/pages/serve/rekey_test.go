@@ -4,14 +4,14 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"os"
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/mount"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objecthub"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
@@ -140,8 +140,8 @@ esac
 		return `<h1>Rekey</h1>é<img src="colab-attachment:` + full + `"><img src="colab-attachment:` + short + `">🦀`
 	}
 	old := before.Descriptor.AttachmentID
-	_, err = Edit(ctx, f.root, f.exe, id(1), colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
-		return colabdecoder.ContentEdit{Source: html(old, old[:8])}, nil
+	_, err = Edit(ctx, f.root, f.exe, id(1), pagemodel.NewGeneratedID(), func(*page.View) (pagedecoder.ContentEdit, error) {
+		return pagedecoder.ContentEdit{Source: html(old, old[:8])}, nil
 	})
 	must(t, err)
 	mounts := mount.New(mount.Config{Root: f.root, Origin: "http://127.0.0.1:51234", Prefix: "/r/abcdefghijklmnop"})

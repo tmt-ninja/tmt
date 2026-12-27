@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
-	model "github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	model "github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // Sealer is what a page's files are sealed with.

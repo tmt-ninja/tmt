@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
 )
 
 // withTopic adds a topic that holds a card with text, and an archived one.

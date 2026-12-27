@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 func TestRetentionReadSetAndReplay(t *testing.T) {
@@ -44,7 +44,7 @@ func TestRetentionReadSetAndReplay(t *testing.T) {
 		t.Fatal(again)
 	}
 	replay[2] = "8"
-	if err := c.local(t.Context(), replay); !errors.Is(err, colabstore.ErrConflict) {
+	if err := c.local(t.Context(), replay); !errors.Is(err, spacestore.ErrConflict) {
 		t.Fatal(err)
 	}
 	if after := read(); !reflect.DeepEqual(after, got) {
@@ -69,7 +69,7 @@ func TestRetentionReadSetAndReplay(t *testing.T) {
 		t.Fatal(p)
 	}
 	run("retention", id, "9007199254740991")
-	if p = read()["page"].(object); p["retentionDays"] != float64(colabmodel.MaxTimestamp) || p["archiveAtMs"] != nil {
+	if p = read()["page"].(object); p["retentionDays"] != float64(pagemodel.MaxTimestamp) || p["archiveAtMs"] != nil {
 		t.Fatal(p)
 	}
 }
@@ -126,8 +126,8 @@ func TestRetentionHumanKeepsTheArchiveDeadline(t *testing.T) {
 	c := command{out: &out, stderr: &stderr}
 	now := int64(90 * dayMS)
 	due, days := now+dayMS, uint64(7)
-	r := listedPage{CatalogPage: colabstore.CatalogPage{ID: "page", Retention: &days}, Days: &days, Due: &due}
-	if err := c.printRetention(r, colabmodel.PublicationHead{Revision: "3"}, now); err != nil {
+	r := listedPage{CatalogPage: spacestore.CatalogPage{ID: "page", Retention: &days}, Days: &days, Due: &due}
+	if err := c.printRetention(r, pagemodel.PublicationHead{Revision: "3"}, now); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"retention", "7 days", "auto-archive", "◷ in 1 day", "Expiry never deletes your local copy."} {
@@ -139,7 +139,7 @@ func TestRetentionHumanKeepsTheArchiveDeadline(t *testing.T) {
 		t.Fatal(out.String(), stderr.String())
 	}
 	out.Reset()
-	if err := c.printRetention(listedPage{}, colabmodel.PublicationHead{Revision: "3"}, now); err != nil {
+	if err := c.printRetention(listedPage{}, pagemodel.PublicationHead{Revision: "3"}, now); err != nil {
 		t.Fatal(err)
 	}
 	if stderr.Len() != 0 || !strings.Contains(out.String(), "forever") || !strings.Contains(out.String(), "never") {

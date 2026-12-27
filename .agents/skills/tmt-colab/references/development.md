@@ -4,25 +4,25 @@ Run from the repository root unless a command gives another directory.
 
 ## Shipped agent skill
 
-`extensions/tmt-colab/skills/tmt-page/SKILL.md` is the canonical user-facing agent
+`extensions/tmt-page/skills/tmt-page/SKILL.md` is the canonical user-facing agent
 skill, short rules that the archive installs alone; this development skill remains the
-repository guide. The executable embeds the root and `extensions/tmt-colab/guides`, which nothing installs. `tmt page skill` prints the exact root bytes;
+repository guide. The executable embeds the root and `extensions/tmt-page/guides`, which nothing installs. `tmt page skill` prints the exact root bytes;
 `tmt page skill <name>` reads a compile-time key, never a path (an unknown name lists them). Both work without core, state or a checkout.
 The Page look starter in `guides/page-style.md` is generated from `design/tokens/tokens.json`. After changing
 those tokens or the starter generator, run
-`node extensions/tmt-colab/scripts/generate-page-style.mjs --write`, then `--check`.
+`node extensions/tmt-page/scripts/generate-page-style.mjs --write`, then `--check`.
 The generator replaces only the marked style block; the surrounding prose stays
 handwritten. It is a development command, never a Cargo, serve or install hook.
 The app's `page-style.test.ts` checks token equality, forbidden chrome and effects,
 non-writing failures, and budgets of 3,000 bytes for the starter and 12,000 bytes / 500 lines for its reference.
-The native skill checks are in `go/internal/colabcmd/skill_test.go`. The app's
+The native skill checks are in `go/internal/pagecmd/skill_test.go`. The app's
 `e2e/skill-samples.spec.ts` renders the guide's samples and the frozen template
 inputs, and checks their blocks against the admitted page width.
 
 The component map declares `skills: true`; `go/scripts/build-colab.sh` embeds them.
 The existing consented `tmt extension install colab --skills` path owns provider
 links, update receipts and unmanaged conflicts. Archive verification must supply
-the expected canonical tree via `--skills extensions/tmt-colab/skills`; a raw
+the expected canonical tree via `--skills extensions/tmt-page/skills`; a raw
 executable smoke does not establish that the tree ships. Archive proof compares
 each shipped reference with relocated `skill <name>` output after the whole tree
 equals its source; missing, extra and drifted reference bytes refuse. Shared release prepare
@@ -32,9 +32,9 @@ verification derives this argument from `shipsSkills(product)`.
 
 The mounted distribution carries the bundled
 page runtime (build mode `runtime`) as content-hashed chunks, `assets/colab-runtime-<name>-<hash>.js`,
-listed by `extensions/tmt-colab/contracts/vectors/page-runtime-chunks-v1.json`: the `build` and `build:bundles` scripts run it, print each chunk's raw and gzip size, and fail when it differs from
+listed by `extensions/tmt-page/contracts/vectors/page-runtime-chunks-v1.json`: the `build` and `build:bundles` scripts run it, print each chunk's raw and gzip size, and fail when it differs from
 `typescript/app/runtime-pin.json` or exceeds a chunk's gzip cap or the total budget. Which chunk owns a module is
-set in `extensions/tmt-colab/scripts/runtime-chunks.mjs` (first match wins, the rest is `base`); each chunk entry
+set in `extensions/tmt-page/scripts/runtime-chunks.mjs` (first match wins, the rest is `base`); each chunk entry
 under `typescript/app/src/runtime/chunks/` registers exactly its vector names, and the build refuses a module that
 imports from a chunk its own chunk does not come after. To add a runtime 4 part, list it in the vector chunk that
 should carry it, register it in that chunk's entry, and update the pin. The
@@ -52,7 +52,7 @@ then rebuild and `--update` the pin.
 ## Package gates
 
 ```sh
-(cd go && go test ./internal/colabcmd ./internal/colabmodel ./internal/colabschema ./internal/adapters/colab/... ./internal/adapters/colabdecoder ./internal/adapters/storage/colabstore/... ./internal/archtest)
+(cd go && go test ./internal/pagecmd ./internal/pagemodel ./internal/pageschema ./internal/adapters/pages/... ./internal/adapters/pagedecoder ./internal/adapters/storage/spacestore/... ./internal/archtest)
 (cd typescript && corepack pnpm exec vp test run --config vitest.config.ts test/tooling/ci-scope.test.ts)
 ```
 
@@ -66,17 +66,17 @@ Check independent vectors with Python and `cryptography`. Use `--write` only for
 a reviewed regeneration:
 
 ```sh
-python3 extensions/tmt-colab/contracts/vectors/model-reference.py
-python3 extensions/tmt-colab/contracts/vectors/authority-reference.py
-python3 extensions/tmt-colab/contracts/vectors/baseline-reference.py
-python3 extensions/tmt-colab/contracts/vectors/send-preview-reference.py
+python3 extensions/tmt-page/contracts/vectors/model-reference.py
+python3 extensions/tmt-page/contracts/vectors/authority-reference.py
+python3 extensions/tmt-page/contracts/vectors/baseline-reference.py
+python3 extensions/tmt-page/contracts/vectors/send-preview-reference.py
 ```
 
 ## Run it
 
 ```bash
 sh go/scripts/build-cli.sh go/bin/tmt
-sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-page
+sh go/scripts/build-colab.sh extensions/tmt-page/typescript/app/dist go/bin/tmt-page
 PATH="$PWD/go/bin:$PATH" tmt colab spaces --json
 PATH="$PWD/go/bin:$PATH" tmt colab serve --json
 ```
@@ -87,7 +87,7 @@ invocation needs an absolute `TMT_EXECUTABLE`. A stale socket is replaced; any o
 file at the path refuses with `COLAB_STATE_UNSAFE`, and a too-deep root with
 `COLAB_SOCKET_PATH_TOO_LONG`. Browsers reach Colab at
 `/r/<prefix>/x/colab/` through the Remote door, which `serve` attaches to or starts itself
-(see the [colab-v1 contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#serve-and-the-remote-door-1584)).
+(see the [colab-v1 contract](../../../../extensions/tmt-page/contracts/colab-v1.md#serve-and-the-remote-door-1584)).
 Page source and export:
 
 ```bash
@@ -115,8 +115,8 @@ See [acceptance.md](acceptance.md) for fixture provenance and cleanup.
 ## Page markup check
 
 The Go checker and browser both consume
-`extensions/tmt-colab/contracts/vectors/page-markup-v1.json`. Run
-`go test ./internal/adapters/colab/pagecheck ./internal/colabcmd` from `go/`,
+`extensions/tmt-page/contracts/vectors/page-markup-v1.json`. Run
+`go test ./internal/adapters/pages/pagecheck ./internal/pagecmd` from `go/`,
 and app `test:browser` with `e2e/question-vectors.spec.ts` selected. The app's
 `test/question-vectors.test.ts` checks limits and code coverage. Update the native
 and browser rule, a reason-code row in colab-v1 and the shared vectors together.
@@ -134,19 +134,19 @@ The opaque renderer's annotation paint roles come from the browser role tokens;
 its number-circle CSS comes from the app's `src/annotation-number.css` and the page
 frame of a framed layout from `src/page-frame.css`, without a network fetch. After any
 input changes run
-`node extensions/tmt-colab/scripts/generate-renderer-style.mjs --write`, then
+`node extensions/tmt-page/scripts/generate-renderer-style.mjs --write`, then
 `--check`; app check/build verify equality. The checked browser stylesheet retains
 its separate shared generator. Never hand-edit the generated renderer token block.
 
 Without `TMT_COLAB_APP_DIR` the executable serves the checkout's
-`extensions/tmt-colab/typescript/app/dist` or a build hint. To embed a build:
+`extensions/tmt-page/typescript/app/dist` or a build hint. To embed a build:
 
 ```sh
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app install --frozen-lockfile --ignore-scripts
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match check
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match test
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match build
-sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-page
+sh go/scripts/build-colab.sh extensions/tmt-page/typescript/app/dist go/bin/tmt-page
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app exec playwright install chromium
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match test:browser
 ```
@@ -262,7 +262,7 @@ node typescript/scripts/verify-native-artifact.mjs --product colab \
   --manifest /absolute/colab-manifest.json \
   --archive /absolute/tmt-colab-aarch64-apple-darwin.tar.gz \
   --target aarch64-apple-darwin --app-dir /absolute/expected-colab-app \
-  --skills extensions/tmt-colab/skills \
+  --skills extensions/tmt-page/skills \
   --notices /absolute/combined-notices.txt --license LICENSE
 ```
 

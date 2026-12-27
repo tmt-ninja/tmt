@@ -11,14 +11,14 @@ cd "$(dirname -- "$0")/.."
 }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-sh ../extensions/tmt-colab/worker/build.sh "$work/bundle"
+sh ../extensions/tmt-page/worker/build.sh "$work/bundle"
 # No edit may read more the more earlier versions a page has.
-node ../extensions/tmt-colab/qa/worker/rows.mjs "$work/bundle"
+node ../extensions/tmt-page/qa/worker/rows.mjs "$work/bundle"
 status=0
 TMT_COLAB_WORKER="$work/bundle" env -u TMUX -u TMUX_PANE \
   go test -count=1 -v -timeout 8m -tags nativecompat,colabshare \
   -run '^(TestOwnerLine|TestAPageGoesAndComesHomeThroughACutAtEachStep|TestAPageOfAnotherComputerComesHomeAsANewOne|TestOnlyPagesOfAnotherComputerComeHomeAsNewOnes|TestAStartThatFailsAgainKeepsThePageOnTheList|TestAPageThatWasStillBeingSharedComesHomeWithItsChanges|TestAPageThatArrivesLateIsNotDeletedUnread|TestAPageGoesAndComesHomeThoughTheComputerGoesDown|TestAPageComesHomeAfterTheDayWasUsedUp)$/Hosted' \
-  ./internal/adapters/colab/serve > "$work/log" 2>&1 || status=$?
+  ./internal/adapters/pages/serve > "$work/log" 2>&1 || status=$?
 cat "$work/log"
 [ "$status" = 0 ] || exit "$status"
 if grep -q -- '--- SKIP' "$work/log"; then
@@ -44,7 +44,7 @@ done
 # A check that ends well without its last case did not run.
 own() {
   status=0
-  node "../extensions/tmt-colab/qa/worker/$1" "$work/bundle" > "$work/log" 2>&1 || status=$?
+  node "../extensions/tmt-page/qa/worker/$1" "$work/bundle" > "$work/log" 2>&1 || status=$?
   cat "$work/log"
   [ "$status" = 0 ] || exit "$status"
 }

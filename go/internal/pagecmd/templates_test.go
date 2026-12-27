@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -12,11 +12,11 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"github.com/tmt-ninja/tmt/go/test/colabpages"
 )
 
@@ -60,8 +60,8 @@ func TestTemplateDefaultAndRemoval(t *testing.T) {
 	id := run("create", "--html", "--layout", "column", "--reason", "Weekly plan", "--file", "-", "--title", "Planning", "--no-open")["pageId"].(string)
 	mark := func(name string) {
 		t.Helper()
-		_, err := serve.Edit(t.Context(), root, exe, id, newID(), func(*page.View) (colabdecoder.ContentEdit, error) {
-			return colabdecoder.ContentEdit{Structured: object{"kind": "template", "action": "template.set", "body": object{"name": name, "description": "Plan"}}}, nil
+		_, err := serve.Edit(t.Context(), root, exe, id, newID(), func(*page.View) (pagedecoder.ContentEdit, error) {
+			return pagedecoder.ContentEdit{Structured: object{"kind": "template", "action": "template.set", "body": object{"name": name, "description": "Plan"}}}, nil
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -179,7 +179,7 @@ func TestTemplateSaveCompetingNames(t *testing.T) {
 func templateAssets(t *testing.T) fstest.MapFS {
 	t.Helper()
 	files := fstest.MapFS{}
-	for _, tpl := range colabschema.BuiltInTemplates() {
+	for _, tpl := range pageschema.BuiltInTemplates() {
 		name := "templates/" + tpl.Name + ".html"
 		data, err := builtInTemplateFiles.ReadFile(name)
 		if err != nil {
@@ -188,7 +188,7 @@ func templateAssets(t *testing.T) fstest.MapFS {
 		files[name] = &fstest.MapFile{Data: data}
 	}
 	const guide = "guides/page-style.md"
-	data, err := os.ReadFile("../../../extensions/tmt-colab/" + guide)
+	data, err := os.ReadFile("../../../extensions/tmt-page/" + guide)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestTemplateShowBuiltIns(t *testing.T) {
 	a, err := c.builtInSource("starter")
 	b, e := c.builtInSource("starter")
 	ids := strings.Fields(a)
-	if err != nil || e != nil || len(ids) != 3 || !colabmodel.ValidGeneratedID(ids[0]) || ids[0] != ids[2] || ids[1] == ids[0] || a == b {
+	if err != nil || e != nil || len(ids) != 3 || !pagemodel.ValidGeneratedID(ids[0]) || ids[0] != ids[2] || ids[1] == ids[0] || a == b {
 		t.Fatal(a, b, err, e)
 	}
 }
@@ -262,7 +262,7 @@ func TestCreateFromTemplate(t *testing.T) {
 	}
 	run("template", "save", id, "--name", "weekly")
 	run("template", "default", "weekly")
-	for _, tpl := range colabschema.BuiltInTemplates() {
+	for _, tpl := range pageschema.BuiltInTemplates() {
 		got := run(append(base, "--template", tpl.Name)...)
 		if got["template"] != tpl.Name || got["layout"] != tpl.Layout || got["templateDefault"] != nil {
 			t.Fatal(got)
@@ -316,7 +316,7 @@ func TestEmbeddedTemplatesMatchCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog := colabschema.BuiltInTemplates()
+	catalog := pageschema.BuiltInTemplates()
 	if len(files) != len(catalog) {
 		t.Fatalf("embedded %d templates for %d catalog entries", len(files), len(catalog))
 	}

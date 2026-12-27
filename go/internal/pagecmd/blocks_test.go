@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -7,10 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/colabpages"
 	"os"
@@ -66,7 +66,7 @@ func TestPageSourceAndRetainedTailLimits(t *testing.T) {
 		t.Fatal("the edit is not on the page")
 	}
 	err = call(source+"x", create...)
-	if !errors.Is(err, colabstore.ErrCapacity) || !strings.Contains(err.Error(), "2097153 bytes (2 MiB)") || !strings.Contains(err.Error(), "at most 2097152 bytes (2 MiB)") {
+	if !errors.Is(err, spacestore.ErrCapacity) || !strings.Contains(err.Error(), "2097153 bytes (2 MiB)") || !strings.Contains(err.Error(), "at most 2097152 bytes (2 MiB)") {
 		t.Fatalf("source refusal: %v", err)
 	}
 	rows := run("", "ls")["pages"].([]any)
@@ -349,10 +349,10 @@ func TestAnchorsUseOriginalSource(t *testing.T) {
 }
 
 // namedPages answers a selector as the owner's store does.
-type namedPages map[string][]colabstore.NamedPage
+type namedPages map[string][]spacestore.NamedPage
 
-func (n namedPages) NamedPages(_ context.Context, selector string) (*colabstore.NamedPages, error) {
-	return &colabstore.NamedPages{Pages: n[selector]}, nil
+func (n namedPages) NamedPages(_ context.Context, selector string) (*spacestore.NamedPages, error) {
+	return &spacestore.NamedPages{Pages: n[selector]}, nil
 }
 
 func TestAPageSelectorOpensOneLivePageOrSaysWhyNot(t *testing.T) {
@@ -524,7 +524,7 @@ func TestQuestionTransitions(t *testing.T) {
 	}
 	check("open", "Ready?")
 	run("question", "handle", id, q, "--expected-revision", added["revision"].(string))
-	if err := c.local(t.Context(), []string{"question", "reopen", id, q, "--expected-revision", added["revision"].(string)}); err != colabstore.ErrConflict {
+	if err := c.local(t.Context(), []string{"question", "reopen", id, q, "--expected-revision", added["revision"].(string)}); err != spacestore.ErrConflict {
 		t.Fatalf("stale reopen: %v", err)
 	}
 	check("handled", "Ready?")
@@ -1084,7 +1084,7 @@ func TestDeletedCardHidesItsChildrenAndABadBatchIsNamed(t *testing.T) {
 
 	c.stdin = strings.NewReader(`[{"op":"delete","id":"` + card + `"},{"op":"insert","type":"paragraph","text":"x","before":"` + card + `"}]`)
 	err = c.local(t.Context(), []string{"block", "batch", id, "--file", "-"})
-	var refused *colabschema.BlockRefused
+	var refused *pageschema.BlockRefused
 	if !errors.As(err, &refused) || refused.Code != "COLAB_INPUT_INVALID" || !strings.Contains(err.Error(), "Operation 2 (insert ") || !strings.Contains(err.Error(), `"before"`) {
 		t.Fatal(err)
 	}

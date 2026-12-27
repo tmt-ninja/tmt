@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"bytes"
@@ -7,7 +7,7 @@ import (
 	"fmt"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/schemacopy"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // migrate makes schema and data changes in one writer reservation. A reader
@@ -91,7 +91,7 @@ func convertObjectsV2(ctx context.Context, tx *sql.Tx) error {
 				rows.Close()
 				return err
 			}
-			envelope, err := colabmodel.ParseObjectJSON(raw)
+			envelope, err := pagemodel.ParseObjectJSON(raw)
 			if err != nil {
 				continue
 			}

@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -244,12 +244,12 @@ func TestAFrozenPageIsStillRefused(t *testing.T) {
 	s := newBusySpace(t)
 	parent, other := s.create("Parent"), s.create("Other")
 	child := s.child(parent, "Child")
-	key, err := colabstore.ReadKeyring(s.idle.root)
+	key, err := spacestore.ReadKeyring(s.idle.root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer key.Close()
-	store, err := colabstore.Open(t.Context(), s.idle.root, nil)
+	store, err := spacestore.Open(t.Context(), s.idle.root, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestAFrozenPageIsStillRefused(t *testing.T) {
 	for _, stream := range snapshot.Streams {
 		taken := stream.Updates[0]
 		taken.Bytes = append(slices.Clone(taken.Bytes), 0)
-		if _, err := store.Append(t.Context(), taken, false); !errors.Is(err, colabstore.ErrConflict) {
+		if _, err := store.Append(t.Context(), taken, false); !errors.Is(err, spacestore.ErrConflict) {
 			t.Fatal(err)
 		}
 		break
@@ -270,11 +270,11 @@ func TestAFrozenPageIsStillRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"show", parent}, {"show", child}, {"subpage", "ls", parent}, {"ls", "--state", "todo"}} {
-		if _, err := s.call(s.idle, args...); !errors.Is(err, colabstore.ErrConflict) {
+		if _, err := s.call(s.idle, args...); !errors.Is(err, spacestore.ErrConflict) {
 			t.Fatal(args, err)
 		}
 		_, wrote, err := s.during(true, []string{"title " + other + " Renamed"}, args...)
-		if !errors.Is(err, colabstore.ErrConflict) || wrote > 1 {
+		if !errors.Is(err, spacestore.ErrConflict) || wrote > 1 {
 			t.Fatal(args, wrote, err)
 		}
 	}

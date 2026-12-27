@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	"github.com/tmt-ninja/tmt/go/test/colabpages/storetest"
 )
 
@@ -26,7 +26,7 @@ func storeFixture(t *testing.T) storetest.Fixture {
 			pragma(t, s, "max_page_count="+pragma(t, s, "page_count"))
 			return func() { pragma(t, s, "max_page_count="+max) }
 		},
-		IsFull: colabstore.DiskRefuses,
+		IsFull: spacestore.DiskRefuses,
 		Older: func() {
 			_, err := s.db.ExecContext(t.Context(), "DROP TABLE standing")
 			must(t, err)
@@ -39,7 +39,7 @@ func storeFixture(t *testing.T) storetest.Fixture {
 			}
 			address := threeAddresses()[0]
 			address.Page = id
-			must(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(1)}, []colabpage.Address{address}))
+			must(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(1)}, []pagerecord.Address{address}))
 			return address.ID, address.ID
 		},
 		End: func(guest string, writes ...func() error) []error {

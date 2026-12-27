@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"encoding/json"
@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageops"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 func TestAgentLocksBlocksBeforeChangingThem(t *testing.T) {
@@ -81,7 +81,7 @@ esac
 
 	// Eight places, not eight blocks.
 	run(append([]string{"block", "lock", id}, block[4:]...)...)
-	refuse(colabstore.ErrCapacity, "block", "lock", id, block[0], block[2], block[4], block[6], block[8], block[10], block[12], block[14], block[16])
+	refuse(spacestore.ErrCapacity, "block", "lock", id, block[0], block[2], block[4], block[6], block[8], block[10], block[12], block[14], block[16])
 
 	// Another live agent's blocks are refused; a job without a pane names itself.
 	as("")

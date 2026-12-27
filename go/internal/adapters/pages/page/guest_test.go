@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 func (f *fixture) comment(t *testing.T, w Writer, c GuestComment, n int) error {
@@ -20,7 +20,7 @@ func (f *fixture) comment(t *testing.T, w Writer, c GuestComment, n int) error {
 	if err != nil {
 		return err
 	}
-	f.commit(t, p, colabstore.New)
+	f.commit(t, p, spacestore.New)
 	return nil
 }
 
@@ -57,11 +57,11 @@ func TestAGuestCommentsInAStreamOfTheirOwn(t *testing.T) {
 		"a missing block":      {guest, GuestComment{Block: id(52), Body: "x"}, ErrThreadNotFound},
 		"a missing thread":     {guest, GuestComment{Thread: &Reference{Writer: guest.ID, Id: id(799)}, Body: "x"}, ErrThreadNotFound},
 		"both places":          {guest, GuestComment{Thread: &thread, Block: block, Body: "x"}, ErrInvalid},
-		"an older revision":    {guest, GuestComment{Message: id(802), Revision: "1", Body: "x"}, colabstore.ErrConflict},
+		"an older revision":    {guest, GuestComment{Message: id(802), Revision: "1", Body: "x"}, spacestore.ErrConflict},
 		"a deleted comment":    {guest, GuestComment{Message: id(801), Revision: "2", Body: "x"}, ErrThreadNotFound},
 		"someone else's words": {kim, GuestComment{Message: id(802), Revision: "2", Body: "x"}, ErrThreadNotFound},
 		"a body over the size": {guest, GuestComment{Block: block, Body: strings.Repeat("x", 16<<10+1)}, ErrInvalid},
-		"an owner's writer":    {f.other, GuestComment{Block: block, Body: "x"}, colabstore.ErrDenied},
+		"an owner's writer":    {f.other, GuestComment{Block: block, Body: "x"}, spacestore.ErrDenied},
 	} {
 		if err := f.comment(t, c.w, c.c, 9); !errors.Is(err, c.want) {
 			t.Errorf("%s: got %v, want %v", name, err, c.want)
@@ -104,7 +104,7 @@ func TestAGuestSeesThePagesCommentsAndNotChat(t *testing.T) {
 	chat := Thread{Writer: id(4), Id: id(4), Comments: []Comment{{Body: "Private"}}}
 	deleted := onBlock
 	deleted.Id, deleted.Deleted = id(9), true
-	ofTopic := Thread{Writer: id(4), Id: colabschema.TopicChatID(id(4), id(51)), Anchor: BlockAnchor{Block: id(51)}, Comments: []Comment{{Body: "Private"}}}
+	ofTopic := Thread{Writer: id(4), Id: pageschema.TopicChatID(id(4), id(51)), Anchor: BlockAnchor{Block: id(51)}, Comments: []Comment{{Body: "Private"}}}
 	got := Conversations{Threads: []Thread{onBlock, chat, deleted, ofTopic}}.GuestThreads()
 	raw, err := json.Marshal(got)
 	check(t, err)
@@ -140,14 +140,14 @@ func TestAGuestSeesWhatAgentsAnsweredInTheComments(t *testing.T) {
 
 func TestAGuestsKeyHasItsOwnLabel(t *testing.T) {
 	seed, space := [32]byte{1}, "sp_test"
-	id1, sign1, enc1, err := colabmodel.GuestWriter(seed, space, id(90))
+	id1, sign1, enc1, err := pagemodel.GuestWriter(seed, space, id(90))
 	check(t, err)
-	id2, sign2, enc2, err := colabmodel.LocalWriter(seed, space)
+	id2, sign2, enc2, err := pagemodel.LocalWriter(seed, space)
 	check(t, err)
 	if id1 == id2 || sign1 == sign2 || enc1 == enc2 {
 		t.Fatal("a guest's key is the CLI's")
 	}
-	if _, _, _, err = colabmodel.GuestWriter(seed, space, ""); err == nil {
+	if _, _, _, err = pagemodel.GuestWriter(seed, space, ""); err == nil {
 		t.Fatal("a key for nobody")
 	}
 }

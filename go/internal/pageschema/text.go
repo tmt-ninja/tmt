@@ -1,4 +1,4 @@
-package colabschema
+package pageschema
 
 import (
 	"cmp"
@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // marks is the native mark order: the five flags, then the valued marks. It
@@ -38,9 +38,9 @@ func ValidMarkValue(mark, value string) bool {
 		// A block on this page, or on another as `<pageId>/<blockId>` (#6208).
 		page, block, nested := strings.Cut(value, "/")
 		if !nested {
-			return colabmodel.ValidGeneratedID(value)
+			return pagemodel.ValidGeneratedID(value)
 		}
-		return colabmodel.ValidGeneratedID(page) && colabmodel.ValidGeneratedID(block)
+		return pagemodel.ValidGeneratedID(page) && pagemodel.ValidGeneratedID(block)
 	}
 	return false
 }
@@ -76,7 +76,7 @@ func attachmentToken(value string) bool {
 	}) == -1 {
 		return true
 	}
-	return colabmodel.ValidGeneratedID(token)
+	return pagemodel.ValidGeneratedID(token)
 }
 
 func imageSource(value string) bool { return attachmentToken(value) || safeURL(value, "https://") }

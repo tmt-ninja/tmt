@@ -18,11 +18,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // fakeShare answers as a share service does, and can be down.
@@ -184,8 +184,8 @@ func text(block any) string {
 func (f *fixture) try(t *testing.T, op object) error {
 	exe, err := os.Executable()
 	must(t, err)
-	_, err = Edit(t.Context(), f.root, exe, id(1), colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
-		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{op}}}}, nil
+	_, err = Edit(t.Context(), f.root, exe, id(1), pagemodel.NewGeneratedID(), func(*page.View) (pagedecoder.ContentEdit, error) {
+		return pagedecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{op}}}}, nil
 	})
 	return err
 }
@@ -218,7 +218,7 @@ func TestAPageGoesToTheServiceAndComesBackIntoTheSamePage(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, operation := range []string{"page.delete", "page.archive"} {
-		m := Management{Page: id(1), ID: colabmodel.NewGeneratedID(), Operation: operation, Payload: encode(wire(t, object{"pageId": id(1)}))}
+		m := Management{Page: id(1), ID: pagemodel.NewGeneratedID(), Operation: operation, Payload: encode(wire(t, object{"pageId": id(1)}))}
 		exe, _ := os.Executable()
 		if _, _, err := Manage(t.Context(), f.root, exe, m); err != pageowner.ErrShared {
 			t.Fatal(operation, err)

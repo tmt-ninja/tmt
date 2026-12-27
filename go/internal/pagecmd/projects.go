@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"context"
@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -23,8 +23,8 @@ func (c *command) project(ctx context.Context, args []string) error {
 	if list && len(args) != 1 || !list && len(args) < 2 {
 		return errInputInvalid
 	}
-	var catalog *colabstore.Catalog
-	var settings map[string]colabstore.ProjectSettings
+	var catalog *spacestore.Catalog
+	var settings map[string]spacestore.ProjectSettings
 	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
 		var err error
 		catalog, err = o.Store.Catalog(ctx, o.Key)
@@ -48,7 +48,7 @@ func (c *command) project(ctx context.Context, args []string) error {
 	}
 	exists := slices.Contains(catalog.Projects, name)
 	if args[0] != "create" && !exists {
-		return colabstore.ErrProjectNotFound
+		return spacestore.ErrProjectNotFound
 	}
 	change := serve.ProjectSetting{Space: catalog.Space, Name: name}
 	out := object{"spaceId": catalog.Space, "name": name}
@@ -129,9 +129,9 @@ func (c *command) project(ctx context.Context, args []string) error {
 func (c *command) submitProject(ctx context.Context, change serve.ProjectSetting) error {
 	if err := serve.SetProject(ctx, c.root, c.exe, change); err != nil {
 		switch {
-		case errors.Is(err, colabstore.ErrInvalid):
+		case errors.Is(err, spacestore.ErrInvalid):
 			return errInputInvalid
-		case errors.Is(err, colabstore.ErrConflict):
+		case errors.Is(err, spacestore.ErrConflict):
 			return errors.New("COLAB_CONFLICT")
 		default:
 			return err
@@ -151,7 +151,7 @@ func (c *command) projectOutput(out object, rows []clistyle.DetailField) error {
 	return clistyle.WriteDetail(c.out, term, "PROJECTS", rows)
 }
 
-func (c *command) listProjects(catalog *colabstore.Catalog, settings map[string]colabstore.ProjectSettings) error {
+func (c *command) listProjects(catalog *spacestore.Catalog, settings map[string]spacestore.ProjectSettings) error {
 	counts := map[string]int{}
 	for _, p := range catalog.Pages {
 		for _, name := range p.Projects {
@@ -162,7 +162,7 @@ func (c *command) listProjects(catalog *colabstore.Catalog, settings map[string]
 		Name   string `json:"name"`
 		Pages  int    `json:"pages"`
 		Pinned *int   `json:"pinned"`
-		colabstore.ProjectSettings
+		spacestore.ProjectSettings
 	}
 	projects := make([]entry, 0, len(catalog.Projects))
 	var rows []clistyle.DetailField
@@ -189,7 +189,7 @@ func (c *command) listProjects(catalog *colabstore.Catalog, settings map[string]
 	return c.projectOutput(object{"spaceId": catalog.Space, "pinsAutomatic": catalog.Pins.Automatic, "projects": projects}, rows)
 }
 
-func (c *command) projectMembership(ctx context.Context, cat *colabstore.Catalog, add bool, selector string, names []string) error {
+func (c *command) projectMembership(ctx context.Context, cat *spacestore.Catalog, add bool, selector string, names []string) error {
 	if len(names) == 0 {
 		return errInputInvalid
 	}
@@ -212,7 +212,7 @@ func (c *command) projectMembership(ctx context.Context, cat *colabstore.Catalog
 	}
 	if add {
 		for _, name := range names {
-			if !colabstore.ValidProject(name) {
+			if !spacestore.ValidProject(name) {
 				return errInputInvalid
 			}
 		}
@@ -238,9 +238,9 @@ func (c *command) projectMembership(ctx context.Context, cat *colabstore.Catalog
 	return c.projectOutput(object{"spaceId": cat.Space, "pageId": id, "projects": next, "changed": changed}, []clistyle.DetailField{{Label: "page", Value: id}, {Label: "projects", Value: value}, {Label: "status", Value: status}})
 }
 
-func (c *command) projectPins(ctx context.Context, cat *colabstore.Catalog, pin bool, name string, args []string) error {
+func (c *command) projectPins(ctx context.Context, cat *spacestore.Catalog, pin bool, name string, args []string) error {
 	if !slices.Contains(cat.Projects, name) {
-		return colabstore.ErrProjectNotFound
+		return spacestore.ErrProjectNotFound
 	}
 	shown := cat.Pins.Names
 	next := make([]string, 0, len(shown)+1)

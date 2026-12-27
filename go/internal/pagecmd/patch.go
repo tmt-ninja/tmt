@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagecheck"
 	"io"
 	"os"
 	"sort"
@@ -16,12 +16,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 var errPatch = fmt.Errorf("%w: Use one page patch form: --find and --replace, --lines with --range-sha256 and --file, or --diff PATH.", errInputInvalid)
@@ -58,13 +58,13 @@ func rangeBytes(source, lines string) (int, int, error) {
 func readSource(stdin io.Reader, file string) (string, error) {
 	const most = 2 << 20
 	return readInput(stdin, file, most, func(read int) error {
-		return fmt.Errorf("%w: source contains at least %d bytes (2 MiB). A page allows at most %d bytes (2 MiB). Nothing was written.", colabstore.ErrCapacity, read, most)
+		return fmt.Errorf("%w: source contains at least %d bytes (2 MiB). A page allows at most %d bytes (2 MiB). Nothing was written.", spacestore.ErrCapacity, read, most)
 	})
 }
 
 // readBlockInput reads what goes to a page of blocks, which holds more than an HTML page.
 func readBlockInput(stdin io.Reader, file string) (string, error) {
-	return readInput(stdin, file, colabschema.BlockBatchBytes, func(int) error { return colabschema.ErrBatchBytes })
+	return readInput(stdin, file, pageschema.BlockBatchBytes, func(int) error { return pageschema.ErrBatchBytes })
 }
 
 func readInput(stdin io.Reader, file string, most int, over func(read int) error) (string, error) {
@@ -88,7 +88,7 @@ func readInput(stdin io.Reader, file string, most int, over func(read int) error
 		return "", over(len(data))
 	}
 	if !utf8.Valid(data) {
-		return "", says(colabstore.ErrInvalid, "The input is not UTF-8 text. Save it as UTF-8, then run the command again. Nothing was changed.")
+		return "", says(spacestore.ErrInvalid, "The input is not UTF-8 text. Save it as UTF-8, then run the command again. Nothing was changed.")
 	}
 	return string(data), nil
 }
@@ -299,7 +299,7 @@ func applyChanges(source string, edits []sourceChange) (string, error) {
 			return "", patchConflict("Two of the texts to replace overlap on the page.")
 		}
 		if result.Len()+edit.start-offset+len(edit.text) > 2<<20 {
-			return "", colabstore.ErrCapacity
+			return "", spacestore.ErrCapacity
 		}
 		result.WriteString(source[offset:edit.start])
 		result.WriteString(edit.text)
@@ -361,7 +361,7 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 		}
 	}
 	revision, guarded := flags["--expected-revision"]
-	if guarded && (!strings.HasPrefix(revision, "v1:") || !colabmodel.ValidObjectID(strings.TrimPrefix(revision, "v1:"))) {
+	if guarded && (!strings.HasPrefix(revision, "v1:") || !pagemodel.ValidObjectID(strings.TrimPrefix(revision, "v1:"))) {
 		return errPatch
 	}
 	delete(flags, "--expected-revision")
@@ -400,7 +400,7 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 			}
 		}
 	} else {
-		if !colabmodel.ValidObjectID(flags["--range-sha256"]) || flags["--file"] == "" || flags["--lines"] == "" {
+		if !pagemodel.ValidObjectID(flags["--range-sha256"]) || flags["--file"] == "" || flags["--lines"] == "" {
 			return errPatch
 		}
 		var err error
@@ -416,15 +416,15 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 	var removed, base int
 	var large bool
 	var reopened []string
-	change := func(v *page.View) (colabdecoder.ContentEdit, error) {
-		var edit colabdecoder.ContentEdit
+	change := func(v *page.View) (pagedecoder.ContentEdit, error) {
+		var edit pagedecoder.ContentEdit
 		meta, _ := v.Content["meta"].(object)
 		source, ok := v.Content["html"].(string)
 		if !ok || meta["pageType"] == "blocks" {
 			return edit, sourceOnly(meta, "page patch")
 		}
 		if guarded && revision != v.Revision {
-			return edit, colabstore.ErrConflict
+			return edit, spacestore.ErrConflict
 		}
 		if anchors || len(hunks) > 0 {
 			var e error
@@ -448,13 +448,13 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 			edit.Source = source[:start] + replacement + source[end:]
 		}
 		if len(edit.Source) > 2<<20 {
-			return edit, colabstore.ErrCapacity
+			return edit, spacestore.ErrCapacity
 		}
 		// The markup check the write prints as warnings, or refuses on
 		// under --strict before anything is committed.
 		report, e := pagecheck.Check(edit.Source)
 		if e != nil {
-			return edit, colabstore.ErrCapacity
+			return edit, spacestore.ErrCapacity
 		}
 		report.ResolveReferences(documentMatches(v, report.References))
 		if strict && len(report.Findings) > 0 {
@@ -466,7 +466,7 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 		edit.PublisherAgent = publisher
 		return edit, nil
 	}
-	operation, out, err := publishPatch(ctx, guarded, func(operation string) (*colabstore.Outcome, error) {
+	operation, out, err := publishPatch(ctx, guarded, func(operation string) (*spacestore.Outcome, error) {
 		if agent && caller != "" {
 			acquired, e := c.acquirePatch(ctx, id, caller, *publisher, revision, finds)
 			if e != nil {
@@ -516,7 +516,7 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 // Only a verified stale-base receipt proves the previous attempt wrote
 // nothing. Re-evaluate the original patch on a fresh fold and use a new
 // operation ID for the new payload. A revision fence forbids rebasing.
-func publishPatch(ctx context.Context, guarded bool, publish func(string) (*colabstore.Outcome, error)) (string, *colabstore.Outcome, error) {
+func publishPatch(ctx context.Context, guarded bool, publish func(string) (*spacestore.Outcome, error)) (string, *spacestore.Outcome, error) {
 	for retries := 0; ; retries++ {
 		if err := ctx.Err(); err != nil {
 			return "", nil, err
@@ -545,7 +545,7 @@ func parseReadSelection(args []string) (readSelection, error) {
 		key, value, joined := strings.Cut(args[0], "=")
 		args = args[1:]
 		if seen[key] {
-			return s, colabstore.ErrInvalid
+			return s, spacestore.ErrInvalid
 		}
 		seen[key] = true
 		if key == "--legacy" && !joined {
@@ -554,38 +554,38 @@ func parseReadSelection(args []string) (readSelection, error) {
 		}
 		if !joined {
 			if len(args) == 0 {
-				return s, colabstore.ErrInvalid
+				return s, spacestore.ErrInvalid
 			}
 			value, args = args[0], args[1:]
 		}
 		if value == "" {
-			return s, colabstore.ErrInvalid
+			return s, spacestore.ErrInvalid
 		}
 		switch key {
 		case "--out":
 			s.out = value
 		case "--grep":
 			if len(value) > 4096 || !utf8.ValidString(value) {
-				return s, colabstore.ErrInvalid
+				return s, spacestore.ErrInvalid
 			}
 			s.pattern = value
 		case "--context":
 			n, err := strconv.ParseUint(value, 10, 16)
 			if err != nil || n > 1000 {
-				return s, colabstore.ErrInvalid
+				return s, spacestore.ErrInvalid
 			}
 			s.context = int(n)
 		case "--lines":
 			if strings.Trim(value, "0123456789:") != "" {
-				return s, colabstore.ErrInvalid
+				return s, spacestore.ErrInvalid
 			}
 			s.lines = value
 		default:
-			return s, colabstore.ErrInvalid
+			return s, spacestore.ErrInvalid
 		}
 	}
 	if seen["--context"] && !seen["--grep"] || seen["--grep"] && (seen["--lines"] || seen["--out"]) {
-		return s, colabstore.ErrInvalid
+		return s, spacestore.ErrInvalid
 	}
 	return s, nil
 }
@@ -716,7 +716,7 @@ func (c *command) selectedSource(source string, out object, s readSelection) err
 // those commands instead of a bare store error (#8081).
 func sourceOnly(meta object, operation string) error {
 	if meta["pageType"] != "blocks" {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	return fmt.Errorf("%w: %s works on HTML source, and this is a page of blocks. Find the block with `tmt page block ls PAGE --json`, then change it with `tmt page block text PAGE BLOCK --find OLD --replace NEW`.", errInputInvalid, operation)
 }

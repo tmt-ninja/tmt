@@ -210,7 +210,7 @@ function copyStoppedVolume() {
 }
 
 try {
-  execFileSync('sh', ['extensions/tmt-colab/scripts/build-container.sh', image], {
+  execFileSync('sh', ['extensions/tmt-page/scripts/build-container.sh', image], {
     cwd: root,
     stdio: 'inherit',
     timeout: 600_000,

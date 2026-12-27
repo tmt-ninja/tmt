@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"context"
@@ -12,15 +12,15 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageops"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
-func propertySummary(p colabschema.BlockProperty) string {
+func propertySummary(p pageschema.BlockProperty) string {
 	kind := p.Type
 	switch p.Type {
 	case "boolean":
@@ -46,7 +46,7 @@ func propertySummary(p colabschema.BlockProperty) string {
 }
 
 // exampleCommand inserts the example of a block type.
-func exampleCommand(spec colabschema.BlockSpec) string {
+func exampleCommand(spec pageschema.BlockSpec) string {
 	cmd := "tmt page block insert PAGE --type " + spec.Name
 	if spec.ExampleProps != "" {
 		cmd += " --props '" + spec.ExampleProps + "'"
@@ -62,7 +62,7 @@ func exampleCommand(spec colabschema.BlockSpec) string {
 // block types is local reference material, available before Core or a
 // Colab store has been installed.
 func (c *command) blockTypes() error {
-	catalog := colabschema.BlockCatalog()
+	catalog := pageschema.BlockCatalog()
 	if c.json {
 		types := pageops.Types()
 		for i, spec := range catalog {
@@ -97,7 +97,7 @@ func (c *command) blockTypes() error {
 
 func decodeInput(s string) (any, error) {
 	if !jsontext.Value(s).IsValid() {
-		return nil, says(colabstore.ErrInvalid, "The input is not valid JSON, so nothing was changed. Check its quotes and brackets.")
+		return nil, says(spacestore.ErrInvalid, "The input is not valid JSON, so nothing was changed. Check its quotes and brackets.")
 	}
 	d := json.NewDecoder(strings.NewReader(s))
 	d.UseNumber()
@@ -119,7 +119,7 @@ func (c *command) blockOps(verb string, args []string) ([]any, error) {
 func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any, error) {
 	if verb == "batch" {
 		if len(args) != 2 || args[0] != "--file" {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		raw, err := readBlockInput(c.stdin, args[1])
 		if err != nil {
@@ -133,8 +133,8 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 			v = wrapper["ops"]
 		}
 		ops, ok := v.([]any)
-		if !ok || len(ops) == 0 || len(ops) > colabschema.BlockBatchOps {
-			return nil, says(colabstore.ErrInvalid, "A batch file is a JSON list of 1 to %d operations, so nothing was changed. tmt page skill blocks shows them.", colabschema.BlockBatchOps)
+		if !ok || len(ops) == 0 || len(ops) > pageschema.BlockBatchOps {
+			return nil, says(spacestore.ErrInvalid, "A batch file is a JSON list of 1 to %d operations, so nothing was changed. tmt page skill blocks shows them.", pageschema.BlockBatchOps)
 		}
 		return ops, nil
 	}
@@ -143,15 +143,15 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 	case "insert":
 	case "table", "move", "delete", "restore", "text", "retype", "reask", "props", "topic", "untopic":
 		if len(args) == 0 {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
-		if !colabmodel.ValidGeneratedID(args[0]) && !pageops.IsReference(args[0]) {
+		if !pagemodel.ValidGeneratedID(args[0]) && !pageops.IsReference(args[0]) {
 			return nil, noBlock(args[0])
 		}
 		op["id"] = args[0]
 		args = args[1:]
 	default:
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	if verb == "table" {
 		if len(args) == 0 {
@@ -180,7 +180,7 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 		}
 		if args[0] == "--clear" && verb == "text" {
 			if _, dup := op["clear"]; dup {
-				return nil, colabstore.ErrInvalid
+				return nil, spacestore.ErrInvalid
 			}
 			op["clear"], args = true, args[1:]
 			continue
@@ -190,7 +190,7 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 			continue
 		}
 		if len(args) < 2 {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		key, ok := strings.CutPrefix(args[0], "--")
 		value := args[1]
@@ -204,7 +204,7 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 			}
 			name, raw, found := strings.Cut(value, "=")
 			if !found || name == "" {
-				return nil, fmt.Errorf("%w: --set takes KEY=VALUE, not %s", colabstore.ErrInvalid, value)
+				return nil, fmt.Errorf("%w: --set takes KEY=VALUE, not %s", spacestore.ErrInvalid, value)
 			}
 			set, _ := op["set"].(object)
 			if set == nil {
@@ -224,7 +224,7 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 			continue
 		}
 		if _, dup := op[key]; !ok || dup {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		args = args[2:]
 		switch key {
@@ -265,7 +265,7 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 			op[key] = value
 		case "mark", "value", "from", "to":
 			if verb != "text" {
-				return nil, colabstore.ErrInvalid
+				return nil, spacestore.ErrInvalid
 			}
 			op[key] = value
 		case "props", "set", "unset":
@@ -287,7 +287,7 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 				return nil, errInputInvalid
 			}
 			if _, ok := op[k]; ok {
-				return nil, colabstore.ErrInvalid
+				return nil, spacestore.ErrInvalid
 			}
 			v, err := readBlockInput(c.stdin, value)
 			if err != nil {
@@ -295,7 +295,7 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 			}
 			op[k] = v
 		default:
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 	}
 	switch verb {
@@ -305,7 +305,7 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 		}
 	case "insert":
 		kind, _ := op["type"].(string)
-		if !colabschema.InsertableBlock(kind) {
+		if !pageschema.InsertableBlock(kind) {
 			return nil, says(errInputInvalid, "No block was inserted: --type is one of %s. tmt page block types shows what each one takes.", strings.Join(blockTypeNames(), ", "))
 		}
 	case "retype":
@@ -326,7 +326,7 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 	}
 	if verb == "text" && op["find"] != nil {
 		if op["replace"] == nil {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		op["replace"] = object{"find": op["find"], "with": op["replace"]}
 		delete(op, "find")
@@ -369,7 +369,7 @@ func (c *command) block(ctx context.Context, args []string) error {
 		if verb == "ls" {
 			for _, arg := range args[2:] {
 				if arg != "--all" && arg != "--topics" {
-					return colabstore.ErrInvalid
+					return spacestore.ErrInvalid
 				}
 			}
 		}
@@ -386,7 +386,7 @@ func (c *command) block(ctx context.Context, args []string) error {
 				meta, _ := v.Content["meta"].(object)
 				rows := pageops.List(blocks, all)
 				if topics {
-					codes := colabschema.TopicCodes(blocks)
+					codes := pageschema.TopicCodes(blocks)
 					rows = slices.DeleteFunc(rows, func(row object) bool {
 						code, ok := codes[row["id"].(string)]
 						if ok {
@@ -429,7 +429,7 @@ func (c *command) block(ctx context.Context, args []string) error {
 				}
 			}
 			shown["id"], shown["base"], shown["depth"] = key, base, 0
-			if b["deleted"] == nil && colabschema.BlockHidden(blocks, key) {
+			if b["deleted"] == nil && pageschema.BlockHidden(blocks, key) {
 				shown["hidden"] = true
 			}
 			return c.print(object{"pageId": id, "revision": v.Revision, "block": shown})
@@ -450,7 +450,7 @@ func (c *command) block(ctx context.Context, args []string) error {
 	}
 	// A detach is a batch of no ops that removes one descriptor.
 	if verb == "detach" {
-		if len(args) != 3 || !colabmodel.ValidGeneratedID(args[2]) {
+		if len(args) != 3 || !pagemodel.ValidGeneratedID(args[2]) {
 			return errInputInvalid
 		}
 		return c.structured(ctx, id, "", "blocks", "block.batch", object{"ops": []any{}, "attachments": object{"remove": []any{args[2]}}}, object{"blockIds": []string{}})
@@ -471,7 +471,7 @@ func noBlock(name string) error {
 
 func blockTypeNames() []string {
 	var names []string
-	for _, spec := range colabschema.BlockCatalog() {
+	for _, spec := range pageschema.BlockCatalog() {
 		names = append(names, spec.Name)
 	}
 	return names
@@ -491,19 +491,19 @@ func markFormat(op object) error {
 	to, errTo := strconv.ParseUint(fmt.Sprint(op["to"]), 10, 32)
 	_, clear := op["clear"]
 	value, hasValue := op["value"].(string)
-	if !colabschema.ValidMark(mark) || errFrom != nil || errTo != nil || hasValue && clear || op["find"] != nil || op["set"] != nil {
+	if !pageschema.ValidMark(mark) || errFrom != nil || errTo != nil || hasValue && clear || op["find"] != nil || op["set"] != nil {
 		return errInputInvalid
 	}
 	format := object{"from": json.Number(strconv.FormatUint(from, 10)), "to": json.Number(strconv.FormatUint(to, 10)), "mark": mark}
 	switch {
-	case colabschema.IsFlagMark(mark):
+	case pageschema.IsFlagMark(mark):
 		if hasValue {
 			return errInputInvalid
 		}
 		format["value"] = !clear
 	case clear:
 		format["value"] = nil
-	case !hasValue || !colabschema.ValidMarkValue(mark, value):
+	case !hasValue || !pageschema.ValidMarkValue(mark, value):
 		return fmt.Errorf("%w: this mark needs a valid --value (or --clear)", errInputInvalid)
 	default:
 		format["value"] = value

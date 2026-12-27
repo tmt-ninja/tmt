@@ -1111,7 +1111,7 @@
    "examples": [
     {
      "title": "With a filename",
-     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Code\" kind=\"code\"><tmt-ui-code-block filename=\"extensions/tmt-colab/typescript/app/src/components/answered-strip.css\" language=\"CSS\">.answered-strip.question-line { display: flex; gap: 8px; }</tmt-ui-code-block></tmt-ui-block></tmt-ui-block-document>"
+     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Code\" kind=\"code\"><tmt-ui-code-block filename=\"extensions/tmt-page/typescript/app/src/components/answered-strip.css\" language=\"CSS\">.answered-strip.question-line { display: flex; gap: 8px; }</tmt-ui-code-block></tmt-ui-block></tmt-ui-block-document>"
     },
     {
      "title": "Language only, copied; and a command",
@@ -3402,5 +3402,5 @@
    "code": "return ({ React, ui }) => function StatusLine({ items = '[]' }) {\n  let parsed;\n  try { parsed = JSON.parse(items); } catch { parsed = []; }\n  const safe = Array.isArray(parsed) ? parsed.filter((item) => item && ['working', 'waiting', 'review', 'blocked'].includes(item.tone) && typeof item.label === 'string').slice(0, 20) : [];\n  return React.createElement(ui.BrowserStatusLine, { items: safe });\n};\n"
   }
  ],
- "hash": "sha256-8ce9ca707c318224dc76d2477bf5bd9565fead0d0ade18ec6ef0d21e6ec1deb6"
+ "hash": "sha256-d658d02588f07fb52e6f53675c8ef8eb8246e1f3a52be38bc2c5f3ae82db8493"
 }

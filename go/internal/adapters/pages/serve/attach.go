@@ -10,13 +10,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // Root-local attach: the CLI hands the serve a staged copy, and the serve
@@ -79,12 +79,12 @@ func (s *Server) attachStage(ctx context.Context, body []byte) (any, error) {
 		Filename string `json:"filename"`
 		Source   string `json:"source"`
 	}
-	if strict(body, &req) != nil || req.Version != 1 || !colabmodel.ValidGeneratedID(req.Page) {
-		return nil, colabstore.ErrInvalid
+	if strict(body, &req) != nil || req.Version != 1 || !pagemodel.ValidGeneratedID(req.Page) {
+		return nil, spacestore.ErrInvalid
 	}
-	source, ok := colabmodel.Binary(req.Source, colabmodel.AttachmentPlaintextBytes)
+	source, ok := pagemodel.Binary(req.Source, pagemodel.AttachmentPlaintextBytes)
 	if !ok {
-		return nil, colabstore.ErrCapacity
+		return nil, spacestore.ErrCapacity
 	}
 	if err := s.takesFiles(ctx, req.Page); err != nil {
 		return nil, err
@@ -118,14 +118,14 @@ func (s *Server) attachRun(ctx context.Context, body []byte) (any, error) {
 		Slot    string `json:"slot"`
 		SHA256  string `json:"sha256,omitempty"`
 	}
-	if strict(body, &req) != nil || req.Version != 1 || !colabmodel.ValidGeneratedID(req.Page) {
-		return nil, colabstore.ErrInvalid
+	if strict(body, &req) != nil || req.Version != 1 || !pagemodel.ValidGeneratedID(req.Page) {
+		return nil, spacestore.ErrInvalid
 	}
 	var expected *[32]byte
 	if req.SHA256 != "" {
 		raw, err := hex.DecodeString(req.SHA256)
 		if err != nil || len(raw) != 32 {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		expected = (*[32]byte)(raw)
 	}
@@ -136,7 +136,7 @@ func (s *Server) attachRun(ctx context.Context, body []byte) (any, error) {
 	// A slot belongs to its page: an unknown slot, or another page's, is
 	// refused before anything is published.
 	if owner, ok := slots.PageOf(req.Slot); !ok || owner != req.Page {
-		return nil, codedError{404, "COLAB_STATE_MISSING", colabstore.ErrInvalid}
+		return nil, codedError{404, "COLAB_STATE_MISSING", spacestore.ErrInvalid}
 	}
 	if err := s.takesFiles(ctx, req.Page); err != nil {
 		return nil, err
@@ -155,17 +155,17 @@ func (s *Server) attachRun(ctx context.Context, body []byte) (any, error) {
 	}
 	d := attached.Descriptor
 	if d.Page != req.Page {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	hash, err := d.Hash()
 	if err != nil {
 		return nil, err
 	}
-	reference, err := colabmodel.AttachmentSelector{Kind: "document-current", AttachmentID: d.AttachmentID, DescriptorHash: hex.EncodeToString(hash[:]), ContentRevision: attached.Revision}.JSON()
+	reference, err := pagemodel.AttachmentSelector{Kind: "document-current", AttachmentID: d.AttachmentID, DescriptorHash: hex.EncodeToString(hash[:]), ContentRevision: attached.Revision}.JSON()
 	if err != nil {
 		return nil, err
 	}
-	size, _ := colabmodel.Decimal(d.PlaintextBytes, true)
+	size, _ := pagemodel.Decimal(d.PlaintextBytes, true)
 	return AttachedFile{d.AttachmentID, hex.EncodeToString(hash[:]), d.Filename, d.MediaType, size, reference}, nil
 }
 
@@ -200,7 +200,7 @@ func (n nativePage) capture(ctx context.Context, id string) (objectchannel.Cut, 
 	}
 	w := n.s.local
 	cut := objectchannel.Cut{Writer: objectchannel.Writer{
-		Context:      colabmodel.ObjectContext{Space: n.s.Space(), Page: id, Epoch: state.Epoch, Kind: "asset", Namespace: "content", AuthorDevice: w.ID, MembershipRevision: state.Head, StreamSeq: "0"},
+		Context:      pagemodel.ObjectContext{Space: n.s.Space(), Page: id, Epoch: state.Epoch, Kind: "asset", Namespace: "content", AuthorDevice: w.ID, MembershipRevision: state.Head, StreamSeq: "0"},
 		Secret:       state.Secret,
 		SigningSeed:  w.Seed,
 		Revision:     v.Revision,
@@ -213,11 +213,11 @@ func (n nativePage) capture(ctx context.Context, id string) (objectchannel.Cut, 
 	return cut, nil
 }
 
-func (n nativePage) PublishProof(ctx context.Context, base string, proofs ...colabmodel.AttachmentPublication) error {
+func (n nativePage) PublishProof(ctx context.Context, base string, proofs ...pagemodel.AttachmentPublication) error {
 	return n.publishProof(ctx, n.commit, base, proofs)
 }
 
-func (n nativePage) publishProof(ctx context.Context, commit committing, base string, proofs []colabmodel.AttachmentPublication) error {
+func (n nativePage) publishProof(ctx context.Context, commit committing, base string, proofs []pagemodel.AttachmentPublication) error {
 	var records []page.Record
 	for _, p := range proofs {
 		raw, err := json.Marshal(p)
@@ -233,7 +233,7 @@ func (n nativePage) publishProof(ctx context.Context, commit committing, base st
 		records = append(records, page.Record{Root: "intents", Key: p.AttachmentID, Value: value})
 	}
 	if len(records) == 0 {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	return commit(ctx, proofs[0].PageID, func(v *page.View) (*page.Publication, error) {
 		state, err := v.NativeAttachment(n.s.local.ID)
@@ -243,15 +243,15 @@ func (n nativePage) publishProof(ctx context.Context, commit committing, base st
 		if state.Base != base {
 			return nil, objectchannel.ErrStale
 		}
-		return n.s.owner.PrepareOwn(ctx, v, n.s.local, colabmodel.NewGeneratedID(), records)
+		return n.s.owner.PrepareOwn(ctx, v, n.s.local, pagemodel.NewGeneratedID(), records)
 	})
 }
 
-func (n nativePage) PublishList(ctx context.Context, id, base string, source [32]byte, change colabmodel.DocumentAttachmentChange) error {
+func (n nativePage) PublishList(ctx context.Context, id, base string, source [32]byte, change pagemodel.DocumentAttachmentChange) error {
 	return n.publishList(ctx, n.commit, id, base, source, change)
 }
 
-func (n nativePage) publishList(ctx context.Context, commit committing, id, base string, source [32]byte, change colabmodel.DocumentAttachmentChange) error {
+func (n nativePage) publishList(ctx context.Context, commit committing, id, base string, source [32]byte, change pagemodel.DocumentAttachmentChange) error {
 	return commit(ctx, id, func(v *page.View) (*page.Publication, error) {
 		state, err := v.NativeAttachment(n.s.local.ID)
 		if err != nil {
@@ -260,7 +260,7 @@ func (n nativePage) publishList(ctx context.Context, commit committing, id, base
 		if state.Base != base || state.Source != source {
 			return nil, objectchannel.ErrStale
 		}
-		edit := colabdecoder.ContentEdit{Source: str(v.Content["html"]), Attachments: &change}
+		edit := pagedecoder.ContentEdit{Source: str(v.Content["html"]), Attachments: &change}
 		if state.Blocks {
 			raw, err := json.Marshal(change)
 			if err != nil {
@@ -270,12 +270,12 @@ func (n nativePage) publishList(ctx context.Context, commit committing, id, base
 			if err = json.Unmarshal(raw, &body); err != nil {
 				return nil, err
 			}
-			edit = colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{}, "attachments": body}}}
+			edit = pagedecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{}, "attachments": body}}}
 			attribute(edit.Structured, n.s.local.ID)
 		}
-		p, err := n.s.owner.PrepareContent(ctx, v, n.s.local, colabmodel.NewGeneratedID(), edit)
+		p, err := n.s.owner.PrepareContent(ctx, v, n.s.local, pagemodel.NewGeneratedID(), edit)
 		if err == nil && p == nil {
-			err = colabstore.ErrInvalid
+			err = spacestore.ErrInvalid
 		}
 		return p, err
 	})
@@ -284,7 +284,7 @@ func (n nativePage) publishList(ctx context.Context, commit committing, id, base
 func (n nativePage) commit(ctx context.Context, id string, prepare func(*page.View) (*page.Publication, error)) error {
 	s := n.s
 	if !s.admit() {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	defer s.admitted.Done()
 	s.writer.Lock()
@@ -310,14 +310,14 @@ func (n nativePage) commitHeld(ctx context.Context, id string, prepare func(*pag
 	if err != nil {
 		return err
 	}
-	var out colabstore.Outcome
+	var out spacestore.Outcome
 	if json.Unmarshal(data, &out) != nil {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	if out.Status != "committed" {
 		return objectchannel.ErrStale
 	}
-	if accepted == colabstore.New {
+	if accepted == spacestore.New {
 		s.announce(ctx, pub)
 	}
 	return nil
@@ -352,9 +352,9 @@ func (s *Server) attachRead(ctx context.Context, body []byte) (any, error) {
 	case errors.Is(err, page.ErrAttachmentMissing), errors.Is(err, ErrAttachmentNotFound):
 		err = codedError{404, "COLAB_STATE_MISSING", err}
 	case errors.Is(err, page.ErrInvalid):
-		err = codedError{400, "COLAB_INPUT_INVALID", colabstore.ErrInvalid}
+		err = codedError{400, "COLAB_INPUT_INVALID", spacestore.ErrInvalid}
 	case errors.Is(err, objectchannel.ErrDenied):
-		err = colabstore.ErrDenied
+		err = spacestore.ErrDenied
 	}
 	return data, err
 }
@@ -391,7 +391,7 @@ type codedError struct {
 }
 
 // errMovedPage reports a page that moved under an attachment request.
-var errMovedPage = codedError{409, "COLAB_STALE_BASE", colabstore.ErrConflict}
+var errMovedPage = codedError{409, "COLAB_STALE_BASE", spacestore.ErrConflict}
 
 func (e codedError) Error() string { return e.code }
 func (e codedError) Unwrap() error { return e.err }
@@ -408,14 +408,14 @@ type AttachReadRequest struct {
 func (s *Server) readAttachment(ctx context.Context, body []byte) (any, error) {
 	// A read names an attachment by ID prefix, or an export names its exact reference.
 	var req AttachReadRequest
-	if strict(body, &req) != nil || req.Version != 1 || !colabmodel.ValidGeneratedID(req.Page) || (req.Attachment == "") == (req.Reference == nil) || len(req.Attachment) > 36 {
-		return nil, colabstore.ErrInvalid
+	if strict(body, &req) != nil || req.Version != 1 || !pagemodel.ValidGeneratedID(req.Page) || (req.Attachment == "") == (req.Reference == nil) || len(req.Attachment) > 36 {
+		return nil, spacestore.ErrInvalid
 	}
-	var exact *colabmodel.AttachmentSelector
+	var exact *pagemodel.AttachmentSelector
 	if req.Reference != nil {
-		sel, err := colabmodel.ParseAttachmentSelector(req.Reference)
+		sel, err := pagemodel.ParseAttachmentSelector(req.Reference)
 		if err != nil {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		exact = &sel
 	}
@@ -423,16 +423,16 @@ func (s *Server) readAttachment(ctx context.Context, body []byte) (any, error) {
 	if client == nil {
 		return nil, ErrUnavailable
 	}
-	resolve := func(ctx context.Context) (*page.View, colabmodel.AttachmentSelector, colabmodel.AttachmentDescriptor, error) {
+	resolve := func(ctx context.Context) (*page.View, pagemodel.AttachmentSelector, pagemodel.AttachmentDescriptor, error) {
 		v, err := s.attachmentView(ctx, req.Page)
 		if err != nil {
-			return nil, colabmodel.AttachmentSelector{}, colabmodel.AttachmentDescriptor{}, err
+			return nil, pagemodel.AttachmentSelector{}, pagemodel.AttachmentDescriptor{}, err
 		}
-		found := []colabmodel.AttachmentSelector{}
+		found := []pagemodel.AttachmentSelector{}
 		if exact != nil {
 			found = append(found, *exact)
 		} else if found = v.AttachmentSelectors(req.Attachment); len(found) != 1 {
-			return nil, colabmodel.AttachmentSelector{}, colabmodel.AttachmentDescriptor{}, ErrAttachmentNotFound
+			return nil, pagemodel.AttachmentSelector{}, pagemodel.AttachmentDescriptor{}, ErrAttachmentNotFound
 		}
 		d, err := v.ResolveAttachment(found[0])
 		return v, found[0], d, err
@@ -476,7 +476,7 @@ func (s *Server) attachPending(body []byte) (any, error) {
 		Version int `json:"version"`
 	}
 	if strict(body, &req) != nil || req.Version != 1 {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	slots, err := s.slots()
 	if err != nil {
@@ -500,7 +500,7 @@ func (s *Server) attachCancel(ctx context.Context, body []byte) (any, error) {
 		Slot    string `json:"slot"`
 	}
 	if strict(body, &req) != nil || req.Version != 1 {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	slots, err := s.slots()
 	if err != nil {

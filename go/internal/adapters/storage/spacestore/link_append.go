@@ -1,10 +1,10 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
 	"strconv"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // AppendLink stores one original a link session wrote to its own stream:
@@ -12,11 +12,11 @@ import (
 // link device's, as its reader session verified it; the owner log decides
 // what that link may write now. Link writers share a link, so a race at a
 // taken sequence is declined, never frozen.
-func (s *Store) AppendLink(ctx context.Context, key *Keyring, chain *colabmodel.CertificateChain, e Envelope, now uint64) (Accepted, error) {
-	if chain == nil || !e.valid() || e.Namespace != Own || e.Stream.Page == colabmodel.SpaceScopePage {
+func (s *Store) AppendLink(ctx context.Context, key *Keyring, chain *pagemodel.CertificateChain, e Envelope, now uint64) (Accepted, error) {
+	if chain == nil || !e.valid() || e.Namespace != Own || e.Stream.Page == pagemodel.SpaceScopePage {
 		return 0, ErrInvalid
 	}
-	obj, err := colabmodel.ParseObjectBytes(e.Bytes)
+	obj, err := pagemodel.ParseObjectBytes(e.Bytes)
 	if err != nil {
 		return 0, ErrInvalid
 	}
@@ -44,7 +44,7 @@ func (s *Store) AppendLink(ctx context.Context, key *Keyring, chain *colabmodel.
 	if err != nil {
 		return 0, ErrDenied
 	}
-	expected := colabmodel.ObjectContext{Space: key.space, Page: e.Stream.Page, Epoch: e.Stream.epochKey(), Kind: "update", Namespace: string(Own), AuthorDevice: e.Stream.ID, MembershipRevision: h.Context.MembershipRevision, StreamSeq: strconv.FormatUint(e.Sequence, 10), PrevHash: e.Previous}
+	expected := pagemodel.ObjectContext{Space: key.space, Page: e.Stream.Page, Epoch: e.Stream.epochKey(), Kind: "update", Namespace: string(Own), AuthorDevice: e.Stream.ID, MembershipRevision: h.Context.MembershipRevision, StreamSeq: strconv.FormatUint(e.Sequence, 10), PrevHash: e.Previous}
 	if h.Context != expected || !obj.VerifyAuthor(cert.SigningKey) {
 		return 0, ErrDenied
 	}

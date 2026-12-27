@@ -159,10 +159,7 @@ describe('components that ship agent skills', () => {
           .split('\n');
         expect(args[0]).toBe('typescript/scripts/verify-native-artifact.mjs');
         const skills = args.indexOf('--skills');
-        if (shipsSkills(product))
-          expect(args[skills + 1]).toBe(
-            `extensions/tmt-${product === 'page' ? 'colab' : product}/skills`
-          );
+        if (shipsSkills(product)) expect(args[skills + 1]).toBe(`extensions/tmt-${product}/skills`);
         else expect(skills).toBe(-1);
         expect(args[args.indexOf('--archive') + 1]).toBe(
           `target/distrib/tmt-${product}-fixture-target.tar.gz`
@@ -204,14 +201,9 @@ describe('components that ship agent skills', () => {
         (line) => line.trim() === 'cp -R "$repo/extensions/$source_dir/skills" "$stage/skills"'
       );
       expect(copy).toBeGreaterThan(0);
-      expect(producer[copy - 1].trim()).toBe(
-        'if [ "$product" = page ]; then source_dir=tmt-colab; fi'
-      );
-      expect(producer[copy - 2].trim()).toBe('source_dir=$binary');
-      expect(root).toBe(
-        component.name === 'tmt-page' ? 'extensions/tmt-colab' : `extensions/${component.package}`
-      );
-      expect(producer[copy - 3]).toContain(
+      expect(producer[copy - 1].trim()).toBe('source_dir=$binary');
+      expect(root).toBe(`extensions/${component.package}`);
+      expect(producer[copy - 2]).toContain(
         `[ "$product" = ${productOfComponent(component.name)} ]`
       );
     }

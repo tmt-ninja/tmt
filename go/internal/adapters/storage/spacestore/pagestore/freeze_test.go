@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
 )
 
 // A change is before the freeze and in the frozen revision, or it is refused.
@@ -23,7 +23,7 @@ func TestAFreezeWaitsForTheChangeUnderWay(t *testing.T) {
 	check(err)
 	fresh, err := s.Fresh(page)
 	check(err)
-	check(s.Publish(ctx, fresh, 1, map[string][]byte{"meta": []byte("{}")}, [][32]byte{{1}}, []colabpage.Address{{ID: guest, Page: page, Edit: true, Kind: colabpage.BrowserAddress, Made: 1}}, "receipt"))
+	check(s.Publish(ctx, fresh, 1, map[string][]byte{"meta": []byte("{}")}, [][32]byte{{1}}, []pagerecord.Address{{ID: guest, Page: page, Edit: true, Kind: pagerecord.BrowserAddress, Made: 1}}, "receipt"))
 	p, err := s.Load(ctx, page)
 	check(err)
 
@@ -35,7 +35,7 @@ func TestAFreezeWaitsForTheChangeUnderWay(t *testing.T) {
 	go func() {
 		stored := p.Revision
 		for n := stored + 1; ; n++ {
-			err := s.Save(ctx, p, []*colabpage.Step{{Change: colabpage.Change{Revision: n, At: 1}, Guest: guest, Parts: map[string][]byte{"meta": []byte(`{"title":"More"}`)}}})
+			err := s.Save(ctx, p, []*pagerecord.Step{{Change: pagerecord.Change{Revision: n, At: 1}, Guest: guest, Parts: map[string][]byte{"meta": []byte(`{"title":"More"}`)}}})
 			if err != nil {
 				done <- end{stored, err}
 				return
@@ -54,7 +54,7 @@ func TestAFreezeWaitsForTheChangeUnderWay(t *testing.T) {
 	frozen, err := s.Freeze(ctx, page)
 	check(err)
 	last := <-done
-	if !errors.Is(last.err, colabpage.ErrFrozen) || last.revision != frozen {
+	if !errors.Is(last.err, pagerecord.ErrFrozen) || last.revision != frozen {
 		t.Fatal("frozen at", frozen, "the last change stored is", last)
 	}
 	after, err := s.Load(ctx, page)

@@ -18,10 +18,7 @@ test('live UI updates in one private window and saves to the original service', 
   expect(() => compatible(root, '0.1.0-alpha.999999999')).toThrow('does not match');
   // CI builds the isolated binaries from this checkout, without release tags.
   // A tagged fixture must pass the same check as the interactive command.
-  const sourceVersion = readFileSync(
-    path.join(root, 'go/internal/colabcmd/VERSION'),
-    'utf8',
-  ).trim();
+  const sourceVersion = readFileSync(path.join(root, 'go/internal/pagecmd/VERSION'), 'utf8').trim();
   const verifyFixture = (checkout: string, running: string) => {
     if (running !== sourceVersion) return compatible(checkout, running);
     expect(checkout).toBe(root);
@@ -36,7 +33,7 @@ test('live UI updates in one private window and saves to the original service', 
       .blockIds[0];
     expect(cli('backup', path.join(world.root, 'safety')).pages).toBe(1);
     const { context } = await pairBrowser(world, 'live-ui-test');
-    const source = path.join(root, 'extensions/tmt-colab/typescript/app/src');
+    const source = path.join(root, 'extensions/tmt-page/typescript/app/src');
     let changed = false;
     const ui = await startUI(
       root,

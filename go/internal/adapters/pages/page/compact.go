@@ -10,10 +10,10 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // canCollect requires one owner writer for the entire content stream.
@@ -41,13 +41,13 @@ func (o *Owner) PurgeDeleted(ctx context.Context, v *View, w Writer, op string, 
 // nothing. The compaction after it frees what the removed blocks held.
 func (o *Owner) PreparePurge(ctx context.Context, v *View, w Writer, op string, now uint64) (*Publication, error) {
 	blocks := object(v.Content["blocks"])
-	if len(colabschema.PurgeBlocks(blocks, now, false)) == len(blocks) {
+	if len(pageschema.PurgeBlocks(blocks, now, false)) == len(blocks) {
 		return nil, nil
 	}
 	if ok, err := o.canCollect(ctx, v, w); err != nil || !ok {
 		return nil, err
 	}
-	p, err := o.PrepareContent(ctx, v, w, op, colabdecoder.ContentEdit{Structured: Object{
+	p, err := o.PrepareContent(ctx, v, w, op, pagedecoder.ContentEdit{Structured: Object{
 		"kind": "purge", "action": "block.purge", "body": Object{},
 		"attribution": Object{"writerId": w.ID, "timeMs": json.Number(number(now))},
 	}})
@@ -61,12 +61,12 @@ func (o *Owner) CommitPurge(ctx context.Context, p *Publication) error {
 	if err != nil {
 		return err
 	}
-	var out colabstore.Outcome
+	var out spacestore.Outcome
 	if err := json.Unmarshal(data, &out); err != nil {
 		return err
 	}
 	if out.Status != "committed" {
-		return colabstore.ErrConflict
+		return spacestore.ErrConflict
 	}
 	return nil
 }
@@ -83,27 +83,27 @@ func (o *Owner) CleanupDue(ctx context.Context, v *View, w Writer, now uint64) (
 		return false, 0
 	}
 	blocks := object(v.Content["blocks"])
-	if len(colabschema.PurgeBlocks(blocks, now, false)) != len(blocks) {
+	if len(pageschema.PurgeBlocks(blocks, now, false)) != len(blocks) {
 		return true, 0
 	}
 	if st := v.snapshot.Streams[w.ID]; st != nil && len(st.Updates) > 0 {
 		size := 0
-		for _, part := range v.streams[w.ID][colabstore.Content] {
+		for _, part := range v.streams[w.ID][spacestore.Content] {
 			size += len(part)
 		}
 		if shown, err := json.Marshal(v.Content); err == nil && size > combineBytes && size > 3*len(shown) {
 			return true, 0
 		}
 	}
-	return false, colabschema.NextPurge(blocks, now)
+	return false, pageschema.NextPurge(blocks, now)
 }
 
 // Compaction is a writer's combined updates, sealed and not yet stored.
 type Compaction struct {
 	Merged  int // how many stored objects it replaces; 0 stores nothing
 	from    string
-	base    *colabstore.PageSnapshot
-	pair    [2]colabstore.Envelope
+	base    *spacestore.PageSnapshot
+	pair    [2]spacestore.Envelope
 	signer  *string
 	collect bool
 }
@@ -148,15 +148,15 @@ func (o *Owner) PrepareCompact(ctx context.Context, v *View, w Writer, stream st
 	if st == nil || len(st.Updates) == 0 {
 		return &Compaction{}, nil
 	}
-	if stream == w.ID && len(v.streams[stream][colabstore.Content]) > 0 {
+	if stream == w.ID && len(v.streams[stream][spacestore.Content]) > 0 {
 		ok, err := o.canCollect(ctx, v, w)
 		if err != nil {
 			return nil, err
 		}
 		if ok {
 			// The child rejects changes to the projection or client clocks.
-			rebuilt, err := o.Decoder.RebuildContent(v.streams[stream][colabstore.Content], stopped(ctx))
-			if err == nil && rebuilt.Projection == nil && len(rebuilt.Merged) <= colabmodel.MaxPlaintext {
+			rebuilt, err := o.Decoder.RebuildContent(v.streams[stream][spacestore.Content], stopped(ctx))
+			if err == nil && rebuilt.Projection == nil && len(rebuilt.Merged) <= pagemodel.MaxPlaintext {
 				candidate = rebuilt.Merged
 			}
 		}
@@ -175,11 +175,11 @@ func (o *Owner) preparePair(ctx context.Context, v *View, w Writer, stream strin
 		signer = &w.ID
 	}
 	collect := false
-	var pair [2]colabstore.Envelope
+	var pair [2]spacestore.Envelope
 	count := 0
-	for i, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
+	for i, ns := range []spacestore.Namespace{spacestore.Content, spacestore.Own} {
 		cert, err := a.Writer(p.Devices[w.ID], w.ID, string(ns), a.Head.Revision, nil)
-		if err != nil || p.Revoked[w.ID] || cert.SigningKey != colabmodel.SigningPublicKey(w.Seed) {
+		if err != nil || p.Revoked[w.ID] || cert.SigningKey != pagemodel.SigningPublicKey(w.Seed) {
 			return nil, ErrInvalid
 		}
 		covered, err := a.Writer(p.Devices[stream], stream, string(ns), a.Head.Revision, nil)
@@ -194,7 +194,7 @@ func (o *Owner) preparePair(ctx context.Context, v *View, w Writer, stream strin
 			count += len(parts)
 		}
 		if len(parts) > 0 {
-			if ns == colabstore.Content && candidate != nil && o.checkReplacement(ctx, v, stream, ns, candidate) == nil {
+			if ns == spacestore.Content && candidate != nil && o.checkReplacement(ctx, v, stream, ns, candidate) == nil {
 				merged, collect = candidate, true
 			} else {
 				merged, err = o.Decoder.Merge(string(ns), parts, stopped(ctx))
@@ -209,13 +209,13 @@ func (o *Owner) preparePair(ctx context.Context, v *View, w Writer, stream strin
 		c := writerContext(a, w, string(ns))
 		c.StreamSeq = number(st.Last)
 		c.PrevHash = st.Hash
-		var obj *colabmodel.ObjectEnvelope
+		var obj *pagemodel.ObjectEnvelope
 		if signer != nil {
 			c.Kind = "fold"
-			obj, err = colabmodel.SealFold(c, stream, p.Secret, w.Seed, merged)
+			obj, err = pagemodel.SealFold(c, stream, p.Secret, w.Seed, merged)
 		} else {
 			c.Kind = "checkpoint"
-			obj, err = colabmodel.SealObject(c, p.Secret, w.Seed, merged)
+			obj, err = pagemodel.SealObject(c, p.Secret, w.Seed, merged)
 		}
 		if err != nil {
 			return nil, err
@@ -228,12 +228,12 @@ func (o *Owner) preparePair(ctx context.Context, v *View, w Writer, stream strin
 	return &Compaction{count, v.Revision, p, pair, signer, collect}, nil
 }
 
-func (o *Owner) checkReplacement(ctx context.Context, v *View, stream string, ns colabstore.Namespace, merged []byte) error {
+func (o *Owner) checkReplacement(ctx context.Context, v *View, stream string, ns spacestore.Namespace, merged []byte) error {
 	// A stream's content may depend on another writer. Check its
 	// replacement against the entire page before installing either cut.
-	batch := colabdecoder.Batch{Namespace: string(ns)}
+	batch := pagedecoder.Batch{Namespace: string(ns)}
 	expected := v.Own[stream]
-	if ns == colabstore.Content {
+	if ns == spacestore.Content {
 		batch.Baseline = v.batch.Baseline
 		expected = v.Content
 		for _, id := range slices.Sorted(maps.Keys(v.streams)) {
@@ -340,13 +340,13 @@ func (o *Owner) CombineTails(ctx context.Context, v *View, w Writer, streams []s
 }
 
 // Cut returns the checkpoints that cover a combined stream.
-func (v *View) Cut(stream string) []colabstore.Envelope {
+func (v *View) Cut(stream string) []spacestore.Envelope {
 	st := v.snapshot.Streams[stream]
 	if st == nil {
 		return nil
 	}
-	var cut []colabstore.Envelope
-	for _, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
+	var cut []spacestore.Envelope
+	for _, ns := range []spacestore.Namespace{spacestore.Content, spacestore.Own} {
 		if cp, ok := st.Checkpoints[ns]; ok {
 			cut = append(cut, cp)
 		}
@@ -395,7 +395,7 @@ func (o *Owner) makeRoom(ctx context.Context, v *View, w Writer) (*View, error) 
 			}
 		})
 		// Without the others, what could be combined may be enough.
-		if errors.Is(err, colabstore.ErrConflict) {
+		if errors.Is(err, spacestore.ErrConflict) {
 			return nil, err
 		}
 	}
@@ -403,7 +403,7 @@ func (o *Owner) makeRoom(ctx context.Context, v *View, w Writer) (*View, error) 
 		return nil, nil
 	}
 	if !sameOwn(v.Own, next.Own) || !sameButPurged(v.Content, next.Content) {
-		return nil, colabstore.ErrConflict
+		return nil, spacestore.ErrConflict
 	}
 	return next, nil
 }

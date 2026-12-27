@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // The bounds of a board's pictures. The browser makes a picture smaller first.
@@ -25,7 +25,7 @@ const (
 
 var (
 	ErrNoFile   = pagestore.ErrNoFile
-	ErrTooLarge = &colabschema.BlockRefused{Code: "COLAB_CAPACITY", Reason: fmt.Sprintf("the picture is larger than %d MiB; cut it or make it smaller", FileBytes>>20)}
+	ErrTooLarge = &pageschema.BlockRefused{Code: "COLAB_CAPACITY", Reason: fmt.Sprintf("the picture is larger than %d MiB; cut it or make it smaller", FileBytes>>20)}
 )
 
 var fileTypes = []string{"image/png", "image/webp", "image/jpeg", "image/gif"}
@@ -100,14 +100,14 @@ func (b *Board) room(ctx context.Context, id string, size int) (there bool, drop
 		drop = append(drop, id)
 	}
 	if size > BoardFileBytes {
-		return false, nil, &colabschema.BlockRefused{Code: "COLAB_CAPACITY", Reason: fmt.Sprintf("the board's pictures would be larger than %d MiB; delete one, or use a new thread's board", BoardFileBytes>>20)}
+		return false, nil, &pageschema.BlockRefused{Code: "COLAB_CAPACITY", Reason: fmt.Sprintf("the board's pictures would be larger than %d MiB; delete one, or use a new thread's board", BoardFileBytes>>20)}
 	}
 	return false, drop, nil
 }
 
 // hasPictures refuses a change that shows a picture which the board does not
 // have, or has no longer.
-func (b *Board) hasPictures(ctx context.Context, r colabschema.BoardResult) error {
+func (b *Board) hasPictures(ctx context.Context, r pageschema.BoardResult) error {
 	var files map[string]pagestore.FileFacts
 	for _, op := range r.Ops {
 		file, _ := r.Board[op.ID]["file"].(string)
@@ -121,7 +121,7 @@ func (b *Board) hasPictures(ctx context.Context, r colabschema.BoardResult) erro
 			}
 		}
 		if _, there := files[file]; !there {
-			return &colabschema.BlockRefused{Code: "COLAB_STATE_MISSING", Reason: "a picture is not with the board any more; add it again"}
+			return &pageschema.BlockRefused{Code: "COLAB_STATE_MISSING", Reason: "a picture is not with the board any more; add it again"}
 		}
 	}
 	return nil
@@ -139,9 +139,9 @@ func (b *Board) File(ctx context.Context, id string) (kind string, value []byte,
 }
 
 // Pictures lists the pictures that a board shows.
-func Pictures(items colabschema.Board) []string { return slices.Sorted(maps.Keys(names(items))) }
+func Pictures(items pageschema.Board) []string { return slices.Sorted(maps.Keys(names(items))) }
 
-func names(items colabschema.Board) map[string]bool {
+func names(items pageschema.Board) map[string]bool {
 	named := map[string]bool{}
 	for _, item := range items {
 		if id, _ := item["file"].(string); id != "" {

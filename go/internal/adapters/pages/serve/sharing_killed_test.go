@@ -15,8 +15,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"github.com/tmt-ninja/tmt/go/test/colabpages/ownerline"
 	"modernc.org/sqlite"
 )
@@ -244,7 +244,7 @@ func goesDown(t *testing.T, service *ownerline.Carrier, how string) {
 		p, err := list.Page(id(1))
 		must(t, err)
 		agent := ownerline.OpenAgent(t, service.Workspace, p)
-		file, bytesOfIt := colabmodel.NewGeneratedID(), fmt.Appendf(nil, "Picture number %d", n)
+		file, bytesOfIt := pagemodel.NewGeneratedID(), fmt.Appendf(nil, "Picture number %d", n)
 		if code, raw := ownerline.Upload(t, service.Workspace, p, p.Addresses[0], file, "new.png", bytesOfIt); code != 200 {
 			t.Fatal(code, raw)
 		}

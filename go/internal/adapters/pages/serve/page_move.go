@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
 )
 
@@ -175,7 +175,7 @@ func switchPages(ctx context.Context, root, exe, core, action string, progress f
 		return nil, err
 	}
 	s, err := openOwner(ctx, root, exe, false, opening{move: true})
-	if errors.Is(err, colabstore.ErrAlreadyServing) {
+	if errors.Is(err, spacestore.ErrAlreadyServing) {
 		return nil, fmt.Errorf("stop Colab with tmt page stop before changing the page store: %w", err)
 	}
 	if err != nil {
@@ -386,7 +386,7 @@ func (s *Server) checkRecoveryCopies(ctx context.Context, root string, check *Pa
 	for _, id := range check.failed {
 		err := s.owner.Pages.CheckCopy(ctx, id)
 		switch {
-		case errors.Is(err, colabpage.ErrNoPage):
+		case errors.Is(err, pagerecord.ErrNoPage):
 			report.UnreadablePages = append(report.UnreadablePages, id)
 		case err != nil:
 			return nil, fmt.Errorf("page %s cannot be read from either store: %w", id, err)

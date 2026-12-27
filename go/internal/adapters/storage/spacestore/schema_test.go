@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"crypto/sha256"

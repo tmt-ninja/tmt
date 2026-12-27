@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
 )
 
 // Every turn reads the whole page, and rows are what is counted. So the blocks

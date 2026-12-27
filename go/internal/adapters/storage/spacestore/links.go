@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // LinkSpec names a link to add. Its keys derive from the borrowed seed, which
@@ -22,11 +22,11 @@ type LinkSpec struct {
 }
 
 func (l *LinkSpec) valid() bool {
-	if !colabmodel.ValidGeneratedID(l.ID) || !slices.Contains([]string{"viewer", "commenter", "editor"}, l.Role) || len(l.Pages) == 0 || len(l.Pages) > 256 {
+	if !pagemodel.ValidGeneratedID(l.ID) || !slices.Contains([]string{"viewer", "commenter", "editor"}, l.Role) || len(l.Pages) == 0 || len(l.Pages) > 256 {
 		return false
 	}
 	for i, page := range l.Pages {
-		if !colabmodel.ValidGeneratedID(page) || slices.Contains(l.Pages[:i], page) {
+		if !pagemodel.ValidGeneratedID(page) || slices.Contains(l.Pages[:i], page) {
 			return false
 		}
 	}
@@ -34,14 +34,14 @@ func (l *LinkSpec) valid() bool {
 }
 
 // linkSelection binds the exact grant and derived public keys without retaining the seed.
-func linkSelection(key *Keyring, operation string, expected uint64, remove string, add *LinkSpec) ([32]byte, *colabmodel.LinkKeys, error) {
-	if !colabmodel.ValidGeneratedID(operation) || remove == "" && add == nil || remove != "" && !colabmodel.ValidGeneratedID(remove) || add != nil && !add.valid() {
+func linkSelection(key *Keyring, operation string, expected uint64, remove string, add *LinkSpec) ([32]byte, *pagemodel.LinkKeys, error) {
+	if !pagemodel.ValidGeneratedID(operation) || remove == "" && add == nil || remove != "" && !pagemodel.ValidGeneratedID(remove) || add != nil && !add.valid() {
 		return [32]byte{}, nil, ErrInvalid
 	}
-	var keys *colabmodel.LinkKeys
+	var keys *pagemodel.LinkKeys
 	if add != nil {
 		var err error
-		if keys, err = colabmodel.DeriveLinkKeys(add.Seed, key.space, add.ID); err != nil {
+		if keys, err = pagemodel.DeriveLinkKeys(add.Seed, key.space, add.ID); err != nil {
 			return [32]byte{}, nil, err
 		}
 	}
@@ -93,7 +93,7 @@ func (s *Store) ChangeLink(ctx context.Context, key *Keyring, operation string, 
 	return out, err
 }
 
-func (s *Store) signLinkChange(ctx context.Context, key *Keyring, operation string, digest [32]byte, expected uint64, remove string, add *LinkSpec, keys *colabmodel.LinkKeys) ([]byte, error) {
+func (s *Store) signLinkChange(ctx context.Context, key *Keyring, operation string, digest [32]byte, expected uint64, remove string, add *LinkSpec, keys *pagemodel.LinkKeys) ([]byte, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -114,7 +114,7 @@ func (s *Store) signLinkChange(ctx context.Context, key *Keyring, operation stri
 		}
 	}
 	if add != nil {
-		if a, err = readLog(ctx, tx, key, colabmodel.SpaceScopePage); err != nil {
+		if a, err = readLog(ctx, tx, key, pagemodel.SpaceScopePage); err != nil {
 			return nil, err
 		}
 		sign, enc := keys.SigningPublic(), keys.Recipient().PublicKey()
@@ -122,14 +122,14 @@ func (s *Store) signLinkChange(ctx context.Context, key *Keyring, operation stri
 		if err != nil {
 			return nil, err
 		}
-		body, err := json.Marshal(colabmodel.StatementLinkAdd{LinkID: add.ID, Role: add.Role, LinkSignKey: b64(sign[:]), LinkEncKey: b64(enc[:]), Pages: pages})
+		body, err := json.Marshal(pagemodel.StatementLinkAdd{LinkID: add.ID, Role: add.Role, LinkSignKey: b64(sign[:]), LinkEncKey: b64(enc[:]), Pages: pages})
 		if err != nil {
 			return nil, err
 		}
 		if statements, err = s.appendOwner(ctx, tx, key, a, "link.add", body, statements); err != nil {
 			return nil, err
 		}
-		if a, err = readLog(ctx, tx, key, colabmodel.SpaceScopePage); err != nil {
+		if a, err = readLog(ctx, tx, key, pagemodel.SpaceScopePage); err != nil {
 			return nil, err
 		}
 		record, err := json.Marshal(map[string]any{"kind": "link", "id": add.ID, "role": add.Role, "signing_key": sign, "encryption_key": enc, "pages": add.Pages, "revoked": false})
@@ -143,8 +143,8 @@ func (s *Store) signLinkChange(ctx context.Context, key *Keyring, operation stri
 			return nil, err
 		}
 		revision := strconv.FormatUint(a.Head.Revision, 10)
-		for _, transport := range []colabmodel.LinkTransport{colabmodel.LinkDoor, colabmodel.LinkHosted} {
-			chain, err := colabmodel.LinkDeviceChain(add.Seed, key.space, add.ID, revision, a.Head.Hash, transport)
+		for _, transport := range []pagemodel.LinkTransport{pagemodel.LinkDoor, pagemodel.LinkHosted} {
+			chain, err := pagemodel.LinkDeviceChain(add.Seed, key.space, add.ID, revision, a.Head.Hash, transport)
 			if err != nil {
 				return nil, err
 			}
@@ -178,7 +178,7 @@ func (s *Store) signLinkChange(ctx context.Context, key *Keyring, operation stri
 
 // admitLinkChange checks the whole change and then ends the link, if it removes
 // one. It returns the outcome of a change that is already done.
-func (s *Store) admitLinkChange(ctx context.Context, key *Keyring, operation string, digest [32]byte, expected uint64, remove string, add *LinkSpec, keys *colabmodel.LinkKeys) ([]byte, error) {
+func (s *Store) admitLinkChange(ctx context.Context, key *Keyring, operation string, digest [32]byte, expected uint64, remove string, add *LinkSpec, keys *pagemodel.LinkKeys) ([]byte, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -236,7 +236,7 @@ func (s *Store) rotateIn(ctx context.Context, tx *sql.Tx, key *Keyring, pages []
 			return nil, nil, err
 		}
 		var outcome []byte
-		err = rotate(p, func(st *colabmodel.StatementEnvelope, change *EpochChange) ([]byte, error) {
+		err = rotate(p, func(st *pagemodel.StatementEnvelope, change *EpochChange) ([]byte, error) {
 			if outcome != nil || change == nil {
 				return nil, ErrInvalid
 			}
@@ -261,7 +261,7 @@ func (s *Store) rotateIn(ctx context.Context, tx *sql.Tx, key *Keyring, pages []
 }
 
 // appendOwner signs one space statement on the current head.
-func (s *Store) appendOwner(ctx context.Context, tx *sql.Tx, key *Keyring, a *colabmodel.Authority, operation string, body []byte, statements []json.RawMessage) ([]json.RawMessage, error) {
+func (s *Store) appendOwner(ctx context.Context, tx *sql.Tx, key *Keyring, a *pagemodel.Authority, operation string, body []byte, statements []json.RawMessage) ([]json.RawMessage, error) {
 	statement, err := key.SignStatement(&a.Head, operation, body)
 	if err != nil {
 		return nil, err
@@ -299,7 +299,7 @@ func issuedDevices(ctx context.Context, tx *sql.Tx, kind, issuer string) ([]stri
 		if json.Unmarshal(record, &d) != nil {
 			return nil, ErrInvalid
 		}
-		chain, err := colabmodel.ParseCertificateChain(d.Chain)
+		chain, err := pagemodel.ParseCertificateChain(d.Chain)
 		if err != nil {
 			return nil, err
 		}
@@ -314,7 +314,7 @@ func issuedDevices(ctx context.Context, tx *sql.Tx, kind, issuer string) ([]stri
 	return out, rows.Err()
 }
 
-func putDevice(ctx context.Context, tx *sql.Tx, id string, chain *colabmodel.CertificateChain) error {
+func putDevice(ctx context.Context, tx *sql.Tx, id string, chain *pagemodel.CertificateChain) error {
 	raw, err := chain.JSON()
 	if err != nil {
 		return err
@@ -371,7 +371,7 @@ func joinWraps(ctx context.Context, tx *sql.Tx, key *Keyring, page, kind, id str
 	}
 	var list []json.RawMessage
 	for i := len(secrets) - 1; i >= 0; i-- {
-		h := colabmodel.WrapHeader{Space: key.space, Page: page, Epoch: strconv.FormatUint(secrets[i].epoch, 10), RecipientKind: kind, RecipientID: id, RecipientKey: recipient, SignerKey: key.owner, MembershipRevision: strconv.FormatUint(revision, 10)}
+		h := pagemodel.WrapHeader{Space: key.space, Page: page, Epoch: strconv.FormatUint(secrets[i].epoch, 10), RecipientKind: kind, RecipientID: id, RecipientKey: recipient, SignerKey: key.owner, MembershipRevision: strconv.FormatUint(revision, 10)}
 		wrap, err := key.SealWrap(h, [32]byte(secrets[i].raw))
 		clear(secrets[i].raw)
 		if err != nil {

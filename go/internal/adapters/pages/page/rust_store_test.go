@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 // People who used a Rust release hold a space.db it wrote. Go opens it with
@@ -33,14 +33,14 @@ func TestRustWrittenStoreReads(t *testing.T) {
 	check(t, os.WriteFile(filepath.Join(root, "colab", "owner.key"), secret, 0600))
 	exe, err := os.Executable()
 	check(t, err)
-	decoder, err := colabdecoder.NewOwner(exe)
+	decoder, err := pagedecoder.NewOwner(exe)
 	check(t, err)
 
 	// The second pass reads what the first Go open left on disk.
 	for range 2 {
-		key, err := colabstore.ReadKeyring(root)
+		key, err := spacestore.ReadKeyring(root)
 		check(t, err)
-		store, err := colabstore.Open(t.Context(), root, nil)
+		store, err := spacestore.Open(t.Context(), root, nil)
 		check(t, err)
 		check(t, store.RequireCurrentSchema(t.Context()))
 		catalog, err := store.Catalog(t.Context(), key)

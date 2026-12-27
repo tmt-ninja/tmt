@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 const pastedLine = "Some ordinary words of a pasted document, with a comma. "
@@ -25,12 +25,12 @@ func pastedBlocks(kb, blocks int) (ops []any) {
 	return ops
 }
 
-func blockEdit(ops []any) colabschema.PageOp {
-	return colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}
+func blockEdit(ops []any) pageschema.PageOp {
+	return pageschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}
 }
 
 // partsOf cuts a change as a tab does.
-func partsOf(t *testing.T, c colabschema.PageChange) (parts []object) {
+func partsOf(t *testing.T, c pageschema.PageChange) (parts []object) {
 	raw := wire(t, c)
 	count := (len(raw) + chunkSize - 1) / chunkSize
 	for i := range count {
@@ -75,12 +75,12 @@ func TestALargeChangeIsStoredWholeWhileSomeoneTypes(t *testing.T) {
 			a, b := f.browserTab(t), f.browserTab(t)
 			a.readsAlways()
 			b.readsAlways()
-			if joined := a.join(colabmodel.NewGeneratedID(), true); joined.ChangeBytes != changeBytes {
+			if joined := a.join(pagemodel.NewGeneratedID(), true); joined.ChangeBytes != changeBytes {
 				t.Fatal(joined.ChangeBytes)
 			}
-			b.join(colabmodel.NewGeneratedID(), true)
+			b.join(pagemodel.NewGeneratedID(), true)
 			ops := pastedBlocks(size.kb, size.blocks)
-			change := colabschema.PageChange{Number: 1, Base: a.revision, Ops: []colabschema.PageOp{blockEdit(ops)}}
+			change := pageschema.PageChange{Number: 1, Base: a.revision, Ops: []pageschema.PageOp{blockEdit(ops)}}
 			parts := partsOf(t, change)
 
 			// The connection ends in the middle: nothing of it is stored.
@@ -194,8 +194,8 @@ func TestAnUnfinishedChangeEndsItsConnection(t *testing.T) {
 	t.Cleanup(func() { partWait = saved })
 	f := typedFixture(t)
 	tab := f.browserTab(t)
-	tab.join(colabmodel.NewGeneratedID(), true)
-	tab.put("page-change", partsOf(t, colabschema.PageChange{Number: 1, Base: tab.revision, Ops: []colabschema.PageOp{blockEdit(pastedBlocks(120, 24))}})[0])
+	tab.join(pagemodel.NewGeneratedID(), true)
+	tab.put("page-change", partsOf(t, pageschema.PageChange{Number: 1, Base: tab.revision, Ops: []pageschema.PageOp{blockEdit(pastedBlocks(120, 24))}})[0])
 	for {
 		if _, _, err := tab.c.Read(t.Context()); err != nil {
 			return
@@ -209,11 +209,11 @@ func TestALargeChangeInPartsOnBothPages(t *testing.T) {
 	if joined := g.join(); joined.ChangeBytes != changeBytes {
 		t.Fatal(joined.ChangeBytes)
 	}
-	for _, part := range partsOf(t, colabschema.PageChange{Number: 1, Base: g.revision, Ops: []colabschema.PageOp{blockEdit(pastedBlocks(600, 120))}}) {
+	for _, part := range partsOf(t, pageschema.PageChange{Number: 1, Base: g.revision, Ops: []pageschema.PageOp{blockEdit(pastedBlocks(600, 120))}}) {
 		part["type"] = "page-change"
 		g.put(part)
 	}
-	var c colabschema.AppliedChange
+	var c pageschema.AppliedChange
 	if g.next("page-changed", &c); c.Number != 1 || len(c.Ops) != 120 {
 		t.Fatal(c.Number, len(c.Ops))
 	}
@@ -236,7 +236,7 @@ func TestAPartFromSomeoneWhoOnlyReadsIsNotKept(t *testing.T) {
 // batchWait is how long a large batch, and each decode for it, may take where
 // other tests need the processors too. What a decode may take as shipped has
 // tests of its own.
-const batchWait = colabdecoder.RaceScale * 30 * time.Second
+const batchWait = pagedecoder.RaceScale * 30 * time.Second
 
 // batch is a batch of blocks from the command line beside the serve.
 func (f *fixture) batch(t *testing.T, ops []any) error {
@@ -244,8 +244,8 @@ func (f *fixture) batch(t *testing.T, ops []any) error {
 	exe, err := os.Executable()
 	must(t, err)
 	must(t, f.owner.Decoder.SetDeadline(batchWait))
-	_, err = Edit(WithDecodeTime(t.Context(), batchWait), f.root, exe, id(1), colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
-		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
+	_, err = Edit(WithDecodeTime(t.Context(), batchWait), f.root, exe, id(1), pagemodel.NewGeneratedID(), func(*page.View) (pagedecoder.ContentEdit, error) {
+		return pagedecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
 	})
 	return err
 }
@@ -256,7 +256,7 @@ func TestALargeBatchOfACommandIsStoredWhole(t *testing.T) {
 			f := typedFixture(t)
 			tab := f.browserTab(t)
 			tab.readsAlways()
-			tab.join(colabmodel.NewGeneratedID(), true)
+			tab.join(pagemodel.NewGeneratedID(), true)
 			// The tab reads meanwhile, as a browser does.
 			done := make(chan error, 1)
 			time.AfterFunc(0, func() { done <- f.batch(t, pastedBlocks(size.kb, size.blocks)) })
@@ -281,7 +281,7 @@ func TestALargeBatchOfACommandIsStoredWhole(t *testing.T) {
 		"larger than 4 MiB":                     pastedBlocks(4400, 200),
 		"8193 operations and the limit is 8192": pastedBlocks(500, 8193),
 	} {
-		var refused *colabschema.BlockRefused
+		var refused *pageschema.BlockRefused
 		if err := f.batch(t, ops); !errors.As(err, &refused) || refused.Code != "COLAB_CAPACITY" || !strings.Contains(refused.Error(), want) {
 			t.Fatal(err)
 		}

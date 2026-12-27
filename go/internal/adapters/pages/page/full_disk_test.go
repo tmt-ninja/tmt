@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -38,10 +38,10 @@ func TestFullDisk(t *testing.T) {
 	t.Cleanup(func() { pageowner.ForTests = was })
 	space := openSpace(t, root)
 	check(t, space.Store.UseLog(t.Context()))
-	enc, err := colabmodel.EncryptionPublicKey([32]byte{9})
+	enc, err := pagemodel.EncryptionPublicKey([32]byte{9})
 	check(t, err)
 	for _, w := range []Writer{space.local, space.other} {
-		check(t, space.Store.RegisterOwnerDevice(t.Context(), space.Key, w.ID, colabmodel.SigningPublicKey(w.Seed), enc, colabmodel.MaxTimestamp))
+		check(t, space.Store.RegisterOwnerDevice(t.Context(), space.Key, w.ID, pagemodel.SigningPublicKey(w.Seed), enc, pagemodel.MaxTimestamp))
 	}
 	f := typistOn(t, space)
 	whole := func(when string) {
@@ -140,7 +140,7 @@ func TestFullDisk(t *testing.T) {
 	whole("with room again")
 	check(t, errors.Join(f.Pages.Close(), f.Store.Close()))
 	f.Pages = nil
-	f.Store, err = colabstore.Open(t.Context(), root, nil)
+	f.Store, err = spacestore.Open(t.Context(), root, nil)
 	check(t, err)
 	f.startPages(t)
 	whole("after a restart")
@@ -149,7 +149,7 @@ func TestFullDisk(t *testing.T) {
 	whole("typed after a restart")
 }
 
-func stateText(t *testing.T, state colabschema.PageState) string {
+func stateText(t *testing.T, state pageschema.PageState) string {
 	t.Helper()
 	raw, err := json.Marshal(state.Blocks[id(firstBlock)])
 	check(t, err)

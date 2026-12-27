@@ -47,8 +47,8 @@ const workspace = {
     'driver-herdr': { packages: ['go/cmd/tmt-driver-herdr'], embedded: [] },
     'tmt-page': {
       packages: [
-        'go/cmd/tmt-colab',
-        'go/internal/colabcmd',
+        'go/cmd/tmt-page',
+        'go/internal/pagecmd',
         'go/internal/extobjects',
         'go/internal/adapters/extserve',
       ],
@@ -261,7 +261,7 @@ describe('full repository-state release sweep', () => {
       const never = commit(paths);
       const mixed = commit([
         ...paths,
-        'go/cmd/tmt-colab/main.go',
+        'go/cmd/tmt-page/main.go',
         'rust/crates/tmt-cli/src/main.rs',
       ]);
       const p = project([item(1812, 'Merged', 'stale release'), item(2)]);
@@ -530,7 +530,7 @@ describe('full repository-state release sweep', () => {
     });
   });
 
-  it.each(['go/cmd/tmt-colab/main.go', 'go/internal/colabcmd/run.go'])(
+  it.each(['go/cmd/tmt-page/main.go', 'go/internal/pagecmd/run.go'])(
     'requires the published Pages tag for a %s change',
     (file) =>
       history(({ directory, git, commit }) => {
@@ -577,8 +577,8 @@ describe('full repository-state release sweep', () => {
     history(({ directory, git, commit }) => {
       const sha = commit([
         'extensions/tmt-remote/typescript/remote-client/src/fixture.ts',
-        'extensions/tmt-colab/typescript/app/src/fixture.ts',
-        'extensions/tmt-colab/typescript/colab-client/src/fixture.ts',
+        'extensions/tmt-page/typescript/app/src/fixture.ts',
+        'extensions/tmt-page/typescript/colab-client/src/fixture.ts',
       ]);
       expect(
         affectedProducts(
@@ -639,7 +639,7 @@ describe('full repository-state release sweep', () => {
     expect(affectedProducts(['go/cmd/tmt-remote/main.go'], map, workspace).products).toEqual([
       'remote',
     ]);
-    expect(affectedProducts(['extensions/tmt-colab/rust/a.rs'], map)).toEqual({
+    expect(affectedProducts(['extensions/tmt-page/rust/a.rs'], map)).toEqual({
       products: ['page'],
       unpublished: [],
     });

@@ -13,11 +13,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
 )
 
 // What is done in an open tab goes to the page store first and is written back
@@ -108,7 +108,7 @@ func (s *Server) startPages(ctx context.Context, root string, copy ...opening) e
 	s.owner.Pages = &page.Pages{Local: store, Set: set, Writer: s.local, Wrote: s.wrote, Shortened: s.shortened}
 	for _, id := range unwritten {
 		err := s.owner.WriteBack(ctx, id)
-		if errors.Is(err, colabpage.ErrNoPage) {
+		if errors.Is(err, pagerecord.ErrNoPage) {
 			return err
 		}
 		if err != nil {
@@ -252,7 +252,7 @@ func (s *Server) wrote(p *page.Publication) {
 }
 
 // folded keeps the notice of a checkpoint that made room for a write.
-func (s *Server) folded(cp colabstore.Envelope) {
+func (s *Server) folded(cp spacestore.Envelope) {
 	s.tellNext(func(ctx context.Context) { s.notifyCheckpoint(ctx, cp) })
 }
 
@@ -325,7 +325,7 @@ func settleLocal(ctx context.Context, root, exe, about string) error {
 	if errors.Is(err, ErrNotServing) {
 		// A serve ended without writing back. Opening the space as its owner does.
 		s, err := openOwner(ctx, root, exe, false)
-		if errors.Is(err, colabstore.ErrAlreadyServing) {
+		if errors.Is(err, spacestore.ErrAlreadyServing) {
 			return ErrUnavailable
 		}
 		if err != nil {

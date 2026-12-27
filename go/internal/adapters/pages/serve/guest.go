@@ -14,14 +14,14 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/sharepage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 // A hub's guest is one person on one page. They come in by a door of their own:
@@ -61,7 +61,7 @@ type visitor struct {
 	shared bool   // at a share service
 	host   guestHost
 	// check asks again whether they may do this now.
-	check func(context.Context, colabstore.MemberOperation) error
+	check func(context.Context, spacestore.MemberOperation) error
 }
 
 // writer is who the visitor is on this page: whose their comments are, and what
@@ -81,8 +81,8 @@ type guestHost interface {
 	guestThreads(ctx context.Context, who visitor) (writer string, threads []page.Thread, replies []page.GuestReply, err error)
 }
 
-func (s *Server) guestVisitor(d colabstore.DeviceContext, g pagestore.Guest) visitor {
-	return visitor{page: g.Page, member: g.Member, device: d.ID, name: g.Name, host: s, check: func(ctx context.Context, op colabstore.MemberOperation) error {
+func (s *Server) guestVisitor(d spacestore.DeviceContext, g pagestore.Guest) visitor {
+	return visitor{page: g.Page, member: g.Member, device: d.ID, name: g.Name, host: s, check: func(ctx context.Context, op spacestore.MemberOperation) error {
 		return s.admitGuest(ctx, d, g.Page, op)
 	}}
 }
@@ -115,7 +115,7 @@ func (s *Server) grantOf(ctx context.Context, member string) (pagestore.Guest, e
 	}
 	i := slices.IndexFunc(list, func(g pagestore.Guest) bool { return g.Member == member && g.Removed == 0 })
 	if i < 0 {
-		return pagestore.Guest{}, colabstore.ErrDenied
+		return pagestore.Guest{}, spacestore.ErrDenied
 	}
 	return list[i], nil
 }
@@ -123,20 +123,20 @@ func (s *Server) grantOf(ctx context.Context, member string) (pagestore.Guest, e
 // guestRole is the hub's page policy: whoever has joined edits their one page.
 func (s *Server) guestRole(ctx context.Context, member, page string) (string, error) {
 	g, err := s.grantOf(ctx, member)
-	if errors.Is(err, colabstore.ErrDenied) || err == nil && (g.Page != page || g.Joined == 0) {
+	if errors.Is(err, spacestore.ErrDenied) || err == nil && (g.Page != page || g.Joined == 0) {
 		return "", nil
 	}
 	return "editor", err
 }
 
-func (s *Server) admitGuest(ctx context.Context, d colabstore.DeviceContext, page string, op colabstore.MemberOperation) error {
+func (s *Server) admitGuest(ctx context.Context, d spacestore.DeviceContext, page string, op spacestore.MemberOperation) error {
 	return s.owner.Store.AdmitMember(ctx, s.owner.Key, d, page, 0, op, s.guestRole)
 }
 
 // isGuest reports whether a request for the app comes from a member of the hub's
 // network. Someone who was removed still gets it: the app tells them.
 func (s *Server) isGuest(raw string) bool {
-	var d colabstore.DeviceContext
+	var d spacestore.DeviceContext
 	if raw == "" || !s.isHub() || strict([]byte(raw), &d) != nil {
 		return false
 	}
@@ -146,10 +146,10 @@ func (s *Server) isGuest(raw string) bool {
 
 // guestRequest answers everything that a guest's browser asks for. Whatever it
 // is not, it gets the same answer, so that nobody learns what there is.
-func (s *Server) guestRequest(w http.ResponseWriter, r *http.Request, d colabstore.DeviceContext, key [32]byte) {
+func (s *Server) guestRequest(w http.ResponseWriter, r *http.Request, d spacestore.DeviceContext, key [32]byte) {
 	refuse := func() { deny(w, http.StatusForbidden) }
 	file, isFile := strings.CutPrefix(r.URL.Path, guestPath+"/files/")
-	if r.Method != http.MethodGet || !s.isHub() || !(isFile && colabmodel.ValidGeneratedID(file)) && r.URL.Path != guestPath {
+	if r.Method != http.MethodGet || !s.isHub() || !(isFile && pagemodel.ValidGeneratedID(file)) && r.URL.Path != guestPath {
 		refuse()
 		return
 	}
@@ -158,7 +158,7 @@ func (s *Server) guestRequest(w http.ResponseWriter, r *http.Request, d colabsto
 		err = s.owner.Pages.Local.AdmitGuest(r.Context(), g.Member, g.Page, pagestore.GuestDevice{ID: d.ID, Key: key, Revision: d.Revision}, uint64(time.Now().UnixMilli()))
 	}
 	if err == nil {
-		err = s.admitGuest(r.Context(), d, g.Page, colabstore.MemberRead)
+		err = s.admitGuest(r.Context(), d, g.Page, spacestore.MemberRead)
 	}
 	if err != nil {
 		refuse()
@@ -174,7 +174,7 @@ func (s *Server) guestRequest(w http.ResponseWriter, r *http.Request, d colabsto
 	}
 	data, err := s.guestFile(r.Context(), g.Page, file)
 	if err == nil {
-		err = s.admitGuest(r.Context(), d, g.Page, colabstore.MemberRead) // they may have been removed meanwhile
+		err = s.admitGuest(r.Context(), d, g.Page, spacestore.MemberRead) // they may have been removed meanwhile
 	}
 	if err != nil {
 		refuse()
@@ -191,7 +191,7 @@ func (s *Server) guestFile(ctx context.Context, id, file string) ([]byte, error)
 		return nil, err
 	}
 	blocks, _ := v.Content["blocks"].(object)
-	if !colabschema.GuestFile(blocks, file) {
+	if !pageschema.GuestFile(blocks, file) {
 		return nil, ErrAttachmentNotFound
 	}
 	if !slices.ContainsFunc(v.AttachmentCandidates(), func(c page.AttachmentCandidate) bool {
@@ -207,9 +207,9 @@ func (s *Server) guestFile(ctx context.Context, id, file string) ([]byte, error)
 	if err != nil {
 		return nil, err
 	}
-	data, ok := colabmodel.Binary(read.(AttachmentRead).Bytes, colabmodel.AttachmentPlaintextBytes)
+	data, ok := pagemodel.Binary(read.(AttachmentRead).Bytes, pagemodel.AttachmentPlaintextBytes)
 	if !ok {
-		return nil, colabstore.ErrInvalid
+		return nil, spacestore.ErrInvalid
 	}
 	return data, nil
 }
@@ -218,7 +218,7 @@ func offers(r *http.Request, protocol string) bool {
 	return slices.ContainsFunc(strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ","), func(v string) bool { return strings.TrimSpace(v) == protocol })
 }
 
-func (s *Server) guestSocket(w http.ResponseWriter, r *http.Request, d colabstore.DeviceContext, g pagestore.Guest) {
+func (s *Server) guestSocket(w http.ResponseWriter, r *http.Request, d spacestore.DeviceContext, g pagestore.Guest) {
 	s.hub.Lock()
 	if s.shutdown || len(s.guests) >= guestSockets {
 		s.hub.Unlock()
@@ -332,9 +332,9 @@ func (p *guestPeer) frame(raw []byte) error {
 	}
 	ctx, cancel := context.WithTimeout(p.ctx, 60*time.Second)
 	defer cancel()
-	op := colabstore.MemberEdit
+	op := spacestore.MemberEdit
 	if p.who.view && f.Type == "page-join" {
-		op = colabstore.MemberRead
+		op = spacestore.MemberRead
 	}
 	if err := p.who.check(ctx, op); err != nil {
 		return err
@@ -342,7 +342,7 @@ func (p *guestPeer) frame(raw []byte) error {
 	switch f.Type {
 	case "page-join":
 		err := p.join(ctx, f)
-		if p.who.shared && colabstore.DiskRefuses(err) {
+		if p.who.shared && spacestore.DiskRefuses(err) {
 			_ = p.send("page-refused", object{"code": shareDisk}) // of no change, so without a number
 		}
 		return err
@@ -351,12 +351,12 @@ func (p *guestPeer) frame(raw []byte) error {
 	case "comment":
 		return p.comment(ctx, f)
 	}
-	return colabstore.ErrInvalid
+	return spacestore.ErrInvalid
 }
 
 func (p *guestPeer) join(ctx context.Context, f guestFrame) error {
-	if p.who.view && f.Writer != "" || !p.who.view && !colabmodel.ValidGeneratedID(f.Writer) {
-		return colabstore.ErrInvalid
+	if p.who.view && f.Writer != "" || !p.who.view && !pagemodel.ValidGeneratedID(f.Writer) {
+		return spacestore.ErrInvalid
 	}
 	p.leave()
 	now := time.Now()
@@ -399,25 +399,25 @@ func (p *guestPeer) join(ctx context.Context, f guestFrame) error {
 func (p *guestPeer) change(ctx context.Context, f guestFrame) error {
 	s := p.server
 	if p.sub == nil || p.who.view {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	raw, err := p.parts.take(f.Change, f.Index, f.Count, f.Bytes, p.end)
 	if err != nil || raw == nil {
 		return err
 	}
 	if !s.admit() {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	defer s.admitted.Done()
 	c, err := sharepage.PageChange(raw)
 	if err != nil {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	_, err = p.page.Change(ctx, p.sub, c, s.attribution())
 	if err == nil {
 		return nil
 	}
-	full := colabstore.DiskRefuses(err)
+	full := spacestore.DiskRefuses(err)
 	refusal, err := s.changeRefused(c, err)
 	if err != nil {
 		return err
@@ -431,15 +431,15 @@ func (p *guestPeer) change(ctx context.Context, f guestFrame) error {
 // comment stores one comment. The same operation again gets the same answer.
 func (p *guestPeer) comment(ctx context.Context, f guestFrame) error {
 	s := p.server
-	if !colabmodel.ValidGeneratedID(f.Operation) || !s.admit() {
-		return colabstore.ErrInvalid
+	if !pagemodel.ValidGeneratedID(f.Operation) || !s.admit() {
+		return spacestore.ErrInvalid
 	}
 	defer s.admitted.Done()
 	name := p.who.name
 	if p.who.shared {
 		name = f.Name
 	} else if f.Name != "" {
-		return colabstore.ErrInvalid
+		return spacestore.ErrInvalid
 	}
 	err := page.ErrInvalid
 	if !p.who.shared || sharepage.ValidPersonName(name) {
@@ -448,15 +448,15 @@ func (p *guestPeer) comment(ctx context.Context, f guestFrame) error {
 	answer := object{"operation": f.Operation}
 	switch {
 	case err == nil:
-	case p.who.shared && colabstore.DiskRefuses(err):
+	case p.who.shared && spacestore.DiskRefuses(err):
 		answer["code"] = shareDisk
-	case errors.Is(err, colabstore.ErrDenied), errors.Is(err, pageowner.ErrDenied):
+	case errors.Is(err, spacestore.ErrDenied), errors.Is(err, pageowner.ErrDenied):
 		return err
-	case errors.Is(err, colabpage.ErrFrozen):
+	case errors.Is(err, pagerecord.ErrFrozen):
 		answer["code"] = shareFrozen
-	case errors.Is(err, page.ErrInvalid), errors.Is(err, colabmodel.ErrInvalid), errors.Is(err, page.ErrThreadNotFound), errors.Is(err, colabstore.ErrConflict), errors.Is(err, colabpage.ErrStale):
+	case errors.Is(err, page.ErrInvalid), errors.Is(err, pagemodel.ErrInvalid), errors.Is(err, page.ErrThreadNotFound), errors.Is(err, spacestore.ErrConflict), errors.Is(err, pagerecord.ErrStale):
 		answer["code"] = "COLAB_INVALID"
-	case errors.Is(err, colabstore.ErrCapacity), errors.Is(err, colabpage.ErrFull):
+	case errors.Is(err, spacestore.ErrCapacity), errors.Is(err, pagerecord.ErrFull):
 		answer["code"] = "COLAB_CAPACITY"
 	default:
 		log.Printf("colab: a guest's comment: %v", err)
@@ -481,7 +481,7 @@ func (s *Server) guestComment(ctx context.Context, who visitor, name, operation 
 	if v.GuestWrote(w.ID, operation, c) {
 		return nil
 	}
-	p, err := s.owner.PrepareGuestComment(ctx, v, w, name, colabmodel.NewGeneratedID(), [2]string{operation, operation}, c, uint64(time.Now().UnixMilli()))
+	p, err := s.owner.PrepareGuestComment(ctx, v, w, name, pagemodel.NewGeneratedID(), [2]string{operation, operation}, c, uint64(time.Now().UnixMilli()))
 	if err != nil || p == nil {
 		return err
 	}
@@ -492,21 +492,21 @@ func (s *Server) guestComment(ctx context.Context, who visitor, name, operation 
 	s.hub.Lock()
 	defer s.hub.Unlock()
 	// A removal holds both locks, so it is either stored by now or comes after.
-	if err = who.check(ctx, colabstore.MemberDiscuss); err != nil {
+	if err = who.check(ctx, spacestore.MemberDiscuss); err != nil {
 		return err
 	}
 	raw, accepted, err := s.owner.Commit(ctx, p)
 	if err != nil {
 		return err
 	}
-	var out colabstore.Outcome
+	var out spacestore.Outcome
 	if err = json.Unmarshal(raw, &out); err != nil {
 		return err
 	}
 	if out.Status != "committed" {
 		return fmt.Errorf("a guest's comment was not stored: %s", out.Code)
 	}
-	if accepted == colabstore.New {
+	if accepted == spacestore.New {
 		s.announceUpdates(ctx, p.Manifest(), updates, chain, true)
 	}
 	return nil
@@ -537,7 +537,7 @@ func (p *guestPeer) tellThreads() {
 			return
 		case <-p.threads:
 		}
-		err := p.who.check(p.ctx, colabstore.MemberRead)
+		err := p.who.check(p.ctx, spacestore.MemberRead)
 		if err == nil {
 			var writer string
 			var threads []page.Thread
@@ -621,7 +621,7 @@ func (p *guestPeer) lastFrame() {
 // stored, and none of their tabs is open.
 func (s *Server) removeGuest(ctx context.Context, page, member string) error {
 	if !s.isHub() {
-		return colabstore.ErrDenied
+		return spacestore.ErrDenied
 	}
 	s.writer.Lock()
 	defer s.writer.Unlock()

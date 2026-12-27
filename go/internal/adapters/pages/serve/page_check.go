@@ -9,10 +9,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 type pageCounts struct {
@@ -62,12 +62,12 @@ func (e *PageCheckError) Error() string {
 // CheckPages never calls ReadLocal, which may settle pending typing by
 // writing it back. The dry run must not even open pages.db or prepare its key.
 func CheckPages(ctx context.Context, root, exe string) (_ *PageCheck, err error) {
-	key, err := colabstore.ReadKeyring(root)
+	key, err := spacestore.ReadKeyring(root)
 	if err != nil {
 		return nil, err
 	}
 	defer key.Close()
-	db, err := colabstore.Read(ctx, root)
+	db, err := spacestore.Read(ctx, root)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func CheckPages(ctx context.Context, root, exe string) (_ *PageCheck, err error)
 	if err = db.RequireCurrentSchema(ctx); err != nil {
 		return nil, err
 	}
-	dec, err := colabdecoder.NewOwner(exe)
+	dec, err := pagedecoder.NewOwner(exe)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +132,7 @@ func inspectPages(ctx context.Context, o *page.Owner, destination *pageowner.Set
 		v, reason, err := o.Check(ctx, p.ID)
 		kind := pageKind(v)
 		countPage(report.Kinds, kind, p.Archived)
-		if errors.Is(err, colabstore.ErrInvalid) && reason == "snapshot" {
+		if errors.Is(err, spacestore.ErrInvalid) && reason == "snapshot" {
 			reason = "invalid-store-value"
 		}
 		if waiting[p.ID] {

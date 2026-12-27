@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"cmp"
@@ -11,7 +11,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // ListedID is one entry of Catalog.PageIDs.
@@ -87,13 +87,13 @@ func catalog(ctx context.Context, tx *sql.Tx, key *Keyring) (*Catalog, error) {
 	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM owner_state)").Scan(&exists); err != nil {
 		return nil, err
 	}
-	var membership *colabmodel.VerifiedLog
+	var membership *pagemodel.VerifiedLog
 	if exists {
 		membership, err = readMembership(ctx, tx, key)
 		if err != nil {
 			return nil, err
 		}
-		a, err := membership.Fold(colabmodel.SpaceScopePage)
+		a, err := membership.Fold(pagemodel.SpaceScopePage)
 		if err != nil {
 			return nil, err
 		}
@@ -165,7 +165,7 @@ WHERE `+notRecordedDeleted+` ORDER BY p.page`)
 			return nil, err
 		}
 		if p.Revision != "" {
-			p.ContentRevision, err = colabmodel.ContentRevision(p.ID, progress[p.ID].content)
+			p.ContentRevision, err = pagemodel.ContentRevision(p.ID, progress[p.ID].content)
 			if err != nil {
 				return nil, err
 			}
@@ -419,14 +419,14 @@ type DeleteActor struct {
 	ID   *string `json:"id"`
 }
 type DeletedPage struct {
-	colabmodel.Deletion
+	pagemodel.Deletion
 	At *int64       `json:"deletedAt,omitempty"`
 	By *DeleteActor `json:"by,omitempty"`
 }
 type DeletedListing struct {
-	Space   string                     `json:"spaceId"`
-	Head    colabmodel.PublicationHead `json:"membershipHead"`
-	Deleted []DeletedPage              `json:"deleted"`
+	Space   string                    `json:"spaceId"`
+	Head    pagemodel.PublicationHead `json:"membershipHead"`
+	Deleted []DeletedPage             `json:"deleted"`
 	// Next is the revision to read on after, when there are more.
 	Next string `json:"next,omitempty"`
 }
@@ -459,7 +459,7 @@ func (s *Store) DeletedPages(ctx context.Context, key *Keyring, after uint64) (*
 	}
 	result := &DeletedListing{
 		Space: key.space,
-		Head: colabmodel.PublicationHead{
+		Head: pagemodel.PublicationHead{
 			Revision:      strconv.FormatUint(head.Revision, 10),
 			StatementHash: b64(head.Hash[:]),
 		},
@@ -469,7 +469,7 @@ func (s *Store) DeletedPages(ctx context.Context, key *Keyring, after uint64) (*
 	return result, tx.Commit()
 }
 
-func readDeletions(ctx context.Context, tx *sql.Tx, signed []colabmodel.Deletion) ([]DeletedPage, error) {
+func readDeletions(ctx context.Context, tx *sql.Tx, signed []pagemodel.Deletion) ([]DeletedPage, error) {
 	deleted := make([]DeletedPage, len(signed))
 	for i, d := range signed {
 		deleted[i].Deletion = d

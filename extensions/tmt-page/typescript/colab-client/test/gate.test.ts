@@ -215,7 +215,7 @@ describe('explicit Linux WebKit refusal', () => {
     const dist = call('console.log(APP_DIST.pathname)');
     expect(dist.status).toBe(0);
     const location = dist.stdout.trim();
-    expect(location.endsWith('/extensions/tmt-colab/typescript/app/dist/')).toBe(true);
+    expect(location.endsWith('/extensions/tmt-page/typescript/app/dist/')).toBe(true);
     const manifest = JSON.parse(
       readFileSync(new URL('../package.json', 'file://' + location), 'utf8'),
     ) as { name: string };

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 // A space from before the binary object form, whose pages nobody could read
@@ -48,9 +48,9 @@ func TestAStoreFromBeforeTheBinaryFormReads(t *testing.T) {
 			// A browser gets the stored objects one by one.
 			objects := 0
 			for stream := range v.streams {
-				scope := colabstore.Stream{Page: combined, ID: stream, Epoch: 1}
-				for at := (colabstore.Cursor{}); ; objects++ {
-					next, err := f.Store.NamespaceNext(t.Context(), scope, colabstore.Content, at)
+				scope := spacestore.Stream{Page: combined, ID: stream, Epoch: 1}
+				for at := (spacestore.Cursor{}); ; objects++ {
+					next, err := f.Store.NamespaceNext(t.Context(), scope, spacestore.Content, at)
 					check(t, err)
 					if next == nil {
 						break
@@ -73,7 +73,7 @@ func TestAStoreFromBeforeTheBinaryFormReads(t *testing.T) {
 			if n, _ := changed.RowsAffected(); n != 1 {
 				t.Fatal("no object was damaged", n)
 			}
-			if _, err = f.Read(t.Context(), plain); !errors.Is(err, colabstore.ErrInvalid) {
+			if _, err = f.Read(t.Context(), plain); !errors.Is(err, spacestore.ErrInvalid) {
 				t.Error("a damaged object was read", err)
 			}
 		})

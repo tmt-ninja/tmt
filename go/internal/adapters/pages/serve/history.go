@@ -6,10 +6,10 @@ import (
 	"errors"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 const reclaimPath = local + "page-reclaim"
@@ -28,7 +28,7 @@ type HistoryRecovery struct {
 // dropped. It reports when, and what that freed.
 func Reclaim(ctx context.Context, root, exe, id string) (HistoryRecovery, error) {
 	s, err := openOwner(ctx, root, exe, false)
-	if errors.Is(err, colabstore.ErrAlreadyServing) {
+	if errors.Is(err, spacestore.ErrAlreadyServing) {
 		raw, err := json.Marshal(object{"version": 1, "page": id})
 		if err != nil {
 			return HistoryRecovery{}, err
@@ -40,7 +40,7 @@ func Reclaim(ctx context.Context, root, exe, id string) (HistoryRecovery, error)
 		var reply HistoryRecovery
 		switch {
 		case code == 403:
-			return reply, colabstore.ErrDenied
+			return reply, spacestore.ErrDenied
 		case code == 409 && noHistory(data):
 			return reply, page.ErrNoHistory
 		case code != 200 || strict(data, &reply) != nil || reply.Page != id || reply.At == 0:
@@ -64,8 +64,8 @@ func noHistory(data []byte) bool {
 
 func (s *Server) reclaim(ctx context.Context, id string) (HistoryRecovery, error) {
 	out := HistoryRecovery{Page: id, At: uint64(time.Now().UnixMilli())}
-	if !colabmodel.ValidGeneratedID(id) {
-		return out, colabstore.ErrInvalid
+	if !pagemodel.ValidGeneratedID(id) {
+		return out, spacestore.ErrInvalid
 	}
 	s.writer.Lock()
 	defer s.writer.Unlock()
@@ -106,7 +106,7 @@ func (p *peer) historyRequest(ctx context.Context, sc scope, raw []byte) (object
 	if p.reader != "" || !p.device.Owner || p.objects.bound != sc {
 		return nil, objectchannel.ErrDenied
 	}
-	if strict(raw, &req) != nil || !colabmodel.ValidGeneratedID(req.ID) {
+	if strict(raw, &req) != nil || !pagemodel.ValidGeneratedID(req.ID) {
 		return nil, objectchannel.ErrInvalid
 	}
 	m := &p.objects
@@ -114,7 +114,7 @@ func (p *peer) historyRequest(ctx context.Context, sc scope, raw []byte) (object
 		m.history = nil
 	}
 	s := p.server
-	live, ok := colabmodel.Decimal(sc.Epoch, false)
+	live, ok := pagemodel.Decimal(sc.Epoch, false)
 	if !ok || (req.Method != "history" && req.Epoch != "") {
 		return nil, objectchannel.ErrInvalid
 	}
@@ -125,7 +125,7 @@ func (p *peer) historyRequest(ctx context.Context, sc scope, raw []byte) (object
 		}
 		return object{"result": "history-end"}, nil
 	case "history":
-		epoch, valid := colabmodel.Decimal(req.Epoch, false)
+		epoch, valid := pagemodel.Decimal(req.Epoch, false)
 		if !valid || epoch >= live {
 			return nil, objectchannel.ErrInvalid
 		}
@@ -150,7 +150,7 @@ func (p *peer) historyRequest(ctx context.Context, sc scope, raw []byte) (object
 		}
 		prior := sc
 		prior.Epoch = req.Epoch
-		if err = s.sendCatchup(ctx, prior, &colabstore.Bootstrap{Snapshot: old}, nil, old.Authority.Head.Revision, true, collect); err != nil {
+		if err = s.sendCatchup(ctx, prior, &spacestore.Bootstrap{Snapshot: old}, nil, old.Authority.Head.Revision, true, collect); err != nil {
 			return nil, err
 		}
 		m.history = h
@@ -164,7 +164,7 @@ func (p *peer) historyRequest(ctx context.Context, sc scope, raw []byte) (object
 	}
 	if err := s.owner.Store.CheckHistoryRead(ctx, s.owner.Key, p.device, sc.Page, live, h.revision); err != nil || !time.Now().Before(h.until) {
 		m.history = nil
-		if errors.Is(err, colabstore.ErrDenied) {
+		if errors.Is(err, spacestore.ErrDenied) {
 			return nil, objectchannel.ErrDenied
 		}
 		return nil, objectchannel.ErrStale

@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"bytes"
@@ -6,7 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 	"maps"
 	"reflect"
 	"slices"
@@ -14,14 +14,14 @@ import (
 )
 
 type PageSnapshot struct {
-	Authority            *colabmodel.Authority
+	Authority            *pagemodel.Authority
 	Revision             string
 	Secret               [32]byte
 	Descriptor, Baseline []byte
 	Revoked              map[string]bool
-	Devices              map[string]*colabmodel.CertificateChain
+	Devices              map[string]*pagemodel.CertificateChain
 	Guests               map[string]bool // the hub's writers for guests
-	Cuts                 []colabmodel.StreamCut
+	Cuts                 []pagemodel.StreamCut
 	Streams              map[string]*PageStream
 	Frozen               bool
 }
@@ -54,7 +54,7 @@ func (s *Store) Snapshot(ctx context.Context, key *Keyring, page string) (*PageS
 	return snapshot(ctx, tx, key, page)
 }
 
-func readLog(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*colabmodel.Authority, error) {
+func readLog(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*pagemodel.Authority, error) {
 	log, err := readMembership(ctx, tx, key)
 	if err != nil {
 		return nil, err
@@ -78,10 +78,10 @@ func readLog(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*colab
 // A rollback, replacement or changed head cannot supply cached authority.
 type membershipLog struct {
 	raw      [][]byte
-	verified *colabmodel.VerifiedLog
+	verified *pagemodel.VerifiedLog
 }
 
-func readMembership(ctx context.Context, tx *sql.Tx, key *Keyring) (*colabmodel.VerifiedLog, error) {
+func readMembership(ctx context.Context, tx *sql.Tx, key *Keyring) (*pagemodel.VerifiedLog, error) {
 	member, err := key.ManagementMember()
 	if err != nil {
 		return nil, err
@@ -119,7 +119,7 @@ func readMembership(ctx context.Context, tx *sql.Tx, key *Keyring) (*colabmodel.
 	if reused {
 		log.verified = previous.verified
 	} else {
-		log.verified, err = colabmodel.VerifyLog(key.space, key.owner, member, log.raw)
+		log.verified, err = pagemodel.VerifyLog(key.space, key.owner, member, log.raw)
 		if err != nil {
 			return nil, err
 		}
@@ -209,10 +209,10 @@ func (s *Store) OwnerHistory(ctx context.Context, key *Keyring, device DeviceCon
 	return p, rev, tx.Commit()
 }
 
-func loadSnapshot(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (*PageSnapshot, error) {
+func loadSnapshot(ctx context.Context, tx *sql.Tx, a *pagemodel.Authority) (*PageSnapshot, error) {
 	page := a.Page
 	var err error
-	p := &PageSnapshot{Authority: a, Revoked: map[string]bool{}, Devices: map[string]*colabmodel.CertificateChain{}, Guests: map[string]bool{}, Streams: map[string]*PageStream{}}
+	p := &PageSnapshot{Authority: a, Revoked: map[string]bool{}, Devices: map[string]*pagemodel.CertificateChain{}, Guests: map[string]bool{}, Streams: map[string]*PageStream{}}
 	epoch := a.Policy.Epoch
 	scope := Stream{Page: page, Epoch: epoch}
 	var secret []byte
@@ -247,7 +247,7 @@ func loadSnapshot(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (*Pa
 		if json.Unmarshal(raw, &device) != nil {
 			return nil, ErrInvalid
 		}
-		chain, err := colabmodel.ParseCertificateChain(device.Chain)
+		chain, err := pagemodel.ParseCertificateChain(device.Chain)
 		if err != nil {
 			return nil, err
 		}
@@ -277,7 +277,7 @@ func loadSnapshot(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (*Pa
 		if err = rows.Scan(&id, &frozen); err != nil {
 			return nil, err
 		}
-		if !colabmodel.ValidGeneratedID(id) || len(p.Streams) >= 256 {
+		if !pagemodel.ValidGeneratedID(id) || len(p.Streams) >= 256 {
 			return nil, ErrInvalid
 		}
 		p.Frozen = p.Frozen || frozen
@@ -393,15 +393,15 @@ func (st *PageStream) load(ctx context.Context, tx *sql.Tx, scope Stream) error 
 	}
 	return rows.Err()
 }
-func (p *PageSnapshot) streamCuts() []colabmodel.StreamCut {
+func (p *PageSnapshot) streamCuts() []pagemodel.StreamCut {
 	ids := slices.Sorted(maps.Keys(p.Streams))
-	var cuts []colabmodel.StreamCut
+	var cuts []pagemodel.StreamCut
 	for _, ns := range []Namespace{Content, Own} {
 		for _, id := range ids {
 			st := p.Streams[id]
 			cp, ok := st.Checkpoints[ns]
 			seq, hash := cp.Sequence, cp.Previous
-			cut := colabmodel.StreamCut{Namespace: string(ns), StreamID: id, CheckpointSeq: strconv.FormatUint(seq, 10)}
+			cut := pagemodel.StreamCut{Namespace: string(ns), StreamID: id, CheckpointSeq: strconv.FormatUint(seq, 10)}
 			if ok {
 				cut.CheckpointHash = &cp.Hash
 			}
@@ -427,7 +427,7 @@ func (p *PageSnapshot) ContentRevision() (string, error) {
 	return p.Authority.Revision(contentCuts(p.Cuts))
 }
 
-func contentCuts(cuts []colabmodel.StreamCut) (content []colabmodel.StreamCut) {
+func contentCuts(cuts []pagemodel.StreamCut) (content []pagemodel.StreamCut) {
 	for _, cut := range cuts {
 		if cut.Namespace == string(Content) && cut.TailHeadSeq != "0" {
 			content = append(content, cut)

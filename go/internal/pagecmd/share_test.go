@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"bytes"
@@ -11,8 +11,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 )
 
 func TestShareRequiresConfirmationAtObservedRevision(t *testing.T) {
@@ -50,7 +50,7 @@ func TestShareRequiresConfirmationAtObservedRevision(t *testing.T) {
 	if receipt["expectedRevision"] != rev || receipt["membershipHead"].(object)["revision"] != verify("private", "shared") {
 		t.Fatal(receipt)
 	}
-	if _, _, err := serve.Manage(t.Context(), c.root, c.exe, serve.Management{Space: s.Space(), Page: id, Revision: rev, Operation: "page.share", ID: newID()}); !errors.Is(err, colabstore.ErrConflict) {
+	if _, _, err := serve.Manage(t.Context(), c.root, c.exe, serve.Management{Space: s.Space(), Page: id, Revision: rev, Operation: "page.share", ID: newID()}); !errors.Is(err, spacestore.ErrConflict) {
 		t.Fatalf("stale selection: %v", err)
 	}
 	run("share", "history", id, "current")

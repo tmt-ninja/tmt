@@ -1,4 +1,4 @@
-package colabstore
+package spacestore
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 type progress struct{ fingerprint, content string }
@@ -88,7 +88,7 @@ FROM pages p WHERE `+notRecordedDeleted+` ORDER BY p.page`)
 	if err = rows.Err(); err != nil {
 		return nil, "", err
 	}
-	token, err := colabmodel.PageListToken(parts)
+	token, err := pagemodel.PageListToken(parts)
 	return values, token, err
 }
 
@@ -107,7 +107,7 @@ func (s *Store) ListedContentRevision(ctx context.Context, page string) (string,
 FROM pages p WHERE p.page=?`, page).Scan(&epoch, &receipts, &cuts); err != nil {
 		return "", err
 	}
-	return colabmodel.ContentRevision(page, contentProgress(epoch, receipts, cuts))
+	return pagemodel.ContentRevision(page, contentProgress(epoch, receipts, cuts))
 }
 
 func (s *Store) ListToken(ctx context.Context) (string, error) {
@@ -141,7 +141,7 @@ func (s *Store) PageRevision(ctx context.Context, key *Keyring, page string) (st
 		return "", err
 	}
 	if a.Policy.Deleted {
-		return "", colabmodel.ErrInvalid
+		return "", pagemodel.ErrInvalid
 	}
 	if err = current(ctx, tx, Stream{Page: page, Epoch: a.Policy.Epoch}); err != nil {
 		return "", err
@@ -150,7 +150,7 @@ func (s *Store) PageRevision(ctx context.Context, key *Keyring, page string) (st
 }
 
 // currentRevision requires a to be the page's current authority in tx.
-func currentRevision(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (string, error) {
+func currentRevision(ctx context.Context, tx *sql.Tx, a *pagemodel.Authority) (string, error) {
 	revision, err := listedRevision(ctx, tx, a)
 	if err != nil || revision != "" {
 		return revision, err
@@ -165,7 +165,7 @@ func currentRevision(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (
 
 // listedRevision takes the same stream cuts as a full page read without
 // copying encrypted bodies into the owner list.
-func listedRevision(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (string, error) {
+func listedRevision(ctx context.Context, tx *sql.Tx, a *pagemodel.Authority) (string, error) {
 	cuts, err := listedCuts(ctx, tx, a)
 	if err != nil || cuts == nil {
 		return "", err
@@ -174,7 +174,7 @@ func listedRevision(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (s
 }
 
 // listedCuts returns nil for a frozen page.
-func listedCuts(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) ([]colabmodel.StreamCut, error) {
+func listedCuts(ctx context.Context, tx *sql.Tx, a *pagemodel.Authority) ([]pagemodel.StreamCut, error) {
 	rows, err := tx.QueryContext(ctx, `WITH ns(name) AS (VALUES('content'),('own'))
 SELECT s.stream,s.frozen,ns.name,c.seq,c.hash,c.head,r.seq,r.hash
 FROM streams s CROSS JOIN ns
@@ -228,7 +228,7 @@ WHERE s.page=? AND s.epoch=? LIMIT 513`, a.Page, strconv.FormatUint(a.Policy.Epo
 	}
 	cuts := p.streamCuts()
 	if cuts == nil {
-		cuts = []colabmodel.StreamCut{}
+		cuts = []pagemodel.StreamCut{}
 	}
 	return cuts, nil
 }

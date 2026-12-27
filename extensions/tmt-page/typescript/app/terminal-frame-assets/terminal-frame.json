@@ -5,7 +5,7 @@
     "rendererCommit": "4684497adf79a524c2429cc7be2611e8738230b9",
     "wasmSha256": "a6c09de9acd9bdddcffd67fa677339d0189bf4b901dcd7028983b7123c7cc353",
     "rawSha256": "482f5e47f0801e0e4444298a4fdf3194ec4afebf725f94cfc1df91e28b8b27fc",
-    "command": "sh extensions/tmt-colab/scripts/terminal-frame-regen.sh --record-fixture <f742757235-checkout> <output.json>"
+    "command": "sh extensions/tmt-page/scripts/terminal-frame-regen.sh --record-fixture <f742757235-checkout> <output.json>"
   },
   "registry": "{\"version\":1,\"components\":[\"section-rule\",\"pane-rule\",\"pane-frame\",\"chip-row\",\"gauge\",\"sparkline\",\"stacked-bars\",\"mark\",\"more-hint\",\"activity-cells\",\"totals-table\",\"text\"]}",
   "cases": [

@@ -1,4 +1,4 @@
-package colabcmd
+package pagecmd
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagecheck"
 	"io"
 	"os"
 	"slices"
@@ -16,12 +16,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 func newID() string {
@@ -41,7 +41,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 		var after uint64
 		if len(args) == 4 && args[2] == "--after" {
 			var ok bool
-			if after, ok = colabmodel.Decimal(args[3], true); !ok {
+			if after, ok = pagemodel.Decimal(args[3], true); !ok {
 				return errInputInvalid
 			}
 			args = args[:2]
@@ -114,7 +114,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 	}
 	if len(args) == 1 && args[0] == "spaces" {
 		spaces := []object{}
-		key, err := colabstore.ReadKeyring(c.root)
+		key, err := spacestore.ReadKeyring(c.root)
 		if err == nil {
 			defer key.Close()
 			running, err := serving(c.root)
@@ -156,7 +156,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 			return c.pageEdit(ctx, args[0], args[1], args[2:])
 		case "compact":
 			if len(args) != 2 {
-				return colabstore.ErrInvalid
+				return spacestore.ErrInvalid
 			}
 			id, err := c.expandPageID(ctx, args[1])
 			if err != nil {
@@ -193,7 +193,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 		if thread == "" {
 			return fmt.Errorf("%w: threads takes PAGE [--thread ID], or resolve or reopen PAGE THREAD; replies are written in the browser.", errInputInvalid)
 		}
-		if !colabmodel.ValidGeneratedID(thread) {
+		if !pagemodel.ValidGeneratedID(thread) {
 			return errInputInvalid
 		}
 		args = args[:2]
@@ -236,14 +236,14 @@ func (c *command) local(ctx context.Context, args []string) error {
 		if dashboard {
 			meta, _ := v.Content["meta"].(object)
 			if meta["pageType"] != "shell" {
-				return colabstore.ErrInvalid
+				return spacestore.ErrInvalid
 			}
 			epoch, head := v.ReadHead()
 			return c.print(object{"spaceId": catalog.Space, "pageId": id, "pageType": "shell", "title": meta["title"], "shell": meta["shell"], "epoch": epoch, "membershipHead": head, "revision": v.Revision})
 		}
 		source, _ := v.Content["html"].(string)
 		if meta, _ := v.Content["meta"].(object); selection.legacy && (meta["pageType"] != "blocks" || meta["convertedAt"] == nil) {
-			return colabstore.ErrInvalid
+			return spacestore.ErrInvalid
 		}
 		if args[0] == "threads" {
 			conversations := v.Conversations()
@@ -298,7 +298,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 				out[key] = value
 			}
 		}
-		if owner := colabschema.PageOwner(meta); owner != nil {
+		if owner := pageschema.PageOwner(meta); owner != nil {
 			out["owner"] = owner
 		}
 		if selection.active() {
@@ -310,7 +310,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 
 // Full IDs can go straight to operations which check page existence.
 func (c *command) expandPageID(ctx context.Context, selector string) (string, error) {
-	if colabmodel.ValidGeneratedID(selector) {
+	if pagemodel.ValidGeneratedID(selector) {
 		return selector, nil
 	}
 	return c.pageID(ctx, selector)
@@ -364,7 +364,7 @@ func (c *command) pageEdit(ctx context.Context, verb, selector string, args []st
 		flags[key] = value
 	}
 	revision, guarded := flags["--expected-revision"]
-	if guarded && (!strings.HasPrefix(revision, "v1:") || !colabmodel.ValidObjectID(strings.TrimPrefix(revision, "v1:"))) {
+	if guarded && (!strings.HasPrefix(revision, "v1:") || !pagemodel.ValidObjectID(strings.TrimPrefix(revision, "v1:"))) {
 		return errInputInvalid
 	}
 	if verb == "write" {
@@ -383,7 +383,7 @@ func (c *command) pageEdit(ctx context.Context, verb, selector string, args []st
 		if reason == "" {
 			return fmt.Errorf("%w: A canvas page draws its own frame, so say why: --reason \"<one line>\".", errInputInvalid)
 		}
-		if !colabschema.ValidMetaValue("layoutReason", reason) {
+		if !pageschema.ValidMetaValue("layoutReason", reason) {
 			return fmt.Errorf("%w: The reason is one line of text, at most 1024 bytes, without control characters.", errInputInvalid)
 		}
 	case "column", "full":
@@ -421,12 +421,12 @@ func (c *command) setLayout(ctx context.Context, id, kind, reason, revision stri
 		}
 		source, ok := v.Content["html"].(string)
 		if !ok {
-			return nil, colabstore.ErrInvalid
+			return nil, spacestore.ErrInvalid
 		}
 		if meta["layout"] == kind && meta["layoutReason"] == layout["reason"] {
 			return nil, nil
 		}
-		return o.PrepareContent(ctx, v, w, operation, colabdecoder.ContentEdit{Source: source, PublisherAgent: publisher, Layout: layout})
+		return o.PrepareContent(ctx, v, w, operation, pagedecoder.ContentEdit{Source: source, PublisherAgent: publisher, Layout: layout})
 	})
 	if errors.Is(err, serve.ErrStaleBase) {
 		return errors.New("COLAB_STALE_BASE")
@@ -476,7 +476,7 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 	}
 	req := serve.Create{Page: newID(), Title: strings.TrimSpace(fields["--title"]), PageType: pageType, Project: fields["--project"]}
 	var checks pagecheck.Report
-	if _, named := fields["--project"]; named && !colabstore.ValidProject(req.Project) {
+	if _, named := fields["--project"]; named && !spacestore.ValidProject(req.Project) {
 		return says(errInputInvalid, "The page was not created: a project name has 1 to 32 characters, with single spaces inside.")
 	}
 	if req.Title == "" {
@@ -494,7 +494,7 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 		}
 	}
 	if fields["--html"] != "" {
-		if !colabschema.ValidMetaValue("layoutReason", reason) {
+		if !pageschema.ValidMetaValue("layoutReason", reason) {
 			return fmt.Errorf("%w: For a block page, omit --html and add content with tmt page block batch. To create HTML, give --reason with one line of text (at most 1024 bytes).", errInputInvalid)
 		}
 		if fields["--structured"] != "" || (named && (file != "" || kind != "")) {
@@ -518,7 +518,7 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 			if kind == "" {
 				kind = "column"
 			}
-			if !colabschema.ValidMetaValue("layout", kind) {
+			if !pageschema.ValidMetaValue("layout", kind) {
 				return invalid
 			}
 			req.Layout = object{"kind": kind}
@@ -537,7 +537,7 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 		// A new page has no attachments yet: every reference is unresolved.
 		report, err := pagecheck.Check(raw)
 		if err != nil {
-			return fmt.Errorf("%w: Page source is over the page size cap.", colabstore.ErrCapacity)
+			return fmt.Errorf("%w: Page source is over the page size cap.", spacestore.ErrCapacity)
 		}
 		if req.Template == "" && len(report.QuestionSources) > 0 {
 			return errors.New("COLAB_QUESTION_UNREGISTERED")
@@ -608,8 +608,8 @@ func (c *command) commitCreation(ctx context.Context, req serve.Create, door ser
 	if json.Unmarshal(reply, &ack) != nil || ack.OperationID != m.ID {
 		return nil, errors.New("invalid creation acknowledgment")
 	}
-	hash, ok := colabmodel.Binary(ack.MembershipHead.StatementHash, 32)
-	if _, valid := colabmodel.Decimal(ack.MembershipHead.Revision, false); !valid || !ok || len(hash) != 32 {
+	hash, ok := pagemodel.Binary(ack.MembershipHead.StatementHash, 32)
+	if _, valid := pagemodel.Decimal(ack.MembershipHead.Revision, false); !valid || !ok || len(hash) != 32 {
 		return nil, errors.New("invalid creation head")
 	}
 
@@ -649,7 +649,7 @@ func (c *command) commitCreation(ctx context.Context, req serve.Create, door ser
 
 // listedPage adds CLI-only archive information and title warnings.
 type listedPage struct {
-	colabstore.CatalogPage
+	spacestore.CatalogPage
 	Warnings []string `json:"warnings"`
 	Active   *int64   `json:"lastActivityAtMs"`
 	Days     *uint64  `json:"archiveAfterDays"`
@@ -659,15 +659,15 @@ type listedPage struct {
 
 const dayMS = 86400000
 
-func listRow(p colabstore.CatalogPage, space *uint64) listedPage {
+func listRow(p spacestore.CatalogPage, space *uint64) listedPage {
 	r := listedPage{CatalogPage: p, Active: p.Activity, Days: space, Warnings: []string{}}
 	if p.RetentionSet {
 		r.Days = p.Retention
 	}
-	if p.Archived || r.Active == nil || *r.Active < 0 || *r.Active > colabmodel.MaxTimestamp || r.Days == nil {
+	if p.Archived || r.Active == nil || *r.Active < 0 || *r.Active > pagemodel.MaxTimestamp || r.Days == nil {
 		return r
 	}
-	if *r.Days <= uint64(colabmodel.MaxTimestamp-*r.Active)/dayMS {
+	if *r.Days <= uint64(pagemodel.MaxTimestamp-*r.Active)/dayMS {
 		at := *r.Active + int64(*r.Days)*dayMS
 		r.Due = &at
 	}
@@ -692,9 +692,9 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 			work = true
 		case key == "--expiring" && !joined && !expiring:
 			expiring = true
-		case key == "--project" && project == "" && colabstore.ValidProject(value):
+		case key == "--project" && project == "" && spacestore.ValidProject(value):
 			project = value
-		case key == "--state" && state == "" && colabschema.ValidMetaValue("pageState", value):
+		case key == "--state" && state == "" && pageschema.ValidMetaValue("pageState", value):
 			state = value
 		default:
 			return errInputInvalid
@@ -708,14 +708,14 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 	cutoff := time.Now().UnixMilli() + 7*dayMS
 	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
 		type pending struct {
-			page colabstore.CatalogPage
+			page spacestore.CatalogPage
 			row  listedPage
 			// read holds the page when its row needs it decoded.
 			read *pageRead
 		}
-		var catalog *colabstore.Catalog
+		var catalog *spacestore.Catalog
 		var listed []pending
-		err := o.Store.Consistent(ctx, o.Key, func(r *colabstore.Reading) error {
+		err := o.Store.Consistent(ctx, o.Key, func(r *spacestore.Reading) error {
 			var err error
 			if catalog, err = r.Catalog(ctx); err != nil {
 				return err
@@ -746,7 +746,7 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 			return err
 		}
 		out := struct {
-			*colabstore.Catalog
+			*spacestore.Catalog
 			Pages       []listedPage `json:"pages"`
 			Unavailable *[]string    `json:"stateUnavailable,omitempty"`
 		}{Catalog: catalog, Pages: []listedPage{}}
@@ -776,7 +776,7 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 				}
 				// Only a frozen page, which has no listed revision, differs.
 				if v.Revision != p.Revision {
-					return colabstore.ErrConflict
+					return spacestore.ErrConflict
 				}
 				meta, _ := v.Content["meta"].(object)
 				if state != "" {
@@ -790,7 +790,7 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 				}
 				if row.Title == "" {
 					title, _ := meta["title"].(string)
-					row.Title = colabstore.DisplayTitle(title)
+					row.Title = spacestore.DisplayTitle(title)
 				}
 			}
 			if err := o.Store.LoadWorkStatus(ctx, &row.CatalogPage); err != nil {
@@ -801,7 +801,7 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 		return c.print(out)
 	})
 	if c.newSpace(err) {
-		return c.print(colabstore.Catalog{Revision: "0", Pages: []colabstore.CatalogPage{}, Projects: []string{}, Pins: colabstore.ProjectPins{Names: []string{}}})
+		return c.print(spacestore.Catalog{Revision: "0", Pages: []spacestore.CatalogPage{}, Projects: []string{}, Pins: spacestore.ProjectPins{Names: []string{}}})
 	}
 	return err
 }
@@ -886,8 +886,8 @@ func (c *command) pin(ctx context.Context, selector string, pin bool) error {
 				changed = row.Pinned != pin
 			}
 		}
-		if changed && pin && count >= colabstore.MaxPagePins {
-			return colabstore.ErrCapacity
+		if changed && pin && count >= spacestore.MaxPagePins {
+			return spacestore.ErrCapacity
 		}
 		return nil
 	})

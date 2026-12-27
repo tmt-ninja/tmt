@@ -15,16 +15,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 type object = map[string]any
 
 var (
-	ErrDenied  = colabpage.ErrDenied
+	ErrDenied  = pagerecord.ErrDenied
 	ErrTooOld  = errors.New("the change starts from a revision that is no longer kept")
-	ErrInvalid = colabschema.ErrInvalid
+	ErrInvalid = pageschema.ErrInvalid
 	ErrOther   = errors.New("another change already has this number")
 	ErrUnknown = errors.New("this writer is no longer known")
 	ErrClosed  = errors.New("this connection was replaced")
@@ -33,12 +33,12 @@ var (
 
 // What a page keeps of its last changes, for tabs that were away: the newest up
 // to mostBytes, and more while they are recent and small. Nothing older than
-// colabpage.KeptFor stays, so deleted text does not survive in here.
+// pagerecord.KeptFor stays, so deleted text does not survive in here.
 const (
 	keepAge = 24 * 60 * 60 * 1000
 	// mostBytes is what a page can hold. Who missed more gets the whole page. The
 	// newest change stays at any size, for what others typed while it came.
-	mostBytes = colabschema.BlockBatchBytes
+	mostBytes = pageschema.BlockBatchBytes
 )
 
 var keepChanges, keepBytes = 200, 1 << 20 // tests keep fewer
@@ -52,10 +52,10 @@ type Page struct {
 	guestFiles bool
 	mu         sync.Mutex
 	store      Store
-	page       *colabpage.Page // its Parts are only set while it loads
+	page       *pagerecord.Page // its Parts are only set while it loads
 	now        state
 	subs       map[*Sub]bool
-	shared     colabpage.Together[waiting]
+	shared     pagerecord.Together[waiting]
 	space      Space
 	beside     Beside
 	gate       *gate
@@ -71,7 +71,7 @@ type Page struct {
 // Space is space.db as a page's owner needs it.
 type Space interface {
 	// MarkUnwritten lists a page there before a change is stored only here. It
-	// fails with colabpage.ErrBehind if the page's content is another one.
+	// fails with pagerecord.ErrBehind if the page's content is another one.
 	MarkUnwritten(ctx context.Context, page, content string) error
 	// CatchUp lets the page store follow the page's newest content.
 	CatchUp(ctx context.Context, page string) error
@@ -80,16 +80,16 @@ type Space interface {
 // state is replaced, never changed, so that a failed save leaves it alone.
 type state struct {
 	revision uint64
-	colabschema.PageState
+	pageschema.PageState
 	sizes   map[string]int
 	bytes   int
 	changes []kept
-	writers map[string]colabpage.Writer
+	writers map[string]pagerecord.Writer
 	trashed bool // a change that is not stored yet moved deleted blocks
 }
 
 type kept struct {
-	colabschema.AppliedChange
+	pageschema.AppliedChange
 	at    uint64
 	bytes int
 }
@@ -101,7 +101,7 @@ type Sub struct {
 	Guest                string // the member, for a guest's tab
 	Person               string // who of that member's people it is: the writer of their comments
 	Command              bool   // a command on this machine, named after its agent if that is known
-	Out                  chan colabschema.AppliedChange
+	Out                  chan pageschema.AppliedChange
 	left                 bool
 	meta                 object // what a guest has of the page's metadata
 }
@@ -109,8 +109,8 @@ type Sub struct {
 // Joined is what a tab gets at one moment: what it missed, or the whole page
 // when that is no longer kept, and the last change stored from it.
 type Joined struct {
-	Missed   []colabschema.AppliedChange
-	Page     *colabschema.PageState
+	Missed   []pageschema.AppliedChange
+	Page     *pageschema.PageState
 	Revision uint64
 	Last     uint64
 	Known    bool
@@ -149,8 +149,8 @@ func open(ctx context.Context, store Store, space Space, g *gate, id string) (*P
 const htmlPart, metaPart = "html", "meta"
 
 // parse reads a page from its stored parts.
-func parse(parts map[string][]byte) (colabschema.PageState, error) {
-	s := colabschema.PageState{Blocks: object{}}
+func parse(parts map[string][]byte) (pageschema.PageState, error) {
+	s := pageschema.PageState{Blocks: object{}}
 	for id, raw := range parts {
 		var err error
 		switch id {
@@ -178,7 +178,7 @@ func (s *state) measure(id string, encoded []byte) {
 	s.bytes -= s.sizes[id]
 	delete(s.sizes, id)
 	if encoded != nil {
-		s.sizes[id] = colabschema.PartBytes(id, encoded)
+		s.sizes[id] = pageschema.PartBytes(id, encoded)
 		s.bytes += s.sizes[id]
 	}
 }
@@ -187,12 +187,12 @@ func (s *state) measure(id string, encoded []byte) {
 type waiting struct {
 	ctx         context.Context
 	from        *Sub
-	change      colabschema.PageChange
+	change      pageschema.PageChange
 	attribution object
 	at          uint64
 	raw         []byte
-	out         colabschema.AppliedChange
-	receipt     colabschema.BlockReceipt
+	out         pageschema.AppliedChange
+	receipt     pageschema.BlockReceipt
 	err         error
 }
 
@@ -200,7 +200,7 @@ type waiting struct {
 // for the same page are stored together. It takes one only from a connection
 // that still stands, so nothing a writer sent before it came back can arrive
 // afterwards. attribution is the one of a structured edit, with the time.
-func (p *Page) Change(ctx context.Context, from *Sub, c colabschema.PageChange, attribution object) (colabschema.AppliedChange, error) {
+func (p *Page) Change(ctx context.Context, from *Sub, c pageschema.PageChange, attribution object) (pageschema.AppliedChange, error) {
 	out, _, err := p.Edit(ctx, from, c, attribution)
 	return out, err
 }
@@ -208,14 +208,14 @@ func (p *Page) Change(ctx context.Context, from *Sub, c colabschema.PageChange, 
 // Edit is Change for a writer that has to hear what its edits of blocks did:
 // the blocks they made, and the text that was not taken. Nobody else gets the
 // receipt and it is not stored, so a repeat of a change has an empty one.
-func (p *Page) Edit(ctx context.Context, from *Sub, c colabschema.PageChange, attribution object) (colabschema.AppliedChange, colabschema.BlockReceipt, error) {
+func (p *Page) Edit(ctx context.Context, from *Sub, c pageschema.PageChange, attribution object) (pageschema.AppliedChange, pageschema.BlockReceipt, error) {
 	at, err := strconv.ParseUint(number(attribution["timeMs"]), 10, 63)
 	if err != nil {
-		return colabschema.AppliedChange{}, colabschema.BlockReceipt{}, ErrInvalid
+		return pageschema.AppliedChange{}, pageschema.BlockReceipt{}, ErrInvalid
 	}
 	raw, err := json.Marshal(c)
 	if err != nil {
-		return colabschema.AppliedChange{}, colabschema.BlockReceipt{}, err
+		return pageschema.AppliedChange{}, pageschema.BlockReceipt{}, err
 	}
 	for try := 0; ; try++ {
 		w := &waiting{ctx: ctx, from: from, change: c, attribution: attribution, at: at, raw: raw}
@@ -226,11 +226,11 @@ func (p *Page) Edit(ctx context.Context, from *Sub, c colabschema.PageChange, at
 			p.shared.Do(w, p.together)
 			p.gate.leave()
 		}
-		if p.space == nil || !errors.Is(w.err, colabpage.ErrBehind) || try == 3 {
+		if p.space == nil || !errors.Is(w.err, pagerecord.ErrBehind) || try == 3 {
 			return w.out, w.receipt, w.err
 		}
 		if err = p.space.CatchUp(ctx, p.page.ID); err != nil {
-			return colabschema.AppliedChange{}, colabschema.BlockReceipt{}, err
+			return pageschema.AppliedChange{}, pageschema.BlockReceipt{}, err
 		}
 	}
 }
@@ -242,7 +242,7 @@ func (p *Page) together(all []*waiting) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	next := p.now
-	var steps []*colabpage.Step
+	var steps []*pagerecord.Step
 	var stored []*waiting
 	save := func() {
 		if len(steps) == 0 {
@@ -257,7 +257,7 @@ func (p *Page) together(all []*waiting) {
 			if w.err = err; err == nil {
 				p.tell(w.out)
 			} else {
-				w.out, w.receipt = colabschema.AppliedChange{}, colabschema.BlockReceipt{}
+				w.out, w.receipt = pageschema.AppliedChange{}, pageschema.BlockReceipt{}
 			}
 		}
 		next, steps, stored = p.now, nil, nil
@@ -299,7 +299,7 @@ var errSavedFirst = errors.New("saved first")
 
 // prepare checks one change and makes it on s. It returns no step for a repeat
 // whose first answer was lost.
-func (p *Page) prepare(s state, w *waiting, save func()) (state, *colabpage.Step, error) {
+func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagerecord.Step, error) {
 	if err := w.ctx.Err(); err != nil {
 		return s, nil, err
 	}
@@ -318,32 +318,32 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *colabpage.Step
 		if !bytes.Equal(hash, last.Hash) {
 			return s, nil, ErrOther
 		}
-		w.out = colabschema.AppliedChange{Revision: last.Revision, Writer: name, Number: c.Number}
+		w.out = pageschema.AppliedChange{Revision: last.Revision, Writer: name, Number: c.Number}
 		return s, nil, nil
 	case p.away.Has(p.page.ID):
 		return s, nil, ErrShared
 	case s.Meta["topicOf"] != nil:
 		return s, nil, ErrTopic
-	case c.Number != last.Number+1 || c.Base > s.revision || len(c.Ops) > colabschema.PageChangeOps:
+	case c.Number != last.Number+1 || c.Base > s.revision || len(c.Ops) > pageschema.PageChangeOps:
 		return s, nil, ErrInvalid
 	case !s.keeps(c.Base):
 		return s, nil, ErrTooOld
 	}
-	ops, err := colabschema.Rebase(c.Ops, name, s.since(c.Base), c.Follows)
+	ops, err := pageschema.Rebase(c.Ops, name, s.since(c.Base), c.Follows)
 	if err != nil {
 		return s, nil, err
 	}
 	if save != nil && s.revision != p.now.revision {
 		// Changes before this one are not stored yet. If they or this one touch
 		// what is off the page, that comes first.
-		names, whole := colabschema.DeletedFor(s.PageState, ops, p.page.Left.Blocks+1, true)
+		names, whole := pageschema.DeletedFor(s.PageState, ops, p.page.Left.Blocks+1, true)
 		if s.trashed || whole || len(names) > 0 {
 			save()
 			return s, nil, errSavedFirst
 		}
 	}
-	var trash map[string]*colabpage.Trashed
-	names, whole := colabschema.DeletedFor(s.PageState, ops, p.page.Left.Blocks, p.page.Left.Held)
+	var trash map[string]*pagerecord.Trashed
+	names, whole := pageschema.DeletedFor(s.PageState, ops, p.page.Left.Blocks, p.page.Left.Held)
 	if !whole && len(names) > 0 {
 		if whole, err = p.store.InTrash(w.ctx, p.page, names); err != nil {
 			return s, nil, err
@@ -358,22 +358,22 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *colabpage.Step
 	if err != nil {
 		return s, nil, err
 	}
-	result, err := colabschema.ApplyChange(s.PageState, blocks, ops, w.attribution)
+	result, err := pageschema.ApplyChange(s.PageState, blocks, ops, w.attribution)
 	if err != nil {
 		return s, nil, err
 	}
-	made := maker{w.from.Device, colabpage.Who{Name: w.from.Name, Guest: w.from.Person}}
+	made := maker{w.from.Device, pagerecord.Who{Name: w.from.Name, Guest: w.from.Person}}
 	if w.from.Command {
-		made = maker{who: colabpage.Who{Name: w.from.Name, Agent: w.from.Name != ""}}
+		made = maker{who: pagerecord.Who{Name: w.from.Name, Agent: w.from.Name != ""}}
 	}
 	who := made.who
 	if w.from.Guest != "" {
 		theirs := func(id string) bool { return who.Guest != "" && trash[id].Who.Guest == who.Guest }
-		if err = colabschema.GuestMay(s.PageState, blocks, result, theirs, p.guestFiles); err != nil {
+		if err = pageschema.GuestMay(s.PageState, blocks, result, theirs, p.guestFiles); err != nil {
 			return s, nil, err
 		}
 	}
-	w.out = colabschema.AppliedChange{Revision: s.revision + 1, Writer: name, Number: c.Number, Ops: result.Ops}
+	w.out = pageschema.AppliedChange{Revision: s.revision + 1, Writer: name, Number: c.Number, Ops: result.Ops}
 	after, step, err := s.step(w.out, result, trash, blocks, made, w.at)
 	if err != nil {
 		return s, nil, err
@@ -382,23 +382,23 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *colabpage.Step
 	count, size := p.page.Left.Blocks+len(after.Blocks), p.page.Left.Bytes+after.bytes
 	for id, t := range step.Trash {
 		if old := trash[id]; old != nil {
-			count, size = count-1, size-colabschema.TrashBytes(id, old.Value)
+			count, size = count-1, size-pageschema.TrashBytes(id, old.Value)
 		}
 		if t != nil {
-			count, size = count+1, size+colabschema.TrashBytes(id, t.Value)
+			count, size = count+1, size+pageschema.TrashBytes(id, t.Value)
 		}
 	}
-	if err = colabschema.WithinPageLimits(count, size, p.page.Left.Bytes+s.bytes); err != nil {
+	if err = pageschema.WithinPageLimits(count, size, p.page.Left.Bytes+s.bytes); err != nil {
 		return s, nil, err
 	}
 	w.receipt = result.Receipt
-	step.Writer, step.Guest, step.From = name, w.from.Guest, colabpage.Writer{Device: w.from.Device, Number: c.Number, Revision: after.revision, Hash: hash}
+	step.Writer, step.Guest, step.From = name, w.from.Guest, pagerecord.Writer{Device: w.from.Device, Number: c.Number, Revision: after.revision, Hash: hash}
 	after.writers = maps.Clone(s.writers)
 	after.writers[name] = step.From
 	return after, step, nil
 }
 
-func trashed(rows map[string]*colabpage.Trashed) (object, error) {
+func trashed(rows map[string]*pagerecord.Trashed) (object, error) {
 	blocks := object{}
 	for id, row := range rows {
 		var block object
@@ -413,15 +413,15 @@ func trashed(rows map[string]*colabpage.Trashed) (object, error) {
 // maker made a change: a device that typed it, if that is known, and its name.
 type maker struct {
 	device string
-	who    colabpage.Who
+	who    pagerecord.Who
 }
 
 // step is what a result stores, and the state after it. The result was made
 // with the rows in trash, which off has as blocks.
-func (s state) step(applied colabschema.AppliedChange, r colabschema.PageResult, trash map[string]*colabpage.Trashed, off object, by maker, at uint64) (state, *colabpage.Step, error) {
+func (s state) step(applied pageschema.AppliedChange, r pageschema.PageResult, trash map[string]*pagerecord.Trashed, off object, by maker, at uint64) (state, *pagerecord.Step, error) {
 	next := s
 	next.revision, next.PageState, next.sizes = applied.Revision, r.Page, maps.Clone(s.sizes)
-	step := &colabpage.Step{Parts: map[string][]byte{}, Trash: map[string]*colabpage.Trashed{}}
+	step := &pagerecord.Step{Parts: map[string][]byte{}, Trash: map[string]*pagerecord.Trashed{}}
 	put := func(id string, value any) error {
 		raw, err := json.Marshal(value)
 		step.Parts[id] = raw
@@ -457,7 +457,7 @@ func (s state) step(applied colabschema.AppliedChange, r colabschema.PageResult,
 		}
 		raw, e := json.Marshal(r.Off[id])
 		err = errors.Join(err, e)
-		t := &colabpage.Trashed{HiddenBlock: h, Value: raw, Who: by.who}
+		t := &pagerecord.Trashed{HiddenBlock: h, Value: raw, Who: by.who}
 		if old := trash[id]; old != nil && old.HiddenBlock == h { // only its text changed
 			t.Who = old.Who
 		}
@@ -466,7 +466,7 @@ func (s state) step(applied colabschema.AppliedChange, r colabschema.PageResult,
 	for _, id := range slices.Sorted(maps.Keys(r.Replaced)) {
 		raw, e := json.Marshal(r.Replaced[id])
 		err = errors.Join(err, e)
-		v := colabpage.Version{ID: id, Value: raw, Who: by.who}
+		v := pagerecord.Version{ID: id, Value: raw, Who: by.who}
 		if r.Typed[id] {
 			v.Person = by.device
 		}
@@ -477,7 +477,7 @@ func (s state) step(applied colabschema.AppliedChange, r colabschema.PageResult,
 	if err = errors.Join(err, e); err != nil {
 		return s, nil, err
 	}
-	step.Change = colabpage.Change{Revision: applied.Revision, At: at, Value: raw}
+	step.Change = pagerecord.Change{Revision: applied.Revision, At: at, Value: raw}
 	next.changes = trim(append(slices.Clip(s.changes), kept{applied, at, len(raw)}), at)
 	step.KeepFrom = applied.Revision
 	if len(next.changes) > 0 {
@@ -487,7 +487,7 @@ func (s state) step(applied colabschema.AppliedChange, r colabschema.PageResult,
 }
 
 // moved reports whether a block left the page or came back from the trash.
-func (s state) moved(after state, trash map[string]*colabpage.Trashed) bool {
+func (s state) moved(after state, trash map[string]*pagerecord.Trashed) bool {
 	for id := range s.Blocks {
 		if after.Blocks[id] == nil {
 			return true
@@ -501,7 +501,7 @@ func (s state) moved(after state, trash map[string]*colabpage.Trashed) bool {
 	return false
 }
 
-func same(a object, b any) bool { m, _ := b.(object); return m != nil && colabschema.SameBlock(a, m) }
+func same(a object, b any) bool { m, _ := b.(object); return m != nil && pageschema.SameBlock(a, m) }
 
 // trim drops the changes that are no longer kept.
 func trim(changes []kept, now uint64) []kept {
@@ -509,7 +509,7 @@ func trim(changes []kept, now uint64) []kept {
 	for i := len(changes) - 1; i >= 0; i-- {
 		c := changes[i]
 		size += c.bytes
-		if now > c.at+colabpage.KeptFor || size > mostBytes && i < len(changes)-1 || len(changes)-i > keepChanges && (now > c.at+keepAge || size > keepBytes) {
+		if now > c.at+pagerecord.KeptFor || size > mostBytes && i < len(changes)-1 || len(changes)-i > keepChanges && (now > c.at+keepAge || size > keepBytes) {
 			break
 		}
 		from = i
@@ -522,7 +522,7 @@ func (s state) keeps(revision uint64) bool {
 	return revision == s.revision || revision < s.revision && len(s.changes) > 0 && s.changes[0].Revision <= revision+1
 }
 
-func (s state) since(revision uint64) (list []colabschema.AppliedChange) {
+func (s state) since(revision uint64) (list []pageschema.AppliedChange) {
 	for _, c := range s.changes {
 		if c.Revision > revision {
 			list = append(list, c.AppliedChange)
@@ -531,7 +531,7 @@ func (s state) since(revision uint64) (list []colabschema.AppliedChange) {
 	return list
 }
 
-func (p *Page) save(ctx context.Context, steps []*colabpage.Step, next state) error {
+func (p *Page) save(ctx context.Context, steps []*pagerecord.Step, next state) error {
 	if err := p.store.Save(ctx, p.page, steps); err != nil {
 		return err
 	}
@@ -540,7 +540,7 @@ func (p *Page) save(ctx context.Context, steps []*colabpage.Step, next state) er
 	return nil
 }
 
-func (p *Page) tell(c colabschema.AppliedChange) {
+func (p *Page) tell(c pageschema.AppliedChange) {
 	c = c.Shown()
 	for s := range p.subs {
 		c := c
@@ -558,11 +558,11 @@ func (p *Page) tell(c colabschema.AppliedChange) {
 // guestChange is a change as this guest gets it: no source of a page from before
 // its blocks, and the metadata whenever theirs is another one. That is also when
 // a block begins to show a file that the page had already.
-func (p *Page) guestChange(s *Sub, c colabschema.AppliedChange) colabschema.AppliedChange {
-	c.Ops = slices.DeleteFunc(slices.Clone(c.Ops), func(op colabschema.AppliedOp) bool { return op.ID == metaPart || op.ID == htmlPart })
-	if meta := colabschema.GuestMeta(p.now.Meta, p.now.Blocks); !reflect.DeepEqual(meta, s.meta) {
+func (p *Page) guestChange(s *Sub, c pageschema.AppliedChange) pageschema.AppliedChange {
+	c.Ops = slices.DeleteFunc(slices.Clone(c.Ops), func(op pageschema.AppliedOp) bool { return op.ID == metaPart || op.ID == htmlPart })
+	if meta := pageschema.GuestMeta(p.now.Meta, p.now.Blocks); !reflect.DeepEqual(meta, s.meta) {
 		s.meta = meta
-		c.Ops = append(c.Ops, colabschema.AppliedOp{ID: metaPart, Put: meta})
+		c.Ops = append(c.Ops, pageschema.AppliedOp{ID: metaPart, Put: meta})
 	}
 	return c
 }
@@ -627,7 +627,7 @@ func (p *Page) WatchGuest(member string) (*Sub, Joined) {
 
 func (s *Sub) forGuest(j *Joined) {
 	page := *j.Page
-	s.meta = colabschema.GuestMeta(page.Meta, page.Blocks)
+	s.meta = pageschema.GuestMeta(page.Meta, page.Blocks)
 	page.HTML, page.Meta = "", s.meta
 	j.Page = &page
 }
@@ -654,7 +654,7 @@ func (p *Page) join(ctx context.Context, s *Sub, fresh bool, from, now uint64) (
 			return nil, Joined{}, err
 		}
 		writers := maps.Clone(p.now.writers)
-		last, known = colabpage.Writer{Device: device}, true
+		last, known = pagerecord.Writer{Device: device}, true
 		writers[writer] = last
 		p.now.writers = writers
 	}
@@ -669,7 +669,7 @@ func (p *Page) join(ctx context.Context, s *Sub, fresh bool, from, now uint64) (
 }
 
 func (p *Page) enter(s *Sub, from uint64) (*Sub, Joined) {
-	s.Out = make(chan colabschema.AppliedChange, 256)
+	s.Out = make(chan pageschema.AppliedChange, 256)
 	p.subs[s] = true
 	j := Joined{Revision: p.now.revision}
 	if from == 0 || !p.now.keeps(from) {
@@ -733,7 +733,7 @@ func (p *Page) admit(ctx context.Context, device string, may bool) error {
 }
 
 // View is the page now, without its deleted blocks. It is never changed.
-func (p *Page) View() (colabschema.PageState, uint64) {
+func (p *Page) View() (pageschema.PageState, uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.now.PageState, p.now.revision
