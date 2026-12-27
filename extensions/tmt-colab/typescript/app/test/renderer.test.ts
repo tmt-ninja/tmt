@@ -428,6 +428,8 @@ function markPass(batch: { id: string; selector: { exact: string } }[]) {
     *collecting() {},
     *matchingLocks() {},
     clear: () => order.push('clear'),
+    clearMarks: () => order.push('clear'),
+    markers: undefined,
     paintSelected: noop,
     schedule,
     *locating(_map: unknown, items: unknown[], ranges: unknown[]) {
