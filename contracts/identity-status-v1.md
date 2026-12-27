@@ -272,6 +272,7 @@ request stays queued and Digest keeps holding its items.
 
 ## List pane location
 
+Human `tmt ls` names the host of a running member that is not in tmux: `rex`, `herdr`, `pty` or `headless`.
 Collection `tmt ls --json` identity rows with a live pane optionally include
 `location`, and the `pane` document of `tmt ls <target>` carries the same object:
 `{"host": "tmux", "session": "work", "window": "2"}`. `host` is the host token

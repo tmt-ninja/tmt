@@ -36,6 +36,9 @@ type restorePart struct {
 	note workspace.StoreNote
 	// failure is why this part cannot open; it never stops the others.
 	failure *output.Failure
+	// closed are the panes without a member that a restore in the part's own host
+	// would not open now, so no other host opens them either.
+	closed map[string]bool
 	// where is the host the caller named for the whole restore.
 	where string
 }
@@ -55,6 +58,35 @@ func hostOrigin(host, socket string) string {
 		return "tmux " + socket
 	}
 	return host
+}
+
+// into is this part as the named host opens it.
+func (p restorePart) into(host string) restorePart {
+	if p.failure == nil && host != "" && host != p.source.Host {
+		p.source = p.source.LeaveClosed(p.closed)
+	}
+	return p
+}
+
+func (e everybody) into(host string) everybody {
+	e.parts = slices.Clone(e.parts)
+	for i := range e.parts {
+		e.parts[i] = e.parts[i].into(host)
+	}
+	return e
+}
+
+// lookClosed asks each host which panes without a member its own restore would
+// not open: they are open there, a person closed them, or the host does not run.
+func (app application) lookClosed(ctx context.Context, root home.Root, found *everybody) {
+	found.parts = slices.Clone(found.parts)
+	for i := range found.parts {
+		part := &found.parts[i]
+		if part.failure != nil || part.plain() || part.source.Host == "pty" {
+			continue
+		}
+		part.closed = part.source.Closed(ctx, root, templateHost{name: part.source.Host, socket: part.source.Socket, root: root})
+	}
 }
 
 // plain says that this part holds only windows without a member.
@@ -754,6 +786,10 @@ func (found everybody) arranged(ctx context.Context, target *templateHost) every
 		// Another host opens members only.
 		found.parts = slices.DeleteFunc(slices.Clone(found.parts), func(part restorePart) bool { return part.plain() })
 	}
+	if target != nil && target.name != "pty" {
+		// The built-in host counts what it leaves out by itself.
+		found = found.into(target.name)
+	}
 	found.arrange(ctx, target)
 	return found
 }
@@ -936,7 +972,7 @@ func (app application) describe(ctx context.Context, root home.Root, out io.Writ
 		var plan workspace.Plan
 		if part.failure == nil {
 			var err error
-			plan, err = part.source.Plan(ctx, root, app.memberRunning(root))
+			plan, err = part.into(destination).source.Plan(ctx, root, app.memberRunning(root))
 			if errors.Is(err, workspace.ErrRestoreMembersUnknown) {
 				part.failure = workspaceMembersUnknown()
 			} else if err != nil {
@@ -954,8 +990,15 @@ func (app application) describe(ctx context.Context, root home.Root, out io.Writ
 		if plan.NeedYou != 0 {
 			fmt.Fprintf(out, ", %d cannot start", plan.NeedYou)
 		}
+		closed := part.into(destination).source.NotOpened
+		if destination == "pty" {
+			plan.Others, closed = 0, closed+plan.Others
+		}
 		if plan.Others != 0 {
-			fmt.Fprintf(out, ", with %s", counted(plan.Others, "plain shell or TMT command", "plain shells and TMT commands"))
+			fmt.Fprintf(out, ", with %s", countedPlain(plan.Others))
+		}
+		if closed != 0 {
+			fmt.Fprintf(out, "; not opened in %s: %s", destination, countedPlain(closed))
 		}
 		fmt.Fprintln(out)
 		notes := append([]string{part.indexText(), part.unreadableText(), part.damagedText()}, plan.Waiting...)
@@ -993,6 +1036,10 @@ func (app application) describe(ctx context.Context, root home.Root, out io.Writ
 	}
 }
 
+func countedPlain(n int) string {
+	return counted(n, "plain shell or TMT command", "plain shells and TMT commands")
+}
+
 // runGuidedRestore is a restore without options. A person sees who will start
 // and answers one question, where Enter brings everybody back to where they
 // were. Without a terminal that is what happens.
@@ -1025,6 +1072,9 @@ func (app application) runGuidedRestore(ctx context.Context, root home.Root, inv
 		return failure
 	}
 	for {
+		if !chosen {
+			app.lookClosed(ctx, root, &found)
+		}
 		app.describe(ctx, root, stderr, &found, "")
 		target, another, err := ask.place(found, hosts, caller, unusable, !chosen)
 		if err != nil {
@@ -1095,7 +1145,15 @@ func (g guide) place(found everybody, hosts []templateHost, caller string, unusa
 			note = "  (you are here)"
 		}
 		if host.name != "pty" && slices.ContainsFunc(found.parts, func(part restorePart) bool { return part.source.Host != host.name }) {
-			note += "  (one tab for each member or pane of another host" + found.splitText(host.name) + ")"
+			there, closed := found.into(host.name), 0
+			for _, part := range there.parts {
+				closed += part.source.NotOpened
+			}
+			note += "  (one tab for each member or pane of another host" + there.splitText(host.name)
+			if closed != 0 {
+				note += "; not opened: " + countedPlain(closed)
+			}
+			note += ")"
 		}
 		fmt.Fprintf(g.out, "  %d  everybody in %s%s\n", i+2, hostLabel(host.name), note)
 	}

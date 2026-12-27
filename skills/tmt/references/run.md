@@ -172,6 +172,7 @@ a tmux member comes back in a new window and a built-in member in its own termin
 Herdr the reason names the command to run in its pane.
 
 To move a member to this pane on the same computer, use `tmt resume <name> --move`.
+If that member is in a turn or has unsent text, the move refuses and says what would be lost; ask the user before you add `--now`.
 TMT verifies the old agent, sends it one TERM, and waits up to three seconds before
 moving the binding and resuming that exact session here. The two panes can be in
 different hosts (tmux, Herdr, Rex or built-in). TMT never closes either pane, except

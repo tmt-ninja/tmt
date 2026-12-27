@@ -934,6 +934,12 @@ a start; a workspace restore runs `resume` and holds no launch code.
 - **Order:** the old agent is confirmed ended before the binding moves, and the
   new agent starts after that. A refusal before the stop changes nothing. A
   failure after it keeps the identity and its session, so `resume` can try again.
+- **What the stop would lose is asked first.** When the agent is in a turn or an approval, or the input line of a
+  Claude or Codex holds text that was not sent, a person at a terminal reads what would be lost, with the text quoted,
+  and answers `[y/N]`. Without one, and with `--json`, the move is refused with `MOVE_LOSES_WORK` (exit 5), which names
+  `--now`: that option says yes. A screen that cannot be read counts as one with text. An ended agent, or an idle one with an
+  empty input line, moves without a question. `--driver` asks the agent for a handoff instead, and a
+  [restart](#restart-in-place) does not ask.
 - **The pane left behind:** its host clears the member's marker, best effort. The
   pane stays open, except that a built-in terminal ends with the agent it ran. One
   that stays, because a person's shell runs in it or it did not close, is named on

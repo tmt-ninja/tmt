@@ -120,6 +120,14 @@ func saveDriverWorkspace(t *testing.T, root home.Root, socket string, members ..
 		Panes:        []workspace.SnapshotPane{{ID: "%1", Native: "a", Window: "@1", Width: 1000, Height: 1000, Cwd: t.TempDir()}},
 	}
 	for _, name := range members {
+		if name == "" { // a plain shell in a tab of its own
+			snapshot.Sessions[0].Windows = append(snapshot.Sessions[0].Windows, workspace.SnapshotLink{Index: 1, Window: "@2"})
+			window, pane := snapshot.Windows[0], snapshot.Panes[0]
+			window.ID, window.ActivePane = "@2", "%2"
+			pane.ID, pane.Native, pane.Window, pane.Identity = "%2", "b", "@2", nil
+			snapshot.Windows, snapshot.Panes = append(snapshot.Windows, window), append(snapshot.Panes, pane)
+			continue
+		}
 		snapshot.Panes[0].Identity = &workspace.SnapshotIdentity{ID: name, Name: name, Lifetime: "saved", Binding: "b-" + name}
 	}
 	if _, err := workspace.PublishRecorded(root, snapshot); err != nil {

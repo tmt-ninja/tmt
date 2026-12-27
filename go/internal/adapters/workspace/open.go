@@ -58,6 +58,8 @@ type Source struct {
 	Refuse RefuseCommand
 	// Name is the selector the person gave, nil for the default choice.
 	Name *string
+	// NotOpened counts the panes without a member that LeaveClosed left out.
+	NotOpened int
 	// builtin is the exact choice of a built-in snapshot.
 	builtin *BuiltinRestoreChoice
 }
@@ -273,13 +275,21 @@ func (s Source) Plan(ctx context.Context, root home.Root, running MemberRunning)
 	return plan, nil
 }
 
+// keptBy says that this host is the saved server, which keeps its panes over a
+// restart, and whether it ran on since the save.
+func (s Source) keptBy(ctx context.Context, hostName string, host OpenHost, server core.ProcessIncarnation) (keeps, sameRun bool) {
+	saved := s.Document.Snapshot.Server
+	keeper, keeps := host.(RestartedHost)
+	keeps = keeps && s.Host == hostName && saved.ID != nil && keeper.SameServer(ctx, saved)
+	return keeps, keeps && server == saved.Process
+}
+
 // Open opens the snapshot in a host, pane by pane. A member that runs anywhere
 // stays there. Panes an earlier open made and that still exist are not made
 // again. The host that saved it can keep its panes: there a plain pane that is
 // still open is not opened twice. A member always gets a new pane: nobody can
 // prove that no person typed in the old one, so nothing is ever typed there.
 func (s Source) Open(ctx context.Context, root home.Root, hostName string, host OpenHost, executable string, running MemberRunning) (OpenResult, error) {
-	snapshot := s.Document.Snapshot
 	rows, records, err := s.plan(ctx, root, executable, hostName, running)
 	if err != nil {
 		return OpenResult{}, err
@@ -297,9 +307,7 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 		return OpenResult{}, err
 	}
 	opened := readOpened(root, hostName, server)
-	keeper, keeps := host.(RestartedHost)
-	keeps = keeps && s.Host == hostName && snapshot.Server.ID != nil && keeper.SameServer(ctx, snapshot.Server)
-	sameRun := keeps && server == snapshot.Server.Process
+	keeps, sameRun := s.keptBy(ctx, hostName, host, server)
 	againHost, canAgain := host.(AgainHost)
 	keys := make(map[int]string)
 	// A start that ends with an error says so here, whatever shell the host runs.
@@ -639,8 +647,7 @@ func (s Source) PendingTabs(ctx context.Context, root home.Root, destination str
 		return nil, err
 	}
 	opened := readOpened(root, destination, server)
-	keeper, keeps := host.(RestartedHost)
-	keeps = keeps && s.Host == destination && s.Document.Snapshot.Server.ID != nil && keeper.SameServer(ctx, s.Document.Snapshot.Server)
+	keeps, sameRun := s.keptBy(ctx, destination, host, server)
 	windows := map[string]bool{}
 	for _, pane := range s.Document.Snapshot.Panes {
 		if pane.LeftBy != "" {
@@ -649,7 +656,7 @@ func (s Source) PendingTabs(ctx context.Context, root home.Root, destination str
 		key := s.openKey(pane.ID)
 		earlier, known := opened.lookup(key, live, complete)
 		if pane.Identity == nil || pane.Command != nil {
-			if !known && !(keeps && (server == s.Document.Snapshot.Server.Process || live[pane.Native] || !complete)) {
+			if !known && !(keeps && (sameRun || live[pane.Native] || !complete)) {
 				windows[pane.Window] = true
 			}
 			continue

@@ -32,6 +32,10 @@ d=${0%/*}
 IFS= read -r request || :
 printf '%s\n' "$op" >> "$d/calls"
 case "$op" in
+capture)
+  # A screen without unsent text, which a live move looks for.
+  printf '%s\n' '{"ok":{"text":"startup"}}'
+  exit ;;
 snapshot)
   IFS= read -r marker < "$d/marker" || :
   sed "s|__MARKER__|$marker|" "$d/snapshot"
