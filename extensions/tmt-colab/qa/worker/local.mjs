@@ -116,7 +116,7 @@ globalThis.Go=class extends globalThis.Go {
  if(op==="upgrade" && cutUpgrade){
  cutUpgrade=false;
  const query=db.query;
- db.query=(q,args)=>{if(q.startsWith("UPDATE page SET version_bytes"))throw Error("cut");return query.call(db,q,args)};
+ db.query=(q,args)=>{if(q==="DROP TABLE parts")throw Error("cut");return query.call(db,q,args)};
  try{return call(db,page,op,input)}finally{delete db.query}
  }
  const result=call(db,page,op,input);
@@ -195,8 +195,29 @@ export class Page extends LivePage {
  if(fill==="old"){
  sql.exec("DROP INDEX version_age; DROP INDEX version_person; ALTER TABLE page DROP COLUMN version_bytes; DROP TABLE standing");
  sql.exec("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<5000) INSERT INTO changes SELECT revision+i,at,value FROM c,(SELECT * FROM changes ORDER BY revision DESC LIMIT 1); UPDATE page SET revision=revision+5000");
+ // Each block had a row. These are all ASCII.
+ const parts=[];
+ for(let {id,value} of sql.exec("SELECT id,value FROM packs").toArray()){
+ if(!id.startsWith("pack ")){parts.push([id.replace(/^block /,""),value]);continue}
+ while(value){
+ const [head,a,b]=/^(\\d+) (\\d+) /.exec(value), at=head.length+Number(a), end=at+Number(b);
+ parts.push([value.slice(head.length,at),value.slice(at,end)]);
+ value=value.slice(end);
+ }
+ }
+ sql.exec("ALTER TABLE page DROP COLUMN trash_count; ALTER TABLE page DROP COLUMN trash_bytes; ALTER TABLE page DROP COLUMN trash_held; DROP TABLE packs; CREATE TABLE parts(id TEXT PRIMARY KEY, value TEXT NOT NULL, size INTEGER NOT NULL) WITHOUT ROWID");
+ for(const [id,value] of parts)sql.exec("INSERT INTO parts VALUES(?,?,1)",id,value);
  // The storage fails once while the tables change.
  cutUpgrade=true;
+ return new Response(null,{status:204});
+ }
+ // So many tabs were there in the last days, so many blocks were deleted, and there
+ // are all the changes that a page keeps.
+ if(fill==="tabs"){
+ sql.exec("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<?) INSERT INTO writers SELECT 'tab-'||i,'other',1,1,'',? FROM c",Number(req.headers.get("X-Trial-Tabs")),Date.now());
+ sql.exec("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<?) INSERT INTO trash SELECT 'gone-'||i,?,100,'{}' FROM c WHERE i<=?",Number(req.headers.get("X-Trial-Tabs")),Date.now()+86400000,Number(req.headers.get("X-Trial-Deleted")));
+ sql.exec("UPDATE page SET (trash_count,trash_bytes)=(SELECT count(*),coalesce(sum(size),0) FROM trash)");
+ sql.exec("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<200) INSERT INTO changes SELECT revision+i,at,value FROM c,(SELECT * FROM changes ORDER BY revision DESC LIMIT 1); UPDATE page SET revision=revision+200");
  return new Response(null,{status:204});
  }
  // The storage fails once while the cleanup runs.
