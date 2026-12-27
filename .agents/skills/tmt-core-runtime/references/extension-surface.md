@@ -20,7 +20,7 @@ Command dispatch, help and completion rules are in
 
 An unknown root command named `[a-z0-9][a-z0-9-]*` resolves `tmt-<name>` on PATH;
 core wins every collision. On Unix the adapter `exec`s, so the extension inherits
-stdio, TTY and signals and its exit status is the command's. `core_executable` hands
+stdio, TTY and signals and its exit status is the command's. `invoke.CoreExecutable` hands
 companions the managed stable launcher via `TMT_EXECUTABLE`, else the invoking executable.
 Only the tail is forwarded; missing official names reuse native installation.
 
@@ -31,7 +31,7 @@ ordinary CLI: one versioned JSON request on stdin, one JSON resource or error on
 stdout. Explicit `--session` uses ordered JSON lines and a lazy resource connection;
 workspace capture retains its bounded read-only snapshot.
 Request admission stays fresh and a schema change ends it with a reopen code.
-`go/internal/adapters/api` owns composition/storage; shared `framed_stdio` bounds API/MCP
+`go/internal/adapters/api` owns composition/storage; shared `framedstdio` bounds API/MCP
 frames. The CLI owns publication, request boundaries and cleanup, with no listener
 or daemon. Protocol major 1 accepts additive operations and fields; incompatible
 changes need a new major.
@@ -69,7 +69,7 @@ resume/external dispatch in created panes. Layout-only grants no launch authorit
 One typed result serves human and JSON output; `identity show`
 without a name uses the shared verified-caller selector and never falls back to
 a working directory, active pane or sole identity.
-`check --capture-only` shares UUID binding selection and `identity_context`'s
+`check --capture-only` shares UUID binding selection and `readPinnedIdentity`'s
 expected-name guard with pinned identity reads, before host capture; ordinary
 check keeps name/pane routing and its existing Digest opportunity.
 
@@ -86,7 +86,7 @@ protocols with their own contracts.
 ## Command dispatch and help
 
 - `go/internal/cli/grammar.go` owns the ordered core registrations, shared spec/option helpers
-  and help projection; command specs supply group-specific options. Each visible core command registers from a `CommandSpec` through
+  and help projection; command specs supply group-specific options. Each visible core command registers from a `commandSpec` through
   the Go CLI style renderer; hidden commands have no help page. Every public core option has a
   nonblank single-line description, checked recursively. Core help never enters runtime
   dispatch or skill-drift inspection. Unknown help topics name the nearest resolved public
@@ -99,7 +99,7 @@ protocols with their own contracts.
   the same public-scope hint without changing the offending token or JSON fields.
 - The help scan shares option-value boundaries with error-mode recovery so `-h` bypasses
   required operands without reading payload data as flags. Help with `--json` reaches
-  `finish_parse` and returns `JSON_UNSUPPORTED` before operand validation. `OutputMode` holds only JSON;
+  `parse` and returns `JSON_UNSUPPORTED` before operand validation. The only output mode is JSON;
   unsupported `--verbose`/`--debug` fail with `USAGE_ERROR` before effects.
 - Core names and aliases are reserved before external PATH dispatch; the recursive listing
   guard in `go/internal/archtest` covers Core; Ops keeps its extension-side audit.
@@ -127,7 +127,7 @@ protocols with their own contracts.
 - Installed-extension prefix refusals recover presentation mode only from the stored
   Core prefix using the diagnostic scanner, and never inspect or execute the extension tail.
 - Direct extension dispatch, completion and Remote message delivery share the child-only
-  `TMT_EXECUTABLE` environment builder, using `core_executable::selected` for the callback.
+  `TMT_EXECUTABLE` environment builder, using `invoke.CoreExecutable` for the callback.
   Bounded calls keep the process owner's spawn classification and cleanup; they never
   mutate the parent environment or insert an environment-launcher child.
 - Completion v1 (`__complete`) runs through the bounded process owner with a one-second
@@ -159,7 +159,7 @@ protocols with their own contracts.
   It adds no idle timer, protocol envelope or replay. `go/internal/ops` owns
   its board read lane, capability negotiation, priority and later-request
   reopen policy. Other extensions can reuse the channel independently of Ops.
-- `framed_stdio` owns invocation-descriptor newline acquisition/publication for API and MCP:
+- `framedstdio` owns invocation-descriptor newline acquisition/publication for API and MCP:
   bounded frames, idle blocking, partial-frame/write deadlines, no worker or fd-flag mutation.
   The ports own their envelopes, error recovery and clean EOF. API closes its connection on
   every exit; notebook admission reuses it through the existing notebook owner.
@@ -170,7 +170,7 @@ protocols with their own contracts.
   and API identical identity bytes. `identityHooks.*` are scoped to the named consumer;
   another consumer's hook is `HOOK_NOT_FOUND`.
 - `extensions.uses` (`go/internal/adapters/api`) resolves the default install prefix and reads only receipts through
-  `native_install::uses`; it never installs, runs an extension or opens storage. The declaration is the optional
+  `install.CheckExtensionUse`; it never installs, runs an extension or opens storage. The declaration is the optional
   release file `TMT-USES.json`, validated at acquisition and inspected like the other release files.
 - History reads never acknowledge or renew retention; dispatch operation IDs recover
   immutable acceptance and replay never wakes again.
@@ -188,7 +188,7 @@ protocols with their own contracts.
   of a newly written executable can be slow on macOS, so a miss is never
   `EXTENSION_INCOMPATIBLE`; another probe failure or an unsupported answer is.
   Enable/disable decode and change the current document in
-  `tmt_extension_state::Document::update`, using the caller's global directory as state root.
+  `extstate.Document.Update`, using the caller's global directory as state root.
   Its stable directory-identity lock waits up to five seconds for admission; callbacks are
   never replayed. Existing destinations must be owned regular 0600 files for mutation;
   a mode refusal names the path, `chmod 600` fix and exact retry command. Invalid schemas
@@ -199,13 +199,13 @@ protocols with their own contracts.
 - Lifecycle observers keep their once-per-process consent snapshot; context contributions
   read fresh consent. Neither reader takes the writer lock, and disabling does not cancel
   an observer already captured by the current process.
-- Capture installs temporary triggers in `Storage::open` only for the `tmt` CLI with an
+- Capture installs temporary triggers in `Storage.transactWithLifecycle` only for the `tmt` CLI with an
   enabled `lifecycle_observations_v1` observer; the temporary table follows the transaction,
   so a rollback leaves no evidence. API sessions drain/deliver at each request boundary;
   other invocations do so after the command, under one aggregate
   deadline, its output is discarded and no failure changes the result. `TMT_HOOK_DELIVERY=1`
   stops nested capture.
-- Context contributions (`context_v1`, via `context_command::verified_document`) are asked
+- Context contributions (`context_v1`, via `verifiedCallerContext`) are asked
   only for a verified bound identity, are untrusted and are dropped before role or notes when
   the 4 KiB context bound bites. Provider `UserPromptSubmit` hooks reuse the same budget and
   need a running, verified binding that matches the caller.

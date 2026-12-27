@@ -9,14 +9,14 @@ public shapes are in `contracts/`.
 - `go/internal/core/names.go` owns canonical names; hosts own pane-target syntax.
   `identity` owns canonical UUID spelling and lifetime/create/promote; `identity_metadata`/`identity_status`
   own untrusted descriptions, never authority ([atomic metadata](../../../../contracts/extension-api.md#conditional-identity-metadata)).
-  `binding` owns [identity and pane coordination](#binding-evidence).
-  [Discovery](../../../../contracts/discovery-v1.md) owns candidate bounds and native/UUID fences for tmux and admitted host drivers; guarded `add` uses `binding`, and `tmt ls --detected` embeds the same observation.
+  `bindingCLI` owns [identity and pane coordination](#binding-evidence).
+  [Discovery](../../../../contracts/discovery-v1.md) owns candidate bounds and native/UUID fences for tmux and admitted host drivers; guarded `add` uses `bindingCLI`, and `tmt ls --detected` embeds the same observation.
 - Unknown or conflicting endpoint evidence is never proof of death. Saved
   identities detach and stay offline; temporary identities retire only on
   conclusive evidence or explicit unbind, and exchanges are kept. Presence is
   observation, not routing permission: a marker or socket cannot authorize a
   different identity, and the pane marker proves ownership by IDs, never by name.
-- `binding::session` separates per-driver identity resume records from the one binding/runtime,
+- `go/internal/adapters/storage/resume.go` separates per-driver identity resume records from the one binding/runtime,
   with transactional CAS. [Switching](../../../../contracts/driver-protocol-v1.md#built-in-driver-switch)
   hands off once and uses the existing stop/move and caller-owned launch paths.
   [Restart](../../../../contracts/driver-protocol-v1.md#restart-in-place) (`internal/cli/restart.go`, `member_operation.go`)
@@ -40,8 +40,8 @@ public shapes are in `contracts/`.
 
 ## Saved identity notes
 
-`NotesIdentityId` (saved identity's canonical UUIDv4) bounds notebook storage;
-display names never become paths. `go/internal/home` owns layout. The notes command alone creates `<global_dir>/notes/<identity-uuid>/notes.md`,
+`core.IsCanonicalIdentityID` (saved identity's canonical UUIDv4) bounds notebook storage;
+display names never become paths. `go/internal/home` owns layout. The notes command alone creates `<data root>/notes/<identity-uuid>/notes.md`,
 owner-only and no-follow. Bodies, concurrency and retention are user-filesystem
 concerns: no SQLite copy, lock, size policy or secure deletion. Retirement
 preserves notebooks.
@@ -49,16 +49,16 @@ preserves notebooks.
 
 ## Names and identities
 
-Concrete owners are `storage::{identities,identity_metadata,identity_status,bindings}`
-and `tmux::{metadata,evidence,binding,caller,transport}`; `binding_command` checks
-caller/target and CLI `target` selects recorded servers.
+Concrete owners are `adapters/storage/{identities,identity_metadata,identity_status,bindings}.go`
+and `adapters/tmux/{publication,evidence,binding,caller,transport}.go`; `binding_commands.go` checks
+caller/target and selects recorded servers.
 
 - `go/internal/core/names.go` canonicalizes with an ECMAScript whitespace trim, NFKC and root-locale
   lowercase from pinned ICU data, never case folding or compiler-dependent casing. A
   dependency upgrade must not renormalize stored keys. Names are global in the database.
   A new name (create, add, `name`/`this`, rename) is at most 64 Unicode scalar values after
   that trim and NFKC, else `INVALID_NAME` naming the limit; an identity that already holds a
-  longer name keeps it and stays listable and addressable (`validate_existing_name`).
+  longer name keeps it and stays listable and addressable (`core.ValidateExistingName`).
 - `core.IsCanonicalIdentityID` owns the lowercase RFC 4122 UUIDv4
   predicate shared by UUID target admission and identity-owned note paths.
 - Metadata and self-reported status are descriptive, untrusted data with no permission,
@@ -71,13 +71,13 @@ caller/target and CLI `target` selects recorded servers.
 - `identities.auto_named` is set only by an unnamed registered-runtime launch; `name`/`this`
   renames the same UUID while it is set and consumes it, as does an ordinary `mv`.
 - An ordinary unguarded bind commits identity creation before its binding transaction. If the second step is
-  refused deterministically (`PaneAlreadyBound`, `NameAlreadyActive`, `PaneNotFound`,
-  `TargetChanged`), core retires the temporary identity this invocation created in one
+  refused deterministically (`PANE_ALREADY_BOUND`, `NAME_ALREADY_ACTIVE`, `PANE_NOT_FOUND`,
+  `PANE_CHANGED`), core retires the temporary identity this invocation created in one
   transaction that re-checks it is still temporary, unretired and unbound. Existing and saved
   identities are never touched and uncertain outcomes keep the row. A failed retirement is
   `BindingError::CleanupFailed`, reported beside the bind error, never instead of it.
 - Neither conclusive death nor unbind kills a pane; saved removal needs force.
-- Notebooks live at `<global_dir>/notes/<identity-uuid>/notes.md`, created one component at a
+- Notebooks live at `<data root>/notes/<identity-uuid>/notes.md`, created one component at a
   time with owner-only modes and no-follow exclusive creation. A same-name successor has a new
   UUID and path.
 
@@ -87,35 +87,35 @@ The [discovery v1 contract](../../../../contracts/discovery-v1.md) owns the publ
 shape and bounds. `go/internal/core` owns native/UUID expectation values and
 the observation shape; the fence starts with the pane's host, so one host's
 expectation never admits another host's pane, and guarded add and discovery
-storage look up bindings by that host. `tmux::discovery` reads escaped topology
-without initializing a server marker, and `host::external::discovery` reads a
+storage look up bindings by that host. `tmux.Client.Discover` reads escaped topology
+without initializing a server marker, and `host.ExternalApprovals.Discover` reads a
 driver's `server` and `snapshot`; each makes one batched native-start
-observation. `registry::admitted_read_only` reads the approvals once per
+observation. `host.ReadExternalApprovals` reads the approvals once per
 discovery or guarded add, never adopting, probing or locking: an approval it
 cannot use is a gap, whose driver never runs: its caller variables alone make
 implicit selection refuse, and with tmux variables the gap is reported beside
-the tmux scan. `storage::discovery` reads only the existing schema/rows, without
+the tmux scan. `readDiscovery` reads only the existing schema/rows, without
 reconciliation, creation or migration, and an external host's server ID comes
 from the recorded `host_servers` row. Unknown markers and conflicting rows
 supply no adoption authority.
 
-`binding::bind_guarded` reobserves the frozen target outside the writer before
+The guarded bind (`bindGuardedTmux`, `bindExternal`) reobserves the frozen target outside the writer before
 creation or promotion; the short reservation transaction compares the captured
 records. It shares the reservation and publication path with ordinary binding;
 the guard adds native-start and ownership checks, not a second publication path.
 Name mode is insert-only; existing linking takes an exact UUID. Refused admissions
-have no identity or host effects. On an external host, `Host::resolve_fenced_server`
+have no identity or host effects. On an external host, `bindExternal`
 records the server UUID between the first admission and the transaction, and only
 for the incarnation the fence names, re-verified first. Failures after admission are partial host attempts;
 a reservation refusal rolls back its SQL, while a failure after commit compensates
 only the exact pending binding and retains the identity. They never claim host
 rollback or automatic replay. After the commit, guarded add
-names the host agent through the same `name_bound_agent` as ordinary add, with the
+names the host agent through the same `guardedNameExternalAgent` as ordinary add, with the
 host handle built from the drivers it read once. Guarded
 add and discovery bypass optional caller learning, workspace capture and hook
 delivery. They install and launch nothing.
 
-`tmt ls --detected` runs the same non-printing scan (`discovery_command::observe`,
+`tmt ls --detected` runs the same non-printing scan (`scanDiscovery`,
 which `tmt discover` prints) after the member listing has closed storage, with
 its own read-only approval read; the rest of `ls` is unchanged. Only with the
 flag, the listing reads `binding_entries()` once after reconciliation and before
@@ -166,12 +166,12 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   rename or promotion.
 - The pane marker (`@tmt.agent`) proves ownership by identity, binding, server and
   pane-process IDs alone; its name may lag the stored name and readers resolve by ID.
-  `binding` owns name-based rename and UUID/exact-name CAS in one immediate transaction; the post-commit
+  `bindingCLI` owns name-based rename and UUID/exact-name CAS in one immediate transaction; the post-commit
   refresh rewrites the marker only while it is still this binding's. Read paths (`ls`, `talk`)
   never write it.
 - `bindings.pane_incarnation` holds the `ProcessIncarnation` start token core observed for the
   pane shell at creation, never text from a host. A known recorded value that differs from a
-  known observed one is `EndpointLost`; NULL or a failed observation is unknown. Read paths do
+  known observed one is `core.BindingEndpointLost`; NULL or a failed observation is unknown. Read paths do
   not observe (one macOS `ps` costs about 110 ms).
 - `ProcessIncarnation` (PID plus core's start token, `ps-v1` UTC seconds; on Linux boot seconds
   plus clock ticks) compares runtimes, launch owners, notification waiters and external host
@@ -197,7 +197,7 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   output to 4 KiB (keeping counts and inspect commands), and carries no request IDs, bodies,
   receipts or notebook text. Ambiguous or failed evidence renders nothing; only a verified empty
   pane gets the unbound hint.
-- Caller identification asks the runtime driver's `identify_caller` first. A shared Codex
+- Caller identification asks the runtime driver's caller check (`Observer.IdentifyCaller`) first. A shared Codex
   app-server's inherited pane is not evidence of the invoking conversation: a positively observed
   app-server rejects implicit attribution before any effect, including an optional sender,
   with the driver's reason and restart fix. Other ambiguous runtimes keep the generic optional
@@ -282,7 +282,7 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   falling back to a UUID-shaped name. UUID and name lookup select the recorded recipient
   host/server and reuse strict binding/incarnation verification. Tmux focus still
   requires the invoker's client on that server; external drivers own their views.
-- `identity_context` owns the shared expected-name/retirement guard for identity show
+- `readPinnedIdentity` owns the shared expected-name/retirement guard for identity show
   and capture-only check. Check's optional `--expect-name` requires a canonical UUIDv4
   and `--capture-only`; it rechecks the pin after presence reconciliation and refuses
   before host capture. Ordinary check keeps name/pane routing; capture-only never flushes
@@ -304,14 +304,14 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   (an active UUID wins over a UUID-shaped name; an unknown or retired UUID is `NAME_NOT_FOUND`
   before any stop, handoff or launch), then work on that identity by id: the launch binds with
   `bind_existing_identity`, which never looks the name up again, so a rename cannot retarget it.
-- Driver state is an opaque versioned document of at most 1 KiB that core stores and never
+- Driver state is an opaque versioned document of at most 4 KiB that core stores and never
   parses. `RuntimeLifecycle::reads_state` names readable versions and
   `RuntimeRegistry::reconcile` drops what no registered driver can read. It holds resume
   essentials only (model, opt-in usage, activity, consumption, last observed model), never
   transcript content, arguments or secrets. Bounded launch settings use separate metadata.
-  Claude and Codex share `runtime::driver_state` (v1 model, v2 usage, v3 activity, v4
+  Claude and Codex share `readDriverState` (v1 model, v2 usage, v3 activity, v4
   consumption, v5 last observed model; a document without a newer field stays byte for
-  byte). Under the 1 KiB bound the newest optional evidence goes first: the observed model,
+  byte). Under the 4 KiB bound the newest optional evidence goes first: the observed model,
   then the consumption extras. After that eviction the document takes its legacy version.
 - **Downgrade.** Each reader is strict: an unknown key, version or value makes the whole
   document unreadable. An older binary's hook then writes a fresh document over it, and the
@@ -323,8 +323,8 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
 - The last observed model (`resume.observedModel`) is the model that an admitted event
   reported:
   - Codex `UserPromptSubmit`, `Stop` and main-agent `Interrupt` carry it. The decoder returns
-    it with the event as one `hook_protocol::ActivityObservation`, and `after_activity` stores
-    it only when `Activity::observe` admits the transition, inside the same commit CAS. A
+    it with the event as one `codex.ActivityHook`, and `recordHookModel` stores
+    it only when storage admits the transition, inside the same commit CAS. A
     rejected event keeps it. An admitted event without a valid model keeps it, with its time.
     Usage-only observations neither set nor clear it.
   - A subagent-marked payload (`agent_id` or `agent_type`, an explicit `null` included) never
@@ -338,7 +338,7 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
     incarnation. Initial Claude/Pi readiness and the Codex/agy Unknown boundary belong to
     [initial activity](../../../../contracts/identity-status-v1.md#initial-activity-of-managed-launches).
 - One identity has one current binding/runtime and one exact resume record per driver.
-  `SessionPreferences::retained` holds inactive records and their own channel choice;
+  `identity_resume_records` holds inactive records and their own channel choice;
   selecting a driver does not assert liveness. Storage schema 62 keeps inactive records in
   `identity_resume_records`, in the same transaction/fence as current preferences.
   Retirement clears both. A switch archives only an exactly associated launch preset
@@ -391,9 +391,9 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   (metadata `resume.detached`, for each session that the member can still resume).
   Fresh launches keep their existing degraded-evidence policy.
 - Before an exact resume without `--retry` or `--move`, the session's first-party driver probes
-  for its transcript by exact UUID only (`runtime::session_presence`): Claude
+  for its transcript by exact UUID only (`runtime.ProbeSessionPresence`): Claude
   `projects/*/<uuid>.jsonl`, Codex `sessions/YYYY/MM/DD/rollout-*-<uuid>.jsonl`. It lists
-  directories without following symlinks, admits a file only through the `runtime::transcript`
+  directories without following symlinks, admits a file only through the `openSessionFile`
   boundary, and reads no content; 16,384 entries, and 500 ms checked between entries. `Missing`
   (the whole tree was read, no file names the session) refuses with `RESUME_UNAVAILABLE` and
   `error.reason: session_missing`; a named file whose open is denied, a symlink or not regular
@@ -436,9 +436,9 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   rebind between proof and signal. It is never held across the 30-second handoff,
   exit wait or new launch. Stop failure leaves binding/preferences unchanged.
   After exit, re-read final hook state and fence binding, owner, session and launch choices.
-  Pure `binding::move_identity` admits a concurrent Ended settlement only for that same
+  Pure `sameMovedEntry` admits a concurrent Ended settlement only for that same
   attachment, process/session key and launch owner; all other captured fields and preferences
-  remain fenced. It shares `bind_selected`, preserving identity lifetime and preferences;
+  remain fenced. It shares `bindingCLI.bind`, preserving identity lifetime and preferences;
   host publication failures remain partial. The source is probed through its own host, so any
   pair of hosts works. After activation the source host's marker is cleared, best effort, and a
   built-in terminal ends unless a person's shell runs in it. A plain `resume` of a member whose
@@ -476,13 +476,13 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   Existing exact-session shared-host hooks keep their attribution rule above.
 - A SessionStart in a verified, unmarked pane with no binding first binds the one saved,
   unretired identity whose remembered session for that harness is the hook's session
-  (`Storage::context_by_remembered_session`; none, several, a temporary or retired identity or
-  another harness select nobody). It binds through `bind_existing_identity`, so an identity
+  (`ReadRememberedStart`; none, several, a temporary or retired identity or
+  another harness select nobody). It binds through `bindRememberedStart`, so an identity
   active anywhere else is never taken over, then continues as any bound start: the adoption
-  above decides the session key, and a refusal is the stored `start_refusal` on a pane that
+  above decides the session key, and a refusal is the stored `runtime_start_refusal` on a pane that
   stays bound with no key, as after `tmt this`. Nested and shared providers are refused before
   the lookup. Every other outcome is the unbound hint.
-  A bounded `BindingSessionState::start_refusal` records that refusal without changing
+  A bounded `bindings.runtime_start_refusal` records that refusal without changing
   admission or preferences; the binding/session/preferences CAS fences it. An admitted
   start clears it atomically; a replacement binding or retirement removes it. The
   nullable `session.unbound`, `session.startRefusal` reason and message-state reason are
@@ -513,8 +513,8 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   settlement first observes that exact native incarnation outside the writer, then
   retains the existing binding/key/launch-owner fences. Live or uncertain native
   evidence preserves its state and channel enrollment.
-- `session_learning` coordinates the managed launch's single early SessionStart with
-  `run_command::admission`; `launch_observations` holds the intent and pending event
+- Session learning coordinates the managed launch's single early SessionStart with
+  `admitHookLaunch`; `launch_observations` holds the intent and pending event
   in one binding-owned row. A provider launch without a confirmed native owner
   refuses before spawn or resume-pending (`RUNTIME_CONFLICT`); non-provider
   commands keep their existing behavior. The session and pending consumption commit together,
@@ -538,10 +538,10 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   has no installed clear event, so it stays waiting until the next admitted event,
   never a timer. Codex waiting is not reported. The public
   [activity contract](../../../../contracts/extension-api.md) owns these support limits.
-  `binding::session::activity` owns the transitions; SessionStart resets activity (a compaction keeps it), duplicates
+  `go/internal/adapters/storage` owns the transitions; SessionStart resets activity (a compaction keeps it), duplicates
   never renew timestamps. A verified uncorrelated prompt starts a new turn even if the previous
   activity is still Working; it is not a replay of a correlated turn ID. A Stop with
-  `stop_hook_active` is `ContinuationEnded`, admitted after idle once per later instant.
+  `stop_hook_active` is a `Continuation`, admitted after idle once per later instant.
   Timestamps are accepted observation times, and `ended` needs a
   conclusive process observation.
 - Competing executable claims resolve by descending priority, then harness ID. Explicit launches
@@ -562,9 +562,9 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
 
 - Usage, consumption and [recent final responses](../../../../contracts/extension-api.md#recent-agent-responses) share the consented `tmt setup` plan; the TMT `Stop` entry is installed
   by every setup and carries the agent's answers, while usage and consumption need the setup record not to say
-  `usage: false` (`setup::usage_consented`; `--no-usage` records that choice and keeps the entry; an unreadable
+  `usage: false` (`UsageConsented`; `--no-usage` records that choice and keeps the entry; an unreadable
   record counts as an opt-out). Legacy records keep the installed state, new installs default on.
-- Drivers read only their own provider's transcript (`runtime::transcript`): a regular `.jsonl`
+- Drivers read only their own provider's transcript (`usage.OpenTranscript`): a regular `.jsonl`
   under the driver's tree, opened without following a final symlink and without blocking, with
   tail reads bounded to one MiB. Unusable usage writes nothing for that value.
 - Consumption counts accepted completed-request provider token units (cached input is a subset
@@ -590,13 +590,13 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   refreshes the cache, reads credentials or changes provider configuration. The
   [allowance contract](../../../../contracts/extension-api.md#consumption-history)
   owns age, reset expiry and unavailable-window semantics, and the `account {key,label}`
-  that names the root's account (#5274). `RateAccount::derive` hashes the provider and the
+  that names the root's account (#5274). `allowanceAccount` hashes the provider and the
   account id and labels it with the root's name. The remembered state is capped at 1024 bytes
   (real Claude seats use 955-1006), so it never holds the account and the pushed store stays
   keyed by the raw id (each pushed entry also records the account `{key,label}` for the account
-  view of `consumption.limits`, #5418, and `allowance::read` strips it): `RuntimeLifecycle::sampled_consumption` (Claude: `allowance::rate_account`)
+  view of `consumption.limits`, #5418, and `claudeUsageLocation.input` strips it): for Claude, the same `input`
   attaches it to the readings the hook and the sampler record into history, and
-  `Storage::sampled_rate_account` lets `ls`/`identity show` overlay the newest sample's account
+  `attachSampledRateAccount` lets `ls`/`identity show` overlay the newest sample's account
   on `resume.consumption.rateLimits` for the same driver, session and provider. History
   continuity ignores the account: gaining or losing it is not a new reading.
   The same line's `credits` (balance text, never arithmetic) and the newest
@@ -613,13 +613,13 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   in the existing buckets, coalesces every model change, and leaves unknown mixed portions
   unattributed: rows sum to at most the bucket, and a fifth model drops the split
   built so far. It also stores `byDriver`: every counted delta is between two reads
-  of one driver, so `record_sample` writes that driver's share. Neither is backfilled.
-  `after_observation`, which all drivers use, keeps the `observedAtMs` of a context reading
+  of one driver, so `recordUsageSample` writes that driver's share. Neither is backfilled.
+  `usage.Encode`, which all drivers use, keeps the `observedAtMs` of a context reading
   whose tokens and window did not change (#5019), so an idle agent's stored state repeats
   between sampler ticks and moves no cursor.
   A Codex seat also counts the sessions its session started (#3828,
   Core's consumption rollup): the sampler is a fresh process each tick and the driver
-  state is 1 KiB, so the per-rollout cursors live in `consumption_family` and
+  state is 4 KiB, so the per-rollout cursors live in `consumption_family` and
   `consumption_family_files` (schema 58) and commit in the same transaction as the sample.
   Placement reads each new rollout's first line (the session header, up to 64 KiB, which also
   carries its working directory) for `id` and `parent_thread_id` only and keeps nothing else;
@@ -630,7 +630,7 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   The Claude scan gets half the hook's remaining deadline and keeps validated counts
   with `complete=false` on expiry; the hook supervisor stays the hard time authority.
 - The Go run command ticks the foreground wait every five seconds into
-  `consumption_sample_command`, one supervised two-second worker that revalidates the full
+  `runUsageSample`, one supervised two-second worker that revalidates the full
   binding, session, process incarnations, pane evidence and owned Stop hook, closes SQLite before
   reading and commits against the captured snapshot. It never infers activity. It reads the pane
   on the binding's recorded server, through the approved driver on an external host. An
@@ -640,11 +640,11 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   The foreground E2E fixture opts into `TMT_SAMPLE_DEBUG=1` and captures the pane on failure.
   The trace reports wait admission and the first four ticks with fixed outcomes. The read-only
   source row confirms which counter advanced. No transcript or provider data enters the trace.
-- `storage::consumption_history` keeps five-second buckets for two hours (at most 1,440 closed
+- `go/internal/adapters/storage` keeps five-second buckets for two hours (at most 1,440 closed
   plus one open per identity), stores no transcript content or absolute path, and commits cursor,
   counter and history in one transaction. The same transaction folds every accepted read into
   `consumption_tier5m`, a 32-day rollup of five-minute buckets that serves windows above an
-  hour. One `Bucket::absorb` rule feeds both tiers, so a rollup bucket is the sum of its fine
+  hour. One `absorbUsageSample` rule feeds both tiers, so a rollup bucket is the sum of its fine
   buckets; it keeps no per-read observation and only the rate limits and credits observed inside
   the bucket plus the service tier of its newest token-moving read.
   Writes prune the identity's expired rollup rows and a few of anyone's, so a retired identity
@@ -665,8 +665,8 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   fixed diagnostic-save failure notice if applicable). Managed-launch diagnostics
   reserve 200 ms within that same budget, never beyond it. A hook
   supplies observation only: the binding must match fresh server/pane/marker evidence and
-  payload session IDs never create bindings or move identities. `verified_caller` gets the
-  caller's host from `Host::for_verified_caller` (the one host its locators name, or a nested
+  payload session IDs never create bindings or move identities. The hook gets the
+  caller's host from `observeVerifiedHookCaller` (the one host its locators name, or a nested
   tmux and external caller's owner on one pinned ancestry, with approved drivers and recorded
   server IDs; two external hosts refuse; [rule](hosts-drivers.md)), so an external
   caller it cannot verify is that failure line, not a silent success; a turn end stays
@@ -683,7 +683,7 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   capture ingestion, the existing consented Stop usage follow-up and terminal launch diagnostic;
   Stop progress stages are skipped. Queue, replay and delayed-final rules live in the
   [storage reference](requests-storage.md#digest-checklist-delivery).
-- Compaction reminders use the admitted callback's normalized `LifecycleObservation::transition`,
+- Compaction reminders use the admitted callback's normalized `Transition`,
   never a retained `last_transition` (a Codex channel startup can preserve it). Saved identities
   only receive the default-on global boolean `notes.compactionReminder` context line; invalid
   config suppresses the advisory without vetoing the hook. Existing notes paths are quoted;
@@ -702,7 +702,7 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   raw JSON, compares the plan again under the setup lock and keeps a byte-exact owner-only
   backup in `.tmt-setup-backups` (more than 32 warns, none is deleted automatically). A final
   settings symlink is refused, never resolved, except for a driver whose file another tool
-  shares (`HookFormat::NamedHooksJson`, agy's `~/.gemini/config/hooks.json`, #4976): its link
+  shares (agy's `~/.gemini/config/hooks.json`, #4976): its link
   must resolve to a regular file the user owns, the approval shows `path -> target`, the
   backup is the target's bytes beside the link, the new file is staged in the target's
   directory (probed first) and renamed over the target so the link stays, and a link that
@@ -727,7 +727,7 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   authority. Skill publication admits only still-absent planned targets under the installer lock;
   provider input bytes, collection choices and scope are rechecked before publication. Unrelated
   settings, unsafe files and user-owned targets are preserved with an exact supported setup command.
-- A driver's managed mod (`setup::provider_mod`, from `RuntimeLifecycle::provider_mod`; Claude's
+- A driver's managed mod (`go/internal/adapters/install/provider_mod.go`; Claude's
   allowance mod, #5187) follows consented usage. Setup and guided setup preview it and keep a
   copy beside the settings file (`skills/tmt-allowance`), published through a staging directory
   with a `.tmt-managed.json` marker holding the shipped digest, so it is locked to the installed
@@ -736,14 +736,14 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   provider scopes creates one; only an explicit setup does. A directory without
   TMT's marker, or behind a link, is left alone and reported. A provider loads its mods when a
   session starts, so an install or refresh says in one line when the mod starts to work
-  (`ProviderMod::activation`; the JSON `mod.note` and guided `plan[].note` carry the same
+  (`claudeAllowanceActivation`; the JSON `mod.note` and guided `plan[].note` carry the same
   sentence), and `setup [provider] --status` reports `mod.state` and, for an installed mod with
   consented usage that has pushed nothing for the account yet, `mod.waitingForFirstSession`
-  (`RuntimeLifecycle::allowance_waiting`), read-only like the rest of `--status`.
+  (`hasClaudeAllowance`), read-only like the rest of `--status`.
 - Guided `tmt setup` plans agents from filesystem-only detection and offers ops, digest,
-  remote and colab selected by default, with visible Colab→Remote dependency toggles.
+  remote and page selected by default, with visible Page→Remote dependency toggles.
   Selection is read-only; one approval covers the complete plan (`SETUP_CONSENT_REQUIRED`
-  without a terminal or `--yes`). Agent skills precede hooks; `publish_core` re-classifies
+  without a terminal or `--yes`). Agent skills precede hooks; `publishGuidedCoreSkills` re-classifies
   each target under the installer lock. The [extension owner](install-architecture.md#extensions-through-tmt-extension)
   verifies healthy binaries without upgrading and retries missing bundled skills. Each
   extension outcome is additive JSON; partial failure keeps completed work and exits nonzero.
@@ -751,8 +751,9 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
 - `tmt uninstall` plans read-only, asks once (`--yes` never implies `--purge`) and then removes
   hooks and a marked mod (the exact inverse of setup), owners' skills and bundled links, extensions before the
   CLI, the setup record and, with `--purge`, the data directory. An unreadable record stops it
-  first; anything differing from what TMT wrote is kept and reported; a failed step stops and a
-  rerun resumes. Product removal order derives from `Product::ALL`.
+  first; anything differing from what TMT wrote is kept and reported, but beside an installation a
+  foreign `tmt` command stops the whole uninstall in the plan; a failed step stops and a
+  rerun resumes. Product removal order derives from `uninstallExtensionProducts`.
 
 ## Provider launch Digest hooks
 
@@ -770,7 +771,7 @@ never as a refusal, and stored as `digest_empty:` evidence that status does not 
 contract owns their vocabulary; diagnostic classification changes no admission,
 publication, cleanup or deadline decision.
 
-`RuntimeLifecycle::prepare_launch_hooks` is an optional driver-owned launch boundary.
+`hookLaunchCoordinator.prepare` calls an optional driver-owned launch boundary.
 Claude composes one inline `--settings` object before channel enrollment for fresh
 and resumed launches. Explicit inline or regular-file settings retain unrelated
 raw JSON and user hooks. Unsafe settings, duplicated or edited owned hooks, and
@@ -791,8 +792,8 @@ and `--discover-launch`, with no identity, process or session coordinates; launc
 lookup occurs inside the supervised worker using the existing verified caller binding.
 Codex trusts exact hook definition hashes: approval remains user-owned through `/hooks`.
 TMT never approves or bypasses trust, enables disabled hooks or writes Codex settings.
-The driver's activity-only events (`RuntimeLifecycle::activity_events`: Codex `Interrupt`;
-Claude `Notification`, `PostToolUse`, `PostToolUseFailure`) are observed with the
+The driver's activity-only events (`setupHookEvents`: Codex `Interrupt`;
+Claude `Notification`, `PostToolUse`, `PostToolUseFailure`, `PreToolUse`, `PermissionRequest`) are observed with the
 lifecycle hooks, in setup and in launch composition, independent of Stop usage consent. Whether a definition runs follows Codex's hook trust policy: an
 ordinary unmanaged definition runs only after the user trusts it in `/hooks`. TMT never
 grants or bypasses that trust; while Codex skips the definition, the last admitted
@@ -841,8 +842,8 @@ The hidden `__focus-hook` alias forwards to the same typed `__digest-hook` handl
 A verified legacy main-session Stop may show one best-effort user-visible restart
 advisory through the provider's `systemMessage`, alone or merged into its existing
 JSON decision. Unsupported output, current names, recursive/auxiliary and unverified
-callbacks stay quiet. `ConfigPaths::hook_notice_directory()` owns private 0700
-`<global_dir>/hook-notices`; one empty 0600 `<provider>-<sha256(session)[:32]>` marker
+callbacks stay quiet. `digest.ClaimLegacyNotice` owns private 0700
+`<data root>/hook-notices`; one empty 0600 `<provider>-<sha256(session)[:32]>` marker
 is created exclusively before output to elect its writer. Publication failure may
 lose the notice for that session; markers grant no authority or delivery evidence.
 A successful creation best-effort removes owned empty markers older than 30 days.
@@ -889,7 +890,7 @@ or X acknowledgment. There is no Digest timer, polling worker or settings instal
   for duplicate refusal; only fresh live evidence can admit it for automatic delivery.
 - SQLite is closed before the interactive wait; completion ends only the matching binding, child
   incarnation and launch owner. Storage diagnostics never replace the child's exit code, and
-  admission failure never kills a launched child. `HookObserver` runs only for committed
+  admission failure never kills a launched child. `exthooks.Collector` runs only for committed
   observations, outside transactions.
 - A Ctrl-Z never stops `tmt` while it holds the store lock. The process catches SIGTSTP from
   its start (`process.SuspendBetweenWrites`), and stops with the default action once no store
@@ -906,6 +907,6 @@ or X acknowledgment. There is no Digest timer, polling worker or settings instal
 - Ordinary suspension scenarios wait for descriptor closure before Ctrl-Z: committed Running
   can precede SQLite's exclusive WAL-close lock release. All suspension scenarios require shell
   continuation before submitting the conflict command.
-- `Storage::identity_candidates` (completion, pickers) opens read-only without migration or
+- `storage.ReadIdentityCandidates` (completion, pickers) opens read-only without migration or
   reconciliation; failure is not evidence an identity is absent. Only hidden
   `__completion-script` emits scripts; no completion command writes startup files.
