@@ -81,6 +81,7 @@ type Server struct {
 	files        fileTending
 	rekeyDue     chan struct{}
 	endedDue     chan struct{}
+	squads       chan newSquad
 }
 
 func (s *Server) Space() string { return s.owner.Key.SpaceID() }
@@ -235,6 +236,7 @@ func (s *Server) equip(root, exe string, app *App) {
 	s.objectSlots = make(chan struct{}, 2)
 	s.rekeyDue = make(chan struct{}, 1)
 	s.endedDue = make(chan struct{}, 1)
+	s.squads = make(chan newSquad, 16)
 	s.owner.Rekeyed = s.rekeyed
 }
 
@@ -295,6 +297,7 @@ func (s *Server) Run(ctx context.Context, door string) error {
 	cancel := context.AfterFunc(ctx, s.Stop)
 	join := s.watchRelease(ctx)
 	stopAgents := s.watchAgents(ctx)
+	stopSquads := s.squadLoop(ctx)
 	rekeyed := s.rekeyLoop(ctx)
 	s.nudgeRekey()
 	signed := s.endedLoop(ctx)
@@ -304,6 +307,7 @@ func (s *Server) Run(ctx context.Context, door string) error {
 	revoked := s.guestRevokeLoop(ctx)
 	err := server.Serve(listener)
 	stopAgents()
+	stopSquads()
 	join()
 	cancel()
 	if errors.Is(err, net.ErrClosed) || errors.Is(err, http.ErrServerClosed) {

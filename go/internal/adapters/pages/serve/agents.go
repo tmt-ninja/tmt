@@ -159,9 +159,7 @@ func SyncAgents(ctx context.Context, root, exe, core string) (object, error) {
 				}
 			}
 			m, _ := v.Content["meta"].(object)
-			if team := str(m["team"]); team != "" && teams[team] == "" {
-				teams[team] = p.ID
-			}
+			noteTeam(teams, p.ID, m)
 		}
 		for _, agent := range slices.Sorted(maps.Keys(listed)) {
 			if id := ownAgentPage(space, agent); existing[id] == "archived" && held[agent].id == "" {

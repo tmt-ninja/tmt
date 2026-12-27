@@ -27,17 +27,31 @@ type agentSpace struct {
 	dir string
 }
 
-// The person is id(83). A test that makes the file "slow" finds "asked" once a
-// squad's room is read, which is after the pages were, and ends the wait with "go".
 func agentsBeside(t *testing.T, f *fixture) *agentSpace {
 	t.Helper()
-	a := &agentSpace{f, t.TempDir()}
-	must(t, os.WriteFile(a.dir+"/core", fmt.Appendf(nil, `#!/bin/sh
+	return &agentSpace{f, coreDir(t)}
+}
+
+// The person is id(83). A squad's room has the members that a.room gave it. A
+// test that makes the file "slow" finds "asked" once a squad's room is read,
+// which is after the pages were, and ends the wait with "go". A Core without a
+// list leaves "unlisted" when it is asked for one. A file "stuck-list" or
+// "stuck-room" makes that answer come after its caller gave up.
+func coreDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	must(t, os.WriteFile(dir+"/core", fmt.Appendf(nil, `#!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-if test "$*" = "ls --json"; then cat list; exit "$(cat code 2>/dev/null || echo 0)"; fi
+if test "$*" = "ls --json"; then
+	if ! test -e list; then : > unlisted; exit 1; fi
+	if test -e stuck-list; then sleep 8; fi
+	cat list
+	exit "$(cat code 2>/dev/null || echo 0)"
+fi
 test "$*" = api
-case "$(cat)" in
+request="$(cat)"
+case "$request" in
 *user.person*) echo '{"person":{"identityId":"%s"}}' ;;
 *rooms.roster*)
 	if test -e slow; then
@@ -45,11 +59,14 @@ case "$(cat)" in
 		n=0
 		while test ! -e go && test $n -lt 80; do sleep 0.05; n=$((n+1)); done
 	fi
-	echo '{"members":[]}' ;;
+	if test -e stuck-room; then sleep 8; fi
+	room="${request#*\"squad-}"
+	room="room-${room%%%%\"*}"
+	if test -e "$room"; then cat "$room"; else echo '{"members":[]}'; fi ;;
 *) exit 1 ;;
 esac
 `, id(83)), 0700))
-	return a
+	return dir
 }
 
 func saved(n int, name string) object {

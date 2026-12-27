@@ -28,6 +28,7 @@ func (c *command) structured(ctx context.Context, id, revision, kind, action str
 	var out *spacestore.Outcome
 	var err error
 	var release []string
+	var team string // that this edit gives to a page without one
 	if kind == "blocks" && revision == "" && body["attachments"] == nil {
 		done, err := serve.EditBlocks(ctx, c.root, serve.CommandEdit{Page: id, Agent: c.batchAgent(), Holder: c.caller.id, NeedsLock: c.caller.agent, Ops: body["ops"].([]any)})
 		if err != nil {
@@ -43,7 +44,7 @@ func (c *command) structured(ctx context.Context, id, revision, kind, action str
 	// the native owner does. Only that confirmed refusal is retried.
 	for start := time.Now(); ; {
 		operation = newID()
-		out, err = c.structuredOnce(ctx, id, operation, revision, kind, action, body, &blocksReceipt, &release)
+		out, err = c.structuredOnce(ctx, id, operation, revision, kind, action, body, &blocksReceipt, &release, &team)
 		if kind != "blocks" || revision != "" || !errors.Is(err, serve.ErrStaleBase) || time.Since(start) > serve.WriteWait || serve.Pause(ctx) != nil {
 			break
 		}
@@ -54,7 +55,25 @@ func (c *command) structured(ctx context.Context, id, revision, kind, action str
 	if len(release) > 0 {
 		c.releasePatch(ctx, id, release, receipt, nil)
 	}
+	if team != "" && out.Status == "committed" {
+		c.takeAgentPages(ctx, id, team, receipt)
+	}
 	return c.structuredReceipt(id, operation, out, blocksReceipt, receipt)
+}
+
+// takeAgentPages follows an edit that made id a squad's page. That edit stands,
+// whatever comes of this.
+func (c *command) takeAgentPages(ctx context.Context, id, team string, receipt object) {
+	taken, err := serve.TakeAgentPages(ctx, c.root, c.exe, c.core, id, team)
+	if n := len(taken.Pages); n > 0 {
+		receipt["agentPages"], receipt["revision"] = taken.Pages, taken.Revision
+		if !c.json && c.stderr != nil {
+			fmt.Fprintf(c.stderr, "Agent pages put under this page: %d.\n", n)
+		}
+	}
+	if err != nil && c.stderr != nil {
+		fmt.Fprintf(c.stderr, "The pages of this squad's agents were not all put under this page. Put them there by hand with tmt page subpage attach %s CHILD.\n", id)
+	}
 }
 
 // commandEdited reports a batch that the serve made.
@@ -67,7 +86,7 @@ func (c *command) commandEdited(ctx context.Context, id string, done *serve.Comm
 	return c.structuredReceipt(id, newID(), &done.Outcome, &done.Receipt, receipt)
 }
 
-func (c *command) structuredOnce(ctx context.Context, id, operation, revision, kind, action string, body object, blocksReceipt **pageschema.BlockReceipt, release *[]string) (*spacestore.Outcome, error) {
+func (c *command) structuredOnce(ctx context.Context, id, operation, revision, kind, action string, body object, blocksReceipt **pageschema.BlockReceipt, release *[]string, team *string) (*spacestore.Outcome, error) {
 	return serve.EditAs(ctx, c.root, c.exe, id, operation, func() string { return c.editor(kind) }, func(v *page.View) (pagedecoder.ContentEdit, error) {
 		if revision != "" && v.Revision != revision {
 			return pagedecoder.ContentEdit{}, spacestore.ErrConflict
@@ -84,7 +103,9 @@ func (c *command) structuredOnce(ctx context.Context, id, operation, revision, k
 				return pagedecoder.ContentEdit{}, err
 			}
 		}
-		return pagedecoder.ContentEdit{Structured: object{"kind": kind, "action": action, "body": body}, Receipt: *blocksReceipt}, nil
+		edit := object{"kind": kind, "action": action, "body": body}
+		*team = serve.GivesTeam(v, edit)
+		return pagedecoder.ContentEdit{Structured: edit, Receipt: *blocksReceipt}, nil
 	})
 }
 

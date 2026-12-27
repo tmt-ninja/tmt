@@ -282,6 +282,13 @@ func (p *peer) publishLocked(ctx context.Context, f frame, edit pagedecoder.Cont
 			}
 		}()
 	}
+	if team := GivesTeam(e.view, e.edit.Structured); team != "" {
+		defer func() {
+			if e.committed {
+				s.takeAgents(newSquad{f.Page, team})
+			}
+		}()
+	}
 	defer s.combineAfter(ctx, f, e)
 	s.hub.Lock()
 	defer s.hub.Unlock()
