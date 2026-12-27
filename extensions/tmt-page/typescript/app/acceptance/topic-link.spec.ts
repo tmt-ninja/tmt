@@ -1,3 +1,4 @@
+import {commentsClose} from '../test/comments-region.js';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
@@ -39,7 +40,7 @@ const drawn = (page: Page) =>
     ),
   );
 
-test('a topic put into another one leaves a link there, and gets another agent', async () => {
+for(const size of [390,1440]) test(size+' a topic put into another one leaves a link there, and gets another agent', async () => {
   test.setTimeout(150_000);
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -66,6 +67,7 @@ test('a topic put into another one leaves a link there, and gets another agent',
     const start = [billing, ...inBilling, search, `${search}/${words}`];
 
     const page = await context.newPage();
+    await page.setViewportSize({width:size,height:900});
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto(new URL(made.path, `${door.address}/`).href);
@@ -98,11 +100,11 @@ test('a topic put into another one leaves a link there, and gets another agent',
     await page.mouse.down();
     await page.mouse.move(x, over.y + over.height / 2, { steps: 12 });
     await expect(page.locator('.tmt-block-ghost-line')).toHaveText('Link to Search');
-    if (captures) await page.screenshot({ path: path.join(captures, 'link-drag.png') });
+    if (captures) await page.screenshot({ path: path.join(captures, size+'-link-drag.png') });
     await page.mouse.up();
     const link = await linked();
     await expect(page.getByText('so a link was added')).toBeVisible();
-    await capture(page, 'link');
+    await capture(page, 'link'); await page.setViewportSize({width:size,height:900});
     await block(link).getByRole('link', { name: 'Search' }).click();
     await expect(block(search)).toBeInViewport();
     await block(words).click();
@@ -133,7 +135,12 @@ test('a topic put into another one leaves a link there, and gets another agent',
       const dialog = page.getByRole('dialog', { name: 'Agent of Billing' });
       await expect(dialog.getByRole('button', { name: topicAgent.name })).toBeVisible();
       await expect(dialog.getByRole('button', { name: pageAgent.name, exact: true })).toBeVisible();
-      if (name === topicAgent.name) await capture(page, 'agent');
+      if (name === topicAgent.name) {
+        await dialog.locator('input').fill('topic-ag');
+        await expect(dialog.getByRole('button',{name:pageAgent.name,exact:true})).toHaveCount(0);
+        await capture(page, 'agent');
+        await page.setViewportSize({width:size,height:900});
+      }
       await dialog.getByRole('button', { name }).click();
       await expect(dialog).toHaveCount(0);
     };
@@ -158,6 +165,7 @@ test('a topic put into another one leaves a link there, and gets another agent',
       await expect.poll(() => new URL(page.url()).pathname).toBe(address);
     };
     await opens(address);
+    await page.screenshot({path:path.join(captures!,size+'-archived.png')});
     await page.reload();
     await opens(address);
     await restartColab(world, door);
@@ -237,8 +245,13 @@ for (const pageStore of [false, true])
         // On the page: the topic's agent in the topic, the page's outside it.
         const page = await context.newPage();
         await page.goto(new URL(made.path, `${door.address}/`).href);
+        if(pageStore) await page.setViewportSize({width:390,height:900});
         await comment(page, invoices, topicAgent.name, 'On the page');
         await got(topicAgent, 1, 'On the page');
+        if(pageStore) {
+          await commentsClose(page,'discussion').click();
+          await page.setViewportSize({width:1440,height:900});
+        }
         await answer(page, first);
         await got(topicAgent, 2, 'Send them by mail?');
         await comment(page, words, pageAgent.name, 'Outside');
@@ -296,3 +309,38 @@ for (const pageStore of [false, true])
       { pageStore },
     );
   });
+
+test('QA425 move topic at root and paste it back',async()=>{
+ await withWorld(async world=>{
+   const door=await startDoor(world,await freePort());
+   const {context}=await pairBrowser(world,'move-topic',{talk:true});
+   await context.grantPermissions(['clipboard-read','clipboard-write']);
+   const cli=(...args:string[])=>JSON.parse(run(world,world.binaries.colab,[...args,'--json']));
+   const made=cli('create','--title','Move plan','--structured','--no-open');
+   const add=(type:string,text:string)=>cli('block','insert',made.pageId,'--type',type,'--text',text).blockIds[0];
+   const a=add('paragraph','Alpha'), b=add('paragraph','Bravo'), t=add('heading','Search'), w=add('paragraph','Inside');
+   cli('block','topic',made.pageId,t);
+   const p=await context.newPage();
+   await p.goto(new URL(made.path,door.address).href);
+   const block=(id:string)=>p.locator('[data-block-id="'+id+'"]').first();
+   await expect.poll(()=>drawn(p)).toEqual([a,b,t,t+'/'+w]);
+   await block(t).getByText('Search',{exact:true}).hover();
+   const grip=(await block(t).locator('[data-grip]').first().boundingBox())!;
+   const target=(await block(b).boundingBox())!;
+   const x=grip.x+grip.width/2;
+   await p.mouse.move(x,grip.y+grip.height/2);
+   await p.mouse.down();
+   await p.mouse.move(x,target.y+2,{steps:14});
+   await p.mouse.up();
+   await expect.poll(()=>drawn(p)).toEqual([a,t,t+'/'+w,b]);
+   await block(t).getByText('Search',{exact:true}).click();
+   await p.keyboard.press('Escape');
+   await p.keyboard.press('ControlOrMeta+x');
+   await expect.poll(()=>drawn(p)).toEqual([a,b]);
+   await block(b).click();
+   await p.keyboard.press('Escape');
+   await p.keyboard.press('ControlOrMeta+v');
+   await expect.poll(()=>drawn(p)).toEqual([a,b,t,t+'/'+w]);
+   await expect.poll(()=>cli('block','get',made.pageId,t).block.parent).toBe('root');
+ });
+});
