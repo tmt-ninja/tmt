@@ -5,6 +5,7 @@ import {
   DISCOVERY_BYTES,
   LIST_PAGES,
   namedPages,
+  namedTopics,
   PAGE_TITLE_BYTES,
   discover,
 } from '../src/bootstrap.js';
@@ -869,4 +870,42 @@ it('accepts Work home list fields and refuses malformed ones', async () => {
     await response([{ ...metadata, state: 'todo', summary: { ...summary, ...patch } }]);
     await expect(discover(mount), JSON.stringify(patch)).rejects.toThrow();
   }
+});
+
+it('reads the topics that a code names, and takes no other answer', async () => {
+  const mount = new URL('https://door.example/colab/');
+  const asked: string[] = [];
+  const answer = (body: unknown) =>
+    vi.stubGlobal('fetch', async (url: URL) => {
+      asked.push(url.pathname);
+      return new Response(JSON.stringify(body));
+    });
+  const [held, own] = [
+    '10000000-0000-4000-8000-000000000001',
+    '8f4a1000-0000-4000-8000-000000000001',
+  ];
+  const open = { pageId: held, topicId: own, code: 'T-8F4A', title: 'Launch', archived: false };
+  for (const good of [
+    { topics: [open], more: false },
+    { topics: [{ ...open, pageId: own, archived: true }], more: false },
+    { topics: [], more: false },
+  ]) {
+    answer(good);
+    expect(await namedTopics(mount, 'T-8F4A')).toEqual(good);
+  }
+  expect(new Set(asked)).toEqual(new Set(['/colab/api/topics/named/T-8F4A']));
+  for (const bad of [
+    { topics: [open] },
+    { topics: [{ ...open, archived: true }], more: false },
+    { topics: [{ ...open, code: 'W-1' }], more: false },
+    { topics: [{ ...open, owner: 'x' }], more: false },
+    { topics: Array.from({ length: 21 }, () => open), more: true },
+  ]) {
+    answer(bad);
+    await expect(namedTopics(mount, 'T-8F4A'), JSON.stringify(bad)).rejects.toThrow();
+  }
+  asked.length = 0;
+  for (const selector of ['T-8F4', 't-8f4a', 'W-116', 'T-8F4A/..'])
+    await expect(namedTopics(mount, selector)).rejects.toThrow();
+  expect(asked).toEqual([]);
 });

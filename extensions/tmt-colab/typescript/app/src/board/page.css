@@ -126,3 +126,37 @@
   font: inherit;
   cursor: pointer;
 }
+
+/* The page of a kept whiteboard: the board has the rest of the window below the title. */
+.canvas:has(> .board-page) {
+  display: grid;
+}
+.board-page {
+  box-sizing: border-box;
+  min-height: 420px;
+  padding: 0 var(--tmt-ui-header-padding-inline) var(--tmt-ui-space-m);
+}
+/* What is said while there is no board stands in its place: over the window's foot it would cover the
+ * page's tools on a phone, and nothing closes it. */
+.board-page > .board-opening {
+  position: static;
+  width: fit-content;
+}
+.board-elsewhere {
+  margin: 0;
+  padding: var(--tmt-ui-space-l) var(--tmt-ui-header-padding-inline);
+  color: var(--tmt-ui-color-secondary);
+}
+@media (max-width: 760px) {
+  .board-page {
+    padding: 0;
+  }
+  .board-page > .board-opening {
+    margin: 0 var(--tmt-ui-header-padding-inline);
+    max-width: calc(100% - 2 * var(--tmt-ui-header-padding-inline));
+  }
+}
+/* On a phone the board ends above the page's Chat button, and the page does not scroll. */
+.tmt-ui-shell:has(.board-page) {
+  --page-foot: var(--page-chat-clearance, 0px);
+}

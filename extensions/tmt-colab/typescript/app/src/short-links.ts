@@ -28,6 +28,17 @@ export function workNumber(value: string): string | undefined {
 export function pageSelector(value: string): string | undefined {
   return validPagePrefix(value) ? value : workNumber(value);
 }
+/** What an address names a topic by (#9479): its code, or more of its ID, in its canonical upper case,
+ * such as `T-8F4A`; undefined when the value is not one. A work number of a project `T` can read the
+ * same, so whoever opens an address asks for a page too. */
+export function topicSelector(value: string): string | undefined {
+  const upper = value.toUpperCase();
+  return /^T-[0-9A-F]{4,32}$/.test(upper) ? upper : undefined;
+}
+/** What an address may name, in its canonical form: a page or a topic. */
+export const addressName = (value: string) => pageSelector(value) ?? topicSelector(value);
+/** The code that names one topic for certain: with all of its ID. */
+export const longTopicCode = (id: string) => `T-${id.replaceAll('-', '').toUpperCase()}`;
 /** What a listed page is called in an address. */
 export interface ListedPage {
   readonly pageId: string;
@@ -69,12 +80,12 @@ export function listedPage(pages: readonly ListedPage[], selector: string): stri
 export function addressSelector(pathname: string): string | undefined {
   if (!pathname.startsWith(pageHome)) return undefined;
   const raw = pathname.slice(pageHome.length);
-  if (pageHome === '/colab/' && raw.startsWith('p/')) return pageSelector(raw.slice(2));
-  return pageSelector(raw) ? raw : undefined;
+  if (pageHome === '/colab/' && raw.startsWith('p/')) return addressName(raw.slice(2));
+  return addressName(raw) ? raw : undefined;
 }
 
 export function shortLocation(selector: string): string {
-  requireValue(pageSelector(selector) === selector);
+  requireValue(addressName(selector) === selector);
   return pagePath(selector);
 }
 

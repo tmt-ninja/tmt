@@ -336,6 +336,8 @@ export interface StructuredPageProps {
   /** The page is shared with this person, who edits it as a guest (#8764): no other pages,
    * and some blocks only move (`guestMay`). */
   guest?: boolean;
+  /** These are the blocks of one topic, opened on its own (#9479). */
+  inTopic?: boolean;
   /** The insert menu open under the focused block. */
   menu?: InsertMenu;
   /** An insert entry was chosen, or the pointer is over one. */
@@ -392,6 +394,8 @@ export interface StructuredPageProps {
   hasEarlier?: boolean;
   topicCodes?: ReadonlyMap<string, string>;
   onCopyTopicReference?(id: string): void;
+  /** The menu of a topic opens it on its own (#9479). */
+  canOpenTopic?: boolean;
   anchorBlock?: string;
   /** Files dropped or pasted on the page, after the block they landed on (#6202). */
   onAttach?(files: File[], after?: string): void;
@@ -430,6 +434,7 @@ const BLOCK_HANDLERS = [
   'onCloseBlockMenu',
   'onCloseMenu',
   'onColumnAction',
+  'canOpenTopic',
   'onCopyTopicReference',
   'onDiscardDraft',
   'onDownloadFile',
@@ -471,6 +476,7 @@ type BlockPage = Pick<
   | 'drafts'
   | 'guest'
   | 'hasEarlier'
+  | 'inTopic'
   | 'mountMockup'
   | 'readonly'
   | 'recoveryHeld'
@@ -907,6 +913,7 @@ export function StructuredPage(props: StructuredPageProps) {
       drafts: props.drafts,
       focus,
       guest: props.guest,
+      inTopic: props.inTopic,
       hasEarlier: props.hasEarlier,
       mountMockup: props.mountMockup,
       onCommentStep,
@@ -1547,7 +1554,8 @@ const PageBlock = memo(function PageBlock({
           canCopy={!!rest.canCopyBlockLink?.(block.id)}
           hasEarlier={rest.hasEarlier}
           guest={rest.guest ? guestMay(tree, block.id) : undefined}
-          canTopic={mayBeTopic(tree, block.id)}
+          canTopic={mayBeTopic(tree, block.id, rest.inTopic)}
+          canOpen={rest.canOpenTopic}
           onAction={rest.onAction}
           onHoverAction={rest.onHoverAction}
           onClose={rest.onCloseBlockMenu}
@@ -1989,6 +1997,7 @@ function ActionsPopover({
   hasEarlier,
   guest,
   canTopic,
+  canOpen,
   onAction,
   onHoverAction,
   onClose,
@@ -2004,6 +2013,7 @@ function ActionsPopover({
   hasEarlier?: boolean;
   guest?: GuestMay;
   canTopic: boolean;
+  canOpen?: boolean;
   onAction?(action: BlockMenuAction, id: string): void;
   onHoverAction?(action: string): void;
   onClose?(): void;
@@ -2104,7 +2114,7 @@ function ActionsPopover({
             );
           })}
         {!list &&
-          blockMenuActions(block, undefined, canComment, canCopy, hasEarlier, guest)
+          blockMenuActions(block, undefined, canComment, canCopy, hasEarlier, guest, true, canOpen)
             .filter(
               (id) =>
                 !id.startsWith('progress-') && (block.type === 'topic' || !id.startsWith('topic-')),
@@ -2115,6 +2125,7 @@ function ActionsPopover({
               const label =
                 id === 'comment' ||
                 id === 'copy-link' ||
+                id === 'open-topic' ||
                 id === 'edit-question' ||
                 id === 'turn-into' ||
                 id === 'earlier-text' ||
@@ -2125,6 +2136,7 @@ function ActionsPopover({
                         block.type === 'topic'
                           ? strings.blockActions.copyTopicLink
                           : strings.blockActions.copyLink,
+                      'open-topic': strings.topic.open,
                       'edit-question': strings.blockActions.editQuestion,
                       'turn-into': strings.blockActions.turnInto,
                       'earlier-text': strings.blockActions.earlierText,

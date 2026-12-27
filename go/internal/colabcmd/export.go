@@ -59,6 +59,11 @@ func (c *command) export(ctx context.Context, selector string, args []string) er
 	if app != nil {
 		assets.Standalone = app.Standalone
 	}
+	if meta, _ := view.Content["meta"].(object); meta["board"] != nil {
+		if assets.Board, err = serve.ExportBoard(ctx, c.root, id); err != nil {
+			return err
+		}
+	}
 	started, total := time.Now(), 0
 	for _, a := range view.AttachmentCandidates() {
 		reference, err := a.Selector.JSON()

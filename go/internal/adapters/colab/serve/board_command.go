@@ -132,8 +132,16 @@ func (s *Server) useBoard(ctx context.Context, c BoardCommand) (*BoardShown, err
 	if set == nil {
 		return nil, &colabschema.BlockRefused{Code: "COLAB_UNAVAILABLE", Reason: "whiteboards are not available here"}
 	}
+	// The page of a kept whiteboard has that one as the board of its Chat.
+	place, err := s.placeOf(ctx, set, c.Page, c.Board)
+	if errors.Is(err, boardowner.ErrMark) {
+		return nil, &colabschema.BlockRefused{Code: "COLAB_UNAVAILABLE", Reason: err.Error()}
+	}
+	if err != nil {
+		return nil, err
+	}
 	if len(c.Draw) == 0 {
-		board, revision, err := set.View(ctx, c.Page, c.Board)
+		board, revision, err := set.View(ctx, place.page, place.conversation)
 		if err != nil {
 			return nil, err
 		}
@@ -141,7 +149,7 @@ func (s *Server) useBoard(ctx context.Context, c BoardCommand) (*BoardShown, err
 		out.Revision = revision
 		return out, nil
 	}
-	if err = s.mayDraw(ctx, c.Page, c.Board); err != nil {
+	if err = s.mayDraw(ctx, set, c.Page, c.Board); err != nil {
 		return nil, err
 	}
 	name := c.Name
@@ -151,7 +159,7 @@ func (s *Server) useBoard(ctx context.Context, c BoardCommand) (*BoardShown, err
 	// One writer for each agent on each board. It joins for this change alone.
 	writer := sha256.Sum256([]byte("tmt-colab-board-agent-v1:" + s.local.ID + ":" + c.Agent))
 	sub := boardowner.Sub{Device: s.local.ID, Name: name, Writer: pageowner.NamedID(writer[:]), Agent: c.Agent != ""}
-	board, joined, _, err := set.Join(ctx, c.Page, c.Board, sub, true, 0)
+	board, joined, _, err := set.Join(ctx, place.page, place.conversation, sub, true, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +174,10 @@ func (s *Server) useBoard(ctx context.Context, c BoardCommand) (*BoardShown, err
 	out := inWords(drawn.Items)
 	out.Revision, out.Removed = drawn.Revision, drawn.Removed
 	if c.Agent != "" {
-		s.tellDrawn(c.Page, c.Board, name)
+		s.tellDrawn(place.page, place.conversation, name)
+		if keeper, err := set.Keeper(ctx, place.page, place.conversation); err == nil && keeper != "" {
+			s.tellDrawn(keeper, boardowner.Chat, name)
+		}
 	}
 	return out, nil
 }

@@ -714,7 +714,7 @@ footer {
 .frame-host {
   --colab-page-height: calc(
     100dvh - max(var(--page-bar-size), var(--tmt-ui-shell-head-top, 0px)) -
-      var(--tmt-ui-shell-lead, 0px)
+      var(--tmt-ui-shell-lead, 0px) - var(--page-foot, 0px)
   );
 }
 .page {
@@ -1086,7 +1086,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   [data-page-frame] .page-title-row[data-number] .page-title-number,
   .page-title-row[data-number]:has(> .page-header-actions) .page-title-number {
     min-height: 42px;
-    display: inline-flex;
+    display: flex;
     align-items: center;
     max-width: calc(100% - 132px);
   }

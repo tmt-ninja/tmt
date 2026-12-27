@@ -1,4 +1,7 @@
 import { pageHome, pageBase } from '@tmt/browser-ui/shell';
+import { topicCode } from './topics.js';
+import { addressedTopics } from './topic-address.js';
+import { TopicPlace } from './topic-place.js';
 import { blockNode, laterTop } from './later-blocks.js';
 import { useNeedsYouVersions } from './use-needs-you-versions.js';
 import { previewTransport } from './local-pages.js';
@@ -79,8 +82,10 @@ import {
   pageHandle,
   pageSelector,
   shortLocation,
+  addressName,
   addressSelector,
   workNumber,
+  topicSelector,
 } from './short-links.js';
 import {
   hintFragment,
@@ -92,7 +97,7 @@ import {
   splitPageHint,
   type PageHint,
 } from './reading-link.js';
-import { Archive, ArrowUpRight, CircleHelp, CopyPlus, Ellipsis, X } from 'lucide-react';
+import { Archive, CircleHelp, CopyPlus, Ellipsis, X } from 'lucide-react';
 import {
   ChatHeading,
   moreButton,
@@ -316,13 +321,13 @@ import {
   selectedWords,
   SelectionAnnotation,
 } from './selection-annotation.js';
-import { codeReloaded, loadBlocks, reloadForCode } from './blocks-code.js';
-import { CodeUnavailableError } from './code-unavailable.js';
+import { loadBlocks } from './blocks-code.js';
+import { CodeUnavailableError, codeReloaded, lateCode, reloadForCode } from './code-unavailable.js';
 import { mountAnswers } from './mount-probe.js';
 import { StillBlocks } from './still-blocks.js';
 import { useTicketLinks, type TicketTarget } from './use-ticket-links.js';
 import { TicketDrawer } from './ticket-drawer.js';
-import { Boards } from './board/index.js';
+import { BoardPage, Boards } from './board/index.js';
 import { mayContainWorkNumber } from './ticket-links.js';
 import './panel-layout.css';
 import { useAnnotations } from './use-annotations.js';
@@ -376,7 +381,7 @@ function Recovering({ view: View }: { view: () => ReactNode }) {
 // normal router loader still owns page/list verification and the resulting route. Every failure
 // that passes is waited out, whichever step of the open it stopped (#8174).
 function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
-  const code = error instanceof CodeUnavailableError;
+  const code = error instanceof CodeUnavailableError ? error : undefined;
   const before = useCallback(
     () =>
       recovered?.pathname === pathname && Date.now() - recovered.at < RECOVERY_SETTLED_MS
@@ -386,7 +391,7 @@ function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
   );
   // Decided once for each failure: a card that says so does not go back to waiting.
   const stays = useMemo(() => !code && !!before()?.failures.stays(error), [before, code, error]);
-  const eligible = !stays && (code ? !codeReloaded() : passes(error));
+  const eligible = !stays && (code ? !codeReloaded(code) : passes(error));
   const cancel = useRef<(() => void) | undefined>(undefined);
   const [trying, setTrying] = useState(false);
 
@@ -395,7 +400,7 @@ function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
       setTrying(false);
       return;
     }
-    const again = code ? reloadForCode : retry;
+    const again = code ? () => reloadForCode(code) : retry;
     let mount: URL;
     try {
       mount = mountUrl();
@@ -465,7 +470,7 @@ function useMountRecovery(error: unknown, pathname: string, retry: () => void) {
     retry() {
       cancel.current?.();
       setTrying(false);
-      if (code) reloadForCode();
+      if (code) reloadForCode(code);
       else if (stays) location.reload();
       else retry();
     },
@@ -587,6 +592,8 @@ function PageSearch(
     />
   );
 }
+/** A page is on screen: a whole one, or one topic of it on its own (#9479). */
+const isPagePath = (pathname: string) => /^\/(?:pages|topics)\//.test(pathname);
 const root = createRootRouteWithContext<AppContext>()({
   // The document tabs belong to the window, so every route keeps them (#7522).
   validateSearch: tabSearch,
@@ -595,11 +602,12 @@ const root = createRootRouteWithContext<AppContext>()({
   errorComponent: function RootError({ error }) {
     const router = useRouter();
     const pathname = useRouterState({ select: (state) => state.location.pathname });
-    const opening = pathname.startsWith('/pages/');
+    const opening = isPagePath(pathname);
     const onList = isListPath(pathname);
     const retryRoute = useCallback(() => void router.invalidate(), [router]);
     // A short address is a page that opens too, and waits as its own address does (#8174).
-    const shortened = pathname.startsWith('/short/') && passes(error);
+    const shortened =
+      pathname.startsWith('/short/') && (error instanceof CodeUnavailableError || passes(error));
     const recovery = useMountRecovery(
       onList || opening || shortened ? error : undefined,
       pathname,
@@ -623,7 +631,9 @@ const root = createRootRouteWithContext<AppContext>()({
     }, []);
     const hostSlot = useContext(ShellHostSlot);
     const failedPage =
-      opening && hostSlot ? pathname.slice('/pages/'.length).split('/')[0] : undefined;
+      pathname.startsWith('/pages/') && hostSlot
+        ? pathname.slice('/pages/'.length).split('/')[0]
+        : undefined;
     const { transport } = router.options.context as AppContext;
     const ended = useAccessEnd(transport);
     const accessError = ended ?? (pairingEnded(error) ? error : undefined);
@@ -1036,6 +1046,22 @@ const SLOW_OPEN_MS = 400;
  * nothing is hidden for it (#9038). When nothing answers it does not come, and nobody may go on
  * reading and typing in the page before under this one's name. */
 const KEPT_OPEN_MS = 2000;
+async function loadPage(context: AppContext, pageId: string, signal: AbortSignal) {
+  // Beside the page, as most pages are of blocks. A page says it is Live only with its code here:
+  // a Colab that stops in between would take the page away (#8174).
+  const code = loadBlocks();
+  code.catch(() => {});
+  const snapshot = await context.transport.page(pageId, signal);
+  if (snapshot.blocks)
+    try {
+      await code;
+    } catch (error) {
+      snapshot.binding?.close();
+      throw error;
+    }
+  context.rememberPage?.(snapshot);
+  return snapshot;
+}
 const page = createRoute({
   getParentRoute: () => root,
   path: '/pages/$pageId',
@@ -1064,20 +1090,7 @@ const page = createRoute({
     route.update({
       pendingMs: context.transport.keeps?.(params.pageId) ? KEPT_OPEN_MS : SLOW_OPEN_MS,
     });
-    // Beside the page, as most pages are of blocks. A page says it is Live only with its code here:
-    // a Colab that stops in between would take the page away (#8174).
-    const code = loadBlocks();
-    code.catch(() => {});
-    const snapshot = await context.transport.page(params.pageId, signal);
-    if (snapshot.blocks)
-      try {
-        await code;
-      } catch (error) {
-        snapshot.binding?.close();
-        throw error;
-      }
-    context.rememberPage?.(snapshot);
-    return openedPage(snapshot, signal);
+    return openedPage(await loadPage(context, params.pageId, signal), signal);
   },
   // The router keeps the old screen until the load resolves, and its tab says at once that it loads
   // (document-tabs.tsx). Only a page whose content is still not here gets this frame instead, and
@@ -1114,6 +1127,53 @@ const openShortPage = (pageId: string, location: { search: object; hash: string 
     resetScroll: resetsScroll(hint.anchor),
   });
 };
+/** One topic of a page on its own (#9479), at `/page/T-8F4A`. What the code does not name for certain is
+ * the short location's: a page of that number, or a choice. */
+const topicPage = createRoute({
+  getParentRoute: () => root,
+  path: '/topics/$code',
+  validateSearch: (search: Record<string, unknown>) => ({
+    ...pageSearch(search),
+    ...openSearch(search),
+  }),
+  beforeLoad: () => markOpen(openMarks.start),
+  loader: async ({ context, params: { code }, location, abortController: { signal } }) => {
+    const { transport } = context;
+    const pages = workNumber(code) && (await transport.namedPages?.(code))?.pages.length;
+    const { open } = await addressedTopics(transport, code, pages || 0, signal);
+    if (!open)
+      throw redirect({
+        to: '/short/$prefix',
+        params: { prefix: code },
+        search: location.search,
+        hash: location.hash,
+        replace: true,
+      });
+    // An archived topic is a page of its own.
+    if (open.archived) throw openShortPage(open.pageId, location);
+    const snapshot = await loadPage(context, open.pageId, signal);
+    const { aloneSnapshot } = await lateCode('topic', import('./topic-alone.js')).catch(
+      (error: unknown) => {
+        snapshot.binding?.close();
+        throw error;
+      },
+    );
+    const alone = aloneSnapshot(snapshot, open.topicId);
+    if (!alone) {
+      snapshot.binding?.close();
+      throw new Error('Page unavailable');
+    }
+    return openedPage(alone, signal);
+  },
+  // As the page's route, for the same reasons.
+  pendingComponent: PageFrame,
+  pendingMs: SLOW_OPEN_MS,
+  pendingMinMs: 0,
+  onEnter: () => markOpen(openMarks.page, openMarks.start),
+  gcTime: 0,
+  staleTime: Infinity,
+  component: TopicPage,
+});
 const shortPage = createRoute({
   getParentRoute: () => root,
   path: '/short/$prefix',
@@ -1124,21 +1184,24 @@ const shortPage = createRoute({
   }),
   // A number names one page for good, so a known one opens without reading the catalog again.
   beforeLoad: ({ context, params, location }) => {
-    const pageId = context.numberedPage?.(params.prefix);
+    // One that is a topic's code too is looked up again: a topic may have it now.
+    const pageId = !topicSelector(params.prefix) && context.numberedPage?.(params.prefix);
     if (pageId) throw openShortPage(pageId, location);
   },
   loader: async ({ context, params, location }) => {
     const selector = pageSelector(params.prefix);
-    if (!selector) throw new Error('Page unavailable');
+    // A topic that the code names for certain has opened already.
+    const { topics, more: moreTopics } = await addressedTopics(context.transport, params.prefix, 1);
+    if (!selector && !topics.length) throw new Error('Page unavailable');
     const home = await context.transport.spaceHome();
     const known = listedPages(home);
     context.rememberPages?.(known);
     // A number that opens nothing still shows the window's other tabs, by title (#8723).
     rememberPages(context.transport, context.space, home.pages);
-    const listed = listedPage(known, selector);
-    if (listed) throw openShortPage(listed, location);
+    const listed = selector && listedPage(known, selector);
+    if (listed && !topics.length) throw openShortPage(listed, location);
     // The list has no deleted pages, so the owner says what else the selector names.
-    const named = await context.transport.namedPages?.(selector);
+    const named = selector ? await context.transport.namedPages?.(selector) : undefined;
     const pages = (named?.pages ?? []).map(({ pageId: id, deleted }) => {
       const page = home.pages.find((page) => page.id === id);
       return {
@@ -1148,68 +1211,28 @@ const shortPage = createRoute({
         archived: page?.archived,
       };
     });
-    if (pages.length === 0) throw new Error('Page unavailable');
-    if (pages.length === 1 && !pages[0].deleted) throw openShortPage(pages[0].id, location);
-    return { pages, more: !!named?.more, prefix: params.prefix };
+    if (!pages.length && !topics.length) throw new Error('Page unavailable');
+    if (pages.length === 1 && !topics.length && !pages[0].deleted)
+      throw openShortPage(pages[0].id, location);
+    const inPages = topics.map((topic) => ({
+      ...topic,
+      page: home.pages.find(({ id }) => id === topic.pageId)?.title ?? text.unknownPageTitle,
+    }));
+    // Few addresses need a choice, so first paint leaves it out.
+    const { ShortPageChoice: Choice } = await lateCode('dialogs', loadDialogs());
+    return {
+      pages,
+      topics: inPages,
+      more: !!named?.more || moreTopics,
+      prefix: params.prefix,
+      Choice,
+    };
   },
-  component: ShortPageChoice,
+  component: function ShortPage() {
+    const { Choice } = shortPage.useLoaderData();
+    return <Choice />;
+  },
 });
-function ShortPageChoice() {
-  const { pages, more, prefix } = shortPage.useLoaderData();
-  const search = shortPage.useSearch();
-  const deleted = pages.length === 1 && pages[0].deleted;
-  return (
-    <NoticeCard
-      view
-      state={deleted ? 'blocked' : 'waiting'}
-      eyebrow={text.pages}
-      title={deleted ? 'This page was deleted' : 'Choose a page'}
-      testId="short-page-choice"
-      actions={
-        deleted ? (
-          <Link className={ui.action} data-variant="text" to={WORK_LIST_PATH}>
-            Back to pages
-          </Link>
-        ) : undefined
-      }
-    >
-      {deleted ? (
-        <p>Its owner deleted it. Ask them for a new link if you still need it.</p>
-      ) : (
-        <p>
-          More than one page matches {prefix}. Choose the page you want to open.
-          {more && ' There are more than these: use more of the ID to find one of them.'}
-        </p>
-      )}
-      <ul className="short-page-options">
-        {pages.map((page) => (
-          <li key={page.id}>
-            {page.deleted ? (
-              <span aria-disabled="true">
-                Deleted page
-                <br />
-                <code className="tmt-ui-code">{page.id}</code>
-              </span>
-            ) : (
-              <Link to="/pages/$pageId" params={{ pageId: page.id }} search={search}>
-                <span>
-                  <span className="short-page-title">
-                    {page.title}
-                    {page.archived ? ' · Archived' : ''}
-                  </span>
-                  <br />
-                  <code className="tmt-ui-code">{page.id}</code>
-                </span>
-                <ArrowUpRight aria-hidden />
-              </Link>
-            )}
-          </li>
-        ))}
-      </ul>
-    </NoticeCard>
-  );
-}
-
 // The Design pack is lazy: ordinary Colab pages do not load its catalog or styles. Its pages are
 // Colab pages, so the route hands it the embedded page view.
 const LazyDesign = lazyRouteComponent(() => import('./design-route.js'), 'DesignRoute');
@@ -1268,7 +1291,7 @@ function Shell() {
     select: (state) =>
       opening ? state.location.pathname : (state.resolvedLocation ?? state.location).pathname,
   });
-  const isPage = pathname.startsWith('/pages/');
+  const isPage = isPagePath(pathname);
   // Work and All pages draw their own headers.
   const isWork = pathname === WORK_HOME_PATH || isListPath(pathname);
   // Colab's own shell has the shared bar's Search on every route, and the bar owns the one shortcut.
@@ -1290,7 +1313,7 @@ function Shell() {
   return (
     <RemotePresenceProvider owner={transport.remotePresence}>
       <PageSearch
-        pageId={isPage ? pathname.slice('/pages/'.length) : undefined}
+        pageId={pathname.startsWith('/pages/') ? pathname.slice('/pages/'.length) : undefined}
         routeKey={pathname}
         allowed={ownShell || isPage || isWork}
         shortcut={!sharedSearch}
@@ -1346,6 +1369,27 @@ function Page() {
   if (!loaded) return <PageFrame />;
   return (
     <OpenPage
+      transport={transport}
+      space={space}
+      loaded={loaded}
+      search={search}
+      routing={routing}
+    />
+  );
+}
+
+/** The same for one topic of a page. */
+function TopicPage() {
+  const router = useRouter();
+  const { transport, space } = root.useRouteContext();
+  const opened = topicPage.useLoaderData();
+  const loaded = useMemo(() => opened.snapshot, [opened]);
+  const search = topicPage.useSearch();
+  const routing = useMemo(() => routePageRouting(router), [router]);
+  if (!loaded) return <PageFrame />;
+  return (
+    <OpenPage
+      key={loaded.topic!.id}
       transport={transport}
       space={space}
       loaded={loaded}
@@ -1562,7 +1606,9 @@ const snapshotView = (snapshot: PageSnapshot): PageView => ({
   attachmentsReady: snapshot.attachmentsReady,
   pageType: snapshot.pageType,
   blocks: snapshot.blocks,
+  board: snapshot.board,
   seq: snapshot.seq,
+  topic: snapshot.topic,
   ownerOnlyContent: snapshot.ownerOnlyContent,
   ownerOnlyWorkBundle: snapshot.ownerOnlyWorkBundle,
   todoNumbers: snapshot.todoNumbers,
@@ -2075,7 +2121,14 @@ function OpenPage({
   // the icon is the row's tile and the status sits on the meta line; the bar holds only the pill
   // until the heading scrolls away.
   const pageHead = !design && !embedded && view.pageType !== 'shell';
-  useOpenPageTitle(snapshot.id, view.title || snapshot.title || text.unknownPageTitle, view.icon);
+  // A topic is not its page, whose name the page's own tab keeps.
+  useOpenPageTitle(
+    snapshot.id,
+    view.topic ? undefined : view.title || snapshot.title || text.unknownPageTitle,
+    view.icon,
+  );
+  /** Whose Chat and unsent messages these are: the page's, or those of the one topic it shows. */
+  const chatOf = snapshot.topic?.id ?? snapshot.id;
   const selectionLayer = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!design) return;
@@ -3155,16 +3208,35 @@ function OpenPage({
     [routing, snapshot.id, snapshot.workNumber],
   );
   const blockPageHref = useMemo(() => pageBlockHref(routing), [routing]);
+  const blocksNow = useRef(view.blocks);
+  blocksNow.current = view.blocks;
+  /** The code that an open topic of this page has for its address; nothing for any other block. */
+  const openTopicCode = useCallback((id: string) => {
+    const block = blocksNow.current?.[id];
+    return block?.type === 'topic' && !block.props.archived && inShell()
+      ? topicCode(blocksNow.current!, id)
+      : undefined;
+  }, []);
+  const openTopic = useCallback(
+    (id: string) => {
+      const code = openTopicCode(id);
+      if (code) routing.open(`/topics/${code}`);
+    },
+    [openTopicCode, routing],
+  );
   const copyBlockLink = useCallback(
     async (block: string) => {
+      const code = openTopicCode(block);
       try {
-        await navigator.clipboard.writeText(blockDeepLink(block));
-        showTemplateToast(text.blockActions.linkCopied);
+        await navigator.clipboard.writeText(
+          code ? new URL(shortLocation(code), location.origin).href : blockDeepLink(block),
+        );
+        showTemplateToast(code ? text.topic.linkCopied : text.blockActions.linkCopied);
       } catch {
         showTemplateToast(text.blockActions.linkCopyFailed);
       }
     },
-    [blockDeepLink, showTemplateToast],
+    [blockDeepLink, openTopicCode, showTemplateToast],
   );
   const copyTopicReference = useCallback(
     async (block: string) => {
@@ -3479,7 +3551,7 @@ function OpenPage({
   );
   const notificationScope = JSON.stringify([
     space ?? '',
-    snapshot.id,
+    chatOf,
     snapshot.binding?.discussion?.deviceId ?? '',
   ]);
   const notificationClassification = { questionThreads: questionLayer.notificationThreads };
@@ -3497,6 +3569,7 @@ function OpenPage({
           chatScope.spaceId,
           chatScope.pageId,
           chatScope.epoch,
+          ...(snapshot.topic ? [chatOf] : []),
           snapshot.binding?.discussion?.deviceId,
         ])
       : undefined,
@@ -3643,8 +3716,9 @@ function OpenPage({
   // A page under a team's Work page joins that page's one Chat (#7314). Its binding opens with the
   // Chat window and closes with it or the route; its unread stays the Work page's own.
   const teamChat = useMemo(
-    () => (linkedPages ? nearestWorkPage(snapshot.id, linkedPages) : undefined),
-    [linkedPages, snapshot.id],
+    // A topic's Chat is its agent's, wherever its page stands.
+    () => (linkedPages && !snapshot.topic ? nearestWorkPage(snapshot.id, linkedPages) : undefined),
+    [linkedPages, snapshot],
   );
   const workChat = useWorkChat(transport, panel === 'chat' ? teamChat?.pageId : undefined);
   const onWorkChat = workChat?.state === 'ready' ? workChat : undefined;
@@ -3744,14 +3818,15 @@ function OpenPage({
     // This tab can still dismiss the notice when device storage is unavailable.
   }
   const workControls = !design;
-  const labelPort = pageHead && !archived && !liveError ? transport.management : undefined;
+  const labelPort =
+    pageHead && !view.topic && !archived && !liveError ? transport.management : undefined;
   const barStatus =
     !design &&
     !transport.elsewhere &&
     showsComputedStatus(archived || liveError ? undefined : snapshot.binding);
   // Without a status chip to open, the bar offers the sub-pages alone (#6652): a chip up to the
   // phone width, then the page menu's Sub-pages (N), which opens them as a sheet.
-  const viewerSubpages = workControls && !barStatus && hierarchy.hasSubpages;
+  const viewerSubpages = workControls && !view.topic && !barStatus && hierarchy.hasSubpages;
   // The page's section progress beside its status (#6619): done sections over counted ones.
   const pageSectionTotals = pageSections?.length ? sectionTotals(pageSections) : undefined;
   const projectControls = (
@@ -3871,7 +3946,7 @@ function OpenPage({
             : text.archiveAnnouncement)
         }
         actions={
-          archived && transport.management ? (
+          archived && transport.management && !view.topic ? (
             <BrowserAction
               type="button"
               variant="secondary"
@@ -3896,6 +3971,7 @@ function OpenPage({
       (phoneSheet && sidePanelOpen && !inlineTarget && panel !== 'chat'));
   const pageActions = design ? undefined : (
     <PageHeaderActions
+      topic={!!view.topic}
       menuSlot={stickyMore ? menuSlot : null}
       tools={
         pageHead
@@ -4047,6 +4123,8 @@ function OpenPage({
           setViewerSheet(true);
         } else if (action === 'open-parent' && hierarchy.parentPage) {
           routing.open(`/pages/${hierarchy.parentPage.id}`);
+        } else if (action === 'open-page') {
+          routing.open(`/pages/${snapshot.id}`);
         } else if (action === 'add-subpage') {
           setAddingSubpage(true);
         } else if (action === 'team-work-page') {
@@ -4132,12 +4210,12 @@ function OpenPage({
             barStatus ? { status: pageStatusIdentity(ownFacts), progress: pageTodos } : undefined
           }
           titleIcon={view.icon}
-          onTitleIcon={canSetIcon ? setPageIcon : undefined}
+          onTitleIcon={canSetIcon && !view.topic ? setPageIcon : undefined}
           titleAway={headingInView}
           title={view.title || snapshot.title || text.unknownPageTitle}
           // The page's heading is its own title below; the bar repeats it without a second h1.
           accessibleTitle={view.title || snapshot.title || text.unknownPageTitle}
-          workNumber={snapshot.workNumber}
+          workNumber={view.topic?.code ?? snapshot.workNumber}
           // Not live: on a phone the bar says so in the title's place (#6795).
           phoneTitle={
             recoveryRequired && !archived ? (
@@ -4452,7 +4530,7 @@ function OpenPage({
           <>
             <MobileWorkTitle
               title={view.title || snapshot.title}
-              workNumber={snapshot.workNumber}
+              workNumber={view.topic?.code ?? snapshot.workNumber}
               notice={
                 recoveryAudit && recoveryVersion && !recoveryDismissed ? (
                   <div className="page-history-recovery-notice">
@@ -4491,7 +4569,7 @@ function OpenPage({
                   : undefined
               }
               icon={view.icon}
-              onIcon={canSetIcon ? setPageIcon : undefined}
+              onIcon={canSetIcon && !view.topic ? setPageIcon : undefined}
               meta={{
                 archive: inlineArchive ? (
                   lifecycleNotice
@@ -4502,16 +4580,21 @@ function OpenPage({
                     shared={shared}
                   />
                 ) : undefined,
-                owner:
-                  pageHead && canSetIcon && snapshot.binding && transport.management?.agents ? (
-                    <PageMetaPicker
-                      kind="owner"
-                      view={view}
-                      binding={snapshot.binding}
-                      port={transport.management}
-                      notify={showTemplateToast}
-                    />
-                  ) : undefined,
+                owner: view.topic ? (
+                  <TopicPlace
+                    page={view.topic.page}
+                    href={routing.pageHref(snapshot.id)}
+                    owner={view.owner}
+                  />
+                ) : pageHead && canSetIcon && snapshot.binding && transport.management?.agents ? (
+                  <PageMetaPicker
+                    kind="owner"
+                    view={view}
+                    binding={snapshot.binding}
+                    port={transport.management}
+                    notify={showTemplateToast}
+                  />
+                ) : undefined,
                 author: view.originalAuthor,
                 updatedAtMs: view.workFacts?.lastActivityAtMs ?? snapshot.lastUpdateAtMs,
                 nowMs: view.workFacts?.asOfMs ?? Date.now(),
@@ -4666,7 +4749,13 @@ function OpenPage({
           {/* A page of blocks draws its layout, the outline's place and the block column, from its
               first paint, and its blocks when they are read: the title's column comes from this
               layout, so the title never slides into place as the page loads (#7519, #7408). */}
-          {view.pageType === 'blocks' && (
+          {view.board &&
+            (embedded ? (
+              <p className="board-elsewhere">This page is a whiteboard. Open the page to see it.</p>
+            ) : (
+              <BoardPage page={snapshot.id} archived={archived} />
+            ))}
+          {view.pageType === 'blocks' && !view.board && (
             <div
               className="structured-layout"
               data-chrome-scrolled={mountedBlockPage && scrolled ? '' : undefined}
@@ -4790,6 +4879,7 @@ function OpenPage({
                       blockPageHref={blockPageHref}
                       onCopyBlockLink={embedded ? undefined : copyBlockLink}
                       onCopyTopicReference={embedded ? undefined : copyTopicReference}
+                      onOpenTopic={embedded || shared || !inShell() ? undefined : openTopic}
                       mountMockup={mountMockup}
                       onDownloadFile={(id) => attachmentDownload.request(id)}
                       references={referenceLinks.references}
@@ -5029,11 +5119,14 @@ function OpenPage({
       )}
       <Boards
         page={snapshot.id}
+        topic={snapshot.topic?.id}
+        device={snapshot.binding?.discussion?.deviceId}
         archived={archived}
         threads={view.threads}
         show={(thread) =>
           thread ? openReferenced.current(thread, { revealInPage: false }) : openChat()
         }
+        hide={close}
       />
       <BrowserSidePanel
         id={sidePanelId}
@@ -5403,7 +5496,7 @@ function OpenPage({
                 result={pageResources}
                 view={view}
                 binding={pageBinding}
-                blocked={archived || !!liveError}
+                blocked={archived || !!liveError || !!view.topic}
                 openLink={(href, trigger) =>
                   requestPageLink(
                     {
@@ -5420,7 +5513,7 @@ function OpenPage({
               />
             ) : null,
           footer:
-            panel === 'resources' && pageOwner && !archived ? (
+            panel === 'resources' && pageOwner && !archived && !view.topic ? (
               <PageAgentSend
                 label={text.resources.askAgent}
                 disabled={pageAgentSendBlocked !== undefined}
@@ -5504,9 +5597,7 @@ function OpenPage({
               ) : (
                 <PendingMessageContext
                   value={
-                    transport.drafts
-                      ? pendingMessageStore(transport.drafts, snapshot.id)
-                      : undefined
+                    transport.drafts ? pendingMessageStore(transport.drafts, chatOf) : undefined
                   }
                 >
                   <ReplyPageReferenceContext value={replyPageScope}>
@@ -5545,15 +5636,17 @@ function shellHistory(pages: () => KnownPages) {
   const routed = (pathname: string) => {
     const written = addressSelector(pathname);
     if (!written) return pathname;
+    const topic = topicSelector(written);
+    if (topic) return `${pageHome}topics/${topic}`;
     // A complete page ID already names the page, even before the catalog arrives.
     const id = written.length === 36 ? written : listedPage(pages(), written);
     return id ? `${pageHome}pages/${id}` : `${pageHome}short/${workNumber(written) ?? written}`;
   };
   const createHref = (path: string) =>
     path.replace(
-      /^\/(?:page|colab)\/(pages|short)\/([^/?#]+)(?=[?#]|$)/,
+      /^\/(?:page|colab)\/(pages|short|topics)\/([^/?#]+)(?=[?#]|$)/,
       (route, kind: string, id: string) => {
-        const selector = pageSelector(id);
+        const selector = addressName(id);
         if (!selector) return route;
         const row = kind === 'pages' && pages().find((page) => page.pageId === id);
         return shortLocation(row && row.workNumber ? pageHandle(row) : selector);
@@ -5615,7 +5708,7 @@ export function shellLocation() {
   if (hash.startsWith('/')) path = hash;
   else if (fragment.get('path')) path = fragment.get('path')!;
   else if (short) {
-    path = '/' + (workNumber(short) ?? short);
+    path = '/' + (addressName(short) ?? short);
     if (fragment.has('t')) keep = location.hash;
     else if (hash && !hash.includes('=')) {
       const link = shortLinkRoute(location.pathname, location.hash, true);
@@ -5634,13 +5727,13 @@ export function shellLocation() {
     if (fragment.has(key)) keys.set(key, fragment.get(key)!);
   const search = keys.size ? `?${keys}` : '';
   if (
-    (short && path === '/' + (workNumber(short) ?? short)) ||
+    (short && path === '/' + (addressName(short) ?? short)) ||
     /^\/(?:all|work(?:\/list)?|settings|templates|pages\/[0-9a-f-]+|(?:p|short)\/[A-Za-z0-9_-]{3,64})?$/.test(
       path,
     )
   ) {
     const publicPath = path.replace(/^\/(?:pages|short|p)\/([^/]+)$/, '/$1');
-    const selector = pageSelector(publicPath.slice(1));
+    const selector = addressName(publicPath.slice(1));
     const address = (selector ? shortLocation(selector) : pageBase + publicPath) + search + keep;
     // A module that comes back reads its own address again: nothing to change.
     if (address !== location.pathname + location.search + location.hash)
@@ -5757,6 +5850,7 @@ export function createAppRouter(transport: PageTransport, space?: string, pages:
       oldWork,
       allPages,
       page,
+      topicPage,
       shortPage,
       colabSettings,
       templates,

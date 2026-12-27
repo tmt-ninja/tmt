@@ -25,6 +25,7 @@ import (
 
 // openTab is a browser tab on the first page, with the page store on.
 type openTab struct {
+	page string
 	*fixture
 	t        *testing.T
 	c        *websocket.Conn
@@ -61,13 +62,20 @@ func (f *fixture) command(t *testing.T, op object) {
 // put sends one frame about the tab's page.
 func (tab *openTab) put(kind string, fields object) {
 	tab.t.Helper()
-	fields["version"], fields["space"], fields["page"], fields["epoch"], fields["type"] = 1, tab.Space(), id(1), tab.epoch, kind
+	fields["version"], fields["space"], fields["page"], fields["epoch"], fields["type"] = 1, tab.Space(), tab.page, tab.epoch, kind
 	must(tab.t, tab.c.Write(tab.t.Context(), websocket.MessageText, wire(tab.t, fields)))
 }
 
 func (f *fixture) openTab(t *testing.T, c *websocket.Conn, device string) *openTab {
 	t.Helper()
-	tab := &openTab{fixture: f, t: t, c: c, epoch: number(f.snapshot(t).Authority.Policy.Epoch)}
+	return f.openTabOn(t, c, device, id(1))
+}
+
+func (f *fixture) openTabOn(t *testing.T, c *websocket.Conn, device, page string) *openTab {
+	t.Helper()
+	snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, page)
+	must(t, err)
+	tab := &openTab{fixture: f, t: t, c: c, page: page, epoch: number(snap.Authority.Policy.Epoch)}
 	tab.put("hello", object{"device": device, "membershipRevision": "0", "cursors": []any{}})
 	for more := true; more; {
 		out := receive(t, c, "catchup")
@@ -96,7 +104,7 @@ func (tab *openTab) join(writer string, fresh bool) pageJoined {
 // nothing for a second.
 func (tab *openTab) readsAlways() {
 	tab.frames = make(chan []byte, 4096)
-	ack := wire(tab.t, object{"version": 1, "space": tab.Space(), "page": id(1), "epoch": tab.epoch, "type": "ack", "cursors": []any{}})
+	ack := wire(tab.t, object{"version": 1, "space": tab.Space(), "page": tab.page, "epoch": tab.epoch, "type": "ack", "cursors": []any{}})
 	ctx, cancel := context.WithCancel(tab.t.Context())
 	done := make(chan struct{})
 	go func() {

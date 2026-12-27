@@ -328,6 +328,9 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 	if err != nil {
 		return nil, err
 	}
+	if meta, _ := v.Content["meta"].(object); m.Operation == "page.share" && fields["mode"] != "private" && meta["board"] != nil {
+		return nil, errBoardPage
+	}
 	if topicOf(v) != nil && slices.Contains([]string{"page.share", "page.archive"}, m.Operation) {
 		return nil, pageowner.ErrTopic // it can only be brought back or deleted
 	}

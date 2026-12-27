@@ -226,3 +226,43 @@ for (const fragment of ['#%%%garbage', '#a=1&b=2', '#t=bad', '#read=bad'])
     await expect(page.getByRole('alert')).toHaveCount(0);
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
   });
+
+test('a chooser whose code does not come waits for Colab in the app, then loads it again (#9479)', async ({
+  page,
+}) => {
+  let probes = 0;
+  let answers = false;
+  await page.route('**/r/abcdefghijklmnop/**', (route) => {
+    probes++;
+    return answers ? route.fulfill({ status: 200, body: '' }) : route.abort('connectionrefused');
+  });
+  let held: (() => void) | undefined;
+  await page.route(/\/assets\/dialogs-/, async (route) => {
+    await new Promise<void>((resolve) => (held = resolve));
+    await route.abort('connectionrefused');
+  });
+  await page.goto('/');
+  await page.evaluate(async (path) => {
+    Object.assign(window, { stays: true });
+    (await import(path)).mount('12345678', true, false, true);
+  }, fixture);
+  await expect.poll(() => held).toBeDefined();
+  const address = page.url();
+  await expect(page.getByTestId('short-page-choice')).toHaveCount(0);
+  held!();
+  // The tab is not reloaded while nothing answers: a reload then would show the browser's own error.
+  const retry = page.getByRole('button', { name: text.openRetry });
+  await expect(retry).toBeVisible();
+  await expect(page.locator('#short-fixture h1')).toBeFocused();
+  await expect.poll(() => probes, { timeout: 20_000 }).toBeGreaterThan(1);
+  expect(await page.evaluate(() => 'stays' in window)).toBe(true);
+  expect(page.url()).toBe(address);
+  // After the heading come the theme button of the bar and then this one.
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(retry).toBeFocused();
+  // Chromium keeps a failed import until the page reloads, so that is how the new code comes.
+  const reloaded = page.waitForRequest((request) => request.isNavigationRequest());
+  answers = true;
+  expect((await reloaded).url()).toBe(address);
+});

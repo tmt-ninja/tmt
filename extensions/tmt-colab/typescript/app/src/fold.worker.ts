@@ -243,6 +243,7 @@ function project(doc: Y.Doc, complete = true) {
         key !== 'attachments' &&
         key !== 'convertedAt' &&
         key !== 'topicOf' &&
+        key !== 'board' &&
         key !== 'legacyLayout',
     ) ||
     (meta.has('title') && typeof meta.get('title') !== 'string')
@@ -276,6 +277,7 @@ function project(doc: Y.Doc, complete = true) {
     ...(meta.has('agent') ? { agent: meta.get('agent') } : {}),
     ...(meta.has('convertedAt') ? { convertedAt: meta.get('convertedAt') } : {}),
     ...(meta.has('topicOf') ? { topicOf: meta.get('topicOf') } : {}),
+    ...(meta.has('board') ? { board: meta.get('board') } : {}),
     ...(meta.has('legacyLayout') ? { legacyLayout: meta.get('legacyLayout') } : {}),
   };
   validateProjection(projection);

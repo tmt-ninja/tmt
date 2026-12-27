@@ -144,6 +144,7 @@ export class Fold {
           ...(Object.hasOwn(event.data as object, 'fromTemplate') ? ['fromTemplate'] : []),
           ...(Object.hasOwn(event.data as object, 'convertedAt') ? ['convertedAt'] : []),
           ...(Object.hasOwn(event.data as object, 'topicOf') ? ['topicOf'] : []),
+          ...(Object.hasOwn(event.data as object, 'board') ? ['board'] : []),
           ...(Object.hasOwn(event.data as object, 'legacyLayout') ? ['legacyLayout'] : []),
           ...(Object.hasOwn(event.data as object, 'creationRecipient')
             ? ['creationRecipient']
@@ -207,6 +208,7 @@ export class Fold {
             fromTemplate: value.fromTemplate,
             convertedAt: value.convertedAt,
             topicOf: value.topicOf,
+            board: value.board,
             legacyLayout: value.legacyLayout,
             attachments: value.attachments,
             pageType: value.pageType,
@@ -264,6 +266,7 @@ export class Fold {
           ...(Object.hasOwn(value, 'fromTemplate') ? { fromTemplate: value.fromTemplate } : {}),
           ...(Object.hasOwn(value, 'convertedAt') ? { convertedAt: value.convertedAt } : {}),
           ...(Object.hasOwn(value, 'topicOf') ? { topicOf: value.topicOf } : {}),
+          ...(Object.hasOwn(value, 'board') ? { board: value.board } : {}),
           ...(Object.hasOwn(value, 'legacyLayout') ? { legacyLayout: value.legacyLayout } : {}),
           ...(value.publisherAgent === undefined ? {} : { publisherAgent: value.publisherAgent }),
           ...(value.creationRecipient === undefined

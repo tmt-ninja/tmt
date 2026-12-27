@@ -1,4 +1,4 @@
-import { CodeUnavailableError } from './code-unavailable.js';
+import { lateCode } from './code-unavailable.js';
 import { sessionLimit } from './session-limit-error.js';
 import type { RemoteDevicePage } from './remote-presence.js';
 import {
@@ -88,11 +88,7 @@ export interface Registration {
  * Colab, and waiting would not bring it. */
 export async function remoteSdk(): Promise<RemoteSdk> {
   const path = '/sdk/remote-v1.js';
-  try {
-    return (await import(/* @vite-ignore */ path)) as RemoteSdk;
-  } catch (error) {
-    throw new CodeUnavailableError(error);
-  }
+  return lateCode('sdk', import(/* @vite-ignore */ path) as Promise<RemoteSdk>);
 }
 /** An HTTP admission refusal retains its bounded body; a status alone is not revoke proof. */
 export class AdmissionRefusedError extends Error {

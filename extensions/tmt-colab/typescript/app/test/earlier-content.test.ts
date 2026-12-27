@@ -4,7 +4,7 @@ import { replaceText } from '../src/block-marks.js';
 import type { BlockRecord } from '../src/block-model.js';
 import type { Mark } from '../src/blocks.js';
 import { missingRuns } from '../src/earlier-content.js';
-import { text } from '../src/strings.js';
+import { earlierText } from '../src/earlier-strings.js';
 import { blockMenuActions } from '../src/use-block-editing.js';
 
 const block = (words: string, marks: Mark[] = []): BlockRecord => ({
@@ -66,11 +66,11 @@ describe('earlier content', () => {
   it('names the day', () => {
     const now = new Date(2026, 11, 20, 0, 30).getTime();
     const at = (...time: [number, number, number, number]) =>
-      text.earlier.time(new Date(2026, ...time).getTime(), now);
+      earlierText.time(new Date(2026, ...time).getTime(), now);
     expect(at(11, 20, 0, 5)).toBe('Today 00:05');
     expect(at(11, 19, 18, 10)).toBe('Yesterday 18:10');
     expect(at(11, 16, 9, 30)).toBe('Dec 16, 09:30');
-    expect(text.earlier.removedBy('Ann', 'Today 00:05')).toBe('removed by Ann · today 00:05');
-    expect(text.earlier.removedBy(undefined, 'Dec 16, 09:30')).toBe('removed Dec 16, 09:30');
+    expect(earlierText.removedBy('Ann', 'Today 00:05')).toBe('removed by Ann · today 00:05');
+    expect(earlierText.removedBy(undefined, 'Dec 16, 09:30')).toBe('removed Dec 16, 09:30');
   });
 });

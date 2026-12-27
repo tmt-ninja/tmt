@@ -101,7 +101,7 @@ func (p *peer) addBoardFile(ctx context.Context, f frame) error {
 	}
 	if f.Index == 0 {
 		p.boardAdd = boardFile{}
-		if err = p.server.mayDraw(ctx, f.Page, f.Board); err == nil && f.Count > parts(boardowner.FileBytes) {
+		if err = p.server.mayDraw(ctx, p.server.openedBoards(), f.Page, f.Board); err == nil && f.Count > parts(boardowner.FileBytes) {
 			err = boardowner.ErrTooLarge
 		}
 		if err != nil {
@@ -134,7 +134,7 @@ func (p *peer) addBoardFile(ctx context.Context, f frame) error {
 		return colabstore.ErrInvalid
 	}
 	// Asked again: the thread can have been resolved since the first part.
-	if err = p.server.mayDraw(ctx, f.Page, f.Board); err == nil {
+	if err = p.server.mayDraw(ctx, p.server.openedBoards(), f.Page, f.Board); err == nil {
 		_, err = board.AddFile(ctx, sub, raw, uint64(time.Now().UnixMilli()))
 	}
 	if err != nil {

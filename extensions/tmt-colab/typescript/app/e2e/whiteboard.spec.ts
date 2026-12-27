@@ -66,9 +66,11 @@ const agentDraws = (page: Page) => {
     ],
   });
 };
+/** The first board loads the drawing component, which has nothing to do with what comes onto it. */
+const boardIsOpen = (page: Page) => expect(button(page, 'Give to agent')).toBeEnabled();
 async function openBoard(page: Page) {
   await button(page, 'Whiteboard').click();
-  await expect(button(page, 'Give to agent')).toBeEnabled();
+  await boardIsOpen(page);
 }
 /** Done once Chat stands: a press on a button that still slides in can end beside it (#9547). */
 const openChat = async (page: Page) => {
@@ -120,6 +122,7 @@ test('a mockup is drawn on with Chat closed, given, sent, and leads back', async
   await openPage(page, [1440, 900]);
   await page.locator('.tmt-block-mockup iframe').first().hover();
   await button(page, 'Draw on this').click();
+  await boardIsOpen(page);
   await expect.poll(() => kinds(page)).toEqual(['picture']);
   // Chat opens beside it, and both can be used.
   const [dock, chat] = await Promise.all([
@@ -192,6 +195,7 @@ for (const [computer, app] of [
     const mockup = page.locator('.tmt-block-mockup iframe').first();
     await mockup.hover();
     await button(page, 'Draw on this').click();
+    await boardIsOpen(page);
     await expect.poll(() => kinds(page)).toEqual(['picture']);
     const seen = await mockup
       .contentFrame()

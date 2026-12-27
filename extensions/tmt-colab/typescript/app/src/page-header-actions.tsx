@@ -59,6 +59,7 @@ export type PageHeaderAction =
   | 'team-work-page'
   | 'rename'
   | 'open-parent'
+  | 'open-page'
   | 'subpages'
   | 'template-save'
   | 'template-settings'
@@ -159,6 +160,7 @@ interface PageTools {
   select?(): void;
 }
 export function PageHeaderActions({
+  topic = false,
   menuSlot,
   attention,
   tools,
@@ -186,6 +188,8 @@ export function PageHeaderActions({
   template,
   onSelect,
 }: {
+  /** One topic of a page, opened on its own (#9479): nothing here is about the whole page. */
+  topic?: boolean;
   menuSlot?: HTMLElement | null;
   attention?: PageAttention;
   tools?: PageTools;
@@ -233,7 +237,7 @@ export function PageHeaderActions({
     if (focusedMore.current && document.activeElement === document.body)
       moreButton()?.focus({ preventScroll: true });
   }, [menuSlot]);
-  const count = attention ? pendingNeedsYouCount(attention.ready, attention.items) : 0;
+  const count = attention && !topic ? pendingNeedsYouCount(attention.ready, attention.items) : 0;
   const waiting = count
     ? [{ key: 'needs-you', label: text.needsYouLabel(count), leadingIcon: <CircleHelp /> }]
     : [];
@@ -258,6 +262,20 @@ export function PageHeaderActions({
         : [];
   const offered = (item: BrowserMenuItem) =>
     !elsewhere || !['share', 'manage', 'agents'].includes(item.key);
+  const topicItems: BrowserMenuItem[] = [
+    { key: 'open-page', label: text.topic.openPage, leadingIcon: <CornerDownRight /> },
+    ...(canRename ? [{ key: 'rename', label: text.rename.item, leadingIcon: <PencilLine /> }] : []),
+    ...(onRemovedBlocks
+      ? [{ key: 'removed-blocks', label: text.removedBlocks, leadingIcon: <Trash2 /> }]
+      : []),
+  ];
+  const themes: BrowserMenuItem[] = sharedBar
+    ? []
+    : (['light', 'dark', 'system'] as const).map((theme) => ({
+        key: theme,
+        label: text.themeChoice[theme],
+        checked: choice === theme,
+      }));
   const legacyItems: BrowserMenuItem[] = [
     ...waiting,
     {
@@ -298,13 +316,7 @@ export function PageHeaderActions({
     ...(!readOnly ? [{ key: 'export', label: text.export, disabled: !canExport }] : []),
     { key: 'manage', label: text.managePage, disabled: !canManage, separated: true },
     ...(canArchive ? [{ key: 'archive', label: text.pageList.archiveItem, separated: true }] : []),
-    ...(sharedBar
-      ? []
-      : (['light', 'dark', 'system'] as const).map((theme) => ({
-          key: theme,
-          label: text.themeChoice[theme],
-          checked: choice === theme,
-        }))),
+    ...themes,
     { key: 'about', label: text.aboutPage },
   ];
   const groups: { heading: string; items: BrowserMenuItem[] }[] = [
@@ -480,7 +492,11 @@ export function PageHeaderActions({
       ]
     : [];
   const more = {
-    items: tools ? [...shortcuts, ...menuItems.filter((item) => item.key !== 'share')] : menuItems,
+    items: topic
+      ? [...shortcuts, ...topicItems, ...themes]
+      : tools
+        ? [...shortcuts, ...menuItems.filter((item) => item.key !== 'share')]
+        : menuItems,
     onSelect: (key: string) => {
       if (key === 'comments') tools?.commentsOpen();
       else if (key === 'tidy') tools?.tidyOpen?.();
@@ -502,6 +518,7 @@ export function PageHeaderActions({
         key === 'page-state' ||
         key === 'rename' ||
         key === 'open-parent' ||
+        key === 'open-page' ||
         key === 'subpages' ||
         key === 'agents' ||
         key === 'manage' ||
@@ -520,7 +537,7 @@ export function PageHeaderActions({
   const menu = (
     <>
       {remoteAvailable ? (
-        <RemoteMoreMenu remoteAfter={tools ? 'resources' : 'share'} {...more} />
+        <RemoteMoreMenu remoteAfter={tools ? 'resources' : topic ? undefined : 'share'} {...more} />
       ) : (
         <BrowserMenu
           label={text.more}
@@ -533,7 +550,7 @@ export function PageHeaderActions({
               </span>
             </>
           }
-          popupLayout={sharedBar ? 'grouped' : undefined}
+          popupLayout={sharedBar && !topic ? 'grouped' : undefined}
           {...more}
         />
       )}
@@ -546,7 +563,7 @@ export function PageHeaderActions({
       {count > 0 && (
         <span role="status" aria-label={text.needsYouLabel(count)} className="page-needs-dot" />
       )}
-      {attention && (
+      {attention && !topic && (
         <NeedsYouMenu {...attention} open={attentionOpen} onOpenChange={setAttentionOpen} />
       )}
     </>
@@ -563,7 +580,7 @@ export function PageHeaderActions({
       }}
     >
       {tools && <TabPin />}
-      {tools && !elsewhere && canManage && (
+      {tools && !topic && !elsewhere && canManage && (
         <button
           type="button"
           className="page-share"

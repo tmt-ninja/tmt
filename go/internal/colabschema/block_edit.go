@@ -1049,7 +1049,7 @@ func TopicCodes(blocks map[string]any) map[string]string {
 	}
 	slices.Sort(missing)
 	for _, id := range missing {
-		digits, shortest := topicDigits(id), 4
+		digits, shortest := TopicDigits(id), 4
 		if obj(blocks[id])["type"] == blockTopic {
 			shortest = 6
 		}

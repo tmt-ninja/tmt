@@ -138,6 +138,9 @@ func (b *Board) File(ctx context.Context, id string) (kind string, value []byte,
 	return b.store.File(ctx, page, id)
 }
 
+// Pictures lists the pictures that a board shows.
+func Pictures(items colabschema.Board) []string { return slices.Sorted(maps.Keys(names(items))) }
+
 func names(items colabschema.Board) map[string]bool {
 	named := map[string]bool{}
 	for _, item := range items {

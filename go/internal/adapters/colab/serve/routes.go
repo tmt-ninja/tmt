@@ -387,6 +387,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result(w, data, err)
 		return
 	}
+	if selector, ok := strings.CutPrefix(name, namedTopicsPath); ok && r.Method == "GET" {
+		data, err := s.namedTopics(ctx, selector)
+		result(w, data, err)
+		return
+	}
 	if id, bindings, ok := summaryDetailsPage(name); ok && r.Method == "GET" {
 		data, err := s.summaryDetails(ctx, id, bindings)
 		result(w, data, err)
@@ -492,6 +497,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result(w, data, err)
 	case "POST " + AttachCancelPath:
 		data, err := s.attachCancel(ctx, body)
+		result(w, data, err)
+	case "POST " + boardExportPath:
+		data, err := s.exportBoard(ctx, body)
 		result(w, data, err)
 	case "POST " + AttachReadPath:
 		data, err := s.attachRead(ctx, body)
