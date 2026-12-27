@@ -2,7 +2,7 @@
   "id": "QA-233",
   "title": "Numbers over time become a chart",
   "group": "understanding",
-  "area": "colab",
+  "area": "page",
   "severity": "medium",
   "origin": [
     8858

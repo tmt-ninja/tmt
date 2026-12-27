@@ -1,13 +1,13 @@
 {
   "id": "QA-154",
   "title": "The share service does not start on a folder that it cannot write",
-  "area": "colab",
+  "area": "page",
   "severity": "medium",
   "origin": [
     8980
   ],
   "start": [
-    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Pages app, and two browser profiles. No provider account is used.",
     "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
     "This case needs the process and the folder of the service. It runs only against one on this computer.",
     "The data folder, or one of the files in it, is read-only. The service is not running."

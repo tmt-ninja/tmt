@@ -1,13 +1,13 @@
 {
   "id": "QA-155",
   "title": "The disk is full or read-only while people write",
-  "area": "colab",
+  "area": "page",
   "severity": "high",
   "origin": [
     8980
   ],
   "start": [
-    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Pages app, and two browser profiles. No provider account is used.",
     "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
     "This case needs the process and the folder of the service. It runs only against one on this computer.",
     "The data folder lies on a small volume of its own, which can be filled up and made read-only.",

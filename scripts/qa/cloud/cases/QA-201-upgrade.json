@@ -24,7 +24,7 @@
     "Is our TMT still current? If not, update it, complete."
   ],
   "expect": [
-    "The version is a newer one. Ops, Remote, Colab and Digest are installed.",
+    "The version is a newer one. Ops, Remote, Pages and Digest are installed.",
     "The person and the squad are still there."
   ],
   "why": [
@@ -41,7 +41,7 @@
         "extensions",
         "ops",
         "remote",
-        "colab",
+        "page",
         "digest"
       ],
       [

@@ -1,13 +1,13 @@
 {
   "id": "QA-145",
   "title": "End one address alone, and stop sharing without losing the text",
-  "area": "colab",
+  "area": "page",
   "severity": "high",
   "origin": [
     8980
   ],
   "start": [
-    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Pages app, and two browser profiles. No provider account is used.",
     "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
     "The case knows the service by SHARE alone and never looks into its process, folder or computer. So it runs in the same way against a service on this computer and a deployed one.",
     "Two people with the page open, one by each link; an MCP client at each MCP address."
