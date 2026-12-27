@@ -1209,7 +1209,7 @@ func TestAShareServiceKeepsWhatIsLeftOfALostPageStore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	refused := func(left string) {
+	refused := func(left string, more ...string) {
 		t.Helper()
 		before := tree(t, s.dir)
 		h, err := OpenShare(t.Context(), s.dir, exe, 0, app)
@@ -1217,7 +1217,7 @@ func TestAShareServiceKeepsWhatIsLeftOfALostPageStore(t *testing.T) {
 			must(t, h.Close())
 			t.Fatal("it started without its pages")
 		}
-		for _, part := range []string{"nothing in", "colab/pages.db", "colab/" + left + " is still there", "tmt page share-service BACKUP", "-new'"} {
+		for _, part := range append(more, "nothing in", "colab/pages.db", "colab/"+left+" is still there", "tmt page share-service BACKUP", "-new'") {
 			if !strings.Contains(err.Error(), part) {
 				t.Fatalf("%q is not in: %v", part, err)
 			}
@@ -1227,6 +1227,9 @@ func TestAShareServiceKeepsWhatIsLeftOfALostPageStore(t *testing.T) {
 		}
 	}
 	refused(filesFolder)
+	must(t, os.WriteFile(database+"-wal", []byte("left by a kill"), 0o600))
+	refused(filesFolder, "belongs to no other", "move pages.db-wal and pages.db-shm away")
+	must(t, os.Remove(database+"-wal"))
 	kept, away := filepath.Join(folder, filesFolder), filepath.Join(t.TempDir(), filesFolder)
 	must(t, os.Rename(kept, away))
 	refused(shareKeyName)

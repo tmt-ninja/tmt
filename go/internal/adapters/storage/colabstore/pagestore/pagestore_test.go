@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -778,5 +779,25 @@ func TestAMarkTakesNoNewVersion(t *testing.T) {
 	must(t, s.db.QueryRowContext(t.Context(), "SELECT count(*) FROM kept").Scan(&left))
 	if left != 0 {
 		t.Fatal("the mark is left")
+	}
+}
+
+// Work that was cut off gives its connection back a moment later. If the store
+// closed before that, a log stayed, and was moved into whatever lay there then.
+func TestAClosedStoreLeavesOneFile(t *testing.T) {
+	root := newRoot(t)
+	s := openAt(t, root)
+	must(t, s.Create(t.Context(), page, now, parts("words"), nil))
+	tx, err := s.db.BeginTx(t.Context(), nil)
+	must(t, err)
+	time.AfterFunc(50*time.Millisecond, func() { _ = tx.Rollback() })
+	must(t, s.Close())
+	names, err := filepath.Glob(filepath.Join(root, "colab", "pages.db*"))
+	must(t, err)
+	if len(names) != 1 {
+		t.Fatal("the store closed, but its log is there:", names)
+	}
+	if pages, err := openAt(t, root).Pages(t.Context()); err != nil || len(pages) != 1 {
+		t.Fatal(pages, err)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
@@ -190,7 +191,16 @@ func (s *Store) migrate(ctx context.Context) error {
 	})
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+// Close waits for work that was cut off to give its connection back. The last
+// one to close moves the log into the store, so one file is left.
+func (s *Store) Close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if last, err := s.db.Conn(ctx); err == nil {
+		_ = last.Close()
+	}
+	return s.db.Close()
+}
 
 // KeyPath names the key's file, for people. Nothing else of it is ever shown.
 func (s *Store) KeyPath() string { return s.file.Path }
