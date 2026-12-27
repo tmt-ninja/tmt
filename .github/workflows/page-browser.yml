@@ -617,6 +617,9 @@ jobs:
       - name: Retain only test outcomes without credentials or trace payloads
         if: always()
         shell: bash
+        env:
+          RELEASE_CUT: ${{ inputs.release_cut }}
+          ACCEPTANCE_SHARD: ${{ matrix.shard }}
         run: |
           node typescript/scripts/colab-acceptance-report.mjs
       - name: Upload public acceptance evidence

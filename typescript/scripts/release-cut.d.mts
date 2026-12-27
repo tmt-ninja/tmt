@@ -17,6 +17,7 @@ export interface CutMetadata {
     draft: boolean;
     body?: string;
     target_commitish?: string;
+    holdGate?: string;
     assets?: { name: string }[];
   }[];
 }

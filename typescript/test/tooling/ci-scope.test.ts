@@ -6878,6 +6878,8 @@ describe('required CI gate', () => {
     expect(upload).not.toContain('colab-acceptance-private');
 
     expect(acceptance).toContain('node typescript/scripts/colab-acceptance-report.mjs');
+    expect(acceptance).toContain('RELEASE_CUT: ${{ inputs.release_cut }}');
+    expect(acceptance).toContain('ACCEPTANCE_SHARD: ${{ matrix.shard }}');
     expect(acceptance).not.toContain('dist-hosted');
     expect(workflow).toContain("colab_served: ${{ steps.scope.outputs.colab_served || 'false' }}");
     const served = job('colab-served');

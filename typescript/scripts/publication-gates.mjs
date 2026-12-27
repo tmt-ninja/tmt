@@ -7,9 +7,8 @@
 //   monotonic     the release is newer than every published release of its product
 //   migration     no breaking change since the last published release, and outside the alpha channel
 //                 no new SQLite migration (an alpha publishes its migrations, which are forward-only)
-//   page         the release commit's release-dispatched Pages browser run passed, on its first attempt or the
-//                 one rerun a tracked flake gets, and every job a cut runs succeeded in it (page-browser.yml;
-//                 read only, never started or rerun), and no newer full run of main is red
+//   page          the pinned cut and any newer full red have no failure affecting this product.
+//                 Only complete, identified acceptance case failures can narrow a hold.
 //   upgrade       the upgrade from the last published release was proven (native-release-upgrade.yml)
 // A failed gate holds the draft: `publication-held.json` on the draft says which gate, why and
 // which run, and the draft is neither built again nor published until the owner publishes it by
@@ -33,6 +32,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { readFailureReports, unaffectedByFailure } from './publication-colab.mjs';
 import {
   declaresMinimumCli,
   declarationAncestry,
@@ -300,14 +300,15 @@ export function latestFullRun(runs) {
  * `success` with a skipped job, so each must be there and have succeeded. The app component specs
  * are not one of them: an alpha cut does not run them.
  */
+const acceptanceJobs = [1, 2, 3, 4, 5, 6, 7, 8].map(
+  (shard) => `Pages real-binary acceptance (Chromium, shard ${shard}/8)`
+);
 export const COLAB_CUT_JOBS = [
   'Select affected Pages browser checks',
   'Pages browser (Chromium, Firefox; WebKitGTK refusal)',
   'Pages real executables (built once)',
   'Pages native served specs (Chromium)',
-  ...[1, 2, 3, 4, 5, 6, 7, 8].map(
-    (shard) => `Pages real-binary acceptance (Chromium, shard ${shard}/8)`
-  ),
+  ...acceptanceJobs,
 ];
 
 /** The first cut job that is not there exactly once and successful, or '' when all are. */
@@ -325,7 +326,7 @@ export function colabJobProblem(jobs) {
  * still going; the caller waits or gives up at its deadline. `readJobs` lists the jobs of the
  * attempt that is being judged.
  */
-export function checkColabRun({ runs, sha, readJobs }) {
+export function checkColabRun({ runs, sha, readJobs, product, readOutcomes }) {
   const own = runs.filter((run) => isColabCutRun(run, sha)).sort((a, b) => b.id - a.id);
   if (!own.length) return fail(`no release-dispatched Pages browser run exists for ${short(sha)}`);
   const run = own[0];
@@ -333,21 +334,46 @@ export function checkColabRun({ runs, sha, readJobs }) {
   const named = `${run.html_url} (attempt ${attempt})`;
   if (run.status !== 'completed')
     return { ok: false, pending: true, reason: `${named} is ${run.status}` };
-  if (run.conclusion !== 'success') return fail(`${named} concluded ${run.conclusion}`);
+  const exemptFiles = (candidate) =>
+    candidate.conclusion === 'failure' &&
+    Number.isSafeInteger(candidate.run_attempt) &&
+    candidate.run_attempt >= 1 &&
+    candidate.run_attempt <= COLAB_MAX_ATTEMPT &&
+    unaffectedByFailure({
+      product,
+      run: candidate,
+      sha: colabRunSha(candidate),
+      required: COLAB_CUT_JOBS,
+      shards: acceptanceJobs,
+      readJobs,
+      readOutcomes,
+    });
   if (!Number.isSafeInteger(attempt) || attempt < 1 || attempt > COLAB_MAX_ATTEMPT)
     return fail(`${named} passed only after more than the one rerun a tracked flake gets`);
-  const problem = colabJobProblem(readJobs(run));
-  if (problem) return fail(`${named} ${problem}`);
+  let reason = `${named} passed`;
+  if (run.conclusion === 'success') {
+    const problem = colabJobProblem(readJobs(run));
+    if (problem) return fail(`${named} ${problem}`);
+  } else {
+    const files = exemptFiles(run);
+    if (!files) return fail(`${named} concluded ${run.conclusion}`);
+    reason = `${named} failed outside ${product} in ${files}`;
+  }
   const later = latestFullRun(runs);
-  if (later.id > run.id && later.conclusion !== 'success')
-    return fail(`${named} passed, but a later full run is red: ${later.html_url}`);
-  return pass(`${named} passed`);
+  if (later.id > run.id && later.conclusion !== 'success') {
+    const files = exemptFiles(later);
+    if (!files) return fail(`${reason}, but a later full run is red: ${later.html_url}`);
+    reason += `. Later ${later.html_url} (attempt ${later.run_attempt}) failed outside ${product} in ${files}`;
+  }
+  return pass(reason);
 }
 
 /** Always read the verdict. The deadline limits waiting for pending evidence only. */
 export function waitForColabRun({
   read,
   readJobs,
+  product,
+  readOutcomes,
   sha,
   deadline,
   now = Date.now,
@@ -357,7 +383,7 @@ export function waitForColabRun({
   for (;;) {
     let outcome;
     try {
-      outcome = checkColabRun({ runs: read(), sha, readJobs });
+      outcome = checkColabRun({ runs: read(), sha, readJobs, product, readOutcomes });
     } catch (error) {
       outcome = { ok: false, pending: true, reason: `the run lookup failed: ${error.message}` };
     }
@@ -638,6 +664,11 @@ async function main(argv, environment) {
   }
   const repository = environment.GITHUB_REPOSITORY;
   if (!repository) throw new Error('GITHUB_REPOSITORY is not set.');
+  const browserEvidence = {
+    product: values.product,
+    readJobs: readColabJobs(repository),
+    readOutcomes: (run, shards) => readFailureReports(repository, run, colabRunSha(run), shards),
+  };
   if (command === 'dry') {
     if (!values.sha) throw new Error('--sha is required.');
     // Rehearse the mandatory source requirement without a draft or publication rights.
@@ -663,7 +694,7 @@ async function main(argv, environment) {
         checkColabRun({
           runs: readColabRuns(repository),
           sha: values.sha,
-          readJobs: readColabJobs(repository),
+          ...browserEvidence,
         }),
     };
     for (const [gate, look] of Object.entries(lookups)) {
@@ -695,7 +726,7 @@ async function main(argv, environment) {
         ? fail('missing or invalid early Pages gate evidence')
         : waitForColabRun({
             read: () => readColabRuns(repository),
-            readJobs: readColabJobs(repository),
+            ...browserEvidence,
             sha,
             deadline: started + COLAB_WAIT_MS,
             sleep: sleepSync,

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { ownerOf, parseComponentMap } from '../../scripts/ci-scope.mjs';
 import {
   COLAB_CUT_JOBS,
+  type ColabRun,
   COLAB_MAX_ATTEMPT,
   COLAB_WAIT_MS,
   EARLY_GATES,
@@ -609,7 +610,7 @@ describe('renderGateSummary', () => {
 
 describe('the Pages alpha gate (#6938 CI step 1)', () => {
   const sha = 'a'.repeat(40);
-  const run = (fields: Record<string, unknown> = {}) => ({
+  const run = (fields: Partial<ColabRun> = {}): ColabRun => ({
     id: 1,
     head_sha: sha,
     head_branch: 'main',
@@ -741,6 +742,227 @@ describe('the Pages alpha gate (#6938 CI step 1)', () => {
     expect(judge(run({ id: 2 }), other(3, { status: 'in_progress', conclusion: null })).ok).toBe(
       true
     );
+  });
+
+  const failedJob = (candidate: ColabRun, shard = 1) => ({
+    name: COLAB_CUT_JOBS[3 + shard],
+    status: 'completed',
+    conclusion: 'failure',
+    run_id: candidate.id,
+    run_attempt: candidate.run_attempt,
+    head_sha: candidate.head_sha,
+    steps: [
+      { name: 'Verify checked out release cut', conclusion: 'success' },
+      { name: 'Run this shard of the real-binary suite with one worker', conclusion: 'failure' },
+      {
+        name: 'Retain only test outcomes without credentials or trace payloads',
+        conclusion: 'failure',
+      },
+      { name: 'Upload public acceptance evidence', conclusion: 'success' },
+    ],
+  });
+  const red = run({ conclusion: 'failure', head_sha: 'f'.repeat(40) });
+  const failedJobs = (candidate = red) =>
+    green().map((job, i) => (i === 4 ? failedJob(candidate) : job));
+  const report = (file = 'acceptance/page-list-return.spec.ts') => ({
+    run: { status: 'failed', reason: 'complete' },
+    binding: {
+      sha,
+      runId: '1',
+      attempt: '1',
+      shard: 1,
+      files: [file],
+      expected: 0,
+      skipped: 0,
+      unexpected: 1,
+      flaky: 0,
+    },
+    tests: [
+      {
+        file,
+        title: 'the position is preserved',
+        expectedStatus: 'passed',
+        outcome: 'unexpected',
+        results: [{ status: 'failed', duration: 42, failure: { file, line: 12, column: 6 } }],
+      },
+    ],
+  });
+  const isolated = {
+    runs: [red],
+    sha,
+    product: 'cli',
+    readJobs: () => failedJobs(),
+    readOutcomes: () => [report()],
+  };
+
+  it.each([
+    ['page-list-return', ['page']],
+    ['hosted-routes', ['page', 'remote']],
+    ['export', ['page', 'remote']],
+    ['chat', ['page', 'remote']],
+    ['whiteboard-store', ['page', 'remote']],
+    ['archived-topics', ['page', 'remote']],
+    ['live-ui', ['page', 'remote']],
+    ['reload-place', ['page', 'remote']],
+    ['topic-alone', ['page', 'remote', 'cli']],
+    ['ask', ['page', 'remote', 'cli']],
+    ['mention-send', ['page', 'remote', 'cli']],
+    ['remote-owner', ['page', 'remote', 'cli']],
+    ['serve-restart', ['page', 'remote', 'cli']],
+    ['open-launch', ['page', 'remote', 'cli']],
+    ['tabs', ['page', 'remote', 'cli']],
+    ['storage-lifecycle', ['page', 'remote', 'cli']],
+    ['talk-scope', ['page', 'remote', 'cli']],
+    ['one-command', ['page', 'remote', 'cli']],
+    ['page-conversion', ['page', 'remote', 'cli']],
+  ] as [string, string[]][])('applies the whole-file hold for %s', (name, held) => {
+    const file = 'acceptance/' + name + '.spec.ts';
+    for (const product of ['cli', 'page', 'remote', 'ops', 'digest', 'driver-herdr', 'future']) {
+      const result = checkColabRun({ ...isolated, product, readOutcomes: () => [report(file)] });
+      expect(result.ok, product).toBe(product !== 'future' && !held.includes(product));
+      if (result.ok) expect(result.reason).toContain(file);
+    }
+  });
+
+  it('keeps the share service failures in the native served job outside acceptance evidence', () => {
+    // #9607 jobs 160805491978 and 160831127443. Both failed at share/share-page.spec.ts:333.
+    const share = {
+      name: 'Pages native served specs (Chromium)',
+      conclusion: 'failure',
+      steps: [
+        {
+          name: 'Run the browser against the real share service',
+          conclusion: 'failure',
+          message: 'Error: expect(received).toEqual(expected) // deep equality',
+        },
+      ],
+    };
+    const readJobs = () => green().map((job) => (job.name === share.name ? share : job));
+    for (const product of ['cli', 'page', 'remote', 'ops', 'digest', 'driver-herdr'])
+      expect(checkColabRun({ ...isolated, product, readJobs }).ok).toBe(false);
+  });
+  it('needs one complete outcome per failed shard and takes the union of the holds', () => {
+    const second = report('acceptance/talk-scope.spec.ts');
+    second.binding.shard = 2;
+    const pair = {
+      ...isolated,
+      readJobs: () => failedJobs().map((job, i) => (i === 5 ? failedJob(red, 2) : job)),
+      readOutcomes: () => [report(), second],
+    };
+    expect(checkColabRun(pair).ok).toBe(false);
+    expect(checkColabRun({ ...pair, product: 'ops' }).ok).toBe(true);
+    expect(checkColabRun({ ...pair, product: 'ops', readOutcomes: () => [report()] }).ok).toBe(
+      false
+    );
+    const both = report();
+    both.tests.push(...second.tests);
+    both.binding.files.push(...second.binding.files);
+    both.binding.unexpected++;
+    expect(checkColabRun({ ...isolated, readOutcomes: () => [both] }).ok).toBe(false);
+    expect(checkColabRun({ ...isolated, product: 'digest', readOutcomes: () => [both] }).ok).toBe(
+      true
+    );
+  });
+
+  it('holds all products on missing or unbound evidence, setup or other job failures', () => {
+    const sample = report();
+    const altered = (changes: object) => ({
+      ...sample,
+      binding: { ...sample.binding, ...changes },
+    });
+    const test = sample.tests[0];
+    const result = test.results[0];
+    const badResult = (change: object) => ({
+      ...sample,
+      tests: [{ ...test, results: [{ ...result, ...change }] }],
+    });
+    for (const bad of [
+      null,
+      {},
+      report('acceptance/unmapped.spec.ts'),
+      { ...sample, tests: [] },
+      { ...sample, run: { status: 'incomplete', reason: 'deadline' } },
+      { ...sample, tests: [{ ...test, title: '' }] },
+      altered({ sha: red.head_sha }),
+      altered({ runId: '2' }),
+      altered({ attempt: '2' }),
+      altered({ shard: 2 }),
+      altered({ files: [...sample.binding.files, 'acceptance/ask.spec.ts'] }),
+      altered({ expected: 1 }),
+      altered({ unexpected: 2 }),
+      altered({ flaky: 1 }),
+      badResult({ status: 'timedOut' }),
+      badResult({ status: 'interrupted' }),
+      badResult({ duration: -1 }),
+      badResult({ failure: undefined }),
+      badResult({ failure: { ...result.failure, timeoutMs: -1 } }),
+      badResult({ failure: { ...result.failure, file: 'acceptance/ask.spec.ts' } }),
+    ]) {
+      expect(checkColabRun({ ...isolated, product: 'ops', readOutcomes: () => [bad] }).ok).toBe(
+        false
+      );
+    }
+    const worker = failedJob(red);
+    const jobs = failedJobs();
+    for (const invalid of [
+      green(),
+      jobs.slice(1),
+      [...jobs, worker],
+      [...jobs, { name: 'extra', conclusion: 'failure' }],
+      ...[0, 1, 2, 3].map((n) =>
+        jobs.map((job, i) => (i === n ? { ...job, conclusion: 'failure' } : job))
+      ),
+      ...[
+        { steps: [] },
+        { run_id: 2 },
+        { run_attempt: 2 },
+        { head_sha: sha },
+        { conclusion: 'cancelled' },
+        { conclusion: 'timed_out' },
+        { steps: [...worker.steps, { name: 'Setup', conclusion: 'failure' }] },
+      ].map((fields) => jobs.map((job, i) => (i === 4 ? { ...worker, ...fields } : job))),
+    ]) {
+      expect(checkColabRun({ ...isolated, readJobs: () => invalid }).ok).toBe(false);
+    }
+    expect(
+      checkColabRun({
+        ...isolated,
+        readOutcomes: () => {
+          throw new Error('expired');
+        },
+      }).ok
+    ).toBe(false);
+  });
+
+  it('binds a newer red to its own cut, run, attempt and cases even if both runs failed', () => {
+    const other = 'b'.repeat(40);
+    const later = run({
+      id: 3,
+      run_attempt: 2,
+      conclusion: 'failure',
+      display_title: 'Pages pinned release cut ' + other,
+      html_url: 'https://github.test/runs/3',
+    });
+    const newerReport = report('acceptance/hosted-routes.spec.ts');
+    Object.assign(newerReport.binding, { sha: other, runId: '3', attempt: '2' });
+    for (const first of [run(), red]) {
+      const input = {
+        ...isolated,
+        runs: [first, later],
+        readJobs: (candidate: ColabRun) =>
+          candidate.conclusion === 'success' ? green() : failedJobs(candidate),
+        readOutcomes: (candidate: ColabRun) => (candidate.id === 3 ? [newerReport] : [report()]),
+      };
+      expect(checkColabRun(input)).toMatchObject({
+        ok: true,
+        reason: expect.stringContaining('runs/3'),
+      });
+      expect(checkColabRun({ ...input, product: 'remote' }).ok).toBe(false);
+      expect(checkColabRun({ ...input, readOutcomes: () => [report()] }).ok).toBe(false);
+      expect(checkColabRun({ ...input, runs: [first, { ...later, run_attempt: 3 }] }).ok).toBe(
+        false
+      );
+    }
   });
 
   it('waits for a run still going until its deadline, and treats lookup errors as still going', () => {
