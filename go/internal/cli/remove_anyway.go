@@ -12,6 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -272,6 +273,13 @@ func (b bindingCLI) agentState(ctx context.Context, binding core.Binding) runtim
 		return runtime.Unknown
 	}
 	return observed.Match(runtime.Incarnation{PID: pid, Start: recorded.StartIdentity})
+}
+
+// settleEnded is for a remove right after an agent ended by itself.
+func (b bindingCLI) settleEnded(ctx context.Context, root home.Root, binding core.Binding) {
+	if binding.Server.Host == "pty" && b.agentState(ctx, binding) == runtime.Gone {
+		settleEndedReport(ctx, root, binding)
+	}
 }
 
 // askToStop asks a person once whether an agent that runs may be stopped and its
