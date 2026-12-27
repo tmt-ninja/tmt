@@ -1,8 +1,10 @@
 package ops
 
 import (
+	"math"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -20,11 +22,14 @@ const (
 	recoveryJobSave
 	recoveryJobRemove
 	recoveryJobRestore
+	recoveryJobTeam
 )
 
 type recoveryJob struct {
 	kind recoveryJobKind
-	// store is nil only for the first listing: Core names the store.
+	// Combined restore does not select an individual store.
+	host       string
+	plan       *teamPlan
 	store      *recoveryStore
 	name       *string
 	digest     string
@@ -33,11 +38,27 @@ type recoveryJob struct {
 	members    []recoveryMember
 }
 
+func (j recoveryJob) restoreCommand() bool {
+	return j.kind == recoveryJobRestore || j.kind == recoveryJobTeam
+}
+
 func (j recoveryJob) writes() bool {
-	return j.kind == recoveryJobSave || j.kind == recoveryJobRemove || j.kind == recoveryJobRestore
+	return j.kind == recoveryJobSave || j.kind == recoveryJobRemove || j.kind == recoveryJobRestore || j.plan != nil
 }
 
 func (j recoveryJob) argv() []string {
+	if j.kind == recoveryJobTeam {
+		argv := []string{"workspace", "restore"}
+		if j.plan == nil {
+			argv = append(argv, "--plan")
+		} else {
+			argv = append(argv, "--expect", j.plan.digest)
+		}
+		if j.host != "" {
+			argv = append(argv, "--host", j.host)
+		}
+		return argv
+	}
 	argv := []string{"workspace", [...]string{"ls", "show", "save", "rm", "restore"}[j.kind]}
 	if j.store != nil {
 		if j.store.builtin {
@@ -61,8 +82,9 @@ func (j recoveryJob) argv() []string {
 }
 
 type recoveryTask struct {
-	serial uint64
-	job    recoveryJob
+	dropped atomic.Bool
+	serial  uint64
+	job     recoveryJob
 }
 
 // recoveryOutcome is one finished job's decoded answer.
@@ -72,6 +94,7 @@ type recoveryOutcome struct {
 	saved     *recoverySummary
 	removed   bool
 	restored  *recoveryRestore
+	team      *teamPlan
 }
 
 func recoveryInvalid() *SquadError {
@@ -91,21 +114,22 @@ func uniqueRecoveryIDs(ids []string) bool {
 
 // runRecoveryJob is load.rs execute.
 func runRecoveryJob(core *Core, job recoveryJob) (*recoveryOutcome, *SquadError) {
+	return runRecoveryWithin(core, job, coreTimeout)
+}
+
+func runRecoveryWithin(core *Core, job recoveryJob, within time.Duration) (*recoveryOutcome, *SquadError) {
 	var value any
 	success := true
-	if job.kind == recoveryJobRestore {
-		// Allow time for reporting after Core's 30s layout or 2m member budget.
-		within := 60 * time.Second
-		if job.store.builtin {
-			within = 150 * time.Second
-		}
-		document, ok, err := core.JSONFinished(job.argv(), within)
+	if job.restoreCommand() && job.writes() {
+		// Only a submitted restore has no overall budget. Retain the board's
+		// shutdown cancellation and byte limits even for a large team.
+		document, ok, err := core.JSONFinished(job.argv(), math.MaxInt64)
 		if err != nil {
 			return nil, err
 		}
 		value, success = document, ok
 	} else {
-		document, err := core.JSON(job.argv()...)
+		document, err := core.JSONWithin(job.argv(), within)
 		if err != nil {
 			return nil, err
 		}
@@ -128,6 +152,8 @@ func runRecoveryJob(core *Core, job recoveryJob) (*recoveryOutcome, *SquadError)
 		return builtinRecovery(document, job, success)
 	}
 	switch job.kind {
+	case recoveryJobTeam:
+		return decodeTeamPlan(document, job, success)
 	case recoveryJobList:
 		inventory := decodeRecoveryInventory(document)
 		host, _ := Str(document.Get("host"))
@@ -245,7 +271,10 @@ func (c *recoveryController) issue(job recoveryJob) *recoveryTask {
 	c.serial++
 	task := &recoveryTask{serial: c.serial, job: job}
 	c.task, c.failure = task, nil
-	c.pending = [...]string{"read", "read", "save", "remove", "restore"}[job.kind]
+	c.pending = [...]string{"read", "read", "save", "remove", "restore", "read"}[job.kind]
+	if job.plan != nil {
+		c.pending = "restore"
+	}
 	c.invalidate()
 	return task
 }
@@ -264,7 +293,12 @@ func (c *recoveryController) refresh() *recoveryTask {
 	return c.read(recoveryJob{kind: recoveryJobList, store: c.store})
 }
 
-func (c *recoveryController) invalidate() { c.readable = false }
+func (c *recoveryController) invalidate() {
+	c.readable = false
+	if c.team != nil {
+		c.team.hits = tui.DialogHits{}
+	}
+}
 
 // listed takes an inventory read and selects the kept or first snapshot.
 func (c *recoveryController) listed(inventory recoveryInventory) *recoveryTask {
@@ -287,14 +321,12 @@ func (c *recoveryController) listed(inventory recoveryInventory) *recoveryTask {
 		return c.selectSnapshot(*id)
 	}
 	c.selected = nil
-	switch {
-	case !store.builtin:
-		c.notice = "No snapshots. A successful Core capture is needed before Save latest capture."
-	case len(c.socketStores) > 0:
-		c.notice = "No built-in member snapshots. tmux workspace snapshots exist; run tmt workspace ls --socket " + ShellWord(c.socketStores[0]) + " or open Ops inside that tmux server."
-	default:
-		c.notice = "No built-in member snapshots yet. Members started with tmt run on the built-in host are recorded automatically."
+	c.notice = "No snapshots here. Choose Restore team to check all hosts."
+	if len(c.socketStores) > 0 {
+		c.notice += " For individual tmux snapshots, run tmt workspace ls --socket " + ShellWord(c.socketStores[0]) + "."
 	}
+	c.list.reconcile(c.listRows())
+	c.list.list.Select("team")
 	return nil
 }
 
@@ -364,6 +396,12 @@ func (c *recoveryController) close() {
 
 func (c *recoveryController) open() *recoveryTask {
 	c.active = true
+	if c.team != nil {
+		if c.task == nil && c.team.stage != teamResults && c.team.plan == nil && c.team.readError == "" {
+			return c.read(recoveryJob{kind: recoveryJobTeam, host: c.team.host})
+		}
+		return nil
+	}
 	// A report survives closing its view. Reopening never replays the write.
 	if c.restored != nil || c.unknown != nil {
 		c.screen, c.detailPage, c.formFocus = recoveryResults, 0, true
@@ -406,7 +444,7 @@ func (c *recoveryController) loaded(task *recoveryTask, outcome *recoveryOutcome
 		return nil
 	}
 	c.task, c.pending = nil, ""
-	if !c.active && !task.job.writes() {
+	if !c.active && c.team == nil && !task.job.writes() {
 		c.requestedRead = nil
 		c.invalidate()
 		return nil
@@ -418,6 +456,8 @@ func (c *recoveryController) loaded(task *recoveryTask, outcome *recoveryOutcome
 	c.confirmation, c.failure = false, nil
 	c.invalidate()
 	switch {
+	case task.job.kind == recoveryJobTeam:
+		return c.teamLoaded(task.job, outcome, err)
 	case err != nil && task.job.kind == recoveryJobRestore:
 		guarded := err.Code == "WORKSPACE_SNAPSHOT_CHANGED" || err.Code == "WORKSPACE_SNAPSHOT_NOT_FOUND"
 		c.preview, c.details, c.detailPage = nil, nil, 0
@@ -478,6 +518,9 @@ func (c *recoveryController) choose(id string) *recoveryTask {
 	}
 	defer c.invalidate()
 	switch {
+	case id == "team" && c.screen == recoveryList && c.team == nil:
+		c.team = &teamRestore{}
+		return c.read(recoveryJob{kind: recoveryJobTeam})
 	case id == "close":
 		c.close()
 	case id == "refresh":
@@ -552,6 +595,9 @@ func (c *recoveryController) choose(id string) *recoveryTask {
 func (c *recoveryController) input(event tui.Event, now uint64) *recoveryTask {
 	if !c.active {
 		return nil
+	}
+	if c.team != nil {
+		return c.teamInput(event, now)
 	}
 	writing := c.task != nil && c.task.job.writes()
 	if event.Kind == tui.EventKey {
@@ -698,12 +744,16 @@ func (a *boardApp) recoveryRun(task *recoveryTask) {
 	if task == nil {
 		return
 	}
-	a.submit("", func(core *Core) func(a *boardApp) {
+	a.jobs = append(a.jobs, LaneJob{aside: task.job.restoreCommand(), work: func(core *Core) func(a *boardApp) {
+		if !task.job.writes() {
+			stop := core.stop
+			core = core.Cancellable(func() bool { return task.dropped.Load() || stop != nil && stop() })
+		}
 		outcome, err := runRecoveryJob(core, task.job)
 		return func(a *boardApp) {
 			if a.recovery != nil {
 				a.recoveryRun(a.recovery.loaded(task, outcome, err))
 			}
 		}
-	})
+	}})
 }
