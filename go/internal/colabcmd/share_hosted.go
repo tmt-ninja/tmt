@@ -505,8 +505,8 @@ func (c *command) accessHosted(ctx context.Context, w shares.Workspace, dir stri
 			return err
 		}
 		if w.Takes {
-			return c.say(object{"workspace": w.Name, "host": w.Host(), "state": hostedState(shares.Workspace{Closed: w.Closed}), "next": "tmt colab share hosted home " + w.Name},
-				"This computer shares at https://%[1]s now, and the other one cannot any more. The pages that were online there stay as they are. Now delete the other computer's service token in Cloudflare's dashboard. Then tmt colab share hosted home %[2]s takes those pages home, as new pages here.", w.Host(), w.Name)
+			return c.say(object{"workspace": w.Name, "host": w.Host(), "state": hostedState(shares.Workspace{Closed: w.Closed}), "next": "tmt page share hosted home " + w.Name},
+				"This computer shares at https://%[1]s now, and the other one cannot any more. The pages that were online there stay as they are. Now delete the other computer's service token in Cloudflare's dashboard. Then tmt page share hosted home %[2]s takes those pages home, as new pages here.", w.Host(), w.Name)
 		}
 		return c.say(object{"workspace": w.Name, "host": w.Host(), "state": "closed to others"}, "Changed at https://%s: strangers are turned away, and this computer gets in with its new token.", w.Host())
 	}
