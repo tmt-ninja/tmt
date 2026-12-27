@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "product": "page",
+  "channel": "alpha",
+  "version": "0.1.0-alpha.819",
+  "tag": "tmt-page-v0.1.0-alpha.819",
+  "sequence": 1,
+  "record": {
+    "url": "https://github.com/tmt-ninja/tmt/releases/download/tmt-page-v0.1.0-alpha.819/tmt-release-record.json",
+    "size": 1310,
+    "sha256": "2d0f1c4e8af6a1a7c005272ce735a02c1d3822f4e851b3886570c5d0dffd317a"
+  }
+}
