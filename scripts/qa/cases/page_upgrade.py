@@ -392,7 +392,7 @@ def install_herdr(w):
 
 
 def page820(w):
-    """An owner with four exact pins keeps the same page and paired devices across the rename."""
+    """An owner with only Colab pinned keeps the same page and paired devices across the rename."""
     if not hosted():
         raise NotTested('Disposable hosted runner only')
     core, remote, page = '5.0.0-alpha.1002', '0.1.0-alpha.503', '0.1.0-alpha.820'
@@ -505,6 +505,10 @@ def page820(w):
                 for prefix in ['/page/','/colab/p/','/p/']:
                     seen = browser('visit',device=device,address=origin+prefix+topic,theme=theme,words='Only inside 820',shot=f'{shots}/{device}-{theme}-topic.png' if prefix=='/colab/p/' else None)
                     w.check(seen.get('ok') and seen.get('path')=='/page/'+topic and 'Budget 820' in seen.get('body','') and 'Outside this topic' not in seen['body'] and 'Next section 820' not in seen['body'],f'{device} {theme} {prefix} topic opens alone',seen.get('error'))
+        for device in DEVICES:
+            result = browser('place',device=device,origin=origin,root=w.root,shot=f'{shots}/{device}-reload.png')
+            print('QA-417',device,result,flush=True)
+            w.check(result.get('ok'),f'{device} reload position, late pictures, fresh navigation, block, owner route and HTML',result.get('error'))
     finally:
         browser.close()
 
