@@ -39,6 +39,10 @@ for (const [width, height] of [
       await (await annotationInput(compose)).fill('Is **Monday** sure?');
       await compose.getByRole('button', { name: /^(Send|Comment)$/ }).click();
       await expect(discussionThread(page)).toContainText('Is Monday sure?');
+      const share = page.getByRole('button', { name: 'Share', exact: true });
+      const filter = page.getByLabel('Thread filter');
+      await expect(share).toBeVisible();
+      await expect(filter).toBeVisible();
       const { code } = cli('topic', 'archive', pageId, topic!);
 
       await page.setViewportSize({ width, height });
@@ -47,16 +51,21 @@ for (const [width, height] of [
       const notice = page.locator('.page-lifecycle-notice');
       await expect(notice).toContainText('is archived. You can read it here, not change it.');
       if (code) await expect(notice).toContainText(code);
-      const kept = page.getByText('We start on Monday.');
-      await expect(kept).toBeVisible();
+      const kept = page.locator(`[data-block-id="${words}"]`);
+      await expect(kept).toContainText('We start on Monday.');
       await kept.click();
       await expect(page.locator('[contenteditable="true"]')).toHaveCount(0);
+      // The serve shares no archived topic.
+      await expect(share).toHaveCount(0);
 
+      // Nothing of the record is read before Comments opens.
+      await expect(page.locator('.topic-record, .topic-record-note')).toHaveCount(0);
       await notice.getByRole('button', { name: 'Read its comments' }).click();
       const comments = commentsRegion(page);
       await expect(comments.locator('.comment-body')).toHaveText('Is Monday sure?');
       await expect(comments.locator('.comment-body strong')).toHaveText('Monday');
       await expect(comments.getByRole('textbox')).toHaveCount(0);
+      await expect(filter).toHaveCount(0);
       if (shots)
         for (const colorScheme of ['light', 'dark'] as const) {
           await page.emulateMedia({ colorScheme });

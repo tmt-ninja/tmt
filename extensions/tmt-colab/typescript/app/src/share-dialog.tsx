@@ -62,12 +62,15 @@ export function ShareDialog({
   port,
   pageId,
   title,
+  canShare = true,
   close,
   committed,
 }: {
   port: ManagementPort;
   pageId: string;
   title: string;
+  /** An archived topic can be deleted here, and shared with nobody (#9479). */
+  canShare?: boolean;
   close(): void;
   committed(operation: Pending['operation']): void;
 }) {
@@ -465,9 +468,9 @@ export function ShareDialog({
                 <p>Later joins receive the current key and up to 63 earlier keys.</p>
               )}
             </details>
-            {port.shares && <ShareSection port={port.shares} pageId={pageId} />}
-            {port.shares && paired}
-            {port.guests && <GuestSection port={port.guests} pageId={pageId} />}
+            {canShare && port.shares && <ShareSection port={port.shares} pageId={pageId} />}
+            {canShare && port.shares && paired}
+            {canShare && port.guests && <GuestSection port={port.guests} pageId={pageId} />}
             {port.storage && <StorageSection port={port.storage} pageId={pageId} title={title} />}
             <section aria-label="Page lifecycle">
               <h3>Retention and lifecycle</h3>
@@ -542,7 +545,7 @@ export function ShareDialog({
                 Delete page…
               </button>
             </section>
-            {!port.shares && paired}
+            {canShare && !port.shares && paired}
           </>
         )}
       </div>

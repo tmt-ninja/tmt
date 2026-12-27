@@ -8,18 +8,23 @@ import { topicRecord, type RecordThread } from './topic-record.js';
 
 /** The comments that an archived topic had, to read. There is nothing to answer, resolve or send. */
 export function TopicRecordPanel({
+  open,
   read,
   blockText,
 }: {
+  /** Comments is on screen. The panel is mounted before that, and reads nothing then. */
+  open: boolean;
   /** The record's file; absent when the topic had no comments. */
   read?(): Promise<Uint8Array>;
   blockText?(id: string): string | undefined;
 }) {
   const [threads, setThreads] = useState<readonly RecordThread[] | 'failed'>();
   const [tries, setTries] = useState(0);
+  const [opened, setOpened] = useState(open);
+  if (open && !opened) setOpened(true);
   const kept = !!read;
   useEffect(() => {
-    if (!read) return;
+    if (!read || !opened) return;
     let live = true;
     setThreads(undefined);
     read().then(
@@ -38,7 +43,8 @@ export function TopicRecordPanel({
     };
     // `read` is another function with each drawing of the page and reads the same file.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kept, tries]);
+  }, [kept, opened, tries]);
+  if (!opened) return null;
   if (!kept || (threads !== 'failed' && threads?.length === 0))
     return <p className="topic-record-note">{t.record.none}</p>;
   if (!threads)

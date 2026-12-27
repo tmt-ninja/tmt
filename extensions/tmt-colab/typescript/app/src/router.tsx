@@ -4095,6 +4095,7 @@ function OpenPage({
       canExport={!!snapshot.binding && !liveError && !archived}
       canManage={!!transport.management}
       elsewhere={transport.elsewhere}
+      canShare={!topicOf}
       canFiles={!!snapshot.binding?.files}
       canProjects={!!transport.management}
       canArchive={!!transport.management && !archived && !liveError}
@@ -4534,6 +4535,7 @@ function OpenPage({
         pageId={snapshot.id}
         title={view.title || snapshot.title}
         open={panel === 'manage'}
+        canShare={!topicOf}
         close={() => close()}
         changed={(operation) => {
           // Archive commits invalidate sync; verified read catch-up keeps this draft owner mounted.
@@ -5384,7 +5386,8 @@ function OpenPage({
                   ),
                 }
               : {
-                  caption: (
+                  // What an archived topic kept is one list: nothing to filter or go through.
+                  caption: topicOf ? undefined : (
                     <CommentsCaption
                       slots={commentsSlots}
                       discussed={discussedThread}
@@ -5411,6 +5414,8 @@ function OpenPage({
                   body: topicOf ? (
                     <div className="discussion-region" data-panel="comments">
                       <TopicRecordPanel
+                        key={snapshot.id}
+                        open={panel === 'comments'}
                         read={topicRecordRead}
                         blockText={(id) => {
                           const block = replyBlockScope?.blocks.get(id);
