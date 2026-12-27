@@ -474,6 +474,20 @@ it('reads and verifies archive through the same owner-readable page, without rel
     f.client.prepare(archived, { operation: 'page.archive', value: { pageId: v.page } }),
   ).rejects.toThrow();
 });
+it('reads the page of an archived topic, which the list names only to who asks for it (#9479)', async () => {
+  const f = await fixture();
+  serve(f);
+  const whole = fetch;
+  const asked: string[] = [];
+  vi.stubGlobal('fetch', async (url: URL) => {
+    asked.push(url.pathname.replace(/^.*\/api/, 'api'));
+    const list = await (await whole(url)).json();
+    if (!url.pathname.endsWith(`/with/${v.page}`)) list.pages = [];
+    return new Response(JSON.stringify(list));
+  });
+  expect((await f.client.read(v.page)).page.pageId).toBe(v.page);
+  expect(asked).toEqual(['api/pages', `api/pages/with/${v.page}`]);
+});
 it('freezes initiating context and verifies deletion using discovery plus another readable signed-log context', async () => {
   const f = await fixture(),
     other = { ...page, pageId: crypto.randomUUID() };

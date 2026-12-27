@@ -319,7 +319,7 @@ func TestBrowserPageNewCreatesOnceAndAttachesUnderItsParent(t *testing.T) {
 		t.Fatal("not attached", graph[id(1)])
 	}
 	// The list names the sub-page's parent and its place, for attach rules.
-	listed, err := f.listed(t.Context())
+	listed, err := f.listed(t.Context(), "")
 	must(t, err)
 	parented := false
 	for _, p := range listed.Pages {

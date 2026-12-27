@@ -843,23 +843,33 @@ func readBindingEntries(tx ports.StoreTx) ([]bindingEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	operations, err := readOperations(tx)
+	if err != nil {
+		return nil, bindingFailure("IDENTITY_ERROR", "Could not read member operations.", 1)
+	}
 	byIdentity := make(map[core.IdentityID]*core.Binding, len(bindings))
 	for _, binding := range bindings {
 		byIdentity[binding.IdentityID] = &binding
 	}
 	entries := make([]bindingEntry, 0, len(identities))
 	for _, identity := range identities {
-		entries = append(entries, bindingEntry{identity: &identity, binding: byIdentity[identity.ID]})
+		entry := bindingEntry{identity: &identity, binding: byIdentity[identity.ID]}
+		if operation, ok := operations[identity.ID]; ok {
+			entry.operation = &operation
+		}
+		entries = append(entries, entry)
 	}
 	return entries, nil
 }
 
 type listedBinding struct {
 	reconciledBinding
-	display      *core.RuntimeDisplay
-	learning     *core.SessionLearningDisplay
-	preferred    *core.DriverName
-	operation    *core.MemberOperation
+	display   *core.RuntimeDisplay
+	learning  *core.SessionLearningDisplay
+	preferred *core.DriverName
+	operation *core.MemberOperation
+	// unseen: bound to another place since the terminals were looked at.
+	unseen       bool
 	headless     bool
 	questionLost bool
 	starting     *core.ProcessIncarnation
@@ -1102,6 +1112,11 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			if operation, ok := operations[row.entry.identity.ID]; ok {
 				listed.operation = &operation
 			}
+			if row.entry.binding != nil && row.state == core.BindingUnknown && !sameBindingEntryForCLI(prior, entry) {
+				// This row cannot show the new place, so it does not say that the
+				// operation which led there is done (#9620).
+				listed.unseen, listed.operation = true, prior.operation
+			}
 			if row.state == core.BindingActive {
 				listed.learning, err = readBindingLearning(tx.Bindings(), row.entry.binding, now)
 				if err != nil {
@@ -1167,8 +1182,12 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		}
 		row.headless = entry.headless
 		row.questionLost = entry.questionLost
-		row.operation = settledOperation(ctx, b.store, restartView{identity: *entry.entry.identity, binding: entry.entry.binding,
-			display: entry.display, operation: entry.operation})
+		if entry.unseen && entry.operation != nil {
+			row.operation = projectOperation(*entry.operation)
+		} else {
+			row.operation = settledOperation(ctx, b.store, restartView{identity: *entry.entry.identity, binding: entry.entry.binding,
+				display: entry.display, operation: entry.operation})
+		}
 		rows = append(rows, row)
 	}
 	b.runnerActivity(ctx, rows)
@@ -1495,10 +1514,20 @@ func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 	case mark == clistyle.MarkRunning && p.headless:
 		table.AddNote("headless"+p.waitNote(), cells...)
 	case mark == clistyle.MarkRunning && p.driverSupport == "basic":
-		table.AddNote("basic", cells...)
+		table.AddNote(strings.TrimSuffix("basic, "+p.otherHost(), ", "), cells...)
+	case mark == clistyle.MarkRunning && p.otherHost() != "":
+		table.AddNote(p.otherHost(), cells...)
 	default:
 		table.AddRow(cells...)
 	}
+}
+
+// otherHost names the host of a member that is not in tmux, or answers "".
+func (p bindingPresence) otherHost() string {
+	if p.binding == nil || p.binding.Server.Host == "tmux" {
+		return ""
+	}
+	return p.binding.Server.Host
 }
 
 func (b bindingCLI) listTarget(ctx context.Context, target, socket string) output.Report {
@@ -1513,7 +1542,10 @@ func (b bindingCLI) listTarget(ctx context.Context, target, socket string) outpu
 		if err != nil || asPane {
 			return err
 		}
-		entry, err = readBindingEntry(tx, target, targets)
+		if entry, err = readBindingEntry(tx, target, targets); err != nil || entry.identity == nil {
+			return err
+		}
+		entry.operation, err = readOperation(tx, entry.identity.ID)
 		return err
 	})
 	if err != nil {

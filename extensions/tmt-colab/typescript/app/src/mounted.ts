@@ -814,12 +814,16 @@ export async function mountedTransport(
         let bound = current;
         const read = (session = bound) =>
           owned(async () => {
-            const boot = await discover(
-              mount,
-              (space, owner) => verifyRegistration(session.registration, space, owner),
-              pageSignal,
-              { locate },
-            );
+            const list = (page?: string) =>
+              discover(
+                mount,
+                (space, owner) => verifyRegistration(session.registration, space, owner),
+                pageSignal,
+                { locate, page },
+              );
+            let boot = await list();
+            // An archived topic is a page that the list names only to who opens it (#9479).
+            if (!boot.pages.some((page) => page.pageId === id)) boot = await list(id);
             lastList = { boot, bound: session };
             kept.only(boot.pages);
             return boot;

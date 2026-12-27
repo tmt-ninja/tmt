@@ -45,7 +45,7 @@ func TestATeamPageWithAQuestionListsItsTeamAndWhatNeedsYou(t *testing.T) {
 		object{"op": "insert", "id": id(8), "type": "todo", "text": "Review the team tree"},
 		object{"op": "insert", "id": id(9), "type": "question", "text": "Should the team capture both themes?", "after": id(8), "props": object{"kind": "short", "state": "waiting", "description": "The lead decides this."}},
 	}}})
-	listed, err := f.listed(t.Context())
+	listed, err := f.listed(t.Context(), "")
 	must(t, err)
 	rows := map[string]struct {
 		Fields   map[string]any `json:"fields"`

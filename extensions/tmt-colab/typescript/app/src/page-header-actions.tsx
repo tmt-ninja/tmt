@@ -168,6 +168,7 @@ export function PageHeaderActions({
   canExport,
   canManage,
   elsewhere = false,
+  canShare = true,
   readOnly = false,
   canFiles,
   canProjects,
@@ -198,6 +199,8 @@ export function PageHeaderActions({
   canManage: boolean;
   /** A browser on another machine (#8762): what only the machine's own browser does is left out. */
   elsewhere?: boolean;
+  /** An archived topic can only be read, brought back or deleted (#9479). */
+  canShare?: boolean;
   canFiles: boolean;
   /** The viewer can set the page's projects (the picker is beside the title). */
   canProjects: boolean;
@@ -261,7 +264,8 @@ export function PageHeaderActions({
           ]
         : [];
   const offered = (item: BrowserMenuItem) =>
-    !elsewhere || !['share', 'manage', 'agents'].includes(item.key);
+    (canShare || item.key !== 'share') &&
+    (!elsewhere || !['share', 'manage', 'agents'].includes(item.key));
   const topicItems: BrowserMenuItem[] = [
     { key: 'open-page', label: text.topic.openPage, leadingIcon: <CornerDownRight /> },
     ...(canRename ? [{ key: 'rename', label: text.rename.item, leadingIcon: <PencilLine /> }] : []),
@@ -580,7 +584,7 @@ export function PageHeaderActions({
       }}
     >
       {tools && <TabPin />}
-      {tools && !topic && !elsewhere && canManage && (
+      {tools && !topic && !elsewhere && canManage && canShare && (
         <button
           type="button"
           className="page-share"

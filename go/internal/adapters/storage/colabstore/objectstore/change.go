@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"slices"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
@@ -14,6 +15,7 @@ import (
 const (
 	limit       = sharepage.HostedLimit
 	keptChanges = 200
+	keptBytes   = 1 << 20
 	// mostGone is how many old versions one step removes at most. The next steps
 	// and Clean remove the rest, so that every step stays affordable.
 	mostGone = 64
@@ -68,7 +70,9 @@ func (s *Store) Know(ctx context.Context, p *colabpage.Page, writer, device, gue
 
 func (s *Store) Save(ctx context.Context, p *colabpage.Page, steps []*colabpage.Step) error {
 	rev, left, over := p.Revision, p.Left, false
+	var changes []kept
 	err := s.run(ctx, p, func(t *tx) error {
+		changes = s.current.kept
 		for _, step := range steps {
 			if step.Change.Revision != rev+1 {
 				return colabpage.ErrNotOwner
@@ -90,6 +94,7 @@ func (s *Store) Save(ctx context.Context, p *colabpage.Page, steps []*colabpage.
 				}
 			}
 			t.rows(step)
+			changes = t.keepChange(step, changes)
 			over = t.keepVersions(step) || over
 			if err := t.measure(); err != nil {
 				return err
@@ -105,32 +110,55 @@ func (s *Store) Save(ctx context.Context, p *colabpage.Page, steps []*colabpage.
 		return nil
 	})
 	if err == nil {
-		p.Revision, p.Left, s.over = rev, left, over
+		p.Revision, p.Left, s.over, s.current.kept = rev, left, over, changes
 	}
 	return err
 }
 
 func (t *tx) rows(step *colabpage.Step) {
-	for id, raw := range step.Parts {
-		if raw == nil {
-			t.query("DELETE FROM parts WHERE id=?", id)
-			continue
-		}
-		t.query("INSERT INTO parts VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value,size=excluded.size", id, string(raw), t.partSize(id, raw))
-	}
+	t.put(step.Parts)
+	var count, bytes, held int
 	for id, v := range step.Trash {
+		for _, r := range t.query("DELETE FROM trash WHERE id=? RETURNING size,until=0", id) {
+			count--
+			bytes -= int(t.number(r[0]))
+			held -= int(t.number(r[1]))
+		}
 		if v == nil {
-			t.query("DELETE FROM trash WHERE id=?", id)
 			continue
 		}
-		t.query("INSERT OR REPLACE INTO trash VALUES(?,?,?,?)", id, v.Until, colabschema.TrashBytes(id, v.Value), t.encode(v))
+		size := colabschema.TrashBytes(id, v.Value)
+		t.query("INSERT INTO trash VALUES(?,?,?,?)", id, v.Until, size, t.encode(v))
+		count++
+		bytes += size
+		if v.Until == 0 {
+			held++
+		}
 	}
-	if c := step.Change; c.Value != nil {
-		t.query("INSERT INTO changes VALUES(?,?,?)", c.Revision, c.At, string(c.Value))
-		// Each turn reads all of them. A tab that missed more gets a snapshot on rejoin.
-		t.query("DELETE FROM changes WHERE revision<?", max(int64(step.KeepFrom), int64(c.Revision)-keptChanges+1))
-		t.query("DELETE FROM changes WHERE revision IN (SELECT revision FROM (SELECT revision,sum(length(CAST(value AS BLOB))) OVER (ORDER BY revision DESC) AS held FROM changes) WHERE held>?)", 1<<20)
+	t.trashed(count, bytes, held)
+}
+
+// keepChange stores a step's change and removes the oldest that are too many.
+// Each turn reads all of them. A tab that missed more gets a snapshot on rejoin.
+func (t *tx) keepChange(step *colabpage.Step, list []kept) []kept {
+	c := step.Change
+	if c.Value == nil {
+		return list
 	}
+	t.query("INSERT INTO changes VALUES(?,?,?)", c.Revision, c.At, string(c.Value))
+	list = append(slices.Clip(list), kept{c.Revision, len(c.Value)})
+	from, bytes := len(list), 0
+	for from > 0 {
+		k := list[from-1]
+		if bytes += k.bytes; bytes > keptBytes || k.revision < step.KeepFrom || k.revision+keptChanges <= c.Revision {
+			break
+		}
+		from--
+	}
+	if from > 0 {
+		t.query("DELETE FROM changes WHERE revision<=?", list[from-1].revision)
+	}
+	return list[from:]
 }
 
 // keepVersions stores a step's versions and removes the oldest that are too many.
@@ -195,15 +223,23 @@ func (t *tx) partSize(id string, raw []byte) int {
 }
 
 func (t *tx) measure() error {
-	rows := t.query("UPDATE page SET size=(SELECT coalesce(sum(size),0)+CASE WHEN count(*)>2 THEN 1 ELSE 2 END FROM parts) RETURNING size")
+	rows := t.query("UPDATE page SET size=(SELECT coalesce(sum(size),0)+CASE WHEN sum(blocks)>0 THEN 1 ELSE 2 END FROM packs) RETURNING size")
 	if len(rows) != 1 || t.number(rows[0][0]) > limit {
 		return ErrCapacity
 	}
 	return t.err
 }
 
+// trashed adds to what the page row knows of the trash, so that no edit reads
+// all of it.
+func (t *tx) trashed(count, bytes, held int) {
+	if count != 0 || bytes != 0 || held != 0 {
+		t.query("UPDATE page SET trash_count=trash_count+?,trash_bytes=trash_bytes+?,trash_held=trash_held+?", count, bytes, held)
+	}
+}
+
 func (t *tx) left() (out colabpage.Left) {
-	for _, r := range t.query("SELECT count(*),coalesce(sum(size),0),coalesce(max(until=0),0) FROM trash") {
+	for _, r := range t.query("SELECT trash_count,trash_bytes,trash_held>0 FROM page") {
 		out = colabpage.Left{Blocks: int(t.number(r[0])), Bytes: int(t.number(r[1])), Held: r[2] == "1"}
 	}
 	return
@@ -278,7 +314,9 @@ func (s *Store) Clean(ctx context.Context, now uint64) (more bool, err error) {
 			}
 			return
 		}
-		gone("DELETE FROM trash WHERE id IN (SELECT id FROM trash WHERE until>0 AND until<? LIMIT ?) RETURNING 0", int64(now))
+		// None of these is held.
+		trash := gone("DELETE FROM trash WHERE id IN (SELECT id FROM trash WHERE until>0 AND until<? LIMIT ?) RETURNING size", int64(now))
+		t.trashed(left-cleaned, -trash, 0)
 		gone("DELETE FROM changes WHERE revision IN (SELECT revision FROM changes WHERE at<? LIMIT ?) RETURNING 0", old)
 		gone("DELETE FROM writers WHERE id IN (SELECT id FROM writers WHERE at<? LIMIT ?) RETURNING 0", int64(now)-colabpage.WriterKeptFor)
 		bytes := gone("DELETE FROM versions WHERE (id,revision) IN (SELECT id,revision FROM versions WHERE at<? ORDER BY at LIMIT ?) RETURNING size", old)

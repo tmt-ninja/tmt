@@ -43,7 +43,7 @@ const (
 
 func (h templateHost) Observe(ctx context.Context) (core.ProcessIncarnation, map[string]bool, bool, error) {
 	if h.name == "tmux" {
-		live, err := h.liveTmux(ctx)
+		live, err := h.LiveTmux(ctx)
 		if err != nil {
 			return core.ProcessIncarnation{}, nil, false, err
 		}
@@ -63,8 +63,8 @@ func (h templateHost) Observe(ctx context.Context) (core.ProcessIncarnation, map
 	return seen.Server, panes, !seen.Truncated, nil
 }
 
-// liveTmux reads the tmux server to open in, which may not run yet.
-func (h templateHost) liveTmux(ctx context.Context) (*tmux.WorkspaceRestoreHost, error) {
+// LiveTmux reads the tmux server to open in, which may not run yet.
+func (h templateHost) LiveTmux(ctx context.Context) (*tmux.WorkspaceRestoreHost, error) {
 	client, err := newTmuxClient()
 	if err != nil {
 		return nil, err
@@ -144,7 +144,7 @@ func (h templateHost) StartAgain(ctx context.Context, pane, directory, command s
 	if h.name != "tmux" {
 		return false, nil
 	}
-	live, err := h.liveTmux(ctx)
+	live, err := h.LiveTmux(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -350,6 +350,7 @@ type workspaceOpenReport struct {
 	Status     string                 `json:"status"`
 	Panes      []workspace.OpenedPane `json:"panes"`
 	Failures   []string               `json:"failures"`
+	NotOpened  int                    `json:"notOpened,omitzero"`
 	Stopped    bool                   `json:"stopped,omitempty"`
 	Report     *string                `json:"report"`
 	told       bool
@@ -389,6 +390,9 @@ func (r workspaceOpenReport) Human(w io.Writer) error {
 		}
 	}
 	text.WriteString(".\n")
+	if r.NotOpened != 0 {
+		fmt.Fprintf(&text, "  Not opened: %s of %s, which a restore there would not open now either.\n", countedPlain(r.NotOpened), hostOrigin(r.From.Host, r.From.Socket))
+	}
 	if r.Host == r.From.Host && counts["started"]+counts["unconfirmed"] != 0 {
 		fmt.Fprintf(&text, "  %s\n", oldPanesText(r.Host))
 	}
@@ -496,6 +500,9 @@ func (app application) restoreEverybodyIn(ctx context.Context, root home.Root, i
 			return failure
 		}
 	}
+	if target != nil && name != "pty" {
+		app.lookClosed(ctx, root, &found)
+	}
 	if !interactive {
 		return app.restoreEverybody(ctx, root, inv, found, target, nil, stderr)
 	}
@@ -560,7 +567,7 @@ func (app application) openSource(ctx context.Context, root home.Root, inv invoc
 		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", "Nothing was restored: the workspace could not open in "+name+": "+err.Error(), 1)
 	}
 	report := workspaceOpenReport{Version: 1, Host: name, From: openSource{Host: source.Host, Socket: source.Socket},
-		Name: source.Name, Digest: source.Document.Digest, Status: "completed", Panes: result.Panes, Failures: result.Failures, told: source.Progress != nil, Stopped: ctx.Err() != nil}
+		Name: source.Name, Digest: source.Document.Digest, Status: "completed", Panes: result.Panes, Failures: result.Failures, NotOpened: source.NotOpened, told: source.Progress != nil, Stopped: ctx.Err() != nil}
 	if source.Document.Generation != nil {
 		report.Generation = &source.Document.Generation.ID
 	}

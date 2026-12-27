@@ -115,6 +115,61 @@ func TestHeadlessTerminalTakesNoInput(t *testing.T) {
 	}
 }
 
+// The way back keeps the terminal, but not what the headless agent wrote there:
+// it says that nobody can type, which is no longer so.
+func TestAProgramWithAScreenBeginsWithoutWhatAHeadlessOneShowed(t *testing.T) {
+	const line = "this terminal only shows"
+	words := func(say, host string) []string {
+		return []string{"/bin/sh", "-c", "printf '" + say + "\n'; exit 4", "run", "--host", host}
+	}
+	for _, tc := range []struct {
+		name, before, after string
+		kind                ptyprotocol.RelaunchKind
+		kept                bool
+	}{
+		{"back to a terminal", core.HeadlessHost, "pty", ptyprotocol.RelaunchResume, false},
+		{"to a shell", core.HeadlessHost, "pty", ptyprotocol.RelaunchShell, false},
+		{"headless again", core.HeadlessHost, core.HeadlessHost, ptyprotocol.RelaunchResume, true},
+		{"a terminal again", "pty", "pty", ptyprotocol.RelaunchResume, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			address, _ := launchControlFixture(t)
+			watcher, attached := connectMemberService(t, address), connectMemberService(t, address)
+			sendMemberFrame(t, watcher, ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientInput, Data: []byte("\r")})
+			waitRelaunchExit(t, watcher, 3)
+			waitRelaunchExit(t, attached, 3)
+			relaunch := func(kind ptyprotocol.RelaunchKind, program []string) []byte {
+				t.Helper()
+				if reply := memberControl(t, watcher, ptyprotocol.Control{Tag: ptyprotocol.ControlRelaunch, RelaunchKind: kind, Program: program}); !reply.Applied {
+					t.Fatalf("relaunch: %+v", reply)
+				}
+				waitRelaunchExit(t, watcher, 4)
+				return waitRelaunchExit(t, attached, 4)
+			}
+			relaunch(ptyprotocol.RelaunchResume, words(line, tc.before))
+			captured := func() string {
+				return memberControl(t, watcher, ptyprotocol.Control{Tag: ptyprotocol.ControlCapture}).Text
+			}
+			if text := captured(); !strings.Contains(text, line) {
+				t.Fatalf("before: %q", text)
+			}
+			// A start that fails changes nothing.
+			memberControl(t, watcher, ptyprotocol.Control{Tag: ptyprotocol.ControlRelaunch, RelaunchKind: tc.kind, Program: []string{"/nonexistent/program"}})
+			if text := captured(); !strings.Contains(text, line) {
+				t.Fatalf("after a failed start: %q", text)
+			}
+			output := relaunch(tc.kind, words("new program", tc.after))
+			if text := captured(); strings.Contains(text, line) != tc.kept || !strings.Contains(text, "new program") {
+				t.Fatalf("after: %q", text)
+			}
+			// Whoever was attached through the change has the same screen.
+			if cleared := strings.HasPrefix(string(output), string(clearRows(24))); cleared == tc.kept || !strings.HasSuffix(string(output), "new program\r\n") {
+				t.Fatalf("told the one attached: %q", output)
+			}
+		})
+	}
+}
+
 func TestHeadlessProgramReadsOnlyItsOwnOptions(t *testing.T) {
 	for _, tc := range []struct {
 		args string

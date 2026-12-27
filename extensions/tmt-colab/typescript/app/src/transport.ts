@@ -122,6 +122,7 @@ export interface PageSnapshot extends PageSummary {
   readonly ownerOnlyContent?: PageView['ownerOnlyContent'];
   readonly ownerOnlyWorkBundle?: PageView['ownerOnlyWorkBundle'];
   readonly convertedAt?: Projection['convertedAt'];
+  readonly topicOf?: Projection['topicOf'];
   /** The page's sub-pages and summary (`meta.work`); never on a dashboard. */
   readonly work?: Projection['work'];
   readonly pageState?: Projection['pageState'];

@@ -391,7 +391,8 @@ choice, starting a session or asking for consent. No selector, `--socket`,
   `headless`. Choosing `pty` explicitly gives it a terminal.
 - `starts` means eligible to start, `stays` keeps a running member where it is,
   and `missing` gives the `reason` and `nextStep` for a member left out.
-- `plainWindows` counts planned windows without a member. `total` counts all
+- `plainWindows` counts planned windows without a member. With `--host` it leaves out another
+  host's shells and commands that this restore would not open. `total` counts all
   listed members and `truncated` is false.
 
 Confirm with `tmt workspace restore --expect DIGEST --json [--host HOST]`
@@ -458,6 +459,10 @@ approved driver or publishes no [launch template](driver-protocol-v1.md#launch-t
   of the saved name, in the saved order and folder. Splits, sizes and window names are not
   recreated; saved rectangles and layouts are never read, so bad ones cannot fail the open. Nothing is typed
   into [a pane that is there already](#panes-that-outlive-a-restart).
+- **No shell opens twice in two hosts.** Without a named snapshot, `--host` brings another host's plain shells and TMT
+  commands along only where a restore without options would open them now. Those that are still open in their own host,
+  that a person closed there while its server ran on, or whose host does not run, stay closed. The list before the
+  question and `notOpened` in the document count them.
 - **Members** start through ordinary `tmt resume` in their new pane, and TMT commands with their
   recorded arguments. The folder, name and conversation rules are those of a full restore. Every
   restore starts only extensions again this way, as TMT records nothing else. A pane with another TMT
@@ -477,7 +482,7 @@ approved driver or publishes no [launch template](driver-protocol-v1.md#launch-t
   counts the plain shells and commands left out.
 
 The document is `{version, host, from: {host, socket?}, name, generation, digest, status, panes, failures,
-report}`. Each pane has `recorded`, `native`, `name`, `session`, `status` and `message`. `status` is
+notOpened?, report}`. Each pane has `recorded`, `native`, `name`, `session`, `status` and `message`. `status` is
 `started` ([seen running](#restore-authority) in its new pane), `unconfirmed` (not seen [in time](#time-and-interruption)),
 `relaunched`, `opened`, `skipped`, `needs_you` or `failed`. A `failed` member's `message` holds the reason that its start gave, on tmux too: while a restore runs,
 a `tmt resume` that ends without a running agent leaves its refusal in the private folder `restore-starting` of the data

@@ -1,8 +1,8 @@
 # Colab protocol v1
 
-**Status: proposed, not implemented.** Owner: tmt-colab-lead. This is the
-normative contract for the local-build-only colab pilot, not authorization to
-add dependencies, register a product, deploy a backend or execute agent work.
+**Status: in use, as TMT page.** Owner: tmt-gui-lead. This is the
+normative contract, not authorization to add dependencies, deploy a backend or
+execute agent work.
 The terms MUST, MUST NOT and SHOULD express implementation requirements.
 
 This document owns colab wire values, cryptography, membership, page state,
@@ -856,22 +856,14 @@ view removed. Both recoveries must preserve the space, page, revision and blocks
 ### Implemented mounted browser assets (#1253)
 
 The foreground executable selects optional `serve --app-dir <absolute directory>`
-first, then its embedded build, then the compile-time crate directory plus
-`../../typescript/app/dist`, canonicalized at startup. An invalid explicit
-selection or embedded inventory MUST fail with `COLAB_APP_UNAVAILABLE` before
-Colab state is created. A missing, unsafe or incomplete checkout default MUST
-still start the service with the owner build-hint placeholder.
+first, then its embedded build. An invalid explicit
+selection or embedded inventory MUST stop the start before Colab state is created.
 
-When supplied, build-time `TMT_COLAB_APP_DIR` MUST name an absolute complete Vite
-output directory. The build script requires `index.html`, `renderer.html`, `mockup-renderer.html`, `reader.html` and
-`THIRD-PARTY-NOTICES.txt`, and validates them with flat `assets/` files using
-the same names, media types, entry references and 128-file/16-MiB bounds as runtime
-admission. Directories and files MUST be real, and files nonempty and regular.
-Invalid supplied input MUST fail compilation. The generated embedded table uses
-snapshots in Cargo's output directory; source mutation after generation cannot
-change those bytes. Absent input generates no embedded assets and preserves local
-checkout fallback. Startup passes embedded bytes through the same inventory
-validation. Moving a binary with embedded assets requires no app directory, checkout, Node
+`go/scripts/build-colab.sh` takes the complete Vite output directory and embeds a
+copy of it. At startup the service requires `index.html`, `renderer.html`, `mockup-renderer.html`, `reader.html` and
+`THIRD-PARTY-NOTICES.txt`, and validates them with flat `assets/` files: at most 160
+files and 24 MiB together, for an embedded and an explicit app alike.
+Directories and files MUST be real, and files nonempty and regular. Moving a binary with embedded assets requires no app directory, checkout, Node
 or pnpm at runtime. There is no sibling app directory or data-root copy. Native release
 activation and its archive/install proofs remain owned by infra's #1418.
 
@@ -957,7 +949,7 @@ API routes and registered-owner `/sync` admission/transport are unchanged.
 
 App and reader chrome consume `@tmt/browser-ui/react`, `/static` and `/static.css`.
 Native guidance embeds the same checked `design/browser-ui/generated/static.css` at
-compile time, with Colab-owned host metrics and viewport styles. Cargo and installed
+compile time, with Colab-owned host metrics and viewport styles. Installed
 serving MUST NOT run Node or generate CSS. The same-origin `/assets/chrome.css` response
 uses `text/css; charset=utf-8`, including when the optional app build is absent. Shared
 presentation owns no routing, admission, page state or action/recovery capability.
@@ -4554,7 +4546,8 @@ For a browser the serve sets `by` to the name of its device, whatever the reques
   topic's page was deleted, and `COLAB_TOPIC_UNKNOWN`. Room for the files is looked at before the topic gets a page, also by
   `--check`. Files that a try listed which was cut off go when the next one does not need them.
 - **The topic's page** takes no edit, comment, file, lock, board or share (`COLAB_TOPIC_ARCHIVED`), and it is not archived itself.
-  It can be deleted. It counts toward the pages of the space, and no list names it. `topic_pages` in `space.db` says which
+  It takes no expiry, history mode or link either. It can be deleted, and its line then goes too. When the page of the line takes no
+  edit now, neither goes: `COLAB_SHARED`, `COLAB_PAGE_ARCHIVED` or `COLAB_TOPIC_LOCKED`. It counts toward the pages of the space, and no list names it. `topic_pages` in `space.db` says which
   pages these are, only so that a list need not open them; `meta.topicOf` is what counts.
 - **Whether it is archived** is said by the topic's page. `meta.topicOf` has `empty: true` on a page that an archive has just made
   and on one that the topic left. Bringing back a topic whose page is gone, when somebody else did so already, answers
@@ -4562,6 +4555,9 @@ For a browser the serve sets `by` to the name of its device, whatever the reques
 - **The list.** `topic ls` and `GET /api/topics` (an owner's browser) answer `{topics: [{topicId, pageId, code, title, pageTitle,
 pageGone}], unread}`, from the topics' own pages. A topic whose page or line was deleted is in it, one that is back is not.
   `unread` counts topics that cannot be read now. Deleting a page keeps its archived topics, and the question before it says so.
+- **Opening it.** `GET /api/pages` leaves the topic's page out; `GET /api/pages/with/<ID>` has it, for the
+  owner's browser that opens that page after it did not find it in the list. It is shown as an archived page is: only to be read, with **Bring back** and a link to its place.
+  In Comments stands the record, as text of the owner's serve: it has no reply, status or recipient, and nothing of it is signed.
 - **A block and a page can have the same ID**, which is new. Whatever is kept by an ID names its page as well: locks and threads
   are records of one page, files are listed by page, boards are stored by page and conversation, grants and links name a page, and
   work numbers have separate rows for a page and for a to-do, which a topic is not.
@@ -4594,9 +4590,7 @@ run [`block-text-merge-v1.json`](vectors/block-text-merge-v1.json).
   A hunk that only deletes is dropped whole. Both implementations take the mode as a fourth
   argument and run the second set, `mergesBoth`, of the same vector file; a generated set,
   [`block-text-merge-generated-v1.json`](vectors/block-text-merge-generated-v1.json), holds 500
-  seeded triples merged under both modes. The native test regenerates it and fails when the file
-  differs (`TMT_BLESS_VECTORS=1 cargo test -p tmt-colab merge_generated` rewrites it); the
-  TypeScript test must match it.
+  seeded triples merged under both modes. The Go and TypeScript tests must both match it.
 
 ### Dashboards (#3648)
 
@@ -8719,26 +8713,24 @@ outcome exits 1 with its code: `COLAB_STALE_BASE`, `COLAB_CAPACITY`, `COLAB_PAGE
 ### Capacity-triggered content history recovery
 
 A local native `tmt page patch`, `block batch` or `block text` whose otherwise admitted edit
-would exceed the 5,000,000-byte compressed page budget can request one recovery before
-any publication is frozen. The sole writer independently prepares the exact requested
-edit on the named revision and verifies this specific refusal. The page must be
+would exceed the 5,000,000-byte compressed page budget discards the page's old content
+history once, then prepares the same edit again on the smaller page. The page must be
 [eligible for collection](#content-collection-8101). A record of the retired cloud
 publication holds no history.
 Attachment and policy changes, browser edits, partial merges and every other limit use
 ordinary refusal.
 
 The isolated decoder rebuilds only the local writer's content, preserving Yjs clocks.
-Before retrying the exact edit it verifies the same source, blocks, metadata (including
-attachment references), and own discussion. After rechecking the head, cuts and store
-generation, one transaction stages a signed stream cut and the admitted edit, prunes only
-the covered content payloads, retains old receipt hashes and records the outcome and audit.
+It verifies that the rebuilt page shows the same content before it replaces anything. The discard
+is a transaction of its own that also records its time; the edit follows as an ordinary version 2
+write. If that write is then refused, the history stays discarded and the edit is not written.
 Recovery leaves the page identity, keys, membership and sharing/history policies intact.
-If the attempt cannot reduce history and fit the edit, or a fence moved, neither change
-commits. The owner sees the date of the last discard in a page notice. Dismissing it on
-this device leaves the dated record in About this page. The successful CLI
+If the page is not eligible or a discard would free nothing, the edit is refused with
+`COLAB_CAPACITY` and nothing changes. The owner sees the date of the last discard in a page
+notice. Dismissing it on this device leaves the dated record in About this page. The successful CLI
 receipt carries `historyReclaimedAtMs`, and human output says the history was discarded.
-Ordinary writes omit this field. Offline, the native writer runs the same preparation and
-transaction under the lifecycle lock. Running serve owns and serializes the live path.
+Ordinary writes omit this field. Without a running serve the command takes the same two
+steps itself; a running serve owns the discard and the write.
 
 **Block batches of commands.** With the page store on, a command without `--expected-revision` hands its
 batch to the running serve: POST `/.tmt/colab/local/page-edit`
@@ -9289,6 +9281,10 @@ not update it. Legacy and unrecorded results are null.
 
 ### Unreferenced attachments (#5284)
 
+**This clean-up does not run today (#9652):** no object is removed and no clock is recorded, so an
+`unusedAttachmentBytes` of 0 in the storage report is not a measurement. The rules below are what it
+has to keep once it runs.
+
 The serve's object-maintenance worker removes attachment objects that no retained reference reaches.
 It visits one page per minute, rotating through every page, and needs an established object channel
 at version 4 (`objects.list` and `objects.remove`); on an older Remote it records and removes nothing.
@@ -9413,25 +9409,6 @@ write requires complete native evidence with chainHash equal to SHA256(raw chain
 and envelope signatures under the supplied key. Chain issuer/certificate/local-keyring
 admission is performed by the native library adapter. Status is bounded 64 KiB original-ID lookup,
 with no write fields or new effect. Version 1 is rejected by these codecs alone.
-The same local POST admits `{version:3,intent,signature}` through the identical private
-Unix-socket fence. It rejects device-context, event and upgrade requests before parsing.
-The intent has `space`, `page`, `revision`, `operationId` and a closed `edit` variant: `html`
-with bounded `source`, original source SHA-256 `base` as 32 bytes, and display-only `publisher`,
-or `blocks` with bounded `ops` and display-only `agent`. HTML is at most 2 MiB, a block
-batch is at most 1 MiB and 256 operations, and the HTTP body stays under the reserved route's
-limit. The signature is canonical base64url Ed25519 under the server's root-local writer,
-covering the LP frame of `tmt-colab-local-recovery-intent-v3` and the canonical typed intent JSON.
-The replay digest is SHA-256 of that exact canonical intent, including scope, operation ID,
-base and edit. A success returns `{receipt,blocks}`; `blocks` is the ordinary block edit receipt
-or null for HTML. The response and saved outcome are each bounded by 128 KiB. An identical unexpired retry returns the saved result, and reuse of that ID
-with a different digest is invalid. This private protocol has no Remote, paired-device,
-forwarded or browser variant. Version 2 continues to use its frozen-packet protocol.
-
-At most 256 recovery outcomes per space remain queryable for 24 hours. Expiry and oldest-first
-receipt eviction leave page history and the page's audit timestamp alone. After a reply is lost,
-the caller can read its exact ID and digest from a local store snapshot; absence is unknown,
-so the client never resends, falls back to the offline writer, or reports success from a guess.
-
 No-op creates no job/ID/sequence; own/checkpoint/HTML/asset jobs are unsupported. Schema 6 scopes
 content outcomes in the existing globally unique owner_operations ledger without changing
 legacy rows. Terminal identities and exact outcome/digest/scope/identity bytes share the

@@ -489,8 +489,9 @@ Stop and report if the served step exceeds 90 seconds or the job 15 minutes
 ([rollout request](https://github.com/tmt-ninja/tmt/issues/3126#issuecomment-7899463861)).
 Real-binary acceptance runs on release cuts, weekly/manual runs and selected PRs.
 A PR selects it through the build closure of the Go programs the executables job builds and the
-acceptance roots in `ci-scope.mjs`. The closure comes from an offline `go list`; one that does not
-resolve every package of this repository keeps acceptance selected. Extension contract Markdown
+acceptance roots in `ci-scope.mjs`. The closure comes from an offline `go list` with online sharing's
+build tag; one that does not resolve every package of this repository keeps acceptance selected, and
+Code quality fails on it (`ci-scope.mjs check-acceptance-sources`). Extension contract Markdown
 under `contracts/` and the Design leaf's two READMEs do not select it: no executable embeds them
 and no acceptance spec reads them; skill Markdown is embedded and does. Go module files, the workspace manifest and unknown paths
 select every Pages browser job. Inside `.github/`, `contracts/`, `scripts/`, `typescript/scripts/` and
@@ -537,7 +538,8 @@ main CI run ends, so a busy main can add one CI run time to that limit, and dail
 workflow token dispatched raises no event when it ends, so the next main CI run follows it up. It
 stores nothing: the tested commits are read from the release-pinned runs, so a lost event loses no
 merge, and no run starts while one is in progress. While the newest finished full run is red, one
-issue names the pull requests since the last green one and the `colab` gate holds releases.
+issue names the pull requests since the last green one. The
+[Pages gate](main-cuts.md#publication-gates-and-recovery) determines which products it holds.
 [`colab-batch.mjs`](../../../../typescript/scripts/colab-batch.mjs) owns the decision.
 
 ## Gate-time budgets

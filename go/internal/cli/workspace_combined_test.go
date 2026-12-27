@@ -173,3 +173,24 @@ func TestCombinedRestoreDecisions(t *testing.T) {
 	}
 
 }
+
+// A shell of a host that does not run opens in no other host, and the preview
+// does not count it.
+func TestCombinedRestoreLeavesShellsOfAnotherHostClosed(t *testing.T) {
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	t.Setenv("HOME", world)
+	t.Setenv("TMT_HOME", filepath.Join(world, "native"))
+	t.Setenv(flavor.EnvHome, root.Dir)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
+	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_TMPDIR", world)
+	saveDriverWorkspace(t, root, filepath.Join(world, "rex.sock"), "both", "")
+	var out, diag bytes.Buffer
+	app := systemApplication()
+	var plan combinedPlan
+	if got := app.run(t.Context(), []string{"workspace", "restore", "--json", "--plan", "--host", "tmux"}, &out, &diag); got != 0 ||
+		json.Unmarshal(out.Bytes(), &plan) != nil || len(plan.Members) != 1 || plan.Members[0].To.Host != "tmux" || plan.PlainWindows != 0 {
+		t.Fatalf("exit %d: %s %s", got, &out, &diag)
+	}
+}

@@ -3,6 +3,7 @@ package line
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -269,11 +270,17 @@ func TestAPingKeepsAQuietLine(t *testing.T) {
 	o := s.line(t)
 	o.next(t)
 	o.say(t, websocket.MessageText, welcome)
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	defer cancel()
-	_, raw, err := o.Read(ctx)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("the Mac sent %q in a quiet line: %v", raw, err)
+	// The read has no time limit of its own: the library ends one by closing the
+	// connection, and in the middle of a ping it then reports that, not the limit (#9649).
+	ended := make(chan string, 1)
+	go func() {
+		_, raw, err := o.Read(t.Context())
+		ended <- fmt.Sprintf("%q: %v", raw, err)
+	}()
+	select {
+	case got := <-ended:
+		t.Fatalf("the Mac sent %s in a quiet line", got)
+	case <-time.After(300 * time.Millisecond):
 	}
 	if n := s.pings.Load(); n < 3 {
 		t.Errorf("%d pings", n)

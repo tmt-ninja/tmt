@@ -182,9 +182,9 @@ the [main-cut reference](.agents/skills/tmt-release/references/main-cuts.md#cut-
 
 Build-time version injection belongs to the [main-cut reference](.agents/skills/tmt-release/references/main-cuts.md#cut-and-source-tooling).
 
-Notes, migration comparison and breaking authorization share the newest published
-ancestor. Drafts never advance published evidence. Tags become immutable after all gates
-pass; only the CLI converges latest to its highest publication.
+Notes, migration comparison and breaking authorization share the newest published ancestor.
+Trusted main scopes Pages failures only from complete acceptance evidence bound to the cut, run and attempt.
+Drafts never advance published evidence. Tags become immutable after all gates pass. Only CLI converges latest to its highest publication.
 
 The [release skill](.agents/skills/tmt-release/SKILL.md#main-cut-authorization) owns publication authorization and product activation; the [main-cut reference](.agents/skills/tmt-release/references/main-cuts.md#publication-gates-and-recovery) owns gates and recovery.
 

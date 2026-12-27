@@ -18,8 +18,10 @@ export {
   StructuredRevertDialog,
 } from './structured-conversion-dialog.js';
 export { ArchivedTopicsList } from './archived-topics-list.js';
+export { TopicRecordPanel } from './topic-record-panel.js';
 export { readArchivedTopics, topicArchive } from './topic-archive.js';
 // The export panel says that it prepares a copy while these load.
 export { prepareExport } from './export.js';
 export { gatherAttachments } from './export-attachments.js';
 export { standaloneRequest } from './export-runtime.js';
+export { TopicArchiving } from './topic-archive-dialog.js';

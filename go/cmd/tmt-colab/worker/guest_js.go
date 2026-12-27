@@ -30,6 +30,16 @@ func (t *turn) guest(op string) error {
 	case "download":
 		return t.file(true)
 	}
+	var f sharepage.GuestFrame
+	if op == "socket" {
+		// The grant is the author on every device, by the name that came with it.
+		if json.Unmarshal([]byte(t.text("body")), &f, json.RejectUnknownMembers(true)) != nil || f.Name != "" {
+			return sharepage.ErrInvalid
+		}
+		if f.Type != "page-join" { // that one names its writer itself
+			t.store.Only(t.text("writer"))
+		}
+	}
 	p, err := t.service.Page(t, t.id)
 	if err != nil {
 		return err
@@ -53,7 +63,7 @@ func (t *turn) guest(op string) error {
 		size, _ := strconv.Atoi(d.PlaintextBytes)
 		t.answer(object{"id": d.AttachmentID, "name": d.Filename, "bytes": size})
 	case "socket":
-		if err = t.frame(p); err != nil {
+		if err = t.frame(p, f); err != nil {
 			return err
 		}
 	}
@@ -77,7 +87,7 @@ func (t *turn) guest(op string) error {
 
 // row is what the list of all pages shows of this one. It leaves the text unread.
 func (t *turn) row() error {
-	raw, err := t.store.Part(t, "meta")
+	raw, err := t.store.Meta(t)
 	if err != nil {
 		return err
 	}
@@ -99,13 +109,8 @@ func (t *turn) row() error {
 	return nil
 }
 
-func (t *turn) frame(p *pageowner.Page) error {
+func (t *turn) frame(p *pageowner.Page, f sharepage.GuestFrame) error {
 	a := t.address
-	var f sharepage.GuestFrame
-	// The grant is the author on every device, by the name that came with it.
-	if json.Unmarshal([]byte(t.text("body")), &f, json.RejectUnknownMembers(true)) != nil || f.Name != "" {
-		return sharepage.ErrInvalid
-	}
 	if !a.Edit && f.Type != "page-join" {
 		return pageops.ErrViewOnly
 	}

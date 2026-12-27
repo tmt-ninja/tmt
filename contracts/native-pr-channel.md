@@ -94,10 +94,11 @@ The internal, model-free `__native-schema --source-sha <40 lowercase hex> --json
 prints one compact UTF-8 JSON application-schema v1 object followed by newline,
 with empty stderr on success. It needs no database, configuration initialization,
 network or credentials. The version comes from the compiled typed migration
-owner. The complete declared source closure includes migrations.rs, every SQL
-input of that table, migrations/host_names.rs and schema/006_indexes.sql. Paths
-and hashes come from compiled bytes, not files beside the caller. Adding/changing
-migration inputs must update this closure and its completeness controls together.
+owner. The complete declared source closure includes every migration SQL file, the
+baseline SQL and each source file that owns the migration table, its names and
+rebuilds, the baseline, the hook-queue schema or this closure. Paths and hashes
+come from compiled bytes, not files beside the caller. Adding/changing migration
+inputs must update this closure and its completeness controls together.
 
 The source-sha argument is descriptive, never evidence of which commit compiled
 the executable. The unprivileged preparation owner invokes the exact prepared

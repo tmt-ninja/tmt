@@ -654,6 +654,8 @@ func (b bindingCLI) recordedProbe(ctx context.Context, recorded core.Binding) co
 type bindingEntry struct {
 	identity *core.Identity
 	binding  *core.Binding
+	// operation is there for a listing, from the same read.
+	operation *core.MemberOperation
 	// ownsCreation: this bind passed the preflight, so a failure after it
 	// must settle what native's creation left (settleCreation). It is true
 	// for a repeated bind too, so it is NOT native BindResult.created; that

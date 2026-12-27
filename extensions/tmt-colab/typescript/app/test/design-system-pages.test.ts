@@ -971,7 +971,11 @@ describe('template, publish and the renderer source', () => {
     const button = pages.get(buttonId)!;
     expect(button.source).toContain(`content="${pin}">`);
     expect(button.source).toContain('<acme-button variant="outline">');
-    expect(readBlock(button.source, 'component')).toMatchObject({ tag: 'button' });
+    const block = readBlock<Record<string, unknown>>(button.source, 'component')!;
+    expect(block).toMatchObject({ tag: 'button' });
+    // The editable example and its notes live only in the page HTML.
+    expect(Object.keys(block)).not.toContain('examples');
+    expect(Object.keys(block)).not.toContain('notes');
     for (const id of [rootId, buttonId]) expect(pages.get(id)!.projects).toEqual([DESIGN_PROJECT]);
     // The renderer reads the release attachment and the bundle verifies against its pin.
     const bundle = await pageDesignSystems(transport).release(rootId, {

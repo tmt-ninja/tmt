@@ -163,6 +163,9 @@ func memberLaunchArguments(inv invocation, resume bool, name, host string) []str
 		if inv.has("move") || inv.has("driver") {
 			args = append(args, "--move")
 		}
+		if inv.has("now") {
+			args = append(args, "--now")
+		}
 		for _, option := range []string{"retry", "new"} {
 			if inv.has(option) {
 				args = append(args, "--"+option)

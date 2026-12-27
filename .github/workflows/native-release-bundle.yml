@@ -286,12 +286,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
-      # Pages and finish use only Node built-ins and checked-in modules.
+      # No workspace install. Reading a red shard also uses Python's standard ZIP reader.
       - uses: ./.github/actions/setup-node-toolchain
         with:
           node-version: 26.15.1
-      # The alpha gate (#6938 CI step 1): the Pages dispatch for this cut passed,
-      # on its first attempt or the one rerun a tracked flake gets. `finish` holds on its verdict.
+      # Only identified acceptance failures can be out of scope for this product.
       - name: Read the Pages browser dispatch for the release commit
         id: page
         if: needs.gates.outputs.skip != 'page'

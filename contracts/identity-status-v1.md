@@ -186,6 +186,8 @@ While something is being done to a member, or its last result still stands, its
 | `failed`    | it ended without its result; `reason` says why                   |
 
 A `done` operation has a `reason` only when the agent came back in another pane; it names both.
+A listing never shows an operation that is newer than the place in the same row: one that ends
+while the list is read stays `starting` there, and the next listing has both.
 
 `driver` is the agent afterwards and `from` the one before. `model` and `effort` are present
 only when they were asked to change; `fresh: true` marks a new conversation from the notes.
@@ -270,6 +272,7 @@ request stays queued and Digest keeps holding its items.
 
 ## List pane location
 
+Human `tmt ls` names the host of a running member that is not in tmux: `rex`, `herdr`, `pty` or `headless`.
 Collection `tmt ls --json` identity rows with a live pane optionally include
 `location`, and the `pane` document of `tmt ls <target>` carries the same object:
 `{"host": "tmux", "session": "work", "window": "2"}`. `host` is the host token

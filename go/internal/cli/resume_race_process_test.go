@@ -142,7 +142,7 @@ func raceNeverStops(t *testing.T, w *restartWorld) {
 	}
 	// The same one step later, after its first look.
 	effect := effectNotLaunched
-	if _, failure := (application{}).moveBinding(context.WithoutCancel(w.ctx), bindings, store, target, *ended, &effect, nil); failure == nil ||
+	if _, failure := (application{}).moveBinding(context.WithoutCancel(w.ctx), bindings, store, target, *ended, &effect, nil, nil); failure == nil ||
 		failure.Status != 5 || effect != effectNotLaunched {
 		t.Errorf("moved %v, effect %v", failure, effect)
 	}

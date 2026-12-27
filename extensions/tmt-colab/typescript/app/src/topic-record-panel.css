@@ -1,0 +1,33 @@
+/* The comments of an archived topic: read like a thread, without anything to press. */
+.topic-record,
+.topic-record-note {
+  padding-inline: var(--tmt-ui-space-m);
+}
+.topic-record .topic-record-note {
+  padding-inline: 0;
+}
+.topic-record-note,
+.topic-record-about {
+  color: var(--tmt-ui-color-secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.topic-record ol {
+  display: grid;
+  gap: var(--tmt-ui-space-l);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.topic-record-about {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0 0 6px;
+}
+.topic-record-about q {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}

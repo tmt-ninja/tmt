@@ -121,6 +121,9 @@ func (app application) combinedWorkspace(ctx context.Context, root home.Root, in
 			target = &hosts[idx]
 		}
 	}
+	if target != nil && target.name != "pty" {
+		reader.lookClosed(ctx, root, &found)
+	}
 	found = found.arranged(ctx, target)
 	inv.json = true // The form never grants consent for missing options.
 	plan, failure := reader.restorePreview(ctx, root, inv, found, hosts, unusable, target)

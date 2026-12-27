@@ -52,13 +52,14 @@ func (s *Server) rememberDisplay(id string, row pageDisplay) {
 
 // List misses use only a verified fold at the listed revision. Never wait
 // behind an admitted edit for optional display data or omit a catalog row
-// to make room for a title.
-func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
+// to make room for a title. An archived topic's page is in the list only for who
+// opens it.
+func (s *Server) listed(ctx context.Context, open string) (*colabstore.Catalog, error) {
 	c, err := s.Catalog(ctx)
 	if err != nil {
 		return nil, err
 	}
-	c.WithoutTopics()
+	c.WithoutTopics(open)
 	order := make([]int, 0, len(c.Pages))
 	for i, p := range c.Pages {
 		if !p.Archived {

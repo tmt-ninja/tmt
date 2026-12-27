@@ -3,11 +3,17 @@ package cli
 import (
 	"context"
 	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -43,5 +49,30 @@ func TestBuiltInEndpointFailureIsTheHostErrorsText(t *testing.T) {
 				t.Fatalf("failure = %+v (suggestion %q), want %+v", got, got.Suggestion, tc.want)
 			}
 		})
+	}
+}
+
+func TestTalkBeforeRestore(t *testing.T) {
+	root := home.Root{Dir: t.TempDir()}
+	dir := filepath.Join(root.Dir, "pty")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(dir, "p.sock")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener.SetUnlinkOnClose(false)
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(socket, 0600); err != nil {
+		t.Fatal(err)
+	}
+	bound := &core.Binding{ID: "binding", PaneID: "p", PanePID: 1, Server: core.ServerEvidence{Host: "pty", ID: "supervisor", PID: 1, Socket: socket}}
+	active, contested, failed := application{}.resolveTalkRecipient(t.Context(), root, "worker", core.Identity{Name: "worker", Lifetime: core.LifetimeSaved}, bound)
+	if active != nil || contested != nil || failed == nil || failed.Code != "RECONCILIATION_FAILED" || !strings.Contains(failed.Message, flavor.Binary+" workspace restore") || !strings.Contains(failed.Message, "Nothing was sent") || strings.Contains(failed.Message, "os error") {
+		t.Fatalf("before restore: %+v", failed)
 	}
 }

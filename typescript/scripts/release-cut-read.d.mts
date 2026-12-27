@@ -30,18 +30,34 @@ export function readCutMetadata(
     body?: string;
     target_commitish?: string;
     published_at?: string | null;
+    holdGate?: string;
     assets: { name: string }[];
   }[];
 };
 
-export function readReleaseCatalog(input: { repository: string; token?: string; sleep?: (milliseconds: number) => void }, execute?: Parameters<typeof readCutMetadata>[1]): ReturnType<typeof readCutMetadata>['releases'];
+export function readReleaseCatalog(
+  input: { repository: string; token?: string; sleep?: (milliseconds: number) => void },
+  execute?: Parameters<typeof readCutMetadata>[1]
+): ReturnType<typeof readCutMetadata>['releases'];
 
-export function createReleaseReader(input: { repository: string; retryReads?: boolean; token?: string; sleep?: (milliseconds: number) => void }, execute?: Parameters<typeof readCutMetadata>[1]): {
+export function createReleaseReader(
+  input: {
+    repository: string;
+    retryReads?: boolean;
+    token?: string;
+    sleep?: (milliseconds: number) => void;
+  },
+  execute?: Parameters<typeof readCutMetadata>[1]
+): {
   byTag(tag: string): ReleaseDetails | null;
   byId(id: number): ReleaseDetails;
 };
 
 export interface ReleaseDetails extends ReleaseObject {
   readonly id: number;
-  readonly assets: readonly { readonly id: number; readonly name: string; readonly digest?: string | null }[];
+  readonly assets: readonly {
+    readonly id: number;
+    readonly name: string;
+    readonly digest?: string | null;
+  }[];
 }

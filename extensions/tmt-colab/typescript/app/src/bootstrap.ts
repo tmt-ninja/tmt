@@ -500,15 +500,16 @@ export function mountUrl(): URL {
 /** Owner-only paired mount discovery is the sole TOFU exception. Later discovery
  * must match the durable origin/mount pin and fragment, with no silent re-pin. It also keeps the
  * document's location canonical for Colab's own routes; a caller whose document belongs to another
- * module (`locate: false`, the global search) neither reads nor writes the location. */
+ * module (`locate: false`, the global search) neither reads nor writes the location. The list leaves out
+ * the pages of archived topics, except the one that is to be opened (`page`, #9479). */
 export async function discover(
   mount: URL,
   verify?: (space: string, owner: Uint8Array) => Promise<unknown>,
   signal?: AbortSignal,
-  { locate = true }: { locate?: boolean } = {},
+  { locate = true, page }: { locate?: boolean; page?: string } = {},
 ): Promise<Bootstrap> {
   const value = await jsonResponse(
-    await fetch(new URL('api/pages', mount), {
+    await fetch(new URL(page ? `api/pages/with/${page}` : 'api/pages', mount), {
       signal: signal
         ? AbortSignal.any([signal, AbortSignal.timeout(10_000)])
         : AbortSignal.timeout(10_000),

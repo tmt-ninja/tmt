@@ -219,7 +219,11 @@ func observeCallerSessionCandidate(ctx context.Context, runner ports.Process, ca
 			break
 		}
 	}
-	refusals.Remember(key, layer, discovery.nowMs)
+	// Time that ran out says something about the moment, not about the caller:
+	// the next command tries again.
+	if layer != "budget" {
+		refusals.Remember(key, layer, discovery.nowMs)
+	}
 	return layer
 }
 

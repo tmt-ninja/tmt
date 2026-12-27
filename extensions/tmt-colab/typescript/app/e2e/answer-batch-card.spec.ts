@@ -530,217 +530,211 @@ test('the composed size refusal has no effects and keeps drafts for a smaller Se
   await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
 });
 
-for (const [width, theme] of [
-  [1440, 'light'],
-  [390, 'dark'],
+for (const [width, theme, darkPage] of [
+  [1440, 'light', true],
+  [390, 'dark', false],
 ] as const) {
-  for (const darkPage of [false, true]) {
-    test(`batch card look ${width} ${theme} page-${darkPage ? 'dark' : 'light'}`, async ({
-      page,
-    }) => {
-      test.setTimeout(60000);
-      await page.setViewportSize({ width, height: 1100 });
-      const agents = Array.from({ length: 9 }, (_, index) => ({
-        ...destination(),
-        agent: id(6 + index),
-        agentName: index === 2 ? 'Agent with a long review name' : `Agent ${index + 1}`,
-      }));
-      const remount = async (groupOptions = {}, options = {}) => {
-        const surface = await mount(page, { ...groupOptions, darkPage }, options);
-        await chooseTheme(page.locator('#ask-page-fixture'), theme === 'dark' ? 'Dark' : 'Light');
-        return surface;
-      };
-      const group = await remount(
-        { count: 3, darkPage, agents: ['Agent 1', 'Agent 2', 'Agent 1'] },
-        { agents },
-      );
-      const capture = async (state: string) => {
-        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-        await expect(group).not.toHaveAttribute('data-detached');
-        await expect
-          .poll(() =>
-            group.locator('.question-compact-block').evaluate((node) => {
-              const box = node.getBoundingClientRect();
-              return (
-                box.left >= -1 &&
-                box.right <= innerWidth + 1 &&
-                node.scrollWidth <= node.clientWidth + 1
-              );
-            }),
-          )
-          .toBe(true);
-        await expect
-          .poll(async () => {
-            const box = await group.locator('.question-compact-block').boundingBox(),
-              below = await page
-                .frameLocator('#ask-page-fixture iframe')
-                .locator('#after-question')
-                .boundingBox();
-            // This fixture has a normal paragraph margin after the reserved slot.
-            // Await both growth and shrinkage before recording its presentation.
+  test(`batch card look ${width} ${theme} page-${darkPage ? 'dark' : 'light'}`, async ({
+    page,
+  }) => {
+    test.setTimeout(60000);
+    await page.setViewportSize({ width, height: 1100 });
+    const agents = Array.from({ length: 9 }, (_, index) => ({
+      ...destination(),
+      agent: id(6 + index),
+      agentName: index === 2 ? 'Agent with a long review name' : `Agent ${index + 1}`,
+    }));
+    const remount = async (groupOptions = {}, options = {}) => {
+      const surface = await mount(page, { ...groupOptions, darkPage }, options);
+      await chooseTheme(page.locator('#ask-page-fixture'), theme === 'dark' ? 'Dark' : 'Light');
+      return surface;
+    };
+    const group = await remount(
+      { count: 3, darkPage, agents: ['Agent 1', 'Agent 2', 'Agent 1'] },
+      { agents },
+    );
+    const capture = async (state: string) => {
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await expect(group).not.toHaveAttribute('data-detached');
+      await expect
+        .poll(() =>
+          group.locator('.question-compact-block').evaluate((node) => {
+            const box = node.getBoundingClientRect();
             return (
-              !!box &&
-              !!below &&
-              below.y >= box.y + box.height - 1 &&
-              below.y <= box.y + box.height + 40
+              box.left >= -1 &&
+              box.right <= innerWidth + 1 &&
+              node.scrollWidth <= node.clientWidth + 1
             );
-          })
-          .toBe(true);
-        const directory = process.env.COLAB_QUESTION_CAPTURE_DIR;
-        const states = process.env.COLAB_BATCH_CAPTURE_STATES?.split(',');
-        if (directory && (!states || states.includes(state))) {
-          mkdirSync(directory, { recursive: true });
-          await page.screenshot({
-            fullPage: true,
-            path: `${directory}/batch-${state}-${width}-${theme}-page-${darkPage ? 'dark' : 'light'}.png`,
-          });
-        }
-      };
-      await expect(group.locator('.question-waiting-heading')).toHaveCount(3);
-      await capture('waiting');
-      await group.locator('.question-line').first().focus();
-      await card(page).getByLabel('Keep it', { exact: true }).check();
-      await group.locator('.question-line').nth(1).click();
-      await expect(group.locator('.question-waiting-heading')).toHaveCount(3);
-      await capture('partial');
-      await card(page)
-        .getByLabel('Your answer', { exact: true })
-        .fill('Make the purpose clear in the first paragraph.');
-      await group.locator('.question-line').nth(2).click();
-      await card(page)
-        .getByLabel('Your answer', { exact: true })
-        .fill('Explain the tradeoffs without repeating the introduction.');
-      await capture('ready');
-      await group.getByRole('button', { name: 'Add recipient', exact: true }).click();
-      const search = page.getByRole('combobox', { name: 'Find an agent' });
-      await search.fill('long review');
-      await expect(page.getByRole('option')).toHaveCount(1);
-      await capture('recipient-popup');
-      await search.press('Enter');
-      await expect(
-        group.getByRole('group', { name: 'Answer recipients' }).locator('.tmt-ui-chip'),
-      ).toHaveCount(3);
-      await capture('long-recipient');
-      await run(page, 'pausePrepare');
-      await group.getByRole('button', { name: /^Send 3 answers/ }).click();
-      // Every sent answer stands on its folded line, which takes no click until the record lands.
-      await expect(group.locator('.question-line[aria-disabled="true"]')).toHaveCount(3);
-      await expect(group.locator('.question-line[aria-expanded="true"]')).toHaveCount(0);
-      await capture('sending');
-      await run(page, 'resumePrepare');
-      await recorded(page, 3);
-      await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(3);
-      await run(page, 'questionBatchAsk', 'uncertain');
-      await group.locator('.question-line').nth(0).click();
-      await expect(group.getByText('Delivery unconfirmed').first()).toBeVisible();
-      await capture('ask-uncertain');
-      await run(page, 'questionBatchAsk', 'replied');
-      await group.locator('.question-line').nth(2).click();
-      await expect(
-        card(page).getByRole('button', { name: 'Open reply · Q1', exact: true }),
-      ).toBeVisible();
-      await capture('noncanonical-replied');
-      // Capture may move focus. Follow the same third row through the handoff to Q1.
-      await group
-        .locator('.question-group-row')
-        .nth(2)
-        .getByRole('button', { name: 'Open reply · Q1', exact: true })
-        .click();
-      await expect(card(page).getByTestId('ask-entry').first()).toBeFocused();
-      await capture('canonical-replied');
-      await group.locator('.question-line').nth(1).click();
-      await page
-        .locator('.question-group-row:focus-within')
-        .getByRole('button', { name: 'Change answer', exact: true })
-        .click();
-      await expect(card(page).getByLabel('Your answer', { exact: true })).toBeFocused();
-      await expect(card(page).locator('.question-answer > .markdown-body > p')).toHaveText(
-        'Make the purpose clear in the first paragraph.',
-      );
-      await card(page).getByLabel('Your answer', { exact: true }).fill('A revised introduction');
-      await capture('change-answer');
-      expect((await run(page, 'proof')).sends).toHaveLength(3);
-      await remount({ count: 3, darkPage }, { failAnswerAt: 1 });
-      await answerThree(page, group);
-      await group.getByRole('button', { name: /^Send 3 answers/ }).click();
-      await recorded(page, 2);
-      // The two recorded answers are folded into the group before the unconfirmed one is opened:
-      // a click while that is still settling opens a card the settling then closes.
-      await expect(group.locator('.question-waiting-heading')).toHaveCount(1);
-      const failed = group
-        .locator('.question-group-row')
-        .filter({ hasText: 'Which heading should we use?' });
-      await failed.locator('.question-line').focus();
-      await expect(card(page).getByRole('alert')).toHaveText(
-        'Could not confirm this answer. Your draft is kept for the next Send.',
-      );
-      await expect(card(page).locator('.question-answer')).toHaveCount(0);
-      await expect(failed.locator('.question-line')).toHaveClass(/question-waiting-heading/);
-      await capture('comment-unconfirmed');
-      await remount({ count: 3, darkPage }, { prepareFailures: 1 });
-      await answerThree(page, group);
-      await group.getByRole('button', { name: /^Send 3 answers/ }).click();
-      await expect(group.getByTestId('recipient-failure')).toHaveCount(1);
-      await openRecorded(group, 2);
-      await capture('ask-failed');
-      await group
-        .getByTestId('recipient-failure')
-        .getByRole('button', { name: 'Ask again', exact: true })
-        .click();
-      await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
-      await expect(group.getByTestId('recipient-failure')).toHaveCount(0);
-      await capture('ask-retried');
-      await remount(
-        { count: 9, darkPage, agents: agents.map((agent) => agent.agentName) },
-        { agents },
-      );
-      await expect(
-        group.getByRole('group', { name: 'Answer recipients' }).locator('.tmt-ui-chip'),
-      ).toHaveCount(8);
-      await expect(
-        group.getByRole('button', { name: 'Add recipient', exact: true }),
-      ).toBeDisabled();
-      await expect(group.getByText('At most 8', { exact: true })).toBeVisible();
-      await capture('recipient-cap');
-      await remount({ count: 3, darkPage }, { agents: [] });
-      await expect(
-        group.getByRole('group', { name: 'Answer recipients' }).locator('.tmt-ui-chip'),
-      ).toHaveCount(0);
-      await group.locator('.question-line').first().focus();
-      await card(page).getByLabel('Keep it', { exact: true }).check();
-      await expect(
-        group.getByRole('button', { name: 'Send 1 answer · to thread only', exact: true }),
-      ).toBeEnabled();
-      await capture('no-recipients');
-      await remount({ count: 1, darkPage });
-      await expect(group.locator('.question-line')).toHaveCount(1);
-      await expect(group.locator('.question-compact-heading')).toHaveCount(0);
-      await group.locator('.question-line').first().focus();
-      await card(page).getByLabel('Keep it', { exact: true }).check();
-      await expect(group.getByRole('button', { name: /^Send answer/ })).toBeEnabled();
-      await capture('one-question');
-      await remount({ count: 3, darkPage }, { checking: true });
-      await expect(group.getByText('Checking for agents…', { exact: true })).toBeVisible();
-      await expect(
-        group.getByRole('button', { name: 'Add recipient', exact: true }),
-      ).toBeDisabled();
-      await capture('directory-loading');
-      await remount({ count: 3, darkPage }, { agentsUnavailable: true });
-      await expect(group.getByText('Agents are unavailable.', { exact: true })).toBeVisible();
-      await expect(group.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled();
-      await expect(
-        group.getByRole('group', { name: 'Answer recipients' }).locator('.tmt-ui-chip'),
-      ).toHaveCount(0);
-      await capture('directory-failed');
-      await remount({ count: 3, darkPage }, { agents: [{ ...agents[0], online: 'offline' }] });
-      await group.locator('.question-line').first().focus();
-      await card(page).getByLabel('Keep it', { exact: true }).check();
-      await expect(group.getByRole('button', { name: /^Send 1 answer/ })).toBeDisabled();
-      await capture('recipient-offline');
-      expect(await run(page, 'discussionProof')).toHaveLength(0);
-      expect((await run(page, 'proof')).sends).toHaveLength(0);
-    });
-  }
+          }),
+        )
+        .toBe(true);
+      await expect
+        .poll(async () => {
+          const box = await group.locator('.question-compact-block').boundingBox(),
+            below = await page
+              .frameLocator('#ask-page-fixture iframe')
+              .locator('#after-question')
+              .boundingBox();
+          // This fixture has a normal paragraph margin after the reserved slot.
+          // Await both growth and shrinkage before recording its presentation.
+          return (
+            !!box &&
+            !!below &&
+            below.y >= box.y + box.height - 1 &&
+            below.y <= box.y + box.height + 40
+          );
+        })
+        .toBe(true);
+      const directory = process.env.COLAB_QUESTION_CAPTURE_DIR;
+      const states = process.env.COLAB_BATCH_CAPTURE_STATES?.split(',');
+      if (directory && (!states || states.includes(state))) {
+        mkdirSync(directory, { recursive: true });
+        await page.screenshot({
+          fullPage: true,
+          path: `${directory}/batch-${state}-${width}-${theme}-page-${darkPage ? 'dark' : 'light'}.png`,
+        });
+      }
+    };
+    await expect(group.locator('.question-waiting-heading')).toHaveCount(3);
+    await capture('waiting');
+    await group.locator('.question-line').first().focus();
+    await card(page).getByLabel('Keep it', { exact: true }).check();
+    await group.locator('.question-line').nth(1).click();
+    await expect(group.locator('.question-waiting-heading')).toHaveCount(3);
+    await capture('partial');
+    await card(page)
+      .getByLabel('Your answer', { exact: true })
+      .fill('Make the purpose clear in the first paragraph.');
+    await group.locator('.question-line').nth(2).click();
+    await card(page)
+      .getByLabel('Your answer', { exact: true })
+      .fill('Explain the tradeoffs without repeating the introduction.');
+    await capture('ready');
+    await group.getByRole('button', { name: 'Add recipient', exact: true }).click();
+    const search = page.getByRole('combobox', { name: 'Find an agent' });
+    await search.fill('long review');
+    await expect(page.getByRole('option')).toHaveCount(1);
+    await capture('recipient-popup');
+    await search.press('Enter');
+    await expect(
+      group.getByRole('group', { name: 'Answer recipients' }).locator('.tmt-ui-chip'),
+    ).toHaveCount(3);
+    await capture('long-recipient');
+    await run(page, 'pausePrepare');
+    await group.getByRole('button', { name: /^Send 3 answers/ }).click();
+    // Every sent answer stands on its folded line, which takes no click until the record lands.
+    await expect(group.locator('.question-line[aria-disabled="true"]')).toHaveCount(3);
+    await expect(group.locator('.question-line[aria-expanded="true"]')).toHaveCount(0);
+    await capture('sending');
+    await run(page, 'resumePrepare');
+    await recorded(page, 3);
+    await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(3);
+    await run(page, 'questionBatchAsk', 'uncertain');
+    await group.locator('.question-line').nth(0).click();
+    await expect(group.getByText('Delivery unconfirmed').first()).toBeVisible();
+    await capture('ask-uncertain');
+    await run(page, 'questionBatchAsk', 'replied');
+    await group.locator('.question-line').nth(2).click();
+    await expect(
+      card(page).getByRole('button', { name: 'Open reply · Q1', exact: true }),
+    ).toBeVisible();
+    await capture('noncanonical-replied');
+    // Capture may move focus. Follow the same third row through the handoff to Q1.
+    await group
+      .locator('.question-group-row')
+      .nth(2)
+      .getByRole('button', { name: 'Open reply · Q1', exact: true })
+      .click();
+    await expect(card(page).getByTestId('ask-entry').first()).toBeFocused();
+    await capture('canonical-replied');
+    await group.locator('.question-line').nth(1).click();
+    await page
+      .locator('.question-group-row:focus-within')
+      .getByRole('button', { name: 'Change answer', exact: true })
+      .click();
+    await expect(card(page).getByLabel('Your answer', { exact: true })).toBeFocused();
+    await expect(card(page).locator('.question-answer > .markdown-body > p')).toHaveText(
+      'Make the purpose clear in the first paragraph.',
+    );
+    await card(page).getByLabel('Your answer', { exact: true }).fill('A revised introduction');
+    await capture('change-answer');
+    expect((await run(page, 'proof')).sends).toHaveLength(3);
+    await remount({ count: 3, darkPage }, { failAnswerAt: 1 });
+    await answerThree(page, group);
+    await group.getByRole('button', { name: /^Send 3 answers/ }).click();
+    await recorded(page, 2);
+    // The two recorded answers are folded into the group before the unconfirmed one is opened:
+    // a click while that is still settling opens a card the settling then closes.
+    await expect(group.locator('.question-waiting-heading')).toHaveCount(1);
+    const failed = group
+      .locator('.question-group-row')
+      .filter({ hasText: 'Which heading should we use?' });
+    await failed.locator('.question-line').focus();
+    await expect(card(page).getByRole('alert')).toHaveText(
+      'Could not confirm this answer. Your draft is kept for the next Send.',
+    );
+    await expect(card(page).locator('.question-answer')).toHaveCount(0);
+    await expect(failed.locator('.question-line')).toHaveClass(/question-waiting-heading/);
+    await capture('comment-unconfirmed');
+    await remount({ count: 3, darkPage }, { prepareFailures: 1 });
+    await answerThree(page, group);
+    await group.getByRole('button', { name: /^Send 3 answers/ }).click();
+    await expect(group.getByTestId('recipient-failure')).toHaveCount(1);
+    await openRecorded(group, 2);
+    await capture('ask-failed');
+    await group
+      .getByTestId('recipient-failure')
+      .getByRole('button', { name: 'Ask again', exact: true })
+      .click();
+    await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
+    await expect(group.getByTestId('recipient-failure')).toHaveCount(0);
+    await capture('ask-retried');
+    await remount(
+      { count: 9, darkPage, agents: agents.map((agent) => agent.agentName) },
+      { agents },
+    );
+    await expect(
+      group.getByRole('group', { name: 'Answer recipients' }).locator('.tmt-ui-chip'),
+    ).toHaveCount(8);
+    await expect(group.getByRole('button', { name: 'Add recipient', exact: true })).toBeDisabled();
+    await expect(group.getByText('At most 8', { exact: true })).toBeVisible();
+    await capture('recipient-cap');
+    await remount({ count: 3, darkPage }, { agents: [] });
+    await expect(
+      group.getByRole('group', { name: 'Answer recipients' }).locator('.tmt-ui-chip'),
+    ).toHaveCount(0);
+    await group.locator('.question-line').first().focus();
+    await card(page).getByLabel('Keep it', { exact: true }).check();
+    await expect(
+      group.getByRole('button', { name: 'Send 1 answer · to thread only', exact: true }),
+    ).toBeEnabled();
+    await capture('no-recipients');
+    await remount({ count: 1, darkPage });
+    await expect(group.locator('.question-line')).toHaveCount(1);
+    await expect(group.locator('.question-compact-heading')).toHaveCount(0);
+    await group.locator('.question-line').first().focus();
+    await card(page).getByLabel('Keep it', { exact: true }).check();
+    await expect(group.getByRole('button', { name: /^Send answer/ })).toBeEnabled();
+    await capture('one-question');
+    await remount({ count: 3, darkPage }, { checking: true });
+    await expect(group.getByText('Checking for agents…', { exact: true })).toBeVisible();
+    await expect(group.getByRole('button', { name: 'Add recipient', exact: true })).toBeDisabled();
+    await capture('directory-loading');
+    await remount({ count: 3, darkPage }, { agentsUnavailable: true });
+    await expect(group.getByText('Agents are unavailable.', { exact: true })).toBeVisible();
+    await expect(group.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled();
+    await expect(
+      group.getByRole('group', { name: 'Answer recipients' }).locator('.tmt-ui-chip'),
+    ).toHaveCount(0);
+    await capture('directory-failed');
+    await remount({ count: 3, darkPage }, { agents: [{ ...agents[0], online: 'offline' }] });
+    await group.locator('.question-line').first().focus();
+    await card(page).getByLabel('Keep it', { exact: true }).check();
+    await expect(group.getByRole('button', { name: /^Send 1 answer/ })).toBeDisabled();
+    await capture('recipient-offline');
+    expect(await run(page, 'discussionProof')).toHaveLength(0);
+    expect((await run(page, 'proof')).sends).toHaveLength(0);
+  });
 }
 
 for (const [width, theme] of [

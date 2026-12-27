@@ -26,7 +26,7 @@ func TestDirectSessionProcess(t *testing.T) {
 	for _, provider := range []string{"claude", "codex"} {
 		cases := []string{"unbound", "bound-shell", "main", "hook-primary"}
 		if provider == "claude" {
-			cases = append(cases, "spoofed-pid", "output-first", "busy-store")
+			cases = append(cases, "spoofed-pid", "output-first", "busy-store", "slow-moment")
 		} else {
 			cases = append(cases, "held-index", "unknown-header", "subagent", "hook-subagent", "hook-unknown-header", "fresh", "remembered", "hook-switch")
 		}
@@ -50,6 +50,8 @@ func TestDirectSessionProcess(t *testing.T) {
 						d.outputFirst()
 					case "busy-store":
 						d.busyStore()
+					case "slow-moment":
+						d.slowMoment()
 					default:
 						d.discover()
 					}
@@ -390,6 +392,53 @@ exec %s "$@"
 	}
 }
 
+// outOfTime is what a command says when its 500 ms ran out before it recorded
+// the session.
+const outOfTime = "warning: caller session not recorded: budget\n"
+
+// recording is the environment of commands that find the tmux in bin and say why
+// they did not record the session.
+func (d directSession) recording(bin string) []string {
+	return []string{"PATH=" + bin + ":" + d.paneEnv(d.home)["PATH"], "CLAUDE_CODE_SESSION_ID=" + directFirst, "CLAUDECODE=1", "TMT_CALLER_SESSION_DEBUG=1"}
+}
+
+// slowMoment: tmux answers too late once. That command records nothing and says
+// so; the next one of the same agent records the session. A third one stands by
+// for a machine that is slow at the second, too.
+func (d directSession) slowMoment() {
+	t := d.w.t
+	bin := filepath.Join(d.home, "bin")
+	real, ok := invoke.FindExecutable("tmux", d.paneEnv(d.home)["PATH"])
+	if !ok {
+		t.Fatal("tmux not found")
+	}
+	slow := filepath.Join(d.home, "slow")
+	linkFixtureScript(t, filepath.Join(bin, "tmux"), fmt.Sprintf(`#!/bin/sh
+case "$(ps -o args= -p "$PPID")" in *--caller-session*)
+  if mkdir %s 2>/dev/null; then sleep 1; fi ;;
+esac
+exec %s "$@"
+`, shellWord(slow), shellWord(real)))
+	next := filepath.Join(d.home, "next")
+	args := []string{"whoami", "--json"}
+	calls := d.calls(d.tool(), []map[string]any{{"args": args}, {"args": args, "checkpoint": next}, {"args": args}},
+		map[string]func(){next: func() {
+			if got := d.remembered(); got != nil {
+				t.Fatal("the slow command recorded", got)
+			}
+		}}, d.recording(bin)...)
+	if _, err := os.Stat(slow); err != nil || calls[0].Stderr != outOfTime {
+		t.Fatalf("slow tmux %v, command said %q", err, calls[0].Stderr)
+	}
+	said := calls[1].Stderr
+	if said == outOfTime {
+		said = calls[2].Stderr
+	}
+	if got := d.remembered(); said != "" || got != directFirst {
+		t.Fatalf("session %v, next command said %q", got, said)
+	}
+}
+
 // busyStore: another program writes from the moment that the session is
 // recorded until the agent's command is over. The start options are known all
 // the same, also when the agent ends right after.
@@ -422,6 +471,7 @@ exec %[3]s "$@"
 		t.Fatal(err)
 	}
 	defer writer.Close()
+	held := false
 	hold := func() {
 		if got := d.remembered(); got != directFirst {
 			t.Fatal("the session is not recorded yet:", got)
@@ -429,11 +479,29 @@ exec %[3]s "$@"
 		if _, err := writer.ExecContext(d.w.ctx, "BEGIN IMMEDIATE"); err != nil {
 			t.Fatal(err)
 		}
+		held = true
 	}
-	d.calls(d.tool(), []map[string]any{{"args": []string{"whoami", "--json"}}}, map[string]func(){recorded: hold},
-		"PATH="+bin+":"+d.paneEnv(d.home)["PATH"], "CLAUDE_CODE_SESSION_ID="+directFirst, "CLAUDECODE=1")
-	if _, err := writer.ExecContext(d.w.ctx, "ROLLBACK"); err != nil {
-		t.Fatal(err)
+	// When the time runs out between the session and the label, the command ends
+	// right after the session: the options have to be known then, too.
+	d.mayMiss = recorded
+	tool, whoami := d.tool(), []map[string]any{{"args": []string{"whoami", "--json"}}}
+	said := d.calls(tool, whoami, map[string]func(){recorded: hold}, d.recording(bin)...)[0].Stderr
+	if said == outOfTime {
+		// A slow machine: nothing was recorded, so the case has not begun.
+		for _, old := range []string{"provider-report.json", "provider-report.log"} {
+			if err := os.Remove(filepath.Join(d.w.sandbox, old)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		said = d.calls(tool, whoami, map[string]func(){recorded: hold}, d.recording(bin)...)[0].Stderr
+	}
+	if got := d.remembered(); said != "" || got != directFirst {
+		t.Fatalf("session %v, command said %q", got, said)
+	}
+	if held {
+		if _, err := writer.ExecContext(d.w.ctx, "ROLLBACK"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	d.resume(directFirst)
 }

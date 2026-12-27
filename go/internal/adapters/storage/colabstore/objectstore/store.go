@@ -34,6 +34,7 @@ type Store struct {
 	current *handle
 	closed  bool
 	guest   string
+	writer  *string
 	over    bool
 }
 
@@ -50,9 +51,28 @@ func ForGuest(db Database, page, guest string) (*Store, error) {
 	return &Store{db: db, id: page, guest: guest}, nil
 }
 
+// Only makes Load read this writer and no other. A turn that stores the change of
+// one tab needs no more.
+func (s *Store) Only(writer string) { s.writer = &writer }
+
 type handle struct {
 	store *Store
 	seed  [32]byte
+	kept  []kept
+}
+
+// kept is a change that the page still has.
+type kept struct {
+	revision uint64
+	bytes    int
+}
+
+func pageSeed(stored string) (seed [32]byte, err error) {
+	raw, err := hex.DecodeString(stored)
+	if err != nil || len(raw) != len(seed) {
+		return seed, errors.New("invalid page key")
+	}
+	return [32]byte(raw), nil
 }
 
 func (h *handle) Hash(change []byte) []byte {
@@ -67,6 +87,7 @@ func (s *Store) Close() error { s.closed = true; s.current = nil; return nil }
 // return the original error to the transaction for rollback.
 type tx struct {
 	guest string
+	seed  [32]byte
 	db    Database
 	err   error
 }
@@ -104,9 +125,10 @@ func (t *tx) encode(v any) string {
 	return string(b)
 }
 
-// exists tells whether the page has its tables.
+// exists tells whether the page has its tables. A look into sqlite_schema would
+// read a row for each of them, several times in a turn.
 func (t *tx) exists() bool {
-	return len(t.query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='page'")) == 1
+	return len(t.query("SELECT 1 FROM pragma_table_info('page') LIMIT 1")) == 1
 }
 
 // Upgrade brings the tables of an earlier build up to date, in one step. The
@@ -114,19 +136,39 @@ func (t *tx) exists() bool {
 func (s *Store) Upgrade(ctx context.Context) error {
 	return s.owner(ctx, nil, func(t *tx) error {
 		have := map[string]bool{}
-		for _, r := range t.query("SELECT name FROM sqlite_schema WHERE name IN ('page','version_age','version_person')") {
+		for _, r := range t.query("SELECT name FROM sqlite_schema WHERE name IN ('parts','version_age','version_person')") {
 			have[r[0]] = true
 		}
-		if !have["page"] || have["version_person"] {
+		if !have["parts"] {
 			return nil
 		}
 		if !have["version_age"] {
 			t.query("ALTER TABLE page ADD COLUMN version_bytes INTEGER NOT NULL DEFAULT 0")
 		}
+		for _, column := range []string{"trash_count", "trash_bytes", "trash_held"} {
+			t.query("ALTER TABLE page ADD COLUMN " + column + " INTEGER NOT NULL DEFAULT 0")
+		}
+		t.query("UPDATE page SET (trash_count,trash_bytes,trash_held)=(SELECT count(*),coalesce(sum(size),0),coalesce(sum(until=0),0) FROM trash)")
 		t.query(schema)
-		t.query("UPDATE page SET version_bytes=(SELECT coalesce(sum(size),0) FROM versions)")
-		// One edit could not afford to remove all that were kept before.
-		t.query("DELETE FROM changes WHERE revision<=(SELECT max(revision) FROM changes)-?", keptChanges)
+		if !have["version_person"] {
+			t.query("UPDATE page SET version_bytes=(SELECT coalesce(sum(size),0) FROM versions)")
+			// One edit could not afford to remove all that were kept before.
+			t.query("DELETE FROM changes WHERE revision<=(SELECT max(revision) FROM changes)-?", keptChanges)
+		}
+		// Each block had a row.
+		for _, r := range t.query("SELECT seed FROM page") {
+			seed, err := pageSeed(r[0])
+			if err != nil {
+				return err
+			}
+			t.seed = seed
+		}
+		parts := map[string][]byte{}
+		for _, r := range t.query("SELECT id,value FROM parts") {
+			parts[r[0]] = []byte(r[1])
+		}
+		t.put(parts)
+		t.query("DROP TABLE parts")
 		return nil
 	})
 }
@@ -147,6 +189,9 @@ func (s *Store) run(ctx context.Context, p *colabpage.Page, fn func(*tx) error) 
 			return colabpage.ErrNotOwner
 		}
 		t := &tx{db: s.db, guest: s.guest}
+		if s.current != nil {
+			t.seed = s.current.seed
+		}
 		if s.guest != "" && (!t.exists() || len(t.query("SELECT 1 FROM addresses JOIN page WHERE page.id=? AND addresses.id=? AND kind=? AND ended=0", s.id, s.guest, colabpage.PersonAddress)) != 1) {
 			return colabpage.ErrDenied
 		}
@@ -191,6 +236,7 @@ func (s *Store) create(t *tx, p *colabpage.Page, at uint64, parts map[string][]b
 	if !ok || h.store != s || p.ID != s.id {
 		return colabpage.ErrNotOwner
 	}
+	t.seed = h.seed
 	t.query(schema)
 	if len(t.query("SELECT 1 FROM page")) != 0 {
 		return errors.New("page exists")
@@ -219,7 +265,7 @@ func (s *Store) Delete(ctx context.Context, ids ...string) error {
 			}
 			t.query(schema)
 			t.query("INSERT OR IGNORE INTO retired VALUES(?)", id)
-			t.query("DELETE FROM parts; DELETE FROM changes; DELETE FROM trash; DELETE FROM versions; DELETE FROM writers; DELETE FROM devices; DELETE FROM addresses; DELETE FROM threads; DELETE FROM comments; DELETE FROM standing; DELETE FROM page")
+			t.query("DELETE FROM packs; DELETE FROM changes; DELETE FROM trash; DELETE FROM versions; DELETE FROM writers; DELETE FROM devices; DELETE FROM addresses; DELETE FROM threads; DELETE FROM comments; DELETE FROM standing; DELETE FROM page")
 			dropped = true
 		}
 		return nil
@@ -245,20 +291,20 @@ func (s *Store) Load(ctx context.Context, id string) (*colabpage.Page, error) {
 		if t.number(row[2]) > limit {
 			return ErrCapacity
 		}
-		seed, err := hex.DecodeString(row[1])
-		if err != nil || len(seed) != 32 {
-			return errors.New("invalid page key")
+		var err error
+		if h.seed, err = pageSeed(row[1]); err != nil {
+			return err
 		}
-		copy(h.seed[:], seed)
 		p.Revision = t.number(row[0])
 		p.Parts = t.parts()
 		for _, r := range t.query("SELECT revision,at,value FROM changes ORDER BY revision") {
 			p.Changes = append(p.Changes, colabpage.Change{Revision: t.number(r[0]), At: t.number(r[1]), Value: []byte(r[2])})
+			h.kept = append(h.kept, kept{t.number(r[0]), len(r[2])})
 		}
 		for _, r := range t.query("SELECT id FROM devices") {
 			p.Devices[r[0]] = true
 		}
-		p.Writers = t.writers()
+		p.Writers = t.writers(s.writer)
 		p.Left = t.left()
 		return nil
 	})
@@ -269,28 +315,20 @@ func (s *Store) Load(ctx context.Context, id string) (*colabpage.Page, error) {
 	return p, nil
 }
 
-// Part returns one part of the page as it is stored, without reading the rest.
-func (s *Store) Part(ctx context.Context, id string) (part []byte, err error) {
+// Meta returns the page's metadata as it is stored, without reading the rest.
+func (s *Store) Meta(ctx context.Context) (meta []byte, err error) {
 	err = s.run(ctx, nil, func(t *tx) error {
 		if !t.exists() {
 			return colabpage.ErrNoPage
 		}
-		rows := t.query("SELECT value FROM parts WHERE id=?", id)
+		rows := t.query("SELECT value FROM packs WHERE id='meta'")
 		if len(rows) != 1 {
 			return colabpage.ErrNoPage
 		}
-		part = []byte(rows[0][0])
+		meta = []byte(rows[0][0])
 		return nil
 	})
-	return part, err
-}
-
-func (t *tx) parts() map[string][]byte {
-	m := map[string][]byte{}
-	for _, r := range t.query("SELECT id,value FROM parts") {
-		m[r[0]] = []byte(r[1])
-	}
-	return m
+	return meta, err
 }
 
 func (s *Store) Reread(ctx context.Context, p *colabpage.Page) (parts map[string][]byte, err error) {
@@ -298,9 +336,14 @@ func (s *Store) Reread(ctx context.Context, p *colabpage.Page) (parts map[string
 	return
 }
 
-func (t *tx) writers() map[string]colabpage.Writer {
+// writers returns all, or only one.
+func (t *tx) writers(only *string) map[string]colabpage.Writer {
+	q, args := "SELECT id,device,number,revision,hash FROM writers", []any{}
+	if only != nil {
+		q, args = q+" WHERE id=?", []any{*only}
+	}
 	out := map[string]colabpage.Writer{}
-	for _, r := range t.query("SELECT id,device,number,revision,hash FROM writers") {
+	for _, r := range t.query(q, args...) {
 		hash, err := hex.DecodeString(r[4])
 		if err != nil {
 			t.err = err
@@ -313,7 +356,7 @@ func (t *tx) writers() map[string]colabpage.Writer {
 
 func (s *Store) Recount(ctx context.Context, p *colabpage.Page) (writers map[string]colabpage.Writer, err error) {
 	var left colabpage.Left
-	err = s.run(ctx, p, func(t *tx) error { writers = t.writers(); left = t.left(); return nil })
+	err = s.run(ctx, p, func(t *tx) error { writers = t.writers(s.writer); left = t.left(); return nil })
 	if err == nil {
 		p.Left = left
 	}
