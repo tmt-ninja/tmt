@@ -260,9 +260,11 @@ const discussion = {
 };
 const images = { descriptors: [], ready: true };
 const session = { binding, discussion, images };
+const DAY_ENDS = Date.parse('2026-12-28');
 const ready = (): GuestState => ({
   kind: 'ready',
   held,
+  daily: params.has('daily-held') ? DAY_ENDS : undefined,
   signedOut: params.has('signed-out'),
   full: params.has('full'),
   right: params.has('view') ? 'view' : 'edit',
@@ -288,7 +290,7 @@ draw(
       : start === 'signed-out'
         ? { kind: 'signed-out' }
         : start === 'daily'
-          ? { kind: 'daily' }
+          ? { kind: 'daily', until: DAY_ENDS }
           : start === 'no-address'
             ? { kind: 'no-address' }
             : start === 'failed'

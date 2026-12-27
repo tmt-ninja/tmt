@@ -143,7 +143,7 @@ describe('a tab’s connection to a shared page (#8980)', () => {
     const page = ready().page;
     Socket.all[0]!.onclose!({ code: 1013, reason: 'SHARE_DAILY_LIMIT' });
     await vi.advanceTimersByTimeAsync(60000);
-    expect(ready()).toMatchObject({ held: true, daily: true, page });
+    expect(ready()).toMatchObject({ held: true, daily: Date.parse('2026-12-26'), page });
     expect(Socket.all).toHaveLength(1);
     expect(asked).toHaveLength(1);
   });
@@ -162,9 +162,10 @@ describe('a tab’s connection to a shared page (#8980)', () => {
       ),
     );
     vi.stubGlobal('fetch', daily);
+    const until = Date.now() + 240_000;
     Socket.all[0]!.close();
     await vi.advanceTimersByTimeAsync(1000);
-    expect(ready()).toMatchObject({ held: true, daily: true, page });
+    expect(ready()).toMatchObject({ held: true, daily: until, page });
     await vi.advanceTimersByTimeAsync(230_000);
     expect(daily).toHaveBeenCalledTimes(1);
     expect(Socket.all).toHaveLength(1);
@@ -188,7 +189,7 @@ describe('a tab’s connection to a shared page (#8980)', () => {
       vi.stubGlobal('fetch', asks);
       Socket.all[0]!.close();
       await vi.advanceTimersByTimeAsync(1000);
-      expect(ready()).toMatchObject({ held: true, signedOut: true, daily: false, page });
+      expect(ready()).toMatchObject({ held: true, signedOut: true, daily: undefined, page });
       const before = asks.mock.calls.length;
       await vi.advanceTimersByTimeAsync(58_000);
       expect(asks).toHaveBeenCalledTimes(before);

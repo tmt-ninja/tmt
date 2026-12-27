@@ -220,7 +220,7 @@ test.describe('share by link', () => {
     await expect(links(page).getByRole('button', { name: 'Share page' })).toBeDisabled();
     expect(await shareCalls(page)).toEqual([]);
     for (const [state, reason] of [
-      ['hosted-daily', 'after midnight UTC'],
+      ['hosted-daily', /Try again after \w{3}\u00a0\d+:00\u00a0[AP]M\. /],
       ['hosted-shut', 'is shut down'],
     ] as const) {
       await pick(state);
@@ -742,7 +742,7 @@ for (const look of LOOKS) {
     await expect(links(page).getByRole('textbox')).toHaveCount(1);
     expect(await fits(page)).toBe(true);
     await reviewScreenshot(page, `links-hosted-shared-${name}.png`);
-    for (const state of ['view', 'full']) {
+    for (const state of ['view', 'full', 'daily-held']) {
       await guest(page, state, look);
       await reviewScreenshot(page, `guest-${state}-${name}.png`);
     }
@@ -778,6 +778,21 @@ for (const look of LOOKS) {
     }
   });
 }
+
+for (const [timezoneId, when] of [
+  ['Asia/Tokyo', 'Mon 9:00 AM'],
+  ['America/New_York', 'Sun 7:00 PM'],
+] as const)
+  test.describe(`in ${timezoneId}`, () => {
+    test.use({ timezoneId });
+    test('the end of the daily limit is told on the clock of the visitor', async ({ page }) => {
+      await guest(page, 'state=daily');
+      await expect(page.locator('.notice-card')).toContainText(`Sharing resumes on ${when}.`);
+      await guest(page, 'daily-held');
+      await expect(page.getByRole('alert')).toContainText(`Retrying on ${when}.`);
+      expect(await fits(page)).toBe(true);
+    });
+  });
 
 test.describe('the list of a hosted service', () => {
   const row = (n: number, title: string, more = {}) => ({

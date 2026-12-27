@@ -1,3 +1,16 @@
+/** When a day ends, on the reader's own clock. The weekday stays true past their midnight,
+ * and no line breaks inside. */
+const local = new Intl.DateTimeFormat('en-US', {
+  weekday: 'short',
+  hour: 'numeric',
+  minute: '2-digit',
+});
+const clock = (at: number) =>
+  local.format(Math.round(at / 60_000) * 60_000).replaceAll(/\s/g, '\u00a0');
+/** A share service counts its days in UTC. */
+const DAY_MS = 86_400_000;
+export const nextShareDay = (now = Date.now()) => now - (now % DAY_MS) + DAY_MS;
+
 /** The words of the share dialog and of a visitor's page. Both load late, and so do their words: in
  * `strings.ts` they would be in first paint. */
 export const shareText = {
@@ -78,8 +91,8 @@ export const shareText = {
     'This workspace does not know yet who may sign in. Nothing was shared. Run `tmt page share hosted access WORKSPACE` in a terminal on this computer.',
   unfinishedWorkspace:
     'This workspace was not finished, and nothing was changed. Run its tmt page share hosted deploy command again.',
-  daily:
-    'The share service has reached its limit for today, so this was not done. Try again after midnight UTC. You can still stop sharing.',
+  daily: (until: number) =>
+    `The share service has reached its limit for today, so this was not done. Try again after ${clock(until)}. You can still stop sharing.`,
   disk: 'The disk of the computer that shares pages is full or read-only, so this was not finished. Free some space there, then try again.',
   noRoom:
     'The files of the shared page do not fit into Colab on this computer. Delete pages with files, then stop sharing again. Until then the text and the files stay in the workspace.',
@@ -135,8 +148,9 @@ export const guestText = {
   changeName: 'Change',
   reconnecting: 'Reconnecting…',
   daily: 'Daily sharing limit reached',
-  dailyBody: 'Sharing resumes at midnight UTC. This tab will try again then.',
-  dailyHeld: 'Daily limit reached. Keep this tab open for unsent text. Retrying at midnight UTC.',
+  dailyBody: (until: number) => `Sharing resumes on ${clock(until)}. This tab will try again then.`,
+  dailyHeld: (until: number) =>
+    `Daily limit reached. Keep this tab open for unsent text. Retrying on ${clock(until)}.`,
   signedOut: 'Sign in again',
   signedOutBody:
     'Your sign-in has ended. Sign in, then come back to this tab: it opens the page by itself.',

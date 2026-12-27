@@ -69,7 +69,8 @@ export interface GuestSession {
 }
 export type GuestState =
   | { kind: 'opening' }
-  | { kind: 'daily' }
+  /** The service has used up its day, and answers again at `until`. */
+  | { kind: 'daily'; until: number }
   /** A closed trial lets this person in again after they sign in. */
   | { kind: 'signed-out' }
   | {
@@ -78,7 +79,8 @@ export type GuestState =
       session: GuestSession;
       /** The connection dropped and is coming back. */
       held: boolean;
-      daily?: boolean;
+      /** When the service answers again, if it has used up its day. */
+      daily?: number;
       /** The sign-in ended. The page and what was typed stay. */
       signedOut?: boolean;
       /** The service cannot store: its disk is full. What was typed waits and goes out again. */
@@ -137,7 +139,7 @@ export function GuestBar({
 }: {
   title: string;
   held?: boolean;
-  daily?: boolean;
+  daily?: number;
   signedOut?: boolean;
   full?: boolean;
   frozen?: boolean;
@@ -167,7 +169,7 @@ export function GuestBar({
         )}
         {daily && (
           <span className="guest-pill-held guest-pill-full" role="alert">
-            {guestText.dailyHeld}
+            {guestText.dailyHeld(daily)}
           </span>
         )}
         {signedOut && (
@@ -511,7 +513,7 @@ export function GuestApp({
           </NoticeCard>
         ) : state.kind === 'daily' ? (
           <NoticeCard state="inactive" eyebrow={guestText.product} title={guestText.daily}>
-            <p>{guestText.dailyBody}</p>
+            <p>{guestText.dailyBody(state.until)}</p>
           </NoticeCard>
         ) : state.kind === 'signed-out' ? (
           <NoticeCard state="inactive" eyebrow={guestText.product} title={guestText.signedOut}>
