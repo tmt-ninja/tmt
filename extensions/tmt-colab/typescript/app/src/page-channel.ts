@@ -27,7 +27,7 @@ import {
 import type { Projection } from './fold-protocol.js';
 import { BLOCK_BATCH_OPS, SaveNotApplied, SaveRefused } from './save.js';
 import { text as strings } from './strings.js';
-import type { PageView } from './transport.js';
+import type { BlocksGuard, PageView } from './transport.js';
 
 /**
  * A page of the page store in this tab (#8101): its content, then every change in the order its
@@ -134,6 +134,7 @@ interface Waiting {
   ops: readonly PageOp[];
   number?: number;
   readonly typed: readonly TypedChange[];
+  readonly guard?: BlocksGuard;
   resolve(): void;
   reject(error: Error): void;
 }
@@ -590,13 +591,20 @@ export class PageChannel implements OrderedTexts {
   }
 
   /** Sends the next change once the one before it is on the page. */
-  #next() {
+  #next(): void {
     if (!this.#line) return;
     // Nothing more is on its way that could be stored, so what waits is decided by its sender.
     if (!this.#line.writable()) return this.#fail(new SaveNotApplied(''));
     this.#sent ??= this.#queue.shift();
     const sent = this.#sent;
     if (!sent || sent.number !== undefined) return;
+    try {
+      sent.guard?.(this.#page!.blocks);
+    } catch (error) {
+      this.#sent = undefined;
+      this.#drop(sent, error as Error);
+      return this.#next();
+    }
     sent.number = this.#number + 1;
     void this.#send(this.#line, sent);
   }
@@ -678,7 +686,7 @@ export class PageChannel implements OrderedTexts {
   }
 
   /** Makes one change. It resolves once the page shows it. */
-  change(ops: readonly BlockOp[]): Promise<void> {
+  change(ops: readonly BlockOp[], guard?: BlocksGuard): Promise<void> {
     const typed: TypedChange[] = [];
     const list: PageOp[] = [];
     // Nobody told a text that is not watched here what changed since: it goes out whole.
@@ -717,7 +725,7 @@ export class PageChannel implements OrderedTexts {
       else list.push({ edit: { kind: 'blocks', action: 'block.batch', body: { ops: batch } } });
     }
     return new Promise((resolve, reject) => {
-      const waiting: Waiting = { ops: list, typed, resolve, reject };
+      const waiting: Waiting = { ops: list, typed, guard, resolve, reject };
       const only = !ops.some(({ op }) => op !== 'text');
       if (this.#closed || !this.#page || this.reader || (only && typed.some(({ lost }) => lost)))
         return this.#drop(waiting, new SaveNotApplied(''));

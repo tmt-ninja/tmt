@@ -32,14 +32,19 @@ export interface DocumentFiles {
   addToBlocks?(
     stored: readonly StoredAttachment[],
     ops: readonly BlockOp[],
+    write?: BlocksWrite,
   ): Promise<BlocksOutcome>;
   /** The same for files whose proof is published (#9447): `change` joins the batch as far as the page
    * still needs it. A file that another block shows stays listed. */
   changeWithBlocks?(
     ops: readonly BlockOp[],
     change: attachment.DocumentChange,
+    write?: BlocksWrite,
   ): Promise<BlocksOutcome>;
 }
+/** Sends the batch in the place of the page's own `blocks`, once the files are ready for it: a topic
+ * opened on its own puts its changes into the page (`topic-alone.ts`). */
+export type BlocksWrite = NonNullable<DocumentFilesOptions['blocks']>;
 
 export interface DocumentFilesOptions {
   service: AttachmentService;
@@ -79,15 +84,22 @@ export class LiveDocumentFiles implements DocumentFiles {
       set: stored.map(({ original }) => original.descriptor),
     });
   }
-  async addToBlocks(stored: readonly StoredAttachment[], ops: readonly BlockOp[]) {
-    const blocks = this.options.blocks;
+  async addToBlocks(
+    stored: readonly StoredAttachment[],
+    ops: readonly BlockOp[],
+    blocks = this.options.blocks,
+  ) {
     if (!blocks) throw new Error('This page holds no blocks.');
     const source = this.options.source();
     await this.options.publish(await this.options.service.publication(stored, source));
     return blocks(ops, { set: stored.map(({ original }) => original.descriptor) });
   }
-  async changeWithBlocks(ops: readonly BlockOp[], change: attachment.DocumentChange) {
-    const { blocks, page } = this.options;
+  async changeWithBlocks(
+    ops: readonly BlockOp[],
+    change: attachment.DocumentChange,
+    blocks = this.options.blocks,
+  ) {
+    const { page } = this.options;
     if (!blocks || !page) throw new Error('This page holds no blocks.');
     const now = page();
     const listed = new Set(now.attachments?.map(({ attachmentId }) => attachmentId));
