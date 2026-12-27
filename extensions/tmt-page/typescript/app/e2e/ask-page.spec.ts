@@ -1081,6 +1081,8 @@ for (const width of [1440, 1280, 1024, 390]) {
         }
         throw new Error('The exact quote has no rendered line');
       }, quote);
+    // The question is drawn after the text of the page.
+    await expect(rows.and(stage.locator('[data-kind="question"]')).first()).toBeVisible();
     const before = await measureRows();
     expect(new Set(before.map(({ kind }) => kind))).toEqual(
       new Set(['text', 'heading', 'list-item', 'todo', 'question']),

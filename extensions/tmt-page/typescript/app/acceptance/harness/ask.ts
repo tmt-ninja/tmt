@@ -269,6 +269,16 @@ export async function attachLiveState(page: Page) {
             : notice.includes(navigation)
               ? 'navigation'
               : 'none',
+          // #9703: a page without its header is on its way in, could not open, or never came.
+          open: document.querySelector('.page-connection')
+            ? 'page'
+            : document.querySelector('[data-page-frame]')
+              ? 'opening'
+              : document.querySelector('[data-testid="page-open-failure"]')
+                ? 'failed'
+                : notice.trim()
+                  ? 'other'
+                  : 'empty',
         };
       },
       { failed: text.failed, navigation: text.navigation },
@@ -288,7 +298,7 @@ export async function attachLiveState(page: Page) {
       body: JSON.stringify(shown),
       contentType: 'application/json',
     });
-    return { ...shown, stop: seen.stop };
+    return { ...shown, stop: seen.stop, open: seen.open };
   } catch {
     return undefined;
   }

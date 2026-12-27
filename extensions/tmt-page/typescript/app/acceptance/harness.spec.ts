@@ -952,6 +952,7 @@ test('harness: child timeouts join teardown and leave no worlds', async () => {
             visibility: expect.stringMatching(/^(visible|hidden)$/),
             ended: 'none',
             stop: 'none',
+            open: 'page',
           },
         ]);
         const diagnostics = result.attachments.filter(

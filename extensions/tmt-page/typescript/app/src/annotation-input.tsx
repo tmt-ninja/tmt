@@ -436,9 +436,11 @@ export function AnnotationInput({
     focusAfterEdit.current = false;
     section.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
   }, [unsent]);
+  // The new discussion takes over from this window: nothing more is sent from it.
+  const handed = useRef(false);
   const sendGate = (current: ComposerEdit, allowed: boolean, needsBinding: boolean) => ({
     sending: sending.current,
-    recorded: !!recorded,
+    recorded: !!recorded || handed.current,
     archived,
     blocked,
     discussion: !!discussion,
@@ -707,6 +709,7 @@ export function AnnotationInput({
         // Stored: the new discussion takes over from this window and shows each agent's delivery,
         // also one that fails, while the Asks go on here (#9222).
         handedOver = true;
+        handed.current = true;
         committed(origin.thread, next());
       }
       await asked;

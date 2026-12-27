@@ -2198,6 +2198,7 @@ function OpenPage({
     continueAnnotation,
     annotationHandoff,
     setAnnotationHandoff,
+    leaving,
   } = useAnnotations({
     snapshot,
     transport,
@@ -5058,8 +5059,10 @@ function OpenPage({
       {/* Each selection's thread window lives at the top of Comments (#7026, m3), mounted even while
           the panel is closed; nothing floats. */}
       {pageBinding?.discussion &&
-        annotations.map((item) => {
-          const shown = item.key === annotation?.key;
+        // A sent one stays until its discussion takes its place in the same frame (#9713).
+        (awaitingAnnotation && leaving ? [...annotations, leaving] : annotations).map((item) => {
+          const sent = item === leaving;
+          const shown = sent || item.key === annotation?.key;
           return (
             <NewComment
               key={item.key}
@@ -5067,7 +5070,7 @@ function OpenPage({
               backPlace={commentsSlots.back}
               shown={shown}
               element={popover}
-              escape={() => escapeAnnotation.current()}
+              escape={() => (sent ? closeComments() : escapeAnnotation.current())}
               unsaved={draftsUnsaved}
               window={{
                 connectionPresentation: commentsConnection,
@@ -5086,7 +5089,8 @@ function OpenPage({
                 asks: view.asks ?? [],
                 title: view.title || snapshot.title,
                 close: () => {
-                  if (annotationRef.current?.key === item.key) closeAnnotation(true);
+                  if (sent) closeComments();
+                  else if (annotationRef.current?.key === item.key) closeAnnotation(true);
                 },
                 blocked: discussionBlocked,
                 observationUnavailable: view.askUnavailable,
@@ -5101,6 +5105,11 @@ function OpenPage({
                     ? { id: item.key, insertMention: true, consumed() {} }
                     : undefined,
                 onDraft: (_value, edit) => {
+                  // What is typed after the send is the discussion's.
+                  if (sent) {
+                    keepDraft(annotationHandoff!, edit);
+                    return;
+                  }
                   // A hidden window's composer still owns its draft (a failed row's text).
                   if (annotationRef.current?.key === item.key) annotationDraft.current = edit;
                   keepDraft(annotationKey(item), edit);
@@ -5444,7 +5453,9 @@ function OpenPage({
                       pageId={snapshot.id}
                       notice={endedNotice}
                       discussed={discussedThread}
-                      waiting={(discussionPending || awaitingAnnotation) && !liveError}
+                      waiting={
+                        (discussionPending || (awaitingAnnotation && !leaving)) && !liveError
+                      }
                       ready={!discussionPending && !awaitingAnnotation}
                       saved={{
                         archived,
