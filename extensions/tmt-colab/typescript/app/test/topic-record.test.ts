@@ -111,3 +111,25 @@ test('a file that a block shows is not the record, whatever its name', () => {
   );
   expect(topicRecordFile({})).toBeUndefined();
 });
+
+test('two answers to the same comment keep their order, before the next comment', () => {
+  const answer = (operationId: string, agentName: string, messageIds = ['a-1']) => ({
+    operationId,
+    thread: 'a',
+    agentName,
+    messageIds,
+    issuedAt: '1700000000000',
+    reply: { body: `From ${agentName}` },
+  });
+  const [only] = read(
+    [thread('a', { comments: [comment('a-1'), comment('a-2')] })],
+    [answer('1', 'First'), answer('2', 'Second'), answer('3', 'Last', ['a-2'])],
+  );
+  expect(only!.turns.map(({ body }) => body)).toEqual([
+    'Words of a-1',
+    'From First',
+    'From Second',
+    'Words of a-2',
+    'From Last',
+  ]);
+});

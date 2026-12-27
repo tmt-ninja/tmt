@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Archive, X } from 'lucide-react';
 import { BrowserAction, BrowserNotice } from '@tmt/browser-ui/react';
 import { archivedTopicsText as t, bringBackFailure } from './archived-topics-strings.js';
@@ -9,16 +9,14 @@ export function ArchivedTopicNotice({
   id,
   of,
   port,
-  compact,
   pageHref,
   readComments,
   moved,
 }: {
   id: string;
-  of: { page: string; code: string; empty?: true };
+  of: { page: string; empty?: true };
   /** Only who manages the space can bring it back. */
   port?: TopicArchive;
-  compact: boolean;
   /** Its place on its page. */
   pageHref: string;
   /** Opens the comments that were kept, if there are any. */
@@ -30,6 +28,13 @@ export function ArchivedTopicNotice({
   const [refused, setRefused] = useState<string>();
   const [would, setWould] = useState<TopicMoved>();
   const empty = !!of.empty;
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   useEffect(() => {
     if (!port || empty) return;
     let live = true;
@@ -48,13 +53,15 @@ export function ArchivedTopicNotice({
     setBusy(true);
     setRefused(undefined);
     const answer = await port.unarchive(of.page, id);
+    // The person went on to another page meanwhile, which stays. The topic is back all the same.
+    if (!shown.current) return;
     setBusy(false);
     if ('moved' in answer) moved(answer.moved);
     else setRefused(bringBackFailure(answer.refused));
   }
   const words = empty
     ? t.view.returned
-    : [t.view.archived(of.code), would?.apart && t.view.apart, would?.record && t.view.record]
+    : [t.view.archived, would?.apart && t.view.apart, would?.record && t.view.record]
         .filter(Boolean)
         .join(' ');
   return (
@@ -75,7 +82,7 @@ export function ArchivedTopicNotice({
               <BrowserAction
                 type="button"
                 variant="secondary"
-                presentation={compact ? 'compact' : undefined}
+                presentation="compact"
                 label={t.bringBack}
                 disabled={busy}
                 onActivate={() => void back()}
@@ -85,7 +92,7 @@ export function ArchivedTopicNotice({
               <BrowserAction
                 type="button"
                 variant="text"
-                presentation={compact ? 'compact' : undefined}
+                presentation="compact"
                 label={t.view.comments}
                 onActivate={readComments}
               />

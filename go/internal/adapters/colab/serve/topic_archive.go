@@ -878,3 +878,51 @@ func (s *Server) ownPage(ctx context.Context, id string) error {
 	pub.EndsTopic = true
 	return s.commitPages(ctx, []*page.Publication{pub})
 }
+
+// lineHome is the page that has the line of the archived topic whose page this
+// is, or nothing.
+func (s *Server) lineHome(ctx context.Context, id string) string {
+	if !colabmodel.ValidGeneratedID(id) {
+		return ""
+	}
+	v, err := s.owner.Read(ctx, id)
+	if err != nil || !topicRests(v) {
+		return ""
+	}
+	return str(topicOf(v)["page"])
+}
+
+// endLine deletes the line of an archived topic whose own page was deleted, as
+// it would lead nowhere. It stays on a page that takes no edit now.
+func (s *Server) endLine(ctx context.Context, home, topic string) error {
+	defer s.sharing.lock(home)()
+	if s.owner.Away.Has(home) {
+		return pageowner.ErrShared
+	}
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	defer s.pause(home)()
+	v, err := s.owner.ReadToWrite(ctx, home)
+	if err != nil {
+		return err
+	}
+	blocks, _ := v.Content["blocks"].(object)
+	line, _ := blocks[topic].(object)
+	props, _ := line["props"].(object)
+	if props["archived"] == nil || line["deleted"] != nil {
+		return nil
+	}
+	if v.Archived() {
+		return page.ErrArchived
+	}
+	if lockedIn(v, topic, nil) {
+		return errTopicLocked
+	}
+	edit := object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "delete", "id": topic}}}}
+	attribute(edit, s.local.ID)
+	pub, err := s.owner.PrepareContent(ctx, v, s.local, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Structured: edit})
+	if err != nil {
+		return err
+	}
+	return s.commitPages(ctx, []*page.Publication{pub})
+}

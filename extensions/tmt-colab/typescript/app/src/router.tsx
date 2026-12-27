@@ -3953,7 +3953,6 @@ function OpenPage({
       id={snapshot.id}
       of={topicOf}
       port={liveError ? undefined : transport.management?.topicArchive}
-      compact={inlineArchive}
       pageHref={routing.pageHref(topicOf.page, { anchor: `block-${snapshot.id}` })}
       readComments={recordFile && panel !== 'comments' ? toggleComments : undefined}
       moved={({ pageId, apart }) => {
@@ -4535,7 +4534,7 @@ function OpenPage({
         pageId={snapshot.id}
         title={view.title || snapshot.title}
         open={panel === 'manage'}
-        canShare={!topicOf}
+        deleteOnly={!!topicOf}
         close={() => close()}
         changed={(operation) => {
           // Archive commits invalidate sync; verified read catch-up keeps this draft owner mounted.

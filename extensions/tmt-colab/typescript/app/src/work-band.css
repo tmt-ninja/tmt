@@ -386,6 +386,9 @@ a.work-row-title:hover {
   flex: none;
   margin-inline-start: auto;
 }
+.page-mobile-title .page-topic-notice > .tmt-ui-notice {
+  padding-block: var(--tmt-ui-space-xs);
+}
 .page-topic-notice .tmt-ui-notice-mark {
   flex: none;
   white-space: nowrap;

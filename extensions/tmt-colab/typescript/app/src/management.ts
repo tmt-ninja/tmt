@@ -571,14 +571,17 @@ export class ManagementClient implements ManagementPort {
     this.storage = storagePort(mount);
   }
   async snapshot(signal?: AbortSignal, context?: { page: string; exclude?: boolean }) {
-    const catalog = () =>
+    const catalog = (named?: string) =>
       discover(
         this.mount,
         (space, owner) => verifyRegistration(this.registration, space, owner),
         signal,
-        { locate: this.locate },
+        { locate: this.locate, page: named },
       );
-    const boot = await catalog();
+    let boot = await catalog();
+    // An archived topic is a page that the list names only to who asks for it (#9479).
+    if (context && !context.exclude && !boot.pages.some((p) => p.pageId === context.page))
+      boot = await catalog(context.page);
     const page = context?.exclude
       ? boot.pages.find((p) => p.pageId !== context.page)
       : (boot.pages.find((p) => p.pageId === context?.page) ?? boot.pages[0]);

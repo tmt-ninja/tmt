@@ -70,7 +70,12 @@ export function topicRecord(bytes: Uint8Array): RecordThread[] {
           files: [],
         };
         if (after < 0) turns.push(turn);
-        else turns.splice(after + 1, 0, turn);
+        else {
+          // Two agents can answer the same comment: their answers keep their order.
+          let at = after + 1;
+          while (turns[at]?.agent) at += 1;
+          turns.splice(at, 0, turn);
+        }
       }
       return {
         key: `${words(thread.writer)}:${id}`,

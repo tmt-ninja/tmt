@@ -29,7 +29,7 @@ export const archivedTopicsText = {
   } as Record<string, string>,
   /** On the topic's own page. */
   view: {
-    archived: (code: string) => `Topic ${code} is archived. You can read it here, not change it.`,
+    archived: 'Read only.',
     apart: 'Its page is deleted, so it comes back as a page of its own.',
     record: 'Its comments come back only as a record to read.',
     returned: 'This topic is not archived any more. It is on its page.',

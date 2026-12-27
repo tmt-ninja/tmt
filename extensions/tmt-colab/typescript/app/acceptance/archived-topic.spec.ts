@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { commentsClose, commentsRegion, discussionThread } from '../test/comments-region.js';
+import { pageAction } from '../test/page-actions.js';
 import { annotationInput, freePort, run } from './harness/ask.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
@@ -43,14 +44,16 @@ for (const [width, height] of [
       const filter = page.getByLabel('Thread filter');
       await expect(share).toBeVisible();
       await expect(filter).toBeVisible();
-      const { code } = cli('topic', 'archive', pageId, topic!);
+      cli('topic', 'archive', pageId, topic!);
 
       await page.setViewportSize({ width, height });
       await page.goto(`${door.origin}/page/${pageId}`);
       await page.getByRole('link', { name: /Launch/ }).click();
       const notice = page.locator('.page-lifecycle-notice');
-      await expect(notice).toContainText('is archived. You can read it here, not change it.');
-      if (code) await expect(notice).toContainText(code);
+      await expect(notice).toContainText('Read only. Open its page');
+      // Its words stand in one row, on a phone too.
+      const row = await notice.locator('.tmt-ui-notice-body').boundingBox();
+      expect(row!.height).toBeLessThan(28);
       const kept = page.locator(`[data-block-id="${words}"]`);
       await expect(kept).toContainText('We start on Monday.');
       await kept.click();
@@ -89,6 +92,26 @@ for (const [width, height] of [
       await expect(page).toHaveTitle(/Plan/);
       await expect(page.locator(`[data-block-id="${words}"]`).first()).toBeVisible();
       expect(cli('topic', 'ls')).toEqual({ topics: [], unread: 0 });
+
+      // Manage opens for an archived topic too, and only deletes it.
+      cli('topic', 'archive', pageId, topic!);
+      await page.goto(`${door.origin}/page/${pageId}`);
+      await page.getByRole('link', { name: /Launch/ }).click();
+      await expect(notice).toContainText('Read only.');
+      await (await pageAction(page, 'Manage page')).click();
+      const dialog = page.locator('dialog.management-dialog');
+      const lifecycle = dialog.getByRole('region', { name: 'Page lifecycle' });
+      await expect(lifecycle.getByRole('button')).toHaveText(['Delete page…']);
+      await expect(dialog.getByRole('region')).toHaveCount(1);
+      await lifecycle.getByRole('button').click();
+      await dialog.getByRole('button', { name: 'Delete page', exact: true }).click();
+      await expect(dialog.locator('.management-dialog-body').getByRole('status')).toContainText(
+        'Done.',
+      );
+      expect(cli('topic', 'ls')).toEqual({ topics: [], unread: 0 });
+      await page.goto(`${door.origin}/page/${pageId}`);
+      await expect(page).toHaveTitle(/Plan/);
+      await expect(page.getByRole('link', { name: /Launch/ })).toHaveCount(0);
     });
   });
 }

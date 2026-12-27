@@ -164,14 +164,23 @@ type Create struct {
 }
 
 func (s *Server) manage(ctx context.Context, raw []byte, device string) (any, error) {
+	var m Management
+	deletes := strict(raw, &m) == nil && m.Operation == "page.delete"
+	home := ""
+	if deletes {
+		home = s.lineHome(ctx, m.Page)
+	}
 	value, err := s.commitManagement(ctx, raw, device)
 	if err == nil {
 		// A management change may have advanced an epoch.
 		s.nudgeRekey()
 	}
-	var m Management
-	if err != nil || strict(raw, &m) != nil || m.Operation != "page.delete" {
+	if err != nil || !deletes {
 		return value, err
+	}
+	if home != "" {
+		// The topic is gone whether or not its line can go now.
+		_ = s.endLine(ctx, home, m.Page)
 	}
 	ack, ok := value.(object)
 	if !ok {

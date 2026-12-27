@@ -530,6 +530,31 @@ func TestATopicWhosePageIsDeletedSaysSo(t *testing.T) {
 	if _, raw := f.topic(t, "unarchive", false, 409); !strings.Contains(raw, `"COLAB_TOPIC_DELETED"`) {
 		t.Fatal(raw)
 	}
+	if line := f.blocks(t)[id(71)].(object); line["deleted"] == nil {
+		t.Fatal("the line leads nowhere", line)
+	}
+}
+
+func TestDeletingThePageThatATopicLeftKeepsTheTopic(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	f.topic(t, "archive", false, 200)
+	f.topic(t, "unarchive", false, 200)
+	f.managePage(t, id(71), "page.delete", object{"pageId": id(71)})
+	if topic := f.blocks(t)[id(71)].(object); topic["deleted"] != nil || topic["props"].(object)["archived"] != nil {
+		t.Fatal(topic)
+	}
+}
+
+func TestALineOnAPageThatTakesNoEditStays(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	f.topic(t, "archive", false, 200)
+	f.manage(t, "page.archive", object{"pageId": id(1)})
+	f.managePage(t, id(71), "page.delete", object{"pageId": id(71)})
+	if line := f.blocks(t)[id(71)].(object); line["deleted"] != nil {
+		t.Fatal(line)
+	}
 }
 
 // At the limit of files a refusal comes before the topic has a page, and what a

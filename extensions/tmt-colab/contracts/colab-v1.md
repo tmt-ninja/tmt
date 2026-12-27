@@ -4554,7 +4554,7 @@ For a browser the serve sets `by` to the name of its device, whatever the reques
   topic's page was deleted, and `COLAB_TOPIC_UNKNOWN`. Room for the files is looked at before the topic gets a page, also by
   `--check`. Files that a try listed which was cut off go when the next one does not need them.
 - **The topic's page** takes no edit, comment, file, lock, board or share (`COLAB_TOPIC_ARCHIVED`), and it is not archived itself.
-  It can be deleted. It counts toward the pages of the space, and no list names it. `topic_pages` in `space.db` says which
+  It can be deleted, and its line then goes too, unless the page of the line takes no edit now. It counts toward the pages of the space, and no list names it. `topic_pages` in `space.db` says which
   pages these are, only so that a list need not open them; `meta.topicOf` is what counts.
 - **Whether it is archived** is said by the topic's page. `meta.topicOf` has `empty: true` on a page that an archive has just made
   and on one that the topic left. Bringing back a topic whose page is gone, when somebody else did so already, answers
