@@ -154,8 +154,7 @@ func attachAgentPages(ctx context.Context, root, exe, squad, team string, member
 				continue // a person put it elsewhere, or archived it
 			}
 			id := ownAgentPage(at.space, a.ID)
-			// A lock holds back no person, but nobody asked for this.
-			if v.Locked() || at.graph.attachRefusal(squad, id, false) != nil {
+			if at.graph.attachRefusal(squad, id, false) != nil {
 				left = true
 				continue
 			}

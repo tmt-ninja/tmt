@@ -4804,7 +4804,6 @@ records it; sync never does it. Another name for a page that had a team takes no
   order of the list. Its owner reads all pages again for it: a page that somebody moved or archived
   since stays so, a squad's page that lost its team or was archived takes nothing, and each page
   meets the [link rules](#sub-pages-5825). One that they refuse stays at the top and stops no other.
-  An edit lock on the squad's page keeps all of them at the top.
 - The edit of the team stands whatever comes of this. After a failed, slow or malformed read of the
   list or a room nothing is taken in, and nothing tries again: the command says in one line on
   stderr that the pages can be attached by hand, and the serve logs one warning. The command's

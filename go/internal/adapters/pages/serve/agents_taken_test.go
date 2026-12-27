@@ -409,7 +409,6 @@ func TestAPageThatCannotTakeThemSaysSo(t *testing.T) {
 		change func(*testing.T, *agentSpace)
 		taken  []int
 	}{
-		"locked": {change: func(t *testing.T, a *agentSpace) { a.lock(t, id(1), false) }},
 		"shared": {change: func(_ *testing.T, a *agentSpace) { a.owner.Away.Set(id(1), true) }},
 		"full":   {change: func(t *testing.T, a *agentSpace) { a.listsPages(t, 256) }},
 		"nearly full": {taken: []int{82}, change: func(t *testing.T, a *agentSpace) {
@@ -439,13 +438,16 @@ func TestAPageThatCannotTakeThemSaysSo(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a lock that was released", func(t *testing.T) {
-		a := agentsBeside(t, start(t))
-		a.atTop(t, 82)
-		a.lock(t, id(1), true)
-		taken, err := a.names(t, id(1), "tmt-gui")
-		a.tookIn(t, taken, err, 82)
-	})
+}
+
+// As with any attach: an agent often holds one on its page when it sets the team.
+func TestAnEditLockDoesNotKeepThemOut(t *testing.T) {
+	a := agentsBeside(t, start(t))
+	a.atTop(t, 82, 84)
+	a.lock(t, id(1), false)
+	taken, err := a.names(t, id(1), "tmt-gui")
+	a.tookIn(t, taken, err, 82, 84)
+	a.holds(t, id(1), a.pagesOf(82, 84)...)
 }
 
 // listsPages has id(1) list so many pages that are gone.
