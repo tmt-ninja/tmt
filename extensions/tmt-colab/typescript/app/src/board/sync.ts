@@ -1,5 +1,5 @@
 import { requireValue, encodeBinary, text as bytesOf } from '@tmt/colab-client';
-import { askBeforeLeaving, type BoardFileRefused, BoardFiles } from './files.js';
+import { askBeforeLeaving, BoardFileRefused, BoardFiles } from './files.js';
 import { MessageParts, WHOLE_CHANGE_BYTES } from '../page-channel.js';
 import { takeBoardLine, type BoardLine, type BoardPort } from './line.js';
 import {
@@ -25,6 +25,15 @@ export interface Live {
   /** Nothing once that tab has left. */
   readonly data?: unknown;
 }
+/** The page that keeps this board. */
+export interface Kept {
+  readonly page: string;
+  readonly workNumber?: string;
+}
+export interface Keeping {
+  readonly title: string;
+  readonly failed?: string;
+}
 export interface BoardWatcher {
   /** The board changed, and not by `draw`: others did it, or a change was refused. */
   moved(items: Items): void;
@@ -33,6 +42,8 @@ export interface BoardWatcher {
   refused?(code: string, message?: string): void;
   /** An agent drew: `BoardChannel.drawn` has more. */
   drawn?(): void;
+  /** `BoardChannel.kept` or `.keeping` changed. */
+  kept?(): void;
   /** Whether what is drawn is stored, or waits in this browser. */
   waiting?(waits: boolean): void;
 }
@@ -87,7 +98,7 @@ export class BoardChannel implements BoardPort {
     this.#stored();
     this.#leave();
     this.disconnect();
-    this.#files.close();
+    this.#files.close(this.#shut);
   }
 
   /** The board as this tab shows it. */
@@ -108,9 +119,70 @@ export class BoardChannel implements BoardPort {
     this.#drawn = changes;
     if ((changes.at(-1)?.revision ?? 0) > last) this.watcher.drawn?.();
   }
+  /** The page that keeps this board, for the conversation it came from. */
+  get kept(): Kept | undefined {
+    return this.#kept;
+  }
+  #kept?: Kept;
+  /** Whether this browser may give it one, as the last connection said: without one the wish waits. */
+  get keeps(): boolean {
+    return this.#mayKeep;
+  }
+  #mayKeep = false;
+  /** The name for a page that was asked for, until the serve has answered. After a refusal, why. */
+  get keeping(): Keeping | undefined {
+    return this.#keeping;
+  }
+  #keeping?: Keeping;
+  #asked = false;
+  /** Gives the board a page with this name. Without a connection it waits, and asks again: a board
+   * is kept once, so that cannot make two pages. The answer names no request, so one waits at a time. */
+  keep(title: string): void {
+    if (this.#keeps) return;
+    this.#keeping = { title };
+    this.#asked = false;
+    this.#stay ??= askBeforeLeaving();
+    this.watcher.kept?.();
+    this.#ask();
+  }
+  get #keeps() {
+    return this.#keeping !== undefined && this.#keeping.failed === undefined;
+  }
+  /** Once on each connection, after what was drawn: the serve keeps no empty board. */
+  #ask() {
+    if (!this.#joined || !this.#keeps || this.#asked || this.waits) return;
+    this.#asked = true;
+    this.#line!.send('board-keep', { board: this.board, title: this.#keeping!.title });
+  }
+  #isKept(kept: Kept) {
+    this.#kept = kept;
+    this.#answered();
+  }
+  #notKept(message: unknown) {
+    const failed = (message as string | undefined) ?? 'The page could not be made.';
+    if (this.#keeps) this.#answered({ title: this.#keeping!.title, failed });
+  }
+  #answered(keeping?: Keeping) {
+    this.#keeping = keeping;
+    if (!this.waits) this.#stored();
+    this.watcher.kept?.();
+  }
   get waits(): boolean {
     return this.#sent !== undefined || this.#queue.length > 0;
   }
+  /** Something here is not at the serve yet: a drawing, or the wish for a page. */
+  get unfinished(): boolean {
+    return this.waits || this.#keeps;
+  }
+  /** The serve did not open the board on this connection. */
+  get shut(): boolean {
+    return this.#shut !== undefined;
+  }
+  /** It never will, so nothing gets there any more. */
+  get gone(): boolean {
+    return this.shut && this.#shut!.code !== 'COLAB_UNAVAILABLE';
+  }
+  #shut?: BoardFileRefused;
 
   /** The board as a person left it. Only what differs goes out. */
   draw(items: Items): void {
@@ -157,6 +229,8 @@ export class BoardChannel implements BoardPort {
   connect(line: BoardLine): void {
     this.#files.disconnect();
     this.#line = line;
+    this.#mayKeep = line.keeps === true;
+    this.#shut = undefined;
     this.#joined = false;
     this.#parts = new MessageParts();
     line.send('board-join', {
@@ -190,7 +264,10 @@ export class BoardChannel implements BoardPort {
     else if (String(type).startsWith('board-file')) this.#files.receive(frame);
     else if (type === 'board-live') this.watcher.live?.(frame.live as Live);
     else if (type === 'board-refused') this.#refused(frame);
-    else if (type === 'board-ended' && this.#line) this.connect(this.#line);
+    else if (type === 'board-kept') this.#isKept(frame.kept as Kept);
+    else if (type === 'board-keep-refused') {
+      this.#notKept(frame.message);
+    } else if (type === 'board-ended' && this.#line) this.connect(this.#line);
   }
 
   #join(joined: Joined) {
@@ -231,6 +308,10 @@ export class BoardChannel implements BoardPort {
     if (changeOps(before, this.#shown).length) this.watcher.moved(this.#shown);
     if (lost) this.watcher.refused?.('COLAB_STALE_BASE');
     this.#agents(joined.drawn ?? []);
+    // The page can have been deleted since.
+    this.#kept = undefined;
+    if (joined.kept) this.#isKept(joined.kept);
+    this.#asked = false;
     this.#next();
   }
   /** Sends again what is missing: new items. One that somebody deleted more than seven days ago can
@@ -305,8 +386,9 @@ export class BoardChannel implements BoardPort {
   #next() {
     if (!this.#joined || !this.#line || this.#sent || this.#held) return;
     if (!this.#queue.length) {
-      this.#stored();
+      if (!this.#keeps) this.#stored();
       this.watcher.waiting?.(false);
+      this.#ask();
       return;
     }
     let [count, size, ops] = [0, 0, 0];
@@ -338,7 +420,10 @@ export class BoardChannel implements BoardPort {
   #refused({ number, code, message }: Record<string, unknown>) {
     // "0" refuses the board and not a change: it stays as it is here, and a later connection asks.
     if (number !== String(this.#sent?.number)) {
-      if (number === '0') this.watcher.refused?.(code as string);
+      if (number !== '0') return;
+      this.#shut = new BoardFileRefused(code as string, message as string | undefined);
+      this.watcher.refused?.(code as string);
+      this.#notKept(message);
       return;
     }
     this.#number--;
@@ -384,6 +469,7 @@ interface Joined {
   readonly revision: number;
   readonly last: number;
   readonly known: boolean;
+  readonly kept?: Kept;
   /** `items` is all of the board. Otherwise this tab goes on with what it has, and `missed`. */
   readonly whole: boolean;
   readonly items?: Record<string, never>;

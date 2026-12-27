@@ -74,6 +74,7 @@ type frame struct {
 	Block      string          `json:"block"`
 	Board      string          `json:"board"`
 	Live       json.RawMessage `json:"live"`
+	Title      string          `json:"title"`
 	File       string          `json:"file"`
 	// batch is the admitted request of a subpage.createBatch, never read from a frame.
 	batch *colabstore.Batch
@@ -88,7 +89,7 @@ var required = map[string]string{
 	"append": "streamId seq envelopeHash envelope", "chunk": "objectId envelopeHash index count bytes",
 	"save": "operationId baseSha256 sourceSha256 source", "savestatus": "operationId", "awareness": "device data",
 	"page-join": "writer fresh from", "page-change": "change", "page-earlier": "number block",
-	"board-join": "board writer fresh from", "board-change": "board change", "board-live": "board live", "board-leave": "",
+	"board-join": "board writer fresh from", "board-change": "board change", "board-live": "board live", "board-leave": "", "board-keep": "board title",
 	"board-file-read": "board file index", "board-file-add": "board file index count bytes",
 }
 
@@ -580,6 +581,8 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		return p.readBoardFile(ctx, f)
 	case "board-file-add":
 		return p.addBoardFile(ctx, f)
+	case "board-keep":
+		return p.keepBoardAs(ctx, f)
 	case "board-leave":
 		p.leaveBoard()
 		return nil

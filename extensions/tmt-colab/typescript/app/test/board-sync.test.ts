@@ -517,3 +517,103 @@ describe('a board in two tabs', () => {
     ann.channel.close();
   });
 });
+
+describe('Keep as a page', () => {
+  const joined = (more = {}) =>
+    wholeFrame('board-joined', {
+      board: 'chat',
+      revision: 1,
+      last: 0,
+      known: true,
+      whole: true,
+      ...more,
+    });
+  const asked = (line: { send: ReturnType<typeof vi.fn> }) =>
+    line.send.mock.calls.filter(([type]) => type === 'board-keep').map(([, fields]) => fields);
+  const kept = { page: 'k1', workNumber: 'TMT-7' };
+
+  it('asks again after a lost connection, and is told once', () => {
+    const watcher = { moved: vi.fn(), kept: vi.fn() };
+    const channel = new BoardChannel('k1', 'chat', watcher);
+    const [first, second] = [{ send: vi.fn() }, { send: vi.fn(), keeps: true }];
+    boardLine('k1', first);
+    expect(channel.keeps).toBe(false);
+    boardFrame('k1', joined());
+    channel.keep('Plan');
+    expect(asked(first)).toEqual([{ board: 'chat', title: 'Plan' }]);
+    boardLine('k1', first, true);
+    boardLine('k1', second);
+    expect(channel.keeps).toBe(true);
+    boardFrame('k1', joined());
+    expect(asked(second)).toHaveLength(1);
+    boardFrame('k1', { type: 'board-kept', board: 'chat', kept });
+    expect([channel.kept, channel.keeping]).toEqual([kept, undefined]);
+    expect(watcher.kept).toHaveBeenCalledTimes(2); // asked, and answered
+    channel.close();
+  });
+  it('was made although the answer was lost, and is not asked for twice', () => {
+    const channel = new BoardChannel('k2', 'chat', { moved: vi.fn() });
+    const [first, second] = [{ send: vi.fn() }, { send: vi.fn() }];
+    boardLine('k2', first);
+    boardFrame('k2', joined());
+    channel.keep('Plan');
+    boardLine('k2', first, true);
+    boardLine('k2', second);
+    boardFrame('k2', joined({ kept }));
+    expect([channel.kept, asked(second)]).toEqual([kept, []]);
+    // Its page was deleted, so it can be kept again.
+    boardFrame('k2', { type: 'board-ended', board: 'chat' });
+    boardFrame('k2', joined());
+    expect(channel.kept).toBeUndefined();
+    channel.close();
+  });
+  it('asks after what was drawn is stored, also when a lost connection took it', () => {
+    const channel = new BoardChannel('k4', 'chat', { moved: vi.fn() });
+    const [first, second] = [{ send: vi.fn() }, { send: vi.fn() }];
+    boardLine('k4', first);
+    boardFrame('k4', joined());
+    channel.draw(new Map([['a', item('a')]]));
+    channel.keep('Plan');
+    expect(asked(first)).toEqual([]);
+    boardLine('k4', first, true);
+    boardLine('k4', second);
+    boardFrame('k4', joined());
+    expect(asked(second)).toEqual([]);
+    const [, { change }] = second.send.mock.lastCall as [string, { change: { ops: BoardOp[] } }];
+    const writer = (second.send.mock.calls[0] as [string, { writer: string }])[1].writer;
+    boardFrame(
+      'k4',
+      wholeFrame('board-changed', { board: 'chat', change: { ...change, revision: 2, writer } }),
+    );
+    expect(asked(second)).toHaveLength(1);
+    channel.close();
+  });
+  it('takes one name at a time, and asks before the page is left', () => {
+    const channel = new BoardChannel('k5', 'chat', { moved: vi.fn() });
+    const line = { send: vi.fn() };
+    boardLine('k5', line);
+    boardFrame('k5', joined());
+    channel.keep('x'.repeat(513));
+    channel.keep('Plan');
+    expect(asked(line)).toHaveLength(1);
+    expect(asking.size).toBe(1);
+    const refused = { type: 'board-keep-refused', board: 'chat', message: 'Too long.' };
+    boardFrame('k5', refused);
+    channel.keep('Plan');
+    expect(asked(line).at(-1)).toEqual({ board: 'chat', title: 'Plan' });
+    expect(channel.keeping).toEqual({ title: 'Plan' });
+    boardFrame('k5', { type: 'board-kept', board: 'chat', kept });
+    expect([channel.kept, channel.keeping, asking.size]).toEqual([kept, undefined, 0]);
+    channel.close();
+  });
+  it('says why it was refused', () => {
+    const channel = new BoardChannel('k3', 'chat', { moved: vi.fn() });
+    boardLine('k3', { send: vi.fn() });
+    boardFrame('k3', joined());
+    channel.keep('Plan');
+    boardFrame('k3', { type: 'board-keep-refused', board: 'chat', message: 'This space is full.' });
+    expect(channel.keeping).toEqual({ title: 'Plan', failed: 'This space is full.' });
+    expect(asking.size).toBe(0);
+    channel.close();
+  });
+});

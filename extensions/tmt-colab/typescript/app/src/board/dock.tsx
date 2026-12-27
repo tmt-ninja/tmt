@@ -1,5 +1,6 @@
 // The board beside its conversation (#9466). It lies over the page, never over the conversation.
 import './dock.css';
+import { pagePath } from '@tmt/browser-ui/shell';
 import { Maximize2, Minimize2, Plus, Presentation, X } from 'lucide-react';
 import {
   useEffect,
@@ -9,6 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { DocumentAnchor } from '../document-tabs.js';
 import { getTheme, subscribeTheme } from '../theme.js';
 import {
   boardCopies,
@@ -29,7 +31,7 @@ import { BoardCanvas, pictureOf, type BoardHandle, type BoardView } from './canv
 import { type BoardOp, type AppliedBoardChange, type Item, type Items } from './record.js';
 import { addLate, closeSession, openSession, type Session } from './session.js';
 import { withUnknown, type Area, type BoardItem } from './structure.js';
-import type { BoardWatcher } from './sync.js';
+import type { BoardChannel, BoardWatcher } from './sync.js';
 
 /** Why the board does not take a change, for the person who drew it. */
 const WHY: Record<string, string> = {
@@ -47,6 +49,7 @@ const reason = (code: string, message?: string) =>
   WHY[code] ?? (code === 'COLAB_STALE_BASE' ? LOST : (message ?? 'The board could not take that.'));
 const afterwards = (code: string, message?: string) =>
   tellMissed(`What you drew last is not on it. ${reason(code, message)}`);
+const notKept = (why: string) => tellMissed(`The whiteboard was not kept as a page. ${why}`);
 /** Who drew, and in words what their Undo still has to take back. The board is the owner's, so what
  * no agent had drawn is "yours". */
 function agentsDid(changes: readonly AppliedBoardChange[], undo: readonly BoardOp[]) {
@@ -81,6 +84,51 @@ interface Loaded {
   readonly session: Session;
   readonly items: readonly BoardItem[];
   readonly view: BoardView | undefined;
+}
+
+/** The page that keeps a board, from the conversation that it came from. */
+function KeptPage({ channel: { kept }, children }: { channel: BoardChannel; children: string }) {
+  return (
+    <DocumentAnchor className="board-button" pageId={kept!.page} href={pagePath(kept!.page)}>
+      {children}
+    </DocumentAnchor>
+  );
+}
+function KeepCard({ channel }: { channel: BoardChannel }) {
+  const { keeping } = channel;
+  const [name, setName] = useState(keeping?.title ?? '');
+  const busy = !!keeping && !keeping.failed;
+  if (channel.kept)
+    return (
+      <div className="board-keep board-float">
+        <b>Kept as {channel.kept.workNumber ?? 'a page'}</b>
+        <p>It is one whiteboard, here and on its page.</p>
+        <KeptPage channel={channel}>Open the page</KeptPage>
+      </div>
+    );
+  return (
+    <form
+      className="board-keep board-float"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (name.trim()) channel.keep(name);
+      }}
+    >
+      <b>Keep as a page</b>
+      <p>With its own work number, to refer to from other pages.</p>
+      <input
+        aria-label="Name of the page"
+        placeholder="Name"
+        value={name}
+        readOnly={busy}
+        onChange={({ target }) => setName(target.value)}
+      />
+      {keeping?.failed && <p role="alert">{keeping.failed}</p>}
+      <button type="submit" className="board-button" data-first disabled={busy || !name.trim()}>
+        {busy ? 'Keeping…' : 'Keep'}
+      </button>
+    </form>
+  );
 }
 
 /** `shut`: why the page takes no drawing now, as one of `WHY`. */
@@ -164,12 +212,13 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
       },
       waiting: wait,
       drawn: () => current && again(),
+      kept: () => current && again(),
     };
     void (async () => {
       wait(true);
       const mine = await openSession(key, watcher, () => current);
       if (!mine) return;
-      if (!current) return closeSession(mine, afterwards);
+      if (!current) return closeSession(mine, afterwards, notKept);
       session = mine;
       const { channel } = mine;
       const [view] = await Promise.all([loadView(key), channel.ready()]);
@@ -195,7 +244,7 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
       // The stroke or the words that nobody finished belong to the board, too.
       handle.current?.flush();
       handle.current = undefined;
-      if (session) closeSession(session, afterwards);
+      if (session) closeSession(session, afterwards, notKept);
     };
   }, [key]);
   useEffect(() => {
@@ -368,6 +417,13 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
                 : 'This comment’s board'}
             {count > 1 && (kept ? ` · ${count}` : ` · ${count} areas`)}
           </button>
+          {channel?.kept && !kept && (
+            <span className="board-kept">
+              <KeptPage channel={channel}>
+                {`Kept as ${channel.kept.workNumber ?? 'a page'}`}
+              </KeptPage>
+            </span>
+          )}
           <span className="board-space" />
           <button
             type="button"
@@ -486,16 +542,11 @@ export function BoardDock({ shut }: { shut: string | undefined }) {
               >
                 <Plus aria-hidden="true" /> New area
               </button>
-              {!kept && (
-                <div className="board-keep board-float">
-                  <b>Keep as a page</b>
-                  <p>With its own work number, to refer to from other pages.</p>
-                  <input aria-label="Name of the page" placeholder="Name" />
-                  <button type="button" className="board-button" data-first disabled>
-                    Keep · comes next
-                  </button>
-                </div>
-              )}
+              {channel &&
+                !kept &&
+                (channel.kept || (channel.keeps && shut !== 'COLAB_PAGE_ARCHIVED')) && (
+                  <KeepCard key={key} channel={channel} />
+                )}
             </div>
           )}
           {/* One sheet at a time has this place: the question, what went wrong, what an agent added. */}

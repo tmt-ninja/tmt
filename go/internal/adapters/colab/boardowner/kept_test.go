@@ -77,7 +77,7 @@ func (s *Set) clean(t *testing.T, pages *space, gone bool) {
 func TestAStopBetweenMarkAndPageLeavesTheBoardWithItsConversation(t *testing.T) {
 	set, pages, again := drawnBoard(t)
 	stop := errors.New("stopped")
-	_, err := set.Keep(t.Context(), pageID, Chat, keptID, func() error {
+	_, err := set.Keep(t.Context(), pageID, Chat, keptID, func(string) error {
 		if set.things(t) != 1 {
 			t.Fatal("the board was empty in between")
 		}
@@ -92,18 +92,18 @@ func TestAStopBetweenMarkAndPageLeavesTheBoardWithItsConversation(t *testing.T) 
 		t.Fatal(keeper, err)
 	}
 	// It can be kept again.
-	got, err := set.Keep(t.Context(), pageID, Chat, otherID, func() error { return pages.add(otherID) })
+	got, err := set.Keep(t.Context(), pageID, Chat, otherID, func(string) error { return pages.add(otherID) })
 	if err != nil || got != otherID {
 		t.Fatal(got, err)
 	}
 
 	// A stop after the page was made: the board has its page.
 	set, pages, again = drawnBoard(t)
-	if _, err = set.Keep(t.Context(), pageID, Chat, keptID, func() error { return errors.Join(pages.add(keptID), stop) }); !errors.Is(err, stop) {
+	if _, err = set.Keep(t.Context(), pageID, Chat, keptID, func(string) error { return errors.Join(pages.add(keptID), stop) }); !errors.Is(err, stop) {
 		t.Fatal(err)
 	}
 	again()
-	if got, err = set.Keep(t.Context(), pageID, Chat, otherID, func() error { t.Fatal("made twice"); return nil }); err != nil || got != keptID {
+	if got, err = set.Keep(t.Context(), pageID, Chat, otherID, func(string) error { t.Fatal("made twice"); return nil }); err != nil || got != keptID {
 		t.Fatal(got, err)
 	}
 	pages.drop(pageID)
@@ -122,7 +122,7 @@ func TestTwoWhoKeepABoardAtOnceGetOnePage(t *testing.T) {
 		all.Go(func() {
 			by := keptID[:len(keptID)-1] + string(rune('0'+i))
 			var err error
-			got[i], err = set.Keep(t.Context(), pageID, Chat, by, func() error {
+			got[i], err = set.Keep(t.Context(), pageID, Chat, by, func(string) error {
 				made = append(made, by) // one at a time
 				return pages.add(by)
 			})
@@ -144,7 +144,7 @@ func TestAKeptBoardGoesWithItsPageAndNotWithTheOldOne(t *testing.T) {
 	if _, err := set.Keep(t.Context(), pageID, "thread", keptID, nil); !errors.Is(err, ErrEmpty) {
 		t.Fatal("an empty board was kept", err)
 	}
-	_, err := set.Keep(t.Context(), pageID, Chat, keptID, func() error { return pages.add(keptID) })
+	_, err := set.Keep(t.Context(), pageID, Chat, keptID, func(string) error { return pages.add(keptID) })
 	must(t, err)
 	again()
 	set.clean(t, pages, true) // its thread was deleted long ago
@@ -165,7 +165,7 @@ func TestAKeptBoardGoesWithItsPageAndNotWithTheOldOne(t *testing.T) {
 
 	// A stop between the deletion of the page and that of its board.
 	set, pages, again = drawnBoard(t)
-	_, err = set.Keep(t.Context(), pageID, Chat, keptID, func() error { return pages.add(keptID) })
+	_, err = set.Keep(t.Context(), pageID, Chat, keptID, func(string) error { return pages.add(keptID) })
 	must(t, err)
 	pages.drop(keptID)
 	again()
@@ -199,7 +199,7 @@ func TestNothingIsDeletedWhileAMarkCannotBeRead(t *testing.T) {
 	// Nor while nobody knows whether the page is there.
 	set, pages, _ = drawnBoard(t)
 	unsure := errors.New("the list cannot be read")
-	_, _ = set.Keep(t.Context(), pageID, Chat, keptID, func() error { return unsure })
+	_, _ = set.Keep(t.Context(), pageID, Chat, keptID, func(string) error { return unsure })
 	set.There = func(context.Context, string) (bool, error) { return false, unsure }
 	if err := set.Delete(t.Context(), pageID); !errors.Is(err, unsure) || set.things(t) != 1 {
 		t.Fatal(err)

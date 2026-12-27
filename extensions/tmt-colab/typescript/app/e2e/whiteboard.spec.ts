@@ -525,6 +525,38 @@ test('on a phone the board and Chat change places and nothing is lost', async ({
   await expect(page.getByTestId('attachment-chip').filter({ visible: true })).toHaveCount(1);
 });
 
+test('a smaller window opens the board where something is drawn', async ({ page }) => {
+  await openPage(page, [1440, 900]);
+  await openChat(page);
+  await openBoard(page);
+  const { width } = (await surface(page).boundingBox())!;
+  await stroke(page, [
+    [width - 160, 200],
+    [width - 120, 240],
+    [width - 60, 210],
+  ]);
+  await expect.poll(() => kinds(page)).toEqual(['mark']);
+  const [{ id } = { id: '' }] = await items(page);
+  const where = () =>
+    page.evaluate(
+      (one) =>
+        (
+          window as unknown as { tmtBoard?: { where(id: string): number[] | undefined } }
+        ).tmtBoard?.where(one),
+      id,
+    );
+  expect((await where())![0]).toBeGreaterThan(390);
+  await button(page, 'Close the whiteboard').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openBoard(page);
+  const [left, top, across, down] = (await where())!;
+  const small = (await surface(page).boundingBox())!;
+  expect(left).toBeGreaterThanOrEqual(0);
+  expect(top).toBeGreaterThanOrEqual(0);
+  expect(left! + across!).toBeLessThanOrEqual(small.width);
+  expect(top! + down!).toBeLessThanOrEqual(small.height);
+});
+
 test('what every tool draws comes back from the kept items alone', async ({ page }) => {
   await openPage(page, [1440, 900]);
   await openChat(page);
@@ -622,3 +654,58 @@ test('what every tool draws comes back from the kept items alone', async ({ page
   );
   await expect.poll(kept).toEqual(before);
 });
+
+for (const [width, scheme] of [
+  [1440, 'light'],
+  [1440, 'dark'],
+  [390, 'light'],
+  [390, 'dark'],
+] as const)
+  test(`a board is kept as a page at ${width}, ${scheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await openPage(page, [width, 844]);
+    await openChat(page);
+    await openBoard(page);
+    const areas = page.getByRole('button', { name: /^This Chat.s board/ });
+    const name = page.getByRole('textbox', { name: 'Name of the page' });
+    const keep = button(page, 'Keep');
+    await areas.click();
+    await expect(keep).toBeDisabled();
+    await name.fill('Checkout, first idea');
+    await name.press('Enter');
+    await expect(page.getByRole('alert')).toHaveText('Draw something first.');
+    // The name is still there for the next press.
+    await expect(name).toHaveValue('Checkout, first idea');
+    await areas.click();
+    await stroke(page, [
+      [80, 180],
+      [140, 220],
+      [220, 190],
+    ]);
+    await expect.poll(() => kinds(page)).toEqual(['mark']);
+    await areas.click();
+    await name.fill('Checkout, first idea');
+    await capture(page, `keep-${width}-${scheme}`);
+    await runAsk(page, 'boardHolds', 'board-keep');
+    await keep.click();
+    // The answer takes long. The list of areas was put away and opened again in the meantime.
+    const busy = button(page, 'Keeping…');
+    await expect(busy).toBeDisabled();
+    await areas.click();
+    await expect(busy).toHaveCount(0);
+    await areas.click();
+    await expect(busy).toBeDisabled();
+    await expect(name).toHaveValue('Checkout, first idea');
+    await runAsk(page, 'boardReleases');
+    const link = page.getByRole('link', { name: 'Open the page' });
+    await expect(page.locator('.board-keep').getByText('Kept as TMT-321')).toBeVisible();
+    await expect(link).toHaveAttribute('href', /00000000-0000-4000-8000-0000000000aa$/);
+    await expect(name).toHaveCount(0);
+    await capture(page, `kept-${width}-${scheme}`);
+    await areas.click();
+    // The board says it without its list, where there is room.
+    await expect(page.getByRole('link', { name: 'Kept as TMT-321' })).toBeVisible({
+      visible: width > 760,
+    });
+    await capture(page, `kept-open-${width}-${scheme}`);
+  });

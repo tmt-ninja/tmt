@@ -253,6 +253,17 @@
 .board-keep .board-button {
   justify-self: end;
 }
+.board-dock a.board-button {
+  box-sizing: border-box;
+  color: inherit;
+  text-decoration: none;
+}
+/* On a phone the list of areas has it. */
+@media (max-width: 760px) {
+  .board-kept {
+    display: none;
+  }
+}
 
 .board-waits {
   position: absolute;

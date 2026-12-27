@@ -753,6 +753,30 @@ IDs are never reused. A removed case leaves a gap.
   `e2e/whiteboard.spec.ts`.
 - **Origin:** #9466
 
+### QA-416 Keep a whiteboard as a page
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. In Chat, open the Whiteboard and draw a box. Press "This Chat's board", type a name under "Keep as a page" and
+     press Enter.
+  2. Press "Open the page". Read its tab, its title and its work number.
+  3. Open the first page in a second window with its Whiteboard. Draw on one, then on the other.
+  4. Load the first page again and open its Whiteboard.
+  5. On a new conversation, try to keep a board with nothing on it.
+  6. End the serve with `tmt page stop`. Draw on the board of another conversation, press Keep and close the
+     Whiteboard. Start the serve again.
+  7. Keep the board of one more conversation and end the serve with `kill -9` right after the press. Start it again.
+  8. Do steps 1 and 2 at 390 px.
+- **Expected:** The new page is the board, under the name that you typed, with its own work number and in sight as it
+  opens. What is drawn on one is on the other. The conversation says "Kept as" with that number, also after the
+  reload. Step 5 says "Draw something first." and keeps the name. After step 6, and
+  after step 7, there is one page with that name, never two, and nothing that was drawn is lost.
+- **Reproduce:** New with #9466. A version without it has "Keep · comes next", which cannot be pressed.
+- **Automated by:** `acceptance/whiteboard-keep.spec.ts`, `test/board-session.test.ts` for
+  step 6, and "a board is kept as a page" in `e2e/whiteboard.spec.ts`.
+- **Origin:** #9466
+
 ## Work, page lists and Design
 
 ### QA-013 Follow a filtered list link

@@ -870,6 +870,7 @@ export class Connection {
     else if (frame.type === 'board-ready') {
       const socket = this.#socket;
       this.#boards = {
+        keeps: frame.keeps === true,
         send: (type, fields) => {
           if (!this.#stopped && socket.readyState === WebSocket.OPEN) this.send(type, fields);
         },

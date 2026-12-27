@@ -686,7 +686,7 @@ test('deleting from the menu names the page, says it cannot be undone, and remov
   await page.getByRole('menuitem', { name: 'Delete' }).click();
   const dialog = confirmDialog(page, 'Delete “Delta ops”?');
   await expect(dialog).toContainText(
-    'The page, its comments and its attachments are deleted. This cannot be undone.',
+    'The page, its comments, attachments and whiteboards are deleted. A whiteboard that another page keeps stays. This cannot be undone.',
   );
   await expect(dialog).not.toContainText('archive');
   await dialog.getByRole('button', { name: 'Delete page' }).click();

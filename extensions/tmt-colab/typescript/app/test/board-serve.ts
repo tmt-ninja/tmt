@@ -24,6 +24,10 @@ export interface BoardTrial {
   readonly hold?: 'read' | 'add';
   /** The page keeps a board that is not there. */
   readonly missing?: boolean;
+  /** The comment with this board was deleted. */
+  readonly gone?: string;
+  /** Is told of what the tab sends. */
+  heard?(type: string): void;
 }
 /** One red point, as a PNG. */
 const RED =
@@ -41,6 +45,7 @@ export function serveBoards(page: string, trial: BoardTrial = {}) {
     boards.set('chat', { items, gone: new Map(), revision: 2, last: new Map(), drawn: [] });
   }
   let held: (() => void)[] | undefined = trial.hold && [];
+  let holds = `board-file-${trial.hold}`;
   let parts: Uint8Array[] = [];
   let writer = '';
   let refusal: string | undefined;
@@ -67,15 +72,21 @@ export function serveBoards(page: string, trial: BoardTrial = {}) {
     boards.set(board, kept);
     return kept;
   };
+  const pages = new Map<string, { page: string; workNumber: string }>();
   boardLine(page, {
+    keeps: true,
     send(type, fields) {
       const board = fields.board as string;
-      if (held && type === `board-file-${trial.hold}`) {
+      trial.heard?.(type);
+      if (held && type === holds) {
         held.push(() => this.send(type, fields));
         return;
       }
       if (type === 'board-join' && trial.missing) {
         tell({ type: 'board-refused', board, number: '0', code: 'COLAB_STATE_MISSING' });
+      } else if (type === 'board-join' && trial.gone === board) {
+        const message = 'This comment is not there any more.';
+        tell({ type: 'board-refused', board, number: '0', code: 'COLAB_THREAD_GONE', message });
       } else if (type === 'board-join') {
         writer = fields.writer as string;
         const { items, gone, revision, last, drawn } = keptOf(board);
@@ -86,9 +97,24 @@ export function serveBoards(page: string, trial: BoardTrial = {}) {
           known: true,
           whole: true,
           items: Object.fromEntries(items),
+          kept: pages.get(board),
           drawn,
           gone: Object.fromEntries(gone),
         });
+      } else if (type === 'board-keep') {
+        if (!keptOf(board).items.size)
+          return void tell({
+            type: 'board-keep-refused',
+            board,
+            code: 'COLAB_INVALID',
+            message: 'Draw something first.',
+          });
+        const made = pages.get(board) ?? {
+          page: `00000000-0000-4000-8000-0000000000${(0xaa + pages.size).toString(16)}`,
+          workNumber: `TMT-${321 + pages.size}`,
+        };
+        pages.set(board, made);
+        tell({ type: 'board-kept', board, kept: made });
       } else if (type === 'board-change') {
         if (fields.bytes) parts.push(binary(fields.bytes, PART_BYTES));
         if (fields.bytes && parts.length < (fields.count as number)) return;
@@ -156,6 +182,10 @@ export function serveBoards(page: string, trial: BoardTrial = {}) {
   return {
     draw,
     refuse,
+    /** What the tab sends of this type waits until `release`. */
+    hold(type: string) {
+      [held, holds] = [[], type];
+    },
     release() {
       const waited = held ?? [];
       held = undefined;
