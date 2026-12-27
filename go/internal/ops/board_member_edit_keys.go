@@ -145,6 +145,8 @@ func (a *boardApp) memberEditKey(key tui.KeyEvent) {
 			e.hidden = !e.hidden
 		case field.kind == "context" && (horizontal || entering):
 			e.cycleContext(&c.draft)
+		case field.kind == "place" && (horizontal || entering):
+			e.cyclePlace()
 		case field.kind == "more" && (horizontal || entering):
 			e.more = !e.more
 		}

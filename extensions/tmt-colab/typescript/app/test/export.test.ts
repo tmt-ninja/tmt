@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
-import { Downloads, prepareExport } from '../src/export.js';
+import { Downloads } from '../src/downloads.js';
+import { prepareExport } from '../src/export.js';
 import type { ExportAttachment } from '../src/export-attachments.js';
 import { META_POLICY, THEME_SWITCH, standaloneDocument, usesDesign } from '../src/standalone.js';
 import { UTILITIES_ONLY } from '../src/page-runtime.js';

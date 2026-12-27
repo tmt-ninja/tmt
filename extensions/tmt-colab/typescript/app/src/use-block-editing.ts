@@ -143,6 +143,7 @@ import {
   canSendAgain,
 } from './save.js';
 import { text as strings } from './strings.js';
+import { blockWords } from './block-strings.js';
 import { isTopic } from './topics.js';
 import {
   type MentionEntry,
@@ -515,28 +516,28 @@ function refusalOf(key: number, ops: BlockOp[], error: unknown): Refusal {
       retryable: canSendAgain(error),
       message:
         error.code === 'COLAB_STALE_BASE'
-          ? strings.blockEdit.stale
+          ? blockWords.blockEdit.stale
           : error.code === 'COLAB_GUEST'
             ? strings.guest.refused
             : error.message === strings.saveRefusals.COLAB_CAPACITY
-              ? strings.blockEdit.pageFull
+              ? blockWords.blockEdit.pageFull
               : error.message
-                ? strings.blockEdit.refused(error.message)
-                : strings.blockEdit.failed,
+                ? blockWords.blockEdit.refused(error.message)
+                : blockWords.blockEdit.failed,
     };
   if (error instanceof SaveNotApplied)
-    return { key, ops, retryable: true, message: strings.blockEdit.notApplied };
+    return { key, ops, retryable: true, message: blockWords.blockEdit.notApplied };
   if (error instanceof SaveHeld)
-    return { key, ops, retryable: true, message: strings.blockEdit.held };
+    return { key, ops, retryable: true, message: blockWords.blockEdit.held };
   if (error instanceof SaveKept)
-    return { key, ops, retryable: false, message: strings.blockEdit.kept };
+    return { key, ops, retryable: false, message: blockWords.blockEdit.kept };
   if (error instanceof SaveOutcomeUnknown)
-    return { key, ops, retryable: false, message: strings.blockEdit.unknown };
-  return { key, ops, retryable: false, message: strings.blockEdit.failed };
+    return { key, ops, retryable: false, message: blockWords.blockEdit.unknown };
+  return { key, ops, retryable: false, message: blockWords.blockEdit.failed };
 }
 
 /** The status line for the oldest refused batch: it stays until Retry sends the batch again, and
- * a timed notice (a delete's Undo) is shown over it while that lasts. */
+ * a reconnect notice must never hide the way to send it. */
 function shownRefusal(refusal: Refusal | undefined, retry: () => void): DeleteToast | undefined {
   return refusal && { count: 0, notice: refusal.message, retry, id: -refusal.key };
 }
@@ -1465,7 +1466,7 @@ export function useBlockEditing(
   const mayChange = useCallback(() => {
     clearTimeout(timer.current);
     if (!heldRef.current) return true;
-    noticeRef.current(strings.blockEdit.held);
+    noticeRef.current(blockWords.blockEdit.held);
     if (sync.current?.pending) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
     return false;
   }, [flush]);
@@ -1633,7 +1634,7 @@ export function useBlockEditing(
     const saved = await out(undefined, [op], undefined, false);
     if (!saved) {
       savingDrafts.current.delete(id);
-      noticeRef.current(strings.blockEdit.notApplied);
+      noticeRef.current(blockWords.blockEdit.notApplied);
       return;
     }
     let latest = latestDrafts.current.get(id)?.editing ?? draft.editing;
@@ -1642,7 +1643,7 @@ export function useBlockEditing(
         recovery.remember(newId, undefined, draft.editing.text, latest.text);
         if (!(await recovery.waitForStorage())) {
           savingDrafts.current.delete(id);
-          noticeRef.current(strings.blockEdit.notApplied);
+          noticeRef.current(blockWords.blockEdit.notApplied);
           return;
         }
       }
@@ -1655,7 +1656,7 @@ export function useBlockEditing(
       const changed = latestDrafts.current.get(id)?.editing;
       if (!changed || changed.text === latest.text) {
         savingDrafts.current.delete(id);
-        noticeRef.current(strings.blockEdit.notApplied);
+        noticeRef.current(blockWords.blockEdit.notApplied);
         return;
       }
       latest = changed;
@@ -1673,7 +1674,7 @@ export function useBlockEditing(
     savingDrafts.current.add(id);
     if (!(await removeDraft(id))) {
       savingDrafts.current.delete(id);
-      noticeRef.current(strings.blockEdit.notApplied);
+      noticeRef.current(blockWords.blockEdit.notApplied);
       return;
     }
     savingDrafts.current.delete(id);
@@ -2127,7 +2128,7 @@ export function useBlockEditing(
       const previous = joinTarget(treeRef.current, current.id);
       if (!previous) return;
       if (byteLength(previous.text! + text) > BLOCK_TEXT_BYTES) {
-        noticeRef.current(strings.blockEdit.blockFull);
+        noticeRef.current(blockWords.blockEdit.blockFull);
         flush();
         return;
       }
@@ -2454,8 +2455,8 @@ export function useBlockEditing(
     (tree: BlockTree, count: number, here: number, tooBig: TooLarge | undefined) => {
       const room = here + Math.max(0, BLOCKS - [...tree.records()].length);
       if (count > room)
-        return strings.blockEdit.pasteTooMany(count, room, history.current.canRedo());
-      return tooBig && strings.blockEdit.pasteTooBig(tooBig);
+        return blockWords.blockEdit.pasteTooMany(count, room, history.current.canRedo());
+      return tooBig && blockWords.blockEdit.pasteTooBig(tooBig);
     },
     [],
   );
@@ -2536,7 +2537,7 @@ export function useBlockEditing(
           overlap: 'both',
         };
         if (byteLength(set) <= BLOCK_TEXT_BYTES && !over?.([whole])) {
-          const asText = strings.blockEdit.pasteAsText(blocks.length);
+          const asText = blockWords.blockEdit.pasteAsText(blocks.length);
           noticeRef.current([asText, left].filter(Boolean).join(' '));
           return pasteInto(current, range, [
             { type: 'paragraph', text: plainText(plain), marks: [] },
@@ -2655,7 +2656,7 @@ export function useBlockEditing(
         (part, at) => (at === 0 ? head : '') + part + (at === parts.length - 1 ? tail : ''),
       );
       if (texts.some((one) => byteLength(one) > BLOCK_TEXT_BYTES)) {
-        noticeRef.current(strings.blockEdit.pasteTooLong(BLOCK_TEXT_BYTES / 1024));
+        noticeRef.current(blockWords.blockEdit.pasteTooLong(BLOCK_TEXT_BYTES / 1024));
         return true;
       }
       if (!result) return false;
@@ -2772,7 +2773,7 @@ export function useBlockEditing(
   }, [out]);
   /** Files dropped or pasted where this page cannot take them now (#6274). */
   const refuseFiles = useCallback(
-    () => notice(guest ? strings.guest.noFilesNow : strings.blockFiles.unavailable),
+    () => notice(guest ? strings.guest.noFilesNow : blockWords.blockFiles.unavailable),
     [notice, guest],
   );
   /** Files whose uploads are under way: they count against the page's cap until their batch. */
@@ -2791,7 +2792,7 @@ export function useBlockEditing(
         return notice(
           guest
             ? strings.guest.filesFull
-            : strings.blockFiles.full(attachment.DOCUMENT_ATTACHMENTS),
+            : blockWords.blockFiles.full(attachment.DOCUMENT_ATTACHMENTS),
         );
       // Each file holds its place under the cap until it is refused, its upload fails or its
       // batch settles (the page's list then counts it, or it was not added).
@@ -2808,7 +2809,7 @@ export function useBlockEditing(
         const read = await readBlockFile(file);
         if (typeof read === 'string') {
           adding.current--;
-          notice(strings.blockFiles[read](file.name));
+          notice(blockWords.blockFiles[read](file.name));
           continue;
         }
         const id = crypto.randomUUID();
@@ -2828,7 +2829,7 @@ export function useBlockEditing(
             placeholder = place();
           } catch {
             adding.current--;
-            notice(strings.blockFiles.noPlace);
+            notice(blockWords.blockFiles.noPlace);
             continue;
           }
         }
@@ -3231,10 +3232,10 @@ export function useBlockEditing(
     if (!refusal) return false;
     noticeRef.current(
       refusal === 'undescribed'
-        ? strings.blockEdit.questionUndescribed
+        ? blockWords.blockEdit.questionUndescribed
         : refusal === 'description-kept'
-          ? strings.blockEdit.questionDescriptionKept
-          : strings.blockEdit.questionTitleLong(QUESTION_TITLE_POINTS),
+          ? blockWords.blockEdit.questionDescriptionKept
+          : blockWords.blockEdit.questionTitleLong(QUESTION_TITLE_POINTS),
     );
     return true;
   }, []);
@@ -3275,7 +3276,7 @@ export function useBlockEditing(
         if (byteLength(merged) > (cell ? BLOCK_CELL_BYTES : BLOCK_TEXT_BYTES)) {
           if (direction === 'undo') history.current.redo(tree);
           else history.current.undo(tree);
-          noticeRef.current(cell ? strings.blockEdit.cellFull : strings.blockEdit.blockFull);
+          noticeRef.current(cell ? blockWords.blockEdit.cellFull : blockWords.blockEdit.blockFull);
           return;
         }
       }
@@ -3696,7 +3697,7 @@ export function useBlockEditing(
         const blocks = result?.blocks ?? [{ type: 'paragraph' as const, text: plain, marks: [] }];
         if (!result && !plain) return false;
         if (blocks.some(({ text }) => byteLength(text) > BLOCK_TEXT_BYTES)) {
-          noticeRef.current(strings.blockEdit.pasteTooLong(BLOCK_TEXT_BYTES / 1024));
+          noticeRef.current(blockWords.blockEdit.pasteTooLong(BLOCK_TEXT_BYTES / 1024));
           return true;
         }
         const make = (blocks: readonly PastedBlock[]) => {
@@ -3713,7 +3714,7 @@ export function useBlockEditing(
           const whole = make([{ type: 'paragraph', text, marks: [] }]);
           if (!whole.tooBig) {
             made = { ...whole, left: made.left };
-            asText = strings.blockEdit.pasteAsText(blocks.length);
+            asText = blockWords.blockEdit.pasteAsText(blocks.length);
           }
         }
         const refused = pasteRefused(tree, asText ? 1 : blocks.length, 0, made.tooBig);
@@ -4154,7 +4155,7 @@ export function useBlockEditing(
       return fits([op, ...typedMarks(op.id, op.base, value, from?.marks)]);
     },
     onFull: (cell = false) =>
-      notice(cell ? strings.blockEdit.cellFull : strings.blockEdit.blockFull),
+      notice(cell ? blockWords.blockEdit.cellFull : blockWords.blockEdit.blockFull),
     check,
     authoring,
     author: setAuthoring,
@@ -4203,15 +4204,15 @@ export function useBlockEditing(
     hoverBlockMenu: (action: string) =>
       setBlockMenu((now) => (now ? { ...now, active: action } : now)),
     toast:
-      toast ??
       shownRefusal(refusals[0], retryRefused) ??
+      toast ??
       // The page stopped taking edits with typing of this tab not landed: it leaves the drawn page,
       // so the line a held batch's refusal shows says where it is, wherever the person has
       // scrolled (#6820).
       (blocked && (pending.length > 0 || !!sync.current?.pending)
-        ? { count: 0, notice: strings.blockEdit.kept, id: 0 }
+        ? { count: 0, notice: blockWords.blockEdit.kept, id: 0 }
         : undefined) ??
-      (slow > 0 ? { count: 0, notice: strings.blockEdit.saving, id: 0 } : undefined),
+      (slow > 0 ? { count: 0, notice: blockWords.blockEdit.saving, id: 0 } : undefined),
     undo,
     attach,
     pageFiles,

@@ -244,9 +244,6 @@ func (f *fixture) batch(t *testing.T, ops []any) error {
 	return err
 }
 
-// batchWait is how long a large batch may take on a slow machine.
-const batchWait = colabdecoder.RaceScale * 30 * time.Second
-
 func TestALargeBatchOfACommandIsStoredWhole(t *testing.T) {
 	for _, size := range []struct{ kb, blocks int }{{250, 50}, {260, 52}, {455, 10}, {3900, 195}, {300, 257}, {600, 1000}} {
 		t.Run(fmt.Sprint(size.kb, " KB"), func(t *testing.T) {
@@ -257,17 +254,11 @@ func TestALargeBatchOfACommandIsStoredWhole(t *testing.T) {
 			// The tab reads meanwhile, as a browser does.
 			done := make(chan error, 1)
 			time.AfterFunc(0, func() { done <- f.batch(t, pastedBlocks(size.kb, size.blocks)) })
-			// How long the command takes is the machine's; the tab has the change right after it.
-			select {
-			case err := <-done:
-				must(t, err)
-			case <-time.After(batchWait):
-				t.Fatal("the command did not end")
-			}
 			// The page store takes it as one change, so a tab never shows a part of it.
 			if c := tab.changed(); len(c.Ops) != size.blocks {
 				t.Fatal(len(c.Ops))
 			}
+			must(t, <-done)
 			if blocks, _ := f.blocksRead(t); blocks != size.blocks {
 				t.Fatal(blocks)
 			}

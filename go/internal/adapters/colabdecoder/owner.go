@@ -25,6 +25,18 @@ var (
 	ErrCleanupBlocked = errors.New("Colab decoder cleanup is unconfirmed")
 )
 
+// Keep the invocation and its cleanup evidence for callers that inspect it.
+type decodeTimeout struct{ cause *invoke.Error }
+
+func (e decodeTimeout) Unwrap() error { return e.cause }
+
+func (e decodeTimeout) Error() string {
+	if e.cause.Cleanup == invoke.CleanupUnconfirmed {
+		return "Colab took too long to read the page and could not confirm that the decoder stopped. Check the page before trying again."
+	}
+	return "Colab took too long to read the page. Try again when the computer is less busy."
+}
+
 // Children is how many decoder children one page owner runs at a time, so that
 // a large page leaves room for another one. Each has its own deadline and
 // memory limit, so together they may use twice one child's.
@@ -186,6 +198,9 @@ func (o *Owner) run(input []byte, stop func() bool, command ...string) ([]byte, 
 	}, stop)
 	if failure != nil {
 		o.fence(failure)
+		if failure.Kind == invoke.FailureDeadline {
+			return nil, decodeTimeout{failure}
+		}
 		return nil, failure
 	}
 	if !output.Status.Success() {

@@ -103,8 +103,14 @@ func (t *tx) encode(v any) string {
 	return string(b)
 }
 
+// exists tells whether the page has its tables. One from before a page had a
+// state gets that table here.
 func (t *tx) exists() bool {
-	return len(t.query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='page'")) != 0
+	have := t.query("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('page','standing')")
+	if len(have) == 1 {
+		t.query(schema)
+	}
+	return len(have) != 0
 }
 
 func (s *Store) owner(ctx context.Context, p *colabpage.Page, fn func(*tx) error) error {
@@ -190,11 +196,12 @@ func (s *Store) Delete(ctx context.Context, ids ...string) error {
 	dropped := false
 	err := s.owner(ctx, nil, func(t *tx) error {
 		for _, id := range ids {
-			if id != s.id || !t.exists() || len(t.query("SELECT 1 FROM page WHERE id=?", id)) == 0 {
+			if id != s.id {
 				continue
 			}
+			t.query(schema)
 			t.query("INSERT OR IGNORE INTO retired VALUES(?)", id)
-			t.query("DELETE FROM parts; DELETE FROM changes; DELETE FROM trash; DELETE FROM versions; DELETE FROM writers; DELETE FROM devices; DELETE FROM addresses; DELETE FROM threads; DELETE FROM comments; DELETE FROM page")
+			t.query("DELETE FROM parts; DELETE FROM changes; DELETE FROM trash; DELETE FROM versions; DELETE FROM writers; DELETE FROM devices; DELETE FROM addresses; DELETE FROM threads; DELETE FROM comments; DELETE FROM standing; DELETE FROM page")
 			dropped = true
 		}
 		return nil

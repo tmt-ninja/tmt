@@ -1,4 +1,5 @@
 import { text } from '../src/strings.js';
+import { selectionAction } from '../test/page-actions.js';
 import { discussionThread } from '../test/comments-region.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -778,7 +779,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
       await accepted(chat);
 
       const annotation = await open('annotation-recipient', 'Ask from an annotation');
-      await annotation.page.getByRole('button', { name: 'Selection mode', exact: true }).click();
+      await (await selectionAction(annotation.page)).click();
       await annotation.page.frameLocator('iframe').locator('#quote').click();
       const input = await annotationInput(
         annotation.page.getByRole('dialog', { name: 'Annotate selection' }),

@@ -130,7 +130,7 @@ test('Cmd/Ctrl-click and Cmd/Ctrl+Enter on tree rows open several tabs, the menu
   expect(page.context().pages()).toHaveLength(1);
 });
 
-test('Cmd/Ctrl-click on a page link opens a tab; a click keeps the other tabs', async ({
+test('Cmd/Ctrl-click keeps a tab and an ordinary link replaces only the preview', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -149,11 +149,47 @@ test('Cmd/Ctrl-click on a page link opens a tab; a click keeps the other tabs', 
   await expect(body(page, 'GUI squad board')).toBeVisible();
   await expect.poll(() => here(page)).toBe(at(gui, `${chat},${core},-`));
 
-  // A page with no tab of its own takes the place of the one on screen.
+  // The explicit GUI tab stays even when it is the one on screen.
+  await expect(tab(page, 'GUI squad board')).toHaveAttribute('aria-description', 'Pinned tab');
+  await expect(tab(page, 'Chat panel follow-ups')).toHaveAttribute('data-preview', '');
   await related.getByRole('link', { name: /Release plan/ }).click();
   await expect(body(page, 'Release plan')).toBeVisible();
-  await expect.poll(() => here(page)).toBe(at(release, `${chat},${core},-`));
+  await expect.poll(() => here(page)).toBe(at(release, `${core},${gui},-`));
+  await expect(tabs(page)).toHaveText([/Core decisions/, /GUI squad board/, /Release plan/]);
+  await expect(tab(page, 'Release plan').locator('.tmt-ui-document-tab-title')).toHaveCSS(
+    'font-style',
+    'italic',
+  );
+  await expect(page.locator('[data-document-tab][data-preview]')).toHaveCount(1);
   expect(await page.evaluate(() => 'sameDocument' in window)).toBe(true);
+});
+
+test('pinning the preview keeps it across ordinary visits, unpinning makes it replaceable again', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(chat));
+  await expect(body(page, 'Chat panel follow-ups')).toBeVisible();
+  const pin = page.getByRole('button', { name: 'Pin tab', exact: true });
+  const related = page.getByRole('region', { name: 'Related' });
+  await pin.click();
+  await expect(pin).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-document-tab][data-preview]')).toHaveCount(0);
+  await related.getByRole('link', { name: /GUI squad board/ }).click();
+  await expect(body(page, 'GUI squad board')).toBeVisible();
+  await expect(tabs(page)).toHaveText([/Chat panel/, /GUI squad board/]);
+  await expect(pin).toHaveAttribute('aria-pressed', 'false');
+  await tab(page, 'Chat panel follow-ups').click();
+  await expect(body(page, 'Chat panel follow-ups')).toBeVisible();
+  await expect(pin).toHaveAttribute('aria-pressed', 'true');
+  await pin.click();
+  await expect(tab(page, 'Chat panel follow-ups')).toHaveAttribute('data-preview', '');
+  await related.getByRole('link', { name: /GUI squad board/ }).click();
+  await expect(body(page, 'GUI squad board')).toBeVisible();
+  await related.getByRole('link', { name: /Release plan/ }).click();
+  await expect(body(page, 'Release plan')).toBeVisible();
+  await expect(tabs(page)).toHaveText([/GUI squad board/, /Release plan/]);
+  await expect.poll(() => here(page)).toBe(at(release, `${gui},-`));
 });
 
 test('a page list link opens a tab behind the list, and the strip shows it (#8723)', async ({

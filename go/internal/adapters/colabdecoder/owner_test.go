@@ -26,6 +26,9 @@ func TestDeadlineConfirmsCleanupBeforeOwnerReuse(t *testing.T) {
 	if !errors.As(err, &failure) || failure.Kind != invoke.FailureDeadline || failure.Cleanup != invoke.CleanupConfirmed {
 		t.Fatalf("blocked child = %v; want a deadline with confirmed cleanup", err)
 	}
+	if !strings.Contains(err.Error(), "Try again") || strings.Contains(err.Error(), "Invocation failed") {
+		t.Fatal(err)
+	}
 	if pid := fixture.recordedPID(t); pid != 0 {
 		assertGone(t, pid)
 	}

@@ -160,6 +160,9 @@ func (s *Service) AddFile(ctx context.Context, address string, f File, now time.
 	if errors.Is(err, colabpage.ErrDenied) { // for certain not listed
 		return errors.Join(pageops.ErrEnded, s.Files.Delete(d.ObjectID))
 	}
+	if errors.Is(err, colabpage.ErrFrozen) {
+		return errors.Join(err, s.Files.Delete(d.ObjectID))
+	}
 	return err // if the list has it after all, it needs the bytes; a start removes them otherwise
 }
 
@@ -226,5 +229,5 @@ func (s *Service) PublishStaged(ctx context.Context, fresh *colabpage.Page, p Pu
 	if len(entries) > 0 {
 		state.Meta["attachments"] = entries
 	}
-	return s.Pages.Publish(ctx, fresh, state, p.Hashes, p.Addresses, now)
+	return s.Pages.Publish(ctx, fresh, state, p.Hashes, p.Addresses, p.Receipt, now)
 }

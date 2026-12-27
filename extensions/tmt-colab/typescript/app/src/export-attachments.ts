@@ -1,4 +1,5 @@
-import { attachment, decimal, digest, requireValue } from '@tmt/colab-client';
+import { attachment, decimal, requireValue } from '@tmt/colab-client';
+import { hex } from './hex.js';
 import { readFailure } from './attachments.js';
 import type { OwnState } from './fold-protocol.js';
 
@@ -33,7 +34,6 @@ export interface GatherScope {
   totalBytes?: number;
   budgetMs?: number;
 }
-const hex = (bytes: Uint8Array) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 interface Candidate {
   source: 'document' | 'message';
   reference: attachment.AttachmentSelector;
@@ -157,8 +157,4 @@ export async function gatherAttachments(
     }
   }
   return entries;
-}
-/** `sha256` of an included entry's bytes, as the manifest lists it. */
-export async function attachmentDigest(bytes: Uint8Array): Promise<string> {
-  return hex(await digest(bytes));
 }

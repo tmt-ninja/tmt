@@ -197,6 +197,7 @@ test('the side panel is seen on its way in and out', async () => {
         for (const until = performance.now() + 90; performance.now() < until;);
       };
       addEventListener('click', busy, true);
+      addEventListener('keydown', busy, true);
       return durations;
     });
     const chat = (await chatAction(page).boundingBox())!;
@@ -204,7 +205,8 @@ test('the side panel is seen on its way in and out', async () => {
     await pressChat();
     // On its way: the first frame starts it.
     await page.evaluate(() => new Promise(requestAnimationFrame));
-    await pressChat();
+    // Chat replaces the launcher as it opens. Escape can reverse it on any frame.
+    await page.keyboard.press('Escape');
     await expect.poll(() => slides.evaluate((durations) => durations.length)).toBe(2);
     expect((await slides.jsonValue())[1]).toBeGreaterThan(60);
     await expect(page.locator('.tmt-side-panel:not([hidden])')).toHaveCount(0);

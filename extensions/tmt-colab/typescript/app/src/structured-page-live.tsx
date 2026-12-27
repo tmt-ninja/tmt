@@ -8,7 +8,7 @@ import {
   type BlockDraft,
   type DraftRecoveryIssue,
 } from './block-drafts.js';
-import { text as strings } from './strings.js';
+import { blockWords } from './block-strings.js';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { usePendingVisit } from './document-tabs.js';
 import { usePageFact } from './page-facts.js';
@@ -419,6 +419,15 @@ export function LiveStructuredPage({
   } = blockEditing;
   settled.current = settle;
   const waitForVisit = usePendingVisit();
+  // The guest router uses memory history, which has no browser unload event.
+  useEffect(() => {
+    if (!guest || !editable || !recovery) return;
+    const ask = (event: BeforeUnloadEvent) => {
+      if (recovery.unsafe()) event.preventDefault();
+    };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [guest, editable, recovery]);
   useBlocker({
     disabled: !editable,
     enableBeforeUnload: () => recovery?.unsafe() ?? false,
@@ -429,7 +438,7 @@ export function LiveStructuredPage({
       if (!recovery?.unsafe()) return false;
       return waitForVisit(next, async () => {
         await recovery.waitForStorage();
-        return recovery.unsafe() && !window.confirm(strings.blockEdit.leaveUnsaved);
+        return recovery.unsafe() && !window.confirm(blockWords.blockEdit.leaveUnsaved);
       });
     },
   });
@@ -467,7 +476,7 @@ export function LiveStructuredPage({
         });
       } else {
         setClearFailed((previous) => new Set(previous).add(draft.target));
-        setRecoveryError(strings.blockEdit.notApplied);
+        setRecoveryError(blockWords.blockEdit.notApplied);
       }
     },
     [offerReady, ownerRoot, recovery],
@@ -525,7 +534,7 @@ export function LiveStructuredPage({
       await dismiss(draft);
     } catch (error) {
       setRecoveryError(
-        error instanceof SaveHeld ? strings.blockEdit.held : strings.blockEdit.notApplied,
+        error instanceof SaveHeld ? blockWords.blockEdit.held : blockWords.blockEdit.notApplied,
       );
     } finally {
       busy.current.delete(draft.target);

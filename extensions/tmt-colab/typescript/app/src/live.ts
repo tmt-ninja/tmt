@@ -78,9 +78,10 @@ import {
 import type { BlockOp } from './block-model.js';
 import { hunksOf } from './save-hunks.js';
 import { copyOfBoard } from './board/boards.js';
-import { prepareExport, hex, type ExportBundle } from './export.js';
-import { gatherAttachments } from './export-attachments.js';
-import { standaloneRequest } from './export-runtime.js';
+import { CodeUnavailableError } from './code-unavailable.js';
+import type { ExportBundle } from './export.js';
+import { hex } from './hex.js';
+import { loadDialogs } from './late-dialogs.js';
 import type { DesignSystemSource } from './design-system.js';
 import { text } from './strings.js';
 import { RecoveryRequiredError } from './session-recovery.js';
@@ -1291,6 +1292,12 @@ export class Live implements PageBinding {
     return this.#current;
   }
   async export(designSystems?: DesignSystemSource): Promise<ExportBundle> {
+    // First, so that nothing waits for it between the page's view and its files.
+    const { gatherAttachments, prepareExport, standaloneRequest } = await loadDialogs().catch(
+      (error: unknown) => {
+        throw new CodeUnavailableError(error);
+      },
+    );
     const c = await this.#settled();
     const view = await c.run(async () => {
       requireValue(!this.#closed && !this.#error && c === this.#connection);

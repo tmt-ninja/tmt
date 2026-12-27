@@ -4,6 +4,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { servePageRuntime } from './page-runtime.js';
 import { captureForReview, capturePath, captureTurn, loadingCaptures } from './captures.js';
 import { text } from '../src/strings.js';
+import { blockWords } from '../src/block-strings.js';
 
 /** The platform's key to the line's end: End, and Cmd+Right on macOS, where End scrolls the
  * document as it does in any text field there. */
@@ -2207,7 +2208,7 @@ test('a paste of paragraphs or of a web page makes blocks, and one ⌘Z takes th
   await long.locator('[data-block-id="e"]').click();
   await paste('e', { 'text/html': `<pre>${'x'.repeat(70 * 1024)}</pre>` });
   await expect(
-    page.getByRole('status').filter({ hasText: text.blockEdit.pasteTooLong(64) }),
+    page.getByRole('status').filter({ hasText: blockWords.blockEdit.pasteTooLong(64) }),
   ).toBeVisible();
   await expect(long.locator('[data-block-id="e"] [contenteditable="true"]')).toHaveText('');
   expect(await page.evaluate(() => window.sent.some((op) => op.op === 'text'))).toBe(false);
@@ -3831,7 +3832,7 @@ for (const theme of ['light', 'dark'] as const)
     await page.emulateMedia({ colorScheme: theme });
     await servePageRuntime(page);
     const host = await mountFixture(page, 'spec');
-    const kept = page.getByText(text.blockEdit.kept);
+    const kept = page.getByText(blockWords.blockEdit.kept);
     // Nothing of this tab on its way: the page says nothing.
     await page.evaluate(() => window.stopEdits(true));
     await expect(host.locator('[data-block-id="order"]')).toBeVisible();
@@ -8329,7 +8330,7 @@ test('a late agent list leaves every @ row and the Enter choice in place', async
 test('a late matching agent is selectable without retyping the @ query', async ({ page }) => {
   const { editor, menu } = await atMenu(page, await heldMentionPage(page));
   await editor.pressSequentially('new-agent-gui');
-  await expect(menu.getByText(text.blockMention.empty)).toBeVisible();
+  await expect(menu.getByText(blockWords.blockMention.empty)).toBeVisible();
   await page.evaluate(() => window.releaseMentionAgents());
   await expect(menu.getByRole('option', { selected: true })).toHaveText('@new-agent-gui');
   await editor.press('Enter');
@@ -8492,7 +8493,7 @@ for (const how of ['drop', 'paste'] as const)
     const host = await mountFixture(page, 'plan');
     const blocks = await topLevel(host);
     await addFiles(page, blocks[0]!, [{ name: 'notes.txt', text: 'Ship the stack.\n' }], how);
-    await expect(host.getByText(text.blockFiles.unavailable)).toBeVisible();
+    await expect(host.getByText(blockWords.blockFiles.unavailable)).toBeVisible();
     expect(await topLevel(host)).toEqual(blocks);
   });
 

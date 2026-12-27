@@ -2,16 +2,13 @@ import { BrowserAction, BrowserList, BrowserListRow } from '@tmt/browser-ui/reac
 import { browserUiClasses as ui } from '@tmt/browser-ui/static';
 import { Check, FileCode, FileJson, FileText } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import {
-  DISCLOSURE,
-  Downloads,
-  PAGE_FILES,
-  type ExportFile,
-  type ListedAttachment,
-} from './export.js';
+import { CodeUnavailableError } from './code-unavailable.js';
+import { Downloads } from './downloads.js';
+import { DISCLOSURE, PAGE_FILES, STANDALONE_FILE, type ExportFile } from './export-files.js';
+import type { ListedAttachment } from './export.js';
 import type { PageBinding } from './transport.js';
 import type { DesignSystemSource } from './design-system.js';
-import { STANDALONE_FILE, type StandaloneOutcome } from './standalone.js';
+import type { StandaloneOutcome } from './standalone.js';
 import { BrowserDrawer } from '@tmt/browser-ui/react';
 import { text } from './strings.js';
 import './attachment-tray.css';
@@ -38,7 +35,7 @@ export function ExportPanel({
   const [localOpen, setLocalOpen] = useState(false);
   const open = opened ?? localOpen;
   const setOpen = changeOpen ?? setLocalOpen;
-  const [state, setState] = useState<'preparing' | 'ready' | 'failed'>('preparing');
+  const [state, setState] = useState<'preparing' | 'ready' | 'failed' | 'no-code'>('preparing');
   const [requested, setRequested] = useState<ExportFile[]>([]);
   // Each attachment of this copy with its outcome; the page files are the same four, plus the
   // standalone copy of a page that opts in to the runtime.
@@ -66,8 +63,8 @@ export function ExportPanel({
           setBoard(names.filter((name) => !name.startsWith('attachments/')));
         setState('ready');
       },
-      () => {
-        if (active) setState('failed');
+      (error: unknown) => {
+        if (active) setState(error instanceof CodeUnavailableError ? 'no-code' : 'failed');
       },
     );
     return () => {
@@ -102,11 +99,13 @@ export function ExportPanel({
           ? text.exportPreparing
           : state === 'failed'
             ? text.exportFailed
-            : requested.length === downloadable
-              ? text.exportRequested
-              : requested.length > 0
-                ? text.exportPartial
-                : text.exportReady}
+            : state === 'no-code'
+              ? text.lateDialog.failed
+              : requested.length === downloadable
+                ? text.exportRequested
+                : requested.length > 0
+                  ? text.exportPartial
+                  : text.exportReady}
       </p>
       <section className="export-page-files">
         <h3>{text.filesListLabel}</h3>

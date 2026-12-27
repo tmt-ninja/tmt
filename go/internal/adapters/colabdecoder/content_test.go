@@ -480,6 +480,11 @@ func TestAWriteBackSplitsTheMarksOfOneText(t *testing.T) {
 	if err != nil || len(updates) < 2 {
 		t.Fatal(len(updates), err)
 	}
+	// Every update makes a reader walk the formatted text again. Even with
+	// room for IDs and splits, 7,000 flag marks fit in five updates.
+	if len(updates) > 5 {
+		t.Fatalf("split 7,000 bold marks into %d updates", len(updates))
+	}
 	if d, _, err = contentDoc(inputs); err != nil {
 		t.Fatal(err)
 	}

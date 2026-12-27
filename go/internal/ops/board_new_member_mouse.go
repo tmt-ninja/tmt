@@ -129,6 +129,8 @@ func (a *boardApp) memberEditMouse(event tui.MouseEvent) {
 				e.hidden = !e.hidden
 			case field.kind == "context":
 				e.cycleContext(&c.draft)
+			case field.kind == "place":
+				e.cyclePlace()
 			case field.kind == "more":
 				e.more = !e.more
 			}

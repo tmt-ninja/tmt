@@ -4,7 +4,9 @@ import { chatRegion, commentsClose, commentsRegion, openCard } from '../test/com
 import {
   chatAction,
   commentsAction,
+  commentsStatus,
   pageAction,
+  sidePanelAtRest,
   chooseThreadFilter,
 } from '../test/page-actions.js';
 import { sheetMarkers } from './sheet-markers.js';
@@ -42,15 +44,17 @@ for (const width of [1440, 390])
       });
       await visit();
       await expect(sidePanel(page)).toBeHidden();
-      await commentsAction(page).click();
+      await (await commentsAction(page)).click();
       await expect(filter).toHaveText('Open');
       await chooseThreadFilter(page, 'All');
       await visit();
+      await expect(sidePanel(page)).toBeHidden();
+      await (await commentsAction(page)).click();
       await expect(filter).toHaveText('All');
       await commentsClose(page, 'empty').click();
       await visit();
       await expect(sidePanel(page)).toBeHidden();
-      await commentsAction(page).click();
+      await (await commentsAction(page)).click();
       await expect(filter).toHaveText('All');
     });
 
@@ -172,11 +176,19 @@ for (const viewport of [
 
 test('Chat and Comments share the panel and the page stays interactive', async ({ page }) => {
   const { frame, panel } = await openFirst(page, 1440);
-  const comments = (await panel.boundingBox())!;
+  await sidePanelAtRest(page);
+  const shell = sidePanel(page);
+  const original = await shell.elementHandle();
+  const comments = (await shell.boundingBox())!;
   await chatAction(page).click();
   const chat = chatRegion(page);
   await expect(chat).toBeVisible();
-  expect((await chat.boundingBox())!).toEqual(comments);
+  await sidePanelAtRest(page);
+  // The same panel replaces the tabs with the agent heading inside its original bounds.
+  expect(await shell.evaluate((node, original) => node === original, original)).toBe(true);
+  expect(await shell.boundingBox()).toEqual(comments);
+  await expect(shell.getByRole('tablist')).toBeHidden();
+  await expect(chat.locator('.page-chat-heading')).toBeVisible();
   await expect(page.locator('#ask-page-fixture .tmt-ui-drawer[open]')).toHaveCount(0);
   await frame.getByText('Keep the preview focused.', { exact: true }).click();
   await expect(chat).toBeVisible();
@@ -391,7 +403,7 @@ for (const width of [1440, 390])
     // The resolved fifth thread leaves Open, so Comments shows the four open cards (#7089).
     await chooseThreadFilter(page, 'Open');
     await expect(panel.getByTestId('comments-list').locator('.tmt-thread-card')).toHaveCount(4);
-    await expect(commentsAction(page)).toHaveAccessibleName('Comments (4)');
+    await expect(commentsStatus(page)).toHaveAccessibleName('Comments (4)');
   });
 
 test('the All preference survives remount and does not depend on successful browser storage', async ({
@@ -426,7 +438,7 @@ test('resolving the final open thread removes it from Open immediately', async (
   const cards = panel.getByTestId('comments-list').locator('.tmt-thread-card');
   for (let left = 4; left > 0; left--) {
     await resolve.click();
-    await expect(commentsAction(page)).toHaveAccessibleName(`Comments (${left - 1})`);
+    await expect(commentsStatus(page)).toHaveAccessibleName(`Comments (${left - 1})`);
     // A resolved thread leaves Open, so Comments shows the cards left (#7089).
     await expect(cards).toHaveCount(left - 1);
     if (left > 1) await openCard(page);

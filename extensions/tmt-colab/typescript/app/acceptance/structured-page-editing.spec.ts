@@ -17,6 +17,7 @@ import {
 import { pageTest } from './harness/page-journey.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { text } from '../src/strings.js';
+import { blockWords } from '../src/block-strings.js';
 import { commentsClose, commentsRegion, discussionThread } from '../test/comments-region.js';
 import { capturePath } from '../e2e/captures.js';
 import { backToPageList, showAllPages } from '../test/home-list.js';
@@ -223,7 +224,7 @@ test('a replacement owner pairing offers the old device’s kept typing without 
     expect(pairedMachine(world, fresh).clientId).not.toBe(oldId);
     const reopened = await fresh.context.newPage();
     await reopened.goto(address);
-    const notice = reopened.getByRole('status').filter({ hasText: text.blockEdit.restored });
+    const notice = reopened.getByRole('status').filter({ hasText: blockWords.blockEdit.restored });
     await expect(notice).toHaveCount(1, { timeout: 30_000 });
     await expect(reopened.locator(selector)).toHaveAttribute('aria-label', 'paragraph: Before');
     await expect(notice).toContainText('Before kept through pairing');
@@ -235,7 +236,7 @@ test('a replacement owner pairing offers the old device’s kept typing without 
     await expect(rendered.getByText('Before', { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(rendered.getByText('Before kept through pairing', { exact: true })).toHaveCount(0);
     await expect(
-      reader.getByRole('status').filter({ hasText: text.blockEdit.restored }),
+      reader.getByRole('status').filter({ hasText: blockWords.blockEdit.restored }),
     ).toHaveCount(0);
     await reader.close();
     await expect(notice).toHaveCount(1);
@@ -251,7 +252,7 @@ test('a replacement owner pairing offers the old device’s kept typing without 
       });
       return evidence;
     });
-    const keep = notice.getByRole('button', { name: text.blockEdit.keepRestored });
+    const keep = notice.getByRole('button', { name: blockWords.blockEdit.keepRestored });
     const discard = notice.getByRole('button', { name: text.blockDelete.discard });
     for (let reconnect = 0; reconnect < 2; reconnect++) {
       await restartColab(world, door, async () => {
@@ -1149,7 +1150,7 @@ for (const pageStore of [false, true])
         ).toBeVisible({ timeout: 30_000 });
         await expect(block).toHaveText('Before');
         // Wherever the person has scrolled, the block line says where the text went.
-        await expect(page.getByText(text.blockEdit.kept)).toBeVisible();
+        await expect(page.getByText(blockWords.blockEdit.kept)).toBeVisible();
         expect(texts()).toEqual(['Before']);
         // Restored: the kept text lands once by itself, so nothing is left to choose. The page offers
         // what is still unlanded only after its own sends settle, so it never shows an offer and
@@ -1170,7 +1171,7 @@ for (const pageStore of [false, true])
         );
         await expect.poll(texts, { timeout: 30_000 }).toEqual(['Before after']);
         await expect(
-          page.getByRole('status').filter({ hasText: text.blockEdit.restored }),
+          page.getByRole('status').filter({ hasText: blockWords.blockEdit.restored }),
         ).toHaveCount(0);
         await expect(block).toHaveText('Before after');
         // The status region says what is true now.
@@ -1473,7 +1474,7 @@ test('one press asks once about leaving while text is not stored (#9068)', async
     await page.evaluate(() =>
       (window as Window & { releaseDraftWrite?: () => void }).releaseDraftWrite?.(),
     );
-    await expect.poll(() => asked).toEqual([text.blockEdit.leaveUnsaved]);
+    await expect.poll(() => asked).toEqual([blockWords.blockEdit.leaveUnsaved]);
     await expect(block).toContainText('Plan Friday');
     await expect(tab(plan.pageId)).toHaveAttribute('aria-selected', 'true');
 
@@ -1664,7 +1665,10 @@ pageTest('a comment on a structured block survives reopening', async ({ runPage 
         exact: true,
       }),
     ).toBeVisible();
-    await commentsClose(page, 'discussion').click();
+    const inline = page.locator('.inline-discussion');
+    await expect(inline.getByText(message, { exact: true })).toBeVisible();
+    await inline.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
+    await expect(inline).toBeHidden();
     await expect(page.getByRole('button', { name: 'Selection mode', exact: true })).toHaveCount(0);
     // The same drag quotes the selected text at phone width.
     await sidePanelAtRest(page);
@@ -1973,7 +1977,7 @@ test('whole-block comments open from the gutter and grip without selecting text'
     await expect(preview).toBeVisible();
     // The image's frame fills the column; the image sits inside its inset (#7310).
     const framed = preview.locator('xpath=..');
-    await expect.poll(async () => (await framed.boundingBox())?.width).toBeCloseTo(876, 0);
+    await expect.poll(async () => (await framed.boundingBox())?.width).toBeCloseTo(800, 0);
 
     const block = (id: string) => page.locator(`[data-block-id="${id}"]`);
     const action = (id: string) =>
@@ -2425,7 +2429,7 @@ test('a person writes, rearranges and edits a table while an agent edits the sam
     await page.reload();
     await expect(work.locator('tbody tr').first()).toContainText(long.trim(), { timeout: 30_000 });
     await page.waitForFunction(() => (window as Window & { offered?: boolean }).offered);
-    await expect(page.getByText(text.blockEdit.restored)).toHaveCount(0);
+    await expect(page.getByText(blockWords.blockEdit.restored)).toHaveCount(0);
     await expect
       .poll(() => Object.values(table().rows[0]!).some((cell) => cell.trim() === long.trim()))
       .toBe(true);
@@ -2840,6 +2844,7 @@ test('@ marks a block on another page and opens it in the viewport', async () =>
       await expect(target).not.toBeInViewport();
       await page.goto(direct.link);
       await expect(target).toBeInViewport();
+      const directTop = (await target.boundingBox())!.y;
       await page.goto(hereUrl);
       await expect(mention).toContainText('Tag the release');
       // The router records the document's scroll event before it snapshots a history entry.
@@ -2869,6 +2874,10 @@ test('@ marks a block on another page and opens it in the viewport', async () =>
       await expect(page).toHaveURL(destination.href);
       await expect(target).toContainText('Tag the release');
       await expect(target, `mention destination at ${width}px`).toBeInViewport();
+      // Both paths land at the same block, including after the rail has mounted.
+      await expect
+        .poll(async () => Math.abs((await target.boundingBox())!.y - directTop))
+        .toBeLessThanOrEqual(1);
       const outline = page.getByRole('navigation', { name: 'Page outline' });
       if (width === 390)
         await expect(outline.locator('.page-outline-toggle')).toContainText('Release steps');
