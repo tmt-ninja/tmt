@@ -4,12 +4,11 @@ The React/Vite app serves paired mounted pages, local share-link readers and a d
 preview. The mounted controller uses Remote's session and key certification and Colab's verified
 bootstrap.
 
-The executable serves an immutable app inventory at startup. Build with
-`TMT_COLAB_APP_DIR=/absolute/path/to/dist` to embed the complete Vite output,
+The executable serves an immutable app inventory at startup. Build it with
+`go/scripts/build-colab.sh APP_DIST OUTPUT` to embed the complete Vite output,
 including its dependency notices; the resulting binary needs no app directory at
-runtime. An invalid supplied build fails compilation. `serve --app-dir` overrides
-embedded bytes; without either, source builds try the checkout's `dist`, then show
-the build hint. Rebuilding embedded assets requires rebuilding the binary.
+runtime. The executable refuses to start with an incomplete app. `serve --app-dir`
+overrides embedded bytes. Rebuilding embedded assets requires rebuilding the binary.
 Vite emits relative asset URLs for the nested Remote mount. The app uses system
 font fallbacks and makes no third-party asset requests. The static route, fallback
 and CSP contract is owned by
@@ -18,8 +17,8 @@ and CSP contract is owned by
 Trusted app/reader chrome consumes the private `@tmt/browser-ui` React/static exports and
 checked stylesheet. Colab supplies content, viewport placement, metric inputs and original
 trusted action callbacks. Native guidance embeds the same checked CSS at compile time and
-serves `/assets/chrome.css` even without an optional app build. Cargo and installed serving
-need no Node generator. Page HTML runs in an opaque frame
+serves `/assets/chrome.css` even without an optional app build. Installed serving
+needs no Node generator. Page HTML runs in an opaque frame
 under the [renderer contract](../../contracts/colab-v1.md#renderer-and-live-anchors).
 The frame loads the same-mount build-owned `renderer.html` with its own response
 CSP and accepts bounded source/render metadata once from its parent. Its policy

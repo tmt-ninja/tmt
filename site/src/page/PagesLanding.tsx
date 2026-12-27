@@ -357,10 +357,10 @@ function OrganizationVisual() {
 
 // The install commands, in order; their labels are `pageLanding.install.steps` in the strings.
 const install = [
-  "curl -fsSL https://github.com/pj-tmt/tmt/releases/latest/download/install.sh | sh",
+  "curl -fsSL https://install.tmt.ninja | sh",
   "tmt extension install page --skills",
   "tmt page serve",
-  'tmt page create --title "Launch plan" --layout column',
+  'tmt page create --title "Launch plan"',
 ];
 
 export function PagesLanding() {

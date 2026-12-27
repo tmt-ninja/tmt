@@ -1,8 +1,8 @@
 # Colab protocol v1
 
-**Status: proposed, not implemented.** Owner: tmt-colab-lead. This is the
-normative contract for the local-build-only colab pilot, not authorization to
-add dependencies, register a product, deploy a backend or execute agent work.
+**Status: in use, as TMT page.** Owner: tmt-gui-lead. This is the
+normative contract, not authorization to add dependencies, deploy a backend or
+execute agent work.
 The terms MUST, MUST NOT and SHOULD express implementation requirements.
 
 This document owns colab wire values, cryptography, membership, page state,
@@ -856,22 +856,14 @@ view removed. Both recoveries must preserve the space, page, revision and blocks
 ### Implemented mounted browser assets (#1253)
 
 The foreground executable selects optional `serve --app-dir <absolute directory>`
-first, then its embedded build, then the compile-time crate directory plus
-`../../typescript/app/dist`, canonicalized at startup. An invalid explicit
-selection or embedded inventory MUST fail with `COLAB_APP_UNAVAILABLE` before
-Colab state is created. A missing, unsafe or incomplete checkout default MUST
-still start the service with the owner build-hint placeholder.
+first, then its embedded build. An invalid explicit
+selection or embedded inventory MUST stop the start before Colab state is created.
 
-When supplied, build-time `TMT_COLAB_APP_DIR` MUST name an absolute complete Vite
-output directory. The build script requires `index.html`, `renderer.html`, `mockup-renderer.html`, `reader.html` and
-`THIRD-PARTY-NOTICES.txt`, and validates them with flat `assets/` files using
-the same names, media types, entry references and 128-file/16-MiB bounds as runtime
-admission. Directories and files MUST be real, and files nonempty and regular.
-Invalid supplied input MUST fail compilation. The generated embedded table uses
-snapshots in Cargo's output directory; source mutation after generation cannot
-change those bytes. Absent input generates no embedded assets and preserves local
-checkout fallback. Startup passes embedded bytes through the same inventory
-validation. Moving a binary with embedded assets requires no app directory, checkout, Node
+`go/scripts/build-colab.sh` takes the complete Vite output directory and embeds a
+copy of it. At startup the service requires `index.html`, `renderer.html`, `mockup-renderer.html`, `reader.html` and
+`THIRD-PARTY-NOTICES.txt`, and validates them with flat `assets/` files: at most 160
+files and 24 MiB together, for an embedded and an explicit app alike.
+Directories and files MUST be real, and files nonempty and regular. Moving a binary with embedded assets requires no app directory, checkout, Node
 or pnpm at runtime. There is no sibling app directory or data-root copy. Native release
 activation and its archive/install proofs remain owned by infra's #1418.
 
@@ -957,7 +949,7 @@ API routes and registered-owner `/sync` admission/transport are unchanged.
 
 App and reader chrome consume `@tmt/browser-ui/react`, `/static` and `/static.css`.
 Native guidance embeds the same checked `design/browser-ui/generated/static.css` at
-compile time, with Colab-owned host metrics and viewport styles. Cargo and installed
+compile time, with Colab-owned host metrics and viewport styles. Installed
 serving MUST NOT run Node or generate CSS. The same-origin `/assets/chrome.css` response
 uses `text/css; charset=utf-8`, including when the optional app build is absent. Shared
 presentation owns no routing, admission, page state or action/recovery capability.
@@ -4594,9 +4586,7 @@ run [`block-text-merge-v1.json`](vectors/block-text-merge-v1.json).
   A hunk that only deletes is dropped whole. Both implementations take the mode as a fourth
   argument and run the second set, `mergesBoth`, of the same vector file; a generated set,
   [`block-text-merge-generated-v1.json`](vectors/block-text-merge-generated-v1.json), holds 500
-  seeded triples merged under both modes. The native test regenerates it and fails when the file
-  differs (`TMT_BLESS_VECTORS=1 cargo test -p tmt-colab merge_generated` rewrites it); the
-  TypeScript test must match it.
+  seeded triples merged under both modes. The Go and TypeScript tests must both match it.
 
 ### Dashboards (#3648)
 

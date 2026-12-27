@@ -75,7 +75,7 @@ history of changes to each cap. Overlapping changes rebase
 and re-measure rather than adding allowances.
 Class encapsulation is retained, and further increases return to the lead. Each pull request
 that changes these stylesheets reports their raw sizes. Consumers embed checked CSS;
-Cargo and installed products never run the generator. Select light/system-dark
+Installed products never run the generator. Select light/system-dark
 on the document or scope `data-theme="light"`/`data-theme="dark"` on an island.
 A dark island on a light page needs dark foregrounds as well as dark surfaces.
 Every shared component is opaque and takes the radius scale (`radius-field`, `radius-card`, `radius-menu`, `radius-pill`); only a floating layer (dialog, drawer, menu, popover, tooltip, autocomplete list, notification) takes the one overlay shadow, and resting surfaces stay shadow-free; the product-owned annotation badge/pill exceptions are defined in [browser style](../gui-style.md#popover-composer). Semantic marks retain words.
@@ -1319,7 +1319,7 @@ admitted. [Controlled selection](#controlled-selection-slice4) owns their focus,
 Tab-commit and composition behavior. React and
 lucide-react remain optional peers for the existing leaf entries. The Tailwind
 compile API is a development dependency confined to this leaf; no CLI package is
-required. No Cargo build or native
+required. No Go build or native
 installation requires Node or generates UI CSS.
 
 ### Local theme, CSS and portal contract
