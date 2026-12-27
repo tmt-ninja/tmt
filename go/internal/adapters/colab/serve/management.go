@@ -299,11 +299,13 @@ func (s *Server) manageProject(ctx context.Context, id string, payload []byte) (
 	if err != nil {
 		return nil, colabstore.ErrInvalid
 	}
-	if err := s.setProject(ctx, change); err != nil {
-		return nil, err
-	}
+	// A change of projects leaves the head as it is. Reading it first leaves
+	// nothing to fail between the change and its answer.
 	c, err := s.owner.Store.Catalog(ctx, s.owner.Key)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.setProject(ctx, change); err != nil {
 		return nil, err
 	}
 	return object{"operationId": id, "membershipHead": object{"revision": c.Revision, "statementHash": c.StatementHash}}, nil
