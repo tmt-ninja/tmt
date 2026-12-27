@@ -76,6 +76,9 @@ A page holds at most **2,000 comments** and **2 MiB** of their text, and one com
 stay until the page goes. One more is refused with `COLAB_CAPACITY`, and nothing is stored. With these limits every comment of a full page
 [comes home](#for-whoever-shares) with its text and files.
 
+A guest gets the comments on the blocks that the page shows. When a block is deleted, `threads` goes out again without its comments,
+and with them when the block comes back. They stay stored, and `GET /owner/pages/<page ID>` has all of them.
+
 ## Requests
 
 Only what is listed here exists. `Host` has to be the service's own `127.0.0.1` or `localhost` with its port. An `Origin` may
@@ -129,6 +132,7 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /owner/pages`                             | `{version:1, pages:[{page, title, addresses:[{id, edit, kind, name, made}]}]}`, the open addresses only. A page without any is there too |
 | `POST /owner/pages/<page ID>/stage`            | `{receipt}` notes a page that will come, and answers as `state` does. Again it changes nothing                                           |
+| `DELETE /owner/pages/<page ID>/stage`          | Retires an ID that was never published. 409 `SHARE_OPEN` once the page came, also when it is frozen. Again it changes nothing            |
 | `POST /owner/pages/<page ID>`                  | Publishes a page of blocks, below                                                                                                        |
 | `GET /owner/pages/<page ID>`                   | `{meta, blocks, threads, replies, revision, files:[{id, name, bytes, sha256}]}`                                                          |
 | `GET /owner/pages/<page ID>/state`             | `{state, receipt, revision}`, also of a page that is not there                                                                           |
@@ -190,11 +194,15 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
   did not say that nobody can open the page there: an old address may still show the copy. The command then says so, with `stopped:false`, and
   `share ls` shows it. `share.stop` of the page ends such shares too and deletes the copies there. When the page is not shared, that is all it does, and it answers `earlier:true`. When it is, `unconfirmed:true` says that an earlier share did not end.
   `undeleted:true` says that all is home and open here, and that the service still has its closed copy, which nobody can open. `share ls` shows it, and `share.stop` again deletes it.
-  Removing the workspace gives that up, and the command names those pages.
+  A copy whose text was given up is such a one too. A workspace is not removed while a page is shared there, or while its service answers and may have
+  a copy. When the service is gone, another one or another computer's, a person can remove it all the same: the command names each page and address
+  that may still be online, and asks. A note without key and secret stays in `share ls` as `mayBeOnline`, until a person clears it with
+  `share forget PAGE`. A service that does not answer proves nothing about its copies.
 - **An end that nobody confirmed** is said to be one: the address may still open, it stays in the list, and the local page stays read-only. Only a
   person asks again.
 - After a 503 `COLAB_SHARE_UNREACHABLE` it is not known what the service did, and `share.read` tells what is so here. Every request can be made again,
-  and a `share.start` that was cut off goes on with the same page there, or begins anew if that one was given up. `share.stop` undoes it. Any other start makes a new page ID and a new address.
+  and a `share.start` that was cut off goes on with the same page there, or begins anew if that one was taken back. `share.stop` undoes it. A page that came through after all is shared: people may have written in it, so it is only
+  deleted after it came home. An ID is only retired while its page never came, which the service checks in the same step. Any other start makes a new page ID and a new address.
 
 ## A hosted service
 
@@ -214,14 +222,19 @@ holds except for the following. [Its guide](../worker/README.md) has the Worker'
 - **The registration** is a number from 1 to 9007199254740991 that goes up with each change of the whole service: a new key or computer, another person or application, shutting down and
   opening. The clock is in it, so another computer's is higher without asking the one before. Every request to `/owner/` carries it as `X-Colab-Registration`, and any other than the
   service's own gets 409 `SHARE_REPLACED`, once the key was right.
-- **A change of the whole service is done when each page has it.** After a deployment `POST /owner/apply` with `{open}` asks every page. Each keeps the number, ends the connections
+- **A change of the whole service is done when each page has it.** After a deployment `POST /owner/apply` asks every page. Each keeps the number, ends the connections
   that were let in before, and serves under no earlier number again. The answer is `{registration, pending:[<page ID>]}`: the pages that did not say so within 3 seconds. The
   same request asks them again, and until none is left the change is not called done.
+- **Whether the service is open is decided in one order.** The index counts each decision to close or open, and each page keeps the highest number that it was told and refuses an
+  earlier one. `POST /owner/apply` takes `{shut:true}`, or `{open:true, after:<number>}` with the `decision` of `GET /owner/pages` from before the change was put there. That number is from before
+  the pages are asked for the list, and whoever opens asks for it once: without an answer a person gives the command again. Once anything else
+  was decided since, such an opening gets 409 `SHARE_SUPERSEDED`, however late it comes, and so does one, to open or to close, that was overtaken while the pages were asked. The same opening may be asked for
+  again. The index answers everything only under the settings that the request was let in by, and serves under no earlier registration again.
 - **`/` is the list of the pages,** from `GET /api/pages`, for the person alone: `{pages:[{id, title[, icon], state, sharedBy, at}]}`. Each page looks at the grant before it tells its row,
-  and one without a grant is left out. All are asked at once. One that does not answer within 3 seconds has only its `id`, and hides no other. `sharedBy` is an optional member of the
-  publication. `GET /owner/pages` does the same, with only `page` for such a one, which says nothing about its addresses.
+  and one without a grant is left out. All are asked at once. One that does not answer within 3 seconds is left out, and hides no other. `sharedBy` is an optional member of the
+  publication. `GET /owner/pages` has only `page` for such a one, which says nothing about its addresses, and says `incomplete:true`.
 - **The person can close everything without the computer that shares:** `POST /api/close`, answered with `{pending}` as above. From then on, also after a restart, a new deployment or another
-  number, no page is opened, listed or published, with 503 `SHARE_CLOSED`. Whoever shares can still read and remove. Only `POST /owner/apply` with `{open:true}` ends it, which
+  number, no page is opened, listed or published, with 503 `SHARE_CLOSED`. Whoever shares can still read and remove. Only an opening ends it, which
   `tmt page share hosted open` sends.
 - A browser asks with `X-Requested-With: XMLHttpRequest`, so that Access answers 401 instead of sending it on. Only
   `SHARE_ENDED` ends a page there. After any other 401 and after `SIGN_IN` the tab keeps the page and unsent text, and has a link to `/signed-in`.
@@ -237,6 +250,8 @@ holds except for the following. [Its guide](../worker/README.md) has the Worker'
   again. Files whose page never comes go 24 hours after the last one. 409 `SHARE_INCOMPLETE` means that a file did not come.
 - **A visitor's file** comes as bytes too: `PUT /api/guest/<page ID>/files/<id>` with `X-Content-SHA256` and the percent-encoded name in `X-Colab-Name`. `GET /api/guest/<page ID>`
   says so with `stream:true`.
+- **It keeps the last 200 changes of a page.** A tab that missed more gets the whole page.
+- **A page of an earlier build is brought up to date** when it is first used. Its text, comments, files and addresses stay.
 - **Its own daily limits** end with 429 `SHARE_DAILY_LIMIT` and `Retry-After` until midnight UTC, before Cloudflare's.
 - **When a day is used up**, the service's or Cloudflare's, ending and taking home count as unanswered. The end is said to be unconfirmed, and the page here
   stays read-only until all of it came home.
@@ -301,6 +316,9 @@ they are done. TMT changes no domain, DNS record or rule, and its configuration 
 - The Worker has no logs, traces, log exports or source maps, and no `workers.dev`, version or preview address.
 - **`close` says that it is shut down only after a guest was refused by the service.** It resets open pages at once. Otherwise it says that this is not confirmed, and how to
   delete the Worker in the dashboard. Later deployments keep it shut.
+- **`close` stays, however slow an `open` is** that began before it, here or on the service's own page. Such an `open` says that it was overtaken.
+- **`open` says that it is open again only after the service said so itself:** it answers a request without a person with 403 `SIGN_IN`, every page has the change, and `publishing` is
+  `open` or `daily`. Any other answer, or none, leaves the workspace shut down here.
 - `remove` is refused while a page is shared there or may be, and while the service still answers.
 - **Another computer takes the service over** with the same commands and the same HOST. Before anything is uploaded, `deploy`, `access`, `close` and `open` read what the Worker holds: whether
   it has an owner's key, and the registration in force. What cannot be read stops the command. `deploy` on a computer that the service does not listen to asks first and uploads nothing.
@@ -310,6 +328,7 @@ they are done. TMT changes no domain, DNS record or rule, and its configuration 
 - **What the other computer left online comes home with `tmt page share hosted home NAME`,** as new pages here. It lists every page of the service that this computer did not share, and asks once.
   Each page goes the way of `tmt page share stop`: closed there, read, stored and read back here, then deleted there. The new page's ID comes from the service's page, so another try makes no second
   one. Once a page is home, another try only deletes the copy there, and leaves alone what was written here since. One page that does not come keeps no other.
+  Each page has a line of its own that says how it went, and the end says that nothing was deleted online only when that is certain.
 
 ## Errors
 
@@ -332,6 +351,7 @@ they are done. TMT changes no domain, DNS record or rule, and its configuration 
 | 507              | `SHARE_DISK`        | The disk is full or read-only. Nothing was stored                          |
 | 409, hosted      | `SHARE_INCOMPLETE`  | A file of the page did not come                                            |
 | 429, hosted      | `SHARE_DAILY_LIMIT` | Used up for today                                                          |
+| 409, hosted      | `SHARE_SUPERSEDED`  | A later decision about the service stands                                  |
 | 503, hosted      | `SHARE_CLOSED`      | Shut down                                                                  |
 | 503              | `UNAVAILABLE`       | Stopping, too many connections, or the store failed. Nothing was confirmed |
 

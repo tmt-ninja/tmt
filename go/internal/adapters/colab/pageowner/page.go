@@ -378,6 +378,7 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *colabpage.Step
 	if err != nil {
 		return s, nil, err
 	}
+	w.out.Blocks = s.moved(after, trash)
 	count, size := p.page.Left.Blocks+len(after.Blocks), p.page.Left.Bytes+after.bytes
 	for id, t := range step.Trash {
 		if old := trash[id]; old != nil {
@@ -483,6 +484,21 @@ func (s state) step(applied colabschema.AppliedChange, r colabschema.PageResult,
 		step.KeepFrom = next.changes[0].Revision
 	}
 	return next, step, nil
+}
+
+// moved reports whether a block left the page or came back from the trash.
+func (s state) moved(after state, trash map[string]*colabpage.Trashed) bool {
+	for id := range s.Blocks {
+		if after.Blocks[id] == nil {
+			return true
+		}
+	}
+	for id := range trash {
+		if after.Blocks[id] != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func same(a object, b any) bool { m, _ := b.(object); return m != nil && colabschema.SameBlock(a, m) }

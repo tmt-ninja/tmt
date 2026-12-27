@@ -17,6 +17,15 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
+// displayTitle is a name from a page or a service, as a terminal may show it.
+// It leaves what is not text as it is.
+func displayTitle(v any) any {
+	if s, ok := v.(string); ok {
+		return colabstore.DisplayTitle(s)
+	}
+	return v
+}
+
 func manualState(meta object) any {
 	if meta["pageType"] == "shell" {
 		return nil
@@ -203,12 +212,12 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, selector strin
 			out["summary"] = summary
 		}
 		if !c.json {
-			if _, err := fmt.Fprintf(c.out, "%s  %s (%d/%d done)\n", meta["title"], stage, counts["done"], counts["total"]); err != nil {
+			if _, err := fmt.Fprintf(c.out, "%s  %s (%d/%d done)\n", displayTitle(meta["title"]), stage, counts["done"], counts["total"]); err != nil {
 				return err
 			}
 			for _, item := range subpages {
 				number, _ := item["workNumber"].(string)
-				if _, err := fmt.Fprintln(c.out, numbered(item["pageId"].(string), number), item["title"], item["state"]); err != nil {
+				if _, err := fmt.Fprintln(c.out, numbered(item["pageId"].(string), number), displayTitle(item["title"]), item["state"]); err != nil {
 					return err
 				}
 			}
@@ -248,7 +257,7 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, selector strin
 		out = v.ManagementDetail()
 		out["page"] = detail
 		if !c.json {
-			_, err = fmt.Fprintln(c.out, numbered(id, row.WorkNumber), detail["title"], state)
+			_, err = fmt.Fprintln(c.out, numbered(id, row.WorkNumber), displayTitle(detail["title"]), state)
 			return err
 		}
 	}
@@ -545,7 +554,7 @@ func (c *command) order(ctx context.Context, args []string) error {
 		label := id
 		if req.Item == "" {
 			detail := reply.Details[i]
-			label = fmt.Sprintf("%s %s", detail["number"], detail["title"])
+			label = fmt.Sprintf("%s %s", detail["number"], displayTitle(detail["title"]))
 		}
 		fmt.Fprintf(&b, "  item      %d. %s\n", i+1, label)
 	}

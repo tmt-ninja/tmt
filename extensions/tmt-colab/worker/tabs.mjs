@@ -153,6 +153,7 @@ export async function message(page, ws, body) {
         });
       }
       send(page, db, a.id, result, ws);
+      await page.tidy(result);
     } finally {
       page.charge(db);
     }

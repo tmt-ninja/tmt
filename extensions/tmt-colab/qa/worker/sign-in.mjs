@@ -1,9 +1,10 @@
 // Signing in is the only way in, and only for as long as it stands.
 // Run as smoke.mjs: WORKERD=... node sign-in.mjs BUNDLE
 import { strict as assert } from 'node:assert';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -189,7 +190,7 @@ test('taking a page back ends whoever has it open', async () => {
   await check(401, guest);
 });
 
-test('the list has every page, also when some do not answer', async () => {
+test('a list shows only what answered, and the Mac hears that it is incomplete', async () => {
   const { pages: before } = await check(200, '/api/pages');
   const shared = [];
   for (const title of ['One', 'Two', 'Three', 'Four']) shared.push(await publish(title, by));
@@ -200,21 +201,49 @@ test('the list has every page, also when some do not answer', async () => {
   const started = Date.now();
   const { pages } = await check(200, '/api/pages');
   assert.ok(Date.now() - started < 4000);
-  assert.equal(pages.length, before.length + 4);
+  assert.equal(pages.length, before.length + 2);
   const row = (at) => pages.find(({ id }) => id === shared[at].id);
   const { at, ...first } = row(0);
   assert.deepEqual(first, { id: shared[0].id, title: 'One', state: 'live', ...by });
   assert.ok(Math.abs(Date.now() - at) < 60000);
-  assert.deepEqual(row(1), { id: shared[1].id });
-  assert.deepEqual(row(2), { id: shared[2].id });
+  assert.equal(row(1), undefined);
+  assert.equal(row(2), undefined);
   assert.equal(row(3).title, 'Four');
-  // The Mac's own list is no worse.
-  const { pages: all } = await check(200, '/owner/pages', 'GET', admin);
+  const { pages: all, incomplete } = await check(200, '/owner/pages', 'GET', admin);
   const told = (at) => all.find(({ page }) => page === shared[at].id);
   assert.equal(told(0).title, 'One');
   assert.equal(told(3).addresses.length, 1);
   for (const at of [1, 2]) assert.deepEqual(told(at), { page: shared[at].id });
+  assert.equal(incomplete, true);
   await mode(2, 'well');
+});
+
+/** A service that has not asked for the keys of the sign-in yet. */
+async function cold(t, keysAfter) {
+  const own = mkdtempSync(join(tmpdir(), 'colab-sign-in-'));
+  const fresh = await local(own, process.argv[2], owner, false, false, keysAfter);
+  t.after(async () => {
+    await fresh.stop();
+    rmSync(own, { recursive: true, force: true });
+  });
+  return fresh;
+}
+test('all who come at a cold start wait for the same keys', async (t) => {
+  const fresh = await cold(t, 500);
+  const all = await Promise.all(Array.from({ length: 40 }, () => fresh.ask('/signed-in')));
+  assert.deepEqual([...new Set(all.map(({ status }) => status))], [200]);
+});
+test('nobody waits for keys that somebody else asked for and left', async (t) => {
+  const fresh = await cold(t, 60000);
+  const left = fetch(fresh.base + '/signed-in', { signal: AbortSignal.timeout(1000) });
+  await assert.rejects(left, { name: 'TimeoutError' });
+  assert.equal((await fresh.ask('/signed-in')).status, 200);
+});
+test('the start of a sign-in is a number', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  for (const nbf of ['0', String(now), null, false, [now], now + 3600])
+    await check(403, '/signed-in', 'GET', { 'X-Trial-Access': token('person', 60, { nbf }) });
+  await check(200, '/signed-in', 'GET', { 'X-Trial-Access': token('person', 60, { nbf: now }) });
 });
 
 test('the list is for the person alone', async () => {
@@ -290,6 +319,134 @@ test('a change for the whole service is done when every page has it', async (t) 
   await check(503, pages[0].path, 'GET', admin);
 });
 
+const decision = async () => (await check(200, '/owner/pages', 'GET', admin)).decision;
+const opens = (after, status = 200) =>
+  check(status, '/owner/apply', 'POST', admin, JSON.stringify({ open: true, after }));
+
+test('closing stays closed, however late an earlier opening comes', async (t) => {
+  const service = await alone(t);
+  const pages = [await publish('One'), await publish('Two')];
+  const mode = (value) => check(204, pages[1].path, 'GET', { ...admin, 'X-Trial-Mode': value });
+  const arrives = () => check(200, pages[1].path, 'GET', { ...admin, 'X-Trial-Arrive': '1' });
+  const arrived = () => check(204, pages[1].path, 'GET', { ...admin, 'X-Trial-Arrive': 'held' });
+  const byPerson = () => check(200, '/api/close', 'POST');
+  const byMac = () => check(200, '/owner/apply', 'POST', admin, '{"shut":true}');
+  const closed = async () => {
+    for (const { guest } of pages) assert.equal((await check(503, guest)).code, 'SHARE_CLOSED');
+    assert.equal((await check(503, '/api/pages')).code, 'SHARE_CLOSED');
+    assert.equal((await check(200, '/owner/pages', 'GET', admin)).publishing, 'closed');
+  };
+  for (const close of [byPerson, byMac]) {
+    // One page does not hear of the opening before the service gave up waiting for it.
+    await close();
+    let before = await decision();
+    await mode('held');
+    assert.deepEqual((await opens(before)).pending, [pages[1].id]);
+    assert.deepEqual((await close()).pending, []);
+    assert.equal(await arrives(), 409);
+    await closed();
+    // The same opening once more, also after a restart.
+    assert.equal((await opens(before, 409)).code, 'SHARE_SUPERSEDED');
+    await service.restart();
+    assert.equal((await opens(before, 409)).code, 'SHARE_SUPERSEDED');
+    await closed();
+    // Closed while the opening still waits: it does not say that it is done.
+    before = await decision();
+    await mode('held');
+    const waits = opens(before, 409);
+    while ((await decision()) === before) await wait(20);
+    assert.deepEqual((await close()).pending, []);
+    assert.equal(await arrives(), 409);
+    assert.equal((await waits).code, 'SHARE_SUPERSEDED');
+    await closed();
+    // A restart in the middle of an opening that nothing overtook: it goes on.
+    before = await decision();
+    await mode('broken');
+    assert.deepEqual((await opens(before)).pending, [pages[1].id]);
+    await service.restart();
+    assert.deepEqual((await opens(before)).pending, []);
+    assert.equal(await decision(), before + 1);
+    for (const { guest } of pages) await check(200, guest);
+    assert.equal((await check(200, '/owner/pages', 'GET', admin)).incomplete, false);
+  }
+  // The number is from before the pages are asked, so a close meanwhile is later.
+  await mode('held-read');
+  const reads = decision();
+  await arrived();
+  assert.deepEqual((await byPerson()).pending, []);
+  assert.equal(await arrives(), 200);
+  assert.equal((await opens(await reads, 409)).code, 'SHARE_SUPERSEDED');
+  await closed();
+  // Closed, opened, and closed again while one page is out: the first close does not
+  // say that it is done with what the pages answered to it.
+  await mode('held');
+  const first = check(409, '/owner/apply', 'POST', admin, '{"shut":true}');
+  await arrived();
+  assert.deepEqual((await opens(await decision())).pending, []);
+  await mode('broken');
+  assert.deepEqual((await byMac()).pending, [pages[1].id]);
+  assert.equal(await arrives(), 409);
+  assert.equal((await first).code, 'SHARE_SUPERSEDED');
+  await mode('well');
+  assert.deepEqual((await byMac()).pending, []);
+  await closed();
+  // Nothing but the service itself tells a page to open.
+  await check(404, pages[0].path + '/apply', 'POST', { ...admin, 'X-Colab-Open': '1' });
+});
+
+/** The status that a line of the Mac gets. */
+async function macLine(headers) {
+  const { hostname, port } = new URL(server.base);
+  const upgrade = { Connection: 'Upgrade', Upgrade: 'websocket' };
+  const more = { 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Protocol': 'colab-line-v1' };
+  const keyed = { 'Sec-WebSocket-Key': randomBytes(16).toString('base64'), ...more };
+  const asked = get({
+    hostname,
+    port,
+    path: '/owner/line',
+    headers: { ...headers, ...upgrade, ...keyed },
+    signal: AbortSignal.timeout(10000),
+  });
+  return new Promise((resolve, reject) => {
+    asked.on('error', reject);
+    asked.on('response', (r) => resolve(r.resume().statusCode));
+    asked.on('upgrade', (r, socket) => {
+      socket.destroy();
+      resolve(r.statusCode);
+    });
+  });
+}
+
+test('what was asked under other settings changes nothing', async (t) => {
+  await alone(t);
+  const { guest } = await publish('One');
+  const next = { REGISTRATION: '8' };
+  const now = { ...admin, 'X-Trial-Env': JSON.stringify(next), 'X-Colab-Registration': '8' };
+  const line = (value) => server.ask('/', 'GET', { 'X-Trial-Line': JSON.stringify(value) });
+  const shut = (status, who) => check(status, '/owner/apply', 'POST', who, '{"shut":true}');
+  await shut(503, now); // the index has not heard of it
+  await check(200, guest);
+  // Nor does it take the Mac's line, or say whether the Mac answers.
+  await check(200, '/api/mac');
+  await check(503, '/api/mac', 'GET', { 'X-Trial-Env': JSON.stringify(next) });
+  assert.equal(await macLine(admin), 101);
+  assert.equal(await macLine(now), 503);
+  await line(next);
+  await shut(503, admin); // and here it is the other way round
+  assert.equal(await macLine(admin), 503);
+  assert.equal(await macLine(now), 101);
+  // A page with other settings than the index gets nothing to spend, and stays.
+  const path = '/owner/pages/' + randomUUID();
+  await check(503, path + '/stage', 'POST', admin, JSON.stringify({ receipt: sha('x') }));
+  await check(503, '/api/close', 'POST');
+  await check(200, guest);
+  await check(200, '/owner/pages', 'GET', now);
+  // The index goes back to no earlier number either.
+  await line({ REGISTRATION: '7' });
+  await check(503, '/owner/pages', 'GET', admin);
+  await shut(503, admin);
+});
+
 test('a person closes everything without the Mac, and only the Mac opens it', async (t) => {
   const service = await alone(t);
   const pages = [await publish('One'), await publish('Two')];
@@ -324,7 +481,8 @@ test('a person closes everything without the Mac, and only the Mac opens it', as
   const apply = (body) => check(200, '/owner/apply', 'POST', admin, body);
   assert.deepEqual(await apply('{}'), { registration: 7, pending: [] });
   await check(503, pages[0].guest);
-  assert.deepEqual(await apply('{"open":true}'), { registration: 7, pending: [] });
+  await check(400, '/owner/apply', 'POST', admin, '{"open":true}');
+  assert.deepEqual(await opens(await decision()), { registration: 7, pending: [] });
   for (const { guest } of pages) await check(200, guest);
   await check(204, path, 'POST', admin, raw);
 });

@@ -34,7 +34,7 @@ var (
 	ErrTaken       = errors.New("there is a workspace with this name")
 	ErrUnknown     = errors.New("there is no workspace with this name")
 	ErrNoWorkspace = errors.New("there is no workspace")
-	ErrInUse       = errors.New("a page is shared in this workspace")
+	ErrInUse       = errors.New("this workspace has a page, or may still have one")
 )
 
 // Workspace is one share service. Key is its owner key.
@@ -71,6 +71,20 @@ type Workspaces struct {
 	// Unconfirmed are earlier shares of pages that are open here again. Their
 	// service never said that nobody can open them.
 	Unconfirmed []Page `json:"unconfirmed,omitempty"`
+	// Left are copies whose workspace a person removed all the same.
+	Left []Left `json:"left,omitempty"`
+}
+
+// Left is a copy that may still be online and that nobody can close from here. It
+// has no key and no secret, and stays until a person clears it.
+type Left struct {
+	Page      string    `json:"page"`
+	Title     string    `json:"title,omitempty"`
+	Workspace string    `json:"workspace"`
+	Remote    string    `json:"remote"`
+	Address   string    `json:"address"`
+	At        time.Time `json:"at"`
+	Answer    string    `json:"answer"` // what its service said last
 }
 
 // Find returns the named workspace, or the default one without a name. It never
@@ -115,8 +129,15 @@ func (w *Workspaces) Hosting(name string, change func(*Workspace)) error {
 }
 
 // Uses returns the pages that a workspace has or may still have.
-func (w Workspaces) Uses(name string) (ids []string) {
-	for _, p := range slices.Concat(w.Pages, w.Unconfirmed) {
+func (w Workspaces) Uses(name string) []string {
+	return idsIn(name, slices.Concat(w.Pages, w.Unconfirmed))
+}
+
+// Active returns the pages that are shared in a workspace now.
+func (w Workspaces) Active(name string) []string { return idsIn(name, w.Pages) }
+
+func idsIn(name string, pages []Page) (ids []string) {
+	for _, p := range pages {
 		if p.Workspace == name && !slices.Contains(ids, p.ID) {
 			ids = append(ids, p.ID)
 		}
@@ -165,18 +186,27 @@ func (w *Workspaces) Add(x Workspace) error {
 }
 
 // Remove forgets a workspace. When it was the default and others are left, a
-// person names the next one, so that no page goes to one they did not choose.
-func (w *Workspaces) Remove(name string) error {
+// person names the next one, so that no page goes to one they did not choose. left
+// are the copies that the person leaves there, and any other one keeps it.
+func (w *Workspaces) Remove(name string, left ...Left) error {
 	i := w.index(name)
 	if i < 0 {
 		return ErrUnknown
 	}
-	// Without its key nobody could end the addresses or take the text home.
-	if slices.ContainsFunc(w.Pages, func(p Page) bool { return p.Workspace == name }) {
+	// Without its key nobody could end the addresses, take the text home or
+	// delete a copy. A service that does not answer may still have one.
+	in := func(p Page) bool { return p.Workspace == name }
+	named := func(p Page) func(Left) bool { return func(x Left) bool { return x.Remote == p.Remote } }
+	if slices.ContainsFunc(w.Pages, in) || slices.ContainsFunc(w.Unconfirmed, func(p Page) bool { return in(p) && !slices.ContainsFunc(left, named(p)) }) {
 		return ErrInUse
 	}
+	for _, p := range w.Unconfirmed {
+		if in(p) {
+			w.Left = append(w.Left, left[slices.IndexFunc(left, named(p))])
+		}
+	}
+	w.Unconfirmed = slices.DeleteFunc(w.Unconfirmed, in)
 	w.List = slices.Delete(w.List, i, i+1)
-	w.Unconfirmed = slices.DeleteFunc(w.Unconfirmed, func(p Page) bool { return p.Workspace == name })
 	if w.Default == name {
 		w.Default = ""
 		if len(w.List) == 1 {
@@ -265,14 +295,25 @@ func parse(raw []byte) (w Workspaces, err error) {
 	return w, err
 }
 
-// Raise prepares a change of the whole service, and returns the number that it
-// puts there. Cut off, the next run goes on with the same one. The clock is in it,
-// so that another computer's is higher without asking for this one.
-func (w *Workspace) Raise(now time.Time) uint64 {
-	if w.Raised == 0 {
-		w.Raised = max(w.Registration+1, uint64(now.Unix()))
-	}
+// Raise prepares a change of the whole service where the number there holds now, and
+// returns the number that the change puts there. No two changes have the same one, so
+// a slow one never passes for a later one. The clock is in it, so that another
+// computer's is higher without asking for this one.
+func (w *Workspace) Raise(now time.Time, there uint64) uint64 {
+	w.Registration = max(w.Registration, there)
+	w.Raised = max(w.Registration, w.Raised, uint64(now.Unix())-1) + 1
 	return w.Raised
+}
+
+// Took notes that the service answered to a number, and reports whether no later
+// change has begun here since.
+func (w *Workspace) Took(number uint64) bool {
+	w.Registration = max(w.Registration, number)
+	if w.Raised > number {
+		return false
+	}
+	w.Raised = 0
+	return w.Registration == number
 }
 
 // Number is what the next deployment puts there.

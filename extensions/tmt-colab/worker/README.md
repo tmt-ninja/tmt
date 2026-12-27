@@ -15,7 +15,9 @@ configured host, local assets, a sign-in of its own with its own keys, and a sta
 out=$(mktemp -d)
 sh extensions/tmt-colab/worker/build.sh "$out"
 node extensions/tmt-colab/qa/worker/smoke.mjs "$out"
+node extensions/tmt-colab/qa/worker/comments.mjs "$out"
 node extensions/tmt-colab/qa/worker/presence.mjs "$out"
+node extensions/tmt-colab/qa/worker/rows.mjs "$out"
 node extensions/tmt-colab/qa/worker/sign-in.mjs "$out"
 node extensions/tmt-colab/qa/worker/memory.mjs "$out" --hour
 ```
@@ -49,7 +51,8 @@ through the bridge and metered page SQL rows. The local isolate has a separate
   reads current permissions.
   Ending an address closes its sockets. Bytes already queued can still arrive.
 - `limits.mjs` also asks all pages at once, for the two lists and for whatever
-  holds for the whole service, and names those that did not answer in time.
+  holds for the whole service, and tells the owner which did not answer in time.
+  It numbers each decision to close or open, so that a late one changes nothing.
 - `mac.mjs` holds the one line from the owner's Mac in the index object and asks
   over it whether the Mac answers. It has no timer while no question is open, so
   the object sleeps.
@@ -79,6 +82,17 @@ allocation. Each indexed page has a daily share of 512 operations, 50,000
 reads and 1,536 writes, including batches it has already received. Any page
 can use the remainder in whole batches. No allowance is set aside for empty
 slots. A crash during spending can forfeit that batch.
+
+Each operation reads the whole page: its blocks, its last 200 changes, its trash
+and its tabs. It does not read the earlier versions. The page row has the sum of
+their sizes, and indexes give the oldest ones and the last one of a person. One
+edit removes at most 64 of them. They aim at 8 MiB. If more is left, the cleanup starts at once,
+in steps of at most 512 rows, and goes on after a restart. Until it is done they
+take at most 16 MiB: a version that has no room below that is not kept. `rows.mjs`
+counts what is read and written.
+
+A page of an earlier build gets the present tables at its first operation, in one
+step. That is outside of the daily limits, because it happens once.
 
 ### When the daily limit is reached
 

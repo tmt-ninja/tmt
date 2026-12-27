@@ -113,6 +113,20 @@ func (p *Page) Threads(ctx context.Context) ([]colabpage.Thread, error) {
 	return p.beside.Threads(ctx, p.page)
 }
 
+// GuestThreads are the comments that a guest gets now: those on the blocks that
+// the page shows. The others stay stored, for when their block comes back.
+func (p *Page) GuestThreads(ctx context.Context) ([]colabpage.Thread, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.beside == nil {
+		return nil, ErrDenied
+	}
+	threads, err := p.beside.Threads(ctx, p.page)
+	return slices.DeleteFunc(colabpage.GuestThreads(threads), func(t colabpage.Thread) bool {
+		return p.now.Blocks[t.Anchor.(colabpage.BlockAnchor).Block] == nil // as every thread that a guest gets
+	}), err
+}
+
 // Comment stores a comment. operation becomes the ID of a new one, so that the
 // same request again adds nothing.
 func (p *Page) Comment(ctx context.Context, by Commenter, operation string, c colabpage.GuestComment, now time.Time) error {

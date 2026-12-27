@@ -18,8 +18,9 @@ const (
 	// TypingVersion is the time of one person's typing in one block that keeps
 	// one earlier version.
 	TypingVersion = 10 * 60 * 1000
-	// VersionBytes is the most that one page's earlier versions take. The
-	// oldest go first. Deleted blocks never go for this.
+	// VersionBytes is what one page's earlier versions may take. The oldest go
+	// first. Deleted blocks never go for this. A hosted page aims at it and may
+	// be over it until its cleanup has run, never by more than as much again.
 	VersionBytes = 8 << 20
 )
 

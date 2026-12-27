@@ -18,7 +18,13 @@ func RunBeside(t *testing.T, fresh func(*testing.T) Fixture) {
 	t.Run("Freeze", func(t *testing.T) { checkFreeze(t, fresh(t)) })
 	t.Run("Stage", func(t *testing.T) { checkStage(t, fresh(t)) })
 	t.Run("Retire", func(t *testing.T) { checkRetire(t, fresh(t)) })
-	t.Run("Older", func(t *testing.T) { checkOlder(t, fresh(t)) })
+	t.Run("Older", func(t *testing.T) {
+		f := fresh(t)
+		if f.Older == nil {
+			return // this store refuses such a page, see its own test
+		}
+		checkOlder(t, f)
+	})
 	t.Run("CommentLimits", func(t *testing.T) { checkCommentLimits(t, fresh(t)) })
 }
 

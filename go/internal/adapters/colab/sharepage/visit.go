@@ -40,7 +40,7 @@ func (v *visit) Read(ctx context.Context) (*pageops.Page, error) {
 	if err != nil {
 		return nil, v.refused(ctx, err)
 	}
-	threads, err := p.Threads(ctx)
+	threads, err := p.GuestThreads(ctx)
 	if err != nil {
 		return nil, v.refused(ctx, err)
 	}
@@ -53,7 +53,7 @@ func (v *visit) Read(ctx context.Context) (*pageops.Page, error) {
 
 func plainThreads(threads []colabpage.Thread) []pageops.Thread {
 	out := []pageops.Thread{}
-	for _, t := range colabpage.GuestThreads(threads) {
+	for _, t := range threads {
 		at := t.Anchor.(colabpage.BlockAnchor) // as every thread that a guest gets
 		thread := pageops.Thread{ID: t.Id, Block: at.Block, Resolved: t.Resolved}
 		if at.Quote != nil {

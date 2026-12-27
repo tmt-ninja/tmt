@@ -2445,16 +2445,16 @@ The device has to be the browser of a person that Remote admitted to its network
 first one joins with it while the invite lasts. A device keeps its key and never goes back to an earlier
 revision. The grant is checked at the start, with each message, and in the transaction that stores a change.
 
-| Message        | From  | Holds                                                                                                                                                                                                          |
-| -------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `page-join`    | Guest | `writer` and `fresh`, as [a tab](#a-tab-on-its-page) sends them                                                                                                                                                |
-| `page-joined`  | Serve | The whole page as it is now, always: changes that were missed could hold what was deleted since                                                                                                                |
-| `page-change`  | Guest | One `change`, or a part of it, as from a tab                                                                                                                                                                   |
-| `page-changed` | Serve | One stored change                                                                                                                                                                                              |
-| `page-refused` | Serve | As for a tab                                                                                                                                                                                                   |
-| `threads`      | Serve | `{page, writer, threads, replies}`: the page's ID, all comments on the page's blocks, in the form of `conversations.json`, and what agents answered in them, each time they change. `writer` signs the guest's |
-| `comment`      | Guest | `operation` and `comment`                                                                                                                                                                                      |
-| `commented`    | Serve | The `operation`, and `code` if it was refused                                                                                                                                                                  |
+| Message        | From  | Holds                                                                                                                                                                                                                       |
+| -------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `page-join`    | Guest | `writer` and `fresh`, as [a tab](#a-tab-on-its-page) sends them                                                                                                                                                             |
+| `page-joined`  | Serve | The whole page as it is now, always: changes that were missed could hold what was deleted since                                                                                                                             |
+| `page-change`  | Guest | One `change`, or a part of it, as from a tab                                                                                                                                                                                |
+| `page-changed` | Serve | One stored change                                                                                                                                                                                                           |
+| `page-refused` | Serve | As for a tab                                                                                                                                                                                                                |
+| `threads`      | Serve | `{page, writer, threads, replies}`: the page's ID, the comments on the blocks that the page shows, in the form of `conversations.json`, and what agents answered in them, each time they change. `writer` signs the guest's |
+| `comment`      | Guest | `operation` and `comment`                                                                                                                                                                                                   |
+| `commented`    | Serve | The `operation`, and `code` if it was refused                                                                                                                                                                               |
 
 What the serve sends is JSON cut into frames with `type`, `index`, `count` and `bytes`, at most 32 KiB each. Any other
 message, or a field that is not listed, ends the connection.

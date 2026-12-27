@@ -64,6 +64,8 @@ type Store struct {
 	addresses atomic.Bool
 	// kept says that the store has the marks of kept.go.
 	kept atomic.Bool
+	// expired counts the times that versions may have gone but for their limit.
+	expired atomic.Uint64
 }
 
 // Open opens the space's page store, or makes it with a new key. While there
