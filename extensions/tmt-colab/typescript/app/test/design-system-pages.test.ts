@@ -111,7 +111,7 @@ function space({ summaries = false }: { summaries?: boolean } = {}) {
     membershipHead++;
     listMoved();
   };
-  /** A write no browser binding sees, as `tmt colab page patch` makes on an unopened page. */
+  /** A write no browser binding sees, as `tmt page patch` makes on an unopened page. */
   const write = (id: string, source: string) => {
     pages.get(id)!.source = source;
     moved(id);
@@ -1142,7 +1142,7 @@ describe('template, publish and the renderer source', () => {
     expect(refusedUpload).not.toHaveBeenCalled();
   });
 
-  // #5966: `tmt colab design show` recomputes a release's hash in Rust. The fixture it checks is
+  // #5966: `tmt page design show` recomputes a release's hash in Rust. The fixture it checks is
   // the bytes this publish path uploads (one component, so it stays small); regenerate it with
   // TMT_UPDATE_FIXTURES=1 when the publish output changes on purpose.
   it('uploads the release bytes the Rust design show fixture holds', async () => {

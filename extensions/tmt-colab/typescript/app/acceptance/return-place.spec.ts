@@ -137,7 +137,7 @@ async function twoTabs(world: AcceptanceWorld, width: number, height: number, ev
   };
   const make = async (title: string) => {
     const ids = Array.from({ length: SIZE }, () => randomUUID());
-    const page = await colab('page', 'create', '--title', title, '--no-open', '--structured');
+    const page = await colab('create', '--title', title, '--no-open', '--structured');
     let picture: string | undefined;
     if (every) {
       const file = join(world.root, `${title}.png`);

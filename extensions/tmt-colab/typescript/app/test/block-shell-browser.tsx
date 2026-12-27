@@ -43,7 +43,7 @@ const blocks: Record<string, BlockEntry> = {
   'long-list': entry('list', 'H', `Path ${'abcdefgh'.repeat(18)} end`),
   'long-callout': entry('callout', 'I', `Link ${'abcdefgh'.repeat(18)} end`, { tone: 'working' }),
   // A code block reads as code, in the design system's code box (#6749).
-  code: entry('code', 'J', 'tmt colab ls --json'),
+  code: entry('code', 'J', 'tmt page ls --json'),
 };
 
 export async function mountBlockShell(url = `/page/${PAGE}`, hash = '') {

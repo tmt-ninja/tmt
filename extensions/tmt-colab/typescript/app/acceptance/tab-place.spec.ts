@@ -33,7 +33,7 @@ for (const viewport of [
           (
             await promisify(execFile)(
               world.binaries.colab,
-              ['page', 'create', '--title', title, '--no-open', ...args, '--json'],
+              ['create', '--title', title, '--no-open', ...args, '--json'],
               { env: person },
             )
           ).stdout,
@@ -162,7 +162,7 @@ for (const viewport of [
       const patch = (find: string, replace: string) =>
         promisify(execFile)(
           world.binaries.colab,
-          ['page', 'patch', article.pageId, '--find', find, '--replace', replace, '--json'],
+          ['patch', article.pageId, '--find', find, '--replace', replace, '--json'],
           { env: person },
         );
       const words = page.frameLocator('.frame-host iframe');
@@ -202,7 +202,7 @@ test('a tab pressed right after typing asks nothing while the browser stores slo
     const colab = (...args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
     const create = (title: string) =>
-      colab('page', 'create', '--title', title, '--structured', '--no-open') as {
+      colab('create', '--title', title, '--structured', '--no-open') as {
         pageId: string;
         path: string;
       };
@@ -279,7 +279,6 @@ for (const action of ['drag', 'double click', 'B then C'] as const)
       const create = (title: string) =>
         JSON.parse(
           run(world, world.binaries.colab, [
-            'page',
             'create',
             '--title',
             title,

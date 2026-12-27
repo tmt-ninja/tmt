@@ -46,7 +46,7 @@ test("the Owner under the title gets the page's new Chat, comments and answers (
     const cli = (args: string[], stdin?: string, pane?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], stdin, pane));
     const created = cli(
-      ['page', 'create', '--title', 'One owner', '--no-open'],
+      ['create', '--title', 'One owner', '--no-open'],
       '',
       author.pane,
     ) as CreatedPage;
@@ -76,7 +76,7 @@ test("the Owner under the title gets the page's new Chat, comments and answers (
     const door = await startDoor(world);
     const browser = await pairBrowser(world, 'owner-picker', { talk: true });
     const page = await openPage(door, browser, created);
-    const read = () => cli(['page', 'read', created.pageId]);
+    const read = () => cli(['read', created.pageId]);
     const owner = page.locator('.page-mobile-title:visible .page-meta-owner');
     const choose = async (name: string) => {
       await owner.click();
@@ -125,9 +125,9 @@ test("the Owner under the title gets the page's new Chat, comments and answers (
     const chat = await annotationInput(page.getByTestId('chat-panel'));
     await expect.poll(() => composerText(chat)).toBe('');
     // Both commands set the same Owner.
-    cli(['page', 'set', created.pageId, '--owner', author.name]);
+    cli(['set', created.pageId, '--owner', author.name]);
     await expect(owner).toHaveText('Owner ' + author.name);
-    cli(['page', 'creator', created.pageId, next.name]);
+    cli(['creator', created.pageId, next.name]);
     await expect(owner).toHaveText('Owner ' + next.name);
     expect(read().owner).toEqual({ id: next.id, name: next.name });
   });
@@ -162,9 +162,7 @@ test('original author survives later publishing and owner reload and reads to a 
       page.frameLocator('iframe').getByRole('heading', { name: 'Browser source' }),
     ).toBeVisible();
     await author();
-    const read = JSON.parse(
-      run(world, world.binaries.colab, ['page', 'read', created.pageId, '--json']),
-    );
+    const read = JSON.parse(run(world, world.binaries.colab, ['read', created.pageId, '--json']));
     run(
       world,
       world.binaries.colab,

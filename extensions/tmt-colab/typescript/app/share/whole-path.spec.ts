@@ -62,7 +62,7 @@ const ownClipboard = (page: Page) =>
   );
 
 /** Only a person at the computer adds a workspace, and a test is none: this is the file that their
- * command leaves (`tmt colab share workspace add`). */
+ * command leaves (`tmt page share workspace add`). */
 const addWorkspace = (world: AcceptanceWorld, address: string) =>
   writeFileSync(
     join(world.dataRoot, 'colab', 'shares.json'),
@@ -101,7 +101,7 @@ test('a page is shared, edited by two people and an agent through a kill, and co
       const door = await startDoor(world, await freePort(), [], ['--app-dir', shareBuild.app]);
       await service.start();
       addWorkspace(world, service.base);
-      const { pageId, path } = json('page', 'create', '--title', 'Plan', '--no-open');
+      const { pageId, path } = json('create', '--title', 'Plan', '--no-open');
       const insert = (text: string): string =>
         json('block', 'insert', pageId, '--type', 'paragraph', '--text', text).blockIds[0];
       const [intro, second] = [insert('Start.'), insert('More.')];
@@ -197,7 +197,7 @@ test('a large page goes out and comes home by the dialog, however long it takes'
         addWorkspace(world, way.base);
         const json = (...args: string[]) =>
           JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-        const { pageId, path } = json('page', 'create', '--title', 'Large', '--no-open');
+        const { pageId, path } = json('create', '--title', 'Large', '--no-open');
         json('block', 'insert', pageId, '--type', 'paragraph', '--text', 'Start.');
         const owner = await pairBrowser(world, 'owner');
         const home = await owner.context.newPage();
@@ -271,7 +271,7 @@ test('what is typed while the page gets shared elsewhere stays in view', async (
       const door = await startDoor(world, await freePort(), [], ['--app-dir', shareBuild.app]);
       await service.start();
       addWorkspace(world, service.base);
-      const { pageId, path } = json('page', 'create', '--title', 'Plan', '--no-open');
+      const { pageId, path } = json('create', '--title', 'Plan', '--no-open');
       const intro = json('block', 'insert', pageId, '--type', 'paragraph', '--text', 'Start.')
         .blockIds[0];
       const owner = await pairBrowser(world, 'owner');

@@ -211,7 +211,7 @@ func status(ctx context.Context, s *serve.Server, d serve.Door) object {
 		pages := catalog.IDs
 		value["pages"] = len(pages)
 		if len(pages) == 0 {
-			next = append(next, "tmt colab page create --title <title>")
+			next = append(next, "tmt page create --title <title>")
 		} else {
 			id := catalog.ShortID(pages[0])
 			value["page"] = d.Origin + pageAddress(home, id, catalog.Number(pages[0]))

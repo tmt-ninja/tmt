@@ -47,7 +47,7 @@ test('native compaction keeps 260 CLI appends after browser edits readable every
     const page = await openPage(door, a, created, (tab) => watchSaves(tab, saves));
     const colab = world.binaries.colab;
     const read = () =>
-      JSON.parse(run(world, colab, ['page', 'read', created.pageId, '--json'])) as {
+      JSON.parse(run(world, colab, ['read', created.pageId, '--json'])) as {
         source: string;
         revision: string;
       };
@@ -136,7 +136,7 @@ test('native compaction keeps 260 CLI appends after browser edits readable every
     expect(listed.pages.map((p) => p.title).sort()).toEqual(['Big page', 'Neighbour']);
     expect(listed.pages.some((p) => p.error !== undefined)).toBe(false);
     expect(other.pageId).not.toBe(created.pageId);
-    expect(JSON.parse(run(world, colab, ['page', 'read', other.pageId, '--json'])).source).toBe(
+    expect(JSON.parse(run(world, colab, ['read', other.pageId, '--json'])).source).toBe(
       '<p>unaffected</p>',
     );
     // The browser reopens the compacted page and shows the exact source.

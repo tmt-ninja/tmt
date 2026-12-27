@@ -31,7 +31,7 @@ import (
 )
 
 // Sharing a page of this Colab: its text and files go to a share service, and
-// come back when the sharing stops. The panel in the browser and tmt colab share
+// come back when the sharing stops. The panel in the browser and tmt page share
 // ask for the same operations.
 
 // sharingBuilt: this build can share pages.

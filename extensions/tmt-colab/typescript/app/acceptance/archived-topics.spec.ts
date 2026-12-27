@@ -14,7 +14,7 @@ test('archived topics are in the list, stay without their page, and come back', 
     const { context } = await pairBrowser(world, 'archived');
     const cli = (...args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const { pageId } = cli('page', 'create', '--title', 'Plan', '--structured', '--no-open') as {
+    const { pageId } = cli('create', '--title', 'Plan', '--structured', '--no-open') as {
       pageId: string;
     };
     const topic = (title: string) => {

@@ -91,7 +91,7 @@ test('document image references disclose verified page files to paired and reade
     const document = colab(['attachment', 'attach', created.pageId, pdf]).attachment;
     const source = `<h1>Document images</h1><img id="full" src="colab-attachment:${attached.attachmentId}" alt="Full ID"><img id="short" src="colab-attachment:${attached.attachmentId.slice(0, 8)}" alt="Short ID"><img src="colab-attachment:${other.attachmentId}" alt="Another page"><img src="colab-attachment:${document.attachmentId}" alt="Not raster">`;
     colab(patchArgs(world, created.pageId, ['--file', '-']), source);
-    const written = colab(['page', 'read', created.pageId]);
+    const written = colab(['read', created.pageId]);
     expect(written.source).toBe(source);
     expect(Buffer.byteLength(written.source)).toBeLessThan(2048);
     const check = async (viewer: typeof page) => {
@@ -136,7 +136,6 @@ test('mounted block images use exact private ciphertext GETs and close with read
     const colab = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
     const created = colab([
-      'page',
       'create',
       '--title',
       'Private object HTTP',
@@ -261,14 +260,7 @@ test('visible block images share a negotiated mint with one ciphertext GET each'
     const owner = await pairBrowser(world, 'object-batch-owner');
     const colab = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
-    const created = colab([
-      'page',
-      'create',
-      '--title',
-      'Private batch',
-      '--structured',
-      '--no-open',
-    ]);
+    const created = colab(['create', '--title', 'Private batch', '--structured', '--no-open']);
     const file = path.join(world.root, 'batch.png');
     fs.writeFileSync(file, PNG);
     const ids = Array.from(
@@ -419,12 +411,12 @@ test('page images keep their attachment references after a key change and the se
     page.on('framedetached', () => navigation.detached++);
     revokeMachine(world, author);
     // The page's next write brings its new epoch, and then the serve rekeys its images.
-    colab(['page', 'compact', created.pageId]);
+    colab(['compact', created.pageId]);
     let current = old;
     await expect
       .poll(
         () => {
-          const read = colab(['page', 'read', created.pageId]).source as string;
+          const read = colab(['read', created.pageId]).source as string;
           const match = read.match(/id="full" src="colab-attachment:([0-9a-f-]+)"/);
           current = match?.[1] ?? old;
           return current !== old && read === html(current, current);
@@ -434,6 +426,6 @@ test('page images keep their attachment references after a key change and the se
       .toBe(true);
     await check(current, current);
     expect(navigation.page).toBe(0);
-    expect(colab(['page', 'read', created.pageId]).source).toBe(html(current, current));
+    expect(colab(['read', created.pageId]).source).toBe(html(current, current));
   });
 });

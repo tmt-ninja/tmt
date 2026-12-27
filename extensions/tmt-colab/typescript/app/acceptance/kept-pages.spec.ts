@@ -23,8 +23,8 @@ test('a return to a tab goes on from what the window had, and shows what changed
       );
     const add = (id: string, text: string) =>
       colab('block', 'insert', id, '--type', 'paragraph', '--text', text);
-    const plan = await colab('page', 'create', '--title', 'Plan', '--no-open');
-    const notes = await colab('page', 'create', '--title', 'Notes', '--no-open');
+    const plan = await colab('create', '--title', 'Plan', '--no-open');
+    const notes = await colab('create', '--title', 'Notes', '--no-open');
     await add(plan.pageId, 'The first plan');
     await add(notes.pageId, 'The first note');
 
@@ -103,8 +103,8 @@ test('text typed right before a tab change is stored once, and quick or late ret
       );
     const add = async (id: string, text: string): Promise<string> =>
       (await colab('block', 'insert', id, '--type', 'paragraph', '--text', text)).blockIds[0];
-    const plan = await colab('page', 'create', '--title', 'Plan', '--no-open');
-    const notes = await colab('page', 'create', '--title', 'Notes', '--no-open');
+    const plan = await colab('create', '--title', 'Plan', '--no-open');
+    const notes = await colab('create', '--title', 'Notes', '--no-open');
     const typed = await add(plan.pageId, 'start');
     const other = await add(notes.pageId, 'The first note');
 
@@ -149,7 +149,7 @@ test('text typed right before a tab change is stored once, and quick or late ret
     await tab(notes.pageId).click();
     await live(other);
     for (let n = 0; n < 60; n++) await add(plan.pageId, `Change ${n}`);
-    const { usage } = await colab('page', 'read', plan.pageId);
+    const { usage } = await colab('read', plan.pageId);
     expect(usage.checkpointBytes, 'the serve combined the changes').toBeGreaterThan(0);
     await tab(plan.pageId).click();
     await live(typed);

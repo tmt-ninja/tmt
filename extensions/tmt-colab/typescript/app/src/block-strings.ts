@@ -29,7 +29,7 @@ export const blockWords = {
       `Nothing was pasted. It makes ${blocks.toLocaleString('en')} blocks and the page has room for ${room.toLocaleString('en')}. A page holds 2,048, and what was deleted or undone counts for seven days. ${undone ? 'Redo brings back what you just undid. Else paste' : 'Paste'} a smaller part, or continue in a new page.`,
     pasteTooBig: (over: TooLarge) => `Nothing was pasted. ${tooLarge(over)}`,
     blockFull:
-      'This edit is too large to save. Try removing a large selection, or use the block menu to delete the block or change its type. To edit its text from the CLI, use tmt colab block text.',
+      'This edit is too large to save. Try removing a large selection, or use the block menu to delete the block or change its type. To edit its text from the CLI, use tmt page block text.',
     cellFull: 'This cell is full. Move part of the text to another cell.',
     /** In place of a write the serve refuses for a question (#7436); nothing is sent. */
     questionUndescribed:

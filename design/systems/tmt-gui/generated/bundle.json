@@ -1115,7 +1115,7 @@
     },
     {
      "title": "Language only, copied; and a command",
-     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Code\" kind=\"code\"><tmt-ui-code-block language=\"Shell\" copied>pnpm --filter @tmt/browser-ui test</tmt-ui-code-block></tmt-ui-block><tmt-ui-block label=\"Code\" kind=\"code\"><tmt-ui-code-block variant=\"command\">tmt colab block ls 838644c2 --json</tmt-ui-code-block></tmt-ui-block></tmt-ui-block-document>"
+     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Code\" kind=\"code\"><tmt-ui-code-block language=\"Shell\" copied>pnpm --filter @tmt/browser-ui test</tmt-ui-code-block></tmt-ui-block><tmt-ui-block label=\"Code\" kind=\"code\"><tmt-ui-code-block variant=\"command\">tmt page block ls 838644c2 --json</tmt-ui-code-block></tmt-ui-block></tmt-ui-block-document>"
     }
    ],
    "css": "",
@@ -2454,7 +2454,7 @@
     },
     {
      "title": "List pages",
-     "markup": "<tmt-ui-browser-command text=\"tmt colab page list\"></tmt-ui-browser-command>"
+     "markup": "<tmt-ui-browser-command text=\"tmt page list\"></tmt-ui-browser-command>"
     }
    ],
    "css": "",
@@ -3402,5 +3402,5 @@
    "code": "return ({ React, ui }) => function StatusLine({ items = '[]' }) {\n  let parsed;\n  try { parsed = JSON.parse(items); } catch { parsed = []; }\n  const safe = Array.isArray(parsed) ? parsed.filter((item) => item && ['working', 'waiting', 'review', 'blocked'].includes(item.tone) && typeof item.label === 'string').slice(0, 20) : [];\n  return React.createElement(ui.BrowserStatusLine, { items: safe });\n};\n"
   }
  ],
- "hash": "sha256-0e2a64a1c783c1e6f095239780f3ae674c741ad1e5b551673de45f0ad6e6bb12"
+ "hash": "sha256-8ce9ca707c318224dc76d2477bf5bd9565fead0d0ade18ec6ef0d21e6ec1deb6"
 }

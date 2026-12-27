@@ -15,7 +15,7 @@ import (
 func TestABoardCommandSaysWhatItNeeds(t *testing.T) {
 	c, run := testLocalCommand(t)
 	t.Setenv("TMT_AGENT", "")
-	id := run("page", "create", "--title", "Board", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Board", "--no-open")["pageId"].(string)
 	file := filepath.Join(t.TempDir(), "ops.json")
 	for _, wrong := range []struct{ args, file, words string }{
 		{"board", "", "board takes show PAGE"},

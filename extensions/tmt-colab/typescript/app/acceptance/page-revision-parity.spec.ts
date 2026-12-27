@@ -95,9 +95,9 @@ test('a document file still downloads and previews after the serve combined its 
     expect(sha(await download(page, row))).toBe(sha(PNG));
 
     // The serve combines its own stream; this browser is not reloaded and learns nothing of it.
-    const compacted = json(['page', 'compact', created.pageId, '--json']);
+    const compacted = json(['compact', created.pageId, '--json']);
     expect(compacted.compacted).toBe(true);
-    const revision = json(['page', 'read', created.pageId, '--json']).revision;
+    const revision = json(['read', created.pageId, '--json']).revision;
     expect(revision).toMatch(/^v1:/);
 
     expect(sha(await download(page, row))).toBe(sha(PNG));

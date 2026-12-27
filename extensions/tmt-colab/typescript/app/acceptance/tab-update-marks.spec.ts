@@ -24,7 +24,7 @@ test('a tab change marks no block as updated; a change made afterwards is marked
       (await colab(person, 'block', 'insert', id, '--type', 'paragraph', '--text', text))
         .blockIds[0];
     const make = async (title: string) => {
-      const { pageId, path } = await colab(person, 'page', 'create', '--title', title, '--no-open');
+      const { pageId, path } = await colab(person, 'create', '--title', title, '--no-open');
       const blocks = [];
       for (let n = 1; n <= 50; n++) blocks.push(await add(pageId, `${title}, line ${n}`));
       return { id: pageId as string, path: path as string, blocks };

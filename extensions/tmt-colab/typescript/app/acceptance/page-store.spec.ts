@@ -101,7 +101,7 @@ test('two browsers type into one paragraph of the page store', async () => {
       const second = await pairBrowser(world, 'pages-second');
       const colab = world.binaries.colab;
       const json = (args: string[]) => JSON.parse(run(world, colab, [...args, '--json'])) as never;
-      const { pageId, path } = json(['page', 'create', '--title', 'Together', '--no-open']) as {
+      const { pageId, path } = json(['create', '--title', 'Together', '--no-open']) as {
         pageId: string;
         path: string;
       };
@@ -213,7 +213,7 @@ test('Enter moves the rest of a paragraph once while another person types in it'
       tellPageStoreFailures(door);
       const json = (args: string[]) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
-      const { pageId, path } = json(['page', 'create', '--title', 'Enter', '--no-open']) as {
+      const { pageId, path } = json(['create', '--title', 'Enter', '--no-open']) as {
         pageId: string;
         path: string;
       };
@@ -274,7 +274,7 @@ test('the caret stays where it was moved to while an agent writes in the same te
       tellPageStoreFailures(door);
       const json = (args: string[]) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
-      const { pageId, path } = json(['page', 'create', '--title', 'Caret', '--no-open']) as {
+      const { pageId, path } = json(['create', '--title', 'Caret', '--no-open']) as {
         pageId: string;
         path: string;
       };
@@ -326,7 +326,7 @@ test('each Enter splits where it was pressed over a slow line, 50 to 400 ms each
         JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
       for (const ms of [50, 100, 150, 400])
         await test.step(`${ms} ms each way`, async () => {
-          const { pageId, path } = json(['page', 'create', '--title', 'Slow', '--no-open']) as {
+          const { pageId, path } = json(['create', '--title', 'Slow', '--no-open']) as {
             pageId: string;
             path: string;
           };
@@ -364,7 +364,7 @@ test('random typing in two browsers loses and doubles nothing, also when one can
       const browsers = [await pairBrowser(world, 'random-a'), await pairBrowser(world, 'random-b')];
       const json = (args: string[]) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
-      const { pageId, path } = json(['page', 'create', '--title', 'Random', '--no-open']) as {
+      const { pageId, path } = json(['create', '--title', 'Random', '--no-open']) as {
         pageId: string;
         path: string;
       };
@@ -462,7 +462,7 @@ test('a person brings back what an agent replaced and deleted', async () => {
     const door = await startDoor(world, await freePort());
     const json = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
-    const { pageId, path } = json(['page', 'create', '--title', 'Earlier', '--no-open']) as {
+    const { pageId, path } = json(['create', '--title', 'Earlier', '--no-open']) as {
       pageId: string;
       path: string;
     };

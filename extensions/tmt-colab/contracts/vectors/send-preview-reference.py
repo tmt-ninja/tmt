@@ -51,7 +51,7 @@ def vector():
     listed = ("Page: Shared page\nLink: https://example.test/page/00000000\n\nQuote:\n\n\nComment:\n"
               "Summarize the file\n\nAttachments sent with this comment in the page chat:\n"
               "- [1 of 1] 12345678 \"plan \\\"v2\\\"\\u202e.txt\" (text/plain, 12 bytes)\n"
-              "Read one: tmt colab attachment read " + uid(1) + " <id>")
+              "Read one: tmt page attachment read " + uid(1) + " <id>")
     return {"provenance": "Independent Python LP/SHA-256/cryptography Ed25519; RFC 8032 test 1 seed",
             **signed(message), "withAttachments": {"message": listed, **signed(listed)}}
 

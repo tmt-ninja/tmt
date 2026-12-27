@@ -289,7 +289,7 @@ test.describe('share by link', () => {
       await links(page).getByRole('button', { name: 'Stop sharing', exact: true }).click();
       const said = links(page).getByRole('status');
       await expect(said).toContainText('The online copy is not deleted yet.');
-      await expect(said).toContainText('tmt colab share stop PAGE');
+      await expect(said).toContainText('tmt page share stop PAGE');
       await expect(links(page).getByRole('alert')).toHaveCount(0);
       await expect(links(page).getByRole('button', { name: 'Share page' })).toBeVisible();
       expect(await fits(page)).toBe(true);

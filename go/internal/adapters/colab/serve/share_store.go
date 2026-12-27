@@ -63,9 +63,9 @@ func refuseSpace(root string) error {
 		return err
 	}
 	return fmt.Errorf(`the share service did not start, and nothing in %[1]s was changed: an earlier build made its pages, and this one cannot read them.
-To bring them home, run the earlier build with: tmt colab share-service '%[1]s'
-Then, in the Colab that shared each page: tmt colab share stop PAGE
-To begin without them, name a new folder: tmt colab share-service '%[1]s-new'`, root)
+To bring them home, run the earlier build with: tmt page share-service '%[1]s'
+Then, in the Colab that shared each page: tmt page share stop PAGE
+To begin without them, name a new folder: tmt page share-service '%[1]s-new'`, root)
 }
 
 // refuseLost keeps a service from a new page store where it had one. The store is
@@ -93,8 +93,8 @@ func refuseLost(root string) error {
 		return err
 	}
 	return fmt.Errorf(`the share service did not start, and nothing in %[1]s was changed: colab/%[2]s with its pages is missing, while colab/%[3]s is still there.
-Put %[2]s back, or start from a backup: tmt colab share-service BACKUP
-To begin without those pages, name a new folder: tmt colab share-service '%[1]s-new'`, root, pagestore.DatabaseName, left)
+Put %[2]s back, or start from a backup: tmt page share-service BACKUP
+To begin without those pages, name a new folder: tmt page share-service '%[1]s-new'`, root, pagestore.DatabaseName, left)
 }
 
 // fileFolder is a folder with one file for each.

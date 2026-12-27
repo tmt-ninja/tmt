@@ -36,7 +36,6 @@ test('finished native uploads leave room for forty attach and detach cycles', as
     const colab = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
     const { pageId } = colab([
-      'page',
       'create',
       '--structured',
       '--title',
@@ -240,9 +239,7 @@ test('an agent sees the files of a Chat message in its request and reads them by
       expect(listed[1]).toMatch(
         /^- &#91;2 of 2\] [0-9a-f]{8} "dot\.png" \(image\/png, \d+ bytes\)$/,
       );
-      expect(lines[start + 3]).toBe(
-        `Read one: tmt colab attachment read ${created.pageId} &lt;id>`,
-      );
+      expect(lines[start + 3]).toBe(`Read one: tmt page attachment read ${created.pageId} &lt;id>`);
       expect(request).not.toContain(notes.toString('latin1').slice(0, 64));
 
       const colab = (args: string[]) =>
@@ -286,7 +283,7 @@ test('an agent sees the files of a Chat message in its request and reads them by
       await expect(exchange.getByTestId('ask-state')).toHaveCount(0);
 
       // Both snapshots must observe the same settled revision, not just matching file names.
-      const revision = () => colab(['page', 'read', created.pageId]).revision;
+      const revision = () => colab(['read', created.pageId]).revision;
       const settledRevision = revision();
       expect(settledRevision).toMatch(/^v1:/);
       const exported = colab(['export', created.pageId, '--dir', out]);

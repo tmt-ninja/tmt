@@ -218,10 +218,10 @@ try {
   const original = createVolume();
   volume = original;
   const machine = await start();
-  const { pageId, spaceId } = colab('page', 'create', '--title', 'Recovery');
+  const { pageId, spaceId } = colab('create', '--title', 'Recovery');
   assert(pageId && spaceId);
   const read = () => {
-    const page = colab('page', 'read', pageId);
+    const page = colab('read', pageId);
     assert.equal(page.spaceId, spaceId);
     assert.equal(page.pageId, pageId);
     assert.equal(page.meta.title, 'Recovery');
@@ -276,7 +276,7 @@ try {
   // The same image on an empty volume must start a separate machine and space.
   volume = createVolume();
   assert.notEqual(await start(), machine);
-  const fresh = colab('page', 'create', '--title', 'Independent');
+  const fresh = colab('create', '--title', 'Independent');
   assert(fresh.pageId && fresh.spaceId);
   assert.notEqual(fresh.spaceId, spaceId);
   checkCatalog(fresh.pageId, pageId);

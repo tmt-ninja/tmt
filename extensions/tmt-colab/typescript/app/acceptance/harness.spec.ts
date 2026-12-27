@@ -473,7 +473,6 @@ test('harness: colab open and page create never invoke a browser opener in a wor
     const created = await world.tmt(
       [
         'page',
-        'page',
         'create',
         '--html',
         '--reason',

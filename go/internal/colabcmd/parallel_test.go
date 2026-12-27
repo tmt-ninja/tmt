@@ -44,7 +44,7 @@ func TestCommandsAtTheSameMomentAllSucceed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := newInstallation(t)
 			w.install("1.0.0")
-			out, _ := w.command("page", "create", "--title", "First", "--no-open", "--json")
+			out, _ := w.command("create", "--title", "First", "--no-open", "--json")
 			var first object
 			if err := json.Unmarshal([]byte(out), &first); err != nil {
 				t.Fatal(err)
@@ -54,7 +54,7 @@ func TestCommandsAtTheSameMomentAllSucceed(t *testing.T) {
 			}
 			made := map[any]bool{first["pageId"]: true}
 			for _, page := range w.together(t, func(n int) []string {
-				return []string{"page", "create", "--title", fmt.Sprint("Page ", n), "--no-open"}
+				return []string{"create", "--title", fmt.Sprint("Page ", n), "--no-open"}
 			}) {
 				made[page["pageId"]] = true
 			}

@@ -158,7 +158,7 @@ test('the owner works on a page from another machine, until the device is remove
 
       const colab = (...args: string[]) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-      const created = colab('page', 'create', '--title', 'Plan', '--structured', '--no-open') as {
+      const created = colab('create', '--title', 'Plan', '--structured', '--no-open') as {
         pageId: string;
         path: string;
       };
@@ -318,8 +318,8 @@ test('a browser that is removed while it sends a file stays out, also after a ch
       const content = (page: Page) =>
         page.frameLocator('iframe').getByRole('heading', { name: 'Ship it.' });
       const stored = () =>
-        (colab('page', 'read', created.pageId) as { meta: { attachments?: unknown[] } }).meta
-          .attachments ?? [];
+        (colab('read', created.pageId) as { meta: { attachments?: unknown[] } }).meta.attachments ??
+        [];
       const signedIn = async (page: Page) => {
         await page.goto(`${ORIGIN}${created.path}`);
         await expect(content(page)).toBeVisible({ timeout: 30_000 });

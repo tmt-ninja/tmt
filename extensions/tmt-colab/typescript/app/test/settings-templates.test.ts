@@ -27,7 +27,7 @@ test('the Settings route offers CLI guidance without claiming a current value', 
   const panel = app.querySelector('[aria-labelledby="colab-settings-values"]')!;
   expect(panel.querySelector('h2')?.textContent).toBe('Machine settings');
   expect(panel.textContent).toContain('CLI managed');
-  expect(app.querySelector('[role="note"]')?.textContent).toContain('tmt colab settings');
+  expect(app.querySelector('[role="note"]')?.textContent).toContain('tmt page settings');
   expect(panel.textContent).not.toMatch(/Reference defaults|180 days/);
   expect(values(panel)).toEqual([]);
   expect(Array.from(panel.querySelectorAll('dt'), (node) => node.textContent)).toEqual([
@@ -37,7 +37,7 @@ test('the Settings route offers CLI guidance without claiming a current value', 
     'Page store',
   ]);
   const commands = app.querySelector('.colab-settings-commands')!;
-  expect(commands.textContent).toContain('tmt colab settings page-store');
+  expect(commands.textContent).toContain('tmt page settings page-store');
   expect(commands.textContent).toContain('on');
   expect(commands.textContent).toContain('off');
   expect(panel.querySelector('input, select, button')).toBeNull();
@@ -52,7 +52,7 @@ test('the serve-release stop signal adds only the reported stop and hands off fo
   const panel = app.querySelector('[aria-labelledby="colab-settings-values"]')!;
   expect(values(panel)).toEqual(['Stopped']);
   expect(panel.textContent).toContain(
-    'Stopped taking new pages. Run tmt colab settings to see why.',
+    'Stopped taking new pages. Run tmt page settings to see why.',
   );
 });
 
@@ -204,7 +204,7 @@ test('a retry returning a terminal handoff lands on Copy without claiming a valu
   const { host, root } = generalHost();
   const read = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({
     unavailable: 'View in terminal',
-    command: 'tmt colab settings',
+    command: 'tmt page settings',
   });
   await act(async () => root.render(createElement(GeneralSettings, { source: { read } })));
   const retry = host.querySelector<HTMLButtonElement>('[role="alert"] button')!;

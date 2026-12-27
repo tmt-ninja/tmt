@@ -20,11 +20,11 @@ import (
 
 const (
 	sharePort  = 7444
-	shareUsage = `Usage: tmt colab share-service DIR [--port 7444] [--app-dir DIR]
+	shareUsage = `Usage: tmt page share-service DIR [--port 7444] [--app-dir DIR]
 
 Runs a Colab share service in this terminal, on this machine only. DIR holds all it has: the pages, the addresses, the files and the keys. One service uses a folder at a time.
 
-Back it up with tmt colab backup FOLDER --service DIR, also while it runs. A service that starts from a backup has the addresses as they were then: one that you ended later is open again. tmt colab share ls PAGE lists it, and tmt colab share end PAGE ADDRESS ends it again.`
+Back it up with tmt page backup FOLDER --service DIR, also while it runs. A service that starts from a backup has the addresses as they were then: one that you ended later is open again. tmt page share ls PAGE lists it, and tmt page share end PAGE ADDRESS ends it again.`
 )
 
 func init() { shareService = runShareService }

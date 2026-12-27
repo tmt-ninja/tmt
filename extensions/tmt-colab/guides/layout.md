@@ -13,8 +13,8 @@ top-level blocks. You own the content: colours, type and the layout inside each 
 ## Choose at creation
 
 Follow the [HTML walkthrough](legacy-html.md). `canvas` needs `--reason`, one line saying why the
-page draws its own frame. Use `tmt colab page layout PAGE column` to change an existing page,
-and `tmt colab show PAGE --json` to inspect it. There is no way back to `freeform`.
+page draws its own frame. Use `tmt page layout PAGE column` to change an existing page,
+and `tmt page show PAGE --json` to inspect it. There is no way back to `freeform`.
 
 ## The frame
 
@@ -65,4 +65,4 @@ The `body` rule in the [page-style](page-style.md) starter (`max-width`, centred
 and `freeform` pages; a framed page ignores it.
 
 For the markup that fits inside a block, read [components](components.md)
-(`tmt colab skill components`).
+(`tmt page skill components`).

@@ -32,9 +32,9 @@ for (const theme of ['light', 'dark'] as const)
       const commands = app.getByText('How to change these settings', { exact: true });
       await commands.click();
       await expect(app.locator('.colab-settings-commands')).toContainText(
-        'tmt colab settings page-store',
+        'tmt page settings page-store',
       );
-      await expect(app.getByText('tmt colab serve', { exact: true })).toBeVisible();
+      await expect(app.getByText('tmt page serve', { exact: true })).toBeVisible();
       expect(await fits()).toBeLessThanOrEqual(width);
       await reviewScreenshot(page, `settings-commands-${width}-${theme}.png`, { fullPage: true });
       await commands.click();
@@ -161,7 +161,7 @@ test('command copy keeps trusted success and refusal without running a command',
   await page.keyboard.press('Enter');
   await expect(app.locator('.tmt-ui-command-feedback[role="status"]')).toContainText('Copied');
   expect(await page.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual([
-    'tmt colab settings',
+    'tmt page settings',
   ]);
   await page.evaluate(() => {
     navigator.clipboard.writeText = async () => {

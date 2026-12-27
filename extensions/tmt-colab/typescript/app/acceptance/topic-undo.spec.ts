@@ -31,7 +31,7 @@ for (const pageStore of [false, true])
         const { context } = await pairBrowser(world, 'topic');
         const cli = (...args: string[]) =>
           JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-        const made = cli('page', 'create', '--title', 'Topic', '--structured', '--no-open') as {
+        const made = cli('create', '--title', 'Topic', '--structured', '--no-open') as {
           pageId: string;
           path: string;
         };

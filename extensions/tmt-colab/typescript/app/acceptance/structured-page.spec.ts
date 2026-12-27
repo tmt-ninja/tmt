@@ -22,7 +22,7 @@ test('copied block deep link scrolls to and highlights the admitted block', asyn
     const browser = await pairBrowser(world, 'block-deep-link-owner');
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const created = cli(['page', 'create', '--title', 'Block deep links', '--no-open']);
+    const created = cli(['create', '--title', 'Block deep links', '--no-open']);
     const insert = (type: string, value: string) =>
       cli(['block', 'insert', created.pageId, '--type', type, '--text', value])
         .blockIds[0] as string;
@@ -113,8 +113,8 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
     const browser = await pairBrowser(world, 'shell-polish-owner');
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const outline = cli(['page', 'create', '--title', 'Shell polish', '--no-open']);
-    const plain = cli(['page', 'create', '--title', 'Plain page', '--no-open']);
+    const outline = cli(['create', '--title', 'Shell polish', '--no-open']);
+    const plain = cli(['create', '--title', 'Plain page', '--no-open']);
     const insert = (type: string, label: string, props = {}) =>
       cli([
         'block',
@@ -269,12 +269,12 @@ test('Structured page chrome keeps the live count and title readable at desktop 
       run(
         world,
         world.binaries.colab,
-        ['page', 'create', '--title', title, '--project', 'spec', '--no-open', '--json'],
+        ['create', '--title', title, '--project', 'spec', '--no-open', '--json'],
         undefined,
         author.pane,
       ),
     );
-    cli(['page', 'icon', created.pageId, '🎨']);
+    cli(['icon', created.pageId, '🎨']);
     const blocks = [
       ...['新設計（合併規格）', '預設工作頁', '發佈驗收'].flatMap((heading, section) => [
         { op: 'insert', type: 'heading', text: heading, props: { level: 2 } },
@@ -473,7 +473,7 @@ test('the collapsed desktop board uses one centered column for all block types a
     const browser = await pairBrowser(world, 'desktop-column-owner');
     const cli = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
-    const created = cli(['page', 'create', '--title', '交付流程｜設計審查', '--no-open']);
+    const created = cli(['create', '--title', '交付流程｜設計審查', '--no-open']);
     const page = await browser.context.newPage();
     const png = path.join(world.root, 'release-preview.png');
     const preview = await page.evaluate(() => {
@@ -743,7 +743,7 @@ for (const media of ['image', 'mockup'] as const) {
       const browser = await pairBrowser(world, 'natural-size-preview-owner');
       const cli = (args: string[]) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-      const created = cli(['page', 'create', '--title', 'Phone preview', '--no-open']);
+      const created = cli(['create', '--title', 'Phone preview', '--no-open']);
       const page = await browser.context.newPage();
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
@@ -918,7 +918,7 @@ test('a phone block image viewer fits the viewport and its controls can be click
     const browser = await pairBrowser(world, 'phone-image-owner');
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const created = cli(['page', 'create', '--title', 'Phone image', '--no-open']);
+    const created = cli(['create', '--title', 'Phone image', '--no-open']);
     cli([
       'block',
       'insert',
@@ -994,7 +994,7 @@ for (const width of [1440, 390])
       const browser = await pairBrowser(world, `viewer-layer-${width}`);
       const cli = (args: string[]) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-      const created = cli(['page', 'create', '--title', 'Viewer layer', '--no-open']);
+      const created = cli(['create', '--title', 'Viewer layer', '--no-open']);
       cli(['block', 'insert', created.pageId, '--type', 'paragraph', '--text', 'The sketch.']);
       const page = await browser.context.newPage();
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
@@ -1043,7 +1043,6 @@ test('an HTML page in a project has a bare bar, no project crumb and one reachab
         world,
         world.binaries.colab,
         [
-          'page',
           'create',
           '--html',
           '--reason',
@@ -1146,7 +1145,7 @@ test('the floating menu leaves the outline strip and the page in place', async (
     const browser = await pairBrowser(world, 'live-outline-owner');
     const cli = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
-    const created = cli(['page', 'create', '--title', 'Live outline', '--no-open']);
+    const created = cli(['create', '--title', 'Live outline', '--no-open']);
     cli(
       ['block', 'batch', created.pageId, '--file', '-'],
       JSON.stringify(
@@ -1197,7 +1196,7 @@ test('Enter opens table column actions and renames the column after escaping a c
     const browser = await pairBrowser(world, 'table-menu-owner');
     const cli = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
-    const created = cli(['page', 'create', '--title', 'Table menu', '--no-open']);
+    const created = cli(['create', '--title', 'Table menu', '--no-open']);
     const table = crypto.randomUUID();
     const row = crypto.randomUUID();
     cli(
@@ -1250,7 +1249,7 @@ test('keyboard activation stays on selected mockup controls', async () => {
     const browser = await pairBrowser(world, 'mockup-keyboard-owner');
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const created = cli(['page', 'create', '--title', 'Preview controls', '--no-open']);
+    const created = cli(['create', '--title', 'Preview controls', '--no-open']);
     const {
       blockIds: [id],
     } = cli([
@@ -1287,8 +1286,8 @@ test('keyboard activation of a selected block mention opens its destination', as
     const browser = await pairBrowser(world, 'mention-keyboard-owner');
     const cli = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
-    const source = cli(['page', 'create', '--title', 'Mention source', '--no-open']);
-    const destination = cli(['page', 'create', '--title', 'Mention destination', '--no-open']);
+    const source = cli(['create', '--title', 'Mention source', '--no-open']);
+    const destination = cli(['create', '--title', 'Mention destination', '--no-open']);
     const target = crypto.randomUUID();
     const context = Array.from({ length: 32 }, (_, i) => ({
       op: 'insert',
@@ -1359,7 +1358,7 @@ test('an agent writes inline Markdown and spans with the CLI; the page and its e
     const browser = await pairBrowser(world, 'inline-marks-owner');
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const created = cli(['page', 'create', '--title', 'Release board', '--no-open']);
+    const created = cli(['create', '--title', 'Release board', '--no-open']);
     const hues = ['grey', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
     const insert = (type: string, text: string, ...extra: string[]) =>
       cli(['block', 'insert', created.pageId, '--type', type, '--text', text, ...extra])
@@ -1367,7 +1366,7 @@ test('an agent writes inline Markdown and spans with the CLI; the page and its e
     insert('heading', 'Ship **Friday**', '--props', '{"level":2}');
     const status = insert(
       'paragraph',
-      'Ship **Friday**, _maybe_ ~~Thursday~~: see [the plan](https://example.com/plan), run `tmt colab serve`, [blocked]{.color-red .highlight-red} and [check]{.underline .highlight-yellow}. Kept: snake_case and 2 * 3.',
+      'Ship **Friday**, _maybe_ ~~Thursday~~: see [the plan](https://example.com/plan), run `tmt page serve`, [blocked]{.color-red .highlight-red} and [check]{.underline .highlight-yellow}. Kept: snake_case and 2 * 3.',
     );
     const colors = insert('paragraph', hues.map((hue) => `[${hue}]{.color-${hue}}`).join(' '));
     const highlights = insert(
@@ -1379,7 +1378,7 @@ test('an agent writes inline Markdown and spans with the CLI; the page and its e
     // The store holds the text without delimiters and the marks on it.
     const stored = cli(['block', 'get', created.pageId, status]).block.text;
     expect(stored.s).toBe(
-      'Ship Friday, maybe Thursday: see the plan, run tmt colab serve, blocked and check. Kept: snake_case and 2 * 3.',
+      'Ship Friday, maybe Thursday: see the plan, run tmt page serve, blocked and check. Kept: snake_case and 2 * 3.',
     );
     expect(cli(['block', 'get', created.pageId, literal]).block.text.s).toBe(
       'Literal **stars** stay.',
@@ -1411,7 +1410,7 @@ test('an agent writes inline Markdown and spans with the CLI; the page and its e
       'href',
       'https://example.com/plan',
     );
-    await expect(block.locator('code')).toHaveText('tmt colab serve');
+    await expect(block.locator('code')).toHaveText('tmt page serve');
     await expect(block.locator('u')).toHaveText('check');
     await expect(page.locator(`[data-block-id="${literal}"]`)).toHaveText(
       'Literal **stars** stay.',
@@ -1474,13 +1473,7 @@ test('CLI quote and divider markers and an explicit Toggle draw in the page and 
     const owner = await pairBrowser(world, 'document-blocks-owner');
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const { pageId, path: pagePath } = cli([
-      'page',
-      'create',
-      '--title',
-      'Document blocks',
-      '--no-open',
-    ]);
+    const { pageId, path: pagePath } = cli(['create', '--title', 'Document blocks', '--no-open']);
     const insert = (kind: string, ...args: string[]) =>
       cli(['block', 'insert', pageId, '--type', kind, ...args]).blockIds[0] as string;
     const quote = insert('paragraph', '--text', '> **Quoted** text');
@@ -1556,7 +1549,7 @@ test('keyboard activation of a selected to-do preserves checkbox behavior', asyn
     const browser = await pairBrowser(world, 'todo-keyboard-owner');
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const created = cli(['page', 'create', '--title', 'Keyboard checklist', '--no-open']);
+    const created = cli(['create', '--title', 'Keyboard checklist', '--no-open']);
     const {
       blockIds: [id],
     } = cli(['block', 'insert', created.pageId, '--type', 'todo', '--text', 'Tag the release']);
@@ -1584,7 +1577,7 @@ pageTest(
       const browser = await pairBrowser(world, 'code-keyboard-owner');
       const cli = (args: string[]) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-      const created = cli(['page', 'create', '--title', 'Keyboard code', '--no-open']);
+      const created = cli(['create', '--title', 'Keyboard code', '--no-open']);
       const {
         blockIds: [id],
       } = cli(['block', 'insert', created.pageId, '--type', 'code', '--text', 'one']);
@@ -1613,7 +1606,7 @@ test('open --block scrolls the loopback door to the exact heading and to-do', as
     const colab = world.binaries.colab;
     world.linkExtensions();
     const { pageId } = JSON.parse(
-      run(world, colab, ['page', 'create', '--title', 'Block links', '--no-open', '--json']),
+      run(world, colab, ['create', '--title', 'Block links', '--no-open', '--json']),
     ) as { pageId: string };
     const insert = (kind: string, label: string) =>
       (
@@ -1661,7 +1654,7 @@ test('the served app draws the five kinds from its slimmed Mermaid and refuses t
     const colab = world.binaries.colab;
     world.linkExtensions();
     const { pageId } = JSON.parse(
-      run(world, colab, ['page', 'create', '--title', 'Diagrams', '--no-open', '--json']),
+      run(world, colab, ['create', '--title', 'Diagrams', '--no-open', '--json']),
     ) as { pageId: string };
     const insert = (title: string, source: string) =>
       (
@@ -1813,13 +1806,7 @@ test('a diagram report shows the recipient and waits for a trusted Send (#7025)'
 
     for (const authored of [true, false]) {
       const created = cli(
-        [
-          'page',
-          'create',
-          '--title',
-          authored ? 'Creator report' : 'Unassigned report',
-          '--no-open',
-        ],
+        ['create', '--title', authored ? 'Creator report' : 'Unassigned report', '--no-open'],
         authored ? creator.pane : undefined,
       );
       const {

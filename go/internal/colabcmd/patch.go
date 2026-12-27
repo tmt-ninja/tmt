@@ -718,5 +718,5 @@ func sourceOnly(meta object, operation string) error {
 	if meta["pageType"] != "blocks" {
 		return colabstore.ErrInvalid
 	}
-	return fmt.Errorf("%w: %s works on HTML source, and this is a page of blocks. Find the block with `tmt colab block ls PAGE --json`, then change it with `tmt colab block text PAGE BLOCK --find OLD --replace NEW`.", errInputInvalid, operation)
+	return fmt.Errorf("%w: %s works on HTML source, and this is a page of blocks. Find the block with `tmt page block ls PAGE --json`, then change it with `tmt page block text PAGE BLOCK --find OLD --replace NEW`.", errInputInvalid, operation)
 }

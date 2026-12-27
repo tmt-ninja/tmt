@@ -23,7 +23,7 @@ test('the page has one comment button: at the pointer, and where Tab and the arr
         (await promisify(execFile)(world.binaries.colab, [...args, '--json'], { env: person }))
           .stdout,
       );
-    const { pageId, path } = await colab('page', 'create', '--title', 'Buttons', '--no-open');
+    const { pageId, path } = await colab('create', '--title', 'Buttons', '--no-open');
     const add = async (type: string, ...more: string[]) =>
       (await colab('block', 'insert', pageId, '--type', type, ...more)).blockIds[0] as string;
     const first = await add('paragraph', '--text', 'The first line');
@@ -120,7 +120,7 @@ async function longPage(world: Parameters<Parameters<typeof withWorld>[0]>[0]) {
       (await promisify(execFile)(world.binaries.colab, [...args, '--json'], { env: person }))
         .stdout,
     );
-  const { pageId, path } = await colab('page', 'create', '--title', 'Lines', '--no-open');
+  const { pageId, path } = await colab('create', '--title', 'Lines', '--no-open');
   const ids = Array.from({ length: 60 }, () => crypto.randomUUID());
   const ops = join(world.root, 'lines.json');
   writeFileSync(

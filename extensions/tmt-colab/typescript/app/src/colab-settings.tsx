@@ -255,7 +255,7 @@ export function GeneralSettings({
           {rows.map(({ title, key, options }) => (
             <li key={key}>
               <span>{title}</span>
-              <code className={ui.code}>tmt colab settings {key}</code>
+              <code className={ui.code}>tmt page settings {key}</code>
               <span>
                 {options.map((option) => (
                   <code key={option} className={ui.code}>
@@ -267,8 +267,8 @@ export function GeneralSettings({
           ))}
         </ul>
         <p>
-          {t.storeRestart} <code className={ui.code}>tmt colab stop</code> {t.restartThen}{' '}
-          <code className={ui.code}>tmt colab serve</code>.
+          {t.storeRestart} <code className={ui.code}>tmt page stop</code> {t.restartThen}{' '}
+          <code className={ui.code}>tmt page serve</code>.
         </p>
       </BrowserDisclosure>
     </div>

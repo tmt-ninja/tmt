@@ -815,7 +815,7 @@ export function CommandSection() {
         {() => (
           <div className="gallery-stack">
             <CommandDemo />
-            <BrowserCommand text="tmt colab open" feedback="Copied" />
+            <BrowserCommand text="tmt page open" feedback="Copied" />
           </div>
         )}
       </Pair>
@@ -877,7 +877,7 @@ export function NoticeSection() {
             body="Use the command below on your machine to view or change them."
             actions={
               <div style={{ width: '100%' }}>
-                <CommandDemo text="tmt colab settings" />
+                <CommandDemo text="tmt page settings" />
               </div>
             }
           />

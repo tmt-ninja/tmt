@@ -20,7 +20,7 @@ import type { PastedBlock } from './block-paste.js';
 
 /**
  * What each editor gesture sends (#6005, spec 編輯 / 瀏覽器裡的動作): the same block ops an agent's
- * `tmt colab block batch` takes, made from the tree the page shows now, with the ops that undo
+ * `tmt page block batch` takes, made from the tree the page shows now, with the ops that undo
  * them. A gesture that would change nothing makes no ops.
  */
 

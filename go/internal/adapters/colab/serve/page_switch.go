@@ -27,7 +27,7 @@ import (
 const (
 	pageStateName = "page-store.json"
 	pageStateMax  = 64 << 10
-	pageStateHint = "tmt colab settings"
+	pageStateHint = "tmt page settings"
 	// keptAfterOff is how long earlier texts can still be wanted.
 	keptAfterOff = 7 * 24 * time.Hour
 	useEvery     = time.Hour

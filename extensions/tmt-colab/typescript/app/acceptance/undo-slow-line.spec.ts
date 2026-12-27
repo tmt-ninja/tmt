@@ -36,7 +36,7 @@ for (const redo of [false, true])
             const { context } = await pairBrowser(world, 'slow-line');
             const cli = (...args: string[]) =>
               JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-            const made = cli('page', 'create', '--title', 'Slow', '--structured', '--no-open') as {
+            const made = cli('create', '--title', 'Slow', '--structured', '--no-open') as {
               pageId: string;
               path: string;
             };

@@ -753,7 +753,7 @@
   ],
   "System": "tmt-gui",
   "Version": "0.1.0",
-  "Hash": "sha256-0e2a64a1c783c1e6f095239780f3ae674c741ad1e5b551673de45f0ad6e6bb12",
+  "Hash": "sha256-8ce9ca707c318224dc76d2477bf5bd9565fead0d0ade18ec6ef0d21e6ec1deb6",
   "Prefix": "tmt-ui",
   "Components": {
     "tmt-ui-action": {
@@ -2015,7 +2015,7 @@
     "ds-prefix-mismatch": {
       "Message": "The tag belongs to another design system.",
       "Fix": {
-        "list": "Replace \u003c{tag}\u003e with a tag listed by tmt colab design show {system}.",
+        "list": "Replace \u003c{tag}\u003e with a tag listed by tmt page design show {system}.",
         "near": "Did you mean \u003c{near}\u003e?"
       }
     },
@@ -2030,26 +2030,26 @@
       "Fix": {
         "allowed": "\u003c{tag}\u003e received {prop}=\"{value}\". Choose one of {allowed}.",
         "boolean": "\u003c{tag}\u003e received {prop}=\"{value}\". Use the bare attribute, an empty value or \"{prop}\", or remove it.",
-        "unknown": "Remove the unknown {prop} attribute from \u003c{tag}\u003e or choose a prop listed by tmt colab design show {system}."
+        "unknown": "Remove the unknown {prop} attribute from \u003c{tag}\u003e or choose a prop listed by tmt page design show {system}."
       }
     },
     "unknown-ds-component": {
       "Message": "The pinned system has no component with this tag.",
       "Fix": {
-        "list": "Replace \u003c{tag}\u003e with a tag listed by tmt colab design show {system}.",
+        "list": "Replace \u003c{tag}\u003e with a tag listed by tmt page design show {system}.",
         "near": "Did you mean \u003c{near}\u003e?"
       }
     },
     "unknown-ds-release": {
       "Message": "This build does not carry the pinned release.",
       "Fix": {
-        "lock": "Use the lockMeta from tmt colab design show {system}, or follow its draft."
+        "lock": "Use the lockMeta from tmt page design show {system}, or follow its draft."
       }
     },
     "unknown-ds-token": {
       "Message": "The pinned system has no token with this name.",
       "Fix": {
-        "list": "\u003c{tag}\u003e uses {token}. Use a token listed by tmt colab design show {system}.",
+        "list": "\u003c{tag}\u003e uses {token}. Use a token listed by tmt page design show {system}.",
         "near": "\u003c{tag}\u003e uses {token}. Did you mean {near}?"
       }
     }

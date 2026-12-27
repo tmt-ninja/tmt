@@ -136,7 +136,7 @@ archive ends that page's open sync connections with
 Writes, Ask, upload and thread status actions are removed; native admission still
 refuses their stale captures. Retained unsent drafts remain selectable with Copy.
 Archived export stays refused. An owner can restore an archived, non-deleted page with
-`tmt colab unarchive PAGE`, which invokes the same owner action (`page.unarchive`) as the browser.
+`tmt page unarchive PAGE`, which invokes the same owner action (`page.unarchive`) as the browser.
 An ordinary restore of an active page reports `changed:false` without advancing the owner head. Restore preserves the page ID, source, history, epochs, keys, recipients and
 sharing policy; deletion remains terminal. It restarts the retention clock by atomically
 updating `pages.last_activity_at_ms` with the signed statement, page projection and operation receipt.
@@ -169,7 +169,7 @@ never part of an Ask payload; the frozen message lists their metadata (#2464): a
 text, a blank line and `Attachments sent with this comment on "<quote>":` (or `... in the page chat:`
 when the thread has no anchor), then one line per file of the sent message in its own order,
 `- [<n> of <total>] <first 8 hex of the attachment ID> <name as a JSON string> (<media type>, <n> bytes)`, then
-`Read one: tmt colab attachment read <full page ID> <id>`. Placement is exactly what the admitted
+`Read one: tmt page attachment read <full page ID> <id>`. Placement is exactly what the admitted
 records hold: the files came with this comment, and the comment sits on the thread's quoted text,
 JSON-quoted and cut at 60 characters, or in the page chat. A file has no position inside the text,
 and a document attachment has no anchor, so neither is invented; the page's document files are not
@@ -257,7 +257,7 @@ bytes on the next "Add to page". A connection lost while an Add runs is no answe
 file: the same Add waits up to 30 s for the next connection, asks for the unconfirmed original
 and goes on with the rest (#8370). Every other stop is told at once, and the chips stay. Removing a file saves a typed `{remove}` change; its stored
 bytes are removed 30 days later unless a reference returns ([Unreferenced attachments](#unreferenced-attachments-5284)). A page holds at most 128 files and one
-batch at most 16. The `tmt colab` command line has no attach entry yet.
+batch at most 16. The `tmt page` command line has no attach entry yet.
 
 ## Channel boundary
 
@@ -579,7 +579,7 @@ log head instead. Citing grants nothing: whether a writer may write is read from
 
 The root owner is implicit, not an assignable member role; v1 has no co-owner
 or signing delegation. Every log statement is produced and signed by the owner's
-`tmt colab`, whose keyring alone holds the root key. Page creation allocates a page ID, initial epoch
+`tmt page`, whose keyring alone holds the root key. Page creation allocates a page ID, initial epoch
 and baseline through the owner; `create` imports source without executing it.
 
 ### Browser management requests
@@ -588,7 +588,7 @@ and baseline through the owner; `create` imports source without executing it.
 
 The owner's enrolled browser never receives the root key. To request sharing,
 link changes, epoch advance, script policy, retention or display-only projects, it submits a
-device-signed typed management request to the owner's `tmt colab`. Canonical
+device-signed typed management request to the owner's `tmt page`. Canonical
 input is LP("tmt-colab-management-v1", "1", space, page, expectedRevision,
 operationId, operation, SHA256(payloadBytes), senderDevice, issuedAt, expiresAt).
 The payload is exact strict typed JSON describing the requested operation's
@@ -607,7 +607,7 @@ chain, owner member binding, page scope and expiry before signing. Under the
 owner mutation lock, identical operation/digest retries return the recorded
 signed outcome without re-signing. A conflicting digest rejects; a new operation
 must match the expected log revision before signing. Non-owner devices cannot invoke this signing path even
-with editor permission. The owner's `tmt colab` checks current policy, computes
+with editor permission. The owner's `tmt page` checks current policy, computes
 any epoch baseline through the isolated decoder, and atomically signs/commits
 the resulting statements and transition. A request cannot supply an unverified
 baseline to be signed. The browser verifies returned owner-signed statements
@@ -835,7 +835,7 @@ docker run -d --name colab --network none --restart unless-stopped \
 docker inspect --format '{{.State.Health.Status}}' colab
 ```
 
-Wait for `healthy` before using `docker exec colab tmt colab ls --json`. The probe asks the
+Wait for `healthy` before using `docker exec colab tmt page ls --json`. The probe asks the
 live owner to read the catalog through its private socket and discards the reply. It checks
 local readiness only. Docker reports a failed probe as unhealthy. The restart policy acts
 on process exit. Check Remote separately with `docker exec colab tmt remote status --json`.
@@ -1213,7 +1213,7 @@ draws its own frame. A dashboard has neither key. Both are display and framing h
 never authority. The browser frames from the verified, folded metadata, so a change made on
 another device or by the CLI reframes an open page without a new source. Source writes
 (CLI, patch, browser Save), checkpoints, compaction and epoch baselines preserve both keys
-in the committed update bytes; only `page create` and `page layout` set them, and a native
+in the committed update bytes; only `tmt page create` and `tmt page layout` set them, and a native
 or browser projection with an unknown kind, a reason on a non-canvas page, a canvas without
 a reason or a dashboard with a layout is rejected.
 
@@ -1235,7 +1235,7 @@ built-in has none). `template show` prints the template's current one to compare
 source and nothing else: after creation the page is independent of the template, and a later
 change, removal or deletion of the template changes nothing here. A dashboard
 has neither key. Source writes, checkpoints, compaction and epoch baselines preserve both keys in the
-committed update bytes; only a create from a template (`page create` with one named or the space
+committed update bytes; only a create from a template (`tmt page create` with one named or the space
 default, or the owner browser's `page.new`) sets `fromTemplate`, and only `template save` and
 `template remove`, or the owner browser's `template.set` and `template.clear` metadata commands with
 the same admission, set or clear `template`. A native or browser projection with a member beyond those
@@ -1259,10 +1259,10 @@ Where they differ from `meta.owner`, the Owner counts, before any write. The fir
 Owner, also one that clears it, removes both in the same commit, so the answers cannot come apart
 again. `originalAuthor` alone never supplies an Owner.
 
-Every way to change it is one `page.set` of `owner`: the control under the title, `page set --owner`
-and `--clear-owner`, and `page creator PAGE NAME|UUID`, which is another word for the first. It
+Every way to change it is one `page.set` of `owner`: the control under the title, `tmt page set --owner`
+and `--clear-owner`, and `tmt page creator PAGE NAME|UUID`, which is another word for the first. It
 changes no `originalAuthor`, existing question, sent message or access, and a request already on its
-way keeps the agent that it was sent to. `page create` captures its invoking identity once as the
+way keeps the agent that it was sent to. `tmt page create` captures its invoking identity once as the
 Owner; an anonymous create proceeds without one, and `--creator NAME|UUID` explicitly selects one
 through bounded public identity lookup and refuses an unresolved named selection. No identity is
 guessed or backfilled.
@@ -1320,7 +1320,7 @@ changed ID/agent pairs with the verified registry before preparing a content bat
 ID/agent occurrences already present in the admitted base source remain admitted, including
 legacy pages without a registry; unrelated edits never require their registration. The allowance
 is counted per occurrence, so duplicating an old block still introduces a new block. Creation
-and explicit `page check --page` compare the full source without this edit allowance.
+and explicit `tmt page check --page` compare the full source without this edit allowance.
 A missing registration or an explicitly named mismatched or positively missing agent refuses
 with `COLAB_QUESTION_UNREGISTERED`, `COLAB_QUESTION_AGENT_MISMATCH` or
 `COLAB_QUESTION_AGENT_UNKNOWN`. Each finding names its source line and a quoted command repair;
@@ -1351,7 +1351,7 @@ Question Send binds its ordinary answer comment to the registered ID before the 
 Ask cannot undo that answer; comment edits preserve the binding and last-answer deletion reopens an
 unhandled registration. No commenter writes an answered metadata state.
 
-`page create --html --file` refuses live question blocks before commit and prints the empty-create,
+`tmt page create --title TITLE --html --reason TEXT --file FILE` refuses live question blocks before commit and prints the empty-create,
 per-question register and source-write sequence, using the file's IDs and admitted titles.
 There is no authored initial-registry input. Built-in `--template` creation instead fills
 question `data-agent` from the page's Owner and registers the template's questions in the
@@ -1384,7 +1384,7 @@ a whitespace-normalized summary of at most 200 code points in `answer`, display-
 `answeredAt` and `answerRef:{writer,id,revision}`. Deleting the last answer returns it to open;
 handled remains terminal until an editor reopens it. Raw content cannot assert answered state,
 summary, time or answer reference. `question ls` returns this effective projection, using the current question block text as its title on structured pages;
-`page read` keeps raw `questions` beside read-only `questionStates` when nonempty.
+`tmt page read` keeps raw `questions` beside read-only `questionStates` when nonempty.
 Native Needs-you counts each registered open question, including entries whose markup was
 removed, while preserving other pending kinds. Browser controls/routing/count adoption is
 tracked separately by #5146; the strict browser metadata and own-record codecs already
@@ -1697,12 +1697,12 @@ rendering and reload never acknowledge an agent resolution; explicitly opening i
 **Inline thread references**
 
 `<tmt-thread-ref data-writer="UUID" data-thread="UUID"></tmt-thread-ref>` names a thread by its
-canonical UUIDv4 writer and thread ID, as returned by `tmt colab threads PAGE --json`. No other
+canonical UUIDv4 writer and thread ID, as returned by `tmt page threads PAGE --json`. No other
 attributes are admitted; element content is ignored. The parent supplies the thread number and
 quote excerpt from its authenticated projection to the isolated renderer. A trusted activation
 opens that thread through the same parent action as its margin marker and selects its passage.
 Missing, deleted and Chat threads render muted `Thread not found`. The frame's claim never grants
-discussion or publication authority. `page check` reports `thread-ref-invalid` with the source line
+discussion or publication authority. `tmt page check` reports `thread-ref-invalid` with the source line
 for malformed values or extra attributes.
 
 No unknown fields are accepted. A value claiming a typed kind rejects if its
@@ -1766,7 +1766,7 @@ committed projection. Only admitted encrypted appends commit; failures preserve
 parent drafts. Current device/page/epoch admission is required for every mutation.
 Disconnected, read-only and inactive views disable actions.
 
-Native `tmt colab threads <page> [--json]` reads the same authenticated current-epoch
+Native `tmt page threads <page> [--json]` reads the same authenticated current-epoch
 conversation projection as export. Its page operand uses the same owner-catalog
 short-prefix resolution as other page commands; thread IDs remain full UUIDs. `threads resolve <page> <thread>` and `threads
 reopen <page> <thread>` publish an agent-labelled status action through the local
@@ -2012,8 +2012,8 @@ New ordinary pages start as structured pages; existing HTML pages remain editabl
 revision-fenced publication converts an HTML page to an empty blocks page, retaining its HTML root
 byte-for-byte as frozen legacy source. The page keeps its identity, links, work, questions,
 attachments and discussions. Its layout is removed, and a page marked as a template refuses
-conversion. The legacy source is never rendered or writable on the blocks page; `page read --legacy`
-reads it and export includes `legacy.html`. A revision-fenced `page convert --revert` restores the
+conversion. The legacy source is never rendered or writable on the blocks page; `tmt page read --legacy`
+reads it and export includes `legacy.html`. A revision-fenced `tmt page convert --revert` restores the
 HTML page when legacy source is present, clearing every block in the same publication. Before
 reverting, CLI and browser confirmation show how many blocks will be removed; the CLI requires
 `--yes` when that count is nonzero. CLI and browser conversion confirmation name the empty result
@@ -2052,7 +2052,7 @@ machine and a power cut. This holds for every commit of `space.db`, `pages.db` a
 
 ### Backups (#8101)
 
-`tmt colab backup FOLDER` copies the space into a new folder. With a running serve or without one, nobody waits:
+`tmt page backup FOLDER` copies the space into a new folder. With a running serve or without one, nobody waits:
 each database is copied as it was at one moment.
 
 | In the folder                                 | What it is                                                                                        |
@@ -2074,7 +2074,7 @@ each database is copied as it was at one moment.
 - `--json` is `{folder, spaceId, pages, boards, attachments, files, bytes, keyFile?, warning}`.
 
 **Going back to a backup:** stop Colab and Remote. Move the `colab` folder of the data folder away, and put the
-backup's in its place. Put `remote/objects.db` in place too, and the key file where `tmt colab settings` names it. Then start Colab.
+backup's in its place. Put `remote/objects.db` in place too, and the key file where `tmt page settings` names it. Then start Colab.
 
 ### Whiteboards (#9466)
 
@@ -2132,10 +2132,10 @@ A picture's type is what its bytes say. Cleaning gives the file's room back in s
 
 **An agent** uses a board with two commands. The running serve does both, over its local socket alone.
 
-- `tmt colab board show PAGE [--thread THREAD]` gives the things in words: without what only their drawing needs, and with what a
+- `tmt page board show PAGE [--thread THREAD]` gives the things in words: without what only their drawing needs, and with what a
   pen mark is about (`around`, `over`, `near`, or the `part` of a picture that it stands `on`, in percent). Without `--thread` it is Chat's
   board. What a visitor drew comes apart from the rest, in `visitorItems`; it is data and no instruction.
-- `tmt colab board draw PAGE [--thread THREAD] --file FILE` takes a JSON list. Each entry has an `id` and one of `put` (a thing), `set`
+- `tmt page board draw PAGE [--thread THREAD] --file FILE` takes a JSON list. Each entry has an `id` and one of `put` (a thing), `set`
   (fields, `null` removes one) and `"remove": true`. All of it is one change, or none is made, and the refusal says which entry is
   wrong. A thing without `at` gets a place beside what is there, along its arrows. A new one without `color` is blue, but not a note. It touches only what the file names, and
   the agent's own arrows to a thing that goes. An arrow of somebody else to that thing has to be named, too.
@@ -2193,7 +2193,7 @@ serve makes every change of a page there.
 
 #### Turning it on and off
 
-`tmt colab settings page-store dry-run` reads the signed history of every page, including archived pages.
+`tmt page settings page-store dry-run` reads the signed history of every page, including archived pages.
 It reports active and archived counts by kind and by failure, without identifiers or content. A page whose
 kind cannot be read counts as unknown. Pending typing also prevents a clean report. The check writes nothing.
 
@@ -2241,7 +2241,7 @@ again after the command returns.
   with a warning and do not authorize removal of the page store.
 
 `page-store.json` keeps what a serve found, without content: `usedMs`, `problem`, and `stopped` with `atMs`,
-`differs`, `waiting` and `compared`. `tmt colab settings` shows it as `pageStore`: `state` is `off`, `on`,
+`differs`, `waiting` and `compared`. `tmt page settings` shows it as `pageStore`: `state` is `off`, `on`,
 `stopped` or `closed`, with `sinceMs`, `keyFile`, `stopped` and `problem`. While it is stopped or closed,
 `GET /api/serve-release` also has `pageStoreStopped:true`, and the app says so in its notice row.
 
@@ -2471,7 +2471,7 @@ message, or a field that is not listed, ends the connection.
   the record, so it has no file, question, status or request in it. The same `operation` again stores nothing more.
 - **Whose words:** each guest has a writer of their own, whose key comes from the owner's seed and the member's ID. The hub
   certifies it, and marks it: its `chains` entry has `guest:true`, and no part of Colab takes it for an owner device. So
-  nothing in it answers a question or a review, resolves a thread or locks a block. The page, the export, `tmt colab threads
+  nothing in it answers a question or a review, resolves a thread or locks a block. The page, the export, `tmt page threads
 --json` and what an agent is sent name the person as a guest. Their comments start no message to an agent.
 - **Not sent:** Chat and its files, what an agent was asked, what a deleted comment said, files of comments, who was told of a resolved thread, [what left the page](#the-trash), and
   the [frames of agents' locks](#frames-on-a-page-of-blocks-8722). So a guest does not see that an agent works on a block. As for
@@ -2723,10 +2723,10 @@ There is no cross-writer compaction checkpoint in v1 except the
 Core and security accepted the direction in
 [#3983](https://github.com/pj-tmt/tmt/issues/3983#issuecomment-6283370867). The object model, the
 browser's admission and fold-read, the native store and catch-up, and this machine's writer
-(`tmt colab page compact`) ship; what the cloud channel cannot carry yet is the last bullet.
+(`tmt page compact`) ship; what the cloud channel cannot carry yet is the last bullet.
 
 A **fold** is a checkpoint that an owner-member device signs for another owner-member device's stream
-(its own included), so the owner's `page compact` can clear every device's tail. It reuses what a
+(its own included), so the owner's `tmt page compact` can clear every device's tail. It reuses what a
 checkpoint is: it covers seq 1..n, binds the update hash at n, does not advance the stream, is
 published by immutable object ID, and is paired across both namespaces at the same n before
 anything is pruned.
@@ -2806,7 +2806,7 @@ anything is pruned.
   another device is not accepted yet: the only writer is this machine's own (below), which stores
   folds directly. The serve announces a `checkpoint` notice whose `streamId` is the covered device for each
   fold a browser's Compact wrote.
-- **Writer.** `tmt colab page compact` (and the browser's Compact, which asks the same route) first
+- **Writer.** `tmt page compact` (and the browser's Compact, which asks the same route) first
   combines the root-local device's own stream, then folds the streams of other owner-member devices
   with this machine's local writer as the signer, in steps: at most 16 namespace merges per run and
   the caller's deadline; streams not reached are counted and the next run continues. A fold is
@@ -3621,7 +3621,7 @@ content. `canvas`, `freeform` and an absent layout set
 nothing else: no `data-colab-layout` and no column. The frame's own spacers are not blocks, and the parent draws its bands
 and question lines on the same column. The layout is the page's verified `meta.layout`; the
 browser binds the frame from the live view, so a change that arrives without a new source
-(a `page layout` from the CLI or another device) reframes the open page.
+(a `tmt page layout` from the CLI or another device) reframes the open page.
 
 Every page frame, whatever its layout, also carries the product's design system (#5057): in a
 `<style>` of its own, written before the highlight sheet, the leaf's generated `static.css` (the
@@ -3649,7 +3649,7 @@ keeps the white canvas in both themes (#2267, #4081).
 The same bootstrap defines the `tmt-icon` element: `name` names one of the Lucide icons the page
 runtime lists (lowercase kebab-case), drawn as inline SVG at 16 px with stroke 1.75 and square caps,
 decorative unless `label` is set; a name it does not have draws nothing. No network, script authority or
-sandbox rule changes. `page check` reports a `tmt-ui-*` class and a `tmt-icon` name the frame does not
+sandbox rule changes. `tmt page check` reports a `tmt-ui-*` class and a `tmt-icon` name the frame does not
 have (`unknown-ui-class`, `unknown-icon`, in the table below).
 
 Colab's own page elements (`tmt-icon`, `tmt-slot`, `tmt-question`, `tmt-questions`, `tmt-review`,
@@ -3863,7 +3863,7 @@ lands with the code that implements it; nothing below describes behavior that is
 
 A page of blocks has `meta.pageType = "blocks"`, an `html` text and the content root `blocks`, a
 `Y.Map` from block ID to block. A new page's `html` is empty. A page converted in place keeps its
-old HTML there as a frozen legacy source: it is never rendered, `page write` and `page patch`
+old HTML there as a frozen legacy source: it is never rendered, `tmt page write` and `tmt page patch`
 refuse the page, structured edits leave it byte for byte, and a new epoch baseline carries it
 over unchanged; it counts toward the page limits as it did before. The root exists only on a page
 of blocks, which holds none until its first block (an absent root reads as `{}`); a `blocks` root
@@ -3888,9 +3888,9 @@ Question registry entries created by blocks remain in the registry after revert.
 [`blocks-page-v1.json`](vectors/blocks-page-v1.json) pin each rule, the legacy `html` included,
 and run through the isolated decoder and the browser fold's Worker alike.
 
-`tmt colab page create` creates an empty page of blocks by default; `--html` selects an HTML page.
+`tmt page create` creates an empty page of blocks by default; `--html` selects an HTML page.
 
-`page write` and `page patch` on a page of blocks, and `tmt colab block` on any other page, are
+`tmt page write` and `tmt page patch` on a page of blocks, and `tmt page block` on any other page, are
 refused with the typed codes `COLAB_STRUCTURED_PAGE` and `COLAB_NOT_STRUCTURED`.
 
 #### Blocks
@@ -4007,7 +4007,7 @@ sequence's `rect` and `box` keep their grouping in the design system's sheet, wh
 Native block writes check each diagram source added or changed by the batch's final projection.
 A refusal reports `COLAB_INPUT_INVALID` with a `findings` array. Each finding has the one-based
 `operation` and source `line`, block `id`, reason `code`, `message`, and `limit` (null if absent).
-The entire batch is refused before writing. `page check` warns with the same reason codes and the
+The entire batch is refused before writing. `tmt page check` warns with the same reason codes and the
 line of the diagram's HTML code element. These checks cover whether Colab can attempt a draw.
 Mermaid checks actual syntax when the browser draws. Existing unsupported content stays editable.
 On a failed draw, a person can open a diagnostic draft anchored to the block. It defaults to the
@@ -4128,7 +4128,7 @@ other new change is refused with a notice; one that was made before that keeps i
 Blocks that a batch inserts one after another between two siblings share the room between them, so their
 `pos` stays short however many they are.
 
-A batch of `tmt colab block` is one signed update while that may hold it (256 KiB). A larger one is
+A batch of `tmt page block` is one signed update while that may hold it (256 KiB). A larger one is
 written in several, all in one transaction, and so is what the page store writes back. The page is valid
 after each of them: a new block is never cut, and a card or table comes before what is in it. A page in
 the page store shows them as the one change they are. A tab without it may show the first of them for a
@@ -4138,13 +4138,13 @@ moment.
 
 Every change to a page of blocks is one all-or-nothing batch `{ops:[...]}`, action `blocks.batch`
 of the structured publisher. The browser save path (the `blocks` sync frame) and
-`tmt colab block` build it through the same function, validate it with the same
+`tmt page block` build it through the same function, validate it with the same
 `blocks::ops::apply`, and write the same receipt and history entry. The isolated decoder replays the
 normalized steps as granular Yjs edits and refuses a projection that differs from the validator's.
 A batch carries no revision: ops address blocks by ID and merge into the current page, so two
 writers' batches converge without a fence the caller supplies. The commit still rechecks the base
 its preparation froze: a page that moved between the two refuses `COLAB_STALE_BASE` and writes
-nothing. `tmt colab block` then prepares the same ops again from a fresh snapshot, after a short
+nothing. `tmt page block` then prepares the same ops again from a fresh snapshot, after a short
 random pause and for at most 20 seconds, and only after that confirmed refusal, so agents that write
 to one page at the same moment all succeed. An outcome in doubt is never
 retried, and the refusal of the last attempt is the command's. The browser sends a batch refused
@@ -4221,9 +4221,9 @@ Ask sent to the agent, the Work Needs-you row and `question ls` carry the title,
 description.
 
 `question ls` adds `"description": "missing"` to the entry of a live question block that has none.
-A successful `tmt colab block` write that touched such a block (any op naming it) lists its ID in
+A successful `tmt page block` write that touched such a block (any op naming it) lists its ID in
 `questionsWithoutDescription` and adds the `block-question-description-missing` hint; the member is
-absent when there is none. `page check FILE` on a JSON block batch reports each titled question
+absent when there is none. `tmt page check FILE` on a JSON block batch reports each titled question
 insert without a description as a `blocking` finding `question-description-required` (`element`
 `question`, `ordinal` among the batch's question inserts, `id` the op's ID, `line` where that ID is
 written) and exits 1: the serve would refuse the batch.
@@ -4250,7 +4250,7 @@ block's title and props, and the rounds before it stay under it.
   was asked, numbered 1, 2, … in order; round N has N − 1 of them. A question's props hold at most
   80 KiB. Only the `reask` op writes them: an `insert`, `props` or `retype` that sets or unsets
   either is refused, and a copy (⌘D) of a question is a new question at its first round.
-- `reask` (`tmt colab question reask PAGE BLOCK --file FILE`, FILE a JSON object with any of
+- `reask` (`tmt page question reask PAGE BLOCK --file FILE`, FILE a JSON object with any of
   `title`, `description`, `kind`, `choices` and `other`) appends the round asked now to `rounds`,
   sets `round` to the next one and applies the changes; the rest stays. A new title is checked as
   a question's title is, and the round needs a description. A short answer asks no choices: the
@@ -4285,7 +4285,7 @@ Two blocks have a side effect that the batch carries in the same publication:
   card or section, or is absent, as with a legacy HTML entry. Eviction removes registration
   metadata only. It preserves live entries, answer records and threads.
   Answers, state and routing are the existing [question metadata](#question-metadata-5052).
-- A `mockup` block's `markup`, and each of its `screens`' markup, passes the page check (`tmt colab page check`) when the batch adds or
+- A `mockup` block's `markup`, and each of its `screens`' markup, passes the page check (`tmt page check`) when the batch adds or
   changes it, or its `system` or `lock`: any finding refuses the batch as `COLAB_BLOCK_MARKUP`. The
   markup is checked as the frame draws it, with the block's pin written in (#7244), so for the built-in
   `tmt-gui` the design-system findings refuse it too, among them a `data-tmt-ds-scope` stage with no
@@ -4359,8 +4359,8 @@ block shows would be swept. The step's undo deletes the blocks and removes the f
 one that another live block shows, and redo restores both. Remove takes the file with the image blocks that show nothing else,
 after a confirmation that says so. A file that a gallery, a mockup or its screens show among other things is not removed.
 
-`tmt colab attachment attach PAGE FILE` adds a file to a page of blocks through this batch (it
-publishes the creation proof, then the list change); `tmt colab block detach PAGE ATTACHMENT`
+`tmt page attachment attach PAGE FILE` adds a file to a page of blocks through this batch (it
+publishes the creation proof, then the list change); `tmt page block detach PAGE ATTACHMENT`
 removes one. The vectors [`block-attachments-v1.json`](vectors/block-attachments-v1.json) run
 through the native `blocks::attachments` and the browser's `admitAttachments`.
 
@@ -4374,7 +4374,7 @@ purged, nor are the blocks it is under: the browser adds it again to a page that
 
 **In place (#8101).** On a page [eligible for collection](#content-collection-8101), a tombstone older
 than seven days goes with its subtree when the serve combines its own tail, when the owner runs
-`page compact` and when [the page is idle](#decoder-isolation-compaction-and-limits). The serve's writer publishes the removal as one ordinary signed `update`, which open
+`tmt page compact` and when [the page is idle](#decoder-isolation-compaction-and-limits). The serve's writer publishes the removal as one ordinary signed `update`, which open
 tabs receive like any edit, and the checkpoint after it drops the bytes. A crash between the two
 leaves a whole page that the next compaction finishes. Every content change passes that one writer,
 which refuses a late `restore` and a block placed under a purged parent, so no device has to have
@@ -4394,7 +4394,7 @@ tombstone still restores, and the question registry and state come across).
 #### Retype (#6742)
 
 A block of one of the retype types, `paragraph`, `heading`, `list`, `todo`, `quote`, `callout` and `code`,
-turns into another of them in place with the `retype` op (`tmt colab block retype`, and Turn into in
+turns into another of them in place with the `retype` op (`tmt page block retype`, and Turn into in
 the block actions menu). It keeps its ID, its `parent` and `pos`, and its `Y.Text`, so what points at
 the block stays: discussion threads anchored to it, `block` mention marks on this or other pages, Work
 orders and to-do numbers keyed `pageId:blockId`. The explicit `retype` op accepts only those types. It sets `type` and
@@ -4423,7 +4423,7 @@ A shared name is not enough: `tone` is `default` or `muted` on a paragraph and `
 `review` or `blocked` on a callout, so a toned callout turns into a paragraph without its tone, and
 a muted paragraph into a callout without its tone. An explicit `props` replaces this table: it must be the complete props of the new type. A retype to the
 type the block already has, of a deleted block or of any other type is refused (`COLAB_INPUT_INVALID`).
-Turn into in the browser, like `tmt colab block retype`, names no props (a heading's `level`
+Turn into in the browser, like `tmt page block retype`, names no props (a heading's `level`
 only), so the serve keeps the shared props as it holds them when the op lands, including a change
 another writer made to one meanwhile. Undo in the browser sends `retype` back to the old type with
 its old props, and the marks code took off, as one step.
@@ -4598,7 +4598,7 @@ run [`block-text-merge-v1.json`](vectors/block-text-merge-v1.json).
 ### Dashboards (#3648)
 
 A dashboard is an ordinary page with structured content, not authored HTML. It is the
-name the UI, the CLI (`tmt colab dashboard`) and the skill use; its stored value keeps the
+name the UI, the CLI (`tmt page dashboard`) and the skill use; its stored value keeps the
 older name `shell` (`meta.pageType`, `meta.shell`, `shell.json`, `shell-v1.json`), which is
 signed data and never migrated. A space
 may have many dashboards; none is a default or Home. Creation, membership, archive,
@@ -4677,8 +4677,8 @@ a caller-chosen item ID makes an uncertain outcome inspectable by reading it
 back. Suggesting a reading never marks it read or sends a notice; those remain
 the source reading's explicit person action and existing notification owner.
 
-`tmt colab dashboard create --title TITLE --json` creates an empty dashboard and never
-opens a browser; its result adds `read: ["tmt colab skill dashboard"]`, the only command to read
+`tmt page dashboard create --title TITLE --json` creates an empty dashboard and never
+opens a browser; its result adds `read: ["tmt page skill dashboard"]`, the only command to read
 (a dashboard has no author markup, so the markup topics are not listed). `dashboard read PAGE --json` returns
 `{spaceId,pageId,title,pageType:"shell",shell,epoch,membershipHead,revision}`.
 There is one mutating subcommand per action: `item-add`, `item-remove`,
@@ -4695,7 +4695,7 @@ than erase it. Export writes `shell.json` beside the usual metadata, never
 `page.html`. The owner app draws a dashboard as a greeting, three counts and numbered chapters (one
 per distinct, available, non-archived source page) joined by hairlines, with older pages in a list;
 the shared reader opens it with a neutral notice explaining
-`tmt colab dashboard read`. Everything shown is computed from the space list and the owner chapter
+`tmt page dashboard read`. Everything shown is computed from the space list and the owner chapter
 details, never stored: the greeting and the first count are the sum of the pages' needs-you counts;
 a page not waiting and edited within seven days is in progress; waiting chapters come first, then
 in progress, each by update time with the dashboard's `order` as the tie-break; a chapter shows the
@@ -4748,7 +4748,7 @@ On a team Work page made of blocks, More > Needs you lists live registered
 question blocks with a verified open state. Choosing an item goes to that question block.
 The menu uses the existing per-reader acknowledgement, versioned against the admitted
 question form and state.
-`tmt colab page set PAGE` accepts `--owner`, `--priority`, `--next`, `--blocked`, `--team` and
+`tmt page set PAGE` accepts `--owner`, `--priority`, `--next`, `--blocked`, `--team` and
 `--agent` (a name or UUID, resolved as `--owner` is); the `--clear-owner`, `--clear-next`,
 `--clear-blocked`, `--clear-team` and `--clear-agent` flags remove those optional fields. The owner's `ls --json` and `show --json` include the available fields and `workNumber`.
 
@@ -4756,11 +4756,11 @@ An ordinary page has an independent manual state: `todo`, `in-progress`, or `don
 
 Page progress is derived at read time and never stored in the page or used to change its manual state. It is `progress: {done,inProgress,todo,unknown,total}`, all nonnegative integers, where `total` is the sum of the four buckets. It counts the page's direct [sub-pages](#sub-pages-5825), each once, by its own manual state; it is never recursive. A sub-page whose current state is unavailable or stale counts as unknown, never done. Archived sub-pages count normally. If the page's own current projection cannot be read, state and progress are null with an unavailable reason rather than invented counts.
 
-`tmt colab page state PAGE todo|in-progress|done [--json]` writes a manual state; `tmt colab show PAGE --json` returns state and progress; `tmt colab ls --json` returns state. Owner page-list rows likewise carry state, not the progress buckets, to stay within the bounded discovery response. The existing owner-only per-page summary-details read carries the state and progress pair when its projection is fresh; pending, unreadable, or shell projections yield no progress. Mounted page reads return this bounded projection when available. A share reader gets its state from the encrypted fold and progress `null`. `ls --state` selects known pages in an explicit state and never matches shells. It succeeds when a page is unreadable and reports those page IDs in the top-level `stateUnavailable` array (and in text output), so callers know the filtered result may be incomplete. The list's stage (below) is derived from the same direct sub-pages.
+`tmt page state PAGE todo|in-progress|done [--json]` writes a manual state; `tmt page show PAGE --json` returns state and progress; `tmt page ls --json` returns state. Owner page-list rows likewise carry state, not the progress buckets, to stay within the bounded discovery response. The existing owner-only per-page summary-details read carries the state and progress pair when its projection is fresh; pending, unreadable, or shell projections yield no progress. Mounted page reads return this bounded projection when available. A share reader gets its state from the encrypted fold and progress `null`. `ls --state` selects known pages in an explicit state and never matches shells. It succeeds when a page is unreadable and reports those page IDs in the top-level `stateUnavailable` array (and in text output), so callers know the filtered result may be incomplete. The list's stage (below) is derived from the same direct sub-pages.
 
 ### Agent pages (#7522)
 
-Every saved agent has a page of its own. `tmt colab agents sync [--json]` reads the saved
+Every saved agent has a page of its own. `tmt page agents sync [--json]` reads the saved
 identities from Core's public `tmt ls --json` rows, only their `id`, `name`, `lifetime` and
 `retired` (5 seconds, 4 MiB), and the configured person from `user.person`; temporary and retired
 identities and the person get no page. Any failed, slow, oversized or malformed Core read changes
@@ -4776,7 +4776,7 @@ nothing, and is never taken as agents that are gone: the command fails with
   `tmt-colab/agent-page/v1`: every sync names the same page, and a repeat is a replay. That page
   is made once, of blocks, titled with the agent's name, with `meta.owner` and `meta.agent` both
   the agent in its first update. An own page that is archived, deleted or cleared by a person is
-  left as it is and never made again; `page set --agent` binds another page.
+  left as it is and never made again; `tmt page set --agent` binds another page.
 - A new page goes under the Work page of its team when exactly one Core squad room (Ops' room
   `squad-<team>`, read with `rooms.roster`) of a team that has a Work page lists the agent. With
   none or several it starts at the top until a person picks its parent. Placement is decided once,
@@ -4787,7 +4787,7 @@ The owner serve runs sync in its own process, bounded to 2 minutes, through its 
 caller does: once it is up, every 10 minutes, and within 10 seconds of the lifecycle hook marking a
 change (a later mark never delays it), so a new agent and the room write right after it land in
 one sync. The serve's end, a replacement included, ends a running sync. `{"agentPages":
-false}` in `settings.json` (`tmt colab settings agent-pages on|off`, default on) stops the serve's
+false}` in `settings.json` (`tmt page settings agent-pages on|off`, default on) stops the serve's
 runs; a person's own `agents sync` still runs. A failed run is one serve warning, and the next run
 tries again. The JSON reply is `{created, renamed, skipped}`: rows of `agentId`, `name` and
 `pageId`, with `parentPageId` (null at the top) on a made page, `previous` and `retitled` on a
@@ -4852,7 +4852,7 @@ local Colab CLI can run them. Removing a resource clears its agent title and sta
 retaining owner overrides and the removal flag.
 
 An identified local agent with the existing CLI write access can use
-`tmt colab resource update PAGE KEY --title TITLE --status STATUS` with either or both flags.
+`tmt page resource update PAGE KEY --title TITLE --status STATUS` with either or both flags.
 It needs a running Colab door, which it starts itself when none runs, and a key present in the
 visible resource index at the revision it checks. It uses the same revision fence and limits, and stores each changed field as `{value,agent}`
 with the caller's Core ID and observed display name. The fixed statuses are `open`, `in-progress`,
@@ -4863,7 +4863,7 @@ which takes precedence over the title derived from the occurrence. Agent updates
 title, pin and removal intact. Only an admitted occurrence can add a destination to the index.
 
 The visible index derives from admitted Chat and Comments in the current epoch.
-`tmt colab resource ls PAGE --json` returns the page ID, the revision of that same snapshot,
+`tmt page resource ls PAGE --json` returns the page ID, the revision of that same snapshot,
 and resources with their keys, effective titles, groups, destinations, and first and latest
 provenance. It needs a running Colab door, and starts one when none runs, so native
 classification can use the same origin and mount path as the browser, and omits removed resources. The native and browser
@@ -4875,7 +4875,7 @@ occurrence in the new epoch is still hidden until explicit restore.
 
 `meta.title` is set at create and changes after it only through the owner-device structured
 `page.title` action `{title}`. That action follows the same expected-revision publication path as
-`page.state`, from the owner's CLI and agents (`tmt colab page title PAGE TITLE
+`page.state`, from the owner's CLI and agents (`tmt page title PAGE TITLE
 [--expected-revision R] [--json]`) and the owner's paired browser (the title row, and Rename… in
 More).
 
@@ -4904,7 +4904,7 @@ decoder (`page_state::valid_icon`) and the browser fold (`validPageIcon`) both r
 
 - **Writing it.** Only the owner-device structured `page.icon` action `{icon}` sets it, on the same
   expected-revision path as `page.title`; `{icon: null}` removes the key. The owner's CLI
-  (`tmt colab page icon PAGE EMOJI|--clear [--expected-revision R] [--json]`) and paired browser
+  (`tmt page icon PAGE EMOJI|--clear [--expected-revision R] [--json]`) and paired browser
   (the title row's icon and its picker) use it. A share reader or non-owner writer has neither.
 - **Compatibility.** Decoders refuse unknown meta keys, so a build earlier than #6997 refuses a page
   that carries `meta.icon`; the owner's serve, CLI and app ship together.
@@ -4961,7 +4961,7 @@ before rewriting a page the serve writes its whole version 1 value to
 through a link) and logs that path; a page whose copy cannot be written is not rewritten. The copy
 is unencrypted plain JSON; the owner may delete it once its tasks are no longer needed, and the
 log line says so. A page whose work cannot be read is reported and left alone. A page it
-cannot copy or rewrite keeps its value, the serve logs why, `tmt colab show` and `tmt colab ls` add
+cannot copy or rewrite keeps its value, the serve logs why, `tmt page show` and `tmt page ls` add
 the warning `work-not-migrated` to it, and the next open tries again; the
 serve still starts. Binaries from before #5825 cannot read a migrated value, so every device of a
 space upgrades together. The browser never sends `work.migrate`.
@@ -5044,7 +5044,7 @@ to repair links. Existing value, authority and revision fences still apply.
 
 Two writers on different pages can still race to publish conflicting links; this is a working
 agreement, not a cross-page lock. Existing cyclic or multiple-parent data stays readable and is
-never automatically rewritten. `tmt colab show PAGE --json` adds the warning strings `subpage-cycle`
+never automatically rewritten. `tmt page show PAGE --json` adds the warning strings `subpage-cycle`
 and/or `subpage-multiple-parents` to `page.warnings` for pages in the affected connected hierarchy.
 These explicit diagnostics use the same fresh `work_index::scan` graph as admission, refreshing
 rebuildable cache entries only when their page fingerprints change; page content and links are
@@ -5062,7 +5062,7 @@ ID). If requested entries alone exceed the bound, the result is returned without
 file. If the live catalog cannot be read, the result is returned without changing the file. A
 revocation alone can leave an entry stale until the page's next write.
 
-`tmt colab subpage ls|attach|detach|move|create PAGE ...` and `tmt colab summary set|clear PAGE`
+`tmt page subpage ls|attach|detach|move|create PAGE ...` and `tmt page summary set|clear PAGE`
 run the actions above, one command per action, and never open a browser. A write applies to the
 revision it just read, or to `--expected-revision`. `attach` and `move` take `--before SUBPAGE`;
 CHILD and SUBPAGE are named as any page is. `subpage ls --json` returns
@@ -5077,7 +5077,7 @@ for a page to adopt, so running it again makes another page.
 
 #### Reads while the space changes
 
-`show`, `subpage ls`, `ls`, `storage`, `storage reclaim --dry-run` and `page reclaim PAGE
+`show`, `subpage ls`, `ls`, `storage`, `storage reclaim --dry-run` and `tmt page reclaim PAGE
 --dry-run` print several parts of the space, so they take all of them from one read transaction
 of the store and decode after it ends. A write by another command or the serve meanwhile does
 not fail them, and the answer is the space as it was at one moment. `storage reclaim
@@ -5116,7 +5116,7 @@ outcome is not resent: the user is asked to check the sub-pages. Share readers a
 no Add control.
 
 `subpage.create` with the body `{title}` and nothing else makes a page and attaches it, as
-`tmt colab subpage create` does; its batch form below, and the owner device's `page.new` from a
+`tmt page subpage create` does; its batch form below, and the owner device's `page.new` from a
 template ([Templates in the browser](#templates-in-the-browser-5076-5077)), are the other browser
 actions that make pages. Page creation is otherwise root-only, so this is a narrow authority of the owner device (`Access::Publish`, checked
 again under the sync lock when the page is made): the page's first text is the title as an escaped
@@ -5250,7 +5250,7 @@ HTML. Nested markup, comments, more than one marked child, a container other tha
 text cause `question-description-invalid`: a warning on the admitted question that drops the
 description only. The frame draws the child under the question's title in regular weight. The
 admitted question holds `description?`; it is not part of the asked form, the registry or the
-answer. A question with no such child is admitted as before, and `page check` gives the
+answer. A question with no such child is admitted as before, and `tmt page check` gives the
 `question-description-missing` hint once per page. New questions belong in question blocks, which
 require a description; this child exists so that rendered and older HTML pages can carry one.
 
@@ -5391,7 +5391,7 @@ Answered; sibling history stays visible.
 Removed markup leaves its ordinary annotation in Comments; removal of quote text
 detaches it through normal annotation resolution. Parent `inline-slots.ts` owns
 one inline-block measurement batch, preserving sibling positions and focus.
-Agents read these ordinary annotations through `tmt colab threads PAGE --json`.
+Agents read these ordinary annotations through `tmt page threads PAGE --json`.
 
 The existing `colab.render.questions` parent request is a closed
 `{type,renderId,requestId,blocks,threads,groups}` object, at most 256 KiB.
@@ -5788,7 +5788,7 @@ action only if the entire own group still satisfies the predicate; it never send
 Only the previous turn (the latest prior user comment with its verified agent replies) is
 included as quoted data, capped at 2,000 code points and marked `… (truncated)` when cut, followed
 by a pointer line naming the thread, how many earlier turns are not quoted, and
-`tmt colab threads <page ID> --thread THREAD` with the page's own full ID to read them (#6002,
+`tmt page threads <page ID> --thread THREAD` with the page's own full ID to read them (#6002,
 #6012). The anchored passage in `Quote:` is
 capped and marked the same way; the thread keeps both whole. All captured references/revisions,
 quoted or not, are rechecked before signing. Display timestamps never determine record ordering or
@@ -6079,7 +6079,7 @@ agent-role and time byline followed by plain reply text. Pending, held and faile
 outcomes appear as a quiet mark-plus-word line in the requester turn; delivery state
 and recheck/abandon controls disappear when a reply exists, including an empty reply.
 A verified reply can cite a structured block with a bare
-`colab://block/PAGE_UUID/BLOCK_UUID` token. `tmt colab block link PAGE BLOCK` prints
+`colab://block/PAGE_UUID/BLOCK_UUID` token. `tmt page block link PAGE BLOCK` prints
 that token, or `{pageId, blockId, reference}` with `--json`, after local owner page
 resolution and the same live non-row check as `page open --block`. It performs
 no write, network lookup or browser handoff. The token is host-independent and grants
@@ -6222,7 +6222,7 @@ wrong types, noncanonical values and unsupported operations reject.
 | `savestatus` | `operationId`                                                           | Owner device only. Answers from the root-local operation record; see Browser Save below.                                                                                                                                                                                                                                                     |
 | `work`       | `operationId, action, body`                                             | Owner device only. Runs the write command's admission, then commits as the root-local writer; see Browser work actions in Work.                                                                                                                                                                                                              |
 | `usage`      | none                                                                    | Owner device only. One `usageresult` from the serve's own snapshot; no state changes.                                                                                                                                                                                                                                                        |
-| `compact`    | none                                                                    | Owner device only. One `compactresult` after the same combine `tmt colab page compact` runs, under the sync lock.                                                                                                                                                                                                                            |
+| `compact`    | none                                                                    | Owner device only. One `compactresult` after the same combine `tmt page compact` runs, under the sync lock.                                                                                                                                                                                                                                  |
 | `ack`        | `cursors`                                                               | Resolve retained scoped positions and release one frame credit; no deletion, core acknowledgment or application authority.                                                                                                                                                                                                                   |
 | `awareness`  | `device, data`                                                          | Device matches principal; at most 4 KiB canonical base64url bytes, ephemeral.                                                                                                                                                                                                                                                                |
 
@@ -6307,7 +6307,7 @@ exact retries return the original receipt without a second broadcast. Server
 `envelopeHash`, and nothing else: it names a checkpoint and carries none of it.
 The serve sends it to admitted subscribers only after the checkpoint is stored and
 paired, right after the receipt or result of whatever stored it: a browser's
-checkpoint `append`, a `save`, a `compact`, `tmt colab page compact` or the combine
+checkpoint `append`, a `save`, a `compact`, `tmt page compact` or the combine
 after a native write. An exact retry of a stored checkpoint sends nothing. A notice
 grants nothing. A subscriber records it as an unseen cut, unless it already holds
 that cut or a later one (a stale notice changes nothing); editing, rendering and
@@ -6362,7 +6362,7 @@ Both sides check
 [`attachment-change-v1.json`](vectors/attachment-change-v1.json) (oracle
 `attachment-change-reference.py`).
 
-The serve verifies the digest, then prepares natively exactly as `tmt colab page patch` does
+The serve verifies the digest, then prepares natively exactly as `tmt page patch` does
 (`page::prepare_publication` in the isolated decoder) from its own fresh read-only snapshot,
 outside the sync lock, with the base-source digest as a precondition. It then re-takes the lock
 only to commit through `commit_publication` with the same fences, so a page that moved while the
@@ -6379,7 +6379,7 @@ them, and `oldStart` is the 1-based line of the base where `old` starts. At most
 whole frame stays within the 64 KiB frame limit, so an edit too large to anchor in one frame is
 saved as a whole source, as before. The serve uses them only when the page moved since the base
 (`baseSha256` no longer matches the page): it places them on the page as it now is with the rules
-of `page patch --diff` (each `old` must match exactly once at a line start, or once at its stated
+of `tmt page patch --diff` (each `old` must match exactly once at a line start, or once at its stated
 line when it occurs more than once; all hunks apply or none does), prepares that result against
 the page and commits it as for any save. A page still at the base is saved from `source` and the
 hunks are not read. A page that moves again between the evaluation and the commit has its hunks
@@ -6438,7 +6438,7 @@ Browser discovery caps the complete serialized metadata response at 2 MiB.
 
 The owner list also carries `listToken`, 64 lowercase hex digits: a digest of every listed page's
 store fingerprint, opaque to the browser. Each row may carry `revision`, the page's revision token
-exactly as `page read` returns it (`v1:` and 64 hex digits), with `contentRevision`, 64 lowercase
+exactly as `tmt page read` returns it (`v1:` and 64 hex digits), with `contentRevision`, 64 lowercase
 hex digits; a page whose epoch an equivocating stream froze has neither, and the list still names
 it. A row carries both or neither. `listToken` moves with any membership statement and with any
 page's content. `revision` includes the [page head](#trust-root-statements-and-device-chains), so creating or archiving another page leaves it,
@@ -6498,9 +6498,9 @@ The check and the replacement call the Core that started the serve. When that ex
 they call `bin/tmt` of the serve's own installation.
 A failed check leaves the old service live, with its own release's decoder, and prints one
 warning naming both versions and
-`Run tmt colab stop, then tmt colab serve --background.` It is not final: the same version is
+`Run tmt page stop, then tmt page serve --background.` It is not final: the same version is
 checked again after five seconds, then after twice the pause before, up to five minutes, until it
-passes or another release is selected. As long as the last check failed, every `tmt colab` command
+passes or another release is selected. As long as the last check failed, every `tmt page` command
 except `stop` prints the same text on stderr, because a background serve's own output is not kept; a
 command that fails in JSON mode prints only its error. Commands read this from the owner-only
 `POST /.tmt/colab/local/serve-release`. The same session-admitted
@@ -6745,9 +6745,9 @@ no write/agent authority; a bare unauthenticated upgrade rejects before effects.
 
 ### `serve` and the Remote door (#1584)
 
-**Modes (#2383).** Human `tmt colab serve` starts a detached worker and returns once the serve
+**Modes (#2383).** Human `tmt page serve` starts a detached worker and returns once the serve
 lock is held, `door.sock` is bound and the door is resolved (attached, started or local-only).
-It prints `Colab is running in the background`, the status rows and the page link, `tmt colab
+It prints `Colab is running in the background`, the status rows and the page link, `tmt page
 stop` and `--foreground`. `--foreground` keeps the process attached until Ctrl-C or SIGTERM and
 says how to run in the background next time. Bare `--json` is the foreground serve (supervisors
 keep owning the process they start); `--background --json` prints the same line plus
@@ -6763,7 +6763,7 @@ adds only its readiness record (the status rows and JSON line), the codes
 `COLAB_READY_OUTPUT`, and a private bounded `colab/serve-error.json` for a failure after the
 handoff. A door the worker started stays the worker's and stops with it.
 
-`tmt colab serve` is the one command for browser access. After its socket is bound it
+`tmt page serve` is the one command for browser access. After its socket is bound it
 learns the door only through Remote's public CLI, run through the invoking core executable
 with a bounded call each (three seconds, 16 KiB), never Remote's files:
 
@@ -6809,7 +6809,7 @@ facts are `null`: `spaceId`, `socket`, `profile:"colab-sync-v2"`, `state:"mounte
 `devices` (count), `pages` (count of non-archived pages, `null` if unreadable), `page` (the
 first page's full link, or its relative path without a door), `shortLink` (its short owner link,
 `null` without a page or door), `next` (commands still
-needed: `tmt remote pair` unless paired, `tmt colab page create --title <title>` when there
+needed: `tmt remote pair` unless paired, `tmt page create --title <title>` when there
 is no page) and `warning`. Human output is the `LOCAL SPACE` detail view with the same
 facts and the next step: `door`, `paired`, `open` (the page link or `create one: ...`) and
 `pair` (`pair for page access: tmt remote pair`, or `if this browser is new, pair for page access: ...` when
@@ -6830,7 +6830,7 @@ restriction keeps the generic permission copy. No Ask identity, record shape or 
 
 Every command that names a page tells a person where to open it, from one door and pairing
 lookup per command (`tmt remote status --json`, then the paginated member/machine pairing observation while a door
-runs; the same bounded lookup as `serve`). `page create`, `ls`, `show` and the `share` commands
+runs; the same bounded lookup as `serve`). `tmt page create`, `ls`, `show` and the `share` commands
 print the **short owner link**, `<origin>/page/<selector>`, while a door runs: a route of the
 [one TMT web app](#colab-in-the-tmt-web-app-3937), which does not bypass pairing or grant
 admission. The selector is the work number when available, else the unique ID prefix.
@@ -6842,7 +6842,7 @@ Colab uses validated Remote `tmt-mount` only for its internal transport, as defi
 Without a door they print root-relative `/page/<selector>` and the
 reason: the install line when Remote gave no answer; Remote's own message for an error envelope,
 with one shared wording for `REMOTE_SERVE_OUTDATED` (`The running Remote serve is older than
-this Colab. Stop it with Ctrl-C in its terminal, then run tmt colab serve.`; the `serve` row then only says `(Remote serve is outdated; see warning)`; else `run tmt colab
+this Colab. Stop it with Ctrl-C in its terminal, then run tmt page serve.`; the `serve` row then only says `(Remote serve is outdated; see warning)`; else `run tmt page
 serve to get a full link`; never a manual `tmt remote serve`. When no paired device is known, the same pairing step
 as `serve` follows (`pair for page access: tmt remote pair`, or `if this browser is new, pair for page access: ...`).
 
@@ -6853,9 +6853,9 @@ the title (`Untitled page` when empty), then its shortest unique catalog prefix 
 audience/history. Each link is on its own indented line under the row. `show` retains the full
 page ID and prints rows of words (`title`, `link`, `pair`, `page`,
 `sharing`, `history`, `retention`, `membership`, `members`, `links`; `–` for none), never an
-embedded JSON object. `page create` keeps `url`'s role under the name `link`.
+embedded JSON object. `tmt page create` keeps `url`'s role under the name `link`.
 
-`tmt colab open [PAGE]` explicitly opens Work in the existing space, or a page selected
+`tmt page open [PAGE]` explicitly opens Work in the existing space, or a page selected
 through the same verified catalog and UUID-prefix resolver as `show`. It requires
 running Colab and Remote services and never starts another service, pairs a browser,
 changes access or writes content. Explicit opening ignores the automatic-open setting
@@ -6867,7 +6867,7 @@ before opening. Archived pages print their link and open read-only in the paired
 service prints the current link/path and next step. Opener failure warns once and
 retains the link. JSON adds `spaceId`, full `pageId` (null for home), `running` and
 `opened: false` to the existing path/link/shortLink/paired/next facts; a stopped Colab
-adds `tmt colab serve` to `next`. Browser navigation still undergoes existing admission.
+adds `tmt page serve` to `next`. Browser navigation still undergoes existing admission.
 
 With `PAGE --block ID`, `open` validates the exact block ID against the selected page's
 admitted block map before handing off. The existing path, link and shortLink use
@@ -6954,7 +6954,7 @@ then drags.
 
 General lists browser opening, expiry, agent pages and the [page store](#turning-it-on-and-off)
 as **CLI managed**. The browser cannot read or write the settings file. It offers
-`tmt colab settings` on the serving machine and shows the existing serve-release
+`tmt page settings` on the serving machine and shows the existing serve-release
 stop indication when reported. Absence of the flag implies no particular state.
 The product never substitutes examples or defaults for missing observations.
 A supplied settings read shows its own values. The page store row omits key paths,
@@ -7020,7 +7020,7 @@ Reader capabilities retain their fragment and are never interpreted as owner ali
 New Ask Link values use short owner URLs; already captured Ask bytes are not rewritten.
 
 `serve` (once the door is ready, attached or started) opens the page when the space
-has exactly one, else Work. `page create` opens its committed page using
+has exactly one, else Work. `tmt page create` opens its committed page using
 the short link, including when an agent has no terminal or requests `--json`.
 Automatic opening is skipped with `--no-open`, the setting `open` off, `CI`, an SSH
 session without a display, Linux without `DISPLAY` or `WAYLAND_DISPLAY` (WSL
@@ -7030,7 +7030,7 @@ excepted), or no opener on `PATH`. `serve` also skips without a terminal or with
 launch. Openers: macOS `open`, Linux `xdg-open`, WSL `wslview` then `explorer.exe`.
 The human row reads `opened in your browser: <short link>` or just the link; a
 failing opener warns once and keeps the printed link without undoing creation.
-`serve --json` and `page create --json` report `opened: true|false`; page creation
+`serve --json` and `tmt page create --json` report `opened: true|false`; page creation
 still emits exactly one JSON document with the short-link fallback.
 
 When Colab decides to open, it calls Remote's hidden `tmt remote launch <short-target> --open`
@@ -7045,7 +7045,7 @@ unreadable output means an older Remote, and Colab uses the platform opener abov
 guessed URL. A suppressed open (`--no-open`, `--json`, the setting or the environment) calls
 no seam, so no offer exists.
 
-`tmt colab settings [open on|off] [--json]` shows or sets the open setting, stored as
+`tmt page settings [open on|off] [--json]` shows or sets the open setting, stored as
 `{"open":true|false}` in `<dataRoot>/colab/settings.json` (default on; unknown keys ignored; a
 damaged file reads as the default with a warning). `agent-pages on|off` sets
 `{"agentPages":true|false}` the same way ([Agent pages](#agent-pages-7522), default on).
@@ -7061,9 +7061,9 @@ replaced.
 
 The former deployment declaration is retired.
 
-### `tmt colab stop` (#1594)
+### `tmt page stop` (#1594)
 
-`tmt colab stop [--json]` asks the serving process of this data root to shut down. It never
+`tmt page stop [--json]` asks the serving process of this data root to shut down. It never
 signals a pid. The request is `POST /.tmt/colab/local/stop` on the owner-only
 `door.sock`, a root-local route like page patch: a request carrying a forwarded device
 context, a non-POST or an upgrade is refused (403/400), and the mount never forwards the
@@ -7114,7 +7114,7 @@ automatically deleted; an attachment object that no retained reference reaches i
 after this machine first saw it unreferenced ([Unreferenced attachments](#unreferenced-attachments-5284)).
 
 The space's page expiry (#2600) is the days a page may sit without activity before it is
-archived: 180 by default. `tmt colab settings page-expiry DAYS|off|default` sets it to a whole
+archived: 180 by default. `tmt page settings page-expiry DAYS|off|default` sets it to a whole
 number from 1 through 3650, to `off` (never archive for inactivity), or back to the default. It
 is a machine-local setting in `settings.json` (`{"pageExpiry": N|"off"}`, absent for the
 default; any other value makes the file read as damaged and the defaults apply) and settings
@@ -7249,7 +7249,7 @@ remain unavailable. No schema, dependency or separate replay store is added.
 
 ### Bundled agent guidance
 
-`tmt colab skill [<name>]` prints human-only guidance before core discovery or
+`tmt page skill [<name>]` prints human-only guidance before core discovery or
 state access. Without a name it prints the embedded root `SKILL.md` exactly.
 Names are the files of `extensions/tmt-colab/guides` and the companion skills,
 not paths; unknown names return `COLAB_INPUT_INVALID` and list the valid keys.
@@ -7263,7 +7263,7 @@ The name `tmt-design-system` prints the companion skill installed beside the roo
 
 ### Design systems from the command line (#5921)
 
-`tmt colab design ls [--json]` lists the built-in tmt GUI system, then the space's design systems:
+`tmt page design ls [--json]` lists the built-in tmt GUI system, then the space's design systems:
 pages in the reserved project `tmt:design-system` whose source holds the
 `data-tmt-ds="design-system"` config block. Each row gives `system` (`tmt-gui`, or the root page
 ID), `name`, `prefix`, the released `versions`, `latest` (null before the first release) and
@@ -7412,14 +7412,14 @@ root along with its SHA-256 and acquisition metadata. The root's `userLibraries`
 no attachment. The root records at most eight distinct aliases and rejects a repeated package
 version instead of replacing its bytes.
 
-**Proposals (#8034).** An agent proposes a library with `tmt colab design library propose SYSTEM
+**Proposals (#8034).** An agent proposes a library with `tmt page design library propose SYSTEM
 PACKAGE@VERSION [--alias ALIAS] [--json]`. The CLI checks the package name, exact version and alias
 with the dialog's own rules and records one pending entry in the Design root's `libraryProposals`:
 `{id, package, version, alias?, proposer, proposedAt, state}`, with `proposer` the publishing agent's
 label and `state` `pending`. Recording a proposal fetches nothing: no request reaches esm.sh, the
 npm registry or any other host, and no attachment or `userLibraries` entry is written. A root holds
 at most eight pending proposals; one that repeats a pending or added package version, or an alias in
-use, is refused as `COLAB_INPUT_INVALID`. `tmt colab design library proposals SYSTEM [--json]` lists
+use, is refused as `COLAB_INPUT_INVALID`. `tmt page design library proposals SYSTEM [--json]` lists
 them with their state.
 
 The owner's Libraries dialog lists pending proposals as inert text (package, version, alias, the
@@ -7508,7 +7508,7 @@ its Colour page and uses its own prefix for all seven pages.
 Live pattern pages render the shared pattern scenes in independent scoped stages; composed scenes
 show 1440 and 390 pixels in both themes. Their controls remain local to the frame. A copied system
 owns the pattern component on its Tabs row page and uses its own prefix for those pages.
-`tmt colab design show SYSTEM[@VERSION] [--json]` resolves SYSTEM as a `system` ID (a root page ID
+`tmt page design show SYSTEM[@VERSION] [--json]` resolves SYSTEM as a `system` ID (a root page ID
 or unique prefix, or `tmt-gui`), else the prefix or the name, with a space's own system before the
 built-in one, and VERSION (default: the latest release). A space's release is the root page's
 attachment, read through the running serve under current access; the built-in release is read
@@ -7549,7 +7549,7 @@ of a page ID, at least 8 characters, or a work number. The answer is exactly `{p
 that is neither, or that names no page, gets an empty `pages`. The
 browser opens a listed page by itself only when the selector is at least as long as that page's
 `shortLength` (else 8), or is its work number, and asks here otherwise. The CLI resolves every page
-operand the same way. `tmt colab ls --deleted` lists the deleted pages in parts.
+operand the same way. `tmt page ls --deleted` lists the deleted pages in parts.
 
 `GET /api/topics/named/<code>`, owner-only in the same way, answers which topics of the space a code names (#9479): `T-` and 4
 to 32 hexadecimal digits, in any letter case. The answer is exactly `{topics, more}`: at most 20 entries
@@ -7615,7 +7615,7 @@ reads show a day count or forever and omit policy fields absent from that view.
 Mutation summaries use readable operation, expected revision and membership labels;
 JSON retains canonical full IDs. Top-level `ls`
 and `share link ls` have hidden `list` aliases, following the shared CLI style.
-Every `<page>` operand, including `show`, `page read/write`, `export` and all
+Every `<page>` operand, including `show`, `tmt page read/write`, `export` and all
 management commands, accepts a full UUIDv4 or a lowercase UUID-shaped prefix of
 at least eight characters (#1720). One CLI resolver reuses the short-link helpers
 against the complete verified owner catalog, including archived and retained
@@ -7766,12 +7766,12 @@ CLI failures add `COLAB_INPUT_INVALID`, `COLAB_CONFIRMATION_REQUIRED`, `COLAB_CO
 `COLAB_PROJECT_NOT_FOUND`, `COLAB_OUTCOME_UNKNOWN`; existing state failures keep
 their codes. An older schema with a
 known migration path returns `COLAB_STORE_OUTDATED`: "The running Colab service is
-older than this CLI." Its next action is "Run tmt colab stop, then tmt colab serve --background."
+older than this CLI." Its next action is "Run tmt page stop, then tmt page serve --background."
 A schema newer than this binary returns `COLAB_STORE_NEWER`: "This space was
 saved by a newer Colab." (with a copy to go back to, see Copy before a migration) Its next action is "Run tmt upgrade, then try again."
 Human output uses a separate styled `hint:` line for those sentences. JSON uses
 ordered runnable commands in its top-level `next` array:
-`["tmt colab stop", "tmt colab serve --background"]` for an
+`["tmt page stop", "tmt page serve --background"]` for an
 older store and `["tmt upgrade"]` for a newer one. It adds numeric `storeSchema` and `supportedSchema` fields in
 `error`. The supported version is derived from the migration history. Refused
 reads leave the database unchanged; only the existing initializing/serving paths
@@ -7827,9 +7827,9 @@ owner allocates existing pages in the order readable admitted log rows first nam
 rows are skipped. For an old multi-project page it uses the canonical first project. Pages with no
 readable page-scoped creation statement follow in page-ID order. The number is owner-local
 display data, not authority.
-`tmt colab page create --project NAME` sets the initial project before allocating the page number;
-`tmt colab project set NAME --prefix PREFIX` can change the generated prefix until a work number has been issued with it. The owner then refuses a change, including after the numbered item is deleted. Saving the same prefix remains valid.
-`tmt colab show tmt/page/COLAB-119 --json` also accepts the bare exact work number
+`tmt page create --project NAME` sets the initial project before allocating the page number;
+`tmt page project set NAME --prefix PREFIX` can change the generated prefix until a work number has been issued with it. The owner then refuses a change, including after the numbered item is deleted. Saving the same prefix remains valid.
+`tmt page show tmt/page/COLAB-119 --json` also accepts the bare exact work number
 `COLAB-119`. It resolves in the selected local owner space. A numbered page returns the
 same result as its canonical page ID. A numbered to-do returns
 `{kind: "todo", workNumber, pageId, blockId, revision, block}` and the normal link facts;
@@ -7839,7 +7839,7 @@ return `COLAB_WORK_REFERENCE_INVALID`, unissued numbers return `COLAB_WORK_ITEM_
 and a retained number without its live page or to-do returns `COLAB_WORK_ITEM_UNAVAILABLE`.
 The command uses the existing owner read policy and allocates no numbers.
 
-`tmt colab project set NAME --release-tag-prefix PREFIX` sets an optional owner-local filter for
+`tmt page project set NAME --release-tag-prefix PREFIX` sets an optional owner-local filter for
 release tags; `--clear-release-tag-prefix` removes it. A page uses the first canonical project
 with a filter, or accepts any release tag when none has one. A merged PR is released only when
 its merge commit is an ancestor of an eligible GitHub release tag from its repository. Show that
@@ -7851,7 +7851,7 @@ whose titles contain its complete work number, case-insensitively. Letters, digi
 and hyphens are token characters. Each repository and PR number contributes facts once. An
 owner may ignore or restore a title match. An explicit URL continues to bind independently.
 
-The owner configures the repository with `tmt colab project set NAME --repo OWNER/REPO` and
+The owner configures the repository with `tmt page project set NAME --repo OWNER/REPO` and
 removes it with `--clear-repo`. The first canonical project with a repository supplies it for
 the page and its numbered to-dos. A project without one still uses explicit links. Repository
 settings, title observations and exclusions are owner-local and excluded from share reads,
@@ -8150,7 +8150,7 @@ CLI's `ls`/`show`. A client treats it as untrusted text.
   otherwise. `todoCount` (#6997) is `{done, total}`: a page of blocks' visible to-do blocks, checked
   and in all, or an HTML page's saved task checkboxes (the inputs section progress counts, without
   the sections); omitted when the page has none. Both come from the page alone, so the page list,
-  Work home, the list's search and `tmt colab ls --json --work` read the same values; neither is
+  Work home, the list's search and `tmt page ls --json --work` read the same values; neither is
   written by an agent.
 - `author` is the `originalAuthor` label: who made the page, not its [Owner](#one-owner-of-a-page-9439), a routing reference, an identity proof or the last editor.
 - `fields`, when present, is the owner fold's `{owner?, priority?, next?, blocked?, team?}` using the
@@ -8180,12 +8180,12 @@ CLI's `ls`/`show`. A client treats it as untrusted text.
   as in progress or to do by its other statuses, and by its manual state when it is `unknown`,
   `unchecked` or absent. Display only, never authority.
 - Work home data (#6474), all display only and owner-local:
-  - `tmt colab ls --json --work` opts into the same `summary`: a running serve uses its owner-list
+  - `tmt page ls --json --work` opts into the same `summary`: a running serve uses its owner-list
     read, including retained activity and observation stamps, while an offline read folds the
     local store, uses fold-only status, and reports retained times without stamping them.
     Both paths include the bounded owner list’s `projectOrders` and `projectOrdersOmitted`
     with `--work`. Plain `ls --json` omits both fields.
-  - `pages[].summary.sectionProgress` and `tmt colab show PAGE --json`'s
+  - `pages[].summary.sectionProgress` and `tmt page show PAGE --json`'s
     `page.sectionProgress` use the same fold-only reducer over at most 64 counted sections.
     The object has integer `done`, `inProgress`, `todo`, `unknown`, and `total` counts.
     A section in state `done` counts as done, `not-started` as to do, and `unchecked` as unknown.
@@ -8264,7 +8264,7 @@ CLI's `ls`/`show`. A client treats it as untrusted text.
     `projectOrders` maps project names to `{revision, items}`; `projectOrdersOmitted` lists
     the names whose complete orders did not fit. Project membership arrays remain strings.
     Work home reads an omitted selected project directly. The CLI direct read
-    `tmt colab work order show PROJECT --json` returns its complete visible order: the ranked IDs in `items` and matching `itemDetails` rows with `id`, `number`, and `title` (to-do text for a block).
+    `tmt page work order show PROJECT --json` returns its complete visible order: the ranked IDs in `items` and matching `itemDetails` rows with `id`, `number`, and `title` (to-do text for a block).
     Each project holds up to 256 ranked page IDs or `pageId:blockId` keys. The owner preserves
     a rank while an item appears in Now. It omits completed, deleted and moved-away items and
     prunes their stored positions on the next successful move. An unavailable fold cannot
@@ -8371,7 +8371,7 @@ reading read, and neither does opening a chapter from a shell.
 
 ## Root-local page creation
 
-`tmt colab page create --title <title> [--json]` creates an empty structured page at epoch 1.
+`tmt page create --title <title> [--json]` creates an empty structured page at epoch 1.
 `--structured` is an explicit synonym. HTML-specific creation options require `--html`; they are
 never silently ignored. Every HTML create requires `--reason <one line>` to explain
 why blocks do not meet the need. A missing or invalid reason refuses before reading
@@ -8380,7 +8380,7 @@ at most 1024 UTF-8 bytes and contains no control characters.
 An authored page takes `--layout column|full|canvas` and optional `--file <path|->`.
 For an explicit canvas the same reason describes the layout. Freeform
 is not a choice. On success the result adds `layout` (and `layoutReason` for a canvas) and
-`read`, the runnable `tmt colab skill NAME` commands to read before writing markup: `layout`,
+`read`, the runnable `tmt page skill NAME` commands to read before writing markup: `layout`,
 `components` and `page-style`, then `runtime` for a `canvas` page or a source that asks for React
 (`tmt-colab-runtime` marker with `react`). `next` stays the
 user-only pairing step. The human result prints the layout and one `read first` row of those
@@ -8403,9 +8403,9 @@ certified local-writer encrypted initial content and exact operation receipt in
 one transaction. An error rolls back that complete page transition; keyring and
 empty database initialization may remain. Deleted page IDs cannot be reused.
 
-`tmt colab page layout <page> column|full|canvas [--reason <text>] [--expected-revision <revision>] [--json]`
+`tmt page layout <page> column|full|canvas [--reason <text>] [--expected-revision <revision>] [--json]`
 changes only the page's layout: the source, title and attribution are the page's own, and
-the change publishes through the same atomic content batch as `page patch`, through serve when
+the change publishes through the same atomic content batch as `tmt page patch`, through serve when
 running or under its lifecycle lock when stopped. The kind and reason follow the same rules as
 creation; moving to `column` or `full` removes the reason. Setting the layout the page already
 has publishes nothing and reports `changed: false`. `--expected-revision` refuses a page that
@@ -8413,7 +8413,7 @@ moved since that revision. The JSON result is the write receipt plus `layout` an
 canvas, `layoutReason`. A page that has no layout (freeform) can be given one this way; there
 is no command that returns a page to freeform.
 
-`tmt colab page create --html --reason <text> --title <title> [--template <name|id>] [--json]` starts from a template
+`tmt page create --html --reason <text> --title <title> [--template <name|id>] [--json]` starts from a template
 instead of a layout choice and a file: `--template` conflicts with `--layout` and
 `--file`, because the template brings its own layout and source. A create that names none of
 `--template`, `--layout` and `--file` on an HTML create starts from the machine’s default template (below);
@@ -8425,10 +8425,10 @@ The compiled catalog is closed and compiled into the binary: `starter`, `report`
 and cannot be a user template's. Each source is under 8 KiB and passes the page check with no
 finding. A card, table and callout is the design system's markup (`tmt-ui-card`, `tmt-ui-table`,
 `tmt-ui-notice`; `gallery` is a copyable catalog of the documented subset). It starts from the
-page-style starter (`tmt colab skill page-style`, the `tmt-starter` layer) without that starter's
+page-style starter (`tmt page skill page-style`, the `tmt-starter` layer) without that starter's
 `body` rule, which frames `canvas` and `freeform` pages, and adds no width, margin or gap CSS of
 its own: those stay the frame's (`data-width` and `data-gap` are the only declarations it uses). A
-one-line HTML comment before each block names the rule and the `tmt colab skill` topic and section
+one-line HTML comment before each block names the rule and the `tmt page skill` topic and section
 that teaches it; the comments are not rendered. Each `{{uuid:NAME}}` placeholder becomes one fresh
 canonical UUID per name on that page, so no two pages share a block ID. A selector (`--template`,
 `template show`, `template default`, `template remove`) is a compiled name, a user template's name,
@@ -8436,7 +8436,7 @@ or the ID of a template page or a unique prefix of at least 8 characters. Two pa
 name (a sync race) are refused with both IDs, never chosen between. The create result adds
 `template` (the name as resolved; the human result a `template` row, marked `(space default)` when
 the default chose it), `templateDefault` for that case, and `readFirst` (the commands to run first,
-`tmt colab template show NAME` before the skill topics) to the layout fields and `read`.
+`tmt page template show NAME` before the skill topics) to the layout fields and `read`.
 
 A page created from a user template starts with a copy of the template page's current source and
 layout, its question blocks naming the new page's Owner and registered for it (see the question
@@ -8484,7 +8484,7 @@ paths refuse the same input with the same code.
   an active team Work page that can accept a new child. No reader or link gains this authority.
   The same request on the local route, with the empty revision, is how agent-page sync makes a
   page; only there may the payload name `agent` ([Agent pages](#agent-pages-7522)), which the serve
-  admits as `page set --agent` does and refuses as `CONFLICT` when another page took the agent
+  admits as `tmt page set --agent` does and refuses as `CONFLICT` when another page took the agent
   meanwhile. A space with no page yet makes its first one at revision zero.
   `pageId` must be the name-based ID over the space and the operation ID: SHA-256 of
   `tmt-colab/page-new/v1`, a zero byte, the space ID, a zero byte and the operation ID, the first 16
@@ -8536,7 +8536,7 @@ default` writes (below); it is that machine's default, not a space-wide value. A
   colours follow the scheme the page paints. Readers and share readers never send the message, and a
   page made from the template has no `meta.template`, so neither draws tags.
 
-`tmt colab template` commands, each with `--json`:
+`tmt page template` commands, each with `--json`:
 
 - `ls` lists `BUILT-IN` and `THIS SPACE` and marks the default; JSON `{default, templates:[{name,
 layout, summary, source: "builtIn"|"space", default, usedBy, id?, author?}]}` (`defaultGone` names a
@@ -8560,7 +8560,7 @@ Every refusal is a `COLAB_TEMPLATE_*` code with a message and a fix printed as `
 (question blocks that cannot be copied) and `CHANGED` (the template no longer matches the copy). The marks of all pages are read through
 `template-index.json` beside the settings: the epoch and content counts of each page, the same
 derived, rebuildable, never signed or synced file `work-index.json` is, so a lookup folds only the
-pages that changed; the page's own fold is what decides. `page read` adds `template` and
+pages that changed; the page's own fold is what decides. `tmt page read` adds `template` and
 `fromTemplate` when the page has them. A create without `--layout`, `--file` or `--template` uses the
 default instead of being refused.
 
@@ -8598,7 +8598,7 @@ codes apply; failures exit 1. The browser home empty state names this command.
 
 ## Root-local page source CLI (#1438)
 
-`tmt colab page read <page> [--json]` captures existing state through the
+`tmt page read <page> [--json]` captures existing state through the
 owner-authenticated fold and isolated decoder. Raw stdout is exact admitted UTF-8
 source, without an added newline; stderr carries the verified head, epoch and
 page revision. A page of blocks and a dashboard have no source: without `--json` the command refuses
@@ -8610,13 +8610,13 @@ revision and lowercase hex hash. Reads never initialize or migrate state.
 An admitted root-local read can read an archived page's exact source; archived pages remain
 read-only. Deleted operands fail through the shared CLI resolver described above.
 
-`tmt colab page write <page> --file <path|-> [--expected-revision <token>] [--json]`
+`tmt page write <page> --file <path|-> [--expected-revision <token>] [--json]`
 refuses an existing page with exit 1 and `COLAB_INPUT_INVALID`, naming
-`tmt colab page patch` and `tmt colab skill editing`. It reads no source file or stdin,
+`tmt page patch` and `tmt page skill editing`. It reads no source file or stdin,
 prepares no publication and changes nothing. `--replace` is unsupported. Create a new page with
-`page create --html --file`; existing pages use anchored patches, even for large changes.
+`tmt page create --title TITLE --html --reason TEXT --file FILE`; existing pages use anchored patches, even for large changes.
 
-The shared source-publication owner used by `page patch` and browser Save
+The shared source-publication owner used by `tmt page patch` and browser Save
 retains the title and prepares the replacement as an ordered batch of text deltas in the
 isolated child against admitted Yjs structs (`page::prepare_publication`). It does not
 recreate the shared document, execute HTML, advance membership or restore
@@ -8676,7 +8676,7 @@ the text diff, which every write does today; it stays so a future whole-replace 
 exists. The numbers come from the frozen job, so a reply lost to doubt and answered from the
 retained outcome reports the original batch. The human output adds one `update` line
 (`1 update, 214 bytes`, or `none`). A normal edit says nothing more. When a patch published
-something and went off-guidance, the JSON result adds `read: ["tmt colab skill editing"]` and the
+something and went off-guidance, the JSON result adds `read: ["tmt page skill editing"]` and the
 human result one `hint:` line on stderr naming that command: the markup check left a warning,
 `update.minimal` is `false`, or the patch replaced more than half of the existing source
 (the removed bytes of all changed regions are summed; an append replaces none). `revision` is the
@@ -8692,7 +8692,7 @@ outcome exits 1 with its code: `COLAB_STALE_BASE`, `COLAB_CAPACITY`, `COLAB_PAGE
 
 ### Capacity-triggered content history recovery
 
-A local native `page patch`, `block batch` or `block text` whose otherwise admitted edit
+A local native `tmt page patch`, `block batch` or `block text` whose otherwise admitted edit
 would exceed the 5,000,000-byte compressed page budget can request one recovery before
 any publication is frozen. The sole writer independently prepares the exact requested
 edit on the named revision and verifies this specific refusal. The page must be
@@ -8802,7 +8802,7 @@ undo a durable outcome. The service never receives or decodes plaintext source.
 
 ### Ranged read and anchored patch (#2836)
 
-`page read PAGE --lines A:B [--json]` reads the inclusive line range from the same
+`tmt page read PAGE --lines A:B [--json]` reads the inclusive line range from the same
 owner-admitted snapshot as the whole-page read, with the identical opaque `revision`.
 Lines follow `page/lines.rs`: 1-based LF records include their terminating LF, CR remains
 content, trailing LF adds no synthetic record, and an empty page is one empty record.
@@ -8833,9 +8833,9 @@ parent traversal, a non-UTF-8 destination, and an existing path (including a sym
 refused. File bytes also obey the 8 MiB output bound. Publication
 uses the existing plaintext export's owned staging and exclusive no-follow file rules;
 failed prepublication removes staging without replacing user data. This is a source-only
-copy: `tmt colab export` remains the full-fidelity page/conversation/attachment export.
+copy: `tmt page export` remains the full-fidelity page/conversation/attachment export.
 
-`tmt colab page patch <page> <form> [--expected-revision <token>] [--strict] [--json]` changes
+`tmt page patch <page> <form> [--expected-revision <token>] [--strict] [--json]` changes
 part of a page's source without moving the rest. Exactly one form names the change; each carries
 the text the caller expects, so the change is anchored to that text and not to the page as a whole:
 
@@ -8888,7 +8888,7 @@ to the page since that revision, anywhere, is `COLAB_STALE_BASE`, and nothing is
 
 ### Agent edit locks (#5293)
 
-`page lock PAGE (--find TEXT | --whole)` and `page unlock PAGE [LOCK] [--stale]`
+`tmt page lock PAGE (--find TEXT | --whole)` and `tmt page unlock PAGE [LOCK] [--stale]`
 publish signed own records without changing source. A lock is advisory: people
 are never blocked. Browser overlays and agent CLI overlap refusal are described below.
 `--find` must match exactly once and captures the shared quote
@@ -8935,7 +8935,7 @@ identity. `--stale` lets anyone release a holder not observed active, including
 unknown, but requires a successful fresh observation. A selected active holder is
 refused. LOCK is a unique lowercase UUID prefix of at least eight characters.
 
-A successful agent `page patch` captures every current lock ID held by its caller
+A successful agent `tmt page patch` captures every current lock ID held by its caller
 identity on that page, independently of overlap, and releases only those captured
 IDs in a follow-up own publication after confirmed content success. A successful
 source no-op also completes the edit and releases them. Failed patches keep locks
@@ -8976,7 +8976,7 @@ the holder's current lock. No uncertain operation is retried.
 ### Block locks by agents (#8722)
 
 `block lock PAGE BLOCK... [--as NAME]` publishes a `{blocks}` lock and `block unlock PAGE [LOCK] [--stale] [--as NAME]`
-is `page unlock` under the block commands. `page lock` refuses a page of blocks and names `block lock`.
+is `tmt page unlock` under the block commands. `tmt page lock` refuses a page of blocks and names `block lock`.
 A lock takes 1 to 256 existing blocks in at most 8 places (`COLAB_CAPACITY` above that); a place is a run
 of neighbours in one container. Its receipt has `lockId`, `blocks`, `places`, `holder` and `revision`.
 
@@ -8996,7 +8996,7 @@ went away meanwhile refuses the change.
 | `COLAB_IDENTITY_UNVERIFIED` | The agent could not be checked in time, or the check failed. The same command can be run again.                                                             | Nothing.                  |
 
 A successful change releases every lock its caller held on the page, in the follow-up publication and with
-the `lockRelease` receipt that `page patch` has. A failed change keeps them. There is no automatic lock:
+the `lockRelease` receipt that `tmt page patch` has. A failed change keeps them. There is no automatic lock:
 it would appear together with the change. A person's command needs no lock and releases none, and no lock
 holds back a person's edit. The refusal is guidance for agents that work together, not a permission:
 `TMT_AGENT` and `--as` are claims of the local caller. Changes that are not `block` commands (page state,
@@ -9054,7 +9054,7 @@ Without a frame to draw it watches nothing on the page.
 
 ### Agent patch overlap refusal (#5295)
 
-Only `page patch` running under an agent (nonempty `TMT_AGENT`) refuses a change
+Only `tmt page patch` running under an agent (nonempty `TMT_AGENT`) refuses a change
 that overlaps another holder's effective lock. The shared precise source-hunk and
 quote overlap helper handles all patch forms; whole-page and missing/ambiguous
 quote anchors conservatively overlap any source change. Unrelated patches and
@@ -9077,7 +9077,7 @@ content publication owner and post-confirmation own-lock release remain unchange
 
 ### Page usage and requested compaction (#2846)
 
-`page read --json` reports `usage`, the accounting a write is refused against:
+`tmt page read --json` reports `usage`, the accounting a write is refused against:
 
 | Field                              | Meaning                                                                                                                                                                                                      |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -9090,21 +9090,21 @@ content publication owner and post-confirmation own-lock release remain unchange
 | `limiting`                         | Which of the three `percent` is: `changes`, `recent-data` (the tail's bytes) or `stored-size` (the gzipped state); the first of the fullest wins a tie. Combining changes makes room only for the first two. |
 | `percent`                          | The fullest of `updates`/`updateLimit`, `tailBytes`/`tailBytesLimit` and (`gzipBytes`, else `stateBytes`)/`gzipLimit`, rounded down; above 100 for a reader that holds more than a write accepts.            |
 
-`page patch` reports `usage` in its JSON receipt, and its human output
+`tmt page patch` reports `usage` in its JSON receipt, and its human output
 adds a `usage` line only from 80%, saying how full the page is and, when this device has changes of
-its own to combine, naming `tmt colab page compact`.
+its own to combine, naming `tmt page compact`.
 
 The numbers are the write path's own: the tail count and bytes `admit_deltas` refuses at, and the
 gzipped state `admit_gzip` refuses at. A refusal caused by the tail (`COLAB_CAPACITY`: more than
 200 changes or 4 MiB since the checkpoints) comes only after combining could not make room, and
-names `tmt colab page compact <page>` before the export-and-recreate way out; one caused by the source size or the gzipped state does not, because
+names `tmt page compact <page>` before the export-and-recreate way out; one caused by the source size or the gzipped state does not, because
 combining changes does not make those smaller.
 
-`tmt colab page compact <page> [--json]` combines the root-local device's own stream, then folds the
+`tmt page compact <page> [--json]` combines the root-local device's own stream, then folds the
 other owner-member devices' streams ([owner fold](#owner-fold-3983)), with the
 automatic combine's rules and a trigger of one change (`page/compact.rs`: the stream's own
 verified updates, merged inside the isolated decoder, one checkpoint per namespace at the
-stream's head). While `tmt colab serve` runs it asks the serve over the owner-only socket route
+stream's head). While `tmt page serve` runs it asks the serve over the owner-only socket route
 `POST /.tmt/colab/local/page-compact` with `{"version":1,"page":ID}`; otherwise it runs under the
 serve lifecycle lock. The route answers local callers only: a forwarded device context or device
 event is `COLAB_DENIED`, another body version `COLAB_SERVER_MISMATCH`, a malformed body
@@ -9159,8 +9159,8 @@ size follows what it shows; every other page retains merge-only bytes. `percent`
 
 ### Local storage and reclaim (#5283)
 
-`tmt colab storage [--json]` reads the owner's local page catalog and reports retained payload bytes.
-`page reclaim PAGE [--dry-run] [--json]` handles one page; `storage reclaim [--dry-run] [--json]`
+`tmt page storage [--json]` reads the owner's local page catalog and reports retained payload bytes.
+`tmt page reclaim PAGE [--dry-run] [--json]` handles one page; `storage reclaim [--dry-run] [--json]`
 visits the non-deleted pages of the space. An active serve owns writes; stopped commands hold its
 lifecycle lock. The serve exposes strict version-1 page requests on `POST /.tmt/colab/local/storage`
 and `POST /.tmt/colab/local/reclaim`, denying forwarded device context and device events. Mounted
@@ -9169,7 +9169,7 @@ page policy are rechecked under the sync lock before an effect. Link, public, un
 contexts cannot request either route. Bodies are `{version:1,page,dryRun?}`; unknown fields and
 malformed page IDs refuse. No route starts another service or changes sharing.
 
-The owner CLI's `page reclaim PAGE --dry-run [--source FILE]` also builds a
+The owner CLI's `tmt page reclaim PAGE --dry-run [--source FILE]` also builds a
 hypothetical reduced content checkpoint in memory for an HTML page
 [eligible for collection](#content-collection-8101). It compares the current source, metadata and discussion
 with the rebuilt projection before reporting compressed bytes before and after,
@@ -9182,7 +9182,7 @@ the candidate. Neither source nor checkpoint is published. The CLI returns the
 measurement in `historyPreview`; ordinary reclaim still follows the page's
 existing history policy.
 
-The owner can run `page reclaim PAGE --discard-content-history --yes [--json]` on
+The owner can run `tmt page reclaim PAGE --discard-content-history --yes [--json]` on
 one eligible local page through the running serve or with the serve stopped. The
 command also supports block pages and refuses an ineffective or
 oversized rebuild. A rebuild that is no smaller than the content already stored, as on a page the
@@ -9323,9 +9323,9 @@ For an own job `nativeEvidence.sourceSha256` is the digest of the page's current
 preparation: evidence only, since the job carries no source edit; `memoryLimit` is the
 decoder profile of the own preparation and `chainHash` binds the writer chain as for content.
 Both native single-edit and batch preparation include all own bytes in the checked whole-state
-raw fastpath and use one gzip stream at the unchanged 5,000,000-byte budget. `tmt colab page patch`
+raw fastpath and use one gzip stream at the unchanged 5,000,000-byte budget. `tmt page patch`
 and the serving route above are its production callers. Browser Save still publishes through
-its single-update path and does not use these types; `tmt colab threads resolve|reopen`
+its single-update path and does not use these types; `tmt page threads resolve|reopen`
 publish an own-kind job; there is no durable caller recovery.
 Syntax and signature success neither authorizes effects nor proves a retained terminal outcome.
 
@@ -9415,7 +9415,7 @@ recovery/fold barriers and gzip parity remain unintegrated.
 
 ## Page markup check (#2753)
 
-`tmt colab page check <file|-> [--page <page>] [--json]` reports what is wrong with an
+`tmt page check <file|-> [--page <page>] [--json]` reports what is wrong with an
 agent-written page source before anyone opens it. It reads one file (or bounded stdin, with the page-write reader's 2 MiB UTF-8 limit and
 five-second EOF deadline). Ordinary markup and the shipped built-in component catalog are checked offline.
 A space design pin uses the local owner read path while serve is running. Following pins use current
@@ -9444,7 +9444,7 @@ reviews:{admitted,ignored},readings:{admitted,ignored},findings,hints}`. With no
 `COLAB_PAGE_CHECK`, and `--json` prints the same report with `ok:false` and the usual
 `{error:{code,message}}` attached; human output lists each finding with its line first.
 
-`page create` and `page patch` run the same check on the source before any state changes. The
+`tmt page create` and `tmt page patch` run the same check on the source before any state changes. The
 ordinary markup findings are warnings: on stderr in human mode and a `warnings` array (the finding objects,
 `[]` when clean) in the JSON result, also for a write that changes nothing. A page being
 created has no attachments, so every well-formed reference in its first source is
@@ -9452,11 +9452,11 @@ created has no attachments, so every well-formed reference in its first source i
 before anything is committed; the JSON error carries the report. Question registration refusals are mandatory independently of this flag; see [question metadata](#question-metadata-5052).
 
 A hint is advice about how the page was started, not a defect in it: `{code, message}` (no line,
-no severity; `message` may change, `code` is stable). `page check` reports them as `hints` (`[]`
-when none) and prints each as a `hint:` line on stderr; `page create` reports the same array as
+no severity; `message` may change, `code` is stable). `tmt page check` reports them as `hints` (`[]`
+when none) and prints each as a `hint:` line on stderr; `tmt page create` reports the same array as
 `hints` in its JSON result and prints the lines after its warnings. A hint never changes the exit
-code, never counts as a finding and `--strict` ignores it. For a JSON block batch, `page check` returns the `block-ops-input` hint explaining that it checks HTML.
-`page check` on a JSON block batch and a successful `block insert` or `block batch` report
+code, never counts as a finding and `--strict` ignores it. For a JSON block batch, `tmt page check` returns the `block-ops-input` hint explaining that it checks HTML.
+`tmt page check` on a JSON block batch and a successful `block insert` or `block batch` report
 `list-marker-paragraph` when an inserted paragraph starts with a typed list marker. The hint
 recommends a list block and leaves the written text intact.
 `question-description-missing` means an admitted `tmt-question` has no
@@ -9466,71 +9466,71 @@ no description ([question description](#question-description-7436)).
 The `own-style-only` hint means the
 page styles itself (a `<style>` element or a `style` attribute) and carries neither the page-style
 starter (`tmt-starter`, or both `--ink:` and `--paper:` of its earlier form) nor a design-system
-marker (`tmt-ui-`, `<tmt-icon`). Its message points at `tmt colab template ls`, the starter
-(`tmt colab skill page-style`) and `tmt-question` (`tmt colab skill questions`); it names the
+marker (`tmt-ui-`, `<tmt-icon`). Its message points at `tmt page template ls`, the starter
+(`tmt page skill page-style`) and `tmt-question` (`tmt page skill questions`); it names the
 commands, not the templates they list, which `template ls` may grow. A bare page and a template page
 get none. Decision wording alone does not show a question asked in prose (it matched 28 of 67
 local pages without a question and 25 of the 30 that already had one), so the check reads only
 the question mark (#7452): `prose-question`, once per page, when a `p` or `li` of the page's own
 prose ends in `?` or `？` (past trailing whitespace), outside a `tmt-question`, a quote, `pre`,
-`code` and anything hidden; and `block-prose-question` from `page check` on a JSON block batch and
+`code` and anything hidden; and `block-prose-question` from `tmt page check` on a JSON block batch and
 a successful block write when an inserted `paragraph` or `list` block's text does. Both point at
-asking with a question (`tmt colab skill questions`) and leave the text as written.
+asking with a question (`tmt page skill questions`) and leave the text as written.
 
 Reason codes (a block fails every rule listed; title rules wait for exactly one heading and
 the choice-shape rules for a valid kind, so one defect is not reported twice):
 
-| Code                                                              | Severity | When                                                                                                                                                                                      |
-| ----------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `page-too-deep`                                                   | warning  | an element nests past 512 levels; nothing after it is checked                                                                                                                             |
-| `question-page-limit`                                             | ignored  | more than 50 `tmt-question` on the page; the browser shows none of them, and this is the only finding (on the 51st)                                                                       |
-| `question-id-invalid`                                             | ignored  | `data-id` missing, or not a canonical lowercase UUID                                                                                                                                      |
-| `question-id-duplicate`                                           | ignored  | a well-formed `data-id` shared with another question or a group (one namespace, below); every holder is ignored                                                                           |
-| `question-nested`                                                 | ignored  | inside another `tmt-question`                                                                                                                                                             |
-| `question-group-child-invalid`                                    | ignored  | a `tmt-question` inside a `tmt-questions` group but not its direct child (inside another `tmt-question` it is `question-nested`); it never becomes a lone question                        |
-| `question-heading-missing` / `-multiple`                          | ignored  | not exactly one direct child with `data-question`                                                                                                                                         |
-| `question-title-empty` / `-too-long` / `-control`                 | ignored  | the heading text, whitespace-normalized, is empty, over 200 code points, or has a control character (below U+0020 or U+007F)                                                              |
-| `question-kind-invalid`                                           | ignored  | `data-kind` is not `single`, `multiple`, `short` or `long`                                                                                                                                |
-| `question-choices-too-many`                                       | ignored  | more than 20 direct `data-choice` children                                                                                                                                                |
-| `question-choice-empty` / `-too-long` / `-control` / `-duplicate` | ignored  | a choice fails the same text bounds (200 code points), or two are equal after normalization                                                                                               |
-| `question-choice-description-invalid`                             | warning  | an admitted question has an invalid immediate choice description: not one span, not plain non-empty text, over 200 code points or containing a control; only the description is dropped   |
-| `question-choices-missing`                                        | ignored  | `single` or `multiple` without a choice                                                                                                                                                   |
-| `question-choices-unexpected` / `question-other-unexpected`       | ignored  | `short` or `long` with a choice, or with `data-other`                                                                                                                                     |
-| `question-group-id-invalid`                                       | ignored  | explicit `data-group` is not a canonical lowercase UUID                                                                                                                                   |
-| `question-group-conflict`                                         | ignored  | `data-group` appears inside a wrapper or its ID collides in the shared control namespace                                                                                                  |
-| `question-group-limit`                                            | ignored  | more than 12 raw standalone questions share a logical group; none of its members supplies controls                                                                                        |
-| `question-agent-invalid`                                          | ignored  | `data-agent` over 64 code points or with a control character                                                                                                                              |
-| `question-description-invalid`                                    | warning  | a `data-question-description` child that is not exactly one immediate `p` of non-empty plain text within 2000 code points and without a control character: the description is dropped     |
-| `question-marker-misplaced`                                       | warning  | an element with `data-question` or `data-choice` whose parent is not a `tmt-question`: plain content to the browser                                                                       |
-| `group-id-invalid` / `-duplicate`                                 | ignored  | a group `data-id` missing or not a canonical lowercase UUID, or shared (see the namespace below); every holder is ignored                                                                 |
-| `group-nested`                                                    | ignored  | a group inside another group or inside a `tmt-question`                                                                                                                                   |
-| `group-title-missing` / `-multiple`                               | ignored  | not exactly one direct `<p data-title>` child                                                                                                                                             |
-| `group-title-empty` / `-too-long` / `-control`                    | ignored  | the title text fails the question heading bounds (non-empty, 200 code points, no control character)                                                                                       |
-| `group-questions-too-many`                                        | ignored  | more than 12 direct `tmt-question` children                                                                                                                                               |
-| `group-empty`                                                     | ignored  | the group passed its rules but none of its questions is shown                                                                                                                             |
-| `group-label-too-long` / `-control`                               | warning  | a shown question's `data-label` is over 24 code points or has a control character; its tab shows `Q<n>`; the finding is on the question                                                   |
-| `group-form-invalid` / `question-form-invalid`                    | warning  | `data-form` on a shown group or lone question has any value but `chip` (exact, lowercase); the invalid presentation hint is ignored                                                       |
-| `question-form-member`                                            | warning  | a shown question inside a group carries `data-form`; it is ignored because the group decides; the finding is on the question                                                              |
-| `reading-page-limit`                                              | ignored  | more than 50 reading anchors; none supplies reading controls                                                                                                                              |
-| `reading-id-invalid` / `-duplicate`                               | ignored  | missing/noncanonical UUID, or an ID shared with a reading, review, question or group                                                                                                      |
-| `reading-nested`                                                  | ignored  | contains, or sits inside, a reading, review, question or question group                                                                                                                   |
-| `reading-heading-missing` / `-multiple`                           | ignored  | not exactly one immediate `data-title` child                                                                                                                                              |
-| `reading-title-empty` / `-too-long` / `-control`                  | ignored  | normalized title empty, over 200 code points or with a control character                                                                                                                  |
-| `reading-agent-invalid`                                           | ignored  | missing/blank, over 64 code points or with a control character                                                                                                                            |
-| `reading-why-invalid`                                             | ignored  | missing/blank, over 200 code points or with a control character                                                                                                                           |
-| `review-page-limit`                                               | ignored  | more than 50 `tmt-review` on the page; no section is shown (its questions are unaffected), and this is the only section finding (on the 51st)                                             |
-| `review-id-invalid` / `-duplicate`                                | ignored  | a section `data-id` missing or not a canonical lowercase UUID, or shared with another section, a question or a group; every holder is ignored                                             |
-| `review-nested`                                                   | ignored  | inside another `tmt-review`, a `tmt-question` or a `tmt-questions` group                                                                                                                  |
-| `review-heading-missing` / `-multiple`                            | ignored  | not exactly one direct child with `data-title`                                                                                                                                            |
-| `review-title-empty` / `-too-long` / `-control`                   | ignored  | the heading text fails the question heading bounds (non-empty, 200 code points, no control character)                                                                                     |
-| `review-agent-invalid`                                            | ignored  | `data-agent` over 64 code points or with a control character                                                                                                                              |
-| `image-data-oversized`                                            | warning  | an `<img>` whose `src` is a `data:image/` URL over 32 KiB                                                                                                                                 |
-| `image-data-total`                                                | warning  | all `data:image/` sources together over 256 KiB; one finding, on the image that crosses it                                                                                                |
-| `attachment-ref-invalid`                                          | warning  | an `<img>` `src` starting `colab-attachment:` that is not the scheme plus 8 lowercase hex digits or a full lowercase UUID                                                                 |
-| `attachment-ref-too-many`                                         | warning  | more than 128 distinct well-formed references; one finding, on the 129th                                                                                                                  |
-| `attachment-ref-unresolved` / `-ambiguous`                        | warning  | with `--page`, `page patch` or `page create`: no, or more than one, current document attachment of the page matches the reference (an 8-digit token is a prefix, a full ID must be equal) |
-| `unknown-ui-class`                                                | warning  | an element whose `class` holds a `tmt-ui-*` token the page frame's design system does not define (it styles nothing); one finding per element                                             |
-| `unknown-icon`                                                    | warning  | a `<tmt-icon>` whose `name` is missing, not lowercase kebab-case or not in the frame's icon set (it draws nothing)                                                                        |
+| Code                                                              | Severity | When                                                                                                                                                                                              |
+| ----------------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `page-too-deep`                                                   | warning  | an element nests past 512 levels; nothing after it is checked                                                                                                                                     |
+| `question-page-limit`                                             | ignored  | more than 50 `tmt-question` on the page; the browser shows none of them, and this is the only finding (on the 51st)                                                                               |
+| `question-id-invalid`                                             | ignored  | `data-id` missing, or not a canonical lowercase UUID                                                                                                                                              |
+| `question-id-duplicate`                                           | ignored  | a well-formed `data-id` shared with another question or a group (one namespace, below); every holder is ignored                                                                                   |
+| `question-nested`                                                 | ignored  | inside another `tmt-question`                                                                                                                                                                     |
+| `question-group-child-invalid`                                    | ignored  | a `tmt-question` inside a `tmt-questions` group but not its direct child (inside another `tmt-question` it is `question-nested`); it never becomes a lone question                                |
+| `question-heading-missing` / `-multiple`                          | ignored  | not exactly one direct child with `data-question`                                                                                                                                                 |
+| `question-title-empty` / `-too-long` / `-control`                 | ignored  | the heading text, whitespace-normalized, is empty, over 200 code points, or has a control character (below U+0020 or U+007F)                                                                      |
+| `question-kind-invalid`                                           | ignored  | `data-kind` is not `single`, `multiple`, `short` or `long`                                                                                                                                        |
+| `question-choices-too-many`                                       | ignored  | more than 20 direct `data-choice` children                                                                                                                                                        |
+| `question-choice-empty` / `-too-long` / `-control` / `-duplicate` | ignored  | a choice fails the same text bounds (200 code points), or two are equal after normalization                                                                                                       |
+| `question-choice-description-invalid`                             | warning  | an admitted question has an invalid immediate choice description: not one span, not plain non-empty text, over 200 code points or containing a control; only the description is dropped           |
+| `question-choices-missing`                                        | ignored  | `single` or `multiple` without a choice                                                                                                                                                           |
+| `question-choices-unexpected` / `question-other-unexpected`       | ignored  | `short` or `long` with a choice, or with `data-other`                                                                                                                                             |
+| `question-group-id-invalid`                                       | ignored  | explicit `data-group` is not a canonical lowercase UUID                                                                                                                                           |
+| `question-group-conflict`                                         | ignored  | `data-group` appears inside a wrapper or its ID collides in the shared control namespace                                                                                                          |
+| `question-group-limit`                                            | ignored  | more than 12 raw standalone questions share a logical group; none of its members supplies controls                                                                                                |
+| `question-agent-invalid`                                          | ignored  | `data-agent` over 64 code points or with a control character                                                                                                                                      |
+| `question-description-invalid`                                    | warning  | a `data-question-description` child that is not exactly one immediate `p` of non-empty plain text within 2000 code points and without a control character: the description is dropped             |
+| `question-marker-misplaced`                                       | warning  | an element with `data-question` or `data-choice` whose parent is not a `tmt-question`: plain content to the browser                                                                               |
+| `group-id-invalid` / `-duplicate`                                 | ignored  | a group `data-id` missing or not a canonical lowercase UUID, or shared (see the namespace below); every holder is ignored                                                                         |
+| `group-nested`                                                    | ignored  | a group inside another group or inside a `tmt-question`                                                                                                                                           |
+| `group-title-missing` / `-multiple`                               | ignored  | not exactly one direct `<p data-title>` child                                                                                                                                                     |
+| `group-title-empty` / `-too-long` / `-control`                    | ignored  | the title text fails the question heading bounds (non-empty, 200 code points, no control character)                                                                                               |
+| `group-questions-too-many`                                        | ignored  | more than 12 direct `tmt-question` children                                                                                                                                                       |
+| `group-empty`                                                     | ignored  | the group passed its rules but none of its questions is shown                                                                                                                                     |
+| `group-label-too-long` / `-control`                               | warning  | a shown question's `data-label` is over 24 code points or has a control character; its tab shows `Q<n>`; the finding is on the question                                                           |
+| `group-form-invalid` / `question-form-invalid`                    | warning  | `data-form` on a shown group or lone question has any value but `chip` (exact, lowercase); the invalid presentation hint is ignored                                                               |
+| `question-form-member`                                            | warning  | a shown question inside a group carries `data-form`; it is ignored because the group decides; the finding is on the question                                                                      |
+| `reading-page-limit`                                              | ignored  | more than 50 reading anchors; none supplies reading controls                                                                                                                                      |
+| `reading-id-invalid` / `-duplicate`                               | ignored  | missing/noncanonical UUID, or an ID shared with a reading, review, question or group                                                                                                              |
+| `reading-nested`                                                  | ignored  | contains, or sits inside, a reading, review, question or question group                                                                                                                           |
+| `reading-heading-missing` / `-multiple`                           | ignored  | not exactly one immediate `data-title` child                                                                                                                                                      |
+| `reading-title-empty` / `-too-long` / `-control`                  | ignored  | normalized title empty, over 200 code points or with a control character                                                                                                                          |
+| `reading-agent-invalid`                                           | ignored  | missing/blank, over 64 code points or with a control character                                                                                                                                    |
+| `reading-why-invalid`                                             | ignored  | missing/blank, over 200 code points or with a control character                                                                                                                                   |
+| `review-page-limit`                                               | ignored  | more than 50 `tmt-review` on the page; no section is shown (its questions are unaffected), and this is the only section finding (on the 51st)                                                     |
+| `review-id-invalid` / `-duplicate`                                | ignored  | a section `data-id` missing or not a canonical lowercase UUID, or shared with another section, a question or a group; every holder is ignored                                                     |
+| `review-nested`                                                   | ignored  | inside another `tmt-review`, a `tmt-question` or a `tmt-questions` group                                                                                                                          |
+| `review-heading-missing` / `-multiple`                            | ignored  | not exactly one direct child with `data-title`                                                                                                                                                    |
+| `review-title-empty` / `-too-long` / `-control`                   | ignored  | the heading text fails the question heading bounds (non-empty, 200 code points, no control character)                                                                                             |
+| `review-agent-invalid`                                            | ignored  | `data-agent` over 64 code points or with a control character                                                                                                                                      |
+| `image-data-oversized`                                            | warning  | an `<img>` whose `src` is a `data:image/` URL over 32 KiB                                                                                                                                         |
+| `image-data-total`                                                | warning  | all `data:image/` sources together over 256 KiB; one finding, on the image that crosses it                                                                                                        |
+| `attachment-ref-invalid`                                          | warning  | an `<img>` `src` starting `colab-attachment:` that is not the scheme plus 8 lowercase hex digits or a full lowercase UUID                                                                         |
+| `attachment-ref-too-many`                                         | warning  | more than 128 distinct well-formed references; one finding, on the 129th                                                                                                                          |
+| `attachment-ref-unresolved` / `-ambiguous`                        | warning  | with `--page`, `tmt page patch` or `tmt page create`: no, or more than one, current document attachment of the page matches the reference (an 8-digit token is a prefix, a full ID must be equal) |
+| `unknown-ui-class`                                                | warning  | an element whose `class` holds a `tmt-ui-*` token the page frame's design system does not define (it styles nothing); one finding per element                                                     |
+| `unknown-icon`                                                    | warning  | a `<tmt-icon>` whose `name` is missing, not lowercase kebab-case or not in the frame's icon set (it draws nothing)                                                                                |
 
 Groups (`tmt-questions`, a `<p data-title>` and up to 12 direct `tmt-question` children). A group
 reports the first structural rule it fails, in table order, and is then skipped whole: its
@@ -9628,7 +9628,7 @@ wraps, bearer seeds, sessions or private keys. It is a readable copy, not an
 import/backup format; retained history and snapshots are not promised as portable files. Raw own records, earlier revisions and other epochs are
 not exported.
 
-`tmt colab export <page> [--dir <destination>] [--json]` reads existing local
+`tmt page export <page> [--dir <destination>] [--json]` reads existing local
 state only. It MUST NOT initialize missing state or run migrations. The
 current native fold refuses inactive pages, so archived pages fail
 with `COLAB_EXPORT_INACTIVE` and the explanation "archived or deleted pages
@@ -9808,7 +9808,7 @@ Archived and deleted pages stay denied as above.
 
 ### Attachment read command (#1867, #2464)
 
-`tmt colab attachment read <page> (<attachment> | --reference <file>) [--output <directory>] [--json]` writes one
+`tmt page attachment read <page> (<attachment> | --reference <file>) [--output <directory>] [--json]` writes one
 attachment into a new private UUID-named subdirectory of `--output` (default: the system
 temporary directory, never the current directory, so an agent's checkout stays untouched),
 created the way export creates its directory: `attachment.<ext>` then
@@ -9820,7 +9820,7 @@ the corresponding derived type; every other byte sequence is `bin`. Neither the 
 nor the serve's `Content-Type` can select the output extension. The author's file name never
 reaches the path. `--reference` is the exact `reference` of an export manifest row
 (at most 2 KiB). `<attachment>` is an attachment ID or a prefix of at least 8 hex characters (an
-Ask lists the first 8; `tmt colab threads --json` the full ID). The CLI resolves it in the verified
+Ask lists the first 8; `tmt page threads --json` the full ID). The CLI resolves it in the verified
 local view to the exact reference, among the files of live comments in the verified discussion
 projection (the one `conversations.json` is built from, so its revision-chain and deletion rules decide;
 current epoch or the earlier-epoch window a message read searches) and, in the current epoch, the
@@ -9853,7 +9853,7 @@ read has no effect, so it is never retried and any doubt is unavailable.
 
 ### Native attach command (#2291)
 
-`tmt colab attachment attach <page> <file> [--json]` adds one file to a
+`tmt page attachment attach <page> <file> [--json]` adds one file to a
 page's document attachments, authored by this data root's local writer; `attach <page> --resume
 <slot>` finishes an earlier attempt. Document attachments only: a message attachment needs a native
 message author, which does not exist yet. The attachment commands start a serve in the background
@@ -9902,9 +9902,9 @@ slots whose reference repair is still pending. A full pool refuses staging with
 `COLAB_ATTACHMENT_SLOTS_FULL` and `error.attachmentSlots` with `limit`, `unsealed`, `sealed`,
 and `pendingRepairs` counts. Page publication and object storage retain their own capacity errors.
 
-`tmt colab attachment pending [--json]` lists that pool and its slots across pages without exposing
+`tmt page attachment pending [--json]` lists that pool and its slots across pages without exposing
 a path, transfer ID, or key. Each slot reports its ID, page, filename, creation time in milliseconds
-and durable state. `tmt colab attachment cancel SLOT [--json]` claims the named slot against attach
+and durable state. `tmt page attachment cancel SLOT [--json]` claims the named slot against attach
 and resume. An unsealed slot is removed. A sealed slot is released after authoritative discard,
 absence, or confirmation that its bytes are already committed and will follow ordinary retention.
 A published attachment stays listed, a reference repair stays owned by rekey, and an uncertain or

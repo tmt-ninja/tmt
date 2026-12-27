@@ -8,7 +8,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
 )
 
-// SharingPath takes what a person's tmt colab share asks for.
+// SharingPath takes what a person's tmt page share asks for.
 const SharingPath = local + "share"
 
 // sharedCode refuses a change to a page that is shared: its text is on the share

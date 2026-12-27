@@ -22,7 +22,7 @@ for (const older of ['tmt-remote', 'tmt-colab'] as const)
           run(
             world,
             world.binaries.colab,
-            ['page', 'create', '--title', 'Blocks', '--no-open', '--json'],
+            ['create', '--title', 'Blocks', '--no-open', '--json'],
             undefined,
             agent.pane,
           ),

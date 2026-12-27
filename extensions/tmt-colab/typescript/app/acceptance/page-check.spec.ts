@@ -59,11 +59,11 @@ test('references resolve against the page’s current document attachments', asy
     fs.writeFileSync(html, source);
 
     // Without a page `check` validates the grammar only: all four references are well formed.
-    expect(colab(['page', 'check', html]).ok).toBe(true);
+    expect(colab(['check', html]).ok).toBe(true);
 
     // With the page it resolves them: the two that name the attached file pass, the two that do
     // not are reported on their lines.
-    const report = refused(['page', 'check', html, '--page', created.pageId]);
+    const report = refused(['check', html, '--page', created.pageId]);
     expect(report.error.code).toBe('COLAB_PAGE_CHECK');
     expect(report.findings.map((f: { code: string; line: number }) => [f.code, f.line])).toEqual([
       ['attachment-ref-unresolved', 3],
@@ -72,7 +72,7 @@ test('references resolve against the page’s current document attachments', asy
 
     // A write reads the same attachment list and reports the same two as warnings. Replacing the
     // whole page also carries the separate large-patch advice, which has no line.
-    const before = colab(['page', 'read', created.pageId]);
+    const before = colab(['read', created.pageId]);
     const written = colab(
       patchArgs(world, created.pageId, ['--file', html, '--expected-revision', before.revision]),
     );
@@ -83,7 +83,7 @@ test('references resolve against the page’s current document attachments', asy
     ]);
 
     // --strict refuses before anything is written; the page keeps its revision.
-    const stable = colab(['page', 'read', created.pageId]);
+    const stable = colab(['read', created.pageId]);
     fs.writeFileSync(html, `${source}<p>More</p>\n`);
     const strict = refused(
       patchArgs(world, created.pageId, [
@@ -95,11 +95,11 @@ test('references resolve against the page’s current document attachments', asy
       ]),
     );
     expect(strict.error.code).toBe('COLAB_PAGE_CHECK');
-    expect(colab(['page', 'read', created.pageId])).toEqual(stable);
+    expect(colab(['read', created.pageId])).toEqual(stable);
 
     // Only the two resolving references: nothing to report.
     fs.writeFileSync(html, source.split('\n').slice(0, 2).join('\n'));
-    const clean = colab(['page', 'check', html, '--page', created.pageId]);
+    const clean = colab(['check', html, '--page', created.pageId]);
     expect(clean.ok).toBe(true);
     expect(clean.findings).toEqual([]);
   });

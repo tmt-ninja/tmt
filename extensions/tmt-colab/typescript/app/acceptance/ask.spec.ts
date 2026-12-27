@@ -36,7 +36,7 @@ import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import type { AcceptanceWorld } from './harness/world.js';
 
 // #1110 Ask agent real-binary acceptance. The Ask UI, Remote operations, the page
-// (`tmt colab page create`), the recipient and `tmt reply` are all real; the page exists
+// (`tmt page create`), the recipient and `tmt reply` are all real; the page exists
 // before the paired browsers register. The held case waits for a Remote-provided hold
 // fixture; held behavior is also covered by unit tests.
 //

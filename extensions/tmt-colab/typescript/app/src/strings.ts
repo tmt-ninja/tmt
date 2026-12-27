@@ -31,7 +31,7 @@ export function tooLarge({ size, most, page, count, store }: TooLarge): string {
 }
 /** Read by the owner and by visitors. */
 export const PAGE_STORE =
-  'More at once needs the page store, which the owner turns on with tmt colab settings.';
+  'More at once needs the page store, which the owner turns on with tmt page settings.';
 
 /** Where an edit conflicts: near a quoted line when it holds text, else at its line number. */
 function where(excerpt: string, line: number): string {
@@ -477,7 +477,7 @@ export const text = {
     showRemoved: 'Show removed',
     askAgent: 'Ask agent to update',
     updatePrompt:
-      "Review this page's Resources using the `tmt colab resource` commands. Update titles and statuses with `tmt colab resource update` when you can verify them. Share any new links from your work on this page in your Chat reply so they appear in Resources.",
+      "Review this page's Resources using the `tmt page resource` commands. Update titles and statuses with `tmt page resource update` when you can verify them. Share any new links from your work on this page in your Chat reply so they appear in Resources.",
     empty: 'No links or files from Chat and Comments yet.',
     loading: 'Reading resources…',
     noMatch: 'No resources match this search.',
@@ -1399,7 +1399,7 @@ export const text = {
     failed: 'Could not combine this page. Nothing was changed. Try again.',
     saveFullTail: 'This page is full. Compact it, then save again.',
     preview: (page: string) =>
-      `The owner can preview history recovery with tmt colab page reclaim ${page} --dry-run.`,
+      `The owner can preview history recovery with tmt page reclaim ${page} --dry-run.`,
     saveFullBudget: 'This page is full.',
     saveFullReader: 'An editor must compact this page.',
     compactedSaveAgain: 'Save again to keep your edit.',
@@ -1422,14 +1422,14 @@ export const text = {
     lead: (installed: string, running: string) =>
       `Work ${installed} is installed, but ${running} is still running.`,
     restart: 'Run',
-    command: 'tmt colab stop',
+    command: 'tmt page stop',
     between: ', then',
-    next: 'tmt colab serve --background',
+    next: 'tmt page serve --background',
   },
   pageStoreStopped: {
     lead: 'Colab stopped using the page store for new pages, because something in it was wrong.',
     restart: 'Run',
-    command: 'tmt colab settings',
+    command: 'tmt page settings',
     tail: 'to see what.',
   },
   pages: 'Pages',
@@ -1687,7 +1687,7 @@ export const text = {
     newPageClose: 'Close',
     newPageHint: 'Return to your TMT workspace after creating the page.',
     newPageBody: 'Pages are created on your machine. Run this in a terminal there:',
-    newPageCommand: 'tmt colab page create --title "Notes"',
+    newPageCommand: 'tmt page create --title "Notes"',
     /** The list's count line: how many rows are drawn of how many match. */
     showing: (shown: number, total: number) =>
       shown < total
@@ -2146,7 +2146,7 @@ export const text = {
   openFailedBody: 'The page did not finish opening. Try again.',
   openTooLarge: 'This page is too large to open here.',
   openTooLargeBefore: 'Export it with ',
-  openTooLargeCommand: 'tmt colab export',
+  openTooLargeCommand: 'tmt page export',
   openTooLargeAfter: ' and open the copy as a new page.',
   openTooLargeLabel: 'Page too large',
   blocked: 'Preview stopped',
@@ -2206,7 +2206,7 @@ export const text = {
   readerInvalid: 'This link is incomplete or malformed. Open the full link again.',
   readerOlderTitle: 'Link out of date',
   readerOlder:
-    'This link was made by an older version. Ask the owner for a new link (tmt colab share link reset).',
+    'This link was made by an older version. Ask the owner for a new link (tmt page share link reset).',
   readerFailedTitle: 'This page cannot be opened right now',
   readerFailed:
     'The computer that shares it may be off or offline, or too many people are reading right now. Your link still works.',

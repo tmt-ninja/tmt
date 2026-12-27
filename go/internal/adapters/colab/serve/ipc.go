@@ -31,7 +31,7 @@ var ErrNotServing = errors.New("COLAB_UNAVAILABLE")
 
 func listenerError(err error) error {
 	if errors.Is(err, fs.ErrNotExist) || sys.SocketConnectionRefused(err) {
-		return fmt.Errorf("%w: Colab is not running, so this was not done. Start it with tmt colab serve, then run the command again.", ErrNotServing)
+		return fmt.Errorf("%w: Colab is not running, so this was not done. Start it with tmt page serve, then run the command again.", ErrNotServing)
 	}
 	return err
 }

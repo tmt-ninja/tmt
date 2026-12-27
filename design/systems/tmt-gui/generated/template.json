@@ -1846,7 +1846,7 @@
     },
     {
      "title": "Language only, copied; and a command",
-     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Code\" kind=\"code\"><tmt-ui-code-block language=\"Shell\" copied>pnpm --filter @tmt/browser-ui test</tmt-ui-code-block></tmt-ui-block><tmt-ui-block label=\"Code\" kind=\"code\"><tmt-ui-code-block variant=\"command\">tmt colab block ls 838644c2 --json</tmt-ui-code-block></tmt-ui-block></tmt-ui-block-document>",
+     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"Code\" kind=\"code\"><tmt-ui-code-block language=\"Shell\" copied>pnpm --filter @tmt/browser-ui test</tmt-ui-code-block></tmt-ui-block><tmt-ui-block label=\"Code\" kind=\"code\"><tmt-ui-code-block variant=\"command\">tmt page block ls 838644c2 --json</tmt-ui-code-block></tmt-ui-block></tmt-ui-block-document>",
      "widths": [
       1440,
       390
@@ -3573,7 +3573,7 @@
     },
     {
      "title": "List pages",
-     "markup": "<tmt-ui-browser-command text=\"tmt colab page list\"></tmt-ui-browser-command>",
+     "markup": "<tmt-ui-browser-command text=\"tmt page list\"></tmt-ui-browser-command>",
      "widths": [
       1440,
       390

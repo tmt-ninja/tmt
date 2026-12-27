@@ -1,11 +1,11 @@
 # Structured pages (blocks)
 
-Run `tmt colab block types` first. Use `tmt colab block types --json` as the source of truth
+Run `tmt page block types` first. Use `tmt page block types --json` as the source of truth
 for the installed version's prop schemas, defaults and minimal insert examples. The command
 reads the [Go block catalog](https://github.com/tmt-ninja/tmt/blob/main/go/internal/colabschema/blocks.go)
 used for admission.
 
-Create a block page with `page create`. Edit it with `tmt colab block`; HTML write and patch
+Create a block page with `tmt page create`. Edit it with `tmt page block`; HTML write and patch
 refuse it (`COLAB_STRUCTURED_PAGE`). Block commands refuse HTML (`COLAB_NOT_STRUCTURED`).
 
 ## Lock before you change
@@ -13,9 +13,9 @@ refuse it (`COLAB_STRUCTURED_PAGE`). Block commands refuse HTML (`COLAB_NOT_STRU
 Lock the blocks, then change them. The page shows people a frame with your name while you work.
 
 ```sh
-tmt colab block lock PAGE BLOCK [BLOCK...] --json    # before you write the new text
-tmt colab block text PAGE BLOCK --find OLD --replace NEW --json   # any change; it releases the lock
-tmt colab block unlock PAGE --json                   # only to give the lock up without a change
+tmt page block lock PAGE BLOCK [BLOCK...] --json    # before you write the new text
+tmt page block text PAGE BLOCK --find OLD --replace NEW --json   # any change; it releases the lock
+tmt page block unlock PAGE --json                   # only to give the lock up without a change
 ```
 
 - Lock when you start to work on the text, not in the moment before you write it.
@@ -37,9 +37,9 @@ tmt colab block unlock PAGE --json                   # only to give the lock up 
 ## Choosing a block type
 
 Pick the native block type for the content; never fake lists, headings, tables or callouts inside
-`paragraph` text. Run `tmt colab block types` for each type's props and insert example. How a page
+`paragraph` text. Run `tmt page block types` for each type's props and insert example. How a page
 should read, which block to use when, colour meanings and three worked pages are in
-[composition](composition.md) (`tmt colab skill composition`).
+[composition](composition.md) (`tmt page skill composition`).
 
 | Content | Block type |
 | --- | --- |
@@ -62,28 +62,28 @@ should read, which block to use when, colour meanings and three worked pages are
 | Numeric comparison, breakdown, or progress meter | `chart` |
 | Flowchart, sequence, state, Gantt, or class diagram | `diagram` |
 
-Read frozen HTML with `page read PAGE --legacy`. `page convert PAGE --revert`
+Read frozen HTML with `tmt page read PAGE --legacy`. `tmt page convert PAGE --revert`
 restores the HTML and removes every block added since conversion; it names the count and requires
-`--yes` when the count is nonzero. `page convert PAGE --yes` confirms conversion in place.
+`--yes` when the count is nonzero. `tmt page convert PAGE --yes` confirms conversion in place.
 Pass `--expected-revision REV` from a page read when the confirmation is based on an earlier read;
 the operation refuses if the page has changed since that revision.
 
 ```sh
-tmt colab block types --json                                           # every admitted type, props and example
-tmt colab page create --title 'Release notes' --json                   # prints pageId
-tmt colab block ls PAGE --json                                         # the tree; --all adds deleted and hidden blocks
-tmt colab block get PAGE BLOCK --json                                  # one block, with its text as base
-tmt colab block link PAGE BLOCK                                        # stable token for a same-page reply
-tmt colab block lock PAGE BLOCK [BLOCK...] --json                      # first, for every command below
-tmt colab block insert PAGE --type heading --props '{"level":2}' --text 'Plan' --json   # prints blockIds
-tmt colab block insert PAGE --type paragraph --text 'First' --after BLOCK --json        # --first, or --parent CARD
-tmt colab block props PAGE BLOCK --set level=3 --unset tone --json
-tmt colab block props PAGE TODO --set due=2026-11-22 --json              # remove the date with --unset due
-tmt colab block retype PAGE BLOCK --type heading --level 3 --json      # text types only; keeps the ID, text and comments
-tmt colab block topic PAGE HEADING --json                              # it holds what follows, to the next level 2 heading
-tmt colab block move PAGE BLOCK --parent CARD --after SIBLING --json
-tmt colab block delete PAGE BLOCK --json                               # and: block restore PAGE BLOCK
-tmt colab block batch PAGE --file ops.json --json                      # many ops, all or nothing
+tmt page block types --json                                           # every admitted type, props and example
+tmt page create --title 'Release notes' --json                   # prints pageId
+tmt page block ls PAGE --json                                         # the tree; --all adds deleted and hidden blocks
+tmt page block get PAGE BLOCK --json                                  # one block, with its text as base
+tmt page block link PAGE BLOCK                                        # stable token for a same-page reply
+tmt page block lock PAGE BLOCK [BLOCK...] --json                      # first, for every command below
+tmt page block insert PAGE --type heading --props '{"level":2}' --text 'Plan' --json   # prints blockIds
+tmt page block insert PAGE --type paragraph --text 'First' --after BLOCK --json        # --first, or --parent CARD
+tmt page block props PAGE BLOCK --set level=3 --unset tone --json
+tmt page block props PAGE TODO --set due=2026-11-22 --json              # remove the date with --unset due
+tmt page block retype PAGE BLOCK --type heading --level 3 --json      # text types only; keeps the ID, text and comments
+tmt page block topic PAGE HEADING --json                              # it holds what follows, to the next level 2 heading
+tmt page block move PAGE BLOCK --parent CARD --after SIBLING --json
+tmt page block delete PAGE BLOCK --json                               # and: block restore PAGE BLOCK
+tmt page block batch PAGE --file ops.json --json                      # many ops, all or nothing
 ```
 
 Every command is a granular edit that merges with what others change at the same time, so none needs
@@ -114,12 +114,12 @@ divider. The quote still supports inline marks. A marker elsewhere in prose stay
 Use the explicit types if you already know the block you want.
 
 ```sh
-tmt colab block insert PAGE --type quote --text 'A quoted passage.' --json
-tmt colab block insert PAGE --type divider --json
-tmt colab block insert PAGE --type card --props '{"title":"Details","collapsible":true}' --json
-tmt colab block insert PAGE --type paragraph --parent CARD --text 'Additional context.' --json
-tmt colab block insert PAGE --type paragraph --text '> **Quoted** text.' --json
-tmt colab block insert PAGE --type paragraph --text=--- --json
+tmt page block insert PAGE --type quote --text 'A quoted passage.' --json
+tmt page block insert PAGE --type divider --json
+tmt page block insert PAGE --type card --props '{"title":"Details","collapsible":true}' --json
+tmt page block insert PAGE --type paragraph --parent CARD --text 'Additional context.' --json
+tmt page block insert PAGE --type paragraph --text '> **Quoted** text.' --json
+tmt page block insert PAGE --type paragraph --text=--- --json
 ```
 
 The range form sets or clears one mark on existing text: `block text ... --mark bold --from 0 --to 5`
@@ -136,7 +136,7 @@ attach the file to show an image ([Images and files](#images-and-files)). A `jav
 
 ## Topic codes and references
 
-A topic heading shows a page-local code such as `T-5F3A`. Run `tmt colab block ls PAGE --topics`
+A topic heading shows a page-local code such as `T-5F3A`. Run `tmt page block ls PAGE --topics`
 to list the codes and full block IDs. Use a code or an exact `colab://block/PAGE/BLOCK`
 reference wherever the block command takes a block ID on that page. Copy the full reference
 from the Topic chip for a durable citation. Type `#T-` in Chat, Comments or the page's
@@ -149,10 +149,10 @@ top-level item, 1 for a nested item or 2 for a third-level item. To-do blocks (`
 use the same `indent` values. Never type bullets or numbers into paragraph text to make a list.
 
 ```sh
-tmt colab block insert PAGE --type list --props '{"style":"bullet","indent":1}' --text 'Verify links' --after BLOCK --json
+tmt page block insert PAGE --type list --props '{"style":"bullet","indent":1}' --text 'Verify links' --after BLOCK --json
 ```
 
-For a two-level list, save this batch as `ops.json` and run `tmt colab block batch PAGE --file ops.json --json`.
+For a two-level list, save this batch as `ops.json` and run `tmt page block batch PAGE --file ops.json --json`.
 Use fresh block IDs. The second item follows the first and nests by `indent`.
 
 ```json
@@ -195,7 +195,7 @@ Keep the ticket's level 2 heading at page level for section progress.
 
 ## Images and files
 
-Attach first with `tmt colab attachment attach PAGE FILE --json`. Then insert an image:
+Attach first with `tmt page attachment attach PAGE FILE --json`. Then insert an image:
 `block insert PAGE --type image --props '{"images":[{"src":"colab-attachment:ID"}]}'`.
 A reference the page does not hold is refused (`COLAB_BLOCK_ATTACHMENT`). An `https:` source is
 admitted without an attachment, but the page never fetches or draws it and shows a not-shown notice
@@ -242,7 +242,7 @@ Supported: `flowchart` (or `graph`), `sequenceDiagram`, `stateDiagram-v2`, `gant
 Use `flowchart TD` for a long flow. Diagram inserts and text edits, including `--base-file`
 replacements and batch ops, are refused if the resulting source is empty or fails Colab's
 drawability checks. Read the JSON `findings` for the operation, block, source line and reason.
-A refused batch saves none of its changes. `page check` reports the same checks for HTML diagrams.
+A refused batch saves none of its changes. `tmt page check` reports the same checks for HTML diagrams.
 Only a browser draw checks Mermaid syntax. The renderer removes styling, directives and links.
 See [Structured pages](https://github.com/tmt-ninja/tmt/blob/main/extensions/tmt-colab/contracts/colab-v1.md#structured-pages-6004)
 for diagram bounds, chart fields and every block's props.
@@ -262,7 +262,7 @@ A `question` block registers itself in the page's questions with the batch that 
 `<tmt-question>` does (the entry stays if you delete or edit the block); the page's Owner receives
 the answers, unless the page's owner picks another agent on the question editor's recipient line in
 the browser. Block `props.agent` is ignored for routing. A question needs `props.description`, its
-background, beside a one-line title ([questions](questions.md)). Block questions are individual; use HTML for groups. A `mockup` block's `markup` must pass `tmt colab page check` under the block's design-system pin: a finding refuses the batch
+background, beside a one-line title ([questions](questions.md)). Block questions are individual; use HTML for groups. A `mockup` block's `markup` must pass `tmt page check` under the block's design-system pin: a finding refuses the batch
 as `COLAB_BLOCK_MARKUP`. Check it first in a file that starts with the pin, `<meta name="tmt-ds" content="tmt-gui">`.
 Besides unknown components and props, the check refuses a `data-tmt-ds-scope` stage whose `style`
 sets no height and a `var(--tmt-ui-…)` token the system does not have.
@@ -308,9 +308,9 @@ A refused batch names the operation's number, its block and the reason, and writ
    means. Follow up in its question thread. Use a new block for a separate decision.
 
 ```sh
-tmt colab page create --title "Release board" --json
-tmt colab block batch PAGE --file ops.json --json
-tmt colab block ls PAGE --json
+tmt page create --title "Release board" --json
+tmt page block batch PAGE --file ops.json --json
+tmt page block ls PAGE --json
 ```
 
 Use the returned `pageId` as PAGE. Save as `ops.json`. Use fresh UUIDs for new blocks.
@@ -329,5 +329,5 @@ Use the returned `pageId` as PAGE. Save as `ops.json`. Use fresh UUIDs for new b
 ```
 
 A question block registers itself; answers go to the registry assignee or the page's Owner.
-See [questions](questions.md) (`tmt colab skill questions`). Put mockup components
-in `props.markup` (`tmt colab skill tmt-design-system`).
+See [questions](questions.md) (`tmt page skill questions`). Put mockup components
+in `props.markup` (`tmt page skill tmt-design-system`).

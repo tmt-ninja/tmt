@@ -45,7 +45,7 @@ test('Back to a long page list puts every row where it was', async ({ browserNam
     for (let n = 0; n < 60; n++)
       await promisify(execFile)(
         world.binaries.colab,
-        ['page', 'create', '--structured', '--title', `Listed ${n}`, '--no-open', '--json'].concat(
+        ['create', '--structured', '--title', `Listed ${n}`, '--no-open', '--json'].concat(
           n % 3 ? [] : ['--project', 'Atlas'],
         ),
         { env: world.env() },

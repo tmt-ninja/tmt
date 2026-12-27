@@ -12,7 +12,7 @@ func TestProjectSettings(t *testing.T) {
 	for _, mode := range []string{"offline", "served"} {
 		t.Run(mode, func(t *testing.T) {
 			c, run := testLocalCommand(t)
-			id := run("page", "create", "--title", "Plan", "--project", "Launch", "--no-open")["pageId"].(string)
+			id := run("create", "--title", "Plan", "--project", "Launch", "--no-open")["pageId"].(string)
 			if mode == "served" {
 				serveLocalCommand(t, c)
 			}
@@ -70,8 +70,8 @@ func TestProjectLifecycle(t *testing.T) {
 	for _, mode := range []string{"offline", "served"} {
 		t.Run(mode, func(t *testing.T) {
 			c, run := testLocalCommand(t)
-			id := run("page", "create", "--title", "Ship", "--project", "Atlas", "--no-open")["pageId"].(string)
-			before := run("page", "read", id)
+			id := run("create", "--title", "Ship", "--project", "Atlas", "--no-open")["pageId"].(string)
+			before := run("read", id)
 			if mode == "served" {
 				serveLocalCommand(t, c)
 			}
@@ -138,7 +138,7 @@ func TestProjectLifecycle(t *testing.T) {
 			if len(r) != 1 || r["Delta"]["pages"] != float64(0) || r["Delta"]["pinned"] != nil {
 				t.Fatal(r)
 			}
-			if got := run("page", "read", id); got["title"] != before["title"] || got["source"] != before["source"] {
+			if got := run("read", id); got["title"] != before["title"] || got["source"] != before["source"] {
 				t.Fatal(got)
 			}
 		})
@@ -147,7 +147,7 @@ func TestProjectLifecycle(t *testing.T) {
 
 func TestProjectRefusalsLeaveCatalogUntouched(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Plan", "--project", "Launch", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Plan", "--project", "Launch", "--no-open")["pageId"].(string)
 	initial := run("project", "ls")
 	for _, args := range [][]string{{"add", id, "a", "b", "c", "d", "e", "f", "g", "h"}, {"pin", "Launch", "--position", "0"}, {"pin", "Launch", "--position=2"}, {"unpin", "Launch", "--position", "1"}, {"rename", "Launch", "Launch"}, {"rename", "Launch", "bad  name"}, {"delete", "missing"}} {
 		if err := c.local(t.Context(), append([]string{"project"}, args...)); err == nil {

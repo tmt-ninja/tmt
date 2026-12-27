@@ -148,7 +148,7 @@ func (c *command) earlierRefused(id string, err error) error {
 		return err
 	}
 	w, _ := c.workspaceOf(id, "")
-	return says(refused, "The page is open here already, but its earlier sharing was not ended: the share service of the workspace %s, at %s, does not answer or is another one, so an old address may still show the copy there. Start that service, then run the command again. If it is gone for good, tmt colab share workspace remove %s takes the entry away.", w.Name, w.Address, w.Name)
+	return says(refused, "The page is open here already, but its earlier sharing was not ended: the share service of the workspace %s, at %s, does not answer or is another one, so an old address may still show the copy there. Start that service, then run the command again. If it is gone for good, tmt page share workspace remove %s takes the entry away.", w.Name, w.Address, w.Name)
 }
 
 // workspaceOf is where a page is shared, or else the named or default workspace.
@@ -266,7 +266,7 @@ func (c *command) sharePage(ctx context.Context, verb string, args []string) err
 	}
 	if keep && out.Unconfirmed {
 		return c.say(object{"pageId": id, "keptLocal": true, "stopped": false, "unconfirmed": true},
-			"The page is open here again, with the text from before it was shared. Its share service could not be reached at its address, so it is not known whether the sharing has ended: an old address may still show the copy that is there. When the service runs there again, end the sharing with: tmt colab share stop %s", id)
+			"The page is open here again, with the text from before it was shared. Its share service could not be reached at its address, so it is not known whether the sharing has ended: an old address may still show the copy that is there. When the service runs there again, end the sharing with: tmt page share stop %s", id)
 	}
 	if out.Undeleted && out.Earlier {
 		return c.say(object{"pageId": id, "stopped": true, "undeleted": true}, "%s", notDeleted+id)
@@ -294,21 +294,21 @@ func (c *command) sharePage(ctx context.Context, verb string, args []string) err
 	}
 	if out.Unconfirmed {
 		result["unconfirmed"] = true
-		text += "\nAn earlier sharing of this page did not end: its service did not confirm it, so an old address may still show the copy there. When that service runs, end it with: tmt colab share stop " + id
+		text += "\nAn earlier sharing of this page did not end: its service did not confirm it, so an old address may still show the copy there. When that service runs, end it with: tmt page share stop " + id
 	}
 	return c.say(result, "%s", text)
 }
 
-const notDeleted = "Saved here. The online copy is not deleted yet. Nobody can open it any more. To delete it, run: tmt colab share stop "
+const notDeleted = "Saved here. The online copy is not deleted yet. Nobody can open it any more. To delete it, run: tmt page share stop "
 
 // keepLocal gives up the shared text of a page whose service is gone. It is not
 // done when the person says no.
 func (c *command) keepLocal(ctx context.Context, id, selector string, yes bool) (out sharing, done bool, err error) {
 	out, err = c.askSharing(ctx, id, "share.stop", object{"keepLocal": true, "confirmed": yes})
 	if refused := (refusal{}); !yes && errors.As(err, &refused) && refused.code == errConfirm.Error() {
-		const what = "The share service does not answer, or does not have this page. If it is only stopped, start it first and run tmt colab share stop PAGE, which brings the text back. Going on gives up all that was written since the page was shared: the page here opens again with the text from before. If that service comes back, the old addresses may still open what it has."
+		const what = "The share service does not answer, or does not have this page. If it is only stopped, start it first and run tmt page share stop PAGE, which brings the text back. Going on gives up all that was written since the page was shared: the page here opens again with the text from before. If that service comes back, the old addresses may still open what it has."
 		if c.ask == nil {
-			return out, false, says(errConfirm, "Nothing was changed yet. %s To go on, run: tmt colab share stop %s --keep-local --yes", what, shellWord(selector))
+			return out, false, says(errConfirm, "Nothing was changed yet. %s To go on, run: tmt page share stop %s --keep-local --yes", what, shellWord(selector))
 		}
 		if yes, err = c.ask(what + " Give it up? [y/N] "); err != nil {
 			return out, false, err
@@ -390,7 +390,7 @@ func (c *command) startSharing(ctx context.Context, id, selector, workspace stri
 		}
 	}
 	if !yes {
-		return says(errConfirm, "Nothing was shared yet. %s To share it, run: tmt colab share start %s --workspace %s --yes", what, shellWord(selector), workspace)
+		return says(errConfirm, "Nothing was shared yet. %s To share it, run: tmt page share start %s --workspace %s --yes", what, shellWord(selector), workspace)
 	}
 	if out, err = c.askSharing(ctx, id, "share.start", object{"workspace": workspace}); err != nil {
 		return err
@@ -505,7 +505,7 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 			case !s.Reachable:
 				state = "  (the service does not answer; it may hold more addresses open than are shown here)"
 			case len(s.Addresses) == 0:
-				state = "  (nobody can open it; tmt colab share stop " + id + " brings the text back)"
+				state = "  (nobody can open it; tmt page share stop " + id + " brings the text back)"
 			}
 			fmt.Fprintf(c.out, "%s  %s%s\n", id, s.Workspace, state)
 			for _, a := range s.Addresses {
@@ -516,7 +516,7 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 			fmt.Fprintf(c.out, "  %s%s\n", notDeleted, id)
 		}
 		if unconfirmed {
-			fmt.Fprintf(c.out, "  An earlier sharing may still be open: its service did not say that it ended. When the page is not shared, tmt colab share stop %s ends it.\n", id)
+			fmt.Fprintf(c.out, "  An earlier sharing may still be open: its service did not say that it ended. When the page is not shared, tmt page share stop %s ends it.\n", id)
 		}
 	}
 	if c.json {
@@ -646,7 +646,7 @@ func (c *command) printWorkspaces(list shares.Workspaces, unconfirmed ...string)
 		}
 	}
 	if len(rows) == 0 {
-		_, err := fmt.Fprintln(c.out, "There are no share workspaces yet. Add one with tmt colab share workspace add NAME ADDRESS --key-file FILE.")
+		_, err := fmt.Fprintln(c.out, "There are no share workspaces yet. Add one with tmt page share workspace add NAME ADDRESS --key-file FILE.")
 		return err
 	}
 	for _, row := range rows {
@@ -662,7 +662,7 @@ func (c *command) printWorkspaces(list shares.Workspaces, unconfirmed ...string)
 		}
 	}
 	if list.Default == "" {
-		_, err := fmt.Fprintln(c.out, "None of them is the default. Choose one with tmt colab share workspace default NAME.")
+		_, err := fmt.Fprintln(c.out, "None of them is the default. Choose one with tmt page share workspace default NAME.")
 		return err
 	}
 	return nil
@@ -670,13 +670,13 @@ func (c *command) printWorkspaces(list shares.Workspaces, unconfirmed ...string)
 
 func workspaceRefusal(err error) error {
 	for cause, text := range map[error]string{
-		errHostedWorkspace: "The workspace was not removed: it runs at Cloudflare, and without its key here nobody could take its pages home. tmt colab share hosted remove NAME says how to delete the service, and then forgets the workspace.",
+		errHostedWorkspace: "The workspace was not removed: it runs at Cloudflare, and without its key here nobody could take its pages home. tmt page share hosted remove NAME says how to delete the service, and then forgets the workspace.",
 		shares.ErrName:     "The workspace was not added: its name takes 1 to 40 lowercase letters, digits and hyphens.",
 		shares.ErrAddress:  "The workspace was not added: for now a share service runs on this computer only. Give its address with the port, such as http://127.0.0.1:7420.",
 		shares.ErrKey:      "The workspace was not added: this is not the owner key of a share service. Use the key file that the service made at its first start.",
 		shares.ErrTaken:    "The workspace was not added: another one has this name. Choose another name, or remove that one first.",
 		shares.ErrInUse:    "The workspace was not removed: a page is still shared there, and its key is needed to stop that. Stop sharing the page first.",
-		shares.ErrUnknown:  "There is no share workspace with this name, so nothing was changed. tmt colab share workspace ls lists them.",
+		shares.ErrUnknown:  "There is no share workspace with this name, so nothing was changed. tmt page share workspace ls lists them.",
 	} {
 		if errors.Is(err, cause) {
 			return says(errInputInvalid, "%s", text)

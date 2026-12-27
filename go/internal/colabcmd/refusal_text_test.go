@@ -52,7 +52,7 @@ func TestEveryBareCodeHasASentence(t *testing.T) {
 			t.Errorf("%s: %q", code, text)
 		}
 		// An agent follows a text literally, and a person may be working in this Colab.
-		if strings.Contains(text, "tmt colab stop") {
+		if strings.Contains(text, "tmt page stop") {
 			t.Errorf("%s sends the reader to stop Colab: %q", code, text)
 		}
 	}
@@ -65,7 +65,7 @@ func TestHelpListsEachCommandOnce(t *testing.T) {
 			continue
 		}
 		group, ok := helpText(names[:1])
-		command := "tmt colab " + strings.Join(names, " ")
+		command := "tmt page " + strings.Join(names, " ")
 		count := 0
 		for _, row := range strings.Split(group, "\n") {
 			form := strings.TrimSpace(strings.TrimPrefix(row, "Usage: "))
@@ -76,7 +76,7 @@ func TestHelpListsEachCommandOnce(t *testing.T) {
 		if !ok || count != 1 {
 			t.Errorf("%s appears %d times in group help", command, count)
 		}
-		if text, ok := helpText(names); !ok || !strings.Contains(text, "tmt colab "+line) {
+		if text, ok := helpText(names); !ok || !strings.Contains(text, "tmt page "+line) {
 			t.Errorf("missing form %q in %s", line, text)
 		}
 	}
@@ -88,23 +88,23 @@ func TestUsageNamesEachCommandForm(t *testing.T) {
 		if len(names) == 0 {
 			t.Fatalf("no command in %q", line)
 		}
-		if text := usageText(names); !strings.Contains(text, "tmt colab "+line) {
+		if text := usageText(names); !strings.Contains(text, "tmt page "+line) {
 			t.Errorf("%v: %s", names, text)
 		}
 	}
 	for args, want := range map[string]string{
-		"nope":            "tmt colab --help",
-		"page":            "tmt colab page with one of: ls, show, create",
-		"page nope":       "tmt colab page with one of: ls, show, create",
-		"page delete x":   "Or use tmt colab delete PAGE",
-		"share link nope": "tmt colab share link with one of: ls, add, remove, reset",
+		"nope":            "tmt page --help",
+		"page":            "tmt page --help",
+		"page nope":       "tmt page --help",
+		"block archive x": "Or use tmt page archive PAGE",
+		"share link nope": "tmt page share link with one of: ls, add, remove, reset",
 	} {
 		if text := usageText(strings.Fields(args)); !strings.Contains(text, want) {
 			t.Errorf("%s: %s", args, text)
 		}
 	}
 	var out, stderr bytes.Buffer
-	if code := Run([]string{"page", "title", "--help"}, nil, &out, &stderr, nil); code != 0 || out.String() != "Usage: tmt colab page title PAGE TITLE\n" {
+	if code := Run([]string{"title", "--help"}, nil, &out, &stderr, nil); code != 0 || out.String() != "Usage: tmt page title PAGE TITLE\n" {
 		t.Fatal(code, out.String(), stderr.String())
 	}
 	out.Reset()
@@ -129,40 +129,40 @@ func TestRefusalsSayWhatToDoNext(t *testing.T) {
 	}
 
 	// A new space has an empty list, and says how to begin.
-	if pages := run("page", "ls")["pages"].([]any); len(pages) != 0 {
+	if pages := run("ls")["pages"].([]any); len(pages) != 0 {
 		t.Fatal(pages)
 	}
-	refuse("COLAB_ERROR", "tmt colab page create --title TITLE", "page", "show", "W-1")
+	refuse("COLAB_ERROR", "tmt page create --title TITLE", "show", "W-1")
 
-	refuse("COLAB_INPUT_INVALID", "Add --title", "page", "create")
-	refuse("COLAB_INPUT_INVALID", "add --html --reason TEXT", "page", "create", "--title", "X", "--template", "starter")
+	refuse("COLAB_INPUT_INVALID", "Add --title", "create")
+	refuse("COLAB_INPUT_INVALID", "add --html --reason TEXT", "create", "--title", "X", "--template", "starter")
 	file := filepath.Join(t.TempDir(), "page.html")
 	if err := os.WriteFile(file, []byte("<p>one</p>\n<p>two two</p>\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	made := run("page", "create", "--html", "--reason", "Test", "--title", "Html", "--file", file, "--no-open")
+	made := run("create", "--html", "--reason", "Test", "--title", "Html", "--file", file, "--no-open")
 	html := made["pageId"].(string)
 	if made["layout"] != "column" {
 		t.Fatal(made)
 	}
-	id := run("page", "create", "--title", "Blocks", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Blocks", "--no-open")["pageId"].(string)
 	block := run("block", "insert", id, "--type", "paragraph", "--text", "Text")["blockIds"].([]any)[0].(string)
 
-	refuse("COLAB_PAGE_NOT_FOUND", "tmt colab ls lists the pages", "page", "show", "W-99")
-	refuse("COLAB_ERROR", "tmt colab page with one of:", "page", "nope")
-	refuse("COLAB_ERROR", "Usage: tmt colab page show PAGE", "page", "show")
-	refuse("COLAB_PATCH_CONFLICT", "not on the page", "page", "patch", html, "--find", "zzz", "--replace", "a")
-	refuse("COLAB_PATCH_CONFLICT", "more than once", "page", "patch", html, "--find", "two", "--replace", "a")
-	refuse("COLAB_READ_RANGE", "its last line is 2", "page", "read", html, "--lines", "90:99")
-	refuse("COLAB_INPUT_INVALID", `canvas page draws its own frame, so say why: --reason`, "page", "layout", html, "canvas")
-	refuse("COLAB_INPUT_INVALID", "a page needs one", "page", "title", id, " ")
-	refuse("COLAB_NOT_STRUCTURED", "tmt colab page read "+html, "block", "ls", html)
-	refuse("COLAB_BLOCK_NOT_FOUND", "tmt colab block ls "+id, "block", "delete", id, "nosuch")
-	refuse("COLAB_BLOCK_NOT_FOUND", "tmt colab block ls "+id, "block", "get", id, newID())
+	refuse("COLAB_PAGE_NOT_FOUND", "tmt page ls lists the pages", "show", "W-99")
+	refuse("COLAB_ERROR", "tmt page --help", "page", "nope")
+	refuse("COLAB_ERROR", "Usage: tmt page show PAGE", "show")
+	refuse("COLAB_PATCH_CONFLICT", "not on the page", "patch", html, "--find", "zzz", "--replace", "a")
+	refuse("COLAB_PATCH_CONFLICT", "more than once", "patch", html, "--find", "two", "--replace", "a")
+	refuse("COLAB_READ_RANGE", "its last line is 2", "read", html, "--lines", "90:99")
+	refuse("COLAB_INPUT_INVALID", `canvas page draws its own frame, so say why: --reason`, "layout", html, "canvas")
+	refuse("COLAB_INPUT_INVALID", "a page needs one", "title", id, " ")
+	refuse("COLAB_NOT_STRUCTURED", "tmt page read "+html, "block", "ls", html)
+	refuse("COLAB_BLOCK_NOT_FOUND", "tmt page block ls "+id, "block", "delete", id, "nosuch")
+	refuse("COLAB_BLOCK_NOT_FOUND", "tmt page block ls "+id, "block", "get", id, newID())
 	refuse("COLAB_INPUT_INVALID", "paragraph", "block", "insert", id, "--type", "nosuch")
 	refuse("COLAB_ERROR", "with one of: types, ls", "block", "set", id, block)
 	refuse("COLAB_ERROR", "/no/such/file could not be read: no such file", "block", "batch", id, "--file", "/no/such/file")
-	refuse("COLAB_INPUT_INVALID", "Usage: tmt colab block text PAGE BLOCK", "block", "text", id, block)
+	refuse("COLAB_INPUT_INVALID", "Usage: tmt page block text PAGE BLOCK", "block", "text", id, block)
 	// A page of blocks names its own limit, not that of an HTML page (#9237).
 	most := filepath.Join(t.TempDir(), "over")
 	if err := os.WriteFile(most, bytes.Repeat([]byte(" "), colabschema.BlockBatchBytes+1), 0o600); err != nil {
@@ -171,18 +171,18 @@ func TestRefusalsSayWhatToDoNext(t *testing.T) {
 	refuse("COLAB_CAPACITY", "larger than 4 MiB, which is all that a page holds", "block", "batch", id, "--file", most)
 	refuse("COLAB_INPUT_INVALID", "1 day or more, or forever", "retention", id, "0")
 	refuse("COLAB_LINK_REFUSED", "its own sub-page", "subpage", "attach", id, id)
-	refuse("COLAB_PROJECT_NOT_FOUND", "tmt colab project ls", "project", "set", "Nope", "--prefix", "NP")
-	refuse("COLAB_TEMPLATE_UNKNOWN", "tmt colab template ls", "template", "default", "nope")
+	refuse("COLAB_PROJECT_NOT_FOUND", "tmt page project ls", "project", "set", "Nope", "--prefix", "NP")
+	refuse("COLAB_TEMPLATE_UNKNOWN", "tmt page template ls", "template", "default", "nope")
 	refuse("COLAB_INPUT_INVALID", "new UUID", "question", "add", id, "--id", "q1")
-	refuse("COLAB_PAGE_NOT_FOUND", "tmt colab ls", "delete", "W-99")
-	refuse("COLAB_CONFIRMATION_REQUIRED", "tmt colab delete "+id+" --yes", "delete", id)
+	refuse("COLAB_PAGE_NOT_FOUND", "tmt page ls", "delete", "W-99")
+	refuse("COLAB_CONFIRMATION_REQUIRED", "tmt page delete "+id+" --yes", "delete", id)
 
-	other := run("page", "create", "--title", "Other", "--no-open")["pageId"].(string)
-	refuse("COLAB_BLOCK_NOT_FOUND", "tmt colab block ls "+other, "block", "move", other, block)
-	refuse("COLAB_BLOCK_NOT_FOUND", "tmt colab block ls "+other, "block", "text", other, block, "--find", "a", "--replace", "b")
+	other := run("create", "--title", "Other", "--no-open")["pageId"].(string)
+	refuse("COLAB_BLOCK_NOT_FOUND", "tmt page block ls "+other, "block", "move", other, block)
+	refuse("COLAB_BLOCK_NOT_FOUND", "tmt page block ls "+other, "block", "text", other, block, "--find", "a", "--replace", "b")
 	refuse("COLAB_ERROR", "a file in a folder that is there", "block", "get", id, block, "--write-text", "/no/such/file")
-	refuse("COLAB_LINK_REFUSED", "tmt colab ls lists the pages", "subpage", "attach", id, "W-99")
-	refuse("COLAB_ERROR", "tmt colab share link ls "+id, "share", "link", "remove", id, newID())
+	refuse("COLAB_LINK_REFUSED", "tmt page ls lists the pages", "subpage", "attach", id, "W-99")
+	refuse("COLAB_ERROR", "tmt page share link ls "+id, "share", "link", "remove", id, newID())
 	refuse("COLAB_INPUT_INVALID", "There is no file /no/such/file", "attachment", "attach", id, "/no/such/file")
 	refuse("COLAB_INPUT_INVALID", "Give the file itself", "attachment", "attach", id, t.TempDir())
 
@@ -191,13 +191,13 @@ func TestRefusalsSayWhatToDoNext(t *testing.T) {
 	if again := run("archive", id); again["changed"] != false {
 		t.Fatal(again)
 	}
-	refuse("COLAB_PAGE_ARCHIVED", "tmt colab unarchive "+id, "block", "insert", id, "--type", "paragraph", "--text", "a")
-	refuse("COLAB_PAGE_ARCHIVED", "tmt colab unarchive "+id, "share", "mode", id, "link", "--yes")
-	refuse("COLAB_PAGE_ARCHIVED", "tmt colab unarchive "+id, "pin", id)
+	refuse("COLAB_PAGE_ARCHIVED", "tmt page unarchive "+id, "block", "insert", id, "--type", "paragraph", "--text", "a")
+	refuse("COLAB_PAGE_ARCHIVED", "tmt page unarchive "+id, "share", "mode", id, "link", "--yes")
+	refuse("COLAB_PAGE_ARCHIVED", "tmt page unarchive "+id, "pin", id)
 	// The sub-page is refused before a page is made that has no place.
-	pages := len(run("page", "ls")["pages"].([]any))
-	refuse("COLAB_PAGE_ARCHIVED", "tmt colab unarchive "+id, "subpage", "create", id, "--title", "Child")
-	if now := len(run("page", "ls")["pages"].([]any)); now != pages {
+	pages := len(run("ls")["pages"].([]any))
+	refuse("COLAB_PAGE_ARCHIVED", "tmt page unarchive "+id, "subpage", "create", id, "--title", "Child")
+	if now := len(run("ls")["pages"].([]any)); now != pages {
 		t.Fatalf("%d pages, want %d", now, pages)
 	}
 }
@@ -205,12 +205,12 @@ func TestRefusalsSayWhatToDoNext(t *testing.T) {
 // A space with pages that lost its key is not called an empty one.
 func TestALostKeyIsNotAnEmptySpace(t *testing.T) {
 	c, run := testLocalCommand(t)
-	run("page", "create", "--title", "Kept", "--no-open")
+	run("create", "--title", "Kept", "--no-open")
 	if err := os.Rename(filepath.Join(c.root, "colab", "owner.key"), filepath.Join(c.root, "colab", "owner.key.away")); err != nil {
 		t.Fatal(err)
 	}
-	err := c.local(t.Context(), []string{"page", "ls"})
-	if _, text := c.refusal([]string{"page", "ls"}, err); !errors.Is(err, fs.ErrNotExist) || text != lostKey {
+	err := c.local(t.Context(), []string{"ls"})
+	if _, text := c.refusal([]string{"ls"}, err); !errors.Is(err, fs.ErrNotExist) || text != lostKey {
 		t.Fatal(err, text)
 	}
 }
@@ -225,7 +225,7 @@ func TestRefusalTextKeepsItsOwnSentence(t *testing.T) {
 			t.Errorf("%q, want %q", got, text)
 		}
 	}
-	if code, text := c.refusal([]string{"page", "show", "W-2"}, colabstore.ErrConflict); code != "COLAB_STALE_BASE" || text != moved {
+	if code, text := c.refusal([]string{"show", "W-2"}, colabstore.ErrConflict); code != "COLAB_STALE_BASE" || text != moved {
 		t.Error(code, text)
 	}
 }
@@ -233,7 +233,7 @@ func TestRefusalTextKeepsItsOwnSentence(t *testing.T) {
 // A sentence names the page of the command, and never as a part of another word.
 func TestRefusalNamesThePageAsOneWord(t *testing.T) {
 	c := &command{root: t.TempDir()}
-	args := []string{"page", "set", "W-12", "--agent", "builder"}
+	args := []string{"set", "W-12", "--agent", "builder"}
 	part := regexp.MustCompile(`[\w-]W-12|W-12[\w-]`)
 	named := 0
 	for code := range refusals {
@@ -263,5 +263,19 @@ func TestABusyServeAndALostAnswerHaveTheirOwnCodes(t *testing.T) {
 		if code != want || strings.Contains(text, "COLAB_") || !strings.Contains(text, " the command again") {
 			t.Errorf("%s: %q", code, text)
 		}
+	}
+}
+
+func TestPageCreateHasOneCommandPrefix(t *testing.T) {
+	c, run := testLocalCommand(t)
+	if err := c.local(t.Context(), []string{"page", "create", "--title", "Duplicate", "--no-open"}); !errors.Is(err, errUsage) {
+		t.Fatalf("duplicate page prefix: %v", err)
+	}
+	made := run("create", "--title", "Single", "--no-open")
+	if pages := run("ls")["pages"].([]any); len(pages) != 1 || pages[0].(object)["pageId"] != made["pageId"] {
+		t.Fatal(pages)
+	}
+	if text, ok := helpText([]string{"create"}); !ok || !strings.Contains(text, "tmt page create --title") || strings.Contains(text, "tmt page page") {
+		t.Fatal(text)
 	}
 }

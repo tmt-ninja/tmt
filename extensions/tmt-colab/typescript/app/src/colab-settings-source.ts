@@ -1,5 +1,5 @@
 /**
- * What the Colab settings page reads: the settings `tmt colab settings --json` prints. The
+ * What the Colab settings page reads: the settings `tmt page settings --json` prints. The
  * page depends only on `ColabSettingsSource`; the default source reports that the browser read
  * is unavailable. Missing values are never inferred from schema defaults.
  */
@@ -33,7 +33,7 @@ export const colabSettingsSource: ColabSettingsSource = {
   async read() {
     return {
       unavailable: 'View current settings in the terminal',
-      command: 'tmt colab settings',
+      command: 'tmt page settings',
     };
   },
 };

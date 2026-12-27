@@ -46,7 +46,7 @@ it('ships a compact starter that is only glue on the injected design system', ()
   expect(Buffer.byteLength(skill)).toBeLessThanOrEqual(12_000);
   expect(skill.split('\n').length - 1).toBeLessThanOrEqual(500);
   expect(skill).toMatch(
-    /^## Block page look\n[\s\S]*?`tmt colab block batch`[\s\S]*?\n## Legacy HTML styling\n/,
+    /^## Block page look\n[\s\S]*?`tmt page block batch`[\s\S]*?\n## Legacy HTML styling\n/,
   );
   expect(skill).toContain('The app already shows the brand, page title and actions.');
   expect(skill).toContain('Do not add a site header,');

@@ -19,8 +19,8 @@ test("serve gives every saved agent one page of its own, under its squad's Work 
   await withWorld(async (world) => {
     world.linkExtensions();
     const colab = (args: string[]) => colabJson(world, args);
-    const work = colab(['page', 'create', '--title', 'GUI squad', '--no-open']);
-    colab(['page', 'set', work.pageId, '--team', 'tmt-gui']);
+    const work = colab(['create', '--title', 'GUI squad', '--no-open']);
+    colab(['set', work.pageId, '--team', 'tmt-gui']);
     const builder = await world.startAgent('builder');
     const loose = await world.startAgent('loose');
     // The real Core's squad room for the team, as Ops makes one: only builder is in it.

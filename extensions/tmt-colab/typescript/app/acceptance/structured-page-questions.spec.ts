@@ -19,14 +19,7 @@ for (const pageStore of [false, true]) {
         const browser = await pairBrowser(world, 'page-answer', { talk: true });
         const cli = (...args: string[]) =>
           JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-        const { pageId, path } = cli(
-          'page',
-          'create',
-          '--title',
-          'Review',
-          '--structured',
-          '--no-open',
-        );
+        const { pageId, path } = cli('create', '--title', 'Review', '--structured', '--no-open');
         const [id] = cli(
           'block',
           'insert',
@@ -89,7 +82,7 @@ test('a question written in the browser is registered and its answer reaches the
       run(
         world,
         colab,
-        ['page', 'create', '--title', 'Questions', '--structured', '--json', '--no-open'],
+        ['create', '--title', 'Questions', '--structured', '--json', '--no-open'],
         '',
         agent.pane,
       ),
@@ -201,7 +194,7 @@ for (const { step, at, landed, batch = false } of lostReceipts)
       world.linkExtensions();
       const colab = (args: string[], input = '') =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input, agent.pane));
-      const created = colab(['page', 'create', '--title', 'Answers', '--structured', '--no-open']);
+      const created = colab(['create', '--title', 'Answers', '--structured', '--no-open']);
       const questions = ['First question', 'Second question'].map((title) => ({
         id: crypto.randomUUID(),
         title,
@@ -299,7 +292,7 @@ test('an answer stays answered, asked once, when its form read fails and the CLI
     world.linkExtensions();
     const colab = (args: string[], input = '') =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input, agent.pane));
-    const created = colab(['page', 'create', '--title', 'Answers', '--structured', '--no-open']);
+    const created = colab(['create', '--title', 'Answers', '--structured', '--no-open']);
     const ids = [crypto.randomUUID(), crypto.randomUUID()];
     colab(
       ['block', 'batch', created.pageId, '--file', '-'],
@@ -387,7 +380,7 @@ test('short question answer keys cannot change the blocks on the page', async ()
       run(
         world,
         colab,
-        ['page', 'create', '--title', 'Answer keys', '--no-open', '--json'],
+        ['create', '--title', 'Answer keys', '--no-open', '--json'],
         '',
         agent.pane,
       ),
@@ -458,7 +451,7 @@ test('built-in Other reaches the agent and survives every question read', async 
       run(
         world,
         colab,
-        ['page', 'create', '--title', 'Other answers', '--no-open', '--json'],
+        ['create', '--title', 'Other answers', '--no-open', '--json'],
         '',
         agent.pane,
       ),
@@ -573,7 +566,7 @@ test('a changed answer keeps what was given: a choice added after a reload, a sh
       run(
         world,
         colab,
-        ['page', 'create', '--title', 'Changes', '--structured', '--json', '--no-open'],
+        ['create', '--title', 'Changes', '--structured', '--json', '--no-open'],
         '',
         agent.pane,
       ),
@@ -695,7 +688,7 @@ test('the agent picked in the question editor receives the answer, and the owner
       run(
         world,
         colab,
-        ['page', 'create', '--title', 'Recipients', '--structured', '--json', '--no-open'],
+        ['create', '--title', 'Recipients', '--structured', '--json', '--no-open'],
         '',
         creator.pane,
       ),

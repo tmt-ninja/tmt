@@ -118,7 +118,7 @@ func refused(t *testing.T, v pageops.Visit, code, want, name string, arguments a
 	said, failed := use(t, v, name, arguments)
 	e, _ := said["error"].(object)
 	message, _ := e["message"].(string)
-	if !failed || e["code"] != code || !strings.Contains(message, want) || strings.Contains(message, "tmt colab") {
+	if !failed || e["code"] != code || !strings.Contains(message, want) || strings.Contains(message, "tmt page") {
 		t.Errorf("%s %v: %v", name, arguments, said)
 	}
 }

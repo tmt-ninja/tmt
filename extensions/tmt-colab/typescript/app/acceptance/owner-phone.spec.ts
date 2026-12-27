@@ -85,7 +85,7 @@ async function phone(world: AcceptanceWorld) {
   const entry = ['--listen', backend, '--public-origin', ORIGIN];
   entry.push('--tls', 'proxy', '--proxy-peers', '127.0.0.1/32');
   await startDoor(world, await freePort(), entry);
-  const page = ['page', 'create', '--title', 'Trip', '--structured', '--no-open'];
+  const page = ['create', '--title', 'Trip', '--structured', '--no-open'];
   const made = json(world, colab, ...page) as { pageId: string; path: string };
   const insert = ['block', 'insert', made.pageId, '--type', 'paragraph', '--text', 'We leave.'];
   const block = (json(world, colab, ...insert) as { blockIds: string[] }).blockIds[0]!;

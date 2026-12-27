@@ -174,7 +174,7 @@ func (c *command) saveTemplate(ctx context.Context, selector string, args []stri
 		if out["rules"] == 1 {
 			noun = "comment"
 		}
-		_, err = fmt.Fprintf(c.out, "  rules     %d block %s\n  layout    %s\ntmt colab page create --html --reason \"<why HTML>\" --title \"Week 43\" --template %s\n", out["rules"], noun, out["layout"], name)
+		_, err = fmt.Fprintf(c.out, "  rules     %d block %s\n  layout    %s\ntmt page create --html --reason \"<why HTML>\" --title \"Week 43\" --template %s\n", out["rules"], noun, out["layout"], name)
 		return err
 	}
 	return c.print(out)
@@ -266,13 +266,13 @@ func (c *command) showTemplate(ctx context.Context, selector string) error {
 		fmt.Fprintf(&b, "%d %s\n", i+1, clistyle.Escape(text))
 	}
 	if row.ID != "" {
-		fmt.Fprintf(&b, "tmt colab page read %s shows the full source\n", short)
+		fmt.Fprintf(&b, "tmt page read %s shows the full source\n", short)
 	} else {
-		fmt.Fprintf(&b, "tmt colab page create --html --reason \"<why HTML>\" --title \"…\" --template %s\n", row.Name)
+		fmt.Fprintf(&b, "tmt page create --html --reason \"<why HTML>\" --title \"…\" --template %s\n", row.Name)
 	}
 	_, err = fmt.Fprint(c.out, b.String())
 	if err == nil && list.Gone != "" && c.stderr != nil {
-		_, err = fmt.Fprintf(c.stderr, "The default template %s no longer exists. Page create uses starter. Run tmt colab template default --reset.\n", clistyle.Escape(list.Gone))
+		_, err = fmt.Fprintf(c.stderr, "The default template %s no longer exists. Page create uses starter. Run tmt page template default --reset.\n", clistyle.Escape(list.Gone))
 	}
 	return err
 }

@@ -237,14 +237,14 @@ test('a code block reads as code in the design system’s code box, at rest and 
       return result;
     });
   const code = { face: true, size: '13px', surface: true };
-  await expect(body).toHaveText('tmt colab ls --json');
+  await expect(body).toHaveText('tmt page ls --json');
   expect(await look()).toEqual(code);
   await block.click();
   const editor = body.locator('[contenteditable="true"]');
   await expect(editor).toBeFocused();
   await editor.press('End');
   await editor.pressSequentially(' | head');
-  await expect(editor).toHaveText('tmt colab ls --json | head');
+  await expect(editor).toHaveText('tmt page ls --json | head');
   expect(await look()).toEqual(code);
 });
 
