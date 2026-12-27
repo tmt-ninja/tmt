@@ -1592,7 +1592,7 @@ export function readGoTmtSources(
 
 // The cross-screen chrome spec mounts the real router and pages (its fixture imports most of the
 // app) and compares them with the native fallback chrome, so it follows the app suite's inputs
-// plus the Rust files that render that fallback chrome and the producer test that captures it.
+// plus the Go files that build, serve and check that fallback chrome.
 // Unlike the advisory browser jobs it gates: ci.yml's `colab-chrome` job feeds `Native package matrix`.
 const COLAB_CHROME_NATIVE_INPUTS = new Set([
   '.github/workflows/ci.yml',

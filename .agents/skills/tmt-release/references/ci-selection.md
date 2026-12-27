@@ -274,14 +274,14 @@ Every admitted main push runs it again. Native package matrix requires success w
 selected and a skip otherwise. The job uses pinned images and a disposable local
 volume without publishing images.
 
-`colab-chrome` runs `e2e/chrome.spec.ts` against the native fallback chrome. `colab_chrome`
+`colab-chrome` runs `e2e/chrome.spec.ts` against the private guidance of the current Pages executable. `colab_chrome`
 selects app-suite inputs, `ci.yml`, and the Go chrome build, asset and IPC inputs.
-The job checks out an independent pinned reference for the historical `tmt-colab`
-`socket` test fixture, sets `COLAB_CHROME_REQUIRED=1` (a missing fixture fails, never skips)
+The job builds the app bundles and the executable that embeds them with `build-colab.sh` from the
+commit under test, sets `COLAB_CHROME_REQUIRED=1` (a missing fixture fails, never skips)
 and applies the complete-listed-case guard (`colab-native-spec-report.mjs`) with one worker
 and no retries. `Native package matrix` requires it: selected means success, unselected
 means skipped; no required name changes. It restores caches without saving, except
-Chromium and the socket fixture build on main. Chromium-only CI jobs use `install-chromium-deps` for one pinned
+Chromium on main. Chromium-only CI jobs use `install-chromium-deps` for one pinned
 package list. It installs offline on Ubuntu 24.04 and 26.04 from an exact main-written
 archive cache keyed by Ubuntu version, runner image version, architecture and package
 list, or uses bounded apt on a miss. Both save and restore limit archives to 32 MiB each
@@ -412,16 +412,11 @@ seconds within a bounded step; a second failure fails the job (#5743).
 CI disables dev debug info/incremental compilation; release profiles follow manifests.
 [Native release verification](native-release.md#cli-upgrade-proof) owns release/adapter caches.
 
-Pages chrome restores only the frozen socket fixture’s Cargo target directory, keyed
-by platform, compiler, fixture commit and build settings. Only main pushes save it
-after the browser proof. Every selected job runs the locked build and reads the
-executable from Cargo’s current output, including on a cache hit.
+Pages chrome restores the Go module and trimpath build cache that `native-process-build` writes on
+main, and never saves it. Every selected job runs the full build, including on a cache hit.
 
 Tooling jobs warm the historical Cargo pin from `typescript/test/fixtures/cargo/`
 before parallel tests copy it into synthetic workspaces. Pinned peers retain their own manifests.
-`ci.yml` installs Rust with [install-ci-rust.sh](../../../../scripts/install-ci-rust.sh)
-to retain the requested host toolchain before restore, preserving components,
-targets and manifest MSRV; runner-image extras are removed only on disposable Actions VMs.
 The upgrade proof keeps its `RUSTUP_TOOLCHAIN` and source-scoped `CARGO_TARGET_DIR`.
 `project-release.yml` and `native-release-bundle.yml` restore the shared `native-rust`
 cache without saving. [Workflow definitions](../../../../.github/workflows) own these
