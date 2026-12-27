@@ -27,7 +27,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// liveAPIWorld is CLI-30 batch 2's live host: each runtime gets its own
+// liveAPIWorld is the live tmux host of the API rows: each runtime gets its own
 // private tmux server (tmuxtest: an asserted private -S socket, no inherited
 // TMUX, ended by its own cleanup) with one shell pane named as a member, and
 // its own state root. API calls run outside the pane, as an extension does.
@@ -174,7 +174,7 @@ func (w *liveAPIWorld) closeAll() {
 
 var liveTerminalID = regexp.MustCompile(`term_[0-9a-f]{32}`)
 
-// TestAPIMemberTerminalsMatchNativeBytes is CLI-30 batch 2, slice 2: a live
+// TestAPIMemberTerminalsMatchNativeBytes covers a live
 // tmux member's extra terminals through terminal.list (single and batch),
 // terminal.open, terminal.stream and terminal.close, in order on one world.
 // Only ids, the state root, process ids and start tokens, and times are
@@ -232,8 +232,8 @@ func TestAPIMemberTerminalsMatchNativeBytes(t *testing.T) {
 	}
 }
 
-// TestAPIMemberTerminalCommandsMatchNativeBytes is CLI-30 batch 2, slice 3,
-// for what one `tmt api` envelope reaches: terminal.run in a member's open
+// TestAPIMemberTerminalCommandsMatchNativeBytes covers
+// what one `tmt api` envelope reaches: terminal.run in a member's open
 // terminal (after its shell is idle), terminal.command.target, the framed
 // session terminal.command.run and keep require, terminal.saved.* misses,
 // and terminal.resume and terminal.relaunch on a tmux member. Only ids, the
@@ -316,7 +316,7 @@ func TestAPIMemberTerminalCommandsMatchNativeBytes(t *testing.T) {
 	}
 }
 
-// TestAPIMemberShellAndStopMatchNativeBytes is CLI-30 batch 2, slice 4:
+// TestAPIMemberShellAndStopMatchNativeBytes covers
 // shell.run in a live member's verified directory, then identity.stop's
 // misses, its kept-pane stop and its closing stop, with whether the member's
 // pane survives each. Only ids, the root and times are normalized.
@@ -460,8 +460,8 @@ func (s *liveAPISession) end() int {
 	return s.cmd.ProcessState.ExitCode()
 }
 
-// TestAPISavedTerminalCommandsMatchNativeBytes is CLI-30 batch 2's framed
-// session slice: terminal.command.run and keep on `tmt api --session`
+// TestAPISavedTerminalCommandsMatchNativeBytes covers the framed
+// session: terminal.command.run and keep on `tmt api --session`
 // (once per session, then the saved result kept), the saved terminal's
 // list, get, move, openShell and remove by revision, and a streamed run's
 // progress frames. Only ids, the state root, times and run ids are

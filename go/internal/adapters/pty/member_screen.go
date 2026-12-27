@@ -104,7 +104,7 @@ func (s *memberService) control(request ptyprotocol.Control, pending *[]byte) pt
 		}
 		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyApplied, Applied: true}
 	default:
-		// NOT PORTED (#6938) GO2-15: Remaining launch and terminal controls.
+		// A control this supervisor does not serve.
 		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyError, Text: "terminal control unavailable"}
 	}
 }

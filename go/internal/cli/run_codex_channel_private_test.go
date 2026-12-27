@@ -28,7 +28,7 @@ func TestFreshCodexOptInGetsOneDurableChannelReply(t *testing.T) {
 	t.Run("send-now", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{sendNow: true}) })
 }
 
-// CLI-23: fresh opt-in `run --channel` through the npm Codex launcher, laid
+// Fresh opt-in `run --channel` through the npm Codex launcher, laid
 // out like native pty_host/codex_launcher.rs (package.json, bin/codex.js,
 // a bin/codex symlink) with a node-named fake in place of Node.js, so the
 // qualified foreground is the provider the launcher spawned. Both runtimes

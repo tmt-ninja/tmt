@@ -295,7 +295,7 @@ func TestResumeFenceSurvivesActivationAndAdmissionRequiresIt(t *testing.T) {
 	replacePreset(preset)
 	// Native stores one preferences fingerprint for every launch row
 	// (launch_observations.rs:100-131), so the row does not tell a resume from
-	// a fresh launch: the plan lives in the launcher (GO2-23).
+	// a fresh launch: the plan lives in the launcher.
 	writeBindingTest(t, store, func(tx ports.StoreTx) error {
 		replayedFresh := intent
 		replayedFresh.Resume = nil
@@ -326,7 +326,7 @@ func TestResumeFenceSurvivesActivationAndAdmissionRequiresIt(t *testing.T) {
 			Expected: *binding, Owner: intent.Owner, Runtime: child, ProviderSession: "unrelated-session",
 			Transition: core.LaunchTransitionResumed, ObservedAtMs: 2600,
 		}
-		// GO2-23: native stages any starting session under preferences_match
+		// Native stages any starting session under preferences_match
 		// (launch_observations.rs:283-306) and admission learns it
 		// (provider_hook_command.rs:2545-2590); a keyed resume refusing
 		// another session is held by TestClaudeResumeStartupForAnotherSessionMatchesNative.
@@ -1010,7 +1010,7 @@ func TestExactResumeReselectsRememberedDriverAtOwnedAdmission(t *testing.T) {
 			observe(false)
 			settleResumeFixture(t, store, exit, false, true)
 			editResumeFixture(t, store, "UPDATE identity_session_preferences SET channel=NULL WHERE identity_id=?", bindingOwnerID)
-			// GO2-23: settlement matches the native preferences fingerprint;
+			// Settlement matches the native preferences fingerprint;
 			// a caller-carried retry plan is not part of the row.
 			switch outcome {
 			case "late hook":
@@ -1561,7 +1561,7 @@ func TestResumeChannelPlanFencesLeaseAndLifecycleMode(t *testing.T) {
 				}
 				rejectAdmission(conflictingProof, false)
 
-				// GO2-23: a caller-carried plan that differs from the
+				// A caller-carried plan that differs from the
 				// launcher's is not refused by the row, as in native, where
 				// the plan never reaches storage.
 				otherPlan := !tc.required
@@ -1595,7 +1595,7 @@ func TestResumeChannelPlanFencesLeaseAndLifecycleMode(t *testing.T) {
 					t.Fatalf("foreground proof learned mode before hook: %+v", snapshot.Selected)
 				}
 				event.Expected, event.ObservedAtMs = *got, 2650
-				// GO2-23: the hook's mode is host evidence in both runtimes and
+				// The hook's mode is host evidence in both runtimes and
 				// is learned, never compared with the launch plan (native
 				// drivers/codex.rs:1059-1083); the later hook's mode wins.
 				otherMode := event

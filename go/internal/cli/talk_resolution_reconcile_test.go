@@ -107,7 +107,7 @@ func TestTalkResolutionReconcilesAnExternalHostsSnapshot(t *testing.T) {
 			Message:    "Host driver 'fixture' is unavailable or not approved. No pane input occurred.",
 			Suggestion: "Run " + flavor.Binary + " approve to review what waits for you, or " + flavor.Binary + " driver install <driver-path> for a driver that it does not list, then retry this command."}},
 		// Go's own sentence, in no native source: an external error that
-		// is not a driver's (open in PORTING, the endpoint sentence).
+		// is not a driver's.
 		{name: "the snapshot failed", err: errors.New("fixture"), failure: &output.Failure{Code: "RECONCILIATION_FAILED", Status: 1,
 			Message:    "Could not verify the recipient's tmux endpoint.",
 			Suggestion: "Restore access to the fixture server at '/private/tmp/go-talk-fixture.sock' and retry this command."}},

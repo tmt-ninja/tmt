@@ -23,7 +23,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// GO1-15: native run.rs resume --driver in the identity's own pane. Worker
+// Native run.rs resume --driver in the identity's own pane. Worker
 // runs Claude, then Codex (which retains the Claude record), then
 // resume --driver claude restores the Claude record: both runtimes launch
 // the Claude session with the handoff text as its initial message, make
@@ -95,7 +95,7 @@ func TestResumeDriverSwitchMatchesNative(t *testing.T) {
 // own config command in its private root. "foreign" leaves the pane alive but
 // points its marker at another identity: native's same-pane switch returns
 // from move_binding without moving and binds through bind_existing_identity,
-// whose reconcile_before_bind probes the prior binding first (CLI-29b2), so
+// whose reconcile_before_bind probes the prior binding first, so
 // the row is pinned by the native arm.
 func resumeSwitchOutcome(t *testing.T, ctx context.Context, executable, rootKey, option, bin, claudeFake, codexFake, mode string) string {
 	t.Helper()

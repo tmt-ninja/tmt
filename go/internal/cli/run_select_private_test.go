@@ -25,7 +25,7 @@ import (
 var automaticRunName = regexp.MustCompile(`\bclaude-[0-9a-f]{12}\b`)
 
 // TestRunCommandSelectionMatchesNative pins native run.rs naming and
-// select_command (CLI-26) in a private tmux pane: a bare registered provider
+// select_command in a private tmux pane: a bare registered provider
 // runs under an automatic name, a name alone relaunches the identity's
 // preferred harness, and the refusals.
 func TestRunCommandSelectionMatchesNative(t *testing.T) {
@@ -67,7 +67,7 @@ func TestRunCommandSelectionMatchesNative(t *testing.T) {
 			"launched=false"},
 		"reserved-name": {"run=1 error: " + strings.TrimSuffix(core.ErrNamePaneTarget.Error(), ".") + " identities= pane=none launched=false"},
 		"dash":          {"run=1 ", "The command must not start with '-'. TMT options go before the name", "launched=false"},
-		// GO1-03: native Bind renames an automatic identity only without a
+		// Native Bind renames an automatic identity only without a
 		// pane selector (binding_command.rs:584-590), so an explicit add of
 		// the running automatic member's pane refuses.
 		"bare-add": {"run=0 ", "identities=claude-<auto>,renamed pane=A", "launched=true", `add={"error":{"code":"PANE_ALREADY_BOUND"`},

@@ -25,7 +25,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// GO1-03: add <target> <name> with a target in an approved external host's
+// `add <target> <name>` with a target in an approved external host's
 // syntax binds that pane like native binding_command.rs (preflight
 // resolve_target, then core bind_identity_with_creation through the host's
 // conditional publish). The fixture driver keeps the pane's marker in a
@@ -132,7 +132,7 @@ esac
 		t.Fatal(err)
 	}
 
-	// CLI-29b1: a driver without conditionalPublish. Native publish_if sends
+	// A driver without conditionalPublish. Native publish_if sends
 	// it no expected binding and publishes unconditionally (session.rs:675).
 	legacyDriver := filepath.Join(world, "fixture-legacy-driver")
 	legacyScript := strings.Replace(script, `,"conditionalPublish":true`, ``, 1)
@@ -257,7 +257,7 @@ esac
 			}
 			lines = append(lines, step.label+": "+run(args...))
 		}
-		// GO1-03: Fresh, still bound to fx2, as an automatic identity (the
+		// Fresh, still bound to fx2, as an automatic identity (the
 		// same row update). Native Bind renames an automatic
 		// identity only without a pane selector (binding_command.rs:584-590),
 		// so an add naming the pane refuses like any occupied pane.
@@ -309,7 +309,7 @@ esac
 			}
 			return id
 		}
-		// GO1-03: native reconcile_before_bind before a plain add's bind
+		// Native reconcile_before_bind before a plain add's bind
 		// (operations.rs:34-55). With the marker gone the binding is a
 		// MarkerMismatch (observation.rs:71-73): detached, and the same
 		// temporary identity binds again.
@@ -334,7 +334,7 @@ esac
 			t.Fatal(err)
 		}
 		lines = append(lines, "add unknown: "+run("add", "fx2", "Renamed", "--json"), "identities unknown: "+identities())
-		// GO1-03: fx2's marker still names that binding, which exists (now on
+		// The marker of fx2 still names that binding, which exists (now on
 		// fixture_8), so native observe_for_binding refuses to claim it.
 		lines = append(lines, "add owned marker: "+run("add", "fx2", "Claimed", "--json"))
 		// Its binding row gone, the marker is an orphan (operations.rs:404-414):

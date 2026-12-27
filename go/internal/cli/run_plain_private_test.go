@@ -38,7 +38,7 @@ const plainTrapper = "#!/bin/sh\n" +
 	": > \"$1.ready\"\nuntil [ -e \"$1.go\" ]; do /bin/sleep 0.02; done\nexit 3\n"
 
 // TestRunPlainProgramMatchesNative pins native run.rs and admission.rs for a
-// command no driver claims (CLI-27) in a private tmux pane: the admitted
+// command no driver claims in a private tmux pane: the admitted
 // session and plain_program, the basic-driver basename rule, the exited and
 // stopped admissions, the preset capture and replacement, the settings
 // refusal, and the exit status. A TERM or HUP sent to run reaches only its

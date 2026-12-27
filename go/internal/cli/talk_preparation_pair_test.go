@@ -45,8 +45,7 @@ import (
 //
 // The documents of every case are compared across the arms. The
 // tmux command lists are logged for each arm and held to the three read-only
-// commands; their exact per-arm lists follow this run (PORTING: named talk
-// tmux calls).
+// commands; their exact per-arm lists follow this run.
 func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 	launcher := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if launcher.err != nil {

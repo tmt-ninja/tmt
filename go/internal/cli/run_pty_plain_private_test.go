@@ -24,7 +24,7 @@ import (
 var ptyPlainPane = regexp.MustCompile(`\((?:%[0-9]+|pty_[0-9a-f]{32})\)`)
 
 // TestRunPTYPlainProgramMatchesNative pins native pty.rs start and run.rs's
-// built-in startup_live for a command no driver claims (CLI-27): a plain
+// built-in startup_live for a command no driver claims: a plain
 // program and a basic driver run in a member and are admitted, then ended
 // when they exit; a program that exits within startup_exit's second reports
 // COMMAND_EXITED with its status. Every member is released and its

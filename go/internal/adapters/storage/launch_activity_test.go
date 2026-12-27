@@ -394,7 +394,7 @@ func TestAdmittedLaunchActivityPreservesAnyExistingExactTurn(t *testing.T) {
 
 func TestLateClaudeStartupAdoptsOnlyExactAdmittedSession(t *testing.T) {
 	parallelStorageFixture(t)
-	// GO2-23: a sessionless (launch-owned, unnamed) resume binding adopts the
+	// A sessionless (launch-owned, unnamed) resume binding adopts the
 	// first starting session it observes, even another one, as native's
 	// unnamed_managed branch does (provider_hook_command.rs:2545-2590,
 	// launch_observations.rs:283-306); a keyed binding refuses a startup of
@@ -460,7 +460,7 @@ func TestLateClaudeStartupAdoptsOnlyExactAdmittedSession(t *testing.T) {
 				func(o *ports.LaunchActivityObservation) { o.Expected.ID = bindingID2 },
 				func(o *ports.LaunchActivityObservation) { o.Owner.StartIdentity = "reused-owner" },
 				func(o *ports.LaunchActivityObservation) { o.Runtime.StartIdentity = "reused-runtime" },
-				// GO2-23: native continue_awaiting_session (provider_hook_command.rs
+				// Native continue_awaiting_session (provider_hook_command.rs
 				// :2175-2246) reads no launch row, so an observation outside the
 				// row's window is not refused for a sessionless binding.
 			} {
@@ -468,7 +468,7 @@ func TestLateClaudeStartupAdoptsOnlyExactAdmittedSession(t *testing.T) {
 				alter(&wrong)
 				observe(wrong, false)
 			}
-			// GO2-23: native continue_awaiting_session fences the preferences it
+			// Native continue_awaiting_session fences the preferences it
 			// captured within the same hook run, not the launch's, so a
 			// preference change since the launch does not refuse the session.
 			observe(observation, true)

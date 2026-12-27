@@ -107,7 +107,7 @@ func run() error {
 			if err := json.Unmarshal([]byte(scope), &change); err != nil {
 				return err
 			}
-			// Both builds write native's HookLaunch (GO2-25).
+			// Both builds write native's HookLaunch.
 			if change["owner_start"] == nil {
 				return fmt.Errorf("expected native HookLaunch owner coordinates")
 			}

@@ -21,7 +21,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// GO2-23: a Codex resume of thread 1 whose SessionStart(resume) hook names
+// A Codex resume of thread 1 whose SessionStart(resume) hook names
 // thread 2. Go and native must end with the same remembered thread and the
 // same binding session.
 func TestCodexResumeHookForAnotherThreadMatchesNative(t *testing.T) {
@@ -144,7 +144,7 @@ IFS= read -r keep
 		t.Fatal(err)
 	}
 	poll("resumed codex ready", exists(filepath.Join(codexDir, "provider-ready")))
-	// GO2-24: a hook whose captured binding is overtaken by the admission is
+	// A hook whose captured binding is overtaken by the admission is
 	// refused, so the step follows the visible admission.
 	poll("resumed codex admitted", func() bool { return resumedWorkerRunning(t, ctx, root) })
 	send("resume")
@@ -285,7 +285,7 @@ IFS= read -r keep
 	for _, name := range []string{"ready", "argv", "startup"} {
 		_ = os.Remove(filepath.Join(claudeDir, name))
 	}
-	// Resume S; after the visible admission (GO2-24) its startup names another session.
+	// Resume S; after the visible admission its startup names another session.
 	if err := os.WriteFile(steps+".go-resume", nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

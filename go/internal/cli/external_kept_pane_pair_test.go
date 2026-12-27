@@ -36,9 +36,8 @@ import (
 // the snapshot that really has no pane, where the detach must happen.
 //
 // The fixture answers a capture, so a check of such a pane is compared end
-// to end. A driver that declares no capture op is another difference (Go
-// refuses before it starts the driver, native starts it): an open PORTING
-// line with both sentences, and its own pair when it is ported.
+// to end. TestCheckOfADriverWithoutACaptureOpMatchesNative covers a driver that
+// declares no capture op.
 //
 // The world has no tmux: a fixture driver script, a sleeper as the host's
 // server, and a pane pid that no process holds.

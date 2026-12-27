@@ -1543,7 +1543,7 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		reentry = []string{"run", "--host", "pty", "--channel", "--save", "--", "Member", provider}
 	}
 	if launch == "bare" {
-		// CLI-26: a bare registered provider (the fake named codex on PATH).
+		// A bare registered provider (the fake named codex on PATH).
 		reentry = []string{"run", "--host", "pty", "--save", "--", "codex"}
 	}
 	if launch == "run detached" || launch == "resume detached" {
@@ -1717,7 +1717,7 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		recipient := "Member"
 		unbound := strings.HasSuffix(talker, "unbound-")
 		if strings.HasSuffix(talker, "direct-") || unbound {
-			// A built-in pane ID addresses its live bound member (CLI-14).
+			// A built-in pane ID addresses its live bound member.
 			recipient = entry.binding.PaneID
 		}
 		if unbound {
@@ -2089,7 +2089,7 @@ func verifyPTYSendNow(t *testing.T, ctx context.Context, store *storage.Storage,
 	}
 }
 
-// CLI-14: talk to a member on the built-in terminal routes through the
+// Talk to a member on the built-in terminal routes through the
 // binding's host (native delivery.rs send_messages with Host::for_server),
 // keeps the durable receipt, and preserves the request bytes on screen.
 func verifyPTYTalk(t *testing.T, ctx context.Context, store *storage.Storage, supervisor *exec.Cmd, bin, recipient string,
@@ -2158,7 +2158,7 @@ func verifyPTYTalk(t *testing.T, ctx context.Context, store *storage.Storage, su
 	check(bin, "private built-in talk")
 }
 
-// CLI-14: check reads a built-in member by name and by its pty_ pane ID like
+// Check reads a built-in member by name and by its pty_ pane ID like
 // native check_command.rs (target.rs resolve, then host/pty.rs capture: one
 // Capture and the last lines of the screen), and a missing pty_ pane is
 // PANE_NOT_FOUND. The native case runs native check on the same kind of
@@ -2214,7 +2214,7 @@ func verifyPTYCheck(t *testing.T, ctx context.Context, supervisor *exec.Cmd, exe
 		strings.TrimSpace(string(out)) != want {
 		t.Fatalf("%s check missing pty pane = %d %s, want %s", executable, status, out, want)
 	}
-	// CLI-14: a pinned capture of the member (native target.rs
+	// A pinned capture of the member (native target.rs
 	// resolve_capture), then a pin to another name.
 	status, out = run("check", string(identity.ID), "--expect-name", "Member", "--lines", "3", "--capture-only", "--json")
 	if status != 0 || !strings.Contains(string(out), `"target":"`+string(identity.ID)+`","pane":"`+binding.PaneID+`"`) ||
@@ -2249,7 +2249,7 @@ func verifyPTYCheck(t *testing.T, ctx context.Context, supervisor *exec.Cmd, exe
 			}
 			return strings.Count(string(data), message), err
 		})
-	// CLI-14: a live supervisor whose marker no longer names the member is
+	// A live supervisor whose marker no longer names the member is
 	// not active, but its terminal still runs: the binding stays, and the
 	// answer names both ways out (#8844).
 	// The marker is cleared through native conditional_clear on the member.

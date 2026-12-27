@@ -162,7 +162,7 @@ func logPiSessionTimeout(t *testing.T, ctx context.Context, store *storage.Stora
 	t.Logf("Pi session timeout: supervisor stderr:\n%s", diagnostic)
 }
 
-// CLI-02: native deliver_released reserves the enrolled Pi binding's receipt
+// Native deliver_released reserves the enrolled Pi binding's receipt
 // window, then pi::send hands the original request to the channel extension.
 // Go and native send-now each deliver one request into the same Go-launched
 // Pi enrollment, through Pi's sendUserMessage and never the pane.

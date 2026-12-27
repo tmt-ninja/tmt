@@ -28,7 +28,7 @@ func TestNativeFormattedScreen(t *testing.T) {
 // The native oracle panics in Screen::text when a width shrink leaves half a
 // wide cell at the last column and another character overwrites that column.
 func TestExpectedDivergenceOverwritingClippedWideCell(t *testing.T) {
-	// NOT PORTED (#6938) GO2-19: Keep the Go terminal live on the native panic.
+	// Go keeps the terminal live where native panics.
 	screen := parseScreen(t, "2 8 1b5b313b3748e7958c 2,7 1b5b313b374878")
 	cell, _ := screen.Cell(0, 6)
 	row, col := screen.Cursor()

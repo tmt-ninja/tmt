@@ -68,8 +68,7 @@ func TestRecipientEndpointFailureIsNativeRecipientFailure(t *testing.T) {
 				Message:    "Driver fixture: External command failed: Timeout",
 				Suggestion: "Restore access to the fixture server at '/private/tmp/fixture.sock' and retry this command."}},
 		// Go's own sentence, in no native source: an external error that is
-		// not a driver's (a pane outside the requested scope; open in
-		// PORTING, the endpoint sentence).
+		// not a driver's (a pane outside the requested scope).
 		{"external endpoint", external, errors.New("driver failed"), &output.Failure{Code: "RECONCILIATION_FAILED", Status: 1,
 			Message:    "Could not verify the recipient's tmux endpoint.",
 			Suggestion: "Restore access to the fixture server at '/private/tmp/fixture.sock' and retry this command."}},

@@ -577,7 +577,7 @@ func testOwnedAgyActivityFence(t *testing.T, store *Storage, target func() ports
 	// Native observe_bound_main_event_with (provider_hook_command.rs:2553-2760)
 	// never compares launch_owner: an unscoped callback from the exact runtime
 	// and session is admitted while the owner is retained. The built-in host
-	// keeps its exact-owner scope until it is paired (CLI-29g).
+	// keeps its exact-owner scope until it is paired.
 	unscoped := valid
 	unscoped.Target, unscoped.Owner, unscoped.Invocation = target(), nil, valid.Invocation+1
 	unscoped.ObservedAtMs += 2

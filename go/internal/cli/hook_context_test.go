@@ -1961,7 +1961,7 @@ func independentContextRow(t *testing.T, ctx context.Context, database string, i
 	return row
 }
 
-// GO2-22: native hook_protocol::encode_context and
+// Native hook_protocol::encode_context and
 // context_command::render_verified. A managed Claude SessionStart prints the
 // verified identity context on Go and native alike.
 func TestClaudeSessionStartContextMatchesNative(t *testing.T) {
@@ -2082,7 +2082,7 @@ func wantWorkerStartContext(t *testing.T, id core.IdentityID, compacted bool) st
 	return `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":` + string(encoded) + `}}`
 }
 
-// GO2-22: an embedded managed Codex start, resume and compaction print native
+// An embedded managed Codex start, resume and compaction print native
 // SessionStart context, with the notes reminder after compaction.
 func TestCodexSessionStartContextMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
@@ -2172,7 +2172,7 @@ IFS= read -r keep
 	return outputs
 }
 
-// GO2-22: a starting callback from an unmarked pane with no stored binding,
+// A starting callback from an unmarked pane with no stored binding,
 // outside any provider process, prints the same stdout as native for each
 // provider (native resolves no caller here, so no unbound hint is printed).
 // Callback stderr diagnostics are logged, not compared.
@@ -2264,7 +2264,7 @@ func waitPrivateLaunchSettled(t *testing.T, exitFile string, root home.Root) {
 	}
 }
 
-// GO2-22: native provider_hook_command.rs Caller::Unbound{marked: false}. A
+// Native provider_hook_command.rs Caller::Unbound{marked: false}. A
 // provider started by hand in an unmarked private pane with no stored binding
 // sends SessionStart through `__hook` as its child; the hook observes that
 // provider caller and prints context_command::unbound_text.

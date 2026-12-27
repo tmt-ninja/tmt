@@ -173,7 +173,7 @@ IFS= read -r keep
 		server.Run("send-keys", "-t", pane.PaneID, "Enter")
 		want := tc.diagnostic
 		if want == "" && tc.state == "running" {
-			// A committed start prints native SessionStart context (GO2-22).
+			// A committed start prints native SessionStart context.
 			want = wantWorkerStartContext(t, worker, tc.transition == "compacted")
 			// The announcement was not acknowledged in X, and Stop must not
 			// consume its revision. The answered request no longer counts.

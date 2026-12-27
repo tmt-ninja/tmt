@@ -612,10 +612,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "__digest-hook":
 		return app.runDigestHook(ctx, root, invocation, stdout, stderr)
 	}
-	// NOT PORTED (CLI-24,
-	// CLI-30, CLI-31, CLI-32, CLI-33, CLI-34, CLI-35, CLI-36, CLI-37, CLI-38,
-	// CLI-39, CLI-41, CLI-42, CLI-47, CLI-48, CLI-49):
-	// Remaining public commands and internal entry points.
+	// A path the grammar accepts but no case above runs.
 	failure := &output.Failure{
 		Code: "NOT_PORTED", Message: fmt.Sprintf("Command '%s' is not yet ported.", strings.Join(invocation.path, " ")), Status: 2,
 	}

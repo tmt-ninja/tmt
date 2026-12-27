@@ -666,8 +666,8 @@ func TestAgyExternalStopCaptureRequiresUnownedBinding(t *testing.T) {
 	refresh()
 	before = noticeChanges(t, store)
 	// Native observe_bound_main_event_with (provider_hook_command.rs:2553-2760)
-	// never compares launch_owner: the unscoped external Stop still prepares while the owner is retained
-	// (CLI-29g). External callbacks carry no launch scope, so a scoped owner
+	// never compares launch_owner: the unscoped external Stop still prepares while the owner is retained.
+	// External callbacks carry no launch scope, so a scoped owner
 	// still refuses.
 	input.Owner = core.ProcessIncarnation{}
 	if event, err := store.PrepareHookCapture(ctx, input); err != nil || event == nil || event.Capture == nil {
@@ -737,7 +737,7 @@ func TestAgyStopCaptureRequiresExactSelection(t *testing.T) {
 	valid.Expected.Session.LaunchOwner = &core.ProcessIncarnation{PID: 99, StartIdentity: "agy-owner"}
 	// Native observe_bound_main_event_with (provider_hook_command.rs:2553-2760)
 	// never compares launch_owner: an unscoped Stop from the exact runtime and
-	// session prepares on a binding that retains its owner (CLI-29g).
+	// session prepares on a binding that retains its owner.
 	if event, err := store.PrepareHookCapture(ctx, valid); err != nil || event == nil || event.Capture == nil {
 		t.Fatalf("zero owner on an owned tmux Agy binding = %+v, %v", event, err)
 	}

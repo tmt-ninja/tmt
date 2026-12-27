@@ -127,9 +127,8 @@ func builtinClaudeHooksOutcome(t *testing.T, ctx context.Context, runtimeName, e
 	}
 	// The member is closed after its program ends: native through rm
 	// --force, Go through the API stop's verified close of the ended binding
-	// until Go's rm closes a kept built-in terminal (PORTING: "tmt rm NAME
-	// --force on an ended built-in member"); then both use rm --force. Not a
-	// compared row. Leaks fail with the PID.
+	// until Go's rm closes a kept built-in terminal; then both use rm --force.
+	// Not a compared row. Leaks fail with the PID.
 	closeMember := func(ctx context.Context) {
 		if runtimeName != "go" {
 			cmd := exec.CommandContext(ctx, executable, "rm", "Member", "--force")

@@ -22,7 +22,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// CLI-24: channel inspect names the enrollment of a member bound on an
+// Channel inspect names the enrollment of a member bound on an
 // external host through its approved driver (native channel_command.rs
 // binding -> target.rs resolve_identity), and refuses with native
 // recipient_failure while the driver is not approved. Text in the host's

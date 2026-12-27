@@ -11,8 +11,8 @@ import (
 )
 
 // TestBuiltInMemberPaneNameWhoamiUnbindMatchesNative pins native
-// binding_command.rs run_with for a caller in a built-in member's own pane
-// (CLI-29b2): name, whoami and unbind take the pty host (select_caller with
+// binding_command.rs run_with for a caller in a built-in member's own pane:
+// name, whoami and unbind take the pty host (select_caller with
 // TMT_PTY_PANE and no tmux locator), whose supervisor authenticates the
 // caller. Worker starts with run --host pty; once run has confirmed the
 // launch its shell runs whoami, unbind, whoami, name Helper and whoami.

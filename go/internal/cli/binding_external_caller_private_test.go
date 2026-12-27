@@ -17,7 +17,7 @@ import (
 
 // TestExternalCallerNameWhoamiUnbindMatchesNative pins native
 // binding_command.rs run_with for a caller in an approved external host's
-// pane (CLI-25): name, whoami and unbind take the caller's host
+// pane: name, whoami and unbind take the caller's host
 // (caller_context::required_host), not tmux. The herdr fixture pane's shell
 // is this test process, an ancestor of every command it runs; no tmux
 // server is involved.

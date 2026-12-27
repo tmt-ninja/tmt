@@ -251,7 +251,7 @@ func withSkillInstallLock(global string, work func(*os.Root, *os.File) error) (e
 	if !info.Mode().IsRegular() {
 		return errors.New(refusal + "Publication lock is not a regular file.")
 	}
-	// Go only: native has no owner check (PORTING CLI-37).
+	// Go only: native has no owner check.
 	if !sys.FileOwnedByEffectiveUser(info) {
 		return errors.New("Invalid skill installation lock.")
 	}
@@ -360,7 +360,7 @@ func containsPath(parent, path string) bool {
 // something else. The merged build publishes over it like native files.rs
 // replace_link, in install and in refresh (owner decision 2026-12-05, merged
 // build only). The standalone flavor and the trial, which runs on the real
-// root before the merge, preserve it and report it (PORTING CLI-37).
+// root before the merge, preserve it and report it.
 func replacesOccupiedSkillTargets() bool {
 	return flavor.NativeCompatible && !flavor.Trial
 }

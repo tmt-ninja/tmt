@@ -255,7 +255,7 @@ func localNativeArchiveMetadata(body []byte, packageName, name, target string) (
 	}
 	var manifest jsontext.Value
 	if err := json.Unmarshal(body, &manifest, allowDuplicates); err != nil {
-		// Go only: native passes serde_json's own error on (PORTING).
+		// Go only: native passes serde_json's own error on.
 		return "", "", nil, errors.New("Invalid native release manifest.")
 	}
 	entry := member(member(manifest, "artifacts"), name)

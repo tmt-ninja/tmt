@@ -8,7 +8,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
-// GO1-15 5b: native talk_command/preparation.rs:99-143. A switch handoff is
+// Native talk_command/preparation.rs:99-143. A switch handoff is
 // sent only while the recipient's stored attachment is the one it was written
 // for and the launcher's time budget lasts; otherwise nothing is enqueued.
 func TestTalkHandoffRechecksAttachmentAndDeadlineLikeNative(t *testing.T) {

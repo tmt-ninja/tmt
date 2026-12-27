@@ -24,7 +24,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// builtinAPIWorld is CLI-30 batch 2's built-in host: each runtime's own
+// builtinAPIWorld is the built-in host of the API rows: each runtime's own
 // `__pty-serve` supervisor runs `run --host pty --save Member` with a
 // fixture program that ends when the test creates its gate file. There is
 // no tmux at all: TMUX and TMUX_PANE are cleared and PATH is private.
@@ -315,8 +315,8 @@ func (w *builtinAPIWorld) api(operation, input string) (int, string) {
 	return res.ExitCode, strings.TrimSpace(string(res.Stdout)) + "|" + string(res.Stderr)
 }
 
-// TestAPIBuiltinMemberResumeAndRelaunchMatchNativeBytes is CLI-30 batch 2's
-// built-in slice, live rows: terminal.stream and terminal.resume on a live
+// TestAPIBuiltinMemberResumeAndRelaunchMatchNativeBytes holds the
+// live built-in rows: terminal.stream and terminal.resume on a live
 // built-in member, terminal.relaunch refused while its program runs, then,
 // once the program ended, terminal.relaunch of a shell and a re-read.
 func TestAPIBuiltinMemberResumeAndRelaunchMatchNativeBytes(t *testing.T) {

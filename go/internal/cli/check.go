@@ -213,9 +213,8 @@ func (app application) checkTmuxMember(ctx context.Context, root home.Root, targ
 // recorded tmux server, as native's current_snapshot: the scoped listing
 // that tells a pane that is not listed (Live without it) from a command
 // that failed (the error, whatever became of the socket or the server
-// process) and from rows it could not read (Unknown or Dead, an open
-// PORTING line). Without a tmux client, a selector's own pane probe stands
-// in.
+// process) and from rows it could not read (Unknown or Dead). Without a
+// tmux client, a selector's own pane probe stands in.
 func (app application) checkListing(ctx context.Context, binding core.Binding, pane ports.PaneRef) (core.EndpointProbe, error) {
 	if app.tmux == nil {
 		if app.caller.probe == nil {
@@ -659,7 +658,8 @@ func (app application) checkExternalMember(ctx context.Context, root home.Root, 
 // checkExternalTarget is native check_command.rs for a target in an approved
 // external host's syntax: target.rs resolve (shared with channel and talk),
 // then Host::capture of the resolved pane.
-// NOT PORTED (CLI-14): digest flush_idle for an active member's pane.
+// Unlike native (digest flush_idle), it does not first flush held Digest work
+// for an active member's pane.
 func (app application) checkExternalTarget(ctx context.Context, root home.Root, approvals host.ExternalApprovals,
 	name, target string, lines uint64,
 ) output.Report {

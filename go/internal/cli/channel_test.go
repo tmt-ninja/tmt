@@ -98,7 +98,7 @@ func TestChannelInspectAndRecoverExactAbandonedGeneration(t *testing.T) {
 	}
 }
 
-// CLI-23: native PiChannel inspect and recover are ClaudeChannel's on
+// Native PiChannel inspect and recover are ClaudeChannel's on
 // channels/pi. Go and native read and recover the same Pi record alike.
 func TestChannelInspectAndRecoverAPiEnrollment(t *testing.T) {
 	root := privateChannelRoot(t)

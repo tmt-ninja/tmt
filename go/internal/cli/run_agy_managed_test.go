@@ -64,7 +64,7 @@ func TestManagedAgyPostToolUseNotWaitingMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"tool not waiting"})
 }
 
-// Native provider_hook_command.rs observe (CLI-29e): an activity event with
+// Native provider_hook_command.rs observe: an activity event with
 // no decodable activity notes activity_missing; a payload no decoder accepts
 // notes refused:<event> and fails with worker_error.
 func TestManagedAgyUndecodedEventsMatchNative(t *testing.T) {
@@ -628,7 +628,7 @@ func checkAgyExternalActivity(t *testing.T, ctx context.Context, root home.Root,
 			} else {
 				all.WriteString(agyToolEvidence(t, ctx, db, false, run, write))
 			}
-			// CLI-29g: an unscoped callback from the exact runtime and session
+			// An unscoped callback from the exact runtime and session
 			// while the binding retains a launch owner. Native's
 			// observe_bound_main_event_with never compares launch_owner; both
 			// arms record their outcome and the caller compares them.
@@ -985,7 +985,7 @@ func checkExternalAgyStop(t *testing.T, ctx context.Context, root home.Root, bin
 		}
 		evidence.WriteString(got + "\n")
 	}
-	// CLI-29g: an unscoped Stop from the exact runtime and session while the
+	// An unscoped Stop from the exact runtime and session while the
 	// binding retains a launch owner. Both arms record their outcome.
 	begin()
 	write("UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='fake-owner' WHERE id=?", binding.ID)
@@ -3316,7 +3316,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		return value
 	}
 	// The executed binary, never the env name: in the nativecompat build Go's
-	// hook launch env is native's TMT_LAUNCH_OBSERVATION too (GO2-25).
+	// hook launch env is native's TMT_LAUNCH_OBSERVATION too.
 	snapshot := func() string {
 		t.Helper()
 		var rows string

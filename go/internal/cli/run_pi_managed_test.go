@@ -29,7 +29,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// GO1-46: native run_command/admission.rs::admit_foreground and
+// Native run_command/admission.rs::admit_foreground and
 // session_learning.rs on an explicit managed tmux Pi launch. Go and native
 // each refuse a forged launcher, learn the exact late startup, report Idle
 // only for a launch without an initial prompt, and end on exit.
@@ -196,7 +196,7 @@ func waitForManagedPi(t *testing.T, ctx context.Context, ready func() bool) {
 	}
 }
 
-// GO1-47: native PiObservation::propose and BindingSessionState::admit. After
+// Native PiObservation::propose and BindingSessionState::admit. After
 // a managed Pi launch ends, an independent Pi started by hand in the same pane
 // replaces the gone incumbent: the binding runs the new process and session,
 // and the launch owner is cleared. Go and native agree.
@@ -608,7 +608,7 @@ IFS= read -r keep`
 	return result
 }
 
-// GO1-48: native Pi UI activity (Activity::observe, after_activity) and
+// Native Pi UI activity (Activity::observe, after_activity) and
 // before-agent prompt admission (commit_main_event_turn_with, confirm_by_prompt,
 // the keep reservation with the configured person). An independent Pi sends
 // the same events to Go and native; after each, the activity state, observed
@@ -654,7 +654,7 @@ func TestIndependentPiPromptAndActivityMatchNative(t *testing.T) {
 			t.Logf("%s[%d] %s", name, i, line)
 		}
 	}
-	// GO2-22: the independent startup prints native SessionStart identity context.
+	// The independent startup prints native SessionStart identity context.
 	if !strings.Contains(traces["go"][0], "hookSpecificOutput") || !strings.Contains(traces["go"][0], "SessionStart") ||
 		!strings.Contains(traces["go"][0], "TMT identity:") {
 		t.Fatalf("Go startup printed no SessionStart context: %s", traces["go"][0])
@@ -744,7 +744,7 @@ func piPromptSnapshot(t *testing.T, ctx context.Context, root home.Root) string 
 	})
 }
 
-// GO1-49: native hook_queue/capture.rs prepare and ingest_hook_capture on
+// Native hook_queue/capture.rs prepare and ingest_hook_capture on
 // Pi agent_settled. An independent Pi settles a kept turn with final text, a
 // turn with its kept byte count, an aborted turn and a stale session; Go and
 // native agree on activity, batches, capture entries and kept finals.

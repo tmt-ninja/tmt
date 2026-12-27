@@ -3035,7 +3035,6 @@ describe('Pages real-binary acceptance selection', () => {
         'contracts/extension-api.md',
         'contracts/request-response-v1.md',
         'extensions/tmt-digest/contracts/digest-v1.md',
-        'go/PORTING.md',
         'go/README.md',
         'go/internal/adapters/api/ops_kept_replies.go',
         'go/internal/adapters/api/ops_kept_replies_test.go',
@@ -7398,14 +7397,14 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
       'tmt-remote',
       'driver-herdr',
     ]);
-    expect(released('go/PORTING.md', workspace)).toEqual([]);
+    expect(released('go/README.md', workspace)).toEqual([]);
     expect(released('go/test/fixtures/example/main.go', workspace)).toEqual([]);
     expect(released('go/internal/unused/main.go', workspace)).toEqual([]);
     // Outside the closure-only roots the CLI keeps its owned roots.
     expect(released('rust/Cargo.lock', workspace)).toContain('cli');
     expect(released('skills/tmt/SKILL.md', workspace)).toEqual(['cli']);
     // Callers without a workspace keep the owned roots, as before.
-    expect(released('go/PORTING.md')).toEqual(['cli']);
+    expect(released('go/README.md')).toEqual(['cli']);
     expect(released('rust/crates/tmt-core/src/lib.rs')).toEqual(['cli']);
     // A release workspace without the Go closure is refused rather than guessed.
     expect(() => released('go/VERSION', cargo)).toThrow('Missing the Go tmt closure of cli.');

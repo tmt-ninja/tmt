@@ -21,7 +21,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// GO2-21: native PiRuntime::resume and PiLifecycle::resume_settings. After a
+// Native PiRuntime::resume and PiLifecycle::resume_settings. After a
 // managed Pi launch reports its model and exits, `resume` relaunches Pi with
 // `--session <id>` and the concrete model only; a placeholder model is
 // omitted. Go and native pass the resumed Pi the same arguments. Without the

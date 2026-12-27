@@ -82,28 +82,29 @@ func load(t *testing.T) []file {
 
 func under(pkg, prefix string) bool { return pkg == prefix || strings.HasPrefix(pkg, prefix+"/") }
 
-func TestSQLiteOpenOptionsMatchPortingTable(t *testing.T) {
-	document, err := os.ReadFile(filepath.Join(moduleRoot(t), "PORTING.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	documented := make(map[string]string)
-	for _, line := range strings.Split(string(document), "\n") {
-		cells := strings.SplitN(strings.TrimSpace(line), " | ", 3)
-		if len(cells) != 3 || !strings.HasPrefix(cells[0], "| `") ||
-			!strings.Contains(cells[0], ".go:") {
-			continue
-		}
-		site := strings.Trim(strings.TrimPrefix(cells[0], "| "), "`")
-		if _, duplicate := documented[site]; duplicate {
-			t.Fatalf("duplicate SQLite open site %s in PORTING.md", site)
-		}
-		options := strings.Trim(cells[1], "`")
-		if options == "none" {
-			options = ""
-		}
-		documented[site] = options
-	}
+// sqliteOpenSites lists every SQLite open site of the storage adapters, as
+// file:function, with exactly the sqliteopen.Options it sets. Add a site or
+// change its options here together with the code.
+var sqliteOpenSites = map[string]string{
+	"codex_thread_index.go:ReadCodexThreadRollout": "NoFollow",
+	"compaction.go:compactionDSN":                  "NoCheckpointOnClose",
+	"compaction.go:trialCompactionDSN":             "NoFollow, NoCheckpointOnClose",
+	"database.go:openColabSQLite":                  "NoFollow",
+	"history.go:openHistorySQLite":                 "NoFollow",
+	"hook_capture_prepare.go:OpenExistingCapture":  "NoCheckpointOnClose",
+	"hook_capture_prepare.go:openHookFlusher":      "NoFollow",
+	"hook_capture_prepare.go:readCaptureSnapshot":  "",
+	"hook_queue.go:HookQueueHasPending":            "NoFollow",
+	"hook_queue_bootstrap.go:openHookSQLite":       "NoFollow",
+	"store.go:openPageStore":                       "NoFollow",
+	"store.go:openRemoteSQLite":                    "NoFollow",
+	"store.go:openSQLite":                          "NoCheckpointOnClose",
+	"trial_backup.go:validateTrialBackup":          "NoFollow",
+	"trial_open.go:configureTrialQueueDSN":         "NoFollow, NoCheckpointOnClose",
+	"trial_open.go:trialCoreDSN":                   "NoFollow, NoCheckpointOnClose",
+}
+
+func TestSQLiteOpenSitesAndOptions(t *testing.T) {
 	actual := make(map[string]string)
 	for _, file := range load(t) {
 		if file.test || !under(file.pkg, "internal/adapters/storage") {
@@ -115,8 +116,8 @@ func TestSQLiteOpenOptionsMatchPortingTable(t *testing.T) {
 			}
 		}
 	}
-	if len(documented) == 0 || !maps.Equal(actual, documented) {
-		t.Fatalf("SQLite open options differ from PORTING.md\ncode: %v\ntable: %v", actual, documented)
+	if !maps.Equal(actual, sqliteOpenSites) {
+		t.Fatalf("SQLite open options differ from sqliteOpenSites\ncode: %v\ntable: %v", actual, sqliteOpenSites)
 	}
 }
 

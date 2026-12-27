@@ -45,7 +45,7 @@ publish)
   marker=$(printf '%s' "$request" | sed -n 's/.*"marker":\({[^}]*}\).*/\1/p')
   case "$marker" in *'"bindingId":"'*'"'*) ;; *) exit 94 ;; esac
   if [ -f "$d/legacy" ]; then
-    # CLI-29b1: a driver without conditionalPublish takes no expected
+    # A driver without conditionalPublish takes no expected
     # binding and publishes unconditionally (native session.rs:675).
     case "$request" in
       *'"expectedBindingId"'*) printf '%s\n' '{"error":{"code":"invalid_request","message":"legacy fixture got an expected binding"}}'; exit ;;
@@ -107,7 +107,7 @@ func TestHerdrFixtureKeepsMarkerOnIncompleteRefresh(t *testing.T) {
 }
 
 // TestRunInHerdrPaneMatchesNative pins native run_observed for a caller in
-// an approved herdr pane (CLI-25 slice 2): run --host herdr binds the
+// an approved herdr pane: run --host herdr binds the
 // caller's pane through the host's conditional publication, launches the
 // agent in the foreground and ends it when the agent exits. The herdr host
 // is a fake approved driver over a private tmux pane; no real herdr runs.
@@ -181,7 +181,7 @@ type herdrLaunch struct {
 var herdrClaudeLaunch = herdrLaunch{argv: "Member claude", started: "claude", running: true}
 
 // TestRunPiInHerdrPaneMatchesNative pins a managed Pi run in an approved
-// herdr pane (CLI-25/27): native run_observed binds the caller's pane and
+// herdr pane: native run_observed binds the caller's pane and
 // admits the launched Pi; its callbacks observe the caller through the
 // herdr host (for_verified_caller), so a forged-owner start is refused, the
 // real startup records the session, and a prompt and its settled turn end
@@ -219,7 +219,7 @@ func TestRunPiInHerdrPaneMatchesNative(t *testing.T) {
 }
 
 // TestRunCodexInHerdrPaneMatchesNative pins a managed Codex run in an
-// approved herdr pane (CLI-25/27): native run_observed binds the caller's
+// approved herdr pane: native run_observed binds the caller's
 // pane and admits the launched Codex with its embedded observers; its
 // callbacks observe the caller through the herdr host (for_verified_caller).
 // The start, one prompt and its Stop are answered with the
@@ -264,7 +264,7 @@ func TestRunCodexInHerdrPaneMatchesNative(t *testing.T) {
 }
 
 // TestRunAgyInHerdrPaneMatchesNative pins a managed Antigravity run in an
-// approved herdr pane (CLI-25/27): native prepares the launch with no host
+// approved herdr pane: native prepares the launch with no host
 // gate (drivers/agy.rs prepare_launch), binds the caller's pane and admits
 // the launched Agy; its callbacks observe the caller through the herdr
 // host. A forged-scope start, the startup, one prompt and its Stop are
@@ -461,7 +461,7 @@ func herdrDigestRow(t *testing.T, ctx context.Context, db *sql.DB, query string)
 }
 
 // TestRunPlainProgramInHerdrPaneMatchesNative pins native run_observed for a
-// plain program in an approved herdr pane (CLI-25 L1): the same bind and
+// plain program in an approved herdr pane: the same bind and
 // foreground as an agent, with a plain admission (run.rs). A long-lived
 // program runs until it reads a line; one that exits during startup keeps
 // its status and ends the binding.
