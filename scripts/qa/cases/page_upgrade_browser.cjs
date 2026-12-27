@@ -275,6 +275,39 @@ const steps = {
     await status.waitFor({ timeout: 30_000 });
     return { state: await status.getAttribute('data-state') };
   },
+  async phonePanel({address,words,draft,shots}) {
+    const {context,page}=devices.phone;
+    const control=await context.newPage();
+    const result={};
+    async function record(tab,name,open) {
+      const text=tab.getByText(words,{exact:true}).first();
+      await text.waitFor({state:'visible'});
+      await settle(tab);
+      const panel=tab.getByTestId('chat-panel');
+      const visible=await panel.isVisible();
+      result[name]={visible,remembered:await tab.evaluate(()=>sessionStorage.getItem('tmt:colab:side-panel'))};
+      await tab.screenshot({path:shots+'/phone-'+name+'.png',animations:'disabled'});
+      expect(visible).toBe(open);
+      if (!open) await text.click({trial:true,timeout:6000});
+    }
+    try {
+      await control.goto(address);
+      await record(control,'never-opened',false);
+      await page.goto(address);
+      await record(page,'closed-draft',false);
+      await chat(page);
+      await expect.poll(()=>written(page)).toContain(draft);
+      await page.reload();
+      await expect.poll(()=>written(page)).toContain(draft);
+      await record(page,'open-draft',true);
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('chat-panel')).toBeHidden();
+      await page.reload();
+      await record(page,'closed-again',false);
+      return {ok:true,result};
+    } catch(e) {return {ok:false,result,error:String(e).slice(0,400)};}
+    finally {await control.close();}
+  },
   async dismiss({device}) {
     const {page}=devices[device];
     await page.keyboard.press('Escape');

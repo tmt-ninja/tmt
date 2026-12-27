@@ -496,6 +496,9 @@ def page820(w):
                 for prefix in ['/page/','/colab/p/','/p/']:
                     seen = browser('visit',device=device,address=origin+prefix+topic,theme=theme,words='Only inside 820',shot=f'{shots}/{device}-{theme}-topic.png' if prefix=='/colab/p/' else None)
                     w.check(seen.get('ok') and seen.get('path')=='/page/'+topic and 'Budget 820' in seen.get('body','') and 'Outside this topic' not in seen['body'] and 'Next section 820' not in seen['body'],f'{device} {theme} {prefix} topic opens alone',seen.get('error'))
+        result=browser('phonePanel',address=origin+'/p/'+made['workNumber'],words='Written by retained 817',draft=f'{DRAFT} phone',shots=shots)
+        print('Phone panel control',result,flush=True)
+        w.check(result.get('ok'),'Chat follows explicit choice only',result.get('error'))
         verify = install_herdr(w)
         require_mix(w,expected)
         verify()
