@@ -6,19 +6,19 @@ The rules of the skill entry (`{{binary}} learn --skill`) still apply.
 ### Provider setup and usage
 
 `{{binary}} setup` shows detected agents and four official extensions: ops, digest,
-remote and colab, all selected by default with their bundled skills. In an
+remote and page, all selected by default with their bundled skills. In an
 interactive terminal, use ↑/↓ and space to select extensions, then Enter to
-review one approval for the complete plan. Colab needs Remote: selecting Colab
-selects Remote visibly; unchecking Remote also unchecks Colab. Without a terminal
+review one approval for the complete plan. Pages needs Remote: selecting Pages
+selects Remote visibly; unchecking Remote also unchecks Pages. Without a terminal
 or with `--json`, setup never prompts; user-authorized `--yes` applies the four
 defaults. Declining changes nothing. Healthy extensions are kept without an
 upgrade; missing bundled skills are retried from the verified active release.
 Independent items continue after a failure; completed work stays installed and
-`{{binary}} setup --yes` retries missing work. A failed Remote installation skips Colab.
+`{{binary}} setup --yes` retries missing work. A failed Remote installation skips Pages.
 JSON adds per-extension outcomes and a nonzero exit for incomplete setup.
 Interrupting installation stops later items, keeps completed work and exits 130.
 For read-only installation facts, use `{{binary}} extension ls --json`: its four official
-rows include installed state, active version, `missing` and `dependencies` (Colab
+rows include installed state, active version, `missing` and `dependencies` (Pages
 needs Remote). An unhealthy installation has recovery diagnostics; it is not
 reported as missing. Listing never installs or starts a service.
 Claude uses a nonempty `CLAUDE_CONFIG_DIR` for settings and skills, otherwise
