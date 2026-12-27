@@ -69,6 +69,9 @@ func (row extensionListRow) MarshalJSON() ([]byte, error) {
 	if row.Update != "" {
 		document.put("update", row.Update)
 	}
+	if row.Status == "" && row.Hint != "" {
+		document.put("hint", row.Hint)
+	}
 	partial := row.Status == "partiallyRemoved"
 	if partial {
 		document.put("status", row.Status).put("hint", row.Hint)
@@ -202,6 +205,10 @@ func readExtensionListing(ctx context.Context, prefix, prefixArg, searchPath, ag
 			Missing: installation.Missing, Version: installation.Version, Channel: installation.Channel, Pinned: installation.Pinned,
 			Dependencies: append([]string{}, product.dependencies...), Commands: []string{command},
 			ShadowedBy: extensionShadows(command, path, searchPath), Status: installation.Status, Detail: installation.Detail, CLI: installation.CLI,
+		}
+		if name == "colab" && row.Pinned != nil {
+			row.Hint = pageReplacementHint(prefix)
+			row.notes = append(row.notes, row.Hint)
 		}
 		for _, use := range installation.Uses {
 			row.Uses = append(row.Uses, use.ExtensionUseFacts)

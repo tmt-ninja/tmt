@@ -910,7 +910,7 @@ async function automaticPairingPage(link: string, lifetime: AbortController): Pr
       target.startsWith('/p/') ||
       target.startsWith('/read/')
     )
-      openCommand = 'tmt colab open';
+      openCommand = 'tmt page open';
     const record = await existingPairing(lifetime.signal);
     enrollmentAllowed = record === undefined;
     lifetime.signal.throwIfAborted();

@@ -419,7 +419,7 @@ function card(
       retry: true,
       text:
         title === 'Work'
-          ? 'Work is not running on your machine. Run tmt colab serve there.'
+          ? 'Work is not running on your machine. Run tmt page serve there.'
           : `${title} is not available from its extension. Start or update it on your machine.`,
       status: `Waiting for ${title} to start. Trying again…`,
       link: undefined,

@@ -1,5 +1,5 @@
 import { inShell } from './entry.js';
-import { pageSelector, shortLocation, shortLocationPrefix } from './short-links.js';
+import { pageSelector, shortLocation, shortLocationPrefix, topicSelector } from './short-links.js';
 
 /**
  * A small, safe Markdown subset for comment and Chat bodies (#4112). The parser outputs a tree, never
@@ -60,9 +60,12 @@ export type HrefKind =
   | { kind: 'outside'; href: string }
   | { kind: 'none' };
 
-/** An authored link's selector in any letter case: an ID prefix, or a work number. */
-const linkSelector = (value: string | undefined) =>
-  value === undefined ? undefined : pageSelector(value.toLowerCase());
+/** An authored link's selector in any letter case: an ID prefix, a work number, or inside the app a
+ * topic's code. */
+const linkSelector = (value: string | undefined, shell: boolean) =>
+  value === undefined
+    ? undefined
+    : (pageSelector(value.toLowerCase()) ?? (shell ? topicSelector(value) : undefined));
 
 export function classifyHref(raw: string, origin: string, shell = inShell()): HrefKind {
   if (raw.length === 0 || raw.length > MAX_HREF) return { kind: 'none' };
@@ -73,7 +76,7 @@ export function classifyHref(raw: string, origin: string, shell = inShell()): Hr
   // short location.
   const relative = /^(\/(?:page|(?:colab\/)?p)\/[0-9A-Za-z-]+)(#[A-Za-z0-9_-]{1,64})?$/.exec(raw);
   if (relative) {
-    const prefix = linkSelector(shortLocationPrefix(relative[1], shell));
+    const prefix = linkSelector(shortLocationPrefix(relative[1], shell), shell);
     return prefix
       ? { kind: 'page', href: `${shortLocation(prefix)}${relative[2] ?? ''}` }
       : { kind: 'none' };
@@ -86,7 +89,7 @@ export function classifyHref(raw: string, origin: string, shell = inShell()): Hr
     return { kind: 'none' };
   }
   if (url.username || url.password) return { kind: 'none' };
-  const same = linkSelector(shortLocationPrefix(url.pathname, shell));
+  const same = linkSelector(shortLocationPrefix(url.pathname, shell), shell);
   if (url.origin === origin && same)
     return { kind: 'page', href: `${shortLocation(same)}${url.hash}` };
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);

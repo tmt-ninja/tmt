@@ -67,6 +67,7 @@ type Codex struct {
 	effort    string
 	asked     uint64 // counts the questions, for Codex uses its own IDs again
 	questions map[string]*codexQuestion
+	reviewer  string
 	// changes are those of running work, as far as they can be shown whole.
 	changes map[string][]core.FormFileChange
 }
@@ -186,6 +187,7 @@ func (c *Codex) produce() bool {
 }
 
 type codexSettings struct {
+	reviewer string
 	Sandbox  string          `json:"sandbox_mode"`
 	Approval json.RawMessage `json:"approval_policy"`
 	codexProjects
@@ -203,15 +205,18 @@ var trustLayers = []string{"user", "system", "mdm", "enterpriseManaged"}
 
 // settings reads what Codex has on record for a folder, and writes nothing.
 // Trust counts only when it is on record and nothing contradicts it.
-func (c *Codex) settings(ctx context.Context, folder string) (codexSettings, error) {
+func (c *Codex) settings(ctx context.Context, folder, own string) (codexSettings, error) {
 	var read struct {
 		Config codexSettings `json:"config"`
 		Layers []struct {
 			Name struct {
 				Type string `json:"type"`
 			} `json:"name"`
-			Config   codexProjects `json:"config"`
-			Disabled *string       `json:"disabledReason"`
+			Config struct {
+				codexProjects
+				Reviewer json.RawMessage `json:"approvals_reviewer"`
+			} `json:"config"`
+			Disabled *string `json:"disabledReason"`
 		} `json:"layers"`
 	}
 	if err := c.wire.call(ctx, "config/read", map[string]any{"cwd": folder, "includeLayers": true}, &read); err != nil {
@@ -232,29 +237,54 @@ func (c *Codex) settings(ctx context.Context, folder string) (codexSettings, err
 		}
 	}
 	look(read.Config.codexProjects, false)
+	if own != "" && !core.ValidCodexReviewer(own) {
+		return codexSettings{}, errors.New("unknown approval reviewer")
+	}
+	read.Config.reviewer = own
 	for _, layer := range read.Layers {
 		if layer.Disabled == nil {
-			look(layer.Config, slices.Contains(trustLayers, layer.Name.Type))
+			trustedSource := slices.Contains(trustLayers, layer.Name.Type)
+			look(layer.Config.codexProjects, trustedSource)
+			// Codex returns layers in descending precedence. Ignore the merged
+			// value, which includes project files and session flags.
+			if trustedSource && read.Config.reviewer == "" && len(layer.Config.Reviewer) > 0 {
+				var value string
+				if json.Unmarshal(layer.Config.Reviewer, &value) != nil || !core.ValidCodexReviewer(value) {
+					return codexSettings{}, errors.New("Codex reported an unknown approval reviewer")
+				}
+				read.Config.reviewer = value
+			}
 		}
 	}
 	if !trusted || places == nil {
 		return codexSettings{}, &NotTrustedError{Folder: folder}
 	}
+	read.Config.reviewer = cmp.Or(read.Config.reviewer, "user")
 	return read.Config, nil
 }
 
 // CheckCodex says why Codex could not start headless in a folder. It opens no
 // conversation, so nothing is recorded.
-func CheckCodex(ctx context.Context, observer runtime.Observer, server ports.ProcessSpec) error {
+func CheckCodex(ctx context.Context, observer runtime.Observer, server ports.ProcessSpec, own string) (string, error) {
 	agent, err := StartCodex(ctx, observer, server, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer agent.Stop()
 	ctx, cancel := context.WithTimeout(ctx, codexCallBudget)
 	defer cancel()
-	_, err = agent.settings(ctx, server.Dir)
-	return err
+	settings, err := agent.settings(ctx, server.Dir, own)
+	if err != nil {
+		return "", err
+	}
+	return settings.reviewer, nil
+}
+
+// Reviewer is the reviewer Codex confirmed for the open thread.
+func (c *Codex) Reviewer() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.reviewer
 }
 
 // Open names the folder, the sandbox, the approval policy and who approves in
@@ -262,11 +292,12 @@ func CheckCodex(ctx context.Context, observer runtime.Observer, server ports.Pro
 func (c *Codex) Open(ctx context.Context, start Start) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, codexCallBudget)
 	defer cancel()
-	settings, err := c.settings(ctx, start.Folder)
+	settings, err := c.settings(ctx, start.Folder, start.Reviewer)
 	if err != nil {
 		return "", err
 	}
-	params := map[string]any{"cwd": start.Folder, "approvalsReviewer": "user"}
+	reviewer := settings.reviewer
+	params := map[string]any{"cwd": start.Folder, "approvalsReviewer": reviewer}
 	params["sandbox"] = cmp.Or(start.Sandbox, settings.Sandbox, "workspace-write")
 	switch {
 	case start.Approval != "":
@@ -285,7 +316,8 @@ func (c *Codex) Open(ctx context.Context, start Start) (string, error) {
 		params["threadId"], params["excludeTurns"] = start.Conversation, true
 	}
 	var opened struct {
-		Thread struct {
+		Reviewer string `json:"approvalsReviewer"`
+		Thread   struct {
 			ID string `json:"id"`
 		} `json:"thread"`
 	}
@@ -295,8 +327,13 @@ func (c *Codex) Open(ctx context.Context, start Start) (string, error) {
 	if opened.Thread.ID == "" || start.Conversation != "" && opened.Thread.ID != start.Conversation {
 		return "", errors.New("Codex opened another conversation")
 	}
+	// Older Codex versions call auto_review guardian_subagent.
+	if !core.ValidCodexReviewer(opened.Reviewer) || (reviewer == "user") != (opened.Reviewer == "user") {
+		return "", errors.New("Codex did not confirm the requested approval reviewer")
+	}
 	c.mu.Lock()
 	c.thread, c.effort = opened.Thread.ID, start.Effort
+	c.reviewer = opened.Reviewer
 	c.mu.Unlock()
 	return opened.Thread.ID, nil
 }
@@ -499,6 +536,8 @@ func (c *Codex) handle(message wireMessage) error {
 	}
 	if !slices.Contains(codexNotes, message.Method) {
 		switch message.Method {
+		case "item/autoApprovalReview/started", "item/autoApprovalReview/completed", "autoApprovalReview/strictReviewRequired":
+			c.reviewStatus(message)
 		case "thread/status/changed":
 			c.threadStatus(message)
 		case "mcpServer/startupStatus/updated", "mcpServer/oauthLogin/completed",

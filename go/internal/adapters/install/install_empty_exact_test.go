@@ -19,7 +19,7 @@ func TestFreshExtensionInstallRefusesAnEmptyOrInvalidExactVersion(t *testing.T) 
 	}
 	prefix := filepath.Join(t.TempDir(), "prefix")
 	for _, exact := range []string{"", "latest", "1.2"} {
-		_, err := installPublishedExtension(t.Context(), "ops", prefix, &exact, release.NativeAlpha, "1000.0.0", nil, nil, false, nil)
+		_, err := InstallPublishedExtension(t.Context(), "ops", prefix, &exact, release.NativeAlpha, "1000.0.0", nil, nil)
 		if err == nil || err.Error() != "Select a valid exact version or unpin, not both." {
 			t.Errorf("--to %q = %v", exact, err)
 		}
@@ -29,12 +29,12 @@ func TestFreshExtensionInstallRefusesAnEmptyOrInvalidExactVersion(t *testing.T) 
 		exact   string
 		channel release.NativeChannel
 	}{{"1.2.3", release.NativeAlpha}, {"1.2.4-alpha.1", release.NativeStable}, {"1.2.4-beta.1", release.NativeAlpha}, {"1.2.4-beta.1", release.NativeStable}, {"1.2.3", ""}} {
-		_, err := installPublishedExtension(t.Context(), "ops", prefix, &row.exact, row.channel, "1000.0.0", nil, nil, false, nil)
+		_, err := InstallPublishedExtension(t.Context(), "ops", prefix, &row.exact, row.channel, "1000.0.0", nil, nil)
 		if err == nil || err.Error() != "The selected version does not belong to the selected channel." {
 			t.Errorf("--to %q --channel %q = %v", row.exact, row.channel, err)
 		}
 	}
-	_, err := installPublishedExtension(t.Context(), "ops", prefix, nil, release.NativeAlpha, "1000.0.0", nil, nil, false, nil)
+	_, err := InstallPublishedExtension(t.Context(), "ops", prefix, nil, release.NativeAlpha, "1000.0.0", nil, nil)
 	if err == nil || err.Error() == "Select a valid exact version or unpin, not both." {
 		t.Errorf("without --to = %v", err)
 	}

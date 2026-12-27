@@ -31,6 +31,10 @@ func TestWaitIsTheSameInTheListAndStream(t *testing.T) {
 	}{
 		{`notify {"method":"thread/status/changed","params":{"status":{"type":"active","activeFlags":["waitingOnUserInput"]}}}`, EventNotice, "input", "input", "moveNow"},
 		{`notify {"method":"thread/status/changed","params":{"status":{"type":"systemError"}}}`, EventNotice, "failed", "system error", "moveNow"},
+		{`notify {"method":"item/autoApprovalReview/started","params":{"turnId":"turn-1","reviewId":"r"}}`, EventNotice, "review", "reviewing", "interrupt"},
+		{`notify {"method":"item/autoApprovalReview/completed","params":{"turnId":"turn-1","reviewId":"r","review":{"status":"denied","rationale":"Outside the request"}}}`, EventNotice, "reviewStopped", "Outside the request", "interrupt"},
+		{`notify {"method":"autoApprovalReview/strictReviewRequired","params":{"turnId":"turn-1"}}`, EventNotice, "review", "stricter", "interrupt"},
+		{`notify {"method":"guardianWarning","params":{"message":"Check this action"}}`, EventNotice, "notice", "Check this action", "interrupt"},
 		{"question", EventQuestionOpened, "question", "Which?", "answer"},
 		{"command", EventQuestionOpened, "approval", "Asks: Run /bin/zsh", "answer"},
 		{"plan", EventTurnEnded, "plan", "plan", "reply"},
@@ -103,6 +107,18 @@ func TestWaitClearsOnProgressAndMatchingCompletion(t *testing.T) {
 	if r.wait().Line != "Runs one" {
 		t.Fatal("lost the first command")
 	}
+	for _, id := range []string{"review/a", "review/b"} {
+		r.observe(Event{Kind: EventNotice, ID: id, Text: id, cause: "review"})
+	}
+	r.observe(Event{Kind: EventNotice, ID: "review/b", cause: "resolved"})
+	if v := r.wait(); v == nil || v.Kind != "review" || v.Line != "review/a" {
+		t.Fatalf("other review lost: %+v", v)
+	}
+	r.observe(Event{Kind: EventNotice, ID: "review/a", cause: "reviewStopped", Text: "Denied"})
+	if v := r.wait(); v == nil || v.Kind != "reviewStopped" || v.Line != "Denied" {
+		t.Fatalf("missing refusal: %+v", v)
+	}
+	r.observe(Event{Kind: EventTextPart})
 	r.running[0].since = uint64(time.Now().Add(-6 * time.Minute).UnixMilli())
 	if v := r.wait(); !strings.Contains(v.Line, "If it waits for a key") || v.SinceMs != r.running[0].since || !slices.Contains(v.Actions, "interrupt") {
 		t.Fatalf("long command: %+v", v)
@@ -147,5 +163,24 @@ func TestOnlyTheRecoveredServerClears(t *testing.T) {
 	r.observe(Event{Kind: EventNotice, ID: "one", cause: "resolved"})
 	if r.wait() != nil {
 		t.Fatal("both servers recovered")
+	}
+}
+
+func TestReviewStoppedUntilWorkContinues(t *testing.T) {
+	r := &runner{working: true}
+	r.observe(Event{Kind: EventNotice, ID: "review/r", cause: "reviewStopped", Text: "Denied"})
+	r.observe(Event{Kind: EventWork, ID: "item", State: "failed", Work: &Work{Kind: "command"}})
+	r.observe(Event{Kind: EventNotice, cause: "notice", Text: "Review finished"})
+	if v := r.wait(); v == nil || v.Kind != "reviewStopped" || !slices.Contains(v.Actions, "interrupt") {
+		t.Fatal(v)
+	}
+	r.observe(Event{Kind: EventTurnEnded, State: "done"})
+	r.working = false
+	if v := r.wait(); v == nil || v.Kind != "reviewStopped" || !slices.Contains(v.Actions, "reply") {
+		t.Fatal(v)
+	}
+	r.observe(Event{Kind: EventTurnStarted})
+	if v := r.wait(); v != nil {
+		t.Fatal(v)
 	}
 }

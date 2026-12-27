@@ -24,7 +24,7 @@ function pairingLabels() {
   };
 }
 
-for (const failure of ['consumed', 'transport', 'storage-colab'] as const) {
+for (const failure of ['consumed', 'transport', 'storage-colab', 'page-target'] as const) {
   test(`automatic ${failure} offers show the approved recovery command as code`, async () => {
     const children: { textContent: string; tagName?: string; className?: string }[] = [];
     const status = {
@@ -64,18 +64,26 @@ for (const failure of ['consumed', 'transport', 'storage-colab'] as const) {
       createTextNode: (textContent: string) => ({ textContent }),
     });
     const door = new Door();
-    vi.stubGlobal('indexedDB', {
-      open: () => {
-        throw new Error('Fixture storage failure.');
-      },
-    });
     let requests = 0;
     let manual = false;
+    vi.stubGlobal('indexedDB', {
+      open: () => {
+        if (!manual && failure !== 'page-target') throw new Error('Fixture storage failure.');
+        return request({
+          close: () => {},
+          transaction: () => ({ objectStore: () => ({ get: () => request(undefined) }) }),
+        });
+      },
+    });
+    if (failure === 'page-target')
+      vi.spyOn(DeviceKey, 'generate').mockRejectedValueOnce(new Error('Fixture key failure.'));
     vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
       requests++;
       assert.equal(init?.method, undefined, 'no enrollment after a failed descriptor');
       if (manual) return Response.json(door.descriptor);
       if (failure === 'transport') throw new Error('Fixture transport failure.');
+      if (failure === 'page-target')
+        return Response.json({ ...door.descriptor, automatic: true, target: '/page/W-1' });
       return failure === 'storage-colab'
         ? Response.json({ ...door.descriptor, automatic: true, target: '/p/abcd' })
         : new Response('{}', { status: 404 });
@@ -94,16 +102,18 @@ for (const failure of ['consumed', 'transport', 'storage-colab'] as const) {
         status.textContent,
         failure === 'storage-colab'
           ? 'Your saved pairing could not be read. Check browser storage and try again.'
-          : failure === 'consumed'
-            ? 'This link no longer works. Open the page again from the machine with tmt remote open.'
-            : 'Could not connect this browser. Open the page again from the machine with tmt remote open.',
+          : failure === 'page-target'
+            ? 'Could not connect this browser. Open the page again from the machine with tmt page open. If it still fails, run tmt remote pair there.'
+            : failure === 'consumed'
+              ? 'This link no longer works. Open the page again from the machine with tmt remote open.'
+              : 'Could not connect this browser. Open the page again from the machine with tmt remote open.',
       );
       assert.deepEqual(
         children.filter((node) => node.tagName === 'CODE').map((node) => node.textContent),
         failure === 'storage-colab'
           ? []
-          : failure === 'consumed'
-            ? ['tmt remote open']
+          : failure === 'page-target'
+            ? ['tmt page open', 'tmt remote pair']
             : ['tmt remote open'],
       );
       assert.ok(
@@ -113,13 +123,6 @@ for (const failure of ['consumed', 'transport', 'storage-colab'] as const) {
       );
       assert.equal(requests, 1);
       manual = true;
-      vi.stubGlobal('indexedDB', {
-        open: () =>
-          request({
-            close: () => {},
-            transaction: () => ({ objectStore: () => ({ get: () => request(undefined) }) }),
-          }),
-      });
       await pairingPage(door.link());
       assert.equal(labels['pairing-title'].textContent, 'Pair a browser');
       assert.equal(labels.heading.textContent, 'Pair this browser with tmt remote');
@@ -128,6 +131,7 @@ for (const failure of ['consumed', 'transport', 'storage-colab'] as const) {
       assert.equal((nodes.notice as { dataset: { tone: string } }).dataset.tone, 'waiting');
       assert.equal((nodes.mark as { textContent: string }).textContent, '◆');
     } finally {
+      vi.restoreAllMocks();
       vi.unstubAllGlobals();
     }
   });

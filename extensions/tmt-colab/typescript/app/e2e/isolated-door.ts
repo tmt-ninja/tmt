@@ -7,7 +7,7 @@ import { alive, OwnedProcess } from '../acceptance/harness/process.js';
 
 /**
  * A private door for the one-TMT-app conditions: the real `tmt-remote serve` and the real
- * `tmt-colab serve` in a throwaway HOME, with Remote's public-core fixture as the only core. It
+ * `tmt-page serve` in a throwaway HOME, with Remote's public-core fixture as the only core. It
  * never reads the owner's TMT data, serve, session or config, and starts no tmux. The processes
  * are the ones this object spawned and `stop` ends exactly those.
  */
@@ -131,7 +131,6 @@ export function startIsolatedDoor() {
         const file = `${root}/${title.replaceAll(/\W+/g, '-')}.html`;
         await writeFile(file, html);
         const created = start('create', colabBinary, [
-          'page',
           'create',
           '--html',
           '--reason',
@@ -161,7 +160,6 @@ export function startIsolatedDoor() {
       },
       async patchPage(id, find, replace) {
         const patched = start('patch', colabBinary, [
-          'page',
           'patch',
           id,
           '--find',

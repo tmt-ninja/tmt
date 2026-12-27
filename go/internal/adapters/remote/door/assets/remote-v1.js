@@ -11893,7 +11893,7 @@ function card(title, answer, load) {
 	};
 	if (answer) return {
 		retry: true,
-		text: title === "Work" ? "Work is not running on your machine. Run tmt colab serve there." : `${title} is not available from its extension. Start or update it on your machine.`,
+		text: title === "Work" ? "Work is not running on your machine. Run tmt page serve there." : `${title} is not available from its extension. Start or update it on your machine.`,
 		status: `Waiting for ${title} to start. Trying again…`,
 		link: void 0
 	};
@@ -13365,7 +13365,7 @@ async function automaticPairingPage(link, lifetime) {
 		const offered = await resolveAutomaticLink(link, network);
 		code = offered.code;
 		const { descriptor, target } = offered;
-		if (target === pageBase || target.startsWith(pageHome) || target === "/colab" || target.startsWith("/colab/") || target.startsWith("/p/") || target.startsWith("/read/")) openCommand = "tmt colab open";
+		if (target === pageBase || target.startsWith(pageHome) || target === "/colab" || target.startsWith("/colab/") || target.startsWith("/p/") || target.startsWith("/read/")) openCommand = "tmt page open";
 		const record = await existingPairing(lifetime.signal);
 		enrollmentAllowed = record === void 0;
 		lifetime.signal.throwIfAborted();

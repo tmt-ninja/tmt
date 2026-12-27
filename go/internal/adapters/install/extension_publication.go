@@ -141,7 +141,7 @@ func admitLocalExtensionCLI(product, running string, candidate localExtensionArc
 // for a fresh install, select_upgrade for an installed one).
 func InstallPublishedExtension(ctx context.Context, product, prefix string, exact *string, channel release.NativeChannel,
 	running string, acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks) (LocalExtensionInstallation, error) {
-	return installPublishedExtension(ctx, product, prefix, exact, channel, running, acquire, remote, false, nil)
+	return installPublishedExtension(ctx, product, prefix, exact, channel, running, acquire, remote, nil, nil)
 }
 
 // InstallPublishedExtensionObserved uses ordinary publication admission and
@@ -150,7 +150,7 @@ func InstallPublishedExtensionObserved(ctx context.Context, product, prefix, exa
 	running string, acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks,
 	observe func(release.NativeProgress),
 ) (LocalExtensionInstallation, error) {
-	return installPublishedExtension(ctx, product, prefix, optionalExact(exact), channel, running, acquire, remote, false, observe)
+	return installPublishedExtension(ctx, product, prefix, optionalExact(exact), channel, running, acquire, remote, nil, observe)
 }
 
 // InstallApprovedMissingExtension installs the exact alpha release from a
@@ -166,7 +166,7 @@ func InstallApprovedMissingExtension(ctx context.Context, product, prefix, exact
 	if err := admitExtensionChannel(exact, release.NativeAlpha); err != nil {
 		return LocalExtensionInstallation{}, err
 	}
-	return installPublishedExtension(ctx, product, prefix, &exact, release.NativeAlpha, running, acquire, nil, true, observe)
+	return installPublishedExtension(ctx, product, prefix, &exact, release.NativeAlpha, running, acquire, nil, &freshExtensionApproval{}, observe)
 }
 
 func optionalExact(exact string) *string {
@@ -176,8 +176,15 @@ func optionalExact(exact string) *string {
 	return &exact
 }
 
+// A fresh approval never authorizes updating an occupied slot. A frozen
+// version only pins the new installation when the user requested --to.
+type freshExtensionApproval struct {
+	pin     bool
+	recheck func() error
+}
+
 func installPublishedExtension(ctx context.Context, product, prefix string, selected *string, channel release.NativeChannel,
-	running string, acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks, approvedMissing bool,
+	running string, acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks, fresh *freshExtensionApproval,
 	observe func(release.NativeProgress)) (LocalExtensionInstallation, error) {
 	var result LocalExtensionInstallation
 	if flavor.Trial {
@@ -194,7 +201,7 @@ func installPublishedExtension(ctx context.Context, product, prefix string, sele
 	}
 	binary := "tmt-" + product
 	command := filepath.Join(prefix, "bin", binary)
-	if link, err := os.Readlink(command); err == nil && link == localExtensionCommandTarget(binary) && !approvedMissing {
+	if link, err := os.Readlink(command); err == nil && link == localExtensionCommandTarget(binary) && fresh == nil {
 		upgrade, err := UpgradePublishedExtension(ctx, product, prefix, selected, channel, false, running, acquire, remote)
 		return upgrade.LocalExtensionInstallation, err
 	}
@@ -237,10 +244,15 @@ func installPublishedExtension(ctx context.Context, product, prefix string, sele
 		return result, err
 	}
 	var pin *string
-	if exact != "" && !approvedMissing {
+	if exact != "" && (fresh == nil || fresh.pin) {
 		pin = &exact
 	}
-	if approvedMissing {
+	if fresh != nil {
+		if fresh.recheck != nil {
+			if err := fresh.recheck(); err != nil {
+				return result, err
+			}
+		}
 		// Refuse a slot occupied during acquisition before preparing the
 		// release directory. The activation still rechecks under its lock.
 		if err := requireFreshExtensionSlot(filepath.Join(prefix, "lib", binary, "current"), command); err != nil {

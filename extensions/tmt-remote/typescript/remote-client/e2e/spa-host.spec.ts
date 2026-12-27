@@ -1384,7 +1384,7 @@ test.describe('a module entry', () => {
     });
     const card = second.page.locator('.tmt-ui-shell-main');
     await expect(card).toContainText(
-      'Work is not running on your machine. Run tmt colab serve there.',
+      'Work is not running on your machine. Run tmt page serve there.',
     );
     await expect(card.getByRole('status')).toHaveText('Waiting for Work to start. Trying again…');
     const waitingTitle = second.page.locator('h1[aria-label="Work"]');

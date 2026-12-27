@@ -4,6 +4,7 @@ import {
   addressSelector,
   pageSelector,
   shortLocationPrefix,
+  topicSelector,
   validPagePrefix,
   workNumber,
 } from './short-links.js';
@@ -32,8 +33,9 @@ export function pageLinkRequest(value: unknown, renderId: string): value is Page
   );
 }
 
-/** The app route of a `/p/<prefix>[#anchor]` link (`/colab/p/` too inside the app): undefined for
- * any other path, `refused` for a link of that form whose anchor cannot be read. */
+/** The app route of a `/page/<prefix>[#anchor]` link and of its older forms, `/p/` and inside the app
+ * `/colab/p/`. A topic's code goes to the topic, which asks about a page of the same number too
+ * (#9479); only the app opens one. Undefined for any other path, `refused` for a link of that form whose anchor cannot be read. */
 export function shortLinkRoute(
   pathname: string,
   hash: string,
@@ -41,8 +43,9 @@ export function shortLinkRoute(
 ): { prefix: string; route: string; anchor?: string } | 'refused' | undefined {
   // An ID prefix in lower case, or a work number in any case, routed in its canonical form.
   const written = shortLocationPrefix(pathname, shell);
-  const prefix = written && (workNumber(written) ?? written);
-  if (!prefix || pageSelector(prefix) !== prefix) return undefined;
+  const topic = shell && written ? topicSelector(written) : undefined;
+  const prefix = topic ?? (written && (workNumber(written) ?? written));
+  if (!prefix || (!topic && pageSelector(prefix) !== prefix)) return undefined;
   let anchor: string | undefined;
   try {
     anchor = hash ? decodeURIComponent(hash.slice(1)) : undefined;
@@ -51,7 +54,11 @@ export function shortLinkRoute(
   }
   if (anchor?.startsWith('anchor=')) anchor = anchor.slice(7);
   if (anchor !== undefined && !validShellAnchor(anchor)) return 'refused';
-  return { prefix, route: `/short/${prefix}`, ...(anchor ? { anchor } : {}) };
+  return {
+    prefix,
+    route: `/${topic ? 'topics' : 'short'}/${prefix}`,
+    ...(anchor ? { anchor } : {}),
+  };
 }
 
 export type PageLinkTarget =

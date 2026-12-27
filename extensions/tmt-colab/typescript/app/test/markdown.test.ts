@@ -185,6 +185,10 @@ it('opens same-space page links and keeps outside links inert', () => {
     href: '/page/W-116',
   });
   expect(classifyHref('/p/W-0', origin)).toEqual({ kind: 'none' });
+  // A topic's code, in any letter case, inside the app (#9479).
+  for (const href of ['/page/T-8F4A', '/page/t-8f4a', '/colab/p/T-8F4A', `${origin}/p/T-8F4A`])
+    expect(classifyHref(href, origin, true), href).toEqual({ kind: 'page', href: '/page/T-8F4A' });
+  expect(classifyHref('/p/T-8F4A', origin, false)).toEqual({ kind: 'none' });
   expect(classifyHref('/p/deadbeef#section-1', origin)).toEqual({
     kind: 'page',
     href: '/page/deadbeef#section-1',
