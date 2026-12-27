@@ -138,6 +138,7 @@ template default [NAME|--reset] [--json]
 template remove NAME [--json]
 export PAGE [--dir EXISTING_DIRECTORY] [--json]
 storage [--json]
+storage files [--json]
 storage reclaim [--dry-run] [--json]
 backup FOLDER
 `), "\n")

@@ -197,6 +197,12 @@ func (o *Owner) Read(ctx context.Context, page string) (*View, error) {
 	return v, nil
 }
 
+// OpenToReaders reports a page that people without an account here can open.
+func (v *View) OpenToReaders() bool {
+	p := v.snapshot.Authority.Policy
+	return p.Public || p.Link
+}
+
 // ReadBehind is Read for when the newest text cannot be written back, as on a
 // full disk. The text can be behind the page's owner; the rest is not.
 func (o *Owner) ReadBehind(ctx context.Context, page string) (*View, error) {

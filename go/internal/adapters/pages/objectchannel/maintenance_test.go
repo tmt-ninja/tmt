@@ -94,6 +94,7 @@ func TestSweepInvalidSlotDoesNotBlockDoneSlot(t *testing.T) {
 	s, err := OpenSlots(layout)
 	check(t, err)
 	const now = 2000000000000
+	check(t, s.makeDir())
 	bad := filepath.Join(s.dir, strings.Repeat("0", 32))
 	check(t, os.Mkdir(bad, 0700))
 	check(t, os.WriteFile(filepath.Join(bad, "slot.json"), []byte("{"), 0600))
@@ -167,6 +168,7 @@ func TestSweepAbandonedStage(t *testing.T) {
 	s, err := OpenSlots(layout)
 	check(t, err)
 	const now = 2000000000000
+	check(t, s.makeDir())
 	dir, err := os.MkdirTemp(s.dir, ".stage-")
 	check(t, err)
 	source := filepath.Join(dir, "source")

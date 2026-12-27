@@ -9305,6 +9305,31 @@ output adds `<title>: <size> not in use, removed in <interval>`. Nothing else in
 after an automatic pass actually compacts the page; scans, no-ops, dry-runs and manual requests do
 not update it. Legacy and unrecorded results are null.
 
+#### Count of stored files (#9652)
+
+`tmt page storage files [--json]` counts each page's stored files. It writes and removes nothing, and
+reads through a read-only connection: text that is not written back yet stays so. It needs the
+running serve, which asks Remote for the page's usage (`POST /.tmt/colab/local/storage/files` with
+`{version:1,page}`, local only). The answer is `{version,space,pages}`; a page has `pageId`, `title`
+(null where neither the page nor the list of pages gives one), `files` and `notChecked`, and exactly one of the last two is null. `files` has:
+
+- `stored` and `storedBytes`: Remote's entries and `chargedBytes`, which rounds each file up and adds
+  a little for each record.
+- `inUse` and `inUseBytes`: stored objects, by object ID, that the page's current list names, or any
+  revision of a message under the newest or an earlier key.
+- `takenOff`: files that left the page's list since its newest key, from their publication records.
+  An earlier version of the page can still name them. A file that a browser is adding to the list is
+  here between its record and the list.
+- `unused`: the rest. A file's copy under an earlier key is here once it has a new one. A file that is
+  named and missing makes this number too small. A file that a browser is adding, to the
+  page or to a message, is here from when Remote has it until its record or the message is published: the
+  serve does not see that attach. So no file may be removed because of this number.
+
+`notChecked` is `remote-away`, `shared-online`, `public` (also a page with a link mode), `changing` (an upload
+or attach is under way, or the page changed meanwhile), `files-missing` (more objects are named than stored) or `unreadable`: a
+record of a kind this version does not know, a file entry it cannot read, more than 64 keys, an earlier
+key that is not kept, or 20 seconds spent. A page is never counted in part.
+
 ### Unreferenced attachments (#5284)
 
 **This clean-up does not run today (#9652):** no object is removed and no clock is recorded, so an

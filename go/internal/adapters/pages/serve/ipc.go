@@ -211,15 +211,19 @@ func (s *Server) removePageFiles(ctx context.Context, page string) string {
 }
 
 // deletedPolicy reads a page's deletion from the owner's verified log.
-func (s *Server) deletedPolicy(ctx context.Context, page string) (objectchannel.Policy, error) {
-	named, err := s.owner.Store.NamedPages(ctx, s.owner.Key, page)
+func (s *Server) deletedPolicy(ctx context.Context, id string) (objectchannel.Policy, error) {
+	return deletedPolicy(ctx, s.owner, id)
+}
+
+func deletedPolicy(ctx context.Context, o *page.Owner, id string) (objectchannel.Policy, error) {
+	named, err := o.Store.NamedPages(ctx, o.Key, id)
 	if err != nil {
 		return objectchannel.Policy{}, err
 	}
-	if len(named.Pages) != 1 || named.Pages[0].ID != page {
+	if len(named.Pages) != 1 || named.Pages[0].ID != id {
 		return objectchannel.Policy{}, spacestore.ErrDenied
 	}
-	return objectchannel.Policy{Space: s.Space(), Deleted: named.Pages[0].Deleted}, nil
+	return objectchannel.Policy{Space: o.Key.SpaceID(), Deleted: named.Pages[0].Deleted}, nil
 }
 
 // commitManagement commits one change of the owner. home is the page with the
