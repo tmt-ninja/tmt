@@ -12,11 +12,12 @@ export type AskAgainInput = Pick<
   'quote' | 'comment' | 'title' | 'url'
 > & { context: CommentContext; batch?: AnswerBatchContext };
 
-/** A saved thread can keep the retry fence while its action is unmounted. */
+/** The request's owner keeps the retry fence and why the last retry failed while no action shows. */
 export interface AskAgainRetry {
   pending: boolean;
+  error?: string;
   begin(): boolean;
-  end(): void;
+  end(error?: string): void;
 }
 
 /** One explicit parent action, shared by local failures and signed refusals.
@@ -29,6 +30,7 @@ export function AskAgainAction({
   retryOf,
   retry,
   settled,
+  label,
 }: {
   binding?: AskBinding;
   blocked: boolean;
@@ -38,10 +40,14 @@ export function AskAgainAction({
   retry?: AskAgainRetry;
   /** Reports an attempted Send to its request owner even if this action has left the view. */
   settled?(outcome: Awaited<ReturnType<PreviewAttempt['send']>>): void;
+  /** A word in place of the icon. Chat always shows one. */
+  label?: string;
 }) {
-  const label = useContext(ConversationPresentation) === 'chat' ? text.chatRetry : undefined;
+  const chat = useContext(ConversationPresentation) === 'chat';
+  const word = label ?? (chat ? text.chatRetry : undefined);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const [ownError, setOwnError] = useState<string>();
+  const error = retry ? retry.error : ownError;
   const [uncertain, setUncertain] = useState(false);
   const sending = useRef(false);
   const owner = useRef(binding);
@@ -58,13 +64,13 @@ export function AskAgainAction({
   useEffect(() => {
     sending.current = false;
     setBusy(false);
-    setError(undefined);
+    setOwnError(undefined);
   }, [binding]);
   async function send() {
     if (!binding || blocked || sending.current || uncertain || (retry && !retry.begin())) return;
     sending.current = true;
     setBusy(true);
-    setError(undefined);
+    setOwnError(undefined);
     const captured = structuredClone({ input, recipient, retryOf });
     // Chat's recorded row replaces the row that was clicked. The request's owner keeps the click
     // then, for as long as the same connection is in force.
@@ -77,6 +83,7 @@ export function AskAgainAction({
     // never dropped silently; nothing was sent, so the reader can ask again.
     let abandoned = false;
     let reason: string = text.askDirectoryFailed;
+    let failed: string | undefined;
     try {
       const destinations = await binding.destinations();
       if (!current()) {
@@ -88,7 +95,7 @@ export function AskAgainAction({
           value.machine === captured.recipient.machine && value.agent === captured.recipient.agent,
       );
       if (matches.length !== 1) {
-        setError(text.askRecipientMissing);
+        failed = text.askRecipientMissing;
         return;
       }
       reason = text.askPrepareFailed;
@@ -109,27 +116,29 @@ export function AskAgainAction({
         outcome = { state: 'uncertain' };
       }
       settled?.(outcome);
-      if (!active.current || owner.current !== binding) return;
-      if (outcome.adopted !== false) {
-        keepBusy = true;
-        if (outcome.adopted !== true) setUncertain(true);
-        // Keep the fence until the admitted new record replaces this action.
+      if (outcome.adopted === false) {
+        failed = text.askAdmissionFailed;
         return;
       }
-      setError(text.askAdmissionFailed);
+      if (!active.current || owner.current !== binding) return;
+      // Keep the fence until the admitted new record replaces this action.
+      keepBusy = true;
+      if (outcome.adopted !== true) setUncertain(true);
     } catch {
-      if (current()) setError(reason);
+      if (current()) failed = reason;
+      else abandoned = true;
     } finally {
-      retry?.end();
+      // A replaced binding already reset busy; the failure still shows on this action.
+      if (abandoned) failed = text.askRetryCancelled;
+      retry?.end(failed);
+      if (active.current) setOwnError(failed);
       if (active.current && owner.current === binding) {
         setBusy(keepBusy);
         if (!keepBusy) sending.current = false;
       }
-      // A replaced binding already reset busy; the failure still shows on this action.
-      if (abandoned && active.current) setError(text.askRetryCancelled);
     }
   }
-  const Action = label ? BrowserAction : BrowserIconAction;
+  const Action = word ? BrowserAction : BrowserIconAction;
   return (
     <span className="conversation-status ask-again-action">
       {uncertain ? (
@@ -138,8 +147,8 @@ export function AskAgainAction({
         <Action
           type="button"
           variant="text"
-          label={label ?? text.askAgain}
-          icon={label ? undefined : <Send />}
+          label={word ?? text.askAgain}
+          icon={word ? undefined : <Send />}
           busy={busy || retry?.pending}
           disabled={!binding || blocked || retry?.pending}
           onActivate={(event) => {

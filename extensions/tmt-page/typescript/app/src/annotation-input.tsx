@@ -209,17 +209,8 @@ export function AnnotationInput({
   const [failures, setFailures] = useState<MessageSendFailure[]>([]);
   const threadFailures = useContext(ThreadSendFailureContext);
   const failureOwner = onFailure ? null : threadFailures;
-  const visibleFailures =
-    failureOwner && chat
-      ? []
-      : failureOwner
-        ? failureOwner.entries.filter(({ input }) => {
-            const ref = input.context.thread;
-            return (
-              thread !== undefined && ref.writer === thread.ref.writer && ref.id === thread.ref.id
-            );
-          })
-        : failures;
+  // A conversation shows them under the message, and only a composer without one shows its own.
+  const visibleFailures = failureOwner ? [] : failures;
   function recordFailure(failure: MessageSendFailure) {
     if (onFailure) onFailure(failure);
     else if (failureOwner) failureOwner.record(failure);
@@ -1008,14 +999,9 @@ export function AnnotationInput({
             {sendFailureNotice}
             <CommentSendFailures
               failures={visibleFailures}
-              retry={failureOwner?.retry}
               binding={binding}
               blocked={blocked || busy || !!recorded}
               settled={(failure, outcome) => {
-                if (failureOwner) {
-                  failureOwner.settle(failure, outcome);
-                  return;
-                }
                 setFailures((previous) =>
                   outcome.adopted === true
                     ? previous.filter((value) => value !== failure)

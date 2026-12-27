@@ -22,6 +22,15 @@ async function captures(page: Page, panel: Locator, surface: string, phase: stri
         theme,
       );
       await expect(panel).toBeVisible();
+      // The colours of a theme arrive in transitions: a picture is of the theme when it stands.
+      await page.evaluate(() =>
+        Promise.all(
+          document
+            .getAnimations()
+            .filter((animation) => animation instanceof CSSTransition)
+            .map((animation) => animation.finished.catch(() => undefined)),
+        ),
+      );
       await page.screenshot({
         path: path.join(directory, `${surface}-${width}-${theme}-${phase}.png`),
       });
@@ -93,10 +102,11 @@ async function sendPastOneFailure(world: AcceptanceWorld, surface: string) {
     `${alpha.name} · Not delivered`,
   );
   expect(beta.received()).toHaveLength(0);
-  const again = panel.getByRole('button', {
-    name: surface === 'chat' ? 'Retry' : 'Ask again',
-    exact: true,
-  });
+  // On the message itself, never over the composer.
+  await expect(
+    panel.locator('[data-conversation-record]').getByTestId('recipient-failure'),
+  ).toBeVisible();
+  const again = panel.getByRole('button', { name: 'Retry', exact: true });
   const failed = () => failures;
   return { page, panel, alpha, beta, created, siblingThread, body, shown, again, failed };
 }
@@ -266,7 +276,7 @@ for (const surface of ['chat', 'thread'])
       await expect(restored.getByTestId('ask-entry')).toHaveCount(2);
       await expect(
         restored.getByRole('button', {
-          name: surface === 'chat' ? 'Retry' : 'Ask again',
+          name: 'Retry',
           exact: true,
         }),
       ).toHaveCount(0);

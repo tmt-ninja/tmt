@@ -1,4 +1,4 @@
-import { ChatSendFailures } from './comment-send-failures.js';
+import { MessageSendFailures } from './comment-send-failures.js';
 import type { PendingFiles } from './draft-store.js';
 import { discussionKey, ThreadSendFailureContext } from './comment-send.js';
 import { askMountUrl } from './short-links.js';
@@ -118,12 +118,13 @@ function UploadLine({ files, percent }: { files: PendingFiles; percent?: number 
 export function MessageEchoTurn({
   echo,
   writer,
-  failures,
+  ask,
+  blocked,
 }: {
   echo: MessageEcho;
   writer?: string;
-  /** The agents that the recorded message did not reach, while others are still asked. */
-  failures?: ReactNode;
+  ask?: AskBinding;
+  blocked: boolean;
 }) {
   const chat = useContext(ConversationPresentation) === 'chat';
   const echoedCitations = useBlockReferenceText(echo.body);
@@ -179,7 +180,8 @@ export function MessageEchoTurn({
           <UploadLine files={files} percent={echo.uploaded} />
         ) : undefined
       }
-      delivery={failures}
+      // An agent that was not reached shows at once, while the others are still asked.
+      undelivered={<MessageSendFailures message={echo.message} binding={ask} blocked={blocked} />}
     >
       <MarkdownText
         className="comment-body"
@@ -215,6 +217,7 @@ export function DiscussionComment({
   readOnly = false,
   mentionedNames,
   status,
+  undelivered,
   delivery,
   deliveryActions,
   attachments = true,
@@ -229,6 +232,7 @@ export function DiscussionComment({
   attachments?: boolean;
   mentionedNames?: readonly string[];
   status?: ReactNode;
+  undelivered?: ReactNode;
   delivery?: ReactNode;
   deliveryActions?: ReactNode;
   binding?: CommentBinding;
@@ -304,6 +308,7 @@ export function DiscussionComment({
         )
       }
       status={status}
+      undelivered={!busy && undelivered}
       delivery={
         // A turn with nothing to say about its delivery draws no delivery row (#8489).
         ((!busy && delivery) || error) && (
@@ -460,7 +465,7 @@ export function CommentExchange({
   const sendFailures = !readOnly &&
     !comment.deleted &&
     isOwnDiscussionWriter(comment.ref.writer, binding?.deviceId) && (
-      <ChatSendFailures message={comment.ref} binding={ask} blocked={blocked} />
+      <MessageSendFailures message={comment.ref} binding={ask} blocked={blocked} />
     );
   const stored = filesStored({ writer: comment.ref.writer, id: comment.messageId });
   const user = (status?: ReactNode, delivery?: ReactNode, deliveryActions?: ReactNode) => (
@@ -474,14 +479,8 @@ export function CommentExchange({
       mentionedNames={records.map((record) => record.agentName)}
       answerText={answerText}
       status={status ?? (stored && !comment.deleted ? <UploadLine files={stored} /> : undefined)}
-      delivery={
-        (delivery || sendFailures) && (
-          <>
-            {delivery}
-            {sendFailures}
-          </>
-        )
-      }
+      undelivered={sendFailures}
+      delivery={delivery}
       deliveryActions={deliveryActions}
     />
   );
@@ -873,7 +872,13 @@ export function ThreadWindow({
               />
             ))}
           {echoes.map((echo) => (
-            <MessageEchoTurn key={echo.local} echo={echo} writer={binding?.deviceId} />
+            <MessageEchoTurn
+              key={echo.local}
+              echo={echo}
+              writer={binding?.deviceId}
+              ask={ask}
+              blocked={blocked || busy || archived}
+            />
           ))}
           {thread && <AskTodoLine thread={thread.threadId} />}
           {/* A thread just created here is not attached until the page has checked its anchors: the

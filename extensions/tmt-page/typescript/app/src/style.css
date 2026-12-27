@@ -3281,14 +3281,14 @@ p.question-history,
   max-width: 28ch;
 }
 /* A failed recipient belongs to its message, outside the composer overlay. */
-.chat-send-failures {
+.message-send-failures {
   display: flex;
   overflow-x: auto;
   block-size: 44px;
   align-items: center;
   gap: var(--tmt-ui-space-s);
 }
-.chat-send-failures > [role='status'] {
+.message-send-failures > [role='status'] {
   display: flex;
   justify-content: flex-end;
   align-items: center;
@@ -3296,45 +3296,50 @@ p.question-history,
   min-width: 0;
   gap: var(--tmt-ui-space-xs);
 }
-.chat-send-failures > [role='status'] > [data-tmt-ui] {
+.comment-thread .message-send-failures > [role='status'] {
+  justify-content: flex-start;
+}
+.message-send-failures > [role='status'] > [data-tmt-ui] {
   min-width: 0;
 }
-.chat-panel .chat-send-failures .notice-line {
+:is(.chat-panel, .comment-thread) .message-send-failures .notice-line {
   line-height: 22px;
 }
-.chat-panel .chat-send-failures .notice-line,
-.chat-panel .chat-send-failures .agent-chip-name,
-.chat-panel .ask-again-action [role='alert'] {
+:is(.chat-panel, .comment-thread) .message-send-failures .notice-line,
+:is(.chat-panel, .comment-thread) .message-send-failures .agent-chip-name,
+.chat-panel .ask-again-action [role='alert'],
+.message-send-failures .ask-again-action [role='alert'] {
   margin: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   min-width: 0;
 }
-.chat-send-failures [role='status']:has([role='alert']) .failure-stage {
+.message-send-failures [role='status']:has([role='alert']) .failure-stage {
   display: none;
 }
-.chat-panel .ask-again-action {
+.chat-panel .ask-again-action,
+.message-send-failures .ask-again-action {
   flex-wrap: nowrap;
   min-width: 0;
   max-width: 100%;
 }
-.chat-send-failures .ask-again-action {
+.message-send-failures .ask-again-action {
   flex: 0 0 auto;
   max-width: 58%;
 }
-.chat-panel .ask-again-action button {
+:is(.chat-panel, .message-send-failures) .ask-again-action button {
   flex: none;
 }
-.chat-panel
-  .chat-send-failures
+:is(.chat-panel, .comment-thread)
+  .message-send-failures
   :is(.notice-line, .agent-chip, .agent-chip-mark, [role='alert'], .tmt-ui-action:not(:disabled)) {
   color: var(--tmt-ui-color-blocked);
 }
-.chat-panel .chat-send-failures .ask-again-action [role='alert'] {
+:is(.chat-panel, .comment-thread) .message-send-failures .ask-again-action [role='alert'] {
   order: -1;
 }
-.chat-panel .ask-again-action:not(.chat-send-failures *)::before {
+.chat-panel .ask-again-action:not(.message-send-failures *)::before {
   content: '·';
   color: var(--tmt-ui-color-secondary);
 }

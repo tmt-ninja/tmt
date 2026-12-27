@@ -5793,6 +5793,7 @@ never reroute it. Local preparation rejection or explicit `adopted: false` retai
 the original capture in memory only. Chat keeps it with its message until successful
 replacement or close, including across a later Send. It does not survive reload.
 A retry pressed while the message still goes to other agents waits for them, then goes out once.
+If it fails, the message says why, also when its recorded row has replaced the first one.
 Such an agent is no longer announced as Sending.
 A rejected directory lookup or
 preparation is a definite pre-send failure. Show the failed stage without exception

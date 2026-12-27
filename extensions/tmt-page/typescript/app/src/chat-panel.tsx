@@ -14,7 +14,7 @@ import type {
   ComposerRecovery,
 } from './components/message-composer-edit.js';
 import type { RegisteredAgent } from './question-registry.js';
-import { ChatSendFailures, useMessageSendFailures } from './comment-send-failures.js';
+import { useMessageSendFailures } from './comment-send-failures.js';
 import { CommentExchange, MessageEchoTurn, useMessageEcho } from './thread-panel.js';
 import {
   ChatReplySlots,
@@ -317,15 +317,8 @@ function ChatContents({
           <MessageEchoTurn
             echo={echo}
             writer={discussion?.deviceId}
-            failures={
-              echo.message && (
-                <ChatSendFailures
-                  message={echo.message}
-                  binding={binding}
-                  blocked={blocked || archived}
-                />
-              )
-            }
+            ask={binding}
+            blocked={blocked || archived}
           />
         </Fragment>
       ));

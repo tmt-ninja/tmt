@@ -8,14 +8,18 @@ async function run(page: Page, method: string, argument?: unknown) {
     { fixture, method, argument },
   );
 }
-async function mount(page: Page, surface: string, mode: string, reverse = false, hint = '') {
-  await page.goto('/' + hint);
-  await run(page, 'mount', { surface, mode, reverse });
+async function send(page: Page) {
   const input = page.getByRole('combobox', { name: 'Message', exact: true });
   await expect(input).toBeVisible();
   await expect(page.locator('.annotation-hint[role="status"]')).not.toContainText('Checking');
   await input.fill('@alpha @beta Explain this page.');
   await input.press('Enter');
+  return input;
+}
+async function mount(page: Page, surface: string, mode: string, reverse = false, hint = '') {
+  await page.goto('/' + hint);
+  await run(page, 'mount', { surface, mode, reverse });
+  const input = await send(page);
   await expect(page.getByTestId('comment-entry')).toHaveCount(1);
   await expect.poll(async () => (await run(page, 'proof')).preparations).toBe(2);
   await expect
@@ -182,6 +186,47 @@ test('a directory failure or renamed-name UUID cannot select a replacement recip
   await again.click();
   await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(3);
 });
+
+for (const [what, reason] of [
+  ['the recipient is gone', text.askRecipientMissing],
+  ['the agents cannot be read', text.askDirectoryFailed],
+  ['the machine does not take it', text.askAdmissionFailed],
+])
+  test(`a retry pressed while another agent is asked says why it failed on the row that replaced its own: ${what}`, async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await run(page, 'mount', { surface: 'chat', mode: 'prepare' });
+    await run(page, 'setPark', true);
+    await send(page);
+    await expect.poll(() => run(page, 'isParked')).toBe(true);
+    const again = page.getByRole('button', { name: 'Retry', exact: true });
+    await expect(page.getByTestId('comment-echo')).toHaveCount(1);
+    await run(page, 'holdDirectory');
+    await again.click();
+    await expect(again).toBeDisabled();
+    // The other agent is through: the recorded row takes the place of the one that was clicked.
+    await run(page, 'setPark', false);
+    await run(page, 'releasePreparation');
+    await expect(page.getByTestId('comment-entry')).toHaveCount(1);
+    await expect(page.getByTestId('comment-echo')).toHaveCount(0);
+    await expect(again).toBeDisabled();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    if (reason === text.askRecipientMissing) await run(page, 'setDirectory', 'renamed');
+    if (reason === text.askDirectoryFailed) await run(page, 'setDirectory', 'fail');
+    if (reason === text.askAdmissionFailed) await run(page, 'setAdmits', false);
+    await run(page, 'releaseDirectory');
+    await expect(page.getByRole('alert')).toHaveText(reason);
+    await expect(again).toBeEnabled();
+    expect((await run(page, 'proof')).sends).toHaveLength(1);
+    await run(page, 'setDirectory', 'ready');
+    await run(page, 'setAdmits', true);
+    await again.click();
+    await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(2);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(again).toHaveCount(0);
+    expect((await run(page, 'proof')).writes).toBe(1);
+  });
 
 test('a replaced binding cannot dispatch a late prepared retry', async ({ page }) => {
   await mount(page, 'chat', 'refused');

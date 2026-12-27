@@ -23,6 +23,7 @@ export function ConversationTurn({
   meta,
   actions,
   status,
+  undelivered,
   delivery,
   references,
   writer,
@@ -38,6 +39,8 @@ export function ConversationTurn({
   meta?: ReactNode;
   actions?: ReactNode;
   status?: ReactNode;
+  /** The agents that did not get the message. It stands at the words, before the line of the others. */
+  undelivered?: ReactNode;
   delivery?: ReactNode;
   /** Chips for this page's blocks a reply cites (#7056). */
   references?: ReactNode;
@@ -86,6 +89,7 @@ export function ConversationTurn({
             {children}
           </BrowserChatBubble>
         )}
+        {undelivered && <div className="conversation-delivery">{undelivered}</div>}
         {delivery && <div className="conversation-delivery">{delivery}</div>}
       </article>
     );
@@ -115,6 +119,7 @@ export function ConversationTurn({
           {children}
           {references && <div className="reply-block-references">{references}</div>}
         </div>
+        {undelivered && <div className="conversation-delivery">{undelivered}</div>}
         {/* A person's message always holds its status line, so a state change swaps the words in
             place instead of adding or removing a row (#5911). */}
         {(status || role === 'user') && <div className="conversation-turn-status">{status}</div>}
