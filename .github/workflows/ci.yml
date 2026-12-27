@@ -243,23 +243,46 @@ jobs:
         working-directory: go
         run: go vet ../scripts/qa/fake/main.go
       - name: Run code quality checks
+        id: rules
         working-directory: typescript
         env:
           TMT_CHECK_GUIDE_BYTE_NEUTRALITY: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+          SELECTION: ${{ needs.changes.result }}
+          VERIFY: ${{ needs.changes.outputs.verify }}
+          SCOPE: ${{ needs.changes.outputs.native_scope }}
+          SCOPED_UNIT: ${{ needs.changes.outputs.scoped_unit_tests }}
+          REUSED: ${{ needs.changes.outputs.reused }}
         run: |
           pnpm check:tooling
-          pnpm exec vp test run --config vitest.config.ts test/tooling/ci-scope.test.ts test/tooling/colab-component-shards.test.ts test/tooling/pinned-archive.test.ts test/tooling/component-skills.test.ts test/tooling/release-cut.test.ts test/tooling/release-cut-live.test.ts test/tooling/release-source-at-ref.test.ts test/tooling/release-version-injection.test.ts test/tooling/release-workflow.test.ts test/tooling/release-parity.test.ts test/tooling/release-rehearsal.test.ts test/tooling/guide-budget.test.ts test/tooling/markdown-links.test.ts test/tooling/pr-agent-check.test.ts test/tooling/pr-commit-email-check.test.ts test/tooling/previous-repository-links.test.ts test/tooling/docker-workspace.test.ts
+          # Only fresh, complete Unit runs require both consumers and verify this run's evidence.
+          case "$SELECTION:$VERIFY:$SCOPE:$SCOPED_UNIT:$REUSED" in
+            success:true:full:false:|success:true:tooling:true:|success:true:ops:true:|success:true:queue-release:true:)
+              extra=()
+              echo 'unit_coverage=true' >> "$GITHUB_OUTPUT"
+              ;;
+            *) extra=( test/tooling/ci-scope.test.ts test/tooling/release-cut-live.test.ts test/tooling/release-workflow.test.ts ) ;;
+          esac
+          pnpm exec vp test run --config vitest.config.ts "${extra[@]}" test/tooling/colab-component-shards.test.ts test/tooling/pinned-archive.test.ts test/tooling/component-skills.test.ts test/tooling/release-cut.test.ts test/tooling/release-source-at-ref.test.ts test/tooling/release-version-injection.test.ts test/tooling/release-parity.test.ts test/tooling/release-rehearsal.test.ts test/tooling/guide-budget.test.ts test/tooling/markdown-links.test.ts test/tooling/pr-agent-check.test.ts test/tooling/pr-commit-email-check.test.ts test/tooling/previous-repository-links.test.ts test/tooling/docker-workspace.test.ts
       - name: Check the rules that read every file, also those that select no job
         # A document, the site, a browser source or their workflows skip the Unit tests (#9389).
         working-directory: typescript
-        run: pnpm exec vp test run --config vitest.config.ts test/tooling/architecture.test.ts test/tooling/colab-acceptance-shards.test.ts test/tooling/fill-tool-cache.test.ts test/tooling/go-toolchain-pin.test.ts test/tooling/repository-layout.test.ts test/tooling/tmux-server-boundary.test.ts test/tooling/xcrun-warmup.test.ts
+        env:
+          UNIT_COVERAGE: ${{ steps.rules.outputs.unit_coverage }}
+        run: |
+          extra=()
+          if [[ "$UNIT_COVERAGE" != true ]]; then extra=( test/tooling/architecture.test.ts ); fi
+          pnpm exec vp test run --config vitest.config.ts "${extra[@]}" test/tooling/colab-acceptance-shards.test.ts test/tooling/fill-tool-cache.test.ts test/tooling/go-toolchain-pin.test.ts test/tooling/repository-layout.test.ts test/tooling/tmux-server-boundary.test.ts test/tooling/xcrun-warmup.test.ts
       - name: Verify isolated browser presentation leaf
         working-directory: typescript
+        env:
+          UNIT_COVERAGE: ${{ steps.rules.outputs.unit_coverage }}
         run: |
           pnpm --filter @tmt/browser-ui install --frozen-lockfile --ignore-scripts
           pnpm --filter @tmt/browser-ui --fail-if-no-match check
           pnpm --filter @tmt/browser-ui --fail-if-no-match test
-          pnpm exec vp test run --config vitest.config.ts test/tooling/browser-ui-boundary.test.ts
+          if [[ "$UNIT_COVERAGE" != true ]]; then
+            pnpm exec vp test run --config vitest.config.ts test/tooling/browser-ui-boundary.test.ts
+          fi
       - name: Check conventional PR titles
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
