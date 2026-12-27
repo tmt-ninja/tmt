@@ -324,3 +324,24 @@ for (const surface of ['chat', 'thread'])
       );
     });
   });
+
+test('QA826 release marker after a layout change',async()=>{
+ await withWorld(async world=>{
+  const {page,beta,siblingThread}=await sendPastOneFailure(world,'thread');
+  world.releaseBarrier();
+  await until(()=>beta.received().length===1,'delivery');
+  await backToComments(page).click();
+  const marker=page.frameLocator('iframe').locator('[data-colab-thread]').filter({hasText:/./}).first();
+  await expect(marker).toBeVisible();
+  const id=await marker.getAttribute('data-colab-thread');
+  expect(id).toBeTruthy();
+  await marker.hover();
+  await page.mouse.down();
+  const size=page.viewportSize()!;
+  await page.setViewportSize({...size,height:size.height+5});
+  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  await page.mouse.up();
+  await expect(discussionThread(page)).toHaveAttribute('data-thread-id',id!);
+  await page.screenshot({path:path.join(process.env.COLAB_CAPTURE_DIR!,'pressed-marker.png')});
+ });
+});

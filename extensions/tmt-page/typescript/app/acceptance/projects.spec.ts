@@ -45,8 +45,21 @@ test('a project is created, renamed and deleted in the browser, and its page sta
     await expect(manager.getByRole('status')).toHaveText('Project updated.');
     expect(projects()).toEqual(['field work: 1']);
 
-    await manager.getByRole('button', { name: 'Delete field work', exact: true }).click();
-    const remove = dialog(page, 'Delete project field work?');
+    await manager.getByRole('button',{name:'New project',exact:true}).click();
+    await create.getByRole('textbox',{name:'Project name'}).fill('combined');
+    await create.getByRole('button',{name:'Create project',exact:true}).click();
+    await expect(create).toHaveCount(0);
+    expect(projects().sort()).toEqual(['combined: 0','field work: 1']);
+    await homeList(page).getByRole('button',{name:'Filter',exact:true}).click();
+    await page.getByRole('menuitem',{name:'Manage projects…',exact:true}).click();
+    await manager.getByRole('button',{name:'Rename field work',exact:true}).click();
+    await rename.getByRole('textbox').fill('combined');
+    await page.screenshot({path:process.env.COLAB_CAPTURE_DIR+'/merge.png'});
+    await rename.getByRole('button',{name:'Merge',exact:true}).click();
+    await expect(rename).toHaveCount(0);
+    expect(projects()).toEqual(['combined: 1']);
+    await manager.getByRole('button', { name: 'Delete combined', exact: true }).click();
+    const remove = dialog(page, 'Delete project combined?');
     await remove.getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(manager.getByText('No projects yet.')).toBeVisible();
     expect(projects()).toEqual([]);
