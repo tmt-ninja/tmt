@@ -6,6 +6,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { createPage, freePort, openChat, openPage, selectInRenderer } from './harness/ask.js';
 import { until } from './harness/process.js';
+import type { AcceptanceWorld } from './harness/world.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
@@ -21,84 +22,109 @@ async function captures(page: Page, panel: Locator, surface: string, phase: stri
         theme,
       );
       await expect(panel).toBeVisible();
+      // The colours of a theme arrive in transitions: a picture is of the theme when it stands.
+      await page.evaluate(() =>
+        Promise.all(
+          document
+            .getAnimations()
+            .filter((animation) => animation instanceof CSSTransition)
+            .map((animation) => animation.finished.catch(() => undefined)),
+        ),
+      );
       await page.screenshot({
         path: path.join(directory, `${surface}-${width}-${theme}-${phase}.png`),
       });
     }
 }
+/** One message to two agents: the first is not reached, the second is held on its way. */
+async function sendPastOneFailure(world: AcceptanceWorld, surface: string) {
+  const door = await startDoor(world, await freePort());
+  const alpha = await world.startAgent('again-alpha', { gated: true });
+  const beta = await world.startAgent('again-beta', { gated: true });
+  const created = createPage(
+    world,
+    'Ask one recipient again',
+    '<p id="quote">One original comment, two recipients.</p><p id="sibling">A separate discussion.</p>',
+    alpha.pane,
+  );
+  const browser = await pairBrowser(world, 'again-author', { talk: true });
+  const page = await openPage(door, browser, created);
+  let siblingThread: string | null = null;
+  if (surface === 'chat') await openChat(page);
+  else {
+    await selectInRenderer(page, '#sibling');
+    await page.getByTestId('selection-ask').click();
+    const siblingDraft = page
+      .getByRole('dialog', { name: 'Annotate selection' })
+      .getByRole('combobox', { name: 'Message', exact: true });
+    await siblingDraft.fill('A separate discussion.');
+    await siblingDraft.press('Enter');
+    const sibling = discussionThread(page);
+    await expect(sibling.getByTestId('comment-entry')).toContainText('A separate discussion.');
+    siblingThread = await sibling.getAttribute('data-thread-id');
+    await backToComments(page).click();
+    await selectInRenderer(page, '#quote');
+    await page.getByTestId('selection-ask').click();
+  }
+  const composer =
+    surface === 'chat'
+      ? page.getByTestId('chat-panel')
+      : page.getByRole('dialog', { name: 'Annotate selection' });
+  const input = composer.getByRole('combobox', { name: 'Message', exact: true });
+  await expect(input).toBeVisible();
+  await expect(composer.locator('.annotation-hint[role="status"]')).not.toContainText('Checking');
+  const body = `@${alpha.name} @${beta.name} Explain the original comment.\n  Keep these bytes.  `;
+  // Discussion uses soft tags with a literal @. Chat uses the avatar chip instead.
+  const shown =
+    surface === 'thread'
+      ? body
+      : body.replace(`@${alpha.name} @${beta.name}`, `${alpha.name} ${beta.name}`);
+  await input.fill(body);
+  await expect(composer.locator('.annotation-hint[role="status"]')).toContainText(
+    `Send to ${alpha.name}, ${beta.name} · Enter to send`,
+  );
+  // Lose one ordinary context GET before adoption; no signed Remote outcome,
+  // object append, directory response or dispatch is fabricated.
+  let failures = 0;
+  await page.route('**/api/session', async (route) => {
+    if (route.request().method() === 'GET' && failures === 0) {
+      failures++;
+      await route.abort('failed');
+    } else await route.continue();
+  });
+  // The page says so while the next recipient's delivery still goes on (#9680).
+  world.armNextBarrier('before');
+  await input.press('Enter');
+  const panel = surface === 'chat' ? composer : discussionThread(page);
+  await world.barrierEntered();
+  if (surface === 'thread') await expect(composer).toHaveCount(0);
+  await expect(panel.getByTestId('recipient-failure')).toContainText(
+    `${alpha.name} · Not delivered`,
+  );
+  expect(beta.received()).toHaveLength(0);
+  // On the message itself, never over the composer.
+  await expect(
+    panel.locator('[data-conversation-record]').getByTestId('recipient-failure'),
+  ).toBeVisible();
+  const again = panel.getByRole('button', { name: 'Retry', exact: true });
+  const failed = () => failures;
+  return { page, panel, alpha, beta, created, siblingThread, body, shown, again, failed };
+}
+
 for (const surface of ['chat', 'thread'])
   test(`${surface}: a pre-adoption network failure can ask only that recipient again on its durable original comment`, async () => {
     await withWorld(async (world) => {
-      const door = await startDoor(world, await freePort());
-      const alpha = await world.startAgent('again-alpha', { gated: true });
-      const beta = await world.startAgent('again-beta', { gated: true });
-      const created = createPage(
-        world,
-        'Ask one recipient again',
-        '<p id="quote">One original comment, two recipients.</p><p id="sibling">A separate discussion.</p>',
-        alpha.pane,
-      );
-      const browser = await pairBrowser(world, 'again-author', { talk: true });
-      const page = await openPage(door, browser, created);
-      let siblingThread: string | null = null;
-      if (surface === 'chat') await openChat(page);
-      else {
-        await selectInRenderer(page, '#sibling');
-        await page.getByTestId('selection-ask').click();
-        const siblingDraft = page
-          .getByRole('dialog', { name: 'Annotate selection' })
-          .getByRole('combobox', { name: 'Message', exact: true });
-        await siblingDraft.fill('A separate discussion.');
-        await siblingDraft.press('Enter');
-        const sibling = discussionThread(page);
-        await expect(sibling.getByTestId('comment-entry')).toContainText('A separate discussion.');
-        siblingThread = await sibling.getAttribute('data-thread-id');
-        await backToComments(page).click();
-        await selectInRenderer(page, '#quote');
-        await page.getByTestId('selection-ask').click();
+      const { page, panel, alpha, beta, created, siblingThread, body, shown, again, failed } =
+        await sendPastOneFailure(world, surface);
+      try {
+        await captures(page, panel, surface, 'sending');
+      } finally {
+        world.releaseBarrier();
       }
-      const composer =
-        surface === 'chat'
-          ? page.getByTestId('chat-panel')
-          : page.getByRole('dialog', { name: 'Annotate selection' });
-      const input = composer.getByRole('combobox', { name: 'Message', exact: true });
-      await expect(input).toBeVisible();
-      await expect(composer.locator('.annotation-hint[role="status"]')).not.toContainText(
-        'Checking',
-      );
-      const body = `@${alpha.name} @${beta.name} Explain the original comment.\n  Keep these bytes.  `;
-      // Discussion uses soft tags with a literal @. Chat uses the avatar chip instead.
-      const shown =
-        surface === 'thread'
-          ? body
-          : body.replace(`@${alpha.name} @${beta.name}`, `${alpha.name} ${beta.name}`);
-      await input.fill(body);
-      await expect(composer.locator('.annotation-hint[role="status"]')).toContainText(
-        `Send to ${alpha.name}, ${beta.name} · Enter to send`,
-      );
-      // Lose one ordinary context GET before adoption; no signed Remote outcome,
-      // object append, directory response or dispatch is fabricated.
-      let failures = 0;
-      await page.route('**/api/session', async (route) => {
-        if (route.request().method() === 'GET' && failures === 0) {
-          failures++;
-          await route.abort('failed');
-        } else await route.continue();
-      });
-      await input.press('Enter');
-      const panel = surface === 'chat' ? composer : discussionThread(page);
-      if (surface === 'thread') await expect(composer).toHaveCount(0);
-      await expect(panel.getByTestId('recipient-failure')).toContainText(
-        `${alpha.name} · Not delivered`,
-      );
-      const again = panel.getByRole('button', {
-        name: surface === 'chat' ? 'Retry' : 'Ask again',
-        exact: true,
-      });
       await expect(again).toBeEnabled();
       await until(() => beta.received().length === 1, 'the accepted sibling delivery');
       expect(alpha.received()).toHaveLength(0);
-      expect(failures).toBe(1);
+      expect(failed()).toBe(1);
       const comment = panel.getByTestId('comment-entry');
       await expect(comment).toHaveCount(1);
       const messageId = await comment.getAttribute('data-message-id');
@@ -161,7 +187,7 @@ for (const surface of ['chat', 'thread'])
             ),
             alerts: await panel.getByRole('alert').count(),
             entries: await panel.getByTestId('ask-entry').count(),
-            sessionFailures: failures,
+            sessionFailures: failed(),
             dispatches: world.coreCalls().filter((call) => call.operation === 'dispatch.create')
               .length,
           });
@@ -227,7 +253,7 @@ for (const surface of ['chat', 'thread'])
               messageId,
               marker,
               operations,
-              failures,
+              failures: failed(),
               alpha: alpha.received(),
               beta: beta.received(),
               dispatches: world.coreCalls().filter((call) => call.operation === 'dispatch.create'),
@@ -250,10 +276,47 @@ for (const surface of ['chat', 'thread'])
       await expect(restored.getByTestId('ask-entry')).toHaveCount(2);
       await expect(
         restored.getByRole('button', {
-          name: surface === 'chat' ? 'Retry' : 'Ask again',
+          name: 'Retry',
           exact: true,
         }),
       ).toHaveCount(0);
+      expect(alpha.received()).toHaveLength(1);
+      expect(beta.received()).toHaveLength(1);
+      expect(world.coreCalls().filter((call) => call.operation === 'dispatch.create')).toHaveLength(
+        2,
+      );
+    });
+  });
+
+for (const surface of ['chat', 'thread'])
+  test(`${surface}: a retry while the next recipient is still held sends to each of them once`, async () => {
+    await withWorld(async (world) => {
+      const { page, panel, alpha, beta, again } = await sendPastOneFailure(world, surface);
+      try {
+        if (surface === 'chat') {
+          // Only the agent that is still asked is announced as Sending.
+          const sending = panel.getByTestId('chat-agent-placeholder');
+          await expect(sending).toHaveCount(1);
+          await expect(sending).toContainText(beta.name);
+        }
+        // The browser's signed requests go one after the other: this one waits for the held one.
+        await again.click();
+        await expect(again).toHaveAttribute('aria-busy', 'true');
+        expect(beta.received()).toHaveLength(0);
+      } finally {
+        world.releaseBarrier();
+      }
+      await until(() => beta.received().length === 1, 'the held recipient');
+      await until(() => alpha.received().length === 1, 'the retry after the held recipient');
+      await expect(panel.getByTestId('comment-entry')).toHaveCount(1);
+      await expect(panel.getByTestId('ask-entry')).toHaveCount(2);
+      await expect(panel.locator('[data-ledger-state=accepted]')).toHaveCount(2);
+      await expect(panel.getByTestId('recipient-failure')).toHaveCount(0);
+      await expect(again).toHaveCount(0);
+      await page.reload();
+      if (surface === 'chat') await openChat(page);
+      await expect(panel.getByTestId('comment-entry')).toHaveCount(1);
+      await expect(panel.getByTestId('ask-entry')).toHaveCount(2);
       expect(alpha.received()).toHaveLength(1);
       expect(beta.received()).toHaveLength(1);
       expect(world.coreCalls().filter((call) => call.operation === 'dispatch.create')).toHaveLength(

@@ -118,11 +118,33 @@ func serveAt(t testing.TB, root, exe, core string) *fixture {
 		case err := <-f.done:
 			must(t, err)
 		case <-time.After(5 * time.Second):
-			t.Error("serve did not exit")
+			t.Errorf("serve did not exit within 5 s; it was here:\n%s", serveStacks())
+			// The test has failed. How long the stop goes on tells a slow one
+			// from one that never ends.
+			late := time.Now()
+			select {
+			case err := <-f.done:
+				t.Logf("it ended %v later: %v", time.Since(late), err)
+			case <-time.After(30 * time.Second):
+				t.Logf("30 s later it still runs, here:\n%s", serveStacks())
+			}
 		}
 		tr.CloseIdleConnections()
 	})
 	return f
+}
+
+// serveStacks says what every goroutine of a serve does at this moment.
+func serveStacks() string {
+	all := make([]byte, 4<<20)
+	all = all[:runtime.Stack(all, true)]
+	var of []string
+	for one := range strings.SplitSeq(string(all), "\n\n") {
+		if strings.Contains(one, "serve.(*Server)") {
+			of = append(of, one)
+		}
+	}
+	return strings.Join(of, "\n\n")
 }
 
 // settle re-reads until a projection the server bounds by its own budget is

@@ -59,7 +59,8 @@ async function ask(
 
 /** An explicit trusted Send has already recorded this comment (or, with `batch`, these answer
  * comments, `origin` being the first) and frozen visible recipients. Each recipient gets one Ask.
- * Preparation failure is unadopted; an uncertain send is never replayed here. */
+ * Preparation failure is unadopted; an uncertain send is never replayed here. `failed` hears of a
+ * recipient at once: the ones after it can take long to answer (#9680). */
 export async function sendCommentAsks(
   binding: AskBinding | undefined,
   origin: CommentContext,
@@ -73,8 +74,13 @@ export async function sendCommentAsks(
     outcome: Awaited<ReturnType<PreviewAttempt['send']>>,
     destination: AgentDestination,
   ) => void,
+  failed?: (failure: MessageSendFailure) => void,
 ): Promise<MessageSendFailure[]> {
   const failures: MessageSendFailure[] = [];
+  const add = (failure: MessageSendFailure) => {
+    failures.push(failure);
+    failed?.(failure);
+  };
   for (const destination of destinations) {
     if (!binding) break;
     const { conversation, ...detail } = input;
@@ -99,13 +105,13 @@ export async function sendCommentAsks(
         result.adopted === false ||
         (result.adopted === undefined && result.state === 'uncertain')
       )
-        failures.push({
+        add({
           ...failure,
           uncertain: result.adopted !== false,
           stage: result.adopted === false ? 'admission' : undefined,
         });
     } catch {
-      failures.push(
+      add(
         attempt
           ? { ...failure, uncertain: true }
           : { ...failure, uncertain: false, stage: 'prepare' },

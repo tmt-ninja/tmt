@@ -95,3 +95,31 @@ it('reports an unadopted Ask at once while its binding stands, and a page that h
   now.binding = undefined;
   expect(await send(captured)).toMatchObject([{ uncertain: false, stage: 'prepare' }]);
 });
+
+it('tells of a recipient that failed before the next one has answered', async () => {
+  const { now, binding } = page();
+  const outcomes: Promise<Outcome>[] = [Promise.resolve({ state: 'failed', adopted: false })];
+  let answer!: (outcome: Outcome) => void;
+  outcomes.push(new Promise((resolve) => (answer = resolve)));
+  const captured = binding(
+    'old',
+    () => {},
+    () => outcomes.shift() as unknown as Outcome,
+  );
+  now.binding = captured;
+  const failed = vi.fn();
+  const sent = sendCommentAsks(
+    captured,
+    origin,
+    [recipient, { ...recipient, agentName: 'bob' }],
+    input,
+    undefined,
+    undefined,
+    failed,
+  );
+  await vi.waitFor(() => expect(outcomes).toHaveLength(0));
+  expect(failed.mock.calls).toMatchObject([[{ agent: 'ada', uncertain: false }]]);
+  answer({ state: 'accepted', adopted: true });
+  expect(await sent).toMatchObject([{ agent: 'ada' }]);
+  expect(failed).toHaveBeenCalledOnce();
+});

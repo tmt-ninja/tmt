@@ -284,7 +284,7 @@ test.describe('a comment for two agents', () => {
     await expect(failure).toHaveCount(1);
     await expect(failure).toContainText('Alpha · Not delivered');
     await expect.poll(() => asked(page)).toBe(1);
-    await thread.getByRole('button', { name: 'Ask again', exact: true }).click();
+    await thread.getByRole('button', { name: 'Retry', exact: true }).click();
     await expect.poll(() => asked(page)).toBe(2);
     await expect(failure).toHaveCount(0);
   });

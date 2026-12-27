@@ -34,6 +34,9 @@ let state: Saved;
 let release: (() => void) | undefined;
 let park = false;
 let directory = 'ready';
+let lookup: Promise<void> | undefined;
+let releaseLookup: (() => void) | undefined;
+let admits = true;
 let replace: (() => void) | undefined;
 let readonly = false;
 let reverseRetry = false;
@@ -49,6 +52,20 @@ export function isParked() {
 }
 export function releasePreparation() {
   release?.();
+}
+/** Holds the next reads of the agent list until `releaseDirectory`. */
+export function holdDirectory() {
+  lookup = new Promise((resolve) => {
+    releaseLookup = resolve;
+  });
+}
+export function releaseDirectory() {
+  releaseLookup?.();
+  lookup = undefined;
+}
+/** Whether the machine takes the next message. */
+export function setAdmits(value: boolean) {
+  admits = value;
 }
 export function setDirectory(value: string) {
   directory = value;
@@ -85,6 +102,8 @@ export async function mount(
   readonly = !!options.readonly;
   reverseRetry = !!options.reverse;
   directory = 'ready';
+  releaseDirectory();
+  admits = true;
   park = false;
   release = undefined;
   state = options.restore
@@ -154,6 +173,7 @@ export async function mount(
     };
     const makeBinding = (): AskBinding => ({
       async destinations() {
+        await lookup;
         if (directory === 'fail') throw new Error('Directory unavailable');
         return directory === 'renamed' ? [{ ...agents[0], agent: id(78) }, agents[1]] : agents;
       },
@@ -203,7 +223,8 @@ export async function mount(
         return {
           ...f.attempt,
           send: async () => {
-            if (first && mode === 'unadopted') return { state: 'failed', adopted: false };
+            if (!admits || (first && mode === 'unadopted'))
+              return { state: 'failed', adopted: false };
             if (first && mode === 'unknown') return { state: 'uncertain' };
             const result = await f.attempt.send();
             const view = f.attempt.preview.view;

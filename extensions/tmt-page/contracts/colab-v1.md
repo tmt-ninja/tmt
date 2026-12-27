@@ -5792,6 +5792,9 @@ It refreshes the directory and matches the original machine/agent UUID pair; nam
 never reroute it. Local preparation rejection or explicit `adopted: false` retains
 the original capture in memory only. Chat keeps it with its message until successful
 replacement or close, including across a later Send. It does not survive reload.
+A retry pressed while the message still goes to other agents waits for them, then goes out once.
+If it fails, the message says why, also when its recorded row has replaced the first one.
+Such an agent is no longer announced as Sending.
 A rejected directory lookup or
 preparation is a definite pre-send failure. Show the failed stage without exception
 text or credentials, with the original recipient's explicit retry on the Chat message. Missing adoption evidence or a thrown Send is uncertain.
@@ -6151,7 +6154,8 @@ Attach and recipient controls at the start of its row and a primary `Send` (the 
 `Posts as a comment.` appears only without a recipient. In Chat, a manually edited
 draft without the Owner mention hides the toggle for the default; a fresh default-only
 draft shows it again. The stored preference and send decision are unchanged. Failed delivery shows
-`✕ Not delivered` and the existing ask-again action labelled `Retry` on the message.
+`✕ Not delivered` and the existing ask-again action labelled `Retry` on the message, in Chat and
+in comments as soon as that agent failed, also while the message still goes to other agents.
 Chat and comments reserve one delivery row per message. Sending, sent and delivered
 keep the same space without dots on the person's message. One `Recheck` on hover or
 keyboard focus checks all eligible current records for that message. Failures keep

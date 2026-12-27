@@ -6,7 +6,6 @@ import {
   type ReactNode,
 } from 'react';
 import { AgentChip } from './components/agent-chip.js';
-import { ConversationPresentation } from './components/conversation-presentation.js';
 import { AskAgainAction, type AskAgainRetry } from './ask-again.js';
 import { ResendAction, resendable } from './ask-resend.js';
 import type { AskBinding } from './ask-panel.js';
@@ -30,6 +29,8 @@ type SendFailures = NonNullable<ContextType<typeof ThreadSendFailureContext>>;
 export class SendFailureStore {
   #failures: ReadonlyMap<string, MessageSendFailure> = new Map();
   #pending = new Set<string>();
+  /** Why the last retry of a failure did not go out. */
+  #errors = new Map<string, string>();
   #asking: ReadonlyMap<string, Promise<void>> = new Map();
   #listeners = new Set<() => void>();
   #value = this.#read();
@@ -63,14 +64,18 @@ export class SendFailureStore {
         const key = requestKey(failure);
         return {
           pending: this.#pending.has(key),
+          error: this.#errors.get(key),
           begin: () => {
             if (this.#pending.has(key)) return false;
             this.#pending.add(key);
+            this.#errors.delete(key);
             this.#changed();
             return true;
           },
-          end: () => {
-            if (this.#pending.delete(key)) this.#changed();
+          end: (error) => {
+            if (!this.#pending.delete(key)) return;
+            if (error) this.#errors.set(key, error);
+            this.#changed();
           },
         };
       },
@@ -114,27 +119,36 @@ export function ThreadSendFailureProvider({
   );
 }
 
-/** Retained pre-adoption/uncertain outcomes use the same explicit retry as annotations. */
-export function ChatSendFailures({
+/** The agents that one message did not reach. */
+export function useMessageSendFailures() {
+  const entries = useContext(ThreadSendFailureContext)?.entries;
+  return (message: MessageSendFailure['input']['context']['message']) =>
+    (entries ?? []).filter(
+      ({ input }) =>
+        input.context.message.writer === message.writer && input.context.message.id === message.id,
+    );
+}
+
+/** The agents that this message did not reach, each with its Retry, under the message itself. */
+export function MessageSendFailures({
   message,
   binding,
   blocked,
 }: {
-  message: MessageSendFailure['input']['context']['message'];
+  /** Absent until the message is recorded. */
+  message?: MessageSendFailure['input']['context']['message'];
   binding?: AskBinding;
   blocked: boolean;
 }) {
   const owner = useContext(ThreadSendFailureContext);
-  const chat = useContext(ConversationPresentation) === 'chat';
-  if (!owner || !chat) return null;
-  const failures = owner.entries.filter(
-    ({ input }) =>
-      input.context.message.writer === message.writer && input.context.message.id === message.id,
-  );
+  const failuresOf = useMessageSendFailures();
+  if (!owner || !message) return null;
+  const failures = failuresOf(message);
   if (!failures.length) return null;
   return (
-    <div className="chat-send-failures">
+    <div className="message-send-failures">
       <CommentSendFailures
+        onMessage
         failures={failures}
         binding={binding}
         blocked={blocked}
@@ -151,14 +165,16 @@ export function CommentSendFailures({
   blocked,
   retry,
   settled,
+  onMessage = false,
 }: {
   failures: readonly MessageSendFailure[];
   binding?: AskBinding;
   blocked: boolean;
   retry?(failure: MessageSendFailure): AskAgainRetry;
   settled(failure: MessageSendFailure, result: { adopted?: boolean; state?: string }): void;
+  /** Under the message in a conversation, not beside a field. */
+  onMessage?: boolean;
 }) {
-  const chat = useContext(ConversationPresentation) === 'chat';
   return (
     <>
       {failures.map((failure) => {
@@ -182,10 +198,10 @@ export function CommentSendFailures({
                     : text.askAdmissionFailed
               }
             >
-              {chat && !failure.uncertain && <span aria-hidden="true">{FAILED_MARK} </span>}
+              {onMessage && !failure.uncertain && <span aria-hidden="true">{FAILED_MARK} </span>}
               <AgentChip name={failure.agent} /> ·{' '}
               {failure.uncertain ? text.askUnconfirmed : text.askNotDelivered}
-              {chat && !failure.uncertain && failure.stage && (
+              {onMessage && !failure.uncertain && failure.stage && (
                 <span className="failure-stage">
                   {' '}
                   · {failure.stage === 'prepare' ? text.askPrepareStage : text.askAdmissionStage}
@@ -201,6 +217,7 @@ export function CommentSendFailures({
                 input={failure.input}
                 recipient={failure.recipient}
                 retryOf={null}
+                label={onMessage ? text.chatRetry : undefined}
                 retry={retry?.(failure)}
                 settled={(outcome) => settled(failure, outcome)}
               />

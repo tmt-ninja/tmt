@@ -259,12 +259,14 @@ test('comment write failure retains draft and prepares no Ask; preparation failu
   await input.press('Enter');
   await expect(page.getByTestId('recipient-failure')).toHaveCount(2);
   await capture('recipient-failed');
-  expect(await run(page, 'proof')).toMatchObject({
-    writes: 1,
-    preparations: 2,
-    commits: 1,
-    sends: [],
-  });
+  await expect
+    .poll(() => run(page, 'proof'))
+    .toMatchObject({
+      writes: 1,
+      preparations: 2,
+      commits: 1,
+      sends: [],
+    });
 });
 
 test('a preparation failure leaves the sibling delivered once and never retries it', async ({
@@ -279,8 +281,11 @@ test('a preparation failure leaves the sibling delivered once and never retries 
     page.getByTestId('recipient-failure').getByRole('button', { name: 'Ask again', exact: true }),
   ).toBeVisible();
   await expect(page.getByTestId('ask-entry')).toHaveCount(1);
+  // The failure shows before the send to the sibling has ended.
+  await expect
+    .poll(() => run(page, 'proof'))
+    .toMatchObject({ writes: 1, preparations: 2, commits: 1 });
   const proof = await run(page, 'proof');
-  expect(proof).toMatchObject({ writes: 1, preparations: 2, commits: 1 });
   expect(proof.sends).toHaveLength(1);
   expect(proof.sends[0].agentId).toBe(agents[1].agent);
   await input.press('Enter');
@@ -444,12 +449,14 @@ test('a pre-adoption Send failure has a local Not delivered label and no invente
     page.getByTestId('recipient-failure').getByRole('button', { name: 'Ask again', exact: true }),
   ).toBeVisible();
   await expect(page.getByTestId('ask-entry')).toHaveCount(0);
-  expect(await run(page, 'proof')).toMatchObject({
-    writes: 1,
-    preparations: 1,
-    commits: 1,
-    sends: [],
-  });
+  await expect
+    .poll(() => run(page, 'proof'))
+    .toMatchObject({
+      writes: 1,
+      preparations: 1,
+      commits: 1,
+      sends: [],
+    });
 });
 
 test('creator metadata seeds before the directory and never replaces an edited draft', async ({
@@ -479,12 +486,14 @@ test('unknown adoption shows per-recipient uncertainty without claiming Not deli
   await expect(failure).not.toContainText('Not delivered');
   await expect(failure).not.toContainText('new message');
   await expect(page.getByTestId('ask-entry')).toHaveCount(0);
-  expect(await run(page, 'proof')).toMatchObject({
-    writes: 1,
-    preparations: 1,
-    commits: 1,
-    sends: [],
-  });
+  await expect
+    .poll(() => run(page, 'proof'))
+    .toMatchObject({
+      writes: 1,
+      preparations: 1,
+      commits: 1,
+      sends: [],
+    });
 });
 
 test('a new Chat Send clears local failures from the prior message', async ({ page }) => {
@@ -492,17 +501,21 @@ test('a new Chat Send clears local failures from the prior message', async ({ pa
   await input.fill('@alpha First question.');
   await input.press('Enter');
   await expect(page.getByTestId('recipient-failure')).toContainText('alpha · Not delivered');
-  expect(await run(page, 'proof')).toMatchObject({
-    writes: 1,
-    preparations: 1,
-    commits: 1,
-    sends: [],
-  });
+  await expect
+    .poll(() => run(page, 'proof'))
+    .toMatchObject({
+      writes: 1,
+      preparations: 1,
+      commits: 1,
+      sends: [],
+    });
   await input.fill('@beta Next question.');
   await input.press('Enter');
   await expect(page.getByTestId('ask-entry')).toHaveAttribute('data-ledger-state', 'accepted');
   await expect(page.getByTestId('recipient-failure')).toHaveCount(0);
-  expect(await run(page, 'proof')).toMatchObject({ writes: 2, preparations: 2, commits: 2 });
+  await expect
+    .poll(() => run(page, 'proof'))
+    .toMatchObject({ writes: 2, preparations: 2, commits: 2 });
   expect((await run(page, 'proof')).sends).toHaveLength(1);
 });
 
