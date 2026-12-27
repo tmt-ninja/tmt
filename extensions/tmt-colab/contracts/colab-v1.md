@@ -4562,6 +4562,9 @@ For a browser the serve sets `by` to the name of its device, whatever the reques
 - **The list.** `topic ls` and `GET /api/topics` (an owner's browser) answer `{topics: [{topicId, pageId, code, title, pageTitle,
 pageGone}], unread}`, from the topics' own pages. A topic whose page or line was deleted is in it, one that is back is not.
   `unread` counts topics that cannot be read now. Deleting a page keeps its archived topics, and the question before it says so.
+- **Opening it.** `GET /api/pages` leaves the topic's page out; `GET /api/pages/with/<ID>` has it, for the
+  owner's browser that opens that page after it did not find it in the list. It is shown as an archived page is: only to be read, with **Bring back** and a link to its place.
+  In Comments stands the record, as text of the owner's serve: it has no reply, status or recipient, and nothing of it is signed.
 - **A block and a page can have the same ID**, which is new. Whatever is kept by an ID names its page as well: locks and threads
   are records of one page, files are listed by page, boards are stored by page and conversation, grants and links name a page, and
   work numbers have separate rows for a page and for a to-do, which a topic is not.

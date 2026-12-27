@@ -10,12 +10,14 @@ export function ManagePage({
   pageId,
   title,
   open,
+  canShare,
   close,
   changed,
 }: {
   pageId: string;
   title: string;
   open: boolean;
+  canShare?: boolean;
   close(): void;
   changed?(operation: Selection['operation']): void;
 }) {
@@ -28,6 +30,7 @@ export function ManagePage({
           port={port}
           pageId={pageId}
           title={title}
+          canShare={canShare}
           committed={(operation) => {
             touched.current = true;
             changed?.(operation);

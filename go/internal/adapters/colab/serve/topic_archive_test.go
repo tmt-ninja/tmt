@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -177,9 +178,16 @@ func TestThePageOfAnArchivedTopicIsNotListedAndTakesNoChange(t *testing.T) {
 	f := typedFixture(t)
 	f.launch(t)
 	f.topic(t, "archive", false, 200)
-	list, err := f.Server.listed(t.Context())
+	list, err := f.Server.listed(t.Context(), "")
 	must(t, err)
 	if len(list.Pages) != 1 || list.Pages[0].ID != id(1) || len(list.PageIDs) != 1 {
+		t.Fatal(string(wire(t, list)))
+	}
+	// Who opens it is given its row, as nothing else of the space tells the page's key and sharing.
+	list = nil
+	must(t, json.Unmarshal(f.request(t, "GET", "/api/pages/with/"+id(71), nil, device(t, 4), 200), &list))
+	f.request(t, "GET", "/api/pages/with/"+id(71), nil, nil, 403)
+	if len(list.Pages) != 2 || !slices.ContainsFunc(list.Pages, func(p colabstore.CatalogPage) bool { return p.ID == id(71) }) {
 		t.Fatal(string(wire(t, list)))
 	}
 	exe, err := os.Executable()
@@ -321,7 +329,7 @@ func TestATopicComesBackWithoutItsPage(t *testing.T) {
 	if again, _ := f.topic(t, "unarchive", false, 200); again.Changed || !again.Apart || again.Page != id(71) || again.Title != "Launch" {
 		t.Fatal(again)
 	}
-	list, err := f.Server.listed(t.Context())
+	list, err := f.Server.listed(t.Context(), "")
 	must(t, err)
 	if len(list.Pages) != 1 || list.Pages[0].ID != id(71) {
 		t.Fatal(string(wire(t, list)))
@@ -467,7 +475,7 @@ func TestAnOpenQuestionWaitsWithItsTopic(t *testing.T) {
 	f.launch(t)
 	open := func() (n int) {
 		t.Helper()
-		list, err := f.Server.listed(t.Context())
+		list, err := f.Server.listed(t.Context(), "")
 		must(t, err)
 		var summary struct {
 			Open int `json:"needsYou"`
@@ -820,7 +828,7 @@ func TestATopicComesBackFromABackup(t *testing.T) {
 		}
 		must(t, private(base))
 		r := serveAt(t, root, f.exe, core)
-		list, err := r.Server.listed(t.Context())
+		list, err := r.Server.listed(t.Context(), "")
 		must(t, err)
 		if len(list.Pages) != 1 || r.blocks(t)[id(73)] != nil {
 			t.Fatal(name, "the backup is not of the cleaned page with a hidden topic", list.Pages)
