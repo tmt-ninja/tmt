@@ -134,8 +134,7 @@
 .board-page {
   box-sizing: border-box;
   min-height: 420px;
-  padding: 0 calc(var(--colab-lane) + 12px) var(--tmt-ui-space-m)
-    var(--tmt-ui-header-padding-inline);
+  padding: 0 var(--tmt-ui-header-padding-inline) var(--tmt-ui-space-m);
 }
 /* What is said while there is no board stands in its place: over the window's foot it would cover the
  * page's tools on a phone, and nothing closes it. */
@@ -157,9 +156,7 @@
     max-width: calc(100% - 2 * var(--tmt-ui-header-padding-inline));
   }
 }
-@media (max-width: 640px) {
-  /* The page's tools stand at the foot of the window. */
-  .board-page {
-    padding-bottom: calc(8px + var(--tmt-ui-side-rail-bottom, 76px) + env(safe-area-inset-bottom));
-  }
+/* On a phone the board ends above the page's Chat button, and the page does not scroll. */
+.tmt-ui-shell:has(.board-page) {
+  --page-foot: var(--page-chat-clearance, 0px);
 }

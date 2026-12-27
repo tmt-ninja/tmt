@@ -54,10 +54,14 @@ for (const [width, height] of [
       // On a phone the page's own tools stand at the foot, and the drawing tools above them.
       const tools = (await page.getByRole('toolbar', { name: 'Drawing tools' }).boundingBox())!;
       expect(tools.y + tools.height).toBeLessThanOrEqual(place.y + place.height);
-      if (width < 640) {
-        const chat = (await button(page, 'Chat').first().boundingBox())!;
-        expect(tools.y + tools.height).toBeLessThanOrEqual(chat.y);
-      }
+      const chat = (await page.locator('.tmt-side-rail').first().boundingBox())!;
+      const clear =
+        width < 640
+          ? chat.y - (place.y + place.height) // the board ends above it
+          : chat.x - (place.x + place.width);
+      expect(clear).toBeGreaterThanOrEqual(8);
+      expect(clear).toBeLessThanOrEqual(56);
+      expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(height);
       // It is the page, so nothing closes it.
       await expect(button(page, 'Close the whiteboard')).toHaveCount(0);
       await expect(button(page, 'Fill the page')).toHaveCount(0);
