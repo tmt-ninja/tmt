@@ -185,6 +185,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 			if cleanup != nil {
 				failure["lockRelease"] = cleanup.report
 			}
+			var link *serve.LinkRefused
+			if errors.As(err, &link) && link.Reason != "" {
+				failure["reason"] = link.Reason
+			}
 			if diagrams != nil {
 				failure["findings"] = diagrams.Findings
 			}
@@ -260,6 +264,13 @@ func (c *command) refusal(args []string, err error) (string, string) {
 	var refused *colabschema.BlockRefused
 	if errors.As(err, &refused) {
 		code = refused.Code
+	}
+	var link *serve.LinkRefused
+	if errors.As(err, &link) {
+		code = serve.ErrLinkRefused.Error()
+		if said == nil {
+			msg = linkText(args, link)
+		}
 	}
 	var person *humanRequired
 	if errors.As(err, &person) {

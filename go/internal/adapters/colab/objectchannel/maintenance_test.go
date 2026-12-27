@@ -121,6 +121,46 @@ func TestSweepInvalidSlotDoesNotBlockDoneSlot(t *testing.T) {
 	}
 }
 
+// A record that cannot be read now may hold a repair that still has to be made.
+func TestSweepKeepsASlotItCannotReadNow(t *testing.T) {
+	layout, err := extstate.OpenLayout(t.TempDir(), "colab", nil)
+	check(t, err)
+	s, err := OpenSlots(layout)
+	check(t, err)
+	const now = 2000000000000
+	const created = now - shortAge - 1
+	u := vectors(t)[0].u
+	d := u.descriptor
+	stage := func(replaces string) *slot {
+		t.Helper()
+		id, err := s.Stage(d.Page, d.Filename, replaces, []byte("staged"), created)
+		check(t, err)
+		x, err := s.load(id)
+		check(t, err)
+		return x
+	}
+	repair := stage("83241719-d4e1-4623-81b2-20451681acee")
+	repair.Sealed = &frozen{u.begin.TransferID.String(), u.base, d}
+	check(t, repair.finish(created))
+	other := stage("")
+	check(t, os.Chtimes(repair.dir, time.UnixMilli(created), time.UnixMilli(created)))
+	record := filepath.Join(repair.dir, "slot.json")
+	check(t, os.Chmod(record, 0))
+	if err := s.Sweep(t.Context(), nil, nil, now); !errors.Is(err, os.ErrPermission) {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(other.dir); !os.IsNotExist(err) {
+		t.Fatal("the unread slot kept another one", err)
+	}
+	check(t, os.Chmod(record, 0600))
+	check(t, s.Sweep(t.Context(), nil, nil, now))
+	x, err := s.load(filepath.Base(repair.dir))
+	check(t, err)
+	if !x.repairPending() {
+		t.Fatal(x.record)
+	}
+}
+
 func TestSweepAbandonedStage(t *testing.T) {
 	layout, err := extstate.OpenLayout(t.TempDir(), "colab", nil)
 	check(t, err)

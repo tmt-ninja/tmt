@@ -356,7 +356,7 @@ func (c *command) work(ctx context.Context, group, verb, selector string, args [
 			}
 			full, err := resolvePage(ctx, o, named)
 			if err != nil {
-				return says(serve.ErrLinkRefused, "%q is not a page of this space, or it cannot be read now, so nothing was changed. tmt page ls lists the pages.", named)
+				return says(serve.UnavailablePage(), "%q is not a page of this space, or it cannot be read now, so nothing was changed. tmt page ls lists the pages.", named)
 			}
 			resolved[name] = full
 		}
@@ -398,11 +398,7 @@ func (c *command) createSubpage(ctx context.Context, parent, title string, html 
 				return page.ErrArchived
 			}
 		}
-		ok, err := serve.CanAttach(ctx, o, parent, newID(), true)
-		if err == nil && !ok {
-			err = serve.ErrLinkRefused
-		}
-		return err
+		return serve.AdmitAttach(ctx, o, parent, newID(), true)
 	})
 	if err != nil {
 		return err

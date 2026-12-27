@@ -77,6 +77,7 @@ type Server struct {
 	shareWork    shareWork
 	filesWithin  time.Duration // of one stop, see filesHome
 	shareAnswer  time.Duration // how long a request waits for shareWork
+	files        fileTending
 	rekeyDue     chan struct{}
 	endedDue     chan struct{}
 }

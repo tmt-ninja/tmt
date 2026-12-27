@@ -140,14 +140,17 @@ func (s *Slots) Cancel(ctx context.Context, id string, c *Client, page Page, now
 	return "cancelled", x.dispose()
 }
 
+// Sweep removes the slots of attaches that ended long ago, or that stopped
+// before their end. One that cannot be removed does not keep the others.
 func (s *Slots) Sweep(ctx context.Context, c *Client, page Page, now uint64) error {
 	entries, err := s.entries()
 	if err != nil {
 		return err
 	}
+	var failed error
 	for _, entry := range entries {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return errors.Join(failed, ctx.Err())
 		}
 		id := entry.Name()
 		if strings.HasPrefix(id, stagePrefix) {
@@ -155,9 +158,7 @@ func (s *Slots) Sweep(ctx context.Context, c *Client, page Page, now uint64) err
 			if s.allocate.TryLock() {
 				err := s.sweepOrphan(id, now)
 				s.allocate.Unlock()
-				if err != nil {
-					return err
-				}
+				failed = errors.Join(failed, err)
 			}
 			continue
 		}
@@ -169,9 +170,12 @@ func (s *Slots) Sweep(ctx context.Context, c *Client, page Page, now uint64) err
 			continue
 		}
 		x, err := s.load(id)
-		if err != nil {
+		if errors.Is(err, ErrInvalid) || errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrDenied) {
+			// There is no valid record; what is no slot folder of ours stays. A
+			// record that could not be read now stays too, and is reported: it can
+			// hold a repair that still has to be made.
 			err = s.sweepOrphan(id, now)
-		} else if !x.repairPending() {
+		} else if err == nil && !x.repairPending() {
 			switch {
 			case x.Done != nil:
 				if aged(now, *x.Done, shortAge) {
@@ -181,7 +185,7 @@ func (s *Slots) Sweep(ctx context.Context, c *Client, page Page, now uint64) err
 				if aged(now, x.Created, shortAge) {
 					err = x.dispose()
 				}
-			case aged(now, x.Created, startedAge):
+			case c != nil && aged(now, x.Created, startedAge): // Remote may hold a part of it
 				v := x.Sealed
 				u, e := Freeze(v.Descriptor, v.Base, v.Transfer)
 				if e == nil {
@@ -193,11 +197,9 @@ func (s *Slots) Sweep(ctx context.Context, c *Client, page Page, now uint64) err
 			}
 		}
 		release()
-		if err != nil {
-			return err
-		}
+		failed = errors.Join(failed, err)
 	}
-	return nil
+	return failed
 }
 
 // RekeyPage supplies the verified old-epoch read and the page parser's

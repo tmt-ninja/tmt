@@ -28,9 +28,9 @@ func workID(domain, space, op string) string {
 func childID(space, op string) string { return workID("convert", space, op) }
 
 type workLinks struct {
-	revision, state string
-	children        []any
-	legacy, shell   bool
+	revision, state, title string
+	children               []any
+	legacy, shell          bool
 }
 type workGraph map[string]workLinks
 
@@ -69,22 +69,28 @@ func (g workGraph) parents() map[string]parentLink {
 	return out
 }
 
-// CanAttach applies the served attach admission to a caller's own snapshot.
-func CanAttach(ctx context.Context, o *page.Owner, parent, child string, create bool) (bool, error) {
+// AdmitAttach applies the served attach admission to a caller's own snapshot.
+// A refusal is a LinkRefused.
+func AdmitAttach(ctx context.Context, o *page.Owner, parent, child string, create bool) error {
 	c, err := o.Store.Catalog(ctx, o.Key)
 	if err != nil {
-		return false, err
+		return err
 	}
 	g, err := readWorkGraph(ctx, o, c, nil)
 	if err != nil {
-		return false, err
+		return err
 	}
-	return g.canAttach(parent, child, create), nil
+	if refused := g.attachRefusal(parent, child, create); refused != nil {
+		return refused
+	}
+	return nil
 }
 
 func linksOf(meta object) (workLinks, error) {
 	link := workLinks{shell: meta["pageType"] == "shell"}
 	link.state, _ = meta["pageState"].(string)
+	title, _ := meta["title"].(string)
+	link.title = colabstore.DisplayTitle(title)
 	if work, ok := meta["work"].(object); ok {
 		children, err := colabschema.WorkChildren(work)
 		if err != nil {
@@ -123,24 +129,87 @@ func readWorkGraph(ctx context.Context, o *page.Owner, c *colabstore.Catalog, ca
 	return g, nil
 }
 
-// A healthy component has at most one parent per page and exactly one
-// root. An attach must join two different components at the child's root.
-func (g workGraph) canAttach(parent, child string, create bool) bool {
-	base, ok := g[parent]
-	if !ok || base.legacy || base.shell || parent == child || !colabmodel.ValidGeneratedID(child) || len(base.children) >= 256 {
-		return false
+// LinkRefused says why a page cannot become a sub-page. Reason is the stable
+// word of the contract, empty when the page itself takes no sub-pages.
+type LinkRefused struct {
+	Reason string
+	// Parent is the page that lists Child already, ParentTitle its title.
+	Parent, ParentTitle, Child string
+	message                    string
+}
+
+func (r *LinkRefused) Error() string        { return r.message }
+func (r *LinkRefused) Is(target error) bool { return target == ErrLinkRefused }
+
+// UnavailablePage refuses a child that is not a page of the space.
+func UnavailablePage() *LinkRefused {
+	return &LinkRefused{Reason: "unavailable", message: "That page is not in this space, or it cannot be read now."}
+}
+
+// linkRejected answers a browser. Only a device of the owner reads the title of
+// the other parent: a member may have no access to that page.
+func (p *peer) linkRejected(f frame, refused *LinkRefused) object {
+	out := object{"operationId": f.Operation, "state": "rejected", "code": ErrLinkRefused.Error(), "message": refused.message}
+	if refused.Reason != "" {
+		out["reason"] = refused.Reason
 	}
-	if _, ok := g[child]; !ok && !create {
-		return false
+	if refused.ParentTitle != "" && !p.pageMember() {
+		title := []rune(refused.ParentTitle)
+		if len(title) > 80 {
+			title = append(title[:79], '…')
+		}
+		out["message"] = "It is already a sub-page of “" + string(title) + "”. Detach it there first."
+	}
+	return out
+}
+
+// attachRefusal says why child cannot go under parent, or nil. A healthy
+// component has at most one parent per page and exactly one root. An attach
+// must join two different components at the child's root.
+func (g workGraph) attachRefusal(parent, child string, create bool) *LinkRefused {
+	if parent == child {
+		return &LinkRefused{Reason: "cycle", message: "A page cannot be its own sub-page."}
+	}
+	base, ok := g[parent]
+	if !ok || base.legacy || base.shell {
+		return &LinkRefused{message: "This page cannot have sub-pages."}
+	}
+	if len(base.children) >= 256 {
+		return &LinkRefused{message: "This page has 256 sub-pages, which is the most it can have."}
+	}
+	if _, ok := g[child]; !ok && !create || !colabmodel.ValidGeneratedID(child) {
+		return UnavailablePage()
 	}
 	parents := map[string][]string{}
-	for id, row := range g {
-		for _, key := range row.children {
+	for _, id := range slices.Sorted(maps.Keys(g)) {
+		for _, key := range g[id].children {
 			target := key.(string)
 			parents[target] = append(parents[target], id)
 		}
 	}
+	if slices.Contains(parents[child], parent) {
+		return &LinkRefused{message: "It is already a sub-page of this page."}
+	}
+	if len(parents[child]) > 0 {
+		other := parents[child][0]
+		return &LinkRefused{Reason: "second-parent", Parent: other, ParentTitle: g[other].title, Child: child, message: "It is already a sub-page of another page. Detach it there first."}
+	}
 	seen := map[string]bool{}
+	for below := []string{child}; len(below) > 0; {
+		id := below[len(below)-1]
+		below = below[:len(below)-1]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if id == parent {
+			return &LinkRefused{Reason: "cycle", message: "This page is below that page, so attaching it here would make a loop."}
+		}
+		for _, key := range g[id].children {
+			below = append(below, key.(string))
+		}
+	}
+	clear(seen)
 	healthy := func(start string) bool {
 		stack := []string{start}
 		roots := 0
@@ -165,7 +234,10 @@ func (g workGraph) canAttach(parent, child string, create bool) bool {
 		}
 		return roots == 1
 	}
-	return len(parents[child]) == 0 && healthy(parent) && !seen[child] && healthy(child)
+	if !healthy(parent) || seen[child] || !healthy(child) {
+		return &LinkRefused{Reason: "invalid-hierarchy", message: "Some pages here are already sub-pages of two pages, or of each other. Detach one of them first."}
+	}
+	return nil
 }
 
 // A batch that brings its pages' HTML stays well inside one frame and one
@@ -300,12 +372,12 @@ func (p *peer) createSubpages(ctx context.Context, f frame, body object, reply f
 	for i := range pages {
 		planned[i] = batchEntry(f, i)
 	}
-	list, ok, err := p.unlisted(ctx, f, graph, planned)
+	list, denied, err := p.unlisted(ctx, f, graph, planned)
 	if err != nil {
 		return err
 	}
-	if !ok {
-		return refuse("COLAB_INVALID", 0)
+	if denied != nil {
+		return finish(p.linkRejected(f, denied))
 	}
 	missing := 0
 	for _, entry := range planned {
@@ -395,7 +467,7 @@ func batchEntries(f frame, out *colabstore.Outcome) []object {
 // whether it may list them all. A page that already has a parent stays there,
 // and so does one that an earlier version listed under its own entry and
 // somebody took off the list since.
-func (p *peer) unlisted(ctx context.Context, f frame, graph workGraph, entries []object) ([]any, bool, error) {
+func (p *peer) unlisted(ctx context.Context, f frame, graph workGraph, entries []object) ([]any, *LinkRefused, error) {
 	list := []any{}
 	placed := graph.parents()
 	next := maps.Clone(graph)
@@ -407,14 +479,14 @@ func (p *peer) unlisted(ctx context.Context, f frame, graph workGraph, entries [
 		if _, exists := graph[child]; exists {
 			old, err := p.server.owner.Store.Recorded(ctx, f.Space, f.Page, f.Epoch, p.server.local.ID, entry["operationId"].(string))
 			if err != nil {
-				return nil, false, err
+				return nil, nil, err
 			}
 			if old != nil && old.Status == "committed" {
 				continue
 			}
 		}
-		if !next.canAttach(f.Page, child, true) {
-			return nil, false, nil
+		if refused := next.attachRefusal(f.Page, child, true); refused != nil {
+			return nil, refused, nil
 		}
 		parent := next[f.Page]
 		parent.children = append(slices.Clone(parent.children), child)
@@ -424,7 +496,7 @@ func (p *peer) unlisted(ctx context.Context, f frame, graph workGraph, entries [
 		}
 		list = append(list, child)
 	}
-	return list, true, nil
+	return list, nil, nil
 }
 
 // createSubpage makes one page and attaches it.
@@ -447,12 +519,12 @@ func (p *peer) createSubpage(ctx context.Context, f frame, graph workGraph, cont
 		}
 		return reply(result)
 	}
-	refused := object{"operationId": f.Operation, "state": "rejected", "code": "COLAB_INVALID"}
-	if exists {
-		refused["childPage"] = child
-	}
-	if !graph.canAttach(f.Page, child, true) {
-		return reply(refused)
+	if refused := graph.attachRefusal(f.Page, child, true); refused != nil {
+		out := p.linkRejected(f, refused)
+		if exists {
+			out["childPage"] = child
+		}
+		return reply(out)
 	}
 	if !exists {
 		if err := s.owner.CreateChecked(ctx, child, s.local, content); errors.Is(err, colabstore.ErrCapacity) {

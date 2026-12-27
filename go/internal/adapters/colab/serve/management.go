@@ -375,7 +375,7 @@ func (s *Server) newPage(ctx context.Context, operation string, payload []byte) 
 	}
 	// Creation is durable. Answer its ID even if the independent parent edit fails.
 	graph, err := s.workGraph(ctx)
-	attached := err == nil && graph.canAttach(req.Parent, req.Page, false) && nativePage{s}.commit(ctx, req.Parent, func(v *page.View) (*page.Publication, error) {
+	attached := err == nil && graph.attachRefusal(req.Parent, req.Page, false) == nil && nativePage{s}.commit(ctx, req.Parent, func(v *page.View) (*page.Publication, error) {
 		edit := colabdecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attach", "body": object{"pageId": req.Page}}}
 		attribute(edit.Structured, s.local.ID)
 		return s.owner.PrepareContent(ctx, v, s.local, colabmodel.NewGeneratedID(), edit)

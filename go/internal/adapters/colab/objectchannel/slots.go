@@ -186,7 +186,7 @@ func (s *Slots) load(id string) (*slot, error) {
 			return nil, ErrInvalid
 		}
 		if _, err = Freeze(v.Descriptor, v.Base, v.Transfer); err != nil {
-			return nil, err
+			return nil, errors.Join(ErrInvalid, err)
 		}
 	} else if x.Done != nil {
 		return nil, ErrInvalid
@@ -209,7 +209,10 @@ func (x *slot) read(name string, limit int64) ([]byte, error) {
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || !sys.FileOwnedByEffectiveUser(info) || info.Size() > limit {
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || !sys.FileOwnedByEffectiveUser(info) || info.Size() > limit {
 		return nil, ErrInvalid
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
