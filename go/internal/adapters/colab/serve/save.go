@@ -295,8 +295,8 @@ func (p *peer) prepareEdit(ctx context.Context, f frame, edit colabdecoder.Conte
 		if err != nil {
 			return nil, err
 		}
-		if !graph.canAttach(f.Page, child, false) {
-			return reject("COLAB_INVALID")
+		if refused := graph.attachRefusal(f.Page, child, false); refused != nil {
+			return answer(p.linkRejected(f, refused))
 		}
 	}
 	merged := false

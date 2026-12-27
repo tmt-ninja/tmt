@@ -2,6 +2,7 @@ package colabcmd
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 // A code that is returned as a bare error has a sentence, so no command prints
@@ -21,7 +23,7 @@ import (
 func TestEveryBareCodeHasASentence(t *testing.T) {
 	bare := regexp.MustCompile(`errors\.New\("(COLAB_[A-Z_]+)"\)`)
 	// These always come with a text of their own.
-	worded := []string{"COLAB_INPUT_INVALID", "COLAB_LOCK_REQUIRED", "COLAB_REGION_LOCKED", "COLAB_PATCH_CONFLICT"}
+	worded := []string{"COLAB_INPUT_INVALID", "COLAB_LOCK_REQUIRED", "COLAB_REGION_LOCKED", "COLAB_PATCH_CONFLICT", "COLAB_LINK_REFUSED"}
 	seen := 0
 	for _, dir := range []string{".", "../adapters/colab/serve", "../adapters/colab/page", "../adapters/colab/pagecheck", "../adapters/colab/objectchannel", "../adapters/storage/colabstore"} {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
@@ -113,6 +115,25 @@ func TestUsageNamesEachCommandForm(t *testing.T) {
 	}
 }
 
+// A script reads the reason beside the code.
+func TestARefusedSubpagePrintsItsReason(t *testing.T) {
+	c, run := testLocalCommand(t)
+	core := filepath.Join(t.TempDir(), "tmt")
+	if err := clitest.LinkScript(core, "#!/bin/sh\necho '{\"dataRoot\":\""+c.root+"\"}'\n"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMT_EXECUTABLE", core)
+	id := run("create", "--title", "Page", "--no-open")["pageId"].(string)
+	var out, stderr bytes.Buffer
+	if code := Run([]string{"subpage", "attach", id, id, "--json"}, nil, &out, &stderr, nil); code != 1 || out.Len() != 0 {
+		t.Fatal(code, out.String())
+	}
+	var got object
+	if err := json.Unmarshal(stderr.Bytes(), &got); err != nil || got["code"] != "COLAB_LINK_REFUSED" || got["reason"] != "cycle" {
+		t.Fatal(stderr.String(), err)
+	}
+}
+
 // Each refusal is reached through the command that a person or an agent runs.
 func TestRefusalsSayWhatToDoNext(t *testing.T) {
 	c, run := testLocalCommand(t)
@@ -181,6 +202,10 @@ func TestRefusalsSayWhatToDoNext(t *testing.T) {
 	refuse("COLAB_BLOCK_NOT_FOUND", "tmt page block ls "+other, "block", "move", other, block)
 	refuse("COLAB_BLOCK_NOT_FOUND", "tmt page block ls "+other, "block", "text", other, block, "--find", "a", "--replace", "b")
 	refuse("COLAB_ERROR", "a file in a folder that is there", "block", "get", id, block, "--write-text", "/no/such/file")
+	under := run("subpage", "create", id, "--title", "Under")["childPage"].(string)
+	refuse("COLAB_LINK_REFUSED", "already a sub-page of "+id+", so nothing was changed. A page is under one page at a time. Take it out there first: tmt page subpage detach "+id+" "+under, "subpage", "attach", other, under)
+	refuse("COLAB_LINK_REFUSED", "would make a loop", "subpage", "attach", under, id)
+	refuse("COLAB_LINK_REFUSED", "already a sub-page of this page", "subpage", "attach", id, under)
 	refuse("COLAB_LINK_REFUSED", "tmt page ls lists the pages", "subpage", "attach", id, "W-99")
 	refuse("COLAB_ERROR", "tmt page share link ls "+id, "share", "link", "remove", id, newID())
 	refuse("COLAB_INPUT_INVALID", "There is no file /no/such/file", "attachment", "attach", id, "/no/such/file")

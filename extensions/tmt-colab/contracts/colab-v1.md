@@ -5031,7 +5031,7 @@ under another page. One page's document cannot see another's, so these are admis
 write owner, never rules of the stored value. `subpage.attach` (and `subpage.create`) is refused as
 `COLAB_LINK_REFUSED` when the page is the page itself, is not a page of the space (deleted, or one
 the owner cannot read), is already listed by another page, or has this page below it (a loop). CLI
-JSON puts a stable `reason` beside `error.code` and `error.message`; a rejected browser `workresult`
+JSON puts a stable `reason` beside `code` and `message`; a rejected browser `workresult`
 puts it beside `code` and `message`:
 
 | `reason`            | Refusal                                                                                      |
@@ -5040,6 +5040,10 @@ puts it beside `code` and `message`:
 | `cycle`             | The page itself, or a page above it, would close a loop.                                     |
 | `invalid-hierarchy` | An existing connected hierarchy already has conflicting links; repair it before adding more. |
 | `unavailable`       | The proposed sub-page is not an available page of this space.                                |
+
+The refusal has no `reason` when the parent takes no sub-pages, has 256 of them or lists the page
+already. A browser's `message` names the other parent by its title, but only for a device of the
+owner; the command names it by its ID.
 
 Self/missing-target and second-parent checks precede ancestor-cycle checks; existing-invalid-hierarchy
 checks follow. A refused action publishes no page, content, work, membership change or successful
@@ -9276,7 +9280,7 @@ at version 4 (`objects.list` and `objects.remove`); on an older Remote it record
 - **Eligible pages.** Only writable pages in `current` history mode that are not public. Pages in the
   default `shared` history mode, public pages, archived pages and deleted pages keep every object, and
   a visit forgets their clocks, so the wait starts over if a page becomes eligible. A deleted page's
-  namespace is removed whole by the existing sweep.
+  namespace is removed whole: at the deletion, or within minutes of Remote being connected again.
 - **Reference set.** Every descriptor in the current page source (on a page of blocks, the ones a block
   on the page still references, [live or deleted and not yet purged](#attachments-on-a-page-of-blocks);
   all of them while the page holds a frozen legacy HTML source), every message revision of every
@@ -9884,7 +9888,8 @@ never re-authors silently.
 never by a new slot for the same file. One attach runs per slot at a time; a finished slot keeps its
 descriptor, with no file or ciphertext, for 10 minutes so the retry returns the same attachment.
 Slots that never recorded a transfer go after 10 minutes and started ones after 25 hours, after the
-original is discarded. One data root admits at most 16 unfinished slots, including finished rekey
+original is discarded; the serve looks once a minute, and a started one waits until Remote is
+connected. One data root admits at most 16 unfinished slots, including finished rekey
 slots whose reference repair is still pending. A full pool refuses staging with
 `COLAB_ATTACHMENT_SLOTS_FULL` and `error.attachmentSlots` with `limit`, `unsealed`, `sealed`,
 and `pendingRepairs` counts. Page publication and object storage retain their own capacity errors.

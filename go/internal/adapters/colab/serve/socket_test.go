@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -1054,18 +1055,77 @@ func TestSubpageCreationAndReplay(t *testing.T) {
 }
 
 func TestWorkGraphRefusals(t *testing.T) {
-	g := workGraph{id(1): {children: []any{id(2)}}, id(2): {}, id(3): {}}
-	if g.canAttach(id(2), id(1), false) || g.canAttach(id(3), id(2), false) || !g.canAttach(id(2), id(3), false) {
-		t.Fatal("cycle or second parent check")
+	healthy := workGraph{id(1): {children: []any{id(2)}, title: "Plan"}, id(2): {children: []any{id(5)}}, id(3): {}, id(5): {}, id(6): {shell: true}}
+	conflicting := workGraph{id(1): {children: []any{id(2)}}, id(2): {}, id(3): {children: []any{id(2)}}, id(5): {}}
+	looped := workGraph{id(1): {children: []any{id(2)}}, id(2): {children: []any{id(1)}}, id(5): {}}
+	for _, c := range []struct {
+		name          string
+		graph         workGraph
+		parent, child string
+		create        bool
+		reason, says  string // both empty: taken
+	}{
+		{"a page alone", healthy, id(2), id(3), false, "", ""},
+		{"a new page", healthy, id(2), id(4), true, "", ""},
+		{"itself", healthy, id(1), id(1), false, "cycle", "its own sub-page"},
+		{"no page", healthy, id(1), id(4), false, "unavailable", "not in this space"},
+		{"another parent", healthy, id(3), id(2), false, "second-parent", "another page"},
+		{"another parent and a loop", healthy, id(5), id(2), false, "second-parent", "another page"},
+		{"a page above", healthy, id(5), id(1), false, "cycle", "a loop"},
+		{"listed here already", healthy, id(1), id(2), false, "", "of this page"},
+		{"a page that takes none", healthy, id(6), id(3), false, "", "cannot have"},
+		{"two parents already", conflicting, id(1), id(5), false, "invalid-hierarchy", "Detach one"},
+		{"a loop already", looped, id(1), id(4), true, "invalid-hierarchy", "Detach one"},
+	} {
+		got := c.graph.attachRefusal(c.parent, c.child, c.create)
+		if c.says == "" {
+			if got != nil {
+				t.Errorf("%s: %v", c.name, got)
+			}
+			continue
+		}
+		if got == nil || got.Reason != c.reason || !strings.Contains(got.Error(), c.says) || !errors.Is(got, ErrLinkRefused) {
+			t.Errorf("%s: %+v", c.name, got)
+		}
 	}
-	g[id(3)] = workLinks{children: []any{id(2)}}
-	if g.canAttach(id(1), id(4), true) {
-		t.Fatal("conflicting component")
+	if got := healthy.attachRefusal(id(3), id(2), false); got.Parent != id(1) || got.ParentTitle != "Plan" || got.Child != id(2) {
+		t.Errorf("%+v", got)
 	}
-	g[id(3)] = workLinks{}
-	g[id(2)] = workLinks{children: []any{id(1)}}
-	if g.canAttach(id(1), id(4), true) {
-		t.Fatal("cyclic component")
+}
+
+// The browser is told why, and by title which page has the sub-page.
+func TestARefusedSubpageSaysWhy(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	for _, n := range []int{2, 3} {
+		must(t, f.owner.Create(t.Context(), id(n), f.local, object{"html": "", "meta": object{"title": "Page " + strconv.Itoa(n), "pageType": "blocks"}, "blocks": object{}}))
+	}
+	attach := func(parent, child string) error {
+		_, err := Edit(t.Context(), f.root, f.exe, parent, colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
+			return colabdecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attach", "body": object{"pageId": child}}}, nil
+		})
+		return err
+	}
+	must(t, attach(id(2), id(3)))
+	must(t, attach(id(3), id(1)))
+	c := f.dial(t, 4)
+	for n, want := range []struct{ child, reason, message string }{
+		{id(3), "second-parent", "It is already a sub-page of “Page 2”. Detach it there first."},
+		{id(2), "cycle", "This page is below that page, so attaching it here would make a loop."},
+		{id(9), "unavailable", "That page is not in this space, or it cannot be read now."},
+	} {
+		f.send(t, c, "work", object{"operationId": id(80 + n), "action": "subpage.attach", "body": object{"pageId": want.child}})
+		got := receive(t, c, "workresult")
+		if got["state"] != "rejected" || got["code"] != "COLAB_LINK_REFUSED" || got["reason"] != want.reason || got["message"] != want.message {
+			t.Errorf("%v", got)
+		}
+	}
+	// A member who may have no access to the other page does not read its title.
+	member := &peer{server: f.Server, device: colabstore.DeviceContext{MemberID: id(50)}}
+	refused := &LinkRefused{Reason: "second-parent", ParentTitle: "Page 2", message: "of another page"}
+	if got := member.linkRejected(frame{}, refused); got["message"] != "of another page" {
+		t.Errorf("%v", got)
 	}
 }
 

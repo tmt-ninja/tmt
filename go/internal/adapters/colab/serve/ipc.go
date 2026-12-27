@@ -192,7 +192,7 @@ func (s *Server) manage(ctx context.Context, raw []byte, device string) (any, er
 }
 
 // removePageFiles removes a deleted page's object namespace through the
-// connected object peer. Without one, Remote frees it when it reconnects.
+// connected object peer. Without one, tendFiles frees it once Remote is back.
 func (s *Server) removePageFiles(ctx context.Context, page string) string {
 	client, _ := s.objects.Current()
 	if client == nil {

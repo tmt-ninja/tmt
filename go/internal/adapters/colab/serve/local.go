@@ -272,7 +272,7 @@ func ManageWithAssets(ctx context.Context, root, exe string, m Management, tree 
 }
 
 // ErrLinkRefused reports a sub-page link that would give a page a second
-// parent, close a loop or join a conflicting hierarchy.
+// parent, close a loop or join a conflicting hierarchy. LinkRefused says which.
 var ErrLinkRefused = errors.New("COLAB_LINK_REFUSED")
 
 // Edit signs an admitted content edit in the caller through Publish.
@@ -292,12 +292,8 @@ func EditAs(ctx context.Context, root, exe, id, operation string, agent func() s
 			// A local attach meets the same link admission as a served one.
 			if edit.Structured["kind"] == "work" && edit.Structured["action"] == "subpage.attach" {
 				child, _ := edit.Structured["body"].(object)["pageId"].(string)
-				ok, e := CanAttach(ctx, o, id, child, false)
-				if e != nil {
+				if e := AdmitAttach(ctx, o, id, child, false); e != nil {
 					return nil, e
-				}
-				if !ok {
-					return nil, ErrLinkRefused
 				}
 			}
 			attribute(edit.Structured, w.ID)

@@ -57,7 +57,6 @@ var refusals = map[string]string{
 	"COLAB_IDENTITY_REQUIRED":            "TMT cannot tell which agent runs this command, so nobody could be named on the page and nothing was changed. Run it in the agent's own pane. For blocks, you can also add --as NAME.",
 	"COLAB_IDENTITY_UNKNOWN":             "TMT has no agent with this name or ID, so nothing was changed. tmt ls lists the agents.",
 	"COLAB_IDENTITY_UNVERIFIED":          "The agent could not be checked, so nothing was changed. Check that tmt ls works, then run the command again.",
-	"COLAB_LINK_REFUSED":                 "The page cannot go there, so nothing was changed. A page cannot be its own sub-page, go under one of its own sub-pages, or be under two pages. tmt page show PAGE --json shows its place.",
 	"COLAB_NO_HISTORY":                   "The page has no earlier content to remove. Nothing was changed.",
 	"COLAB_LOCK_HELD":                    "Another agent holds this lock, so it was not given up. Wait until that agent is done. If it is gone, add --stale; TMT counts an agent as present while its pane is open.",
 	"COLAB_NOT_STRUCTURED":               "This page has no blocks: it is an HTML page or a dashboard. Read an HTML page with tmt page read PAGE, and change it with tmt page patch PAGE.",
@@ -171,6 +170,20 @@ func (c *command) refusalText(args []string, code string, err error, text string
 	}
 	if errors.As(err, &block) && code == "COLAB_INPUT_INVALID" && len(args) > 1 && args[1] != "batch" {
 		return text + " " + usageText(args)
+	}
+	return text
+}
+
+// linkText is why a page cannot go under another one, and the command that helps.
+func linkText(args []string, link *serve.LinkRefused) string {
+	text := link.Error() + " Nothing was changed."
+	switch link.Reason {
+	case "second-parent":
+		return fmt.Sprintf("The page is already a sub-page of %s, so nothing was changed. A page is under one page at a time. Take it out there first: tmt page subpage detach %[1]s %s", link.Parent, link.Child)
+	case "cycle", "invalid-hierarchy":
+		return text + " tmt page show " + pageOperand(args) + " --json shows where the page is."
+	case "unavailable":
+		return text + " tmt page ls lists the pages."
 	}
 	return text
 }

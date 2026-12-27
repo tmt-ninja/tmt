@@ -779,6 +779,26 @@ IDs are never reused. A removed case leaves a gap.
 
 ## Work, page lists and Design
 
+### QA-418 A sub-page that cannot be attached says why
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Make pages A, B and C. Attach B under A and C under B.
+  2. Leave the window for adding a sub-page open on C in one tab. In another tab detach B from A and attach it
+     under a fourth page D. Then choose B in the first tab.
+  3. Run `tmt page subpage attach` for a page that has another parent, for the page itself, for a page above it and
+     for a page that was deleted. Do each once with `--json`.
+- **Expected:** The window stays open and says which page has B already, by title. Each command gives its own
+  reason and, for another parent, the command that detaches the page there. JSON has `reason`:
+  `second-parent`, `cycle`, `cycle` and `unavailable`. Nothing is attached or made.
+- **Reproduce:** On a version without the fix the window says only that the change was not valid, and every command
+  gives the same sentence, without `reason`.
+- **Automated by:** `TestARefusedSubpageSaysWhy` and `TestWorkGraphRefusals` in `serve/socket_test.go`,
+  `TestRefusalsSayWhatToDoNext` in `colabcmd/refusal_text_test.go`, and "a refused attach says why and keeps the
+  window open" in `e2e/work-band.spec.ts`.
+- **Origin:** #9652
+
 ### QA-013 Follow a filtered list link
 
 - **Kind:** functional

@@ -2,8 +2,10 @@ package serve
 
 import (
 	"context"
+	"errors"
 	"log"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
@@ -50,6 +52,7 @@ func (s *Server) idleLoop(ctx context.Context) func() {
 			case <-ticker.C:
 				s.owner.Decoder.CloseIdle(time.Now().Add(-idleAfter))
 				s.tendPages(ctx, time.Now())
+				s.tendFiles(ctx, time.Now())
 				s.idlePass(ctx, pages, time.Now())
 			}
 		}
@@ -73,6 +76,79 @@ func (s *Server) tendPages(ctx context.Context, now time.Time) {
 	}
 	s.noteUse(ctx, now)
 	s.owner.Pages.Tend(ctx, now, func() ([]string, error) { return s.pageIDs(ctx) })
+}
+
+const (
+	filesWithin = 30 * time.Second // of one minute's look
+	freedAtOnce = 64
+	// freeAgain is how long a deleted page waits whose files could not go.
+	freeAgain = time.Hour
+)
+
+// fileTending is what this serve did about files since it started.
+type fileTending struct {
+	after  uint64 // the deletions up to this one had their turn
+	failed uint64 // the first of them whose files did not go
+	wait   time.Time
+	said   string // the last failure in the log
+}
+
+// tendFiles removes what stopped attaches left on this computer, and in Remote
+// the files of deleted pages. A page can be deleted while Remote is away.
+func (s *Server) tendFiles(ctx context.Context, now time.Time) {
+	if !s.admit() {
+		return
+	}
+	defer s.admitted.Done()
+	ctx, cancel := context.WithTimeout(ctx, filesWithin)
+	defer cancel()
+	client, _ := s.objects.Current()
+	slots, err := s.slots()
+	if err == nil {
+		err = slots.Sweep(ctx, client, nativePage{s}, uint64(now.UnixMilli()))
+	}
+	if client != nil && !now.Before(s.files.wait) {
+		err = errors.Join(err, s.freeDeleted(ctx, now))
+	}
+	said := ""
+	if err != nil {
+		said = err.Error()
+	}
+	if said != "" && said != s.files.said {
+		log.Printf("colab: old files stay for now: %v", err)
+	}
+	s.files.said = said
+}
+
+// freeDeleted takes the next deleted pages in the order of the log.
+func (s *Server) freeDeleted(ctx context.Context, now time.Time) error {
+	t := &s.files
+	listed, err := s.owner.Store.DeletedPages(ctx, s.owner.Key, t.after)
+	if err != nil {
+		return err
+	}
+	for i, d := range listed.Deleted {
+		if i == freedAtOnce {
+			return nil
+		}
+		revision, err := strconv.ParseUint(d.Revision, 10, 64)
+		if err != nil {
+			return err
+		}
+		switch s.removePageFiles(ctx, d.PageID) {
+		case "pending":
+			return nil
+		case "unknown":
+			if t.failed == 0 {
+				t.failed = revision
+			}
+		}
+		t.after = revision
+	}
+	if t.failed != 0 {
+		t.after, t.failed, t.wait = t.failed-1, 0, now.Add(freeAgain)
+	}
+	return nil
 }
 
 // idlePass visits the page that has waited longest, if any is due. It
