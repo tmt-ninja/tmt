@@ -22,6 +22,9 @@ import { startMounted } from './mounted-runtime.js';
 import { setSuspended } from './page-visibility.js';
 import { UnsupportedBrowserNotice } from './notice-card.js';
 import { createAppRouter, shellLocation } from './router.js';
+import { openPageId } from './document-tabs.js';
+import { readPlaces } from './later-blocks.js';
+import { keepForReload } from './left-pages.js';
 import {
   mount as mountSearchEntry,
   type SearchEntry,
@@ -240,6 +243,18 @@ export async function mount(slot: ShellSlot): Promise<ShellMounted | (() => void
           : window.location.href;
     },
     release() {
+      // The shell releases the module as the document goes, before anybody else could read the place.
+      const snapshot = runtime?.snapshot();
+      const router = snapshot?.state === 'ready' ? snapshot.router : preview;
+      const id = openPageId(router?.state.location.pathname);
+      if (id && readyWhenSuspended === undefined) {
+        const frame = document.querySelector<HTMLElement>('.frame-host iframe');
+        keepForReload(id, {
+          depth: window.scrollY,
+          blocks: readPlaces(),
+          frameHeight: Number.parseFloat(frame?.style.height ?? '') || undefined,
+        });
+      }
       setSuspended(false);
       root.unmount();
       runtime?.close();

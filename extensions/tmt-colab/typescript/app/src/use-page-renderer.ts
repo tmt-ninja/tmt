@@ -212,6 +212,9 @@ export function usePageRenderer({
     startHeight.current = leftPages.take(snapshot.id, 'frameHeight');
     if (startHeight.current)
       host.current?.style.setProperty('min-height', `${startHeight.current}px`);
+    // The router placed the window before a reloaded page came.
+    const depth = startHeight.current && leftPages.back(snapshot.id)?.depth;
+    if (depth) window.scrollTo(0, depth);
   }, [host, snapshot.id]);
   useEffect(() => {
     const controller = new AbortController();
@@ -222,6 +225,7 @@ export function usePageRenderer({
       box?.replaceChildren();
       return () => controller.abort();
     }
+    leftPages.placed(snapshot.id);
     if (view.pageType === 'shell') {
       host.current?.replaceChildren();
       setState('ready');
