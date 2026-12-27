@@ -751,7 +751,7 @@ func (a *boardApp) paintWorkingStatus(buffer *tui.Buffer, r tui.Rect, text strin
 		a.pulse.spinner = workingPulse{at: tui.Position{X: x, Y: r.Y}, glyph: mark}
 	}
 	w := int(r.Width) - 4
-	if state != nil && state.mayWait {
+	if state != nil && state.leave {
 		// The way out comes first, then stopping the turn, then the command.
 		span := " t  " + stateLeave + " "
 		if w < 60 {
@@ -764,7 +764,7 @@ func (a *boardApp) paintWorkingStatus(buffer *tui.Buffer, r tui.Rect, text strin
 	}
 	if state != nil && state.busy {
 		span := " s  " + stateStop + " "
-		if w-len(span) > 18 && (!state.mayWait || w-len(span) > 38) {
+		if w-len(span) > 18 && (!state.leave || w-len(span) > 38) {
 			a.glance.stopHit = tui.NewRect(r.Right()-uint16(len(span)), r.Y, uint16(len(span)), 1)
 			buffer.SetString(a.glance.stopHit.X, r.Y, span, a.look.keycap(a.pointerCue == a.glance.stopHit))
 			w -= len(span)

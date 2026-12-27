@@ -539,6 +539,35 @@ func TestALongCommandKeepsTheWayOutInView(t *testing.T) {
 	}
 }
 
+// A line that names the terminal has the way there beside it.
+func TestALineThatNamesTheTerminalHasTheWayThere(t *testing.T) {
+	for kind, line := range map[string]string{
+		"mcpSignIn": "MCP server docs requested a browser. Continue in a terminal.",
+		"updated":   "The installed tool changed. Restart or continue in a terminal.",
+	} {
+		for _, action := range []string{"interrupt", "reply"} {
+			for _, size := range [][2]uint16{{155, 48}, {100, 40}, {80, 30}} {
+				a, _ := askScene(t)
+				wait, err := Decode([]byte(`{"kind":"` + kind + `","line":"` + line + `","sinceMs":1,"actions":["` + action + `","moveNow"]}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				a.references.agents[sceneMember].parameters.Set("wait", wait)
+				a.focus = 1
+				screen := screenOf(a, size[0], size[1])
+				show(t, screen)
+				if !strings.Contains(screen, line[:18]) || !strings.Contains(screen, " t  ") {
+					t.Errorf("%s %s %v: the line or the way there is not in view:\n%s", kind, action, size, screen)
+				}
+				hit := a.glance.leaveHit
+				if !a.glanceMouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: hit.X + 1, Row: hit.Y}) || a.confirm == nil {
+					t.Errorf("%s %v: the button does nothing", kind, size)
+				}
+			}
+		}
+	}
+}
+
 // A notice in the background does not hide that a question was lost.
 func TestALostQuestionShowsBesideAnMCPNotice(t *testing.T) {
 	a, _ := askScene(t)
