@@ -178,6 +178,7 @@ func (s *convSession) answersLate(paint *convPaint, page *timelinePage, answer t
 		case len(mine) == 0 || paint.left[entry.id]:
 		case own || entry.kind == timelineReply:
 			between = true // another exchange, also of the same turn
+		case entry.kind == timelineReview: // a line of this turn, and no exchange
 		case entry.batch == nil || !sameOptional(entry.batch, answer.batch):
 			between = true
 		}

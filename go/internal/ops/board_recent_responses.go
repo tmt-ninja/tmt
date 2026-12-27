@@ -12,6 +12,7 @@ const (
 
 // recentItem is one captured provider final.
 type recentItem struct {
+	planned       int // how many bytes of the text are a plan that the board put above it
 	responseID    *string
 	text          string
 	provider      string
@@ -211,6 +212,7 @@ const (
 	timelineFinal
 	timelineReply
 	timelineFailure
+	timelineReview
 )
 
 type timelineAcknowledgement struct {
@@ -230,6 +232,7 @@ type timelineEntry struct {
 	request    string
 	body       *timelineBody
 	code       string
+	review     string // the line of an automatic review
 
 	// atMS is when an answer or a failure was recorded, nil when Core does
 	// not say.

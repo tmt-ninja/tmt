@@ -465,6 +465,7 @@ const (
 	committedFinal
 	committedReply
 	committedFailure
+	committedReview
 )
 
 // committedBlock groups adjacent inputs of one batch; finals, replies and
@@ -496,6 +497,8 @@ func committedBlocks(entries []timelineEntry, parted func(before, after timeline
 				replies[entry.request] = true
 				blocks = append(blocks, committedBlock{committedReply, index, index + 1})
 			}
+		case timelineReview:
+			blocks = append(blocks, committedBlock{committedReview, index, index + 1})
 		case timelineFailure:
 			if !failures[entry.id] {
 				failures[entry.id] = true
@@ -907,6 +910,10 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 			}
 			s.paintCommittedAnswer(paint, page, entry, after)
 			paint.afterReport = folded
+		case committedReview:
+			entry := page.entries[block.start]
+			paint.entries = append(paint.entries, entry.id)
+			paint.caption("✕ " + entry.review)
 		case committedFailure:
 			if entry := page.entries[block.start]; entry.batch != nil {
 				s.untimedNotes(paint, entry.batch)

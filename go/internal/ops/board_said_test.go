@@ -185,3 +185,100 @@ func TestThePlanOfAChatOnlyMemberIsInItsChat(t *testing.T) {
 		f.order("This is my way.", "question-two", "Only a plan")
 	}
 }
+
+// What an automatic review did not let pass is a line in its place, with both
+// filters, live and after the turn, also when the turn ended without a word.
+func TestTheChatHasWhatAnAutomaticReviewRefused(t *testing.T) {
+	for _, only := range []bool{false, true} {
+		f := chatOnlyFilm(t, only)
+		review := func(id, state, text string) *Object {
+			return Obj("kind", "notice", "id", "review/"+id, "state", state, "text", text)
+		}
+		frozenNowMS += 1000
+		f.phase(PhaseWorking)
+		f.asks("one", timelineViewer, "Ben", "question-one")
+		events := turnEvents("1", "question-one", "I went another way.")
+		f.says("run", 5, events[0], events[1], review("a", "", "Codex is reviewing this action."),
+			review("a", "denied", "Codex refused the action. It pushes."), review("b", "timedOut", "The automatic review timed out."))
+		f.order("question-one", "✕ Codex refused the action. It pushes.", "✕ The automatic review timed out.")
+		f.shows("Codex is reviewing", false)
+		frozenNowMS += 1000
+		f.asks("two", timelineViewer, "Ben", "question-two")
+		f.draw()
+		f.order("question-one", "It pushes.", "timed out.", "question-two")
+		f.phase(PhaseIdle)
+		frozenNowMS += 1000
+		f.says("run", 7, events[2:]...)
+		f.order("question-one", "It pushes.", "timed out.", "I went another way.", "question-two")
+
+		f.answer("one", "I went another way.")
+		f.responses[len(f.responses)-1].(*Object).Set("endedMs", Num(frozenNowMS+10))
+		f.read()
+		f.draw()
+		f.order("It pushes.", "timed out.", "I went another way.")
+
+		frozenNowMS += 5000
+		f.asks("three", timelineViewer, "Ben", "question-three")
+		f.says("run", 11, Obj("kind", "turnStarted", "id", "3"), Obj("kind", "message", "id", "m3", "text", "question-three"),
+			review("c", "aborted", "The automatic review stopped."), Obj("kind", "turnEnded", "id", "3", "state", "done"))
+		f.order("I went another way.", "question-three", "The automatic review stopped.")
+	}
+}
+
+// The header says who approves, and gives up the squad and the model first.
+func TestTheHeaderSaysWhoApproves(t *testing.T) {
+	for reviewer, want := range map[string]string{"user": "you approve", "auto_review": "Codex reviews", "guardian_subagent": "Codex reviews", "": ""} {
+		f := chatOnlyFilm(t, false)
+		f.app.showSaid(sceneMember, Obj("run", "run", "cursor", Num(0), "approvalsReviewer", reviewer, "events", []any{}))
+		f.draw()
+		screen := strings.Join(f.screen, "\n")
+		if !strings.Contains(screen, "chat only") || !strings.Contains(screen, want) || want == "" && strings.Contains(screen, "Codex reviews") {
+			t.Errorf("%q: want %q:\n%s", reviewer, want, screen)
+		}
+	}
+}
+
+// Before the move nothing is promised that the provider decides.
+func TestTheMoveSaysWhoApproves(t *testing.T) {
+	for reviewer, want := range map[string]string{"user": "You approve", "auto_review": "Codex reviews its approvals itself, and may still ask you", "guardian_subagent": "may still ask you", "": "that it asks you for"} {
+		e := &memberEdit{}
+		e.initial[slotTool] = "codex"
+		e.reviewer = reviewer
+		if text := strings.Join(e.nextMove(nil, placeHeadless), "\n"); !strings.Contains(text, want) || reviewer != "user" && strings.Contains(text, "You approve") {
+			t.Errorf("%q: %s", reviewer, text)
+		}
+	}
+}
+
+// Core records the last text of a turn also as the reply to who asked. From a
+// shell that nobody knows, the two are still one answer, with a terminal or
+// without; a reply with other words stays beside it.
+func TestTheAnswerToAnUnknownSenderStandsOnce(t *testing.T) {
+	for _, headless := range []bool{true, false} {
+		for _, only := range []bool{false, true} {
+			f := chatOnlyFilm(t, only)
+			f.app.references.agents[sceneMember].parameters.Set("headless", headless)
+			ask := func(request, final, reply string) {
+				frozenNowMS += 1000
+				entry := f.input(request, request, timelineOther, "", "asked in a shell: "+request)
+				entry.Set("sender", Obj())
+				f.entries = append(f.entries, entry)
+				f.answer(request, final)
+				f.entries = append(f.entries, Obj("entryId", "reply-"+request, "inputBatchId", request, "kind", "reply", "requestId", request, "atMs", Num(frozenNowMS),
+					"availability", "retained", "truncated", false, "originalBytes", Num(len(reply)), "text", reply, "acknowledgementsTruncated", false, "acknowledgements", []any{}))
+				f.read()
+				f.draw()
+			}
+			ask("one", "It is ready now.", "It is ready now.")
+			f.order("asked in a shell: one", "It is ready now.")
+			if headless { // The plan above the answer does not make it another one.
+				f.says("run", 4, Obj("kind", "turnStarted", "id", "1"),
+					Obj("kind", "work", "id", "p", "state", "done", "work", Obj("kind", "plan", "title", "Plan", "output", "First the cart")),
+					Obj("kind", "text", "id", "t", "text", "It is ready now."), Obj("kind", "turnEnded", "id", "1", "state", "done"))
+				f.order("First the cart", "It is ready now.")
+			}
+			ask("two", "The last words of its turn.", "Another answer in between.")
+			f.order("It is ready now.", "asked in a shell: two", "The last words of its turn.", "Another answer in between.")
+		}
+	}
+}

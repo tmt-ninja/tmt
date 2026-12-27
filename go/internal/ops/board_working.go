@@ -716,7 +716,7 @@ func (a *boardApp) paintWorkingStatus(buffer *tui.Buffer, r tui.Rect, text strin
 		role = clistyle.RoleWaiting
 	}
 	state, _ := a.stateLine(member)
-	if state != nil && state.kind != "command" {
+	if state != nil && state.kind != "command" && state.kind != "review" {
 		role, isQuiet = clistyle.RoleWaiting, true
 	}
 	ink := a.role(role).WithModifier(tui.ModifierBold)
@@ -751,11 +751,19 @@ func (a *boardApp) paintWorkingStatus(buffer *tui.Buffer, r tui.Rect, text strin
 		a.pulse.spinner = workingPulse{at: tui.Position{X: x, Y: r.Y}, glyph: mark}
 	}
 	w := int(r.Width) - 4
+	// The buttons name their key only while it does something: in the message
+	// field it is a letter of the message.
+	key := func(name string) string {
+		if a.focused() != PaneReplies || a.input != nil {
+			return " "
+		}
+		return " " + name + "  "
+	}
 	if state != nil && state.leave {
 		// The way out comes first, then stopping the turn, then the command.
-		span := " t  " + stateLeave + " "
+		span := key("t") + stateLeave + " "
 		if w < 60 {
-			span = " t  Terminal "
+			span = key("t") + "Terminal "
 		}
 		a.glance.leaveHit = tui.NewRect(r.Right()-uint16(len(span)), r.Y, uint16(len(span)), 1)
 		buffer.SetString(a.glance.leaveHit.X, r.Y, span, a.look.keycap(a.pointerCue == a.glance.leaveHit))
@@ -763,7 +771,7 @@ func (a *boardApp) paintWorkingStatus(buffer *tui.Buffer, r tui.Rect, text strin
 		r.Width -= uint16(len(span)) + 1
 	}
 	if state != nil && state.busy {
-		span := " s  " + stateStop + " "
+		span := key("s") + stateStop + " "
 		if w-len(span) > 18 && (!state.leave || w-len(span) > 38) {
 			a.glance.stopHit = tui.NewRect(r.Right()-uint16(len(span)), r.Y, uint16(len(span)), 1)
 			buffer.SetString(a.glance.stopHit.X, r.Y, span, a.look.keycap(a.pointerCue == a.glance.stopHit))
