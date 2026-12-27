@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { writeExecutable } from '../support/executable-fixture.mjs';
 
 const script = fileURLToPath(new URL('../../../scripts/host-health.sh', import.meta.url));
@@ -21,6 +21,30 @@ type Readings = typeof HEALTHY;
 const INFO = 'load1 2.5, memory free 76% (pressure level 1), swap 0.52 GB, unused 12.0 GB (info)';
 
 let root: string;
+let bin: string;
+
+/** The fake system commands, published once and read-only; each case has its folder in FAKE_ROOT. */
+beforeAll(() => {
+  bin = mkdtempSync(path.join(os.tmpdir(), 'host-health-bin-'));
+  const tool = (name: string, body: string) =>
+    writeExecutable(path.join(bin, name), `#!/bin/sh\nD="$FAKE_ROOT"\n${body}\n`, 0o555);
+  // The fake nap records itself and moves on: no case waits.
+  tool('sleep', 'echo "$*" >>"$D/naps"');
+  const set = 'S=first; [ -f "$D/naps" ] && S=later';
+  tool(
+    'sysctl',
+    `${set}
+case $2 in
+  vm.loadavg) cat "$D/$S-load" ;;
+  vm.swapusage) cat "$D/$S-swap" ;;
+  hw.ncpu) cat "$D/$S-cores" ;;
+  *) cat "$D/$S-level" ;;
+esac`
+  );
+  tool('memory_pressure', `${set}\ncat "$D/$S-memory"`);
+  tool('top', `${set}\ncat "$D/$S-physmem"`);
+});
+afterAll(() => rmSync(bin, { recursive: true, force: true }));
 
 beforeEach(() => {
   root = mkdtempSync(path.join(os.tmpdir(), 'host-health-'));
@@ -38,29 +62,12 @@ function gate(
     ['later', { ...HEALTHY, ...later }],
   ] as const) {
     for (const [name, value] of Object.entries(readings)) {
-      writeExecutable(path.join(root, `${set}-${name}`), value, 0o644);
+      writeFileSync(path.join(root, `${set}-${name}`), value);
     }
   }
-  const tool = (name: string, body: string) =>
-    writeExecutable(path.join(root, name), `#!/bin/sh\nD="${root}"\n${body}\n`, 0o755);
-  // The fake nap records itself and moves on: no case waits.
-  tool('sleep', 'echo "$*" >>"$D/naps"');
-  const set = 'S=first; [ -f "$D/naps" ] && S=later';
-  tool(
-    'sysctl',
-    `${set}
-case $2 in
-  vm.loadavg) cat "$D/$S-load" ;;
-  vm.swapusage) cat "$D/$S-swap" ;;
-  hw.ncpu) cat "$D/$S-cores" ;;
-  *) cat "$D/$S-level" ;;
-esac`
-  );
-  tool('memory_pressure', `${set}\ncat "$D/$S-memory"`);
-  tool('top', `${set}\ncat "$D/$S-physmem"`);
   const result = spawnSync(script, [mode].flat(), {
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${root}:${process.env.PATH}` },
+    env: { ...process.env, FAKE_ROOT: root, PATH: `${bin}:${process.env.PATH}` },
   });
   const naps = path.join(root, 'naps');
   return {
