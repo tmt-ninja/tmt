@@ -1,7 +1,7 @@
 # Ask agent real-binary acceptance (#1110)
 
 `extensions/tmt-colab/typescript/app/acceptance/` drives the built `tmt`, `tmt-remote` and
-`tmt-colab` with real Chromium devices. It needs no Docker and adds no production seam.
+`tmt-page` with real Chromium devices. It needs no Docker and adds no production seam.
 
 ## Run
 
@@ -99,7 +99,7 @@ socket paths are limited to about 100 bytes:
 - an agent environment (`TMT_AGENT=1`, `BROWSER`) with stand-in `open`, `xdg-open` and `wslview`
   first on `PATH` that only append to `opener.log`; `dispose()` fails the run if that log
   exists, so no command in a world can reach the host browser;
-- the real `tmt-remote` door with the real `tmt-colab` mounted, started by `startDoor`;
+- the real `tmt-remote` door with the real `tmt-page` mounted, started by `startDoor`;
 - one Chromium profile per paired device (`pairBrowser`: the real `pair --json` ceremony), so
   two viewers have separate keys, IndexedDB and cookies;
 - a recipient pane (`harness/recipient.mjs`) that appends a durable `received` row before it
@@ -119,11 +119,11 @@ Provider panes explicitly exec `tmt run`, so the pane leader is the wrapper rath
 
 ## Pages
 
-A page needs a real owner command: `tmt colab page create --title <title> --layout column|full|canvas [--reason <text>]
+A page needs a real owner command: `tmt page create --html --reason <text> --title <title> --layout column|full|canvas
 [--file <path|->] [--json]` (empty source by default; a file or stdin otherwise), which works while `serve`
 runs. `--json` returns `{spaceId,pageId,title,path,operationId,membershipHead}`; open `path`
 under the Remote door address (`createPage` and `openPage` in `harness/ask.ts` do this).
-`tmt colab ls --json` and `tmt colab page read <page>` verify it. Create the page before the
+`tmt page ls --json` and `tmt page read <page>` verify it. Create the page before the
 browsers register: each paired device registers when it first opens the app.
 
 ## Cases
@@ -139,7 +139,7 @@ Discovery attachments record child-process spans and first-demand success under 
 250 ms setup budget; they do not qualify Darwin first-exec or preempt OS delays.
 
 `attachments.spec.ts` drives Chat and document attachments through the browser, export and
-`attachment read` byte parity, and native attach (#2291): `tmt colab attachment attach` lists a
+`attachment read` byte parity, and native attach (#2291): `tmt page attachment attach` lists a
 file for a second paired device without a reload, downloads and reads back byte-equal, and the CLI
 killed after the serve sealed an 8 MiB file leaves the serve to finish while `--resume <slot>`
 returns the same attachment, once. Its refusals (missing, link, directory, oversized file, unknown
@@ -159,12 +159,12 @@ digests, including `THIRD-PARTY-NOTICES.txt`; optional
 `COLAB_STATUS_NATIVE_CAPTURE_DIR` saves 1440/390 light/dark originals. Its injected
 refusal does not diagnose an existing browser's session failure.
 
-`one-command.spec.ts` (#1584) starts only `tmt-colab serve` (`startServe`): Colab starts the
+`one-command.spec.ts` (#1584) starts only `tmt-page serve` (`startServe`): Colab starts the
 real `tmt-remote` door through the real core's public CLI, a paired device opens the printed
 link and a created page, and stopping Colab closes the door it started (`doorAnswers`).
-`world.linkExtensions()` puts `tmt-remote` and `tmt-colab` on the world's PATH, which is how
+`world.linkExtensions()` puts `tmt-remote` and `tmt-page` on the world's PATH, which is how
 the core resolves `tmt remote`. `page create --json` prints the door's full `link` and `paired` (#1614), and the link opens as the
-paired device. A second case drives `tmt colab stop` (#1594): the started door closes, a second
+paired device. A second case drives `tmt page stop` (#1594): the started door closes, a second
 stop is `not-running`, and the pairing stays listed. A third attaches to a door started outside
 Colab: stop and exit leave that door running.
 
@@ -240,7 +240,7 @@ shows the edit with no Source control.
 
 `export.spec.ts` (#1574) has two paired writers discuss a selection, one asks the recipient
 agent about the comment, then exports through the browser's Export panel (real downloads) and
-the CLI `tmt colab export`. It asserts the page, both conversation files and the manifest
+the CLI `tmt page export`. It asserts the page, both conversation files and the manifest
 (except `exportedAtMs`) are byte-identical between the two paths, and that the export holds both
 writers' comments, the accepted Ask and the stored reply.
 
@@ -304,12 +304,12 @@ no product hook. Each row maps a behavior to its evidence (storage conformance i
 | Chat, annotation and Files attach   | `attachments.spec.ts` (Chat, document Files); `storage-lifecycle.spec.ts` annotation case with PNG/JPEG/WebP previews                                                                                                                                                                                                                                                                                                                       |
 | Video and CSP                       | the same case: video is download-only, the CSP header is equal before and after, and no `blob:`/`unsafe-inline`, embed or video element appears; every object URL is revoked                                                                                                                                                                                                                                                                |
 | Owner, reader, read-only, revoked   | `storage-lifecycle.spec.ts` principals case: owner, second paired device, read-only link; `devices revoke` and link removal end access; the owner's open page re-admits on the epoch change                                                                                                                                                                                                                                                 |
-| Interruption, original-ID recovery  | `object-channel.spec.ts`; conformance `lost_acknowledgments_observe_the_original`, `restart_preserves_originals_and_progress`, `discard_closes_the_original`                                                                                                                                                                                                                                                                                |
-| Quota                               | conformance level only: `entries_are_reserved_before_bytes_at_every_level`, `bytes_saturate_exactly_at_every_level`, `many_tiny_and_empty_objects_are_charged_each`, `retained_identities_are_never_evicted`                                                                                                                                                                                                                                |
+| Interruption, original-ID recovery  | `object-channel.spec.ts`; conformance `TestLostMutationResultReconcilesByOriginalID`, `TestUploadPinsOriginalAndResumesAcrossRestartWithinOneExtension`, `TestTerminalTransfersDoNotReopenOnRetry`                                                                                                                                                                                                                                          |
+| Quota                               | conformance level only: `TestUploadCapacityKeepsTypedLimitAndPriorUsage`, `TestSmallObjectsChargeNamespaceAndExtensionOverhead`                                                                                                                                                                                                                                                                                                             |
 | Deletion, epoch change              | `storage-lifecycle.spec.ts` cross-resource case (`COLAB_PAGE_DELETED` for export and read after `delete --yes`); native `archive_preserves_reads_and_delete_denies_admission_catchup_and_queued_delivery`; a rotated page re-seals its document attachments under the new epoch (`attachments.spec.ts` rekey case, #2360), message attachments keep theirs                                                                                  |
 | Cross-resource refusal              | the same case: another page's document/message reference, a forged descriptor hash and a forged message ID are refused with their pinned codes; nothing is written                                                                                                                                                                                                                                                                          |
-| Staging expiry and page retention   | Staging closes permanently in `expiry_closes_staging_for_good`. CLI `TestRetiredCloudRowsDoNotChangeListOrRetention` checks that stored cloud rows do not affect retention or discovery.                                                                                                                                                                                                                                                    |
-| No completed-object expiry or GC    | conformance `completed_objects_do_not_expire`, `namespace_removal_closes_for_good`                                                                                                                                                                                                                                                                                                                                                          |
+| Staging expiry and page retention   | Staging closes permanently in `TestPendingUploadExpiryCannotMoveDuringAdmission`. CLI `TestRetiredCloudRowsDoNotChangeListOrRetention` checks that stored cloud rows do not affect retention or discovery.                                                                                                                                                                                                                                  |
+| No completed-object expiry or GC    | conformance `TestUploadPinsOriginalAndResumesAcrossRestartWithinOneExtension`, `TestNamespaceRemovalAtEffectPreventsPartAndFutureUploads`                                                                                                                                                                                                                                                                                                   |
 | Configuration names backend, bounds | `object-channel.spec.ts` `config`: backend `local-fs` (default, not editable), capabilities, `payloadBytes` 12 MiB, `chunkBytes` 32 KiB                                                                                                                                                                                                                                                                                                     |
 | Export and native temp-file cleanup | the cross-resource case: output dir unchanged and no `.tmt-colab-export-*` staging after every refusal; the harness leak report fails a passing run that leaks a process, tmux server or socket. a timed-out test is covered too (#2365): `disposeActiveWorlds` throws the leak report, a disposed world refuses late children, and `harness.spec.ts` drives those paths, though a worker Playwright kills outright can still leave a world |
 
@@ -317,7 +317,7 @@ The clock cannot move on a real binary, so staging expiry and quota stay at conf
 
 ### Frozen-binary protocol
 
-1. Build the SPA and Go `tmt`, `tmt-remote` and `tmt-colab` once from the delivered head and
+1. Build the SPA and Go `tmt`, `tmt-remote` and `tmt-page` once from the delivered head and
    copy the three binaries into a dedicated directory; record the head, each binary's SHA256 and
    the served asset hashes.
 2. Run `storage-lifecycle`, `attachments`, `object-channel` and `export` twice with
