@@ -93,5 +93,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: qa820-views-${{ matrix.os }}
-          path: ${{ runner.temp }}/qa820-shots/*.png
+          path: |
+            ${{ runner.temp }}/qa820-shots/*.png
+            ${{ runner.temp }}/qa820-shots/*-failure.txt
           retention-days: 2

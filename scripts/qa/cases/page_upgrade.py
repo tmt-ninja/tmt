@@ -493,9 +493,13 @@ def page820(w):
                 for path in ['/p/'+made['workNumber'],'/colab/pages/'+pid,'/colab/short/'+pid[:8],'/page/'+made['workNumber']]:
                     seen = browser('visit',device=device,address=origin+path,theme=theme,words='Written by retained 817',shot=f'{shots}/{device}-{theme}-page.png' if path.startswith('/page/') else None)
                     w.check(seen.get('ok') and WORDS in seen.get('body','') and 'After upgrade 820' in seen.get('body',''),f'{device} {theme} {path} shows all three edits',seen.get('error'))
-                for prefix in ['/page/','/colab/p/','/p/']:
-                    seen = browser('visit',device=device,address=origin+prefix+topic,theme=theme,words='Only inside 820',shot=f'{shots}/{device}-{theme}-topic.png' if prefix=='/colab/p/' else None)
-                    w.check(seen.get('ok') and seen.get('path')=='/page/'+topic and 'Budget 820' in seen.get('body','') and 'Outside this topic' not in seen['body'] and 'Next section 820' not in seen['body'],f'{device} {theme} {prefix} topic opens alone',seen.get('error'))
+                for prefix, route in [('/page/', 'direct'), ('/colab/p/', 'colab'), ('/p/', 'short')]:
+                    seen = browser('topicVisit', device=device, address=origin+prefix+topic,
+                                   theme=theme, words='Only inside 820', expectedPath='/page/'+topic,
+                                   title='Budget 820', excluded=['Outside this topic', 'Next section 820'],
+                                   failure=f'{shots}/{device}-{theme}-topic-{route}-failure',
+                                   shot=f'{shots}/{device}-{theme}-topic.png' if route=='colab' else None)
+                    w.check(seen.get('ok'), f'{device} {theme} {prefix} topic opens alone', seen.get('error'))
         result=browser('phonePanel',address=origin+'/p/'+made['workNumber'],words='Written by retained 817',draft=f'{DRAFT} phone',shots=shots)
         print('Phone panel control',result,flush=True)
         w.check(result.get('ok'),'Chat follows explicit choice only',result.get('error'))

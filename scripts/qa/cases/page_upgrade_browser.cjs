@@ -314,6 +314,50 @@ const steps = {
     await page.getByTestId('chat-panel').waitFor({state:'hidden',timeout:5000});
     return {ok:true};
   },
+  // Install listeners before navigation and finish evidence collection before the next alias opens.
+  async topicVisit(command) {
+    const {page} = devices[command.device];
+    const {failure, expectedPath, title, excluded} = command;
+    const clean = value => String(value)
+      .replace(/(?:https?|wss?):\/\/[^\s]+/gi, '[url]')
+      .replace(/(?:authorization|cookie|token|secret|password|bearer)\b.*/gi, '[redacted]')
+      .replace(/[A-Za-z0-9_-]{32,}/g, '[redacted]');
+    const lines = [];
+    const record = (kind, text) => {
+      if (lines.length >= 200) lines.shift();
+      lines.push(new Date().toISOString() + ' ' + kind + ' ' + clean(text).slice(0, 2000));
+    };
+    const message = msg => record(msg.type(), msg.text());
+    const exception = error => record('pageerror', error.stack || error.message);
+    page.on('console', message);
+    page.on('pageerror', exception);
+    try {
+      const seen = await steps.visit(command);
+      if (!seen.ok || seen.path !== expectedPath) throw Error('Wrong topic route');
+      if (!seen.body.includes(title) || excluded.some(text => seen.body.includes(text)))
+        throw Error('Wrong topic contents');
+      return {ok:true};
+    } catch (error) {
+      const reason = clean(error).slice(0, 1500);
+      const path = new URL(page.url()).pathname;
+      const route = /^\/page\/T-[A-Z0-9]+$/.test(path) ? path : '[other route]';
+      const [shot, body] = await Promise.allSettled([
+        page.screenshot({path:failure+'.png', timeout:5000}),
+        page.locator('body').innerText({timeout:3000}),
+      ]);
+      const report = [
+        'Expected '+expectedPath, 'Observed '+route, reason,
+        shot.status === 'fulfilled' ? 'Screenshot saved' : 'Screenshot failed: '+clean(shot.reason),
+        'Visible text', clean(body.status === 'fulfilled' ? body.value : body.reason),
+        'Console and page errors (last 200)', ...lines,
+      ];
+      writeFileSync(failure+'.txt', report.join('\n')+'\n');
+      return {ok:false,error:reason+' (see '+failure.split('/').pop()+'.txt)'};
+    } finally {
+      page.off('console', message);
+      page.off('pageerror', exception);
+    }
+  },
   async visit({device,address,words,theme,shot}) {
     const {page}=devices[device];
     await page.emulateMedia({colorScheme:theme});
