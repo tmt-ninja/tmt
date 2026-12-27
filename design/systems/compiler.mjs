@@ -3,7 +3,7 @@
 // code in the browser on a design system's pages. SHA-256 is passed in by the caller.
 
 import findingTexts from './finding-texts.json' with { type: 'json' };
-import runtime4 from '../../extensions/tmt-colab/contracts/vectors/design-runtime-4-ui.json' with { type: 'json' };
+import runtime4 from '../../extensions/tmt-page/contracts/vectors/design-runtime-4-ui.json' with { type: 'json' };
 import sharedAttributes from './shared-attributes.json' with { type: 'json' };
 
 export const SCHEMA = 1;

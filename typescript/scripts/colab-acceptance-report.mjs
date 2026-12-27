@@ -3,7 +3,7 @@ import path from 'node:path';
 import { ACCEPTANCE_SHARDS, acceptanceShardFiles } from './colab-acceptance-shards.mjs';
 
 const input = process.env.PLAYWRIGHT_JSON_OUTPUT_FILE;
-const acceptance = path.resolve('extensions/tmt-colab/typescript/app/acceptance');
+const acceptance = path.resolve('extensions/tmt-page/typescript/app/acceptance');
 const sources = new Set(
   fs.existsSync(acceptance)
     ? fs

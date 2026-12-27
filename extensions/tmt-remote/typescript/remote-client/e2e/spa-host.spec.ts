@@ -323,7 +323,7 @@ test.describe('the door', () => {
     // No wider than Colab's app document policy.
     const source = await readFile(
       fileURLToPath(
-        new URL('../../../../../go/internal/adapters/colab/serve/assets.go', import.meta.url),
+        new URL('../../../../../go/internal/adapters/pages/serve/assets.go', import.meta.url),
       ),
       'utf8',
     );

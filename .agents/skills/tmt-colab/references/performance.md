@@ -1,6 +1,6 @@
 # Page path measurements
 
-`BenchmarkPagePath` in `go/internal/adapters/colab/serve/path_bench_test.go` measures the serve's
+`BenchmarkPagePath` in `go/internal/adapters/pages/serve/path_bench_test.go` measures the serve's
 read and write path on two fixed pages. Report its numbers, before and after, in every PR that changes
 that path. It is a developer tool, not a CI gate; the
 [comparison rules](../../tmt-e2e/references/performance-probes.md) apply.
@@ -8,11 +8,11 @@ that path. It is a developer tool, not a CI gate; the
 ```sh
 cd go
 export TMT_COLAB_BENCH_FIXTURES="$(mktemp -d)"
-env -u TMUX -u TMUX_PANE go test ./internal/adapters/colab/serve -run '^$' \
+env -u TMUX -u TMUX_PANE go test ./internal/adapters/pages/serve -run '^$' \
   -bench 'PagePath/normal' -benchtime 20x
-env -u TMUX -u TMUX_PANE go test ./internal/adapters/colab/serve -run '^$' \
+env -u TMUX -u TMUX_PANE go test ./internal/adapters/pages/serve -run '^$' \
   -bench 'PagePath/heavy/(build|size|fold|restart|read|open|edit|answer)' -benchtime 7x
-env -u TMUX -u TMUX_PANE go test ./internal/adapters/colab/serve -run '^$' \
+env -u TMUX -u TMUX_PANE go test ./internal/adapters/pages/serve -run '^$' \
   -bench 'PagePath/heavy/images' -benchtime 2x
 ```
 
@@ -22,7 +22,7 @@ replaced text when the tail is combined. The `deleted` fixture keeps blocks with
 rises along the curve is paid for the past. Report it for a change to what a page stores or loads:
 
 ```sh
-env -u TMUX -u TMUX_PANE go test ./internal/adapters/colab/serve -run '^$' \
+env -u TMUX -u TMUX_PANE go test ./internal/adapters/pages/serve -run '^$' \
   -bench 'PageGrowth' -benchtime 10x
 ```
 

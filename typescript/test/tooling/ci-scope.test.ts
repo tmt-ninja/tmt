@@ -104,7 +104,7 @@ const lockFixture = (unrelated = '1.0.0', transitiveIntegrity = 'sha512-fixture'
     settings: { autoInstallPeers: true },
     importers: {
       '.': { devDependencies: { unused: { specifier: unrelated, version: unrelated } } },
-      '../extensions/tmt-colab/typescript/app': {
+      '../extensions/tmt-page/typescript/app': {
         dependencies: {
           '@tmt/browser-ui': {
             specifier: 'workspace:*',
@@ -1071,12 +1071,12 @@ describe('native dependency notices selection', () => {
     'rust/about.hbs',
     'rust/licenses/yrs-0.28.0/LICENSE',
     'rust/Cargo.toml',
-    'extensions/tmt-colab/rust/tmt-colab/Cargo.toml',
+    'extensions/tmt-page/rust/tmt-colab/Cargo.toml',
     'typescript/test/fixtures/cargo/rust-toolchain.toml',
     'typescript/scripts/bundled-license-policy.toml.backup',
     'rust/about.toml.backup',
     'rust/licenses-other/LICENSE',
-    'extensions/tmt-colab/rust/tmt-colab/Cargo.toml.backup',
+    'extensions/tmt-page/rust/tmt-colab/Cargo.toml.backup',
     'rust/crates/tmt-core/src/request.rs',
     'typescript/scripts/verify-native-notices.mjs.backup',
     'site/src/chapters/start.mdx',
@@ -1133,10 +1133,10 @@ describe('native dependency notices selection', () => {
 
   it('keeps the power-cut proof scoped to page persistence and its build inputs', () => {
     for (const file of [
-      'go/internal/adapters/storage/colabstore/pagestore/key.go',
-      'go/internal/adapters/storage/colabstore/log_test.go',
-      'go/internal/adapters/colab/page/power_cut_test.go',
-      'go/internal/adapters/colab/pageowner/nested/removed.go',
+      'go/internal/adapters/storage/spacestore/pagestore/key.go',
+      'go/internal/adapters/storage/spacestore/log_test.go',
+      'go/internal/adapters/pages/page/power_cut_test.go',
+      'go/internal/adapters/pages/pageowner/nested/removed.go',
       'go/scripts/power-cut.sh',
       'go/go.mod',
       'go/go.sum',
@@ -1147,11 +1147,11 @@ describe('native dependency notices selection', () => {
         '.github/workflows/ci.yml.bak',
         '.github/actions/setup-go-toolchain-extra/action.yml',
         'go/internal/adapters/storage/colabstore2/store.go',
-        'go/internal/adapters/colab/pages/page.go',
-        'go/internal/adapters/colab/pageowners/owner.go',
+        'go/internal/adapters/pages/pages/page.go',
+        'go/internal/adapters/pages/pageowners/owner.go',
         'go/scripts/power-cut.sh.bak',
         'go/go.mod.old',
-        'go/internal/adapters/colab/serve/serve.go',
+        'go/internal/adapters/pages/serve/serve.go',
       ])
     ).toBe(false);
   });
@@ -1188,11 +1188,11 @@ describe('native dependency notices selection', () => {
   it('selects the hosted share suite for the service, its Go packages and the suite', () => {
     for (const file of [
       '.github/workflows/ci.yml',
-      'extensions/tmt-colab/worker/worker.mjs',
-      'extensions/tmt-colab/qa/worker/serve.mjs',
-      'go/cmd/tmt-colab/worker/main.go',
-      'go/internal/adapters/colab/shares/hosted.go',
-      'go/internal/adapters/storage/colabstore/objectstore/store.go',
+      'extensions/tmt-page/worker/worker.mjs',
+      'extensions/tmt-page/qa/worker/serve.mjs',
+      'go/cmd/tmt-page/worker/main.go',
+      'go/internal/adapters/pages/shares/hosted.go',
+      'go/internal/adapters/storage/spacestore/objectstore/store.go',
       'go/test/colabpages/ownerline/ownerline.go',
       'go/scripts/colab-worker-suite.sh',
       'go/go.sum',
@@ -1200,9 +1200,9 @@ describe('native dependency notices selection', () => {
       expect(selectColabWorker(['README.md', file]), file).toBe(true);
     expect(
       selectColabWorker([
-        'extensions/tmt-colab/app/src/main.tsx',
-        'extensions/tmt-colab/worker-notes.md',
-        'go/internal/adapters/colabdecoder/decoder.go',
+        'extensions/tmt-page/app/src/main.tsx',
+        'extensions/tmt-page/worker-notes.md',
+        'go/internal/adapters/pagedecoder/decoder.go',
         'go/internal/core/x.go',
       ])
     ).toBe(false);
@@ -1259,7 +1259,7 @@ describe('native dependency notices selection', () => {
     expect(recovery).toContain(
       'working-directory: typescript\n        run: pnpm install --frozen-lockfile\n'
     );
-    expect(recovery).toContain('run: node extensions/tmt-colab/scripts/container-recovery.mjs\n');
+    expect(recovery).toContain('run: node extensions/tmt-page/scripts/container-recovery.mjs\n');
     expect(recovery).not.toMatch(/reused|continue-on-error|secrets|docker (login|push)|: write/);
     const gate = job('native-install-gate');
     expect(gate).toContain('colab-container,');
@@ -1267,20 +1267,20 @@ describe('native dependency notices selection', () => {
     expect(gate).toContain('CONTAINER_RESULT: ${{ needs.colab-container.result }}');
     expect(gate).toContain('gate "$CONTAINER_SELECTED" "$CONTAINER_RESULT"');
     expect(MAIN_FULL_JOBS).toContain('colab-container');
-    expect(read('extensions/tmt-colab/Dockerfile')).toMatch(/^FROM \S+@sha256:[a-f0-9]{64}$/m);
-    expect(read('extensions/tmt-colab/scripts/container-recovery.mjs')).toMatch(
+    expect(read('extensions/tmt-page/Dockerfile')).toMatch(/^FROM \S+@sha256:[a-f0-9]{64}$/m);
+    expect(read('extensions/tmt-page/scripts/container-recovery.mjs')).toMatch(
       /'node:[^']+@sha256:[a-f0-9]{64}'/
     );
   });
 
   it('follows container builders, embedded files, three Go commands and the app workspace', () => {
     for (const file of [
-      'extensions/tmt-colab/Dockerfile',
-      'extensions/tmt-colab/scripts/build-container.sh',
-      'extensions/tmt-colab/scripts/container-recovery.mjs',
-      'extensions/tmt-colab/skills/tmt-page/SKILL.md',
-      'extensions/tmt-colab/typescript/app/src/main.tsx',
-      'extensions/tmt-colab/typescript/colab-client/src/index.ts',
+      'extensions/tmt-page/Dockerfile',
+      'extensions/tmt-page/scripts/build-container.sh',
+      'extensions/tmt-page/scripts/container-recovery.mjs',
+      'extensions/tmt-page/skills/tmt-page/SKILL.md',
+      'extensions/tmt-page/typescript/app/src/main.tsx',
+      'extensions/tmt-page/typescript/colab-client/src/index.ts',
       'extensions/tmt-remote/typescript/remote-client/src/registered-doors.ts',
       'design/browser-ui/generated/static.css',
       'design/systems/tmt-gui/generated/bundle.json',
@@ -1288,15 +1288,15 @@ describe('native dependency notices selection', () => {
       'go/go.mod',
       'go/go.sum',
       'go/VERSION',
-      'go/internal/colabcmd/VERSION',
+      'go/internal/pagecmd/VERSION',
       'go/scripts/build-cli.sh',
       'go/scripts/build-colab.sh',
       'go/cmd/tmt/main.go',
-      'go/cmd/tmt-colab/main.go',
+      'go/cmd/tmt-page/main.go',
       'go/cmd/tmt-remote/main.go',
       'go/internal/cli/help_native.json',
       'go/internal/remoteprotocol/bip39-english.txt',
-      'go/internal/adapters/colab/serve/ipc.go',
+      'go/internal/adapters/pages/serve/ipc.go',
       'go/internal/adapters/storage/schema/new.sql',
       '.github/workflows/ci.yml',
       '.github/actions/fill-tool-cache/action.yml',
@@ -1304,7 +1304,7 @@ describe('native dependency notices selection', () => {
       expect(selectColabContainer([file]), file).toBe(true);
     for (const file of [
       'ARCHITECTURE.md',
-      'extensions/tmt-colab/contracts/colab-v1.md',
+      'extensions/tmt-page/contracts/colab-v1.md',
       'extensions/tmt-remote/typescript/browser-addon/package.json',
       'go/internal/cli/help_test.go',
       'go/cmd/tmt-digest/main.go',
@@ -1357,7 +1357,7 @@ describe('native dependency notices selection', () => {
     const producers = [
       '(cd typescript && pnpm --filter @tmt/colab-app --fail-if-no-match build:bundles)\n',
       'executable="$RUNNER_TEMP/colab-chrome-native/tmt-page"\n',
-      'sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist "$executable" "$(cat go/internal/colabcmd/VERSION)"\n',
+      'sh go/scripts/build-colab.sh extensions/tmt-page/typescript/app/dist "$executable" "$(cat go/internal/pagecmd/VERSION)"\n',
       'test -x "$executable"\n',
       'echo "executable=$executable" >> "$GITHUB_OUTPUT"\n',
     ].map((line) => fixture.indexOf(line));
@@ -1405,7 +1405,7 @@ describe('native dependency notices selection', () => {
     expect(job('complete-main')).toContain('      - colab-chrome\n');
     expect(MAIN_FULL_JOBS).toContain('colab-chrome');
     const spec = readFileSync(
-      new URL('../../../extensions/tmt-colab/typescript/app/e2e/chrome.spec.ts', import.meta.url),
+      new URL('../../../extensions/tmt-page/typescript/app/e2e/chrome.spec.ts', import.meta.url),
       'utf8'
     );
     expect(spec).toContain("process.env.COLAB_CHROME_REQUIRED === '1'");
@@ -1418,13 +1418,13 @@ describe('native dependency notices selection', () => {
     // One list for Playwright's pinned ubuntu24.04-x64 tools and Chromium dependencies.
     const playwright = JSON.parse(
       readFileSync(
-        new URL('../../../extensions/tmt-colab/typescript/app/package.json', import.meta.url),
+        new URL('../../../extensions/tmt-page/typescript/app/package.json', import.meta.url),
         'utf8'
       )
     ).devDependencies['@playwright/test'];
     expect(playwright).toBe('1.63.0');
     for (const [manifest, dependency] of [
-      ['extensions/tmt-colab/typescript/colab-client/package.json', 'playwright'],
+      ['extensions/tmt-page/typescript/colab-client/package.json', 'playwright'],
       ['extensions/tmt-remote/typescript/remote-client/package.json', '@playwright/test'],
       ['extensions/tmt-remote/typescript/browser-addon/package.json', '@playwright/test'],
     ]) {
@@ -1531,8 +1531,8 @@ describe('CI area selection', () => {
   });
   it('runs full verification for Pages contract vectors', () => {
     const vectors = [
-      'extensions/tmt-colab/contracts/vectors/attachment-v1.json',
-      'extensions/tmt-colab/contracts/vectors/authority-v1.json',
+      'extensions/tmt-page/contracts/vectors/attachment-v1.json',
+      'extensions/tmt-page/contracts/vectors/authority-v1.json',
     ];
     for (const file of vectors) {
       expect(existsSync(new URL(`../../../${file}`, import.meta.url)), file).toBe(true);
@@ -1556,7 +1556,7 @@ describe('CI area selection', () => {
   });
 
   it('owns colab-client privately while frozen Office stays unselected', () => {
-    const file = 'extensions/tmt-colab/typescript/colab-client/src/object.ts';
+    const file = 'extensions/tmt-page/typescript/colab-client/src/object.ts';
     expect(ownerOf(file)).toBe('colab-client');
     const map = parseComponentMap(
       readFileSync(new URL('../../../.github/components.json', import.meta.url), 'utf8')
@@ -1575,7 +1575,7 @@ describe('CI area selection', () => {
   });
 
   it('owns the private colab app and checks it without selecting frozen Office', () => {
-    const file = 'extensions/tmt-colab/typescript/app/src/renderer.ts';
+    const file = 'extensions/tmt-page/typescript/app/src/renderer.ts';
     expect(ownerOf(file)).toBe('colab-app');
     const map = parseComponentMap(
       readFileSync(new URL('../../../.github/components.json', import.meta.url), 'utf8')
@@ -1796,7 +1796,7 @@ describe('CI area selection', () => {
   it.each(['colab-header.css', 'reader-style.css', 'notice-card.css'])(
     'retains full native verification for embedded Pages %s',
     (name) => {
-      const file = `extensions/tmt-colab/typescript/app/src/${name}`;
+      const file = `extensions/tmt-page/typescript/app/src/${name}`;
       expect(explainCiSelection([file])[0].rule).toBe('colab-native-chrome');
       expect(selectCiAreas([file])).toEqual({ native: true });
       expect(selectNativeScope([file])).toBe('full');
@@ -1907,7 +1907,7 @@ describe('component map', () => {
     const component = map.components.find((c) => c.name === 'tmt-page')!;
     expect(component.generatedInputs).toEqual([]);
     expect(component.go?.files).toContain('go/scripts/build-colab.sh');
-    expect(component.go?.commands).toEqual(['./cmd/tmt-colab']);
+    expect(component.go?.commands).toEqual(['./cmd/tmt-page']);
   });
 
   it.each(['reversed', 'variable', 'generator', 'includeSite', 'third'])(
@@ -1917,14 +1917,14 @@ describe('component map', () => {
         invalid((value) => {
           const entries = (value.components['tmt-page'].generatedInputs = [
             {
-              includeSite: 'go/internal/adapters/colab/serve/assets.go',
+              includeSite: 'go/internal/adapters/pages/serve/assets.go',
               expression: 'concat!(env!("OUT_DIR"), "/colab_assets.rs")',
-              generator: 'extensions/tmt-colab/rust/tmt-colab/build/assets.rs',
+              generator: 'extensions/tmt-page/rust/tmt-colab/build/assets.rs',
               generatorBlob: '8a934c2344d9d0be29bee61d4a054213c2c8b109',
-              buildScript: 'extensions/tmt-colab/rust/tmt-colab/build.rs',
+              buildScript: 'extensions/tmt-page/rust/tmt-colab/build.rs',
               variable: 'TMT_COLAB_APP_DIR',
-              inputDirectory: 'extensions/tmt-colab/typescript/app/dist',
-              packageRoot: 'extensions/tmt-colab/typescript/app',
+              inputDirectory: 'extensions/tmt-page/typescript/app/dist',
+              packageRoot: 'extensions/tmt-page/typescript/app',
               releaseScript: 'scripts/build-native-artifact.sh',
               reason:
                 'The canonical release script builds the app and pins this directory before Cargo generates immutable asset snapshots.',
@@ -1933,8 +1933,8 @@ describe('component map', () => {
           entries.push({
             ...entries[0],
             variable: 'TMT_COLAB_HOSTING_DIR',
-            generator: 'extensions/tmt-colab/rust/tmt-colab/build/hosting.rs',
-            includeSite: 'extensions/tmt-colab/rust/tmt-colab/src/hosting.rs',
+            generator: 'extensions/tmt-page/rust/tmt-colab/build/hosting.rs',
+            includeSite: 'extensions/tmt-page/rust/tmt-colab/src/hosting.rs',
           });
           if (drift === 'reversed') entries.reverse();
           else if (drift === 'third')
@@ -1988,7 +1988,7 @@ describe('component map', () => {
     ['extensions/tmt-ops/rust/src/lib.rs', ['ops']],
     ['extensions/tmt-ops-other/rust/src/lib.rs', ['cli']],
     ['extensions/tmt-office/src/lib.rs', ['cli']],
-    ['extensions/tmt-colab/rust/src/lib.rs', ['tmt-page']],
+    ['extensions/tmt-page/rust/src/lib.rs', ['tmt-page']],
     ['go/test/fixtures/recording-cli-fixture/main.go', ['cli']],
     ['typescript/test/native/ops.test.ts', ['cli']],
   ])('finds released root membership independently of CI ownership for %s', (file, names) => {
@@ -2185,12 +2185,12 @@ describe('component map', () => {
       unitTests: true,
     };
     const colab = parseComponentMap(JSON.stringify(value));
-    const rust = 'go/cmd/tmt-colab/main.go';
+    const rust = 'go/cmd/tmt-page/main.go';
     expect(explainCiSelection([rust], colab)[0].rule).toBe('native-source');
     expect(selectNativeScope([rust], colab)).toBe('tmt-page');
     for (const unmapped of [
-      'extensions/tmt-colab/skills/tmt-page/SKILL.md',
-      'extensions/tmt-colab/contracts/vectors/authority-v1.json',
+      'extensions/tmt-page/skills/tmt-page/SKILL.md',
+      'extensions/tmt-page/contracts/vectors/authority-v1.json',
     ]) {
       expect(explainCiSelection([unmapped], colab)[0], unmapped).toMatchObject({
         owner: 'tmt-page',
@@ -2615,7 +2615,7 @@ describe('developer tooling scope', () => {
 });
 
 describe('Pages browser-only native scope', () => {
-  const app = 'extensions/tmt-colab/typescript/app/';
+  const app = 'extensions/tmt-page/typescript/app/';
 
   it.each([
     'src/style.css',
@@ -2630,7 +2630,7 @@ describe('Pages browser-only native scope', () => {
   });
 
   it('keeps the generator checked by unconditional app quality/build commands', () => {
-    const file = 'extensions/tmt-colab/scripts/generate-renderer-style.mjs';
+    const file = 'extensions/tmt-page/scripts/generate-renderer-style.mjs';
     expect(selectNativeScope([file])).toBe('none');
     const scripts = JSON.parse(
       readFileSync(new URL('../../../' + app + 'package.json', import.meta.url), 'utf8')
@@ -2657,19 +2657,19 @@ describe('Pages browser-only native scope', () => {
 
   it.each([
     'rust/crates/tmt-core/src/lib.rs',
-    'go/internal/adapters/colab/serve/assets.go',
-    'extensions/tmt-colab/skills/tmt-page/SKILL.md',
-    'extensions/tmt-colab/guides/editing.md',
-    'extensions/tmt-colab/contracts/vectors/authority-v1.json',
-    'extensions/tmt-colab/typescript/colab-client/src/link.ts',
+    'go/internal/adapters/pages/serve/assets.go',
+    'extensions/tmt-page/skills/tmt-page/SKILL.md',
+    'extensions/tmt-page/guides/editing.md',
+    'extensions/tmt-page/contracts/vectors/authority-v1.json',
+    'extensions/tmt-page/typescript/colab-client/src/link.ts',
     'extensions/tmt-remote/typescript/remote-client/test/vectors.json',
     'typescript/scripts/ci-scope.mjs',
     'typescript/test/e2e/mock-claude-channel.mjs',
     '.github/workflows/ci.yml',
-    'extensions/tmt-colab/typescript/app-other/src/reader.ts',
-    'extensions/tmt-colab/typescript/app/src-other/reader.ts',
-    'extensions/tmt-colab/typescript/app/src/new.input',
-    'extensions/tmt-colab/scripts/generate-renderer-style.mjs.backup',
+    'extensions/tmt-page/typescript/app-other/src/reader.ts',
+    'extensions/tmt-page/typescript/app/src-other/reader.ts',
+    'extensions/tmt-page/typescript/app/src/new.input',
+    'extensions/tmt-page/scripts/generate-renderer-style.mjs.backup',
     'unknown/new-input',
   ])('retains full native coverage for %s, alone or mixed with browser input', (file) => {
     expect(selectNativeScope([file])).toBe('full');
@@ -2704,9 +2704,7 @@ it('keeps Go Pages chrome inputs in full verification', () => {
   const inputs = /for file in ([a-z -]+); do/.exec(script)![1].split(' ');
   expect(inputs).toEqual(['colab-header', 'reader-style', 'notice-card']);
   for (const input of inputs)
-    expect(selectNativeScope([`extensions/tmt-colab/typescript/app/src/${input}.css`])).toBe(
-      'full'
-    );
+    expect(selectNativeScope([`extensions/tmt-page/typescript/app/src/${input}.css`])).toBe('full');
 });
 
 // Record the three workflow scripts' arguments without starting another suite.
@@ -2799,11 +2797,11 @@ it('runs every rule that reads files without a job of their own in Code quality 
     expect(step).toContain(name + ': ${{ needs.changes.' + source + ' }}');
   }
   const guards = [
-    ['colab-acceptance-shards', 'extensions/tmt-colab/typescript/app/acceptance/ask.spec.ts'],
+    ['colab-acceptance-shards', 'extensions/tmt-page/typescript/app/acceptance/ask.spec.ts'],
     ['fill-tool-cache', '.github/workflows/site.yml'],
     ['go-toolchain-pin', '.github/workflows/browser-addon.yml'],
-    ['repository-layout', 'extensions/tmt-colab/qa/cases.md'],
-    ['tmux-server-boundary', 'extensions/tmt-colab/scripts/generate-renderer-style.mjs'],
+    ['repository-layout', 'extensions/tmt-page/qa/cases.md'],
+    ['tmux-server-boundary', 'extensions/tmt-page/scripts/generate-renderer-style.mjs'],
     ['xcrun-warmup', '.github/workflows/site.yml'],
   ];
   const paired = [
@@ -2822,7 +2820,7 @@ it('runs every rule that reads files without a job of their own in Code quality 
   expect(complete.length - always.length).toBe(paired.length);
   for (const input of [
     ...guards.map(([, input]) => input),
-    'extensions/tmt-colab/typescript/app/src/reader.ts',
+    'extensions/tmt-page/typescript/app/src/reader.ts',
     'README.md',
   ]) {
     expect(selectNativeScope([input]), input).toBe('none');
@@ -2849,13 +2847,13 @@ it('runs every rule that reads files without a job of their own in Code quality 
   expect(read('typescript/test/tooling/repository-layout.test.ts')).toContain(
     "'scripts/qa/qa.py', 'check'"
   );
-  expect(read('scripts/qa/qa.py')).toContain("'extensions', 'tmt-colab', 'qa', 'cases.md')");
+  expect(read('scripts/qa/qa.py')).toContain("'extensions', 'tmt-page', 'qa', 'cases.md')");
 });
 
 describe('Pages QA outlines', () => {
   const noGo = () => ({ packages: [], embedded: [] });
 
-  it.each(['extensions/tmt-colab/qa/outline.md', 'extensions/tmt-colab/qa/editor/links.md'])(
+  it.each(['extensions/tmt-page/qa/outline.md', 'extensions/tmt-page/qa/editor/links.md'])(
     'treats %s as a document that selects no job',
     (file) => {
       expect(explainCiSelection([file])[0].rule).toBe('colab-qa-docs');
@@ -2867,13 +2865,13 @@ describe('Pages QA outlines', () => {
   );
 
   it.each([
-    'extensions/tmt-colab/qa/run.mjs',
-    'extensions/tmt-colab/qa/editor/page.html',
-    'extensions/tmt-colab/qa/outline.md.json',
-    'extensions/tmt-colab/qa-other/outline.md',
-    'extensions/tmt-colab/outline.md',
+    'extensions/tmt-page/qa/run.mjs',
+    'extensions/tmt-page/qa/editor/page.html',
+    'extensions/tmt-page/qa/outline.md.json',
+    'extensions/tmt-page/qa-other/outline.md',
+    'extensions/tmt-page/outline.md',
   ])('keeps native and Pages browser verification for %s, alone or beside an outline', (file) => {
-    for (const paths of [[file], ['extensions/tmt-colab/qa/outline.md', file]]) {
+    for (const paths of [[file], ['extensions/tmt-page/qa/outline.md', file]]) {
       expect(selectNativeScope(paths)).toBe('full');
       expect(selectColabAcceptance(paths, undefined, noGo)).toBe(true);
     }
@@ -2890,7 +2888,7 @@ describe('Pages QA outlines', () => {
       .filter((file: string) => /\.(?:ts|tsx|mjs|js|go|py|sh|ya?ml|json)$|Dockerfile$/.test(file))
       .filter((file: string) =>
         // qa/worker holds programs, which stay unmapped and select everything.
-        /tmt-colab\/qa(?!\/worker\b)/.test(readFileSync(path.join(repository, file), 'utf8'))
+        /tmt-page\/qa(?!\/worker\b)/.test(readFileSync(path.join(repository, file), 'utf8'))
       );
     expect(readers).toEqual([
       '.github/components.json',
@@ -2900,7 +2898,7 @@ describe('Pages QA outlines', () => {
 });
 
 describe('Pages contract prose native scope', () => {
-  const contract = 'extensions/tmt-colab/contracts/colab-v1.md';
+  const contract = 'extensions/tmt-page/contracts/colab-v1.md';
 
   it('scopes only the exact prose path out of native verification', () => {
     expect(selectNativeScope([contract])).toBe('none');
@@ -2909,14 +2907,14 @@ describe('Pages contract prose native scope', () => {
   });
 
   it.each([
-    'extensions/tmt-colab/contracts/vectors/authority-v1.json',
-    'extensions/tmt-colab/contracts/vectors/README.md',
-    'extensions/tmt-colab/contracts/colab-v1.md.backup',
-    'extensions/tmt-colab/contracts/colab-v2.md',
-    'extensions/tmt-colab/contracts-other/colab-v1.md',
-    'extensions/tmt-colab-other/contracts/colab-v1.md',
-    'go/internal/adapters/colab/serve/assets.go',
-    'extensions/tmt-colab/skills/tmt-page/SKILL.md',
+    'extensions/tmt-page/contracts/vectors/authority-v1.json',
+    'extensions/tmt-page/contracts/vectors/README.md',
+    'extensions/tmt-page/contracts/colab-v1.md.backup',
+    'extensions/tmt-page/contracts/colab-v2.md',
+    'extensions/tmt-page/contracts-other/colab-v1.md',
+    'extensions/tmt-page-other/contracts/colab-v1.md',
+    'go/internal/adapters/pages/serve/assets.go',
+    'extensions/tmt-page/skills/tmt-page/SKILL.md',
     'rust/crates/tmt-core/src/lib.rs',
     'unknown/new-input',
   ])('keeps %s full, alone or mixed with contract prose', (file) => {
@@ -3005,7 +3003,7 @@ describe('Pages real-binary acceptance selection', () => {
       'go/internal/remotecmd',
     ],
     embedded: [
-      'go/internal/colabcmd/templates/starter.html',
+      'go/internal/pagecmd/templates/starter.html',
       'go/internal/cli/help_native.json',
       'go/internal/adapters/skills/guides/tmt',
       'go/internal/adapters/remote/door/assets',
@@ -3039,7 +3037,7 @@ describe('Pages real-binary acceptance selection', () => {
     ['go/go.mod', 'Go module'],
     ['typescript/package.json', 'workspace manifest'],
     ['docs/unmapped.md', 'unmapped path'],
-    ['extensions/tmt-colab/unmapped/new.txt', 'unmapped Pages file'],
+    ['extensions/tmt-page/unmapped/new.txt', 'unmapped Pages file'],
   ])('fails safe to the whole Pages browser suite for %s (%s)', (path) => {
     expect(selectsColabFull(path)).toBe(true);
     expect(select(path)).toBe(true);
@@ -3083,7 +3081,7 @@ describe('Pages real-binary acceptance selection', () => {
 
   it('leaves prose no executable or acceptance spec reads out of acceptance', () => {
     const prose = [
-      'extensions/tmt-colab/contracts/colab-v1.md',
+      'extensions/tmt-page/contracts/colab-v1.md',
       'extensions/tmt-digest/contracts/digest-v1.md',
       'extensions/tmt-digest/contracts/usage-v1.md',
       'design/browser-ui/README.md',
@@ -3092,7 +3090,7 @@ describe('Pages real-binary acceptance selection', () => {
     for (const path of prose) expect(select(path), path).toBe(false);
     // Skills are embedded by build-colab.sh, so they stay selected.
     for (const path of [
-      'extensions/tmt-colab/skills/tmt-page/SKILL.md',
+      'extensions/tmt-page/skills/tmt-page/SKILL.md',
       'extensions/tmt-digest/skills/tmt-digest/SKILL.md',
     ])
       expect(select(path), path).toBe(true);
@@ -3103,7 +3101,7 @@ describe('Pages real-binary acceptance selection', () => {
         'ls-files',
         '-z',
         '--',
-        'extensions/tmt-colab/typescript/app/acceptance',
+        'extensions/tmt-page/typescript/app/acceptance',
         'go/scripts/build-colab.sh',
         '.github/workflows/page-browser.yml',
       ],
@@ -3281,7 +3279,7 @@ describe('Pages real-binary acceptance selection', () => {
   );
 
   describe('component specs by import graph (#8089)', () => {
-    const app = 'extensions/tmt-colab/typescript/app';
+    const app = 'extensions/tmt-page/typescript/app';
     const graph = colabSpecGraph();
 
     it('reaches helpers, page fixtures, fixture directories and skill text through the real specs', () => {
@@ -3299,10 +3297,10 @@ describe('Pages real-binary acceptance selection', () => {
           `${app}/src/renderer.ts`,
         ])
       );
-      expect(colabSpecsForPath('extensions/tmt-colab/guides/layout.md')).toEqual([
+      expect(colabSpecsForPath('extensions/tmt-page/guides/layout.md')).toEqual([
         'skill-samples.spec.ts',
       ]);
-      expect(colabSpecsForPath('extensions/tmt-colab/guides/runtime.md')).toContain(
+      expect(colabSpecsForPath('extensions/tmt-page/guides/runtime.md')).toContain(
         'served.spec.ts'
       );
       const template = readdirSync(
@@ -3320,7 +3318,7 @@ describe('Pages real-binary acceptance selection', () => {
       );
     });
 
-    const vectors = 'extensions/tmt-colab/contracts/vectors';
+    const vectors = 'extensions/tmt-page/contracts/vectors';
     const read = (file: string) =>
       readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
 
@@ -3439,7 +3437,7 @@ describe('Pages real-binary acceptance selection', () => {
         `${app}/src/runtime/entry.ts`,
         `${app}/vite.config.ts`,
         'design/browser-ui/src/shell.ts',
-        'extensions/tmt-colab/typescript/colab-client/src/index.ts',
+        'extensions/tmt-page/typescript/colab-client/src/index.ts',
         'typescript/pnpm-lock.yaml',
       ])
         expect(skips('chat-panel.tsx', file), file).toEqual([]);
@@ -3501,7 +3499,7 @@ describe('Pages real-binary acceptance selection', () => {
             all.colab_component_specs,
           ];
         };
-        const skill = 'extensions/tmt-colab/guides';
+        const skill = 'extensions/tmt-page/guides';
         expect(select(`${app}/e2e/live.spec.ts`)).toEqual([
           'false',
           'true',
@@ -3536,7 +3534,7 @@ describe('Pages real-binary acceptance selection', () => {
         expect(scoped).not.toContain('design-scenes.spec.ts');
         expect(select(`${app}/src/chat-panel.tsx`, `${app}/e2e/design-scenes.spec.ts`)[4]).toBe('');
         // The renderer generator has no suite rule of its own, so it names the spec that guards it.
-        const generator = 'extensions/tmt-colab/scripts/generate-renderer-style.mjs';
+        const generator = 'extensions/tmt-page/scripts/generate-renderer-style.mjs';
         expect(select(generator)[4]).toBe('design-scenes.spec.ts');
         for (const guarded of [
           generator,
@@ -3594,17 +3592,17 @@ describe('Pages real-binary acceptance selection', () => {
         'typescript/scripts/unused.mjs': '',
         'scripts/retry.sh': '',
         'typescript/test/support/fixture.mjs': '',
-        'extensions/tmt-colab/typescript/app/e2e/a.spec.ts': [
+        'extensions/tmt-page/typescript/app/e2e/a.spec.ts': [
           "import '../../../../../typescript/test/support/fixture.mjs';",
           "import '../src/b';",
           "const built = new URL('../../../../../go/bin/tmt', import.meta.url);",
           '',
         ].join('\n'),
-        'extensions/tmt-colab/typescript/app/src/b.ts': '',
-        'extensions/tmt-colab/typescript/app/node_modules/dep/index.js':
+        'extensions/tmt-page/typescript/app/src/b.ts': '',
+        'extensions/tmt-page/typescript/app/node_modules/dep/index.js':
           "import '../../../../../../../contracts/skipped.json';\n",
         'contracts/skipped.json': '{}',
-        'extensions/tmt-colab/typescript/colab-client/src/c.ts': '',
+        'extensions/tmt-page/typescript/colab-client/src/c.ts': '',
       };
       for (const [file, text] of Object.entries(files)) {
         mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
@@ -3653,15 +3651,15 @@ describe('Pages real-binary acceptance selection', () => {
   });
 
   it.each([
-    ['extensions/tmt-colab/typescript/app/src/page.tsx', 'Pages app'],
-    ['extensions/tmt-colab/rust/tmt-colab/src/serve.rs', 'Pages server'],
+    ['extensions/tmt-page/typescript/app/src/page.tsx', 'Pages app'],
+    ['extensions/tmt-page/rust/tmt-colab/src/serve.rs', 'Pages server'],
     ['extensions/tmt-remote/assets/pair.js', 'Remote browser asset'],
     ['extensions/tmt-remote/typescript/remote-client/src/main.ts', 'Remote client'],
     ['extensions/tmt-digest/pricing/pricing-v2.json', 'Digest pricing'],
     ['design/browser-ui/src/shell.tsx', 'browser UI and shared shell'],
     ['design/tokens/tokens.json', 'design tokens'],
     ['design/systems/tmt-gui/generated/bundle.json', 'embedded Pages design bundle'],
-    ['go/internal/colabcmd/templates/starter.html', 'embedded Pages template'],
+    ['go/internal/pagecmd/templates/starter.html', 'embedded Pages template'],
     ['go/scripts/archive/NATIVE-INSTALL.md', 'archive note'],
     ['go/test/fixtures/provider-script-fixture/main.go', 'provider fixture'],
     ['go/scripts/build-cli.sh', 'Go tmt build script'],
@@ -3859,7 +3857,7 @@ describe('CI diff and command integration', () => {
       git(['init', '--quiet']);
       writeFileSync(path.join(root, 'README.md'), 'fixture\n');
       const base = commit();
-      const skill = path.join(root, 'extensions/tmt-colab/skills/tmt-design-system/SKILL.md');
+      const skill = path.join(root, 'extensions/tmt-page/skills/tmt-design-system/SKILL.md');
       mkdirSync(path.dirname(skill), { recursive: true });
       writeFileSync(skill, 'Pages skill fixture\n');
       const skillHead = commit();
@@ -3997,7 +3995,7 @@ describe('CI diff and command integration', () => {
       expect(browserSelected(restoredHead, deletedHead)).toBe(false);
 
       // Additions, both rename endpoints and deletions drive the advisory output.
-      const colabPath = path.join(root, 'extensions/tmt-colab/contracts/vectors/fixture.json');
+      const colabPath = path.join(root, 'extensions/tmt-page/contracts/vectors/fixture.json');
       mkdirSync(path.dirname(colabPath), { recursive: true });
       writeFileSync(colabPath, '{}\n');
       const colabHead = commit();
@@ -4183,14 +4181,14 @@ describe('CI diff and command integration', () => {
   );
 
   it.each([
-    'extensions/tmt-colab/typescript/colab-client/src/index.ts',
-    'extensions/tmt-colab/typescript/colab-client/test/differential.mjs',
-    'extensions/tmt-colab/typescript/colab-client/package.json',
-    'go/internal/colabmodel/browser_test.go',
-    'go/internal/colabmodel/object.go',
+    'extensions/tmt-page/typescript/colab-client/src/index.ts',
+    'extensions/tmt-page/typescript/colab-client/test/differential.mjs',
+    'extensions/tmt-page/typescript/colab-client/package.json',
+    'go/internal/pagemodel/browser_test.go',
+    'go/internal/pagemodel/object.go',
     'go/go.mod',
     'go/go.sum',
-    'extensions/tmt-colab/contracts/vectors/ed25519-829.jsonl',
+    'extensions/tmt-page/contracts/vectors/ed25519-829.jsonl',
     '.github/workflows/page-browser.yml',
     'typescript/pnpm-lock.yaml',
   ])('selects the advisory Pages harness for %s', (file) => {
@@ -4201,12 +4199,12 @@ describe('CI diff and command integration', () => {
   });
 
   it.each([
-    'extensions/tmt-colab/typescript/colab-client-other/src/index.ts',
-    'extensions/tmt-colab/rust/tmt-colab-model-other/src/lib.rs',
-    'go/internal/colabmodel-other/browser_test.go',
-    'extensions/tmt-colab/contracts/vectors-other/model.json',
-    'extensions/tmt-colab/rust/tmt-colab/src/main.rs',
-    'extensions/tmt-colab/contracts/colab-v1.md',
+    'extensions/tmt-page/typescript/colab-client-other/src/index.ts',
+    'extensions/tmt-page/rust/tmt-colab-model-other/src/lib.rs',
+    'go/internal/pagemodel-other/browser_test.go',
+    'extensions/tmt-page/contracts/vectors-other/model.json',
+    'extensions/tmt-page/rust/tmt-colab/src/main.rs',
+    'extensions/tmt-page/contracts/colab-v1.md',
     'extensions/tmt-remote/typescript/remote-client/src/index.ts',
     'extensions/tmt-office/typescript/apps/office/src/main.tsx',
     'typescript/scripts/ci-scope.mjs',
@@ -4221,21 +4219,21 @@ describe('CI diff and command integration', () => {
   });
 
   it.each([
-    'extensions/tmt-colab/typescript/app/src/annotation-input.tsx',
-    'extensions/tmt-colab/typescript/app/e2e/fold.spec.ts',
-    'extensions/tmt-colab/typescript/app/vite.config.ts',
-    'extensions/tmt-colab/typescript/colab-client/src/index.ts',
+    'extensions/tmt-page/typescript/app/src/annotation-input.tsx',
+    'extensions/tmt-page/typescript/app/e2e/fold.spec.ts',
+    'extensions/tmt-page/typescript/app/vite.config.ts',
+    'extensions/tmt-page/typescript/colab-client/src/index.ts',
     'design/browser-ui/src/static.css',
     'design/browser-ui/docs/tui/catalog.ts',
     '.github/workflows/page-browser.yml',
     '.github/actions/apt-install/cached/action.yml',
     '.github/actions/install-chromium-deps/action.yml',
     'typescript/pnpm-lock.yaml',
-    'go/internal/adapters/colab/serve/assets.go',
-    'go/internal/adapters/colab/pagecheck/catalog.json',
+    'go/internal/adapters/pages/serve/assets.go',
+    'go/internal/adapters/pages/pagecheck/catalog.json',
     'go/internal/clistyle/theme.go',
-    'go/internal/colabcmd/settings.go',
-    'extensions/tmt-colab/scripts/page-ui-names.json',
+    'go/internal/pagecmd/settings.go',
+    'extensions/tmt-page/scripts/page-ui-names.json',
   ])('selects the advisory Pages app component suite for %s', (file) => {
     expect(selectColabApp([file])).toBe(true);
     expect(selectColabChrome([file])).toBe(true);
@@ -4297,10 +4295,7 @@ describe('CI diff and command integration', () => {
       lock.replace('"settings":', '"patchedDependencies":{"unused":"unused.patch"},"settings":'),
     ],
     ['a duplicate key', lock.replace('"settings":{', '"settings":{},"settings":{')],
-    [
-      'an absent app importer',
-      lock.replace('../extensions/tmt-colab/typescript/app', '../unknown'),
-    ],
+    ['an absent app importer', lock.replace('../extensions/tmt-page/typescript/app', '../unknown')],
     ['an absent linked importer', lock.replace('"../design/browser-ui"', '"../unknown"')],
     ['malformed YAML', 'not: [yaml'],
   ])(
@@ -4328,10 +4323,10 @@ describe('CI diff and command integration', () => {
   });
 
   it.each([
-    'extensions/tmt-colab/typescript/app-other/src/index.ts',
-    'extensions/tmt-colab/rust/tmt-colab/src/main.rs',
-    'extensions/tmt-colab/rust/tmt-colab-model/src/lib.rs',
-    'extensions/tmt-colab/contracts/colab-v1.md',
+    'extensions/tmt-page/typescript/app-other/src/index.ts',
+    'extensions/tmt-page/rust/tmt-colab/src/main.rs',
+    'extensions/tmt-page/rust/tmt-colab-model/src/lib.rs',
+    'extensions/tmt-page/contracts/colab-v1.md',
     'extensions/tmt-remote/typescript/remote-client/src/index.ts',
     'typescript/pnpm-lock.yaml.backup',
     '.github/workflows/ci.yml',
@@ -4344,7 +4339,7 @@ describe('CI diff and command integration', () => {
   it('runs the component shard-model guard before merge when a Pages spec change skips Unit tests', () => {
     // #4128: a new component spec can push the modeled shard wall past its guard. Pages
     // spec changes are not full scope, so Unit tests skip; Code quality must run it.
-    const spec = 'extensions/tmt-colab/typescript/app/e2e/brand-new.spec.ts';
+    const spec = 'extensions/tmt-page/typescript/app/e2e/brand-new.spec.ts';
     expect(selectColabApp([spec])).toBe(true);
     expect(selectNativeScope([spec])).not.toBe('full');
     const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
@@ -4359,24 +4354,24 @@ describe('CI diff and command integration', () => {
 
   it.each([
     '.github/workflows/page-browser.yml',
-    'extensions/tmt-colab/typescript/app/package.json',
-    'extensions/tmt-colab/typescript/app/vite.config.ts',
+    'extensions/tmt-page/typescript/app/package.json',
+    'extensions/tmt-page/typescript/app/vite.config.ts',
     'go/scripts/build-colab.sh',
-    'go/cmd/tmt-colab/main.go',
-    'go/internal/colabcmd/serve.go',
-    'go/internal/adapters/colab/serve/assets.go',
-    'go/internal/adapters/colab/serve/server.go',
-    'go/internal/adapters/colab/serve/ipc.go',
-    'go/internal/adapters/colab/serve/door.go',
-    'go/internal/adapters/colab/serve/assets.go',
-    'go/internal/adapters/colab/serve/readers.go',
-    'extensions/tmt-colab/typescript/app/public/reader.html',
-    'extensions/tmt-colab/typescript/app/src/reader-link.ts',
-    'extensions/tmt-colab/typescript/app/src/reader-main.tsx',
-    'extensions/tmt-colab/typescript/app/src/reader.ts',
-    'extensions/tmt-colab/typescript/app/e2e/served.spec.ts',
-    'extensions/tmt-colab/typescript/app/src/index.tsx',
-    'extensions/tmt-colab/typescript/app/acceptance/page-save.spec.ts',
+    'go/cmd/tmt-page/main.go',
+    'go/internal/pagecmd/serve.go',
+    'go/internal/adapters/pages/serve/assets.go',
+    'go/internal/adapters/pages/serve/server.go',
+    'go/internal/adapters/pages/serve/ipc.go',
+    'go/internal/adapters/pages/serve/door.go',
+    'go/internal/adapters/pages/serve/assets.go',
+    'go/internal/adapters/pages/serve/readers.go',
+    'extensions/tmt-page/typescript/app/public/reader.html',
+    'extensions/tmt-page/typescript/app/src/reader-link.ts',
+    'extensions/tmt-page/typescript/app/src/reader-main.tsx',
+    'extensions/tmt-page/typescript/app/src/reader.ts',
+    'extensions/tmt-page/typescript/app/e2e/served.spec.ts',
+    'extensions/tmt-page/typescript/app/src/index.tsx',
+    'extensions/tmt-page/typescript/app/acceptance/page-save.spec.ts',
     'design/browser-ui/src/browser-shell.tsx',
   ])('selects the native served job for %s', (file) => {
     expect(selectColabServed([file])).toBe(true);
@@ -4387,7 +4382,7 @@ describe('CI diff and command integration', () => {
 
   it.each([
     'extensions/tmt-remote/typescript/remote-client/package.json',
-    'go/internal/adapters/colab/serve/readers_test.go',
+    'go/internal/adapters/pages/serve/readers_test.go',
     'design/browser-ui/docs/tui/browser.spec.ts',
     'design/browser-ui/docs/tui/playwright.config.ts',
     'design/browser-ui/docs/tui/README.md',
@@ -4405,12 +4400,12 @@ describe('CI diff and command integration', () => {
   // alongside the four native files that build, serve and check the fallback chrome.
   it.each([
     'go/scripts/build-colab.sh',
-    'go/internal/adapters/colab/serve/ipc.go',
-    'go/internal/adapters/colab/serve/assets.go',
-    'go/internal/adapters/colab/serve/assets_test.go',
-    'extensions/tmt-colab/typescript/app/e2e/chrome.spec.ts',
-    'extensions/tmt-colab/typescript/app/src/colab-header.tsx',
-    'extensions/tmt-colab/typescript/app/src/home.tsx',
+    'go/internal/adapters/pages/serve/ipc.go',
+    'go/internal/adapters/pages/serve/assets.go',
+    'go/internal/adapters/pages/serve/assets_test.go',
+    'extensions/tmt-page/typescript/app/e2e/chrome.spec.ts',
+    'extensions/tmt-page/typescript/app/src/colab-header.tsx',
+    'extensions/tmt-page/typescript/app/src/home.tsx',
     'design/browser-ui/src/list.tsx',
     'typescript/pnpm-lock.yaml',
     '.github/workflows/ci.yml',
@@ -4423,10 +4418,10 @@ describe('CI diff and command integration', () => {
   });
 
   it.each([
-    'extensions/tmt-colab/rust/tmt-colab/src/sync.rs',
-    'extensions/tmt-colab/rust/tmt-colab/src/serve_release.rs',
-    'extensions/tmt-colab/rust/tmt-colab/src/deploy_declaration.rs',
-    'extensions/tmt-colab/rust/tmt-colab/tests/state.rs',
+    'extensions/tmt-page/rust/tmt-colab/src/sync.rs',
+    'extensions/tmt-page/rust/tmt-colab/src/serve_release.rs',
+    'extensions/tmt-page/rust/tmt-colab/src/deploy_declaration.rs',
+    'extensions/tmt-page/rust/tmt-colab/tests/state.rs',
     'extensions/tmt-remote/typescript/remote-client/src/browser.ts',
     '.agents/skills/tmt-dev/references/development.md',
     'unknown/input',
@@ -4443,7 +4438,7 @@ describe('CI diff and command integration', () => {
     const map = parseComponentMap(
       JSON.stringify({ components: { cli: { owns: ['.'] } }, rules: [] })
     );
-    expect(selectColabApp(['extensions/tmt-colab/typescript/app/src/index.ts'], map)).toBe(false);
+    expect(selectColabApp(['extensions/tmt-page/typescript/app/src/index.ts'], map)).toBe(false);
   });
 
   it('requires mapped Pages ownership and does not expand empty advisory scope', () => {
@@ -4455,7 +4450,7 @@ describe('CI diff and command integration', () => {
       })
     );
     expect(
-      selectColabHarness(['extensions/tmt-colab/typescript/colab-client/src/index.ts'], map)
+      selectColabHarness(['extensions/tmt-page/typescript/colab-client/src/index.ts'], map)
     ).toBe(false);
   });
 
@@ -4749,13 +4744,13 @@ describe('CI diff and command integration', () => {
       office: ['shared', 'extensions/tmt-office/rust/tmt-office/src/main.rs'],
       chromeHead: ['office', 'go/scripts/build-colab.sh'],
       galleryHead: ['base', 'design/browser-ui/gallery/main.tsx'],
-      browser: ['base', 'extensions/tmt-colab/typescript/app/src/style.css'],
-      browserTip: ['browser', 'extensions/tmt-colab/typescript/app/e2e/reader-editor.spec.ts'],
+      browser: ['base', 'extensions/tmt-page/typescript/app/src/style.css'],
+      browserTip: ['browser', 'extensions/tmt-page/typescript/app/e2e/reader-editor.spec.ts'],
       native: ['browserTip', 'skills/native.md'],
-      browserOnlyTip: ['native', 'extensions/tmt-colab/typescript/app/test/reader.test.ts'],
-      contract: ['base', 'extensions/tmt-colab/contracts/colab-v1.md'],
-      vector: ['contract', 'extensions/tmt-colab/contracts/vectors/fixture.json'],
-      contractTip: ['vector', 'extensions/tmt-colab/contracts/colab-v1.md'],
+      browserOnlyTip: ['native', 'extensions/tmt-page/typescript/app/test/reader.test.ts'],
+      contract: ['base', 'extensions/tmt-page/contracts/colab-v1.md'],
+      vector: ['contract', 'extensions/tmt-page/contracts/vectors/fixture.json'],
+      contractTip: ['vector', 'extensions/tmt-page/contracts/colab-v1.md'],
       workspace: ['base', 'go/go.mod', 'go/go.sum'],
       siteTip: ['workspace', 'site/src/chapters/start.mdx'],
       goOps: ['base', 'go/internal/ops/fixture.go'],
@@ -4902,7 +4897,7 @@ describe('CI diff and command integration', () => {
       const contractQueue = select(['merge-group', contractTip]);
       expect(contractQueue.outputs.native_scope).toBe('full');
       expect(contractQueue.evidence).toContain(
-        'extensions/tmt-colab/contracts/vectors/fixture.json'
+        'extensions/tmt-page/contracts/vectors/fixture.json'
       );
       // The earlier queued workspace change selects native, even when HEADGREEN's last tip is site-only.
       // The old event-base range contains no native files: this is the causal negative control.
@@ -5590,7 +5585,7 @@ describe('required CI gate', () => {
         expect(job(go, id)).toContain("CGO_ENABLED: '1'");
         if (id === 'race-shard') {
           expect(job(go, id)).toContain(
-            `shard: \${{ fromJSON((${fullRace}) && '["cli-0","cli-1","cli-2","cli-3","api-0","api-1","storage","page-0","page-1","serve-0","serve-1","serve-2","colabcmd-0","colabcmd-1","remainder","workspace"]' || '["concurrent"]') }}`
+            `shard: \${{ fromJSON((${fullRace}) && '["cli-0","cli-1","cli-2","cli-3","api-0","api-1","storage","page-0","page-1","serve-0","serve-1","serve-2","pagecmd-0","pagecmd-1","remainder","workspace"]' || '["concurrent"]') }}`
           );
         }
       }
@@ -6028,7 +6023,7 @@ describe('required CI gate', () => {
     expect(chrome).not.toMatch(/cargo|rustc|rustup|install-ci-rust|CARGO_/);
     expect(ci).not.toMatch(/cargo (?:fetch|clippy)|workspace-partitions/);
     const spec = readFileSync(
-      new URL('../../../extensions/tmt-colab/typescript/app/e2e/chrome.spec.ts', import.meta.url),
+      new URL('../../../extensions/tmt-page/typescript/app/e2e/chrome.spec.ts', import.meta.url),
       'utf8'
     );
     // The HTML, stylesheet and recovery script are the executable's own answers.
@@ -6043,7 +6038,7 @@ describe('required CI gate', () => {
   });
   it('retains failure traces without enabling video recording', () => {
     const source = readFileSync(
-      new URL('../../../extensions/tmt-colab/typescript/app/playwright.config.ts', import.meta.url),
+      new URL('../../../extensions/tmt-page/typescript/app/playwright.config.ts', import.meta.url),
       'utf8'
     );
     const exported: {
@@ -6504,7 +6499,7 @@ describe('required CI gate', () => {
     );
     const { scripts } = JSON.parse(
       readFileSync(
-        new URL('../../../extensions/tmt-colab/typescript/app/package.json', import.meta.url),
+        new URL('../../../extensions/tmt-page/typescript/app/package.json', import.meta.url),
         'utf8'
       )
     ) as { scripts: Record<string, string> };
@@ -6520,10 +6515,10 @@ describe('required CI gate', () => {
     );
     expect(colabCheck?.body).toContain('pnpm --filter @tmt/colab-app --fail-if-no-match check\n');
     expect(debugFixtures?.body).toContain(
-      'sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist rust/target/debug/tmt-page "$(cat go/internal/colabcmd/VERSION)"'
+      'sh go/scripts/build-colab.sh extensions/tmt-page/typescript/app/dist rust/target/debug/tmt-page "$(cat go/internal/pagecmd/VERSION)"'
     );
     expect(debugFixtures?.body).toContain(
-      'rust/target/debug/tmt-page skill | cmp - extensions/tmt-colab/skills/tmt-page/SKILL.md'
+      'rust/target/debug/tmt-page skill | cmp - extensions/tmt-page/skills/tmt-page/SKILL.md'
     );
     expect(debugFixtures?.body).not.toContain('recording-cli-fixture');
     // Both scopes prepare all official extension archives, including Digest (#5182).
@@ -6758,12 +6753,12 @@ describe('required CI gate', () => {
     }
     const runner = readFileSync(
       new URL(
-        '../../../extensions/tmt-colab/typescript/colab-client/test/differential.mjs',
+        '../../../extensions/tmt-page/typescript/colab-client/test/differential.mjs',
         import.meta.url
       ),
       'utf8'
     );
-    expect(runner).toContain("'test', '-c', '-mod=readonly', '-o', peer, './internal/colabmodel'");
+    expect(runner).toContain("'test', '-c', '-mod=readonly', '-o', peer, './internal/pagemodel'");
     expect(runner).toContain('spawnSync(peer, [example]');
     expect(runner).not.toContain("'cargo'");
     expect(macos).toContain('name: colab-webkit-macos-results');
@@ -6825,7 +6820,7 @@ describe('required CI gate', () => {
     expect(binaries).not.toContain('actions/cache/save');
     const appBuild = binaries.indexOf('pnpm --filter @tmt/colab-app --fail-if-no-match build');
     const nativeBuild = binaries.indexOf(
-      'sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-page "$(cat go/internal/colabcmd/VERSION)"'
+      'sh go/scripts/build-colab.sh extensions/tmt-page/typescript/app/dist go/bin/tmt-page "$(cat go/internal/pagecmd/VERSION)"'
     );
     expect(appBuild).toBeGreaterThan(0);
     expect(nativeBuild).toBeGreaterThan(appBuild);
@@ -6847,9 +6842,9 @@ describe('required CI gate', () => {
     // Built for the browser tests of the page store (#8101), of the owner's remote mount (#8762) and
     // of the share service (#8980) alone; archtest keeps their names out of every release and package step.
     for (const line of [
-      'sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-colab/typescript/app/dist go/bin/tmt-page-unpackaged-page-store-on "$(cat go/internal/colabcmd/VERSION)"\n',
+      'sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-page/typescript/app/dist go/bin/tmt-page-unpackaged-page-store-on "$(cat go/internal/pagecmd/VERSION)"\n',
       '(cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,networkcolab -o bin/tmt-remote-unpackaged-network-colab ./cmd/tmt-remote)\n',
-      '(cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,colabshare -o bin/tmt-page-unpackaged-share ./cmd/tmt-colab)\n',
+      '(cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,colabshare -o bin/tmt-page-unpackaged-share ./cmd/tmt-page)\n',
       'CGO_ENABLED=0 go build -trimpath -o bin/examples/serve-proxy-fixture ./test/fixtures/serve-proxy-fixture\n',
       'cp go/bin/tmt-page-unpackaged-page-store-on go/bin/tmt-page-unpackaged-share go/bin/tmt-remote-unpackaged-network-colab "$out/real-binaries/"\n',
     ])
@@ -6866,7 +6861,7 @@ describe('required CI gate', () => {
       '(cd "$src" && sha256sum --strict --quiet --check SHA256SUMS)',
       'test "$(cd "$src" && find real-binaries app-dist -type f | LC_ALL=C sort)" = "$(cut -c67- "$src/SHA256SUMS" | LC_ALL=C sort)"',
       'cp -R "$src/real-binaries" go/bin/real-binaries',
-      'cp -R "$src/app-dist" extensions/tmt-colab/typescript/app/dist',
+      'cp -R "$src/app-dist" extensions/tmt-page/typescript/app/dist',
     ];
     expect(workflow.match(/- &download-colab-binaries\n/g)).toHaveLength(1);
     expect(workflow.match(/- &place-colab-binaries\n/g)).toHaveLength(1);
@@ -7088,14 +7083,14 @@ describe('required CI gate', () => {
       'share/service.ts',
       'playwright.share.config.ts',
     ])
-      expect(selectColabServed([`extensions/tmt-colab/typescript/app/${file}`]), file).toBe(true);
+      expect(selectColabServed([`extensions/tmt-page/typescript/app/${file}`]), file).toBe(true);
     expect(served).toContain(
-      'cp -R ../extensions/tmt-colab/typescript/app/dist "$COLAB_SERVE_APP_DIR"'
+      'cp -R ../extensions/tmt-page/typescript/app/dist "$COLAB_SERVE_APP_DIR"'
     );
     expect(served).toContain(
-      'trap \'mv "$RUNNER_TEMP/colab-served-checkout" ../extensions/tmt-colab/typescript/app/dist\' EXIT'
+      'trap \'mv "$RUNNER_TEMP/colab-served-checkout" ../extensions/tmt-page/typescript/app/dist\' EXIT'
     );
-    const appPath = 'extensions/tmt-colab/typescript/app';
+    const appPath = 'extensions/tmt-page/typescript/app';
     const appRoot = fileURLToPath(new URL(`../../../${appPath}/`, import.meta.url));
     const door = path.join(appRoot, 'e2e/isolated-door');
     const doorSuites = { 'e2e/spa-links.spec.ts': 'the door serving the TMT app' };
@@ -7169,9 +7164,9 @@ describe('required CI gate', () => {
 });
 
 it.each([
-  'go/cmd/tmt-colab/main.go',
-  'go/internal/colabmodel/doc.go',
-  'go/internal/adapters/colab/serve/assets.go',
+  'go/cmd/tmt-page/main.go',
+  'go/internal/pagemodel/doc.go',
+  'go/internal/adapters/pages/serve/assets.go',
 ])('keeps released Pages %s in full CI', (file) => {
   const files = [file];
   expect(explainCiSelection(files)).toMatchObject([{ owner: 'tmt-page', native: true }]);
@@ -7256,7 +7251,7 @@ describe('browser UI gallery gate', () => {
       expect(selectBrowserUi([input]), input).toBe(true);
     for (const input of [
       'site/src/main.tsx',
-      'extensions/tmt-colab/typescript/app/src/router.tsx',
+      'extensions/tmt-page/typescript/app/src/router.tsx',
       'extensions/tmt-remote/assets/pair.js',
       'README.md',
       // No gallery step runs the selector; its own tests cover it.
@@ -7366,7 +7361,7 @@ describe('browser UI gallery gate', () => {
     expect(seen.size).toBeGreaterThan(20);
     expect(outside).toEqual([]);
     // A future relative import cannot silently add an unselected product input.
-    expect(selectBrowserUi(['extensions/tmt-colab/typescript/app/src/router.tsx'])).toBe(false);
+    expect(selectBrowserUi(['extensions/tmt-page/typescript/app/src/router.tsx'])).toBe(false);
   });
 
   it('uses the existing Chromium install verbatim and gates the selected job', () => {
@@ -7408,7 +7403,7 @@ describe('browser UI gallery gate', () => {
     // The only package-specific directory/filter substitutions are outside the installer logic.
     expect(
       browserSteps
-        .replaceAll('design/browser-ui', 'extensions/tmt-colab/typescript/app')
+        .replaceAll('design/browser-ui', 'extensions/tmt-page/typescript/app')
         .replaceAll('@tmt/browser-ui', '@tmt/colab-app')
     ).toBe(chromiumSteps(chrome));
     const gate = job('native-install-gate');
@@ -7446,7 +7441,7 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
       ...cargo,
       goSources: {
         'tmt-page': {
-          packages: ['go/cmd/tmt-colab', 'go/internal/colabcmd', 'go/internal/sys'],
+          packages: ['go/cmd/tmt-page', 'go/internal/pagecmd', 'go/internal/sys'],
           embedded: [],
         },
         'tmt-remote': {
@@ -7589,7 +7584,7 @@ describe('release attribution of the Go-built CLI (#6938)', () => {
         { historical: true }
       ).components[0].go?.cargoCompanions
     ).toEqual(['tmt-driver-herdr']);
-    expect(() => parse('tmt-page', valid)).toThrow('./cmd/tmt-colab');
+    expect(() => parse('tmt-page', valid)).toThrow('./cmd/tmt-page');
     expect(() => parse('tmt-remote', valid)).toThrow('./cmd/tmt-remote');
     expect(() => parse('cli', { ...valid, commands: ['./cmd/tmt', './cmd/tmt-remote'] })).toThrow(
       'including ./cmd/tmt'
@@ -7761,10 +7756,10 @@ describe('Docker E2E selection', () => {
     expect(sources.packages).toEqual(
       expect.arrayContaining(['go/cmd/tmt', 'go/internal/cli', 'go/internal/adapters/storage'])
     );
-    expect(sources.packages).not.toContain('go/internal/colabcmd');
+    expect(sources.packages).not.toContain('go/internal/pagecmd');
     // Remote's line to a share service is in no released build, and so not in the image.
     expect(sources.packages).toContain('go/internal/remotecmd');
-    expect(sources.packages).not.toContain('go/internal/adapters/colab/shares');
+    expect(sources.packages).not.toContain('go/internal/adapters/pages/shares');
     expect(checkE2eImageSources(undefined, () => sources.packages)).toBe(sources.packages.length);
     expect(() => checkE2eImageSources(undefined, () => ['go/internal/unseen'])).toThrow(
       'misses Go packages: go/internal/unseen'
@@ -7849,7 +7844,7 @@ describe('Docker E2E selection', () => {
 
   it.each([
     ['go/internal/cli/root_test.go', 'Go test file'],
-    ['go/internal/colabcmd/settings.go', 'package the image does not build'],
+    ['go/internal/pagecmd/settings.go', 'package the image does not build'],
     ['AGENTS.md', 'prose'],
   ])('skips for %s (%s)', (file) => {
     expect(selectDockerE2e([file])).toBe(false);
@@ -7860,7 +7855,7 @@ describe('Docker E2E selection', () => {
     ['go/internal/adapters/storage/schema.go', 'embedded source'],
     ['go/internal/adapters/remote/door/assets/new.js', 'embedded tree'],
     ['go/internal/cli/testdata/golden.txt', 'test data a scenario may read'],
-    ['go/internal/colabcmd/deleted.go', 'deleted source'],
+    ['go/internal/pagecmd/deleted.go', 'deleted source'],
     ['go/go.mod', 'module file'],
     ['go/go.sum', 'module sums'],
     ['go/go.work', 'workspace file'],
@@ -7884,7 +7879,7 @@ describe('Docker E2E selection', () => {
     const unreadable = () => {
       throw new Error('unreadable');
     };
-    expect(selectDockerE2e(['go/internal/colabcmd/settings.go'], undefined, unreadable)).toBe(true);
+    expect(selectDockerE2e(['go/internal/pagecmd/settings.go'], undefined, unreadable)).toBe(true);
     expect(selectDockerE2e(['go/internal/cli/root_test.go'], undefined, unreadable)).toBe(true);
   });
 
@@ -7919,7 +7914,7 @@ describe('Pages acceptance Go sources', () => {
     const found = new Set([
       'cmd/tmt',
       'cmd/tmt-remote',
-      'cmd/tmt-colab',
+      'cmd/tmt-page',
       'test/fixtures/provider-script-fixture',
       'test/fixtures/serve-proxy-fixture',
     ]);
@@ -7951,11 +7946,11 @@ describe('Pages acceptance Go sources', () => {
   const read = (dirs: string[], broken: object[] = []) =>
     readColabAcceptanceSources(repository, (_command, args) => {
       expect(args).toEqual(
-        expect.arrayContaining(['-e', './cmd/tmt', './cmd/tmt-remote', './cmd/tmt-colab'])
+        expect.arrayContaining(['-e', './cmd/tmt', './cmd/tmt-remote', './cmd/tmt-page'])
       );
       // As go list does, leave out the package that only a build with online sharing has.
       const sharing = args[args.indexOf('-tags') + 1]!.split(',').includes('colabshare');
-      const listed = dirs.filter((dir) => sharing || dir !== 'internal/adapters/colab/sharehost');
+      const listed = dirs.filter((dir) => sharing || dir !== 'internal/adapters/pages/sharehost');
       const rows = listed.map((dir) => ({
         ImportPath: `${module}/${dir}`,
         Dir: path.join(repository, 'go', dir),
@@ -8023,18 +8018,18 @@ describe('Pages acceptance Go sources', () => {
       expect(select(file, healthy).selected, file).toBe('false');
     for (const file of [
       'go/internal/cli/root.go',
-      'go/internal/colabcmd/settings.go',
+      'go/internal/pagecmd/settings.go',
       'go/internal/adapters/interrupt/termination.go',
       // The decoder child is `tmt-page __decoder`; race_on.go builds only under a tag.
-      'go/internal/adapters/colabdecoder/request.go',
-      'go/internal/adapters/colabdecoder/race_on.go',
+      'go/internal/adapters/pagedecoder/request.go',
+      'go/internal/adapters/pagedecoder/race_on.go',
       // Online sharing is in no released build, but its changes select acceptance too.
-      'go/internal/adapters/colab/sharehost/new.go',
-      'go/internal/colabcmd/share_hosted.go',
+      'go/internal/adapters/pages/sharehost/new.go',
+      'go/internal/pagecmd/share_hosted.go',
       'go/go.sum',
       'go/test/fixtures/provider-script-fixture/main.go',
       'go/VERSION',
-      'go/internal/colabcmd/VERSION',
+      'go/internal/pagecmd/VERSION',
       'go/go.mod',
     ])
       expect(select(file, healthy).selected, file).toBe('true');
@@ -8051,7 +8046,7 @@ describe('Pages acceptance Go sources', () => {
     ],
     [
       'the list lacks a package the imports reach',
-      () => read(reached().filter((dir) => dir !== 'internal/colabcmd')),
+      () => read(reached().filter((dir) => dir !== 'internal/pagecmd')),
     ],
   ])('keeps acceptance selected when %s', (_reason, sources) => {
     expect(sources).toThrow('go list');
@@ -8077,8 +8072,8 @@ describe('Pages acceptance Go sources', () => {
       } as never);
     check(reached());
     expect(out).toBe(`Pages acceptance selection reads all ${reached().length} Go packages.\n`);
-    expect(() => check(reached().filter((dir) => dir !== 'internal/colabcmd'))).toThrow(
-      'go list did not report: go/internal/colabcmd'
+    expect(() => check(reached().filter((dir) => dir !== 'internal/pagecmd'))).toThrow(
+      'go list did not report: go/internal/pagecmd'
     );
   });
 });
@@ -8110,8 +8105,8 @@ describe('Pages smoke group for a Core-only PR (#8829)', () => {
   );
 
   it.each([
-    'go/internal/colabmodel/page.go',
-    'go/internal/colabcmd/serve_test.go',
+    'go/internal/pagemodel/page.go',
+    'go/internal/pagecmd/serve_test.go',
     'go/internal/remotecmd/run.go',
     'go/cmd/tmt-digest/main.go',
     'go/internal/adapters/storage/open.go',
@@ -8124,7 +8119,7 @@ describe('Pages smoke group for a Core-only PR (#8829)', () => {
     'go/go.sum',
     'design/tokens/colors.css',
     'design/browser-ui/README.md',
-    'extensions/tmt-colab/typescript/app/src/main.tsx',
+    'extensions/tmt-page/typescript/app/src/main.tsx',
     'extensions/tmt-remote/contracts/pairing.md',
     '.github/workflows/page-browser.yml',
     '.github/actions/apt-install/action.yml',

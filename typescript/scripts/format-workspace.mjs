@@ -25,7 +25,7 @@ const docsTargets = [
   '../contracts/extension-serve-v1.md',
   '../.agents/skills/**/*.md',
   '../.github/pull_request_template.md',
-  '../extensions/tmt-colab/contracts/*.md',
+  '../extensions/tmt-page/contracts/*.md',
 ];
 
 /** Oxfmt 0.70 rejects parent-relative paths and does not expand absolute globs. */

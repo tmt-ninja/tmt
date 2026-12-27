@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
 )
 
 // The versions that stay are always the newest that fit, whatever happened to
@@ -32,17 +32,17 @@ func checkTheOldestVersionsGoFirst(t *testing.T, f Fixture) {
 		})
 		held := 0
 		for i, r := range all {
-			if held += r.size; held > colabpage.VersionBytes {
+			if held += r.size; held > pagerecord.VersionBytes {
 				all = all[:i]
 				return
 			}
 		}
 	}
-	step := func(at uint64) (*colabpage.Step, []row) {
-		out, rows := &colabpage.Step{Change: colabpage.Change{Revision: p.Revision + 1, At: at}}, []row{}
+	step := func(at uint64) (*pagerecord.Step, []row) {
+		out, rows := &pagerecord.Step{Change: pagerecord.Change{Revision: p.Revision + 1, At: at}}, []row{}
 		for _, id := range []string{"a", "b", "c"}[:1+random.IntN(3)] {
 			value := []byte(text[:1+random.IntN(len(text))])
-			out.Versions = append(out.Versions, colabpage.Version{ID: id, Value: value})
+			out.Versions = append(out.Versions, pagerecord.Version{ID: id, Value: value})
 			rows = append(rows, row{id, p.Revision + 1, at, len(value)})
 		}
 		return out, rows
@@ -75,16 +75,16 @@ func checkTheOldestVersionsGoFirst(t *testing.T, f Fixture) {
 		case n%70 == 69:
 			// The first of the two is written, and then all of it fails.
 			first, _ := step(at)
-			second := &colabpage.Step{Change: colabpage.Change{Revision: p.Revision + 5, At: at}}
-			want(t, s.Save(ctx, p, []*colabpage.Step{first, second}), colabpage.ErrNotOwner)
+			second := &pagerecord.Step{Change: pagerecord.Change{Revision: p.Revision + 5, At: at}}
+			want(t, s.Save(ctx, p, []*pagerecord.Step{first, second}), pagerecord.ErrNotOwner)
 			check(n)
 		case n == 400 || n == 600:
 			before := now + uint64(n-60)*1000
-			must(t, s.Expire(ctx, before+colabpage.KeptFor))
+			must(t, s.Expire(ctx, before+pagerecord.KeptFor))
 			all = slices.DeleteFunc(all, func(r row) bool { return r.at < before })
 		}
 		next, rows := step(at)
-		must(t, s.Save(ctx, p, []*colabpage.Step{next}))
+		must(t, s.Save(ctx, p, []*pagerecord.Step{next}))
 		all = append(all, rows...)
 		fits()
 		if n%20 == 0 || n > 395 && n < 420 {

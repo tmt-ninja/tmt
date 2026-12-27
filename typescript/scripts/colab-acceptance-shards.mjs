@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const ACCEPTANCE_DIRECTORY = new URL(
-  '../../extensions/tmt-colab/typescript/app/acceptance/',
+  '../../extensions/tmt-page/typescript/app/acceptance/',
   import.meta.url
 );
 const WEIGHTS = new URL('shard-weights.json', ACCEPTANCE_DIRECTORY);
@@ -14,7 +14,7 @@ const ACCEPTANCE = {
   prefix: 'acceptance',
 };
 const COMPONENT_DIRECTORY = new URL(
-  '../../extensions/tmt-colab/typescript/app/e2e/',
+  '../../extensions/tmt-page/typescript/app/e2e/',
   import.meta.url
 );
 const COMPONENT = {

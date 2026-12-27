@@ -1,7 +1,7 @@
 packages:
   - ../design/browser-ui
-  - ../extensions/tmt-colab/typescript/app
-  - ../extensions/tmt-colab/typescript/colab-client
+  - ../extensions/tmt-page/typescript/app
+  - ../extensions/tmt-page/typescript/colab-client
   - ../extensions/tmt-remote/typescript/remote-client
   - ../extensions/tmt-remote/typescript/browser-addon
   - packages/wire

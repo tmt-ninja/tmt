@@ -30,14 +30,14 @@ printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[
 }
 stage=$(mktemp -d ./cmd/.colab-build.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
-cp cmd/tmt-colab/main.go "$stage/"
+cp cmd/tmt-page/main.go "$stage/"
 cp -R "$app" "$stage/app"
 # The skill and its guides print from the executable. The archive installs only the skill.
-cp -R ../extensions/tmt-colab/skills "$stage/skills"
-cp -R ../extensions/tmt-colab/guides "$stage/guides"
+cp -R ../extensions/tmt-page/skills "$stage/skills"
+cp -R ../extensions/tmt-page/guides "$stage/guides"
 cp ../design/systems/tmt-gui/generated/bundle.json "$stage/design.json"
 ui=../design/browser-ui/generated
-src=../extensions/tmt-colab/typescript/app/src
+src=../extensions/tmt-page/typescript/app/src
 cp "$ui/brand-mark-static.svg" "$stage/brand.svg"
 {
   cat "$ui/static.css"
@@ -68,7 +68,7 @@ func init() { colabpages.On() }
 GO
 fi
 CGO_ENABLED=0 go build -trimpath -tags nativecompat \
-  -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/colabcmd.Version=$version" -o "$out" "$stage"
+  -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/pagecmd.Version=$version" -o "$out" "$stage"
 if [ -z "${GOOS:-}${GOARCH:-}" ]; then
   reported=$("$out" --version)
   if [ "$reported" != "page $version" ]; then

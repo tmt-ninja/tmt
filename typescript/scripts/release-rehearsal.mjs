@@ -85,7 +85,7 @@ export function selectReleaseRehearsal(paths, map = componentMap()) {
   for (const path of paths) {
     if (
       [
-        'go/internal/colabcmd/VERSION',
+        'go/internal/pagecmd/VERSION',
         'go/scripts/build-colab.sh',
         'go/scripts/page-upgrade.go',
       ].includes(path) &&

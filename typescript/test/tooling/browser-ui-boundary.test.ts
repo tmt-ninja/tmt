@@ -345,7 +345,7 @@ it('admits the bare portal peer only in the exact scoped React adapters', () => 
   expect(
     violations(file, source, false, {
       baseUrl: root,
-      paths: { 'react-dom': ['extensions/tmt-colab/typescript/app/src/colab-header.tsx'] },
+      paths: { 'react-dom': ['extensions/tmt-page/typescript/app/src/colab-header.tsx'] },
     })
   ).toEqual(['react-dom']);
   expect(violations(file, "import('react-' + name);", false)).toContain('unproved runtime input');
@@ -391,7 +391,7 @@ it('rejects independent product/SDK/runtime/static-peer edges while admitting lo
     )
   ).toEqual([]);
   for (const source of [
-    "export * from '../../../extensions/tmt-colab/typescript/app/src/colab-header';",
+    "export * from '../../../extensions/tmt-page/typescript/app/src/colab-header';",
     "import SDK from '@tmt/colab-client';",
     "import store from '@tanstack/react-router';",
     "import('product-' + name);",
@@ -402,7 +402,7 @@ it('rejects independent product/SDK/runtime/static-peer edges while admitting lo
   expect(
     violations(file, "import type {Header} from 'react';", false, {
       baseUrl: root,
-      paths: { react: ['extensions/tmt-colab/typescript/app/src/colab-header.tsx'] },
+      paths: { react: ['extensions/tmt-page/typescript/app/src/colab-header.tsx'] },
     }).length
   ).toBeGreaterThan(0);
   for (const source of [
@@ -424,7 +424,7 @@ it('admits foundation dependencies only inside the separate UI graph, with no al
     expect(
       violations(uiFile, source, false, {
         baseUrl: root,
-        paths: { [peer]: ['extensions/tmt-colab/typescript/app/src/colab-header.tsx'] },
+        paths: { [peer]: ['extensions/tmt-page/typescript/app/src/colab-header.tsx'] },
       })
     ).toEqual([peer]);
   }

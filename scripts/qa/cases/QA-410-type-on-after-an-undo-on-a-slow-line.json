@@ -22,5 +22,5 @@
   ],
   "control": "The same steps on a fast line.",
   "needs": { "platform": ["macos", "linux"], "tools": ["node", "chromium"], "provider": "none" },
-  "automated_by": "extensions/tmt-colab/typescript/app/acceptance/undo-slow-line.spec.ts, and two cases of e2e/block-keys-order.spec.ts"
+  "automated_by": "extensions/tmt-page/typescript/app/acceptance/undo-slow-line.spec.ts, and two cases of e2e/block-keys-order.spec.ts"
 }

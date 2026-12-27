@@ -6,7 +6,7 @@ import { acceptanceShardFiles, listAcceptanceFiles } from '../../typescript/scri
 
 const complete = { state: 'completed', exitCode: 0 };
 const held = 'a held grant shows held until local approval, then accepted (waits for a Remote-provided hold fixture; held is covered by unit tests)';
-const rootDir = fileURLToPath(new URL('../../extensions/tmt-colab/typescript/app/acceptance/', import.meta.url));
+const rootDir = fileURLToPath(new URL('../../extensions/tmt-page/typescript/app/acceptance/', import.meta.url));
 
 function spec(title, expectedStatus = 'passed', annotations = expectedStatus === 'skipped' ? [{ type: 'fixme' }] : []) {
   return {

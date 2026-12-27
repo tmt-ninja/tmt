@@ -46,11 +46,8 @@ function fixture(product = 'cli', releaseHerdr = false, goExtension = false, goD
     'go/VERSION': '5.0.0-dev\n',
   };
   if (goExtension)
-    files[
-      product === 'ops'
-        ? 'go/internal/ops/VERSION'
-        : `go/internal/${product === 'page' ? 'colab' : product}cmd/VERSION`
-    ] = '0.1.0-dev\n';
+    files[product === 'ops' ? 'go/internal/ops/VERSION' : `go/internal/${product}cmd/VERSION`] =
+      '0.1.0-dev\n';
   if (product === 'digest') files['go/internal/digestcmd/VERSION'] = '0.1.0-dev\n';
   if (goDriver) files['go/cmd/tmt-driver-herdr/VERSION'] = '0.1.0-dev\n';
   for (const extension of ['remote', 'page']) {
@@ -128,8 +125,8 @@ function fixture(product = 'cli', releaseHerdr = false, goExtension = false, goD
             goExtension && product === 'page'
               ? {
                   platforms: ['linux/amd64'],
-                  files: ['go/internal/colabcmd/VERSION'],
-                  commands: ['./cmd/tmt-colab'],
+                  files: ['go/internal/pagecmd/VERSION'],
+                  commands: ['./cmd/tmt-page'],
                   closureOnly: ['go'],
                 }
               : undefined,
@@ -198,7 +195,7 @@ describe('mechanical version injection', () => {
     ['ops', 'go/internal/ops/VERSION'],
     ['digest', 'go/internal/digestcmd/VERSION'],
     ['remote', 'go/internal/remotecmd/VERSION'],
-    ['page', 'go/internal/colabcmd/VERSION'],
+    ['page', 'go/internal/pagecmd/VERSION'],
   ])('injects Go %s independently and refuses a changed CLI version', (product, file) => {
     const f = fixture(product, false, true);
     expect(f.snapshot.manifest).toBe(file);
@@ -238,7 +235,7 @@ describe('mechanical version injection', () => {
     writeDeclaration(f.root, snapshot, map);
     injectVersion(f.root, snapshot);
     expect(verifyVersionState(f.root, snapshot, null).changed).toEqual([
-      'go/internal/colabcmd/VERSION',
+      'go/internal/pagecmd/VERSION',
     ]);
     const version = readFileSync(join(f.root, snapshot.manifest), 'utf8').trim();
     const plan = JSON.parse(

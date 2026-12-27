@@ -1520,7 +1520,7 @@ access. `origin` and `path` have no trailing slash; mounted Colab URLs are
 
 The running form of this plain status alone has two optional keys: `origins` while a network
 entry is open, and `sharing` where a hosted sharing service is set up. That is `connected`,
-`trying` or `refused`, for the [line to that service](../extensions/tmt-colab/contracts/share-service-v1.md#whether-the-mac-answers).
+`trying` or `refused`, for the [line to that service](../extensions/tmt-page/contracts/share-service-v1.md#whether-the-mac-answers).
 It names no address and no secret. Only a build with the tag `colabshare` holds that line; released
 builds do not have it yet, open no connection, and never have `sharing`.
 

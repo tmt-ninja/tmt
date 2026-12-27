@@ -18,5 +18,5 @@
   "symptom": ["The page opens at its top after the reload."],
   "control": "The same page reloaded at its top stays at its top.",
   "needs": { "platform": ["macos", "linux"], "tools": ["node", "chromium"], "provider": "none" },
-  "automated_by": "extensions/tmt-colab/typescript/app/acceptance/reload-place.spec.ts"
+  "automated_by": "extensions/tmt-page/typescript/app/acceptance/reload-place.spec.ts"
 }

@@ -31,11 +31,11 @@ const core = (count: number): Files => {
   return files;
 };
 const spaces = (numbers: number[], version = numbers.length): Files => ({
-  [`${S}/colabstore/schema.sql`]: numbers.map((n) => `-- colab schema ${n}\nSTEP;\n`).join(''),
-  [`${S}/colabstore/schema.go`]: `const SchemaVersion = ${version}\n`,
+  [`${S}/spacestore/schema.sql`]: numbers.map((n) => `-- colab schema ${n}\nSTEP;\n`).join(''),
+  [`${S}/spacestore/schema.go`]: `const SchemaVersion = ${version}\n`,
 });
 const pages = (steps: string[], version = steps.length + 1): Files => ({
-  [`${S}/colabstore/pagestore/store.go`]: `const schemaVersion = ${version}\n\nvar migrations = []string{\n\t// A comment.\n${steps.map((s) => `\t"${s}",\n`).join('')}}\n`,
+  [`${S}/spacestore/pagestore/store.go`]: `const schemaVersion = ${version}\n\nvar migrations = []string{\n\t// A comment.\n${steps.map((s) => `\t"${s}",\n`).join('')}}\n`,
 });
 const remote = (steps: [string, string][]): Files => ({
   [`${S}/remotestore/migrations.go`]: `var remoteMigrations = [...]struct {\n\tname, sql string\n}{\n${steps.map(([n, s]) => `\t{"${n}", \`${s}\`},\n`).join('')}}\n`,
@@ -64,7 +64,11 @@ const commit = (files: Files, onto = parent) => {
   return out.trim();
 };
 const read = (args: string[]) => git(args);
-const released = commit(good);
+const released = commit(
+  Object.fromEntries(
+    Object.entries(good).map(([file, text]) => [file.replace('/spacestore/', '/colabstore/'), text])
+  )
+);
 for (const tag of ['v5.0.0', 'tmt-colab-v1.0.0', 'tmt-remote-v1.0.0', 'tmt-ops-v1.0.0'])
   git(['update-ref', `refs/tags/${tag}`, released]);
 parent = released;

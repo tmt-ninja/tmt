@@ -139,7 +139,7 @@ it('rejects literal radius and paint and allows shared roles and square separato
 
 it('keeps Colab, Remote and Digest on browser role tokens and stripe geometry', () => {
   const repo = new URL('../../../', import.meta.url);
-  const colab = 'extensions/tmt-colab/typescript/app/src/';
+  const colab = 'extensions/tmt-page/typescript/app/src/';
   // Digest is served by Remote and shares its product stylesheets.
   const remote = 'extensions/tmt-remote/';
   const design = 'design/browser-ui/src/';

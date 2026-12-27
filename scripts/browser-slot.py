@@ -100,7 +100,7 @@ BROWSER = re.compile(
     r"|--user-data-dir=\S*playwright_\w*dev_profile"
     r"|^(\S*/)?(chrome-headless-shell|headless_shell)( |$)"
 )
-# The profiles of the live windows that people keep open (extensions/tmt-colab/scripts/live-ui.mjs, #9611).
+# The profiles of the live windows that people keep open (extensions/tmt-page/scripts/live-ui.mjs, #9611).
 LIVE_PROFILES = os.path.expanduser("~/.tmt-live-ui")
 RUNNER = re.compile(r"((playwright(-core)?|@playwright/test)/cli\.js|(^|/)playwright) test( |$)")
 DOORS = ("tmt-remote", "tmt-page")

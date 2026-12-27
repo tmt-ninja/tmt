@@ -58,7 +58,7 @@ function artifactFixture(product: string, omitted = '') {
  test "$2" = --filter; test "$4" = --fail-if-no-match
  test "$3" = @tmt/colab-app
  test "$5" = build
- app=../extensions/tmt-colab/typescript/app/dist
+ app=../extensions/tmt-page/typescript/app/dist
  notice='SPA license notice'
 else exit 97; fi
 mkdir -p "$app/assets"
@@ -76,7 +76,7 @@ describe('native artifact stdout', () => {
   it.each(
     ['--notices-only', '--rust-notices-only'].flatMap((mode) => [
       [mode, 'ops', 'go/internal/ops', './cmd/tmt-ops'],
-      [mode, 'page', 'go/internal/colabcmd', './cmd/tmt-colab'],
+      [mode, 'page', 'go/internal/pagecmd', './cmd/tmt-page'],
       [mode, 'remote', 'go/internal/remotecmd', './cmd/tmt-remote'],
       [mode, 'digest', 'go/internal/digestcmd', './cmd/tmt-digest'],
       [mode, 'driver-herdr', 'go/cmd/tmt-driver-herdr', './cmd/tmt-driver-herdr'],
@@ -135,8 +135,8 @@ describe('native artifact stdout', () => {
     'refuses incomplete Pages frontend output (%s)',
     (omitted) => {
       const { script, bin, root } = artifactFixture('page', omitted);
-      mkdirSync(path.join(root, 'go/internal/colabcmd'), { recursive: true });
-      writeFileSync(path.join(root, 'go/internal/colabcmd/VERSION'), '0.1.0-dev\n');
+      mkdirSync(path.join(root, 'go/internal/pagecmd'), { recursive: true });
+      writeFileSync(path.join(root, 'go/internal/pagecmd/VERSION'), '0.1.0-dev\n');
       mkdirSync(path.join(root, 'go/scripts'));
       tool(path.join(root, 'go/scripts'), 'go-native-artifact.sh', 'echo unexpected; exit 0');
       const result = spawnSync(script, ['--notices-only', 'aarch64-apple-darwin', 'page'], {
@@ -174,7 +174,7 @@ it('builds Pages before the CLI with the release tags and version flags', () => 
     test "$3" = -tags
     test "$4" = nativecompat
     test "$5" = -ldflags
-    test "$6" = "-s -w -X github.com/tmt-ninja/tmt/go/internal/colabcmd.Version=1.0.0"
+    test "$6" = "-s -w -X github.com/tmt-ninja/tmt/go/internal/pagecmd.Version=1.0.0"
     shift 6
     test "$1" = -o
     test "$2" = "$EXPECTED_OUTPUT"

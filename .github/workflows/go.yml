@@ -213,7 +213,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON((github.event_name == 'schedule' || inputs.race == 'full') && '["cli-0","cli-1","cli-2","cli-3","api-0","api-1","storage","page-0","page-1","serve-0","serve-1","serve-2","colabcmd-0","colabcmd-1","remainder","workspace"]' || '["concurrent"]') }}
+        shard: ${{ fromJSON((github.event_name == 'schedule' || inputs.race == 'full') && '["cli-0","cli-1","cli-2","cli-3","api-0","api-1","storage","page-0","page-1","serve-0","serve-1","serve-2","pagecmd-0","pagecmd-1","remainder","workspace"]' || '["concurrent"]') }}
     timeout-minutes: 30
     env:
       CGO_ENABLED: '1'
@@ -339,7 +339,7 @@ jobs:
       - name: Run each page once
         run: |
           set -o pipefail
-          env -u TMUX -u TMUX_PANE go test -count=1 -timeout 8m -run '^$' -bench '^BenchmarkPageStore$' -benchtime 1x ./internal/adapters/colab/serve | tee "$RUNNER_TEMP/bench.txt"
+          env -u TMUX -u TMUX_PANE go test -count=1 -timeout 8m -run '^$' -bench '^BenchmarkPageStore$' -benchtime 1x ./internal/adapters/pages/serve | tee "$RUNNER_TEMP/bench.txt"
           # Go also succeeds when no benchmark has the name.
           pages=$(grep -c '^BenchmarkPageStore/.*/delete-and-restore' "$RUNNER_TEMP/bench.txt" || true)
           [ "$pages" = 5 ] || { echo "the benchmark ended for $pages of 5 pages"; exit 1; }
@@ -720,8 +720,8 @@ jobs:
             pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
             pnpm --filter @tmt/colab-app --fail-if-no-match build
           )
-          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist "$fixtures/tmt-page" "$(cat go/internal/colabcmd/VERSION)"
-          "$fixtures/tmt-page" skill | cmp - extensions/tmt-colab/skills/tmt-page/SKILL.md
+          sh go/scripts/build-colab.sh extensions/tmt-page/typescript/app/dist "$fixtures/tmt-page" "$(cat go/internal/pagecmd/VERSION)"
+          "$fixtures/tmt-page" skill | cmp - extensions/tmt-page/skills/tmt-page/SKILL.md
       - name: Build Go Digest for TypeScript fixtures
         working-directory: go
         env:
@@ -863,7 +863,7 @@ jobs:
       shards: ${{ steps.colab-matrix.outputs.shards }}
     env:
       CGO_ENABLED: '0'
-      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-page/typescript/app/dist
     steps:
       - uses: actions/checkout@v4
         with:
@@ -896,7 +896,7 @@ jobs:
           version=$(cat VERSION)
           sh scripts/build-cli.sh "$bin/tmt"
           test "$("$bin/tmt" --version)" = "$version"
-          sh scripts/build-colab.sh "$TMT_COLAB_APP_DIR" "$bin/tmt-page" "$(cat internal/colabcmd/VERSION)"
+          sh scripts/build-colab.sh "$TMT_COLAB_APP_DIR" "$bin/tmt-page" "$(cat internal/pagecmd/VERSION)"
           go build -trimpath -tags nativecompat -o "$bin/tmt-remote" ./cmd/tmt-remote
           go build -trimpath -tags nativecompat -o "$bin/examples/provider-script-fixture" ./test/fixtures/provider-script-fixture
       - name: Pack and checksum the executables and app
@@ -936,7 +936,7 @@ jobs:
       CGO_ENABLED: '0'
       PARITY_ARM: go
       PARITY_SHARD: ${{ matrix.shard }}
-      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-page/typescript/app/dist
     steps:
       - name: Require the same-run Pages bundle producer
         working-directory: ${{ runner.temp }}

@@ -120,7 +120,7 @@ test('assembles a Pages archive against the checked-out skills inventory', (t) =
     if (path !== 'skills') writeFileSync(join(stage, path), path);
   }
   const skills = join(stage, 'skills');
-  cpSync(new URL('extensions/tmt-colab/skills', repository), skills, { recursive: true });
+  cpSync(new URL('extensions/tmt-page/skills', repository), skills, { recursive: true });
   const assemble = () => {
     execFileSync('tar', ['-czf', name, root], {
       cwd: out, env: { PATH: process.env.PATH, COPYFILE_DISABLE: '1' }, timeout: 10000,

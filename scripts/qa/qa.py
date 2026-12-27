@@ -12,7 +12,7 @@ import argparse, concurrent.futures, glob, hashlib, json, os, platform, re, sign
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 CASES = HERE + '/cases'
-PAGE_CASES = os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', '..', 'extensions', 'tmt-colab', 'qa', 'cases.md')
+PAGE_CASES = os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', '..', 'extensions', 'tmt-page', 'qa', 'cases.md')
 RESULTS = os.environ.get('TMT_QA_RESULTS') or os.path.expanduser('~/.local/state/tmt-qa/results.jsonl')
 AREAS = ('restore', 'host', 'board', 'commands', 'messages', 'jobs', 'install', 'remote', 'page')
 SEVERITIES = ('high', 'medium', 'low')

@@ -17,9 +17,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 type object = map[string]any
@@ -161,7 +161,7 @@ func (l *line) newPage() shares.Page {
 	l.t.Helper()
 	first, err := l.FirstAddress()
 	must(l.t, err)
-	p := shares.Page{ID: colabmodel.NewGeneratedID(), Workspace: "home", Remote: colabmodel.NewGeneratedID(), Addresses: []shares.Address{first}}
+	p := shares.Page{ID: pagemodel.NewGeneratedID(), Workspace: "home", Remote: pagemodel.NewGeneratedID(), Addresses: []shares.Address{first}}
 	if !l.Hosted {
 		p.Addresses = append(p.Addresses, shares.NewAddress(shares.MCP, true, "Robin"), shares.NewAddress(shares.Browser, false, ""))
 	}
@@ -288,7 +288,7 @@ func checkFreeze(t *testing.T, l *line) {
 	at := l.freeze(p)
 	another := shares.NewAddress(shares.Browser, true, "")
 	if l.Hosted {
-		hash := colabpage.PersonHash("kim@example.com")
+		hash := pagerecord.PersonHash("kim@example.com")
 		another = shares.Address{ID: another.ID, Edit: true, Kind: shares.Person, Name: "Kim", Person: base64.RawURLEncoding.EncodeToString(hash[:])}
 	}
 	for range 2 {
@@ -297,7 +297,7 @@ func checkFreeze(t *testing.T, l *line) {
 				t.Errorf("%s was taken: %s", tool, said)
 			}
 		}
-		if code, said := Upload(t, l.Workspace, p, browser, colabmodel.NewGeneratedID(), "late.txt", []byte("late")); code/100 == 2 {
+		if code, said := Upload(t, l.Workspace, p, browser, pagemodel.NewGeneratedID(), "late.txt", []byte("late")); code/100 == 2 {
 			t.Error("a file was taken:", code, said)
 		}
 		if err := l.Open(t.Context(), p, another); !refused(err, "SHARE_FROZEN") {
@@ -315,7 +315,7 @@ func checkFreeze(t *testing.T, l *line) {
 	if len(home.Blocks) != 2 || len(home.Files) != 1 || len(threads) != 1 || len(threads[0].Comments) != 1 {
 		t.Fatalf("%d blocks, %d files, %d threads", len(home.Blocks), len(home.Files), len(threads))
 	}
-	if code, raw := Ask(t, l.Workspace, "POST", "/owner/pages/"+colabmodel.NewGeneratedID()+"/freeze", l.Key, nil); code != 404 {
+	if code, raw := Ask(t, l.Workspace, "POST", "/owner/pages/"+pagemodel.NewGeneratedID()+"/freeze", l.Key, nil); code != 404 {
 		t.Fatalf("a page that is not there was frozen: %d %s", code, raw)
 	}
 }

@@ -30,7 +30,7 @@ function gitWith(pageMigrationsAtMain: number) {
     if (file.endsWith('migration_names.go'))
       return 'var migrationNames = [...]string{\n\t"first",\n}\n';
     if (file.endsWith('schema.sql')) return '-- colab schema 1\nCREATE TABLE a (b);\n';
-    if (file.endsWith('colabstore/schema.go')) return 'const SchemaVersion = 1\n';
+    if (file.endsWith('spacestore/schema.go')) return 'const SchemaVersion = 1\n';
     if (file.endsWith('pagestore/store.go')) {
       const steps = at === tested ? 1 : pageMigrationsAtMain;
       const list = Array.from({ length: steps }, (_, i) => `\t"ALTER ${i}",\n`).join('');
@@ -131,12 +131,12 @@ it('selects whole test packages by the component map, and everything for an unkn
   for (const path of [
     'go/internal/adapters/storage/schema/090.sql',
     'go/internal/adapters/storage/migrations.go',
-    'go/internal/adapters/storage/colabstore/pagestore/store.go',
+    'go/internal/adapters/storage/spacestore/pagestore/store.go',
     'go/internal/adapters/storage/remotestore/migrations.go',
     'go/internal/ops/state.go',
-    'go/internal/adapters/colab/serve/backup.go',
+    'go/internal/adapters/pages/serve/backup.go',
     'go/internal/adapters/remote/pairing/pairing.go',
-    'go/internal/adapters/colab/shares/share.go',
+    'go/internal/adapters/pages/shares/share.go',
     'go/internal/cli/approve.go',
   ])
     expect(names(path), path).toEqual(['go']);
@@ -148,9 +148,9 @@ it('selects whole test packages by the component map, and everything for an unkn
   );
   // The files that only list or count are named one by one, so a new file runs everything.
   for (const [file, tests] of [
-    ['colabstore/list.go', []],
-    ['colabstore/work_numbers.go', ['go']],
-    ['colabstore/a_new_file.go', ['go']],
+    ['spacestore/list.go', []],
+    ['spacestore/work_numbers.go', ['go']],
+    ['spacestore/a_new_file.go', ['go']],
     ['digesthistory/usage.go', []],
     ['digesthistory/schema.sql', ['go']],
   ] as const)

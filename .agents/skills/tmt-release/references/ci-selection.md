@@ -155,7 +155,7 @@ nightly race matrix from a pushed fix branch, run
 `gh workflow run go.yml --ref "$(git branch --show-current)" -f race=full`.
 This keeps ordinary dispatch checks and never files a scheduled failure report.
 At 02:37 UTC on main, the full race matrix includes the workspace budget pass
-and two shards each for the page and colabcmd packages, three for serve. Each selected Pages
+and two shards each for the page and pagecmd packages, three for serve. Each selected Pages
 test in these packages runs with the page store both off and on. The collector
 verifies the exact shard union and nativecompat complement. One round of
 `BenchmarkPageStore` shows that it still runs, with no limit on its times; no
@@ -250,7 +250,7 @@ entry. The component rule keeps full native scope; this is not product adoption
 or broader advisory browser coverage. E2E and archive checks verify the CSS inputs at their expected Docker destinations.
 
 `colab-power-cut` runs `go/scripts/power-cut.sh` on hosted Ubuntu 24.04 for changes to
-the Pages store (`storage/colabstore`), `colab/page`, `colab/pageowner`, the script,
+the Pages store (`storage/spacestore`), `colab/page`, `colab/pageowner`, the script,
 `go/go.mod`, `go/go.sum`, `.github/workflows/ci.yml` or `.github/actions/setup-go-toolchain/`.
 Selection failure keeps the proof. Every admitted main push
 runs it again. Native package matrix requires success when selected. Missing sudo or
@@ -266,7 +266,7 @@ and their build inputs. A skipped or missing case fails the script; selection fa
 job. Every admitted main push runs it again, and Native package matrix requires success when
 selected. The ordinary Go shards run only the local half of the same suite.
 
-`colab-container` runs the [single-user container recovery proof](../../../../extensions/tmt-colab/contracts/colab-v1.md#single-user-container)
+`colab-container` runs the [single-user container recovery proof](../../../../extensions/tmt-page/contracts/colab-v1.md#single-user-container)
 on hosted Linux x64. `colab_container` selects the Dockerfile, build and recovery scripts,
 the embedded app and skills, workspace and setup inputs, and the Go imports and embedded
 files of tmt, Remote and Pages. An unreadable merge-group diff selects recovery.

@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/pagerecord"
+	"github.com/tmt-ninja/tmt/go/internal/pageschema"
 )
 
 const page, now = "10000000-0000-4000-8000-000000000001", uint64(1_900_000_000_000)
@@ -74,7 +74,7 @@ func parts(texts ...string) map[string][]byte {
 	return out
 }
 
-func load(t testing.TB, s pageowner.Store, id string) *colabpage.Page {
+func load(t testing.TB, s pageowner.Store, id string) *pagerecord.Page {
 	t.Helper()
 	p, err := s.Load(t.Context(), id)
 	must(t, err)
@@ -82,21 +82,21 @@ func load(t testing.TB, s pageowner.Store, id string) *colabpage.Page {
 }
 
 // store saves one step that nobody in particular made.
-func store(t testing.TB, s pageowner.Store, p *colabpage.Page, at uint64, step colabpage.Step) {
+func store(t testing.TB, s pageowner.Store, p *pagerecord.Page, at uint64, step pagerecord.Step) {
 	t.Helper()
 	step.Change.Revision, step.Change.At = p.Revision+1, at
-	must(t, s.Save(t.Context(), p, []*colabpage.Step{&step}))
+	must(t, s.Save(t.Context(), p, []*pagerecord.Step{&step}))
 }
 
-func trash(root string, until uint64, text string) *colabpage.Trashed {
-	return &colabpage.Trashed{HiddenBlock: colabschema.HiddenBlock{Root: root, Until: until}, Value: block(text)}
+func trash(root string, until uint64, text string) *pagerecord.Trashed {
+	return &pagerecord.Trashed{HiddenBlock: pageschema.HiddenBlock{Root: root, Until: until}, Value: block(text)}
 }
 
 func checkNothingComesBackAfterItsTime(t *testing.T, s pageowner.Store) {
-	must(t, s.Create(t.Context(), page, now, parts("One"), map[string]*colabpage.Trashed{"gone": trash("gone", now+colabpage.KeptFor, "Gone")}))
+	must(t, s.Create(t.Context(), page, now, parts("One"), map[string]*pagerecord.Trashed{"gone": trash("gone", now+pagerecord.KeptFor, "Gone")}))
 	p := load(t, s, page)
-	store(t, s, p, now, colabpage.Step{Versions: []colabpage.Version{{ID: "block-0", Value: block("Old")}}})
-	for at, want := range map[uint64]int{now + colabpage.KeptFor: 1, now + colabpage.KeptFor + 1: 0} {
+	store(t, s, p, now, pagerecord.Step{Versions: []pagerecord.Version{{ID: "block-0", Value: block("Old")}}})
+	for at, want := range map[uint64]int{now + pagerecord.KeptFor: 1, now + pagerecord.KeptFor + 1: 0} {
 		rows, err := s.Trash(t.Context(), p, at)
 		must(t, err)
 		versions, err := s.Versions(t.Context(), p, "block-0", at)
@@ -114,10 +114,10 @@ func checkTypingKeepsOneVersionForAWhile(t *testing.T, s pageowner.Store) {
 		at     uint64
 		person string
 		kept   bool
-	}{{0, "a", true}, {1, "a", false}, {2, "b", true}, {3, "", true}, {4, "", true}, {colabpage.TypingVersion - 1, "a", false}, {colabpage.TypingVersion, "a", true}, {colabpage.TypingVersion + 1, "a", false}} {
+	}{{0, "a", true}, {1, "a", false}, {2, "b", true}, {3, "", true}, {4, "", true}, {pagerecord.TypingVersion - 1, "a", false}, {pagerecord.TypingVersion, "a", true}, {pagerecord.TypingVersion + 1, "a", false}} {
 		before, err := s.Versions(t.Context(), p, "block-0", now)
 		must(t, err)
-		store(t, s, p, now+v.at, colabpage.Step{Versions: []colabpage.Version{{ID: "block-0", Person: v.person, Value: block("Old")}}})
+		store(t, s, p, now+v.at, pagerecord.Step{Versions: []pagerecord.Version{{ID: "block-0", Person: v.person, Value: block("Old")}}})
 		after, err := s.Versions(t.Context(), p, "block-0", now)
 		must(t, err)
 		if (len(after) > len(before)) != v.kept {
@@ -128,11 +128,11 @@ func checkTypingKeepsOneVersionForAWhile(t *testing.T, s pageowner.Store) {
 
 // The oldest versions go when there are too many. Deleted blocks never do.
 func checkVersionsHaveALimit(t *testing.T, s pageowner.Store) {
-	must(t, s.Create(t.Context(), page, now, parts("One"), map[string]*colabpage.Trashed{"gone": trash("gone", now+colabpage.KeptFor, strings.Repeat("g", 1<<20))}))
+	must(t, s.Create(t.Context(), page, now, parts("One"), map[string]*pagerecord.Trashed{"gone": trash("gone", now+pagerecord.KeptFor, strings.Repeat("g", 1<<20))}))
 	p := load(t, s, page)
 	big := block(strings.Repeat("v", 1<<20))
 	for range 10 {
-		store(t, s, p, now, colabpage.Step{Versions: []colabpage.Version{{ID: "block-0", Value: big}}})
+		store(t, s, p, now, pagerecord.Step{Versions: []pagerecord.Version{{ID: "block-0", Value: big}}})
 	}
 	versions, err := s.Versions(t.Context(), p, "block-0", now)
 	must(t, err)
@@ -149,26 +149,26 @@ func checkAFormerOwnerAndARemovedDeviceCannotSave(t *testing.T, s pageowner.Stor
 	must(t, s.Create(ctx, page, now, parts("One"), nil))
 	former := load(t, s, page)
 	p := load(t, s, page)
-	step := func(p *colabpage.Page, number uint64) error {
-		return s.Save(ctx, p, []*colabpage.Step{{Change: colabpage.Change{Revision: p.Revision + 1, At: now}, Writer: "tab", From: colabpage.Writer{Device: "laptop", Number: number, Hash: []byte{1}}, Parts: map[string][]byte{"block-0": block("Two")}}})
+	step := func(p *pagerecord.Page, number uint64) error {
+		return s.Save(ctx, p, []*pagerecord.Step{{Change: pagerecord.Change{Revision: p.Revision + 1, At: now}, Writer: "tab", From: pagerecord.Writer{Device: "laptop", Number: number, Hash: []byte{1}}, Parts: map[string][]byte{"block-0": block("Two")}}})
 	}
-	if err := s.Know(ctx, p, "tab", "laptop", "", now); !errors.Is(err, colabpage.ErrDenied) {
+	if err := s.Know(ctx, p, "tab", "laptop", "", now); !errors.Is(err, pagerecord.ErrDenied) {
 		t.Fatal("a device that was never let in", err)
 	}
 	must(t, s.Admit(ctx, p, "laptop", true))
-	if err := s.Know(ctx, former, "tab", "laptop", "", now); !errors.Is(err, colabpage.ErrDenied) {
+	if err := s.Know(ctx, former, "tab", "laptop", "", now); !errors.Is(err, pagerecord.ErrDenied) {
 		t.Fatal("a former owner notes a writer", err)
 	}
 	must(t, s.Know(ctx, p, "tab", "laptop", "", now))
 	must(t, step(p, 1))
-	if err := step(former, 2); !errors.Is(err, colabpage.ErrNotOwner) {
+	if err := step(former, 2); !errors.Is(err, pagerecord.ErrNotOwner) {
 		t.Fatal("a former owner saved", err)
 	}
-	if err := step(p, 3); !errors.Is(err, colabpage.ErrDenied) {
+	if err := step(p, 3); !errors.Is(err, pagerecord.ErrDenied) {
 		t.Fatal("a number was left out", err)
 	}
 	must(t, s.Admit(ctx, p, "laptop", false))
-	if err := step(p, 2); !errors.Is(err, colabpage.ErrDenied) {
+	if err := step(p, 2); !errors.Is(err, pagerecord.ErrDenied) {
 		t.Fatal("a removed device saved", err)
 	}
 	if again := load(t, s, page); again.Revision != 2 || again.Writers["tab"].Number != 1 {
@@ -179,7 +179,7 @@ func checkAFormerOwnerAndARemovedDeviceCannotSave(t *testing.T, s pageowner.Stor
 func absent(t *testing.T, s pageowner.Store) {
 	t.Helper()
 	_, err := s.Load(t.Context(), page)
-	want(t, err, colabpage.ErrNoPage)
+	want(t, err, pagerecord.ErrNoPage)
 	pages, err := s.Pages(t.Context())
 	must(t, err)
 	if len(pages) != 0 {
@@ -229,20 +229,20 @@ func checkOwnership(t *testing.T, s, other pageowner.Store) {
 	refuse := func(db pageowner.Store) {
 		t.Helper()
 		_, err := db.Reread(ctx, old)
-		want(t, err, colabpage.ErrNotOwner)
+		want(t, err, pagerecord.ErrNotOwner)
 		_, err = db.Trash(ctx, old, now)
-		want(t, err, colabpage.ErrNotOwner)
+		want(t, err, pagerecord.ErrNotOwner)
 		_, err = db.InTrash(ctx, old, []string{"a"})
-		want(t, err, colabpage.ErrNotOwner)
+		want(t, err, pagerecord.ErrNotOwner)
 		_, err = db.Versions(ctx, old, "a", now)
-		want(t, err, colabpage.ErrNotOwner)
+		want(t, err, pagerecord.ErrNotOwner)
 		_, err = db.AllVersions(ctx, old, now)
-		want(t, err, colabpage.ErrNotOwner)
+		want(t, err, pagerecord.ErrNotOwner)
 		_, err = db.Recount(ctx, old)
-		want(t, err, colabpage.ErrNotOwner)
-		want(t, db.Admit(ctx, old, "device", true), colabpage.ErrNotOwner)
-		want(t, db.Know(ctx, old, "tab", "device", "", now), colabpage.ErrDenied)
-		want(t, db.Save(ctx, old, []*colabpage.Step{{Change: colabpage.Change{Revision: 2, At: now}}}), colabpage.ErrNotOwner)
+		want(t, err, pagerecord.ErrNotOwner)
+		want(t, db.Admit(ctx, old, "device", true), pagerecord.ErrNotOwner)
+		want(t, db.Know(ctx, old, "tab", "device", "", now), pagerecord.ErrDenied)
+		want(t, db.Save(ctx, old, []*pagerecord.Step{{Change: pagerecord.Change{Revision: 2, At: now}}}), pagerecord.ErrNotOwner)
 	}
 	refuse(other)
 	load(t, s, page)
@@ -265,22 +265,22 @@ func checkBatch(t *testing.T, f Fixture) {
 	p := load(t, f, page)
 	must(t, f.Admit(ctx, p, "laptop", true))
 	must(t, f.Know(ctx, p, "tab", "laptop", "", now))
-	step := func(n uint64, text string) *colabpage.Step {
-		return &colabpage.Step{Change: colabpage.Change{Revision: n + 1, At: now, Value: block(text)}, Writer: "tab", From: colabpage.Writer{Device: "laptop", Number: n, Revision: n + 1, Hash: p.Hash(block(text))}, Parts: parts(text)}
+	step := func(n uint64, text string) *pagerecord.Step {
+		return &pagerecord.Step{Change: pagerecord.Change{Revision: n + 1, At: now, Value: block(text)}, Writer: "tab", From: pagerecord.Writer{Device: "laptop", Number: n, Revision: n + 1, Hash: p.Hash(block(text))}, Parts: parts(text)}
 	}
 	first, last := step(1, "Two"), step(2, "Three")
-	first.Versions = []colabpage.Version{{ID: "block-0", Value: block("One")}}
-	first.Trash = map[string]*colabpage.Trashed{"gone": trash("gone", now+colabpage.KeptFor, "Gone")}
+	first.Versions = []pagerecord.Version{{ID: "block-0", Value: block("One")}}
+	first.Trash = map[string]*pagerecord.Trashed{"gone": trash("gone", now+pagerecord.KeptFor, "Gone")}
 	last.KeepFrom = 3
 	restore := f.Full()
-	err := f.Save(ctx, p, []*colabpage.Step{first, step(2, strings.Repeat("x", 128<<10))})
+	err := f.Save(ctx, p, []*pagerecord.Step{first, step(2, strings.Repeat("x", 128<<10))})
 	restore()
 	if !f.IsFull(err) {
 		t.Fatal("save did not return the capacity error", err)
 	}
 	bad := *last
 	bad.From.Number++
-	want(t, f.Save(ctx, p, []*colabpage.Step{first, &bad}), colabpage.ErrDenied)
+	want(t, f.Save(ctx, p, []*pagerecord.Step{first, &bad}), pagerecord.ErrDenied)
 	if p.Revision != 1 || p.Left.Blocks != 0 {
 		t.Fatal("failed batch advanced its handle")
 	}
@@ -288,14 +288,14 @@ func checkBatch(t *testing.T, f Fixture) {
 	if p.Revision != 1 || p.Left.Blocks != 0 || len(p.Changes) != 0 || p.Writers["tab"].Number != 0 || !reflect.DeepEqual(p.Parts, parts("One")) {
 		t.Fatal("partial save")
 	}
-	must(t, f.Save(ctx, p, []*colabpage.Step{first, last}))
+	must(t, f.Save(ctx, p, []*pagerecord.Step{first, last}))
 	if p.Revision != 3 || p.Left.Blocks != 1 {
 		t.Fatal("successful batch did not advance its handle")
 	}
 	must(t, f.Close())
 	s := f.Reopen()
 	p = load(t, s, page)
-	if p.Revision != 3 || !reflect.DeepEqual(p.Parts, last.Parts) || !reflect.DeepEqual(p.Changes, []colabpage.Change{last.Change}) || !reflect.DeepEqual(p.Writers["tab"], last.From) || !bytes.Equal(p.Hash(block("Three")), last.From.Hash) {
+	if p.Revision != 3 || !reflect.DeepEqual(p.Parts, last.Parts) || !reflect.DeepEqual(p.Changes, []pagerecord.Change{last.Change}) || !reflect.DeepEqual(p.Writers["tab"], last.From) || !bytes.Equal(p.Hash(block("Three")), last.From.Hash) {
 		t.Fatal("stored changes or receipt differ after reopening")
 	}
 	found, err := s.InTrash(ctx, p, []string{"gone"})
@@ -307,8 +307,8 @@ func checkBatch(t *testing.T, f Fixture) {
 	}
 	again := *last
 	again.Change.Revision++
-	want(t, s.Save(ctx, p, []*colabpage.Step{&again}), colabpage.ErrDenied)
-	must(t, s.Expire(ctx, now+colabpage.WriterKeptFor+1))
+	want(t, s.Save(ctx, p, []*pagerecord.Step{&again}), pagerecord.ErrDenied)
+	must(t, s.Expire(ctx, now+pagerecord.WriterKeptFor+1))
 	writers, err := s.Recount(ctx, p)
 	must(t, err)
 	if len(writers) != 0 || p.Left.Blocks != 0 {
@@ -326,14 +326,14 @@ func checkUnnamedGuest(t *testing.T, f Fixture) {
 	p := load(t, f, page)
 	guest, device := f.Invite(page)
 	must(t, f.Know(ctx, p, "tab", device, guest, now))
-	who := colabpage.Who{Guest: "20000000-0000-4000-8000-000000000007"}
-	removed := trash("block-0", now+colabpage.KeptFor, "One")
+	who := pagerecord.Who{Guest: "20000000-0000-4000-8000-000000000007"}
+	removed := trash("block-0", now+pagerecord.KeptFor, "One")
 	removed.Who = who
-	store(t, f, p, now, colabpage.Step{
+	store(t, f, p, now, pagerecord.Step{
 		Writer: "tab", Guest: guest,
-		From:  colabpage.Writer{Device: device, Number: 1, Revision: 2, Hash: p.Hash(block("One"))},
+		From:  pagerecord.Writer{Device: device, Number: 1, Revision: 2, Hash: p.Hash(block("One"))},
 		Parts: map[string][]byte{"block-0": nil},
-		Trash: map[string]*colabpage.Trashed{"block-0": removed},
+		Trash: map[string]*pagerecord.Trashed{"block-0": removed},
 	})
 	must(t, f.Close())
 	again := f.Reopen()
@@ -352,7 +352,7 @@ func checkGuest(t *testing.T, f Fixture) {
 	know := func(tab string) error { return f.Know(ctx, p, tab, device, guest, now) }
 	must(t, know("first"))
 	save := func(n uint64) error {
-		return f.Save(ctx, p, []*colabpage.Step{{Change: colabpage.Change{Revision: n + 1, At: now}, Writer: "first", Guest: guest, From: colabpage.Writer{Device: device, Number: n, Hash: []byte{1}}, Parts: parts(fmt.Sprint(n))}})
+		return f.Save(ctx, p, []*pagerecord.Step{{Change: pagerecord.Change{Revision: n + 1, At: now}, Writer: "first", Guest: guest, From: pagerecord.Writer{Device: device, Number: n, Hash: []byte{1}}, Parts: parts(fmt.Sprint(n))}})
 	}
 	must(t, save(1))
 	errs := f.End(guest, func() error { return know("second") }, func() error { return save(2) })
@@ -360,7 +360,7 @@ func checkGuest(t *testing.T, f Fixture) {
 		t.Fatal("missing write result")
 	}
 	for _, err := range errs {
-		want(t, err, colabpage.ErrDenied)
+		want(t, err, pagerecord.ErrDenied)
 	}
 	p = load(t, f, page)
 	if p.Revision != 2 || len(p.Writers) != 1 || p.Writers["first"].Number != 1 || !reflect.DeepEqual(p.Parts, parts("1")) {

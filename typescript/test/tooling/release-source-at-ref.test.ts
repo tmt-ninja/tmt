@@ -135,7 +135,7 @@ it('reads both CLI commands without Cargo but retains locked acquisition for a h
   });
   const page = readReleaseSourceAtRef(cut, { ...options, product: 'page' });
   expect(page.workspace.goSources).toEqual({
-    'tmt-page': { packages: ['go/cmd/tmt-colab'], embedded: [] },
+    'tmt-page': { packages: ['go/cmd/tmt-page'], embedded: [] },
   });
   f.git('rm', '-r', 'rust');
   const current = readReleaseSourceAtRef(f.commit('No Rust workspace'), {

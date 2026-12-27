@@ -2,7 +2,7 @@
 
 The scenarios that must work before a version reaches people, for Core, the board, the commands,
 restore, the built-in host and the background jobs. The tmt-qa squad owns them. The Pages case list is still
-[cases.md](../../extensions/tmt-colab/qa/cases.md) and moves here later; IDs never repeat in both.
+[cases.md](../../extensions/tmt-page/qa/cases.md) and moves here later; IDs never repeat in both.
 
 ```sh
 python3 scripts/qa/qa.py list                           # every case with its last result

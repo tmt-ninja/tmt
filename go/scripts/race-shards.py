@@ -19,9 +19,9 @@ PACKAGE_SHARDS = {
     API: ("api-0", "api-1"),
     STORAGE: ("storage",),
     # These packages run each selected test with the page store both off and on.
-    "internal/adapters/colab/page": ("page-0", "page-1"),
-    "internal/adapters/colab/serve": ("serve-0", "serve-1", "serve-2"),
-    "internal/colabcmd": ("colabcmd-0", "colabcmd-1"),
+    "internal/adapters/pages/page": ("page-0", "page-1"),
+    "internal/adapters/pages/serve": ("serve-0", "serve-1", "serve-2"),
+    "internal/pagecmd": ("pagecmd-0", "pagecmd-1"),
 }
 SHARD_PACKAGE = {shard: pkg for pkg, group in PACKAGE_SHARDS.items() for shard in group}
 SHARDS = (*SHARD_PACKAGE, "remainder", "workspace")
@@ -74,13 +74,13 @@ TARGETS = {
         "TestConcurrentSessionsShareOneDeviceJournalAndIdempotentAck",
     },
     "internal/adapters/remote/objects": {"TestConcurrentReservation"},
-    "internal/adapters/colab/serve": {
+    "internal/adapters/pages/serve": {
         "TestLocksAreTakenInOneOrder",
         "TestASaveDoesNotWaitForAnotherPage",
         "TestEditsOfOnePageWaitForEachOther",
         "TestAnEditOfAPageThatMovedIsPreparedAgain",
     },
-    "internal/adapters/colabdecoder": {
+    "internal/adapters/pagedecoder": {
         "TestOnlyTwoChildrenRunAtATime",
         "TestConcurrentReadsOfOnePageStartOneChild",
     },

@@ -107,7 +107,7 @@ importers:
         specifier: 1.0.0
         version: 1.0.0(@opentelemetry/api@1.9.1)(@types/node@25.0.3)(@vitest/ui@5.0.1(vitest@5.0.1))(jiti@2.7.0)(jsdom@26.1.0)(typescript@5.9.3)
 
-  ../extensions/tmt-colab/typescript/app:
+  ../extensions/tmt-page/typescript/app:
     dependencies:
       '@excalidraw/excalidraw':
         specifier: 0.18.1
@@ -195,7 +195,7 @@ importers:
         specifier: 1.0.0
         version: 1.0.0(@opentelemetry/api@1.9.1)(@types/node@25.0.3)(@vitest/ui@5.0.1(vitest@5.0.1))(jiti@2.7.0)(jsdom@26.1.0)(typescript@5.9.3)
 
-  ../extensions/tmt-colab/typescript/colab-client:
+  ../extensions/tmt-page/typescript/colab-client:
     devDependencies:
       '@types/node':
         specifier: ^25.0.3

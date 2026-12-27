@@ -1,14 +1,14 @@
 # Sync, decoder, page source and export
 
 Wire grammar, budgets and failure codes are in
-[colab-v1](../../../../extensions/tmt-colab/contracts/colab-v1.md). The browser
-implementation lives under `extensions/tmt-colab/typescript/app/src`.
+[colab-v1](../../../../extensions/tmt-page/contracts/colab-v1.md). The browser
+implementation lives under `extensions/tmt-page/typescript/app/src`.
 
 ## Stream sync
 
-- `go/internal/adapters/colab/serve/sync.go` and `catchup.go` own the native
+- `go/internal/adapters/pages/serve/sync.go` and `catchup.go` own the native
   sync stream, cursors, phase transitions and authenticated delivery. Store
-  admission is in `go/internal/adapters/storage/colabstore`. A verified catch-up
+  admission is in `go/internal/adapters/storage/spacestore`. A verified catch-up
   precedes live admission. Overflow, invalid cursors or lost state require resync.
 - `admission.ts` admits browser statements and envelopes, `fold.worker.ts` folds
   them, and `writer.ts` persists exact ciphertext before sending. A retry sends
@@ -21,11 +21,11 @@ implementation lives under `extensions/tmt-colab/typescript/app/src`.
 
 ## Isolated decoder
 
-`go/internal/adapters/colabdecoder` owns the bounded native child and its typed
+`go/internal/adapters/pagedecoder` owns the bounded native child and its typed
 request and projection validation. The parent parses no Yjs but content its own
 writer signed: `openPages` (`open.go`) makes those edits and keeps the page's
 documents for the next one, under the
-[contract's conditions](../../../../extensions/tmt-colab/contracts/colab-v1.md#own-content-in-process-8101).
+[contract's conditions](../../../../extensions/tmt-page/contracts/colab-v1.md#own-content-in-process-8101).
 `page.View.onlyFrom` decides whose streams and signatures a page's content has.
 Preparation returns an explicit no-op or a bounded batch, checked against the supplied base.
 Preparation grants no publication authority. Run the child-process, malformed
@@ -33,13 +33,13 @@ input, budget and canonical-output checks with a decoder change.
 
 ## Page source and export
 
-- `go/internal/colabschema` owns closed native values and actions for blocks,
+- `go/internal/pageschema` owns closed native values and actions for blocks,
   work, templates, dashboards and own records. The app's `blocks.ts`,
   `block-markdown.ts`, `work.ts`, `template-marks.ts` and `shell.ts` consume
   the respective shared vectors. Mark colours carry role names and draw from
   the browser tokens.
-- `go/internal/adapters/colab/page` owns verified source, publication, compact,
-  history and export. `go/internal/colabcmd` adapts the CLI. Native revisions
+- `go/internal/adapters/pages/page` owns verified source, publication, compact,
+  history and export. `go/internal/pagecmd` adapts the CLI. Native revisions
   fence the owner head, epoch and namespace positions. The native writer owns
   publication and preserves original operation IDs across uncertain outcomes.
 - The serve's `save.go` and `structured.go` receive app edits and work actions.
@@ -48,7 +48,7 @@ input, budget and canonical-output checks with a decoder change.
   `save-hunks.ts` describes source edits without evaluating a merge in the
   browser. The verified result or conflict governs whether the editor advances
   its base.
-- `go/internal/adapters/colab/serve/assets.go` supplies the native standalone
+- `go/internal/adapters/pages/serve/assets.go` supplies the native standalone
   export. Browser export uses `export.ts`, `export-attachments.ts`,
   `standalone.ts`, `conversations.ts` and the trusted `export-panel.tsx`.
   `Live.export` loads what makes the copy with the late dialogs (`dialogs.ts`);
@@ -73,7 +73,7 @@ input, budget and canonical-output checks with a decoder change.
 - The fold runs in a dedicated Worker, with bounds on state and projection; the parent checks every projection and terminates the Worker on failure or
   deadline. No key or transport capability enters it. Treat it as resource containment.
 - Parent chrome policy and renderer policy are two constants in
-  `go/internal/adapters/colab/serve/assets.go` (`policy`, `rendererPolicy`); change them only with the colab-v1 renderer section and the
+  `go/internal/adapters/pages/serve/assets.go` (`policy`, `rendererPolicy`); change them only with the colab-v1 renderer section and the
   `renderer.spec.ts` browser checks.
 - The browser Worker reads and checks content. Only the serving machine prepares
   content changes in its isolated decoder. The Worker still prepares own-stream

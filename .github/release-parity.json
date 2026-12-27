@@ -161,7 +161,7 @@
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4#2"
         ],
-        "sha256": "14fae5c686423feab504cead4d3d0257b0882e4ff04b5780cfca6d98ec94dc6b",
+        "sha256": "e9368301d433b337872f7b839e757d5fd811b880dbd4c45032f3359ae0fa1278",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -199,7 +199,7 @@
           "name:Capture the final CLI preparation report",
           "name:Retain the matching-host verification report"
         ],
-        "sha256": "6cdfadce29714858e33b932861ddbe61071843be114db5578bb399474ff586bf",
+        "sha256": "27a70788ccc18d9769655d3104ac2a2363b26bbb4a8f3729379902ed754dc0fb",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",

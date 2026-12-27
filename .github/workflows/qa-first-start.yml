@@ -58,7 +58,7 @@ jobs:
         working-directory: typescript
         run: |
           echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/browsers" >> "$GITHUB_ENV"
-          echo "NODE_PATH=$GITHUB_WORKSPACE/extensions/tmt-colab/typescript/colab-client/node_modules" >> "$GITHUB_ENV"
+          echo "NODE_PATH=$GITHUB_WORKSPACE/extensions/tmt-page/typescript/colab-client/node_modules" >> "$GITHUB_ENV"
           pnpm --filter @tmt/colab-client --fail-if-no-match install --frozen-lockfile --ignore-scripts
           PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/browsers" pnpm --filter @tmt/colab-client exec playwright install chromium
       # The case needs a build to make its private world; it removes this build before it installs.

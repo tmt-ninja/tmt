@@ -61,7 +61,7 @@ function runReport(
 ) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'tmt-page-report-')));
   try {
-    const source = path.join(root, 'extensions/tmt-colab/typescript/app/acceptance');
+    const source = path.join(root, 'extensions/tmt-page/typescript/app/acceptance');
     mkdirSync(fixturePath(root, source), { recursive: true });
     writeFileSync(fixturePath(root, path.join(source, 'page-size.spec.ts')), '// Public fixture\n');
     const result: FixtureResult = {
@@ -503,7 +503,7 @@ describe('acceptance Core wrapper', () => {
       );
       const wrapper = fileURLToPath(
         new URL(
-          '../../../extensions/tmt-colab/typescript/app/acceptance/harness/core-barrier.mjs',
+          '../../../extensions/tmt-page/typescript/app/acceptance/harness/core-barrier.mjs',
           import.meta.url
         )
       );

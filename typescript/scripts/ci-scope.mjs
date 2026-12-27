@@ -287,7 +287,9 @@ function parseGo(name, go, historical) {
   const commands =
     go.commands === undefined ? ['./cmd/tmt'] : nonEmptyStrings(go.commands, `${label}.commands`);
   const extensionCommand =
-    name === 'tmt-page' ? './cmd/tmt-colab' : `./cmd/tmt-${productOfComponent(name)}`;
+    historical && name === 'tmt-page' && commands[0] === './cmd/tmt-colab'
+      ? './cmd/tmt-colab'
+      : `./cmd/tmt-${productOfComponent(name)}`;
   if (
     (name !== 'cli'
       ? commands.length !== 1 || commands[0] !== extensionCommand
@@ -648,8 +650,8 @@ export function selectNativeNotices(paths) {
 // Keep the advisory harness narrower than required native CI. Ownership comes
 // from the component map; these are its concrete browser/model/vector inputs.
 const COLAB_HARNESS_ROOTS = [
-  'extensions/tmt-colab/typescript/colab-client',
-  'extensions/tmt-colab/contracts/vectors',
+  'extensions/tmt-page/typescript/colab-client',
+  'extensions/tmt-page/contracts/vectors',
 ];
 
 const COLAB_HARNESS_INPUTS = new Set([
@@ -665,7 +667,7 @@ export function selectColabHarness(paths, map = componentMap()) {
     const owner = ownerOf(path, map);
     return (
       COLAB_HARNESS_INPUTS.has(path) ||
-      within('go/internal/colabmodel', path) ||
+      within('go/internal/pagemodel', path) ||
       ((owner === 'colab-client' || owner === 'tmt-page') &&
         COLAB_HARNESS_ROOTS.some((root) => within(root, path)))
     );
@@ -678,7 +680,7 @@ export function selectColabHarness(paths, map = componentMap()) {
 // Keep the selector's lockfile reader here. The native verification image
 // copies this module for its Node-only component policy consumers.
 const PNPM_LOCKFILE = 'typescript/pnpm-lock.yaml';
-const COLAB_APP = '../extensions/tmt-colab/typescript/app';
+const COLAB_APP = '../extensions/tmt-page/typescript/app';
 const INSTALL_EDGES = ['dependencies', 'devDependencies', 'optionalDependencies'];
 const PACKAGE_NAME = /^(?:@[\w.-]+\/)?[\w.-]+$/;
 const PACKAGE_ID = /^(?:@[\w.-]+\/)?[\w.-]+@\d+\.\d+\.\d+[\w.+-]*(?:\(|$)/;
@@ -881,8 +883,8 @@ export function colabAppLockfilesDiffer(...texts) {
 const COLAB_APP_OWNERS = new Set(['colab-app', 'colab-client', 'browser-ui', 'remote-client']);
 
 const COLAB_APP_ROOTS = [
-  'extensions/tmt-colab/typescript/app',
-  'extensions/tmt-colab/typescript/colab-client',
+  'extensions/tmt-page/typescript/app',
+  'extensions/tmt-page/typescript/colab-client',
   'design/browser-ui',
   // The files of remote-client the Pages bundle compiles (#7354): `registered-doors` and what it
   // imports, kept in step by ci-scope.test.ts. The rest of remote-client is Remote's own page.
@@ -893,11 +895,11 @@ const COLAB_APP_ROOTS = [
 
 const COLAB_APP_INPUTS = new Set([
   // Go sources read by the app build and browser verification.
-  'go/internal/adapters/colab/serve/assets.go',
-  'go/internal/adapters/colab/pagecheck/catalog.json',
+  'go/internal/adapters/pages/serve/assets.go',
+  'go/internal/adapters/pages/pagecheck/catalog.json',
   'go/internal/clistyle/theme.go',
-  'go/internal/colabcmd/settings.go',
-  'extensions/tmt-colab/scripts/page-ui-names.json',
+  'go/internal/pagecmd/settings.go',
+  'extensions/tmt-page/scripts/page-ui-names.json',
   '.github/actions/apt-install/cached/action.yml',
   '.github/actions/install-chromium-deps/action.yml',
   '.github/workflows/page-browser.yml',
@@ -941,16 +943,16 @@ export function selectColabApp(paths, map = componentMap(), lockfileAffectsApp =
 
 const COLAB_SERVED_INPUTS = new Set([
   '.github/workflows/page-browser.yml',
-  'extensions/tmt-colab/typescript/app/package.json',
-  'extensions/tmt-colab/typescript/app/vite.config.ts',
+  'extensions/tmt-page/typescript/app/package.json',
+  'extensions/tmt-page/typescript/app/vite.config.ts',
   'go/scripts/build-colab.sh',
-  'go/cmd/tmt-colab/main.go',
-  'go/internal/colabcmd/serve.go',
-  'extensions/tmt-colab/typescript/app/public/reader.html',
-  'extensions/tmt-colab/typescript/app/src/reader-link.ts',
-  'extensions/tmt-colab/typescript/app/src/reader-main.tsx',
-  'extensions/tmt-colab/typescript/app/src/reader.ts',
-  'extensions/tmt-colab/typescript/app/e2e/served.spec.ts',
+  'go/cmd/tmt-page/main.go',
+  'go/internal/pagecmd/serve.go',
+  'extensions/tmt-page/typescript/app/public/reader.html',
+  'extensions/tmt-page/typescript/app/src/reader-link.ts',
+  'extensions/tmt-page/typescript/app/src/reader-main.tsx',
+  'extensions/tmt-page/typescript/app/src/reader.ts',
+  'extensions/tmt-page/typescript/app/e2e/served.spec.ts',
 ]);
 
 /** Empty/unknown diffs do not select advisory work; weekly/manual runs cover shared drift. */
@@ -959,7 +961,7 @@ export function selectColabServed(paths, selectApp = () => selectColabApp(paths)
     paths.some(
       (path) =>
         COLAB_SERVED_INPUTS.has(path) ||
-        (within('go/internal/adapters/colab/serve', path) &&
+        (within('go/internal/adapters/pages/serve', path) &&
           path.endsWith('.go') &&
           !path.endsWith('_test.go'))
     ) || selectApp()
@@ -975,7 +977,7 @@ export function selectColabServed(paths, selectApp = () => selectColabApp(paths)
 const COLAB_FULL_INPUTS = new Set(['typescript/package.json', 'go/go.mod', 'go/go.sum']);
 // Served-page sources and the executables' own trees; the browser add-on ships separately.
 const COLAB_ACCEPTANCE_ROOTS = [
-  'extensions/tmt-colab',
+  'extensions/tmt-page',
   'extensions/tmt-remote',
   'extensions/tmt-digest',
   'design/browser-ui',
@@ -985,7 +987,7 @@ const COLAB_ACCEPTANCE_ROOTS = [
   'go/test/fixtures/provider-script-fixture',
   'go/test/fixtures/internal/launchopts',
   'go/VERSION',
-  'go/internal/colabcmd/VERSION',
+  'go/internal/pagecmd/VERSION',
   'go/scripts/build-cli.sh',
   'go/scripts/build-colab.sh',
   PNPM_LOCKFILE,
@@ -997,15 +999,15 @@ const COLAB_ACCEPTANCE_EXCLUDES = ['extensions/tmt-remote/typescript/browser-add
 // Prose inside those roots that no executable embeds and no served page or acceptance spec reads:
 // extension contracts and two Design leaf documents. Skills stay selected: the binary embeds them.
 const COLAB_ACCEPTANCE_PROSE = [
-  /^extensions\/tmt-(?:colab|digest|remote)\/contracts\/[^/]+\.md$/,
+  /^extensions\/tmt-(?:page|digest|remote)\/contracts\/[^/]+\.md$/,
   /^design\/browser-ui\/(?:docs\/tui\/)?README\.md$/,
-  /^extensions\/tmt-colab\/typescript\/app\/README\.md$/,
+  /^extensions\/tmt-page\/typescript\/app\/README\.md$/,
 ];
 
 // Prose beside the app that no build, page or spec reads.
-const COLAB_APP_README = 'extensions/tmt-colab/typescript/app/README.md';
+const COLAB_APP_README = 'extensions/tmt-page/typescript/app/README.md';
 // Every built page reads it, so it selects what an app source does and not the client harness.
-const COLAB_RUNTIME_PIN = 'extensions/tmt-colab/typescript/app/runtime-pin.json';
+const COLAB_RUNTIME_PIN = 'extensions/tmt-page/typescript/app/runtime-pin.json';
 
 // Shared CI and tooling trees (#8028). Here a path selects the whole suite only when a Pages job
 // reads it (colabSharedInputs); the rest of these trees is CI, release and native tooling that
@@ -1024,8 +1026,8 @@ const COLAB_SELECTOR_JOBS = new Set(['give-way', 'changes']);
 // Pages sources whose relative reads outside their extension are shared inputs (served.spec.ts
 // imports typescript/test/support/executable-fixture.mjs, for example).
 const COLAB_SOURCE_ROOTS = [
-  'extensions/tmt-colab/typescript/app',
-  'extensions/tmt-colab/typescript/colab-client',
+  'extensions/tmt-page/typescript/app',
+  'extensions/tmt-page/typescript/colab-client',
 ];
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|mts)$/;
 const SKIPPED_DIRS = new Set(['node_modules', 'dist', 'test-results', 'playwright-report']);
@@ -1105,7 +1107,7 @@ export function colabSharedInputs(root = fileURLToPath(new URL('../../', import.
       .map(([, specifier]) => posix.normalize(posix.join(posix.dirname(file), specifier)))
       .filter(isFile);
   for (const file of sources)
-    for (const path of reads(file)) if (!within('extensions/tmt-colab', path)) addScript(path);
+    for (const path of reads(file)) if (!within('extensions/tmt-page', path)) addScript(path);
   for (let index = 0; index < scripts.length; index += 1)
     for (const path of reads(scripts[index])) addScript(path);
   return inputs;
@@ -1138,7 +1140,7 @@ export function selectsColabFull(path, map = componentMap(), inputs = defaultCol
     return false;
   // Other extensions' trees select acceptance by root; only Pages’ own unknown files select all.
   if (
-    !within('extensions/tmt-colab', path) &&
+    !within('extensions/tmt-page', path) &&
     COLAB_ACCEPTANCE_ROOTS.some((root) => within(root, path))
   )
     return false;
@@ -1206,7 +1208,7 @@ export const COLAB_CORE_ONLY_GO = [
 // path there runs all eight, whatever else the PR holds.
 const COLAB_SMOKE_BARRED = [
   'design',
-  'extensions/tmt-colab',
+  'extensions/tmt-page',
   'extensions/tmt-remote',
   'extensions/tmt-digest',
   '.github/actions',
@@ -1237,14 +1239,14 @@ export function selectColabSmoke(paths, map = componentMap(), tmtSources = () =>
 // Component specs by import graph (#8089). A spec, test helper, acceptance or stress file, or skill
 // text reaches a component spec only when that spec's graph loads it, so a change to one selects
 // just those specs. Every other Pages input still selects the whole suite.
-const COLAB_APP_DIR = 'extensions/tmt-colab/typescript/app';
+const COLAB_APP_DIR = 'extensions/tmt-page/typescript/app';
 const COLAB_SPEC_DIR = `${COLAB_APP_DIR}/e2e`;
 const COLAB_SPEC_TREES = [
   ...['e2e', 'test', 'acceptance', 'stress'].map((dir) => `${COLAB_APP_DIR}/${dir}`),
-  'extensions/tmt-colab/guides',
-  'extensions/tmt-colab/skills',
+  'extensions/tmt-page/guides',
+  'extensions/tmt-page/skills',
   // A vector the app imports is in the shared graph, so it still runs every spec.
-  'extensions/tmt-colab/contracts/vectors',
+  'extensions/tmt-page/contracts/vectors',
 ];
 // What the component preview build and its runner load for every spec.
 const COLAB_SPEC_SHARED_ENTRIES = [
@@ -1265,7 +1267,7 @@ const COLAB_GUARDED_INPUTS = new Map([
       `${COLAB_APP_DIR}/public`,
       `${COLAB_APP_DIR}/runtime-pin.json`,
       `${COLAB_APP_DIR}/vite.config.ts`,
-      'extensions/tmt-colab/scripts',
+      'extensions/tmt-page/scripts',
       'design/systems',
     ],
   ],
@@ -1513,7 +1515,7 @@ function offlineGoList(run) {
 }
 
 // build-container.sh builds the same three executables as acceptance, without its fixture.
-const COLAB_CONTAINER_COMMANDS = ['./cmd/tmt', './cmd/tmt-remote', './cmd/tmt-colab'];
+const COLAB_CONTAINER_COMMANDS = ['./cmd/tmt', './cmd/tmt-remote', './cmd/tmt-page'];
 const COLAB_ACCEPTANCE_COMMANDS = [
   ...COLAB_CONTAINER_COMMANDS,
   './test/fixtures/provider-script-fixture',
@@ -1597,9 +1599,9 @@ export function readGoTmtSources(
 const COLAB_CHROME_NATIVE_INPUTS = new Set([
   '.github/workflows/ci.yml',
   'go/scripts/build-colab.sh',
-  'go/internal/adapters/colab/serve/ipc.go',
-  'go/internal/adapters/colab/serve/assets.go',
-  'go/internal/adapters/colab/serve/assets_test.go',
+  'go/internal/adapters/pages/serve/ipc.go',
+  'go/internal/adapters/pages/serve/assets.go',
+  'go/internal/adapters/pages/serve/assets_test.go',
 ]);
 
 /** Empty/unknown diffs select nothing; main-full verification selects it unconditionally. */
@@ -1793,9 +1795,9 @@ export function selectColabPowerCut(paths) {
     (path) =>
       path === CI_WORKFLOW ||
       within('.github/actions/setup-go-toolchain', path) ||
-      within('go/internal/adapters/storage/colabstore', path) ||
-      within('go/internal/adapters/colab/page', path) ||
-      within('go/internal/adapters/colab/pageowner', path) ||
+      within('go/internal/adapters/storage/spacestore', path) ||
+      within('go/internal/adapters/pages/page', path) ||
+      within('go/internal/adapters/pages/pageowner', path) ||
       path === 'go/scripts/power-cut.sh' ||
       path === 'go/go.mod' ||
       path === 'go/go.sum'
@@ -1808,15 +1810,15 @@ const COLAB_WORKER_INPUTS = [
   '.github/actions/setup-go-toolchain',
   '.github/actions/setup-node-toolchain',
   '.github/actions/fetch-pinned-archive',
-  'extensions/tmt-colab/worker',
-  'extensions/tmt-colab/qa/worker',
-  'go/cmd/tmt-colab/worker',
-  'go/internal/adapters/colab',
+  'extensions/tmt-page/worker',
+  'extensions/tmt-page/qa/worker',
+  'go/cmd/tmt-page/worker',
+  'go/internal/adapters/pages',
   'go/internal/adapters/remote/objects',
   'go/internal/adapters/remote/objecthub',
-  'go/internal/adapters/storage/colabstore',
-  'go/internal/colabmodel',
-  'go/internal/colabschema',
+  'go/internal/adapters/storage/spacestore',
+  'go/internal/pagemodel',
+  'go/internal/pageschema',
   'go/internal/extobjects',
   'go/test/colabpages',
   'go/scripts/colab-worker-suite.sh',
@@ -1841,14 +1843,14 @@ const COLAB_CONTAINER_INPUTS = [
   'scripts/retry-command.sh',
   'typescript/scripts/ci-scope.mjs',
   'go/VERSION',
-  'go/internal/colabcmd/VERSION',
+  'go/internal/pagecmd/VERSION',
   'go/scripts/build-cli.sh',
   'go/scripts/build-colab.sh',
-  'extensions/tmt-colab/Dockerfile',
-  'extensions/tmt-colab/scripts',
-  'extensions/tmt-colab/guides',
-  'extensions/tmt-colab/skills',
-  'extensions/tmt-colab/contracts/vectors',
+  'extensions/tmt-page/Dockerfile',
+  'extensions/tmt-page/scripts',
+  'extensions/tmt-page/guides',
+  'extensions/tmt-page/skills',
+  'extensions/tmt-page/contracts/vectors',
   'extensions/tmt-remote/typescript/remote-client/package.json',
   'design/tokens',
   'design/systems',
@@ -2835,7 +2837,7 @@ export function runCiScope(
           ].includes(p)
       ));
   const remoteRuntimeProof = runtimeProofProduct('remote');
-  const colabRuntimeProof = runtimeProofProduct('colab');
+  const colabRuntimeProof = runtimeProofProduct('page');
   const nativeNotices = !seed && !light && (full || selectNativeNotices(selection.paths));
   const wireContracts =
     !seed && (full || Boolean(fallback) || selectWireContracts(selection.paths));

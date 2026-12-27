@@ -2883,7 +2883,7 @@ user runs `tmt extension hooks enable <name>` ([who approved it](driver-protocol
 The page extension answers `lifecycle_observations_v1` only: an `identity.*` or `room.*` observation
 rewrites its owner-only marker `<dataRoot>/colab/agents-changed` and nothing else, and its
 running serve then syncs agent pages from the public `ls --json` and `rooms.roster` reads
-([Agent pages](../extensions/tmt-colab/contracts/colab-v1.md#agent-pages-7522)). Without
+([Agent pages](../extensions/tmt-page/contracts/colab-v1.md#agent-pages-7522)). Without
 hooks the serve still syncs at start and every 10 minutes.
 
 The public `ls --json` identity rows optionally expose

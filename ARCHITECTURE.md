@@ -231,14 +231,14 @@ It defaults to loopback; `line` holds its one outgoing connection. Opt-in `netwo
 Remote mounts Colab over an owner-only socket and owns Host/Origin checks, pairing
 and grants. Colab owns content admission and sealing. It uses only public Core and
 Remote interfaces. Dependency guards live in `go/internal/archtest`. Decoder isolation
-is tested in `go/internal/adapters/colabdecoder`. The model in `go/internal/colabmodel`
-reads the frozen wire vectors. `go/cmd/tmt-colab` uses `internal/adapters/colab/serve`
-for the socket, registration, sync and Remote lifecycle. The [single-user container](extensions/tmt-colab/contracts/colab-v1.md#single-user-container)
+is tested in `go/internal/adapters/pagedecoder`. The model in `go/internal/pagemodel`
+reads the frozen wire vectors. `go/cmd/tmt-page` uses `internal/adapters/pages/serve`
+for the socket, registration, sync and Remote lifecycle. The [single-user container](extensions/tmt-page/contracts/colab-v1.md#single-user-container)
 keeps one serve per volume, its owner socket and Remote's loopback binding.
-One writer commits the capacity-triggered cut, edit and bounded recovery receipt together. Block pages use `pageowner.Store` and `colabpage` records in both the native store and the [Worker trial](extensions/tmt-colab/worker/README.md).
-Go `internal/adapters/storage/colabstore` uses the extension's `space.db` and migrations. Under the serve lock,
-Colab checks each page before switching stores. The `pages.db` key stays outside the data folder. That file holds a guest's grant; a guest gets no page key. Whiteboards and their pictures live in `boards.db` with the same store and key; `internal/adapters/colab/boardowner` makes every change of a board in order.
-Go `internal/adapters/colab/page` verifies the signed fold, prepares page and discussion
+One writer commits the capacity-triggered cut, edit and bounded recovery receipt together. Block pages use `pageowner.Store` and `pagerecord` records in both the native store and the [Worker trial](extensions/tmt-page/worker/README.md).
+Go `internal/adapters/storage/spacestore` uses the extension's `space.db` and migrations. Under the serve lock,
+Colab checks each page before switching stores. The `pages.db` key stays outside the data folder. That file holds a guest's grant; a guest gets no page key. Whiteboards and their pictures live in `boards.db` with the same store and key; `internal/adapters/pages/boardowner` makes every change of a board in order.
+Go `internal/adapters/pages/page` verifies the signed fold, prepares page and discussion
 edits through the isolated decoder and rechecks the snapshot in the write transaction.
 Exports keep canonical content separate from renderer-supplied HTML.
 
@@ -254,7 +254,7 @@ the browser Worker provides resource containment, not a security sandbox. Design
 helpers come from the pinned page runtime or a locally stored artifact. A release hashes its exact
 library names, versions and added library bytes. Renderers verify the stored digest before execution.
 
-The [Colab contract](extensions/tmt-colab/contracts/colab-v1.md) owns behavior and
+The [Colab contract](extensions/tmt-page/contracts/colab-v1.md) owns behavior and
 the mounted application boundary. The [Colab skill](.agents/skills/tmt-colab/SKILL.md) routes module,
 content, attachment, design-system and verification details. Shared visual sources
 remain owned by [tmt-design](.agents/skills/tmt-design/SKILL.md).

@@ -169,13 +169,13 @@ it('supplies Go Pages sources to the archive build without the retired workspace
     'go/cmd/',
     'go/internal/',
     'go/scripts/build-colab.sh',
-    'extensions/tmt-colab/skills/',
-    'extensions/tmt-colab/guides/',
+    'extensions/tmt-page/skills/',
+    'extensions/tmt-page/guides/',
     'go/scripts/archive/',
     'typescript/scripts/bundled-license-policy.toml',
   ])
     expect(build).toContain('COPY ' + input + ' ');
-  expect(file).not.toMatch(/COPY extensions\/tmt-colab\/rust|cargo fetch|rustup target/);
+  expect(file).not.toMatch(/COPY extensions\/tmt-page\/rust|cargo fetch|rustup target/);
 });
 it('places the native caller fixture in the Docker E2E image', () => {
   const dockerfile = readFileSync(path.join(root, 'typescript/test/e2e/Dockerfile'), 'utf8');
@@ -216,7 +216,7 @@ it('packages Ops, Digest, Pages and Remote from Go with matching versions, notic
   const builder = readSource('go/scripts/go-native-artifact.sh');
   for (const [product, pkg] of [
     ['remote', 'remotecmd'],
-    ['page', 'colabcmd'],
+    ['page', 'pagecmd'],
     ['digest', 'digestcmd'],
     ['ops', 'ops'],
   ]) {

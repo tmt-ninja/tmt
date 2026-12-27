@@ -505,7 +505,7 @@ describe('checkElements', () => {
     const cases = JSON.parse(
       readFileSync(
         new URL(
-          '../../../extensions/tmt-colab/contracts/vectors/design-nearest-tag-v1.json',
+          '../../../extensions/tmt-page/contracts/vectors/design-nearest-tag-v1.json',
           import.meta.url,
         ),
         'utf8',

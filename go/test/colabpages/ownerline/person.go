@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/shares"
+	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
 // byPerson does what a tool would, in a tab of the person who signs in.
@@ -62,7 +62,7 @@ func byPerson(t *testing.T, w shares.Workspace, p shares.Page, tool string, argu
 			whole = nil
 		}
 	}
-	if err = send(object{"type": "page-join", "writer": colabmodel.NewGeneratedID(), "fresh": true}); err != nil {
+	if err = send(object{"type": "page-join", "writer": pagemodel.NewGeneratedID(), "fresh": true}); err != nil {
 		return false, err.Error()
 	}
 	_, raw, err := until("page-joined")
@@ -77,13 +77,13 @@ func byPerson(t *testing.T, w shares.Workspace, p shares.Page, tool string, argu
 		for _, one := range arguments["ops"].([]any) {
 			op := maps.Clone(one.(object))
 			if op["id"] == nil {
-				op["id"] = colabmodel.NewGeneratedID()
+				op["id"] = pagemodel.NewGeneratedID()
 			}
 			ops = append(ops, op)
 		}
 		err = send(object{"type": "page-change", "change": object{"number": 1, "base": joined.Revision, "ops": []object{{"edit": object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}}}})
 	case "comment":
-		err = send(object{"type": "comment", "operation": colabmodel.NewGeneratedID(), "comment": arguments})
+		err = send(object{"type": "comment", "operation": pagemodel.NewGeneratedID(), "comment": arguments})
 	default:
 		t.Fatal("a person has no", tool)
 	}

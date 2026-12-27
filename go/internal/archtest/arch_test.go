@@ -214,7 +214,7 @@ func TestOpsSQLiteBoundary(t *testing.T) {
 }
 
 const (
-	colabStore     = "internal/adapters/storage/colabstore"
+	colabStore     = "internal/adapters/storage/spacestore"
 	colabPageStore = colabStore + "/pagestore"
 )
 
@@ -235,7 +235,7 @@ func TestOnlyTheColabStoreUsesSQL(t *testing.T) {
 			near[f.pkg] = true
 		}
 	}
-	if !near["internal/adapters/colab/serve"] || !near["internal/adapters/colab/page"] {
+	if !near["internal/adapters/pages/serve"] || !near["internal/adapters/pages/page"] {
 		t.Fatal("the serve and the page code no longer use the store", near)
 	}
 	for _, f := range files {
@@ -257,8 +257,8 @@ func TestOnlyTheColabStoreUsesSQL(t *testing.T) {
 // The operations on a page's blocks run wherever a page is kept, so they reach
 // only the page rules.
 func TestThePageOperationsKnowNoStoreFileOrHTTP(t *testing.T) {
-	const operations = "internal/adapters/colab/pageops"
-	allowed := []string{"internal/colabmodel", "internal/colabschema"}
+	const operations = "internal/adapters/pages/pageops"
+	allowed := []string{"internal/pagemodel", "internal/pageschema"}
 	found := false
 	for _, f := range load(t) {
 		if f.test || f.pkg != operations {
@@ -328,14 +328,14 @@ func TestTheColabStoreIsOpenedInOnePlace(t *testing.T) {
 				found = append(found, f.pkg+"/"+filepath.Base(f.path)+" "+in)
 			}
 		}
-		if !slices.Equal(found, []string{"internal/adapters/colab/serve/server.go " + want}) {
+		if !slices.Equal(found, []string{"internal/adapters/pages/serve/server.go " + want}) {
 			t.Errorf("%s is opened in %v", store, found)
 		}
 	}
 	for source, want := range map[string][]string{
-		"import \"%s\"\nfunc a() { colabstore.Open() }":        {"a"},
+		"import \"%s\"\nfunc a() { spacestore.Open() }":        {"a"},
 		"import s \"%s\"\nvar open = s.Open":                   {"a declaration"},
-		"import \"%s\"\nfunc a() { colabstore.OpenKeyring() }": nil,
+		"import \"%s\"\nfunc a() { spacestore.OpenKeyring() }": nil,
 	} {
 		if got := opensColabStore(t, []byte("package p\n"+strings.Replace(source, "%s", module+"/"+colabStore, 1)), colabStore); !slices.Equal(got, want) {
 			t.Errorf("%s: %v", source, got)
@@ -346,7 +346,7 @@ func TestTheColabStoreIsOpenedInOnePlace(t *testing.T) {
 // Pages’ page store takes new pages once its owner turns it on (#8101). Only
 // tests have it take every page, so no program may set one of their switches.
 func TestOnlyTestsTurnTheColabPageStoreOn(t *testing.T) {
-	switches := map[string]bool{"internal/adapters/colab/pageowner ForTests": false, colabPageStore + " FastForTests": false}
+	switches := map[string]bool{"internal/adapters/pages/pageowner ForTests": false, colabPageStore + " FastForTests": false}
 	for _, f := range load(t) {
 		if f.test || under(f.pkg, "test") {
 			continue
@@ -535,7 +535,7 @@ var allowedModules = []string{module, "modernc.org/", "golang.org/x/sys", "golan
 	// The browser<->tmt wire (#6938, Connect foundation; tmt-lead OK 12-11): the
 	// generated messages and Connect handlers under internal/wire.
 	"google.golang.org/protobuf/", "connectrpc.com/connect",
-	// internal/colabmodel validates canonical Ed25519 points and rejects small-order encodings (#6938).
+	// internal/pagemodel validates canonical Ed25519 points and rejects small-order encodings (#6938).
 	"filippo.io/edwards25519",
 	// The isolated Pages decoder is the only Go Yjs reader (#6938).
 	"github.com/reearth/ygo/",
@@ -559,13 +559,13 @@ func goldmarkPackage(imp string) bool {
 // Pages’ offline HTML template parser (#6938, Core OK 12-16).
 // Keep the exception out of the module-wide prefix list.
 func pageCheckImport(pkg, imp string) bool {
-	return pkg == "internal/adapters/colab/pagecheck" && (imp == "golang.org/x/net/html" || imp == "golang.org/x/net/html/atom")
+	return pkg == "internal/adapters/pages/pagecheck" && (imp == "golang.org/x/net/html" || imp == "golang.org/x/net/html/atom")
 }
 
 func TestPageCheckImportScope(t *testing.T) {
-	const owner = "internal/adapters/colab/pagecheck"
+	const owner = "internal/adapters/pages/pagecheck"
 	for _, imp := range []string{"golang.org/x/net/html", "golang.org/x/net/html/atom"} {
-		if !pageCheckImport(owner, imp) || pageCheckImport("internal/adapters/colab/page", imp) || pageCheckImport(owner+"/child", imp) {
+		if !pageCheckImport(owner, imp) || pageCheckImport("internal/adapters/pages/page", imp) || pageCheckImport(owner+"/child", imp) {
 			t.Errorf("incorrect parser scope for %s", imp)
 		}
 	}
@@ -585,14 +585,14 @@ func TestApprovedDependencies(t *testing.T) {
 			ok := pageCheckImport(f.pkg, imp)
 			for _, allowed := range allowedModules {
 				if strings.HasPrefix(imp, allowed) {
-					if allowed == "filippo.io/edwards25519" && (imp != allowed || f.pkg != "internal/colabmodel") {
+					if allowed == "filippo.io/edwards25519" && (imp != allowed || f.pkg != "internal/pagemodel") {
 						continue
 					}
 					if allowed == "github.com/yuin/goldmark" && (f.pkg != "internal/ops" || !goldmarkPackage(imp)) {
 						continue
 					}
 					if allowed == "github.com/reearth/ygo/" &&
-						(f.pkg != "internal/adapters/colabdecoder" ||
+						(f.pkg != "internal/adapters/pagedecoder" ||
 							(imp != allowed+"crdt" && imp != allowed+"encoding")) {
 						continue
 					}
@@ -1243,8 +1243,8 @@ func forbiddenColabV1Reference(t *testing.T, path string, source []byte) bool {
 		return false
 	}
 	switch path {
-	case "internal/colabmodel/attachment.go", "internal/colabmodel/publication.go",
-		"internal/adapters/storage/colabstore/migrate.go":
+	case "internal/pagemodel/attachment.go", "internal/pagemodel/publication.go",
+		"internal/adapters/storage/spacestore/migrate.go":
 		return false
 	}
 	tree, err := parser.ParseFile(token.NewFileSet(), path, source, parser.SkipObjectResolution)
@@ -1252,7 +1252,7 @@ func forbiddenColabV1Reference(t *testing.T, path string, source []byte) bool {
 		t.Fatal(err)
 	}
 	var definition *ast.Ident
-	if path == "internal/colabmodel/object.go" {
+	if path == "internal/pagemodel/object.go" {
 		for _, decl := range tree.Decls {
 			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == "ParseObjectJSON" {
 				definition = fn.Name
@@ -1284,18 +1284,18 @@ func TestColabV1ObjectParserStaysInNamedReaders(t *testing.T) {
 }
 
 func TestColabV1ObjectParserGuardProbe(t *testing.T) {
-	const definition = "package colabmodel\nfunc ParseObjectJSON() {}\n"
+	const definition = "package pagemodel\nfunc ParseObjectJSON() {}\n"
 	const alias = "package store\nvar parse = model.ParseObjectJSON"
 	for _, row := range []struct {
 		path, source string
 		forbidden    bool
 	}{
-		{"internal/colabmodel/object.go", definition, false},
-		{"internal/colabmodel/object.go", definition + "var parse = ParseObjectJSON", true},
-		{"internal/colabmodel/other.go", "package colabmodel\nfunc read(){ParseObjectJSON()}", true},
-		{"internal/adapters/storage/colabstore/migrate.go", alias, false},
-		{"internal/adapters/storage/colabstore/other.go", alias, true},
-		{"internal/adapters/storage/colabstore/other_test.go", alias, false},
+		{"internal/pagemodel/object.go", definition, false},
+		{"internal/pagemodel/object.go", definition + "var parse = ParseObjectJSON", true},
+		{"internal/pagemodel/other.go", "package pagemodel\nfunc read(){ParseObjectJSON()}", true},
+		{"internal/adapters/storage/spacestore/migrate.go", alias, false},
+		{"internal/adapters/storage/spacestore/other.go", alias, true},
+		{"internal/adapters/storage/spacestore/other_test.go", alias, false},
 		{"internal/other/migrate.go", alias, true},
 		{"internal/other/note.go", "package other\n// ParseObjectJSON", false},
 	} {
@@ -1324,7 +1324,7 @@ func TestTestOnlyExecutablesAreNeverPackaged(t *testing.T) {
 
 func namedOnlyIn(t *testing.T, name string, may map[string]int) {
 	root := filepath.Join(moduleRoot(t), "..")
-	for _, dir := range []string{".github", "go/scripts", "scripts", "typescript/scripts", "extensions/tmt-colab/scripts"} {
+	for _, dir := range []string{".github", "go/scripts", "scripts", "typescript/scripts", "extensions/tmt-page/scripts"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return err
@@ -1358,7 +1358,7 @@ func TestColabReleaseCutUsesShippedBinary(t *testing.T) {
 	}
 	workflow := string(data)
 	for _, step := range []string{
-		`sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-page "$(cat go/internal/colabcmd/VERSION)"`,
+		`sh go/scripts/build-colab.sh extensions/tmt-page/typescript/app/dist go/bin/tmt-page "$(cat go/internal/pagecmd/VERSION)"`,
 		`cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-page "$out/real-binaries/"`,
 		`sha256sum --strict --quiet --check SHA256SUMS`,
 		`cp -R "$src/real-binaries" go/bin/real-binaries`,

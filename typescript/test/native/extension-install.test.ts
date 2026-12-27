@@ -62,7 +62,7 @@ function storeInsideHome(sandbox: { home: string; env: NodeJS.ProcessEnv }): str
 }
 
 const CANONICAL_PAGE_SKILL = readFileSync(
-  new URL('../../../extensions/tmt-colab/skills/tmt-page/SKILL.md', import.meta.url),
+  new URL('../../../extensions/tmt-page/skills/tmt-page/SKILL.md', import.meta.url),
   'utf8'
 );
 
