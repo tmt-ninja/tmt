@@ -64,8 +64,13 @@ const setup = vi.hoisted(() => {
 });
 vi.mock('../src/bootstrap.js', () => ({
   mountUrl: () => new URL('http://example.test/page/'),
-  discover: async (_mount: URL, verify: (space: string, owner: Uint8Array) => Promise<void>) => {
-    await setup.discover();
+  discover: async (
+    _mount: URL,
+    verify: (space: string, owner: Uint8Array) => Promise<void>,
+    _signal?: AbortSignal,
+    options?: { page?: string },
+  ) => {
+    await setup.discover(options?.page);
     const owner = new Uint8Array(32);
     await verify('space', owner);
     return { space: 'space', owner, pages: setup.pages };
@@ -257,6 +262,22 @@ it('opens archived pages through the same verified mounted read binding', async 
   await expect(mounted.transport.page('missing')).rejects.toThrow('Page unavailable');
   expect(setup.events).toEqual(['connection']);
   setup.pages = [{ pageId: 'page', sharing: 'private' }];
+});
+
+it('asks for a page that the list does not name, as that of an archived topic', async () => {
+  setup.register.mockReset().mockResolvedValueOnce(setup.first);
+  setup.remote.mockReset().mockResolvedValue({});
+  const mounted = await mountedTransport();
+  setup.discover.mockReset().mockImplementation(async (page?: string) => {
+    if (page) setup.pages = [...setup.pages, { pageId: page, sharing: 'private' }];
+  });
+  try {
+    await mounted.transport.page('topic', new AbortController().signal);
+    expect(setup.discover.mock.calls).toEqual([[undefined], ['topic']]);
+  } finally {
+    setup.discover.mockReset();
+    setup.pages = [{ pageId: 'page', sharing: 'private' }];
+  }
 });
 
 it('replaces a verified mounted session once for concurrent reconnects and creates Remote before sync', async () => {
