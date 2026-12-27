@@ -680,6 +680,8 @@ export function StructuredPage(props: StructuredPageProps) {
         }
       }
       if (holder) props.onLockedChange?.(id, holder.dataset.blockId!);
+      // An archived topic's line says itself when that was.
+      else if (props.tree.get(id)?.props.archived !== undefined) clearRecentUpdate(block);
       else markRecentUpdate(block);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

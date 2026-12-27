@@ -108,6 +108,10 @@ for (const pageStore of [false, true])
           await dialog.getByRole('button', { name: 'Archive', exact: true }).click();
           await expect(notice).toContainText('“Billing” is archived.');
           await expect(dialog).toHaveCount(0);
+          // The line says when it was archived, so it has no "Updated just now" too.
+          const line = page.locator(`[data-block-id="${topic}"]`);
+          await expect(line).toContainText('Archived ');
+          expect(await line.getAttribute('data-recent-update')).toBeNull();
           await expect(block).toHaveCount(0);
           await expect(page.getByText('Outside')).toBeVisible();
           expect(onPage()).not.toContain('Last words');
