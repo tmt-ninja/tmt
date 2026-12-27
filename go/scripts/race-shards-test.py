@@ -123,6 +123,17 @@ class PartitionTest(unittest.TestCase):
         expected = {key for key in inventory if key[0] in self.normal and key[1] != "TestOrdinaryBudget"}
         self.assertEqual(seen, expected - suite["targets"](module))
 
+    def test_rest_shards_hold_every_package_once_and_share_the_measured_time(self):
+        weights = suite["duration_weights"]()["ordinary-rest"]
+        packages = {f"m/{name}" for name in weights} | {f"m/new/{index}" for index in range(20)}
+        shards = suite["rest_packages"]("m", sorted(packages))
+        self.assertEqual(sorted(package for shard in shards for package in shard), sorted(packages))
+        loads = [step + sum(weights.get(package.removeprefix("m/"), 100) for package in shard)
+                 for step, shard in zip(suite["ORDINARY_REST_STEPS"], shards)]
+        self.assertLess(max(loads) - min(loads), 0.05 * sum(loads))
+        go = suite["WORKFLOW"].parents[2] / "go"
+        self.assertEqual([name for name in weights if not list((go / name).glob("*_test.go"))], [])
+
     def test_concurrent_commands_require_each_owner_and_target(self):
         runner = suite["concurrent"]
         owners = {"m/" + name for name in suite["RACE_PACKAGES"]}
