@@ -1,5 +1,7 @@
 package ops
 
+import "strings"
+
 // Bound verbs other than UI actions (app.rs perform_context and the
 // lane's execute): jump, back, swap, open and copy reach Core or the
 // desktop on the lane; the composing verbs join with the conversation
@@ -124,11 +126,11 @@ func (a *boardApp) perform(action *Action) {
 		if Path(row, "presence") == "offline" && a.offlineResumeRow(id) {
 			return
 		}
-		// A built-in member's terminal fills the board.
 		if a.jumpToTerminal(row) {
 			return
 		}
-		if a.driver == "hosted" {
+		host, _ := Str(Path(row, "pane", "location", "host"))
+		if jumpUsesBoard(a.driver, host) {
 			if target := a.messageTarget(); target != nil {
 				fromActivity := a.tab == TabActivity
 				a.showConversation(*target)
@@ -136,7 +138,7 @@ func (a *boardApp) perform(action *Action) {
 			}
 			return
 		}
-		if reason := hostAdmits(row, a.driver); reason != "" {
+		if _, reason := hostFocusID(row, a.driver); reason != "" {
 			a.say(reason)
 			return
 		}
@@ -236,23 +238,10 @@ func (a *boardApp) rowDestination(action *Action, row *Object) (string, string) 
 	return value, ""
 }
 
-// hostAdmits is overview/actions.rs host: a jump reaches only an active
-// member on this terminal's own host.
-func hostAdmits(row *Object, driver string) string {
-	host, ok := Str(Path(row, "pane", "location", "host"))
-	switch {
-	case ok && host == driver:
-		if Path(row, "presence") != "active" {
-			return "target is offline or stale"
-		}
-		if _, ok := Str(Path(row, "id")); !ok {
-			return "target UUID unavailable"
-		}
-		return ""
-	case host == "herdr":
-		return "Herdr focus is unavailable"
-	}
-	return "binding host unavailable"
+// A Rex board handles other hosts like a standalone board. The member
+// terminal takes precedence over the conversation when available.
+func jumpUsesBoard(driver, host string) bool {
+	return driver == "hosted" || driver == "rex" && host != driver
 }
 
 // jump focuses member's pane on the lane; a popup board closes after a
@@ -274,7 +263,11 @@ func (a *boardApp) jump(member string) {
 		}
 		return func(a *boardApp) {
 			if err != nil {
-				a.say(err.Message)
+				if strings.Contains(err.Message, "the pane is in another Rex session") {
+					a.say("Member in another Rex session. Switch sessions in Rex.")
+				} else {
+					a.say(err.Message)
+				}
 				return
 			}
 			a.say(message)

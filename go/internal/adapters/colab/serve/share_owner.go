@@ -78,6 +78,8 @@ func (h *ShareService) ownerRequest(w http.ResponseWriter, r *http.Request, rest
 				return err
 			})
 		}
+	case len(parts) == 3 && parts[2] == "stage" && r.Method == http.MethodDelete:
+		err = h.change(func() error { return h.pages.Retire(r.Context(), parts[1]) })
 	case len(parts) == 3 && parts[2] == "freeze" && r.Method == http.MethodPost:
 		err = h.change(func() error {
 			revision, err := h.pages.Freeze(r.Context(), parts[1])

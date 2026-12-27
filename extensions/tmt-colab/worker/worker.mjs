@@ -69,6 +69,7 @@ function route(path, method) {
       return { id, op: { GET: 'read', POST: 'publish', DELETE: 'remove' }[method] };
     if (last === undefined && what === 'state' && method === 'GET') return { id, op: 'state' };
     if (last === undefined && what === 'stage' && method === 'POST') return { id, op: 'begin' };
+    if (last === undefined && what === 'stage' && method === 'DELETE') return { id, op: 'retire' };
     if (last === undefined && what === 'freeze' && method === 'POST') return { id, op: 'freeze' };
     if (last === undefined && (what === 'apply' || what === 'shut') && method === 'POST')
       return { id, op: what };
@@ -112,7 +113,7 @@ const signedIn =
   '<!doctype html><html lang="en"><meta charset="utf-8"><title>Signed in · tmt</title>' +
   '<p>You are signed in. Close this tab and go back to the page.</p></html>';
 const recovery = new Set(
-  'pages state freeze read file remove end list settle apply shut'.split(' ')
+  'pages state freeze read file remove retire end list settle apply shut'.split(' ')
 );
 async function request(req, env) {
   if (!configured(env)) return refuse(503, 'UNAVAILABLE');
@@ -148,18 +149,23 @@ async function request(req, env) {
   if (isOwner && req.headers.get('X-Colab-Registration') !== env.REGISTRATION)
     return refuse(409, 'SHARE_REPLACED');
   const r = route(url.pathname, req.method);
+  // Only the index tells a page what holds for the whole service.
+  if (r?.op === 'apply' || r?.op === 'shut') return refuse(404, 'NOT_FOUND');
   if (!r?.op) return !isOwner && req.method === 'GET' ? app(env, url) : refuse(404, 'NOT_FOUND');
   if (!recovery.has(r.op) && env.CLOSED === 'true') return refuse(503, 'SHARE_CLOSED');
-  if (r.op === 'pages' || r.op === 'mac' || r.op === 'close') return index(env, r.op);
+  if (r.op === 'pages' || r.op === 'mac') return index(env, r.op);
+  if (r.op === 'close') return index(env, 'close/person');
   if (r.op === 'settle') {
-    let open;
+    let said;
     try {
-      const said = JSON.parse(new TextDecoder().decode(await body(req, 256, () => {})));
-      open = said.open === true;
+      said = JSON.parse(new TextDecoder().decode(await body(req, 256, () => {})));
     } catch {
       return refuse(400, 'INVALID');
     }
-    return index(env, open ? 'open' : 'apply');
+    if (said?.shut === true) return index(env, 'close');
+    if (said?.open !== true) return index(env, 'apply');
+    if (!Number.isSafeInteger(said.after) || said.after < 0) return refuse(400, 'INVALID');
+    return index(env, 'open/' + said.after);
   }
   if (r.op === 'home') {
     const h = { 'X-Colab-Person': await personHash(env), 'X-Colab-Until': String(guest.until) };
@@ -276,9 +282,12 @@ export class Page {
   get older() {
     return Number(this.env.REGISTRATION) < (this.ctx.storage.kv.get('registration') ?? 0);
   }
-  // Takes over what holds for the whole service, and ends what came in before.
-  apply(op, open) {
+  // Takes over what holds for the whole service, and ends what came in before. What was
+  // decided before the last thing that it heard comes too late.
+  apply(op, open, decision) {
     const { kv } = this.ctx.storage;
+    if (!(decision >= (kv.get('decision') ?? 0))) return refuse(409, 'SHARE_SUPERSEDED');
+    kv.put('decision', decision);
     kv.put('registration', Number(this.env.REGISTRATION));
     if (op === 'shut') kv.put('shut', true);
     else if (open) kv.delete('shut');
@@ -321,7 +330,11 @@ export class Page {
     // One of the two has newer settings than the other.
     if (this.older || entry.settings !== settings(this.env)) return refuse(503, 'UNAVAILABLE');
     if (r.op === 'apply' || r.op === 'shut')
-      return this.apply(r.op, req.headers.get('X-Colab-Open') === '1');
+      return this.apply(
+        r.op,
+        req.headers.get('X-Colab-Open') === '1',
+        Number(req.headers.get('X-Colab-Decision') ?? NaN)
+      );
     const ws = r.op === 'check' && req.headers.get('Upgrade') === 'websocket';
     if (ws) {
       if (
@@ -393,11 +406,12 @@ export class Page {
     if (result.status === 429) return daily();
     if (result.status === 204 && r.op === 'publish')
       this.ctx.storage.kv.put('registration', Number(this.env.REGISTRATION));
-    if (result.status === 204 && r.op === 'remove') {
+    const gone = result.status === 204 && (r.op === 'remove' || r.op === 'retire');
+    if (gone) {
       this.generation++;
       if (db.retired()) this.ctx.storage.kv.delete('balance');
     }
-    if (result.status === 204 && (r.op === 'end' || r.op === 'remove')) close(this.ctx, r.address);
+    if (gone || (result.status === 204 && r.op === 'end')) close(this.ctx, r.address);
     if (result.change || result.commented) send(this, db, r.id, result);
     if (result.object) return download(db, r, result, headers, arg.recheck);
     return response(result);
@@ -419,7 +433,13 @@ export class Page {
     // An earlier alarm will read the committed expiry and reschedule if needed.
     await this.wake(Date.now() + 86400000);
   }
-  async alarm() {
+  // The page keeps more earlier versions than it aims at, so the cleanup starts now.
+  async tidy(result) {
+    if (!result.over) return;
+    this.ctx.storage.kv.delete('cleanup');
+    await this.wake(Date.now());
+  }
+  async alarm(info) {
     const { kv } = this.ctx.storage;
     const now = Date.now();
     this.suspended();
@@ -430,11 +450,20 @@ export class Page {
     const db = new Bridge(this.ctx.storage);
     if (db.live()) {
       if (cleanup <= now) {
-        if (!this.uploading) db.discard();
-        const id = db.rows('SELECT id FROM page')[0][0];
-        const result = db.run(id, 'expire', {});
-        if (result.status !== 204) throw Error('Expiry failed');
-        kv.put('cleanup', now + 86400000);
+        // One bounded step. What it leaves is due at once, also after a restart.
+        let after = now;
+        try {
+          if (!this.uploading) db.discard();
+          const id = db.rows('SELECT id FROM page')[0][0];
+          const result = db.run(id, 'expire', {});
+          if (result.status !== 204) throw Error('Expiry failed');
+          if (!result.more) after = now + 86400000;
+        } catch (error) {
+          // The runtime tries again a few times, and then nobody would.
+          if ((info?.retryCount ?? 0) < 5) throw error;
+          after = now + 3600000;
+        }
+        kv.put('cleanup', after);
       }
       due.push(kv.get('cleanup'));
     } else {

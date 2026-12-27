@@ -115,7 +115,7 @@ function fixture() {
 }
 
 describe('shared version-injection capture', () => {
-  function matrix(pageFloor: 'published' | 'unpublished' | 'placeholder') {
+  function matrix(pageFloor: 'published' | 'unpublished' | 'missing') {
     const f = fixture();
     const current = componentMap();
     const map = {
@@ -125,7 +125,7 @@ describe('shared version-injection capture', () => {
         const requiresCliSha =
           component.name !== 'tmt-page' || pageFloor === 'published'
             ? f.registration
-            : pageFloor === 'placeholder'
+            : pageFloor === 'missing'
               ? '0'.repeat(40)
               : f.context.cut;
         return { ...component, requiresCliSha };
@@ -145,7 +145,7 @@ describe('shared version-injection capture', () => {
     };
   }
 
-  it.each(['published', 'unpublished', 'placeholder'] as const)(
+  it.each(['published', 'unpublished'] as const)(
     'preserves every independent product with a %s Pages floor',
     (floor) => {
       const input = matrix(floor);
@@ -175,8 +175,16 @@ describe('shared version-injection capture', () => {
     }
   );
 
+  it('treats a null Pages registration as a Git error, not an unpublished CLI', () => {
+    const input = matrix('missing');
+    expect(() => captureInjectionDeclarations(input)).toThrow('0'.repeat(40));
+    expect(() => captureDeclaration({ ...input, product: 'page' })).toThrow('0'.repeat(40));
+  });
+
   it('aborts the whole capture for API, metadata, Git or product errors even after a refusal', () => {
-    const input = matrix('placeholder');
+    const input = matrix('unpublished');
+    // Keep the Pages floor tagless so the next product makes the first release lookup.
+    input.git(['tag', '-d', 'v5.0.0-alpha.5']);
     input.products = ['page', ...input.products.filter((product) => product !== 'page')];
     const failure = new Error('minimum-cli-unpublished: simulated API error');
     expect(() =>

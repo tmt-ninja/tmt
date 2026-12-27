@@ -75,6 +75,7 @@ export function proveStaged(input: {
   /** Rehearsal builds that stand in for the unpublished candidate and the CLI that drives it (#8127). */
   rehearsal?: {
     candidate?: { archive: string; manifest: string; bootstrap?: string | null };
+    pageProof?: string;
     driver?: { archive: string; manifest: string };
   };
 }): { previous: string | null };

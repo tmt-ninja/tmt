@@ -5,16 +5,17 @@ package colabcmd
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 
@@ -142,7 +143,7 @@ func TestAPersonSharesAPageAndTakesItHome(t *testing.T) {
 	c.person = func() bool { return true }
 	run("share", "end", id, mcp["id"].(string))
 	refuse("COLAB_SHARE_ADDRESS_UNKNOWN", "share ls "+id, "share", "url", id, mcp["id"].(string))
-	refuse("COLAB_INPUT_INVALID", "Stop sharing", "share", "workspace", "remove", "home")
+	refuse("COLAB_INPUT_INVALID", "tmt page share stop PAGE", "share", "workspace", "remove", "home")
 	if got := run("share", "stop", id); got["stopped"] != true || got["saved"] != nil {
 		t.Fatal(got)
 	}
@@ -194,13 +195,92 @@ func TestAPersonOpensAPageWhoseServiceHasANewFolder(t *testing.T) {
 		t.Fatal(got)
 	}
 	run("block", "insert", id, "--type", "paragraph", "--text", "Mine.")
-	c.json = false
-	c.out.(*bytes.Buffer).Reset()
-	if err := c.local(t.Context(), []string{"share", "workspace", "remove", "home"}); err != nil {
+	remove := []string{"share", "workspace", "remove", "home"}
+	refuse("COLAB_CONFIRMATION_REQUIRED", "in a terminal", remove...)
+	c.person = func() bool { return false }
+	refuse("HUMAN_REQUIRED", "tmt page share workspace remove home", remove...)
+	c.person = func() bool { return true }
+	before, err := shares.Read(c.root)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if text := c.out.(*bytes.Buffer).String(); !strings.Contains(text, "may stay open") || !strings.Contains(text, id) {
+	address := first.Address() + "/" + before.Unconfirmed[0].Remote
+	asked, yes := "", false
+	c.ask = func(question string) (bool, error) { asked = question; return yes, nil }
+	refuse("COLAB_CONFIRMATION_REQUIRED", "Nothing was removed", remove...)
+	for _, want := range []string{id, `"Plan"`, address, "may still be online", "can no longer close them", "does not take this workspace's key"} {
+		if !strings.Contains(asked, want) {
+			t.Errorf("no %q in %s", want, asked)
+		}
+	}
+	yes = true
+	run(remove...)
+	after, err := shares.Read(c.root)
+	if err != nil || len(after.List) != 0 || len(after.Unconfirmed) != 0 || len(after.Left) != 1 {
+		t.Fatal(after, err)
+	}
+	if x := after.Left[0]; x.Address != address || x.Title != "Plan" || x.At.IsZero() || x.Answer == "" {
+		t.Error(x)
+	}
+	run("delete", id, "--yes")
+	c.json = false
+	list := func() string {
+		c.out.(*bytes.Buffer).Reset()
+		if err := c.local(t.Context(), []string{"share", "ls"}); err != nil {
+			t.Fatal(err)
+		}
+		return c.out.(*bytes.Buffer).String()
+	}
+	if text := list(); !strings.Contains(text, "May still be online") || !strings.Contains(text, address) || !strings.Contains(text, "tmt page share forget "+id) {
 		t.Error(text)
+	}
+	c.person = func() bool { return false }
+	refuse("HUMAN_REQUIRED", "tmt page share forget "+id, "share", "forget", id)
+	c.person = func() bool { return true }
+	if err := c.local(t.Context(), []string{"share", "forget", id}); err != nil {
+		t.Fatal(err)
+	}
+	if text := list(); !strings.Contains(text, "No page is shared.") {
+		t.Error(text)
+	}
+}
+
+// The service comes back while the question stands, and can delete its copy.
+func TestAWorkspaceStaysWhenItsServiceAnswersAgain(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("create", "--title", "Plan", "--no-open")["pageId"].(string)
+	folder := filepath.Join(t.TempDir(), "share")
+	service, end := shareServiceIn(t, c.exe, folder, 0)
+	colabRuns(t, c)
+	c.person = func() bool { return true }
+	run("share", "workspace", "add", "home", service.Address(), "--key-file", service.KeyPath())
+	run("share", "start", id, "--yes")
+	port, err := strconv.Atoi(service.Address()[strings.LastIndex(service.Address(), ":")+1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	end()
+	run("share", "stop", id, "--keep-local", "--yes")
+	asked := 0
+	c.ask = func(string) (bool, error) {
+		asked++
+		shareServiceIn(t, c.exe, folder, port)
+		return true, nil
+	}
+	remove := []string{"share", "workspace", "remove", "home"}
+	for range 2 { // the second time it answers before anything is asked
+		err := c.local(t.Context(), remove)
+		if err == nil {
+			t.Fatal("it is gone")
+		}
+		if _, text := c.refusal(remove, err); !strings.Contains(text, "its service answers") || !strings.Contains(text, id) || asked != 1 {
+			t.Fatal(asked, text)
+		}
+	}
+	run("share", "stop", id)
+	run(remove...)
+	if list, err := shares.Read(c.root); err != nil || len(list.List)+len(list.Left) != 0 {
+		t.Fatal(list, err)
 	}
 }
 
@@ -252,7 +332,7 @@ func TestAPersonHearsWhenTheEndOfASharingIsNotConfirmed(t *testing.T) {
 	} else if code, text := c.refusal(stop, err); code != "COLAB_SHARE_UNREACHABLE" || strings.Contains(text, "--keep-local") {
 		t.Error(code, text)
 	} else {
-		has(text, "open here already", "the workspace home, at "+service.Address(), "tmt page share workspace remove home")
+		has(text, "open here already", "the workspace home, at "+service.Address(), "the page stays on the list", "tmt page share workspace remove home")
 	}
 
 	port, err := strconv.Atoi(service.Address()[strings.LastIndex(service.Address(), ":")+1:])
@@ -288,7 +368,16 @@ func TestAPersonHearsWhenTheEndOfASharingIsNotConfirmed(t *testing.T) {
 	has(say("share", "ls"), "No page is shared.")
 	run("share", "start", one, "--yes")
 	end()
-	run("share", "stop", one, "--keep-local", "--yes")
+	closed := shares.Page{ID: one, Workspace: "home", Remote: newID(), State: shares.AtHome}
+	_, err = shares.Change(t.Context(), c.root, func(w *shares.Workspaces) error { w.Unconfirmed = append(w.Unconfirmed, closed); return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	has(say("share", "stop", one, "--keep-local", "--yes"), "it is not known whether the sharing has ended", "Another online copy of this page is not deleted yet")
+	_, err = shares.Change(t.Context(), c.root, func(w *shares.Workspaces) error { w.Confirm(closed); return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
 	other, _ := shareServiceAt(t, c.exe, 0)
 	run("share", "workspace", "add", "club", other.Address(), "--key-file", other.KeyPath())
 	run("share", "start", one, "--workspace", "club", "--yes")
@@ -301,9 +390,14 @@ func TestAPersonHearsWhenTheEndOfASharingIsNotConfirmed(t *testing.T) {
 	has(c.out.(*bytes.Buffer).String(), "Mine.")
 	run("delete", one, "--yes")
 	has(say("share", "ls", one), "did not say that it ended")
-	if got := run("share", "workspace", "remove", "home"); !slices.Equal(got["unconfirmed"].([]any), []any{one}) {
-		t.Error(got)
+	remove := []string{"share", "workspace", "remove", "home"}
+	if err := c.local(t.Context(), remove); err == nil {
+		t.Error("the workspace of a copy that may be there is gone")
+	} else {
+		_, text := c.refusal(remove, err)
+		has(text, "Nothing was removed", one, "may still be online")
 	}
+	has(say("share", "ls", one), "did not say that it ended")
 }
 
 func TestTheListSaysThatAStartIsAtWork(t *testing.T) {
@@ -320,6 +414,17 @@ func TestTheListSaysThatAStartIsAtWork(t *testing.T) {
 	arrived, goOn := make(chan struct{}, 1), make(chan struct{})
 	release := sync.OnceFunc(func() { close(goOn) })
 	forward := httputil.NewSingleHostReverseProxy(target)
+	var another atomic.Bool
+	forward.ModifyResponse = func(r *http.Response) error {
+		if r.Request.URL.Path != "/owner/pages" || !another.Load() {
+			return nil
+		}
+		raw, err := io.ReadAll(r.Body)
+		raw = bytes.Replace(raw, []byte(`"addresses":[`), []byte(`"addresses":[{"id":"an\u001bID","kind":"mcp\n","name":"Kim\u202e \u001bR"},`), 1)
+		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(raw)), int64(len(raw))
+		r.Header.Set("Content-Length", strconv.Itoa(len(raw)))
+		return err
+	}
 	way := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && strings.Count(r.URL.Path, "/") == 3 { // the page itself
 			arrived <- struct{}{}
@@ -362,6 +467,10 @@ func TestTheListSaysThatAStartIsAtWork(t *testing.T) {
 	}
 	if text := list(); strings.Contains(text, "now;") || !strings.Contains(text, "edit") {
 		t.Error(text)
+	}
+	another.Store(true)
+	if text := list(); !strings.Contains(text, "\n  an ID  view  mcp  Kim R\n") {
+		t.Errorf("a name is not shown as a title is: %q", text)
 	}
 }
 

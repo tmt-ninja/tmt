@@ -100,7 +100,19 @@ export class Bridge {
         this.clear();
     });
   }
+  // A page of an earlier build gets the present tables, in one step. That happens
+  // once and depends on what the page keeps, so it does not count as this turn's.
+  upgrade(page) {
+    if (!this.has('page')) return;
+    if (this.rows("SELECT 1 FROM sqlite_schema WHERE name='version_person'").length) return;
+    const { read, written } = this;
+    this.storage.transactionSync(() => {
+      if (program()(this, page, 'upgrade', {}).status !== 204) throw Error('Upgrade failed');
+    });
+    Object.assign(this, { read, written });
+  }
   run(page, op, input) {
+    this.upgrade(page);
     let result;
     const abort = {};
     try {
@@ -124,7 +136,7 @@ export class Bridge {
   perform(page, op, input) {
     const call = program();
     const conflict = { status: 409, body: '{"code":"SHARE_EXISTS"}' };
-    if (op === 'remove') {
+    if (op === 'remove' || op === 'retire') {
       const result = call(this, page, op, input);
       if (result.status !== 204) return result;
       this.storage.kv.delete('sharedBy');

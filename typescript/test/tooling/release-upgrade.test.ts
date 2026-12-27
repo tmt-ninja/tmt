@@ -71,6 +71,22 @@ describe('extension verifier options', () => {
       '--page-store requires Pages'
     );
   });
+  it('requires all first Pages proof inputs together', () => {
+    const page = [...base];
+    page[1] = 'page';
+    const args = [
+      ...page,
+      '--page-store',
+      '--predecessor-cli',
+      'old',
+      '--predecessor-manifest',
+      'manifest',
+    ];
+    expect(() => extensionUpgradeOptions(args)).toThrow('replacement proof');
+    expect(() =>
+      extensionUpgradeOptions([...page, '--page-store', '--page-proof', 'proof'])
+    ).toThrow('replacement proof');
+  });
   it.each(['previous-product', 'previous-driver-archive', 'previous-driver-manifest'])(
     'refuses the retired --%s replacement option',
     (option) => {
@@ -488,7 +504,14 @@ describe('fetchUpgrade and proveStaged', () => {
   };
   const prove = (
     directory: string,
-    input: { product: string; tag: string; target?: string; skill?: string; sourceRoot?: string }
+    input: {
+      product: string;
+      tag: string;
+      target?: string;
+      skill?: string;
+      sourceRoot?: string;
+      rehearsal?: { pageProof: string };
+    }
   ) => {
     const calls: { script: string; args: string[] }[] = [];
     const result = proveStaged({
@@ -1493,12 +1516,17 @@ describe('fetchUpgrade and proveStaged', () => {
       driver: drivers[1].tag_name,
       previousDriver: drivers[0].tag_name,
     });
+    expect(() => prove(directory, { product, tag })).toThrow(
+      'First Pages release needs its signed archive proof'
+    );
     for (const target of TARGETS) {
-      const { calls } = prove(directory, { product, tag, target });
+      const pageProof = path.join(directory, target, 'rehearsal-build', 'page-upgrade');
+      const { calls } = prove(directory, { product, tag, target, rehearsal: { pageProof } });
       expect(calls).toHaveLength(1);
       expect(extensionUpgradeOptions(calls[0].args)).toMatchObject({
         product,
         'page-store': true,
+        'page-proof': pageProof,
         'previous-archive': path.join(directory, target, 'previous', `tmt-colab-${target}.tar.gz`),
         'predecessor-cli': path.join(
           directory,
@@ -1509,6 +1537,10 @@ describe('fetchUpgrade and proveStaged', () => {
         archive: path.join(directory, target, 'candidate', `tmt-page-${target}.tar.gz`),
       });
     }
+    expect(assessUpgrade({ plan, hasFileAt: () => true }).outcome).toBe('proved');
+    expect(() =>
+      assessUpgrade({ plan, hasFileAt: (file) => file !== 'go/scripts/page-upgrade.go' })
+    ).toThrow('First Pages release requires the replacement proof');
     const empty = { ...plan, previous: null };
     expect(() => assessUpgrade({ plan: empty, hasFileAt: () => true })).toThrow(
       'missing release history'

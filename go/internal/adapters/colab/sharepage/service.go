@@ -291,6 +291,23 @@ func (s *Service) Remove(ctx context.Context, id string) error {
 	return nil
 }
 
+// Retire sees to it that a page which was never published never comes. One that
+// came, also one that is frozen, has to be read first and is refused.
+func (s *Service) Retire(ctx context.Context, id string) error {
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	at, err := s.store.Standing(ctx, id)
+	switch {
+	case err != nil:
+		return err
+	case at.State == colabpage.None, at.State == colabpage.Staged:
+		return s.store.Delete(ctx, id)
+	case at.State == colabpage.Retired:
+		return nil
+	}
+	return ErrOpen
+}
+
 // Address finds the open address of a page that has this secret. Whatever is
 // wrong with them, the answer is pageops.ErrEnded.
 func (s *Service) Address(ctx context.Context, page, secret, kind string) (colabpage.Address, error) {

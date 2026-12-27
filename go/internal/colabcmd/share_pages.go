@@ -24,6 +24,7 @@ func init() {
 		"share url PAGE ADDRESS [--json]",
 		"share end PAGE ADDRESS [--json]",
 		"share stop PAGE [--keep-local [--yes]] [--json]",
+		"share forget PAGE [--json]",
 		"share hosted deploy NAME --host HOST --worker DIR [--app-dir DIR] [--new-key] [--dry-run] [--json]",
 		"share hosted access NAME",
 		"share hosted home NAME",
@@ -51,6 +52,8 @@ func (c *command) shareService(ctx context.Context, args []string) (known bool, 
 		return true, c.shareWorkspace(ctx, args)
 	case "ls", "list":
 		return true, c.sharedPages(ctx, args)
+	case "forget":
+		return true, c.forgetLeft(ctx, args)
 	case "start", "address", "url", "end", "stop":
 		return true, c.sharePage(ctx, verb, args)
 	}
@@ -125,11 +128,11 @@ func (c *command) askSharing(ctx context.Context, id, operation string, payload 
 }
 
 // sharedPageID also finds a page that is deleted here, as long as an earlier
-// share of it may be open.
+// share of it may be open, or a copy of it online.
 func (c *command) sharedPageID(ctx context.Context, selector string) (string, error) {
 	id, err := c.pageID(ctx, selector)
 	if err != nil {
-		if list, unread := shares.Read(c.root); unread == nil && len(list.Earlier(selector)) > 0 {
+		if list, unread := shares.Read(c.root); unread == nil && len(list.Earlier(selector))+len(list.LeftOf(selector)) > 0 {
 			return selector, nil
 		}
 	}
@@ -149,7 +152,7 @@ func (c *command) earlierRefused(id string, err error) error {
 		return err
 	}
 	w, _ := c.workspaceOf(id, "")
-	return says(refused, "The page is open here already, but its earlier sharing was not ended: the share service of the workspace %s, at %s, does not answer or is another one, so an old address may still show the copy there. Start that service, then run the command again. If it is gone for good, tmt page share workspace remove %s takes the entry away.", w.Name, w.Address, w.Name)
+	return says(refused, "The page is open here already, but its earlier sharing was not ended: the share service of the workspace %s, at %s, does not answer or is another one, so an old address may still show the copy there. Start that service, then run the command again. Until it says that the copy is gone, the page stays on the list. If the service is gone for good, tmt page share %s remove %s shows what may stay online, and asks.", w.Name, w.Address, map[bool]string{true: "hosted", false: "workspace"}[w.Hosted], w.Name)
 }
 
 // workspaceOf is where a page is shared, or else the named or default workspace.
@@ -266,10 +269,18 @@ func (c *command) sharePage(ctx context.Context, verb string, args []string) err
 		return c.earlierRefused(id, err)
 	}
 	if keep && out.Unconfirmed {
-		return c.say(object{"pageId": id, "keptLocal": true, "stopped": false, "unconfirmed": true},
-			"The page is open here again, with the text from before it was shared. Its share service could not be reached at its address, so it is not known whether the sharing has ended: an old address may still show the copy that is there. When the service runs there again, end the sharing with: tmt page share stop %s", id)
+		result, text := object{"pageId": id, "keptLocal": true, "stopped": false, "unconfirmed": true},
+			"The page is open here again, with the text from before it was shared. Its share service could not be reached at its address, so it is not known whether the sharing has ended: an old address may still show the copy that is there. When the service runs there again, end the sharing with: tmt page share stop "+id
+		if out.Undeleted {
+			result["undeleted"] = true
+			text += "\nAnother online copy of this page is not deleted yet. Nobody can open that one any more. The same command deletes it."
+		}
+		return c.say(result, "%s", text)
 	}
 	if out.Undeleted && out.Earlier {
+		if out.Unconfirmed {
+			return c.say(object{"pageId": id, "stopped": false, "undeleted": true, "unconfirmed": true}, "%s", notDeleted+id+notEnded+id)
+		}
 		return c.say(object{"pageId": id, "stopped": true, "undeleted": true}, "%s", notDeleted+id)
 	}
 	if out.Earlier {
@@ -291,16 +302,23 @@ func (c *command) sharePage(ctx context.Context, verb string, args []string) err
 	}
 	if out.Undeleted {
 		result["undeleted"] = true
-		text += "\n" + notDeleted + id
+		text += "\n"
+		if !keep {
+			text += "Saved here. "
+		}
+		text += notDeleted + id
 	}
 	if out.Unconfirmed {
 		result["unconfirmed"] = true
-		text += "\nAn earlier sharing of this page did not end: its service did not confirm it, so an old address may still show the copy there. When that service runs, end it with: tmt page share stop " + id
+		text += notEnded + id
 	}
 	return c.say(result, "%s", text)
 }
 
-const notDeleted = "Saved here. The online copy is not deleted yet. Nobody can open it any more. To delete it, run: tmt page share stop "
+const (
+	notDeleted = "The online copy is not deleted yet. Nobody can open it any more. To delete it, run: tmt page share stop "
+	notEnded   = "\nAn earlier sharing of this page did not end: its service did not confirm it, so an old address may still show the copy there. When that service runs, end it with: tmt page share stop "
+)
 
 // keepLocal gives up the shared text of a page whose service is gone. It is not
 // done when the person says no.
@@ -459,6 +477,11 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 				ids = append(ids, p.ID)
 			}
 		}
+		for _, x := range list.Left {
+			if !slices.Contains(ids, x.Page) {
+				ids = append(ids, x.Page)
+			}
+		}
 	case len(args) == 1 && !strings.HasPrefix(args[0], "-"):
 		id, err := c.sharedPageID(ctx, args[0])
 		if err != nil {
@@ -475,8 +498,9 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 			undeleted = undeleted || p.State == shares.AtHome
 			unconfirmed = unconfirmed || p.State != shares.AtHome
 		}
+		left := list.LeftOf(id)
 		var out sharing
-		if _, err := list.Page(id); err == nil || !unconfirmed && !undeleted { // else it may be deleted here
+		if _, err := list.Page(id); err == nil || !unconfirmed && !undeleted && len(left) == 0 { // else it may be deleted here
 			if out, err = c.askSharing(ctx, id, "share.read", object{}); err != nil {
 				return err
 			}
@@ -491,6 +515,9 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 		}
 		if undeleted {
 			row["undeleted"] = true
+		}
+		if len(left) > 0 {
+			row["mayBeOnline"] = left
 		}
 		rows = append(rows, row)
 		if c.json {
@@ -510,7 +537,7 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 			}
 			fmt.Fprintf(c.out, "%s  %s%s\n", id, s.Workspace, state)
 			for _, a := range s.Addresses {
-				fmt.Fprintf(c.out, "  %s  %s  %s  %s\n", a.ID, a.Right, a.Client, a.Name)
+				fmt.Fprintf(c.out, "  %s  %s  %s  %s\n", displayTitle(a.ID), a.Right, displayTitle(a.Client), displayTitle(a.Name))
 			}
 		}
 		if undeleted {
@@ -518,6 +545,9 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 		}
 		if unconfirmed {
 			fmt.Fprintf(c.out, "  An earlier sharing may still be open: its service did not say that it ended. When the page is not shared, tmt page share stop %s ends it.\n", id)
+		}
+		for _, x := range left {
+			fmt.Fprintf(c.out, "  May still be online: %s, %s\n    From the workspace %s, removed %s. Its service last: %s. TMT cannot close it. tmt page share forget %s clears this note.\n", named(x), x.Address, x.Workspace, x.At.Local().Format("2006-01-02 15:04"), x.Answer, id)
 		}
 	}
 	if c.json {
@@ -560,24 +590,33 @@ func (c *command) shareWorkspace(ctx context.Context, args []string) error {
 		if verb == "default" {
 			return c.changeWorkspaces(ctx, func(w *shares.Workspaces) error { return w.SetDefault(name) })
 		}
-		var open []string // pages whose earlier sharing nobody here can end any more
-		list, err := shares.Change(ctx, c.root, func(w *shares.Workspaces) error {
-			for _, p := range w.Unconfirmed {
-				if p.Workspace == name && !slices.Contains(open, p.ID) {
-					open = append(open, p.ID)
-				}
-			}
-			if slices.ContainsFunc(w.List, func(x shares.Workspace) bool { return x.Name == name && x.Hosted }) {
-				return errHostedWorkspace
-			}
-			return w.Remove(name)
-		})
+		list, err := shares.Read(c.root)
 		if err != nil {
-			return workspaceRefusal(err)
+			return err
 		}
-		return c.printWorkspaces(list, open...)
+		i := slices.IndexFunc(list.List, func(x shares.Workspace) bool { return x.Name == name })
+		if i < 0 {
+			return workspaceRefusal(shares.ErrUnknown)
+		}
+		if list.List[i].Hosted {
+			return workspaceRefusal(errHostedWorkspace)
+		}
+		left, err := c.leaveCopies(ctx, list.List[i], func() error { return list.List[i].Reach(ctx) })
+		if err != nil {
+			return err
+		}
+		return c.changeWorkspaces(ctx, func(w *shares.Workspaces) error { return removeWorkspace(w, name, left...) })
 	}
 	return errInputInvalid
+}
+
+// removeWorkspace names the pages that keep a workspace here.
+func removeWorkspace(w *shares.Workspaces, name string, left ...shares.Left) error {
+	err := w.Remove(name, left...)
+	if errors.Is(err, shares.ErrInUse) {
+		return says(errors.Join(errInputInvalid, err), "The workspace was not removed: its service has these pages, or may still have a copy of them, and its key is needed to delete that: %s. While the service runs, tmt page share stop PAGE ends each. If it is gone for good, tmt page share stop PAGE --keep-local opens the page here, and then this command asks about the copy.", strings.Join(w.Uses(name), ", "))
+	}
+	return err
 }
 
 func (c *command) addWorkspace(ctx context.Context, args []string) error {
@@ -624,9 +663,8 @@ func (c *command) changeWorkspaces(ctx context.Context, change func(*shares.Work
 	return c.printWorkspaces(list)
 }
 
-// printWorkspaces never shows a key. unconfirmed are pages that a removed
-// workspace may still show.
-func (c *command) printWorkspaces(list shares.Workspaces, unconfirmed ...string) error {
+// printWorkspaces never shows a key.
+func (c *command) printWorkspaces(list shares.Workspaces) error {
 	rows := []object{}
 	for _, w := range list.List {
 		rows = append(rows, object{"name": w.Name, "address": w.Address, "default": w.Name == list.Default})
@@ -635,16 +673,7 @@ func (c *command) printWorkspaces(list shares.Workspaces, unconfirmed ...string)
 		}
 	}
 	if c.json {
-		out := object{"workspaces": rows}
-		if len(unconfirmed) > 0 {
-			out["unconfirmed"] = unconfirmed
-		}
-		return c.print(out)
-	}
-	if len(unconfirmed) > 0 {
-		if _, err := fmt.Fprintf(c.out, "The workspace is removed. Its service never said that the sharing of these pages has ended, so their old addresses may stay open, and it can no longer be ended from here: %s\n", strings.Join(unconfirmed, ", ")); err != nil {
-			return err
-		}
+		return c.print(object{"workspaces": rows})
 	}
 	if len(rows) == 0 {
 		_, err := fmt.Fprintln(c.out, "There are no share workspaces yet. Add one with tmt page share workspace add NAME ADDRESS --key-file FILE.")
@@ -676,7 +705,6 @@ func workspaceRefusal(err error) error {
 		shares.ErrAddress:  "The workspace was not added: for now a share service runs on this computer only. Give its address with the port, such as http://127.0.0.1:7420.",
 		shares.ErrKey:      "The workspace was not added: this is not the owner key of a share service. Use the key file that the service made at its first start.",
 		shares.ErrTaken:    "The workspace was not added: another one has this name. Choose another name, or remove that one first.",
-		shares.ErrInUse:    "The workspace was not removed: a page is still shared there, and its key is needed to stop that. Stop sharing the page first.",
 		shares.ErrUnknown:  "There is no share workspace with this name, so nothing was changed. tmt page share workspace ls lists them.",
 	} {
 		if errors.Is(err, cause) {

@@ -427,6 +427,29 @@ func TestWorkNumberOperandsAndOutput(t *testing.T) {
 	}
 }
 
+func TestATerminalShowsATitleOnOneLine(t *testing.T) {
+	c, run := testLocalCommand(t)
+	const title = "Plan\u202e \x1b[2J\nB"
+	id := run("create", "--title", title, "--no-open")["pageId"].(string)
+	child := run("subpage", "create", id, "--title", "Part")["childPage"].(string)
+	run("title", child, title, "--expected-revision", run("read", child)["revision"].(string))
+	if got := run("show", id)["page"].(object)["title"]; got != title {
+		t.Fatalf("the stored title is another one: %q", got)
+	}
+	c.json = false
+	for want, args := range map[string][]string{
+		" Plan [2J B todo\n":                 {"show", id},
+		"Plan [2J B  in-progress (0/1 done)": {"subpage", "ls", id},
+	} {
+		var human bytes.Buffer
+		c.out = &human
+		err := c.local(t.Context(), args)
+		if text := human.String(); err != nil || !strings.Contains(text, want) || strings.ContainsAny(text, "\u202e\x1b") || strings.Count(text, "[2J B") != strings.Count(text, "\n") {
+			t.Errorf("%v: %q %v", args, text, err)
+		}
+	}
+}
+
 func testLocalCommand(t *testing.T) (*command, func(...string) object) {
 	t.Helper()
 	root, err := os.MkdirTemp("", "cd-")

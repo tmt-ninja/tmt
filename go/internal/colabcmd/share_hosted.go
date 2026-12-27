@@ -28,12 +28,16 @@ type hosting struct {
 	// answers asks the service with its key, and refuses asks as a guest.
 	answers func(context.Context, shares.Workspace) error
 	refuses func(context.Context, shares.Workspace) (bool, error)
+	// opened asks with the key whether the service is open.
+	opened func(context.Context, shares.Workspace) error
 	// fenced asks as a stranger, and enters as this computer, for the value of
 	// the last upload.
 	fenced func(context.Context, shares.Workspace) error
 	enters func(ctx context.Context, w shares.Workspace, proof string) error
-	// applies has every page take over a change, and returns those that did not.
-	applies func(ctx context.Context, w shares.Workspace, open bool) ([]string, error)
+	// decided asks for the number of the last decision there. applies has every page
+	// take over a change, and returns those that did not.
+	decided func(context.Context, shares.Workspace) (uint64, error)
+	applies func(context.Context, shares.Workspace, shares.Decision) ([]string, error)
 	// others are the pages there that this computer did not share, and home takes
 	// one of them home.
 	others func(context.Context, shares.Workspace, shares.Workspaces) ([]shares.Online, error)
@@ -44,8 +48,12 @@ type hosting struct {
 
 var cloudflare = hosting{sharehost.Installed, func(ctx context.Context, w shares.Workspace) error { return w.Reach(ctx) },
 	func(ctx context.Context, w shares.Workspace) (bool, error) { return w.GuestsRefused(ctx) },
+	func(ctx context.Context, w shares.Workspace) error { return w.Opened(ctx) },
 	func(ctx context.Context, w shares.Workspace) error { return w.Fenced(ctx) }, func(ctx context.Context, w shares.Workspace, proof string) error { return w.Enters(ctx, proof) },
-	func(ctx context.Context, w shares.Workspace, open bool) ([]string, error) { return w.Apply(ctx, open) },
+	func(ctx context.Context, w shares.Workspace) (uint64, error) { return w.Decided(ctx) },
+	func(ctx context.Context, w shares.Workspace, d shares.Decision) ([]string, error) {
+		return w.Apply(ctx, d)
+	},
 	func(ctx context.Context, w shares.Workspace, list shares.Workspaces) ([]shares.Online, error) {
 		return w.Others(ctx, list)
 	}, takesHome, 2 * time.Second, 90 * time.Second}
@@ -138,7 +146,7 @@ func (c *command) hosted(ctx context.Context, args []string) error {
 	case "home":
 		return c.homeHosted(ctx, w)
 	case "remove":
-		return c.removeHosted(ctx, w, list.Uses(w.Name), dir)
+		return c.removeHosted(ctx, w, list.Active(w.Name), dir)
 	}
 	return c.closeHosted(ctx, in, w, dir)
 }
@@ -278,7 +286,7 @@ func (c *command) deployHosted(ctx context.Context, in hostedAsk, w shares.Works
 				key = x.Key
 			} else if in.newKey && x.Next == "" {
 				x.Next = shares.NewKey()
-				x.Raise(time.Now())
+				x.Raise(time.Now(), now.Registration)
 			}
 			if x.Next != "" {
 				key = x.Next
@@ -300,12 +308,12 @@ func (c *command) deployHosted(ctx context.Context, in hostedAsk, w shares.Works
 	if _, err = shares.Change(ctx, c.root, func(list *shares.Workspaces) error {
 		return list.Hosting(w.Name, func(x *shares.Workspace) {
 			x.Key, x.Next, x.Unmade = w.Key, "", false
-			x.Registration, x.Raised = w.Registration, 0
+			x.Took(w.Registration)
 		})
 	}); err != nil {
 		return err
 	}
-	if err = c.applied(ctx, w, false); err != nil {
+	if err = c.applied(ctx, w, shares.Decision{}); err != nil {
 		return err
 	}
 	return c.say(object{"workspace": w.Name, "host": site.Host, "state": hostedState(shares.Workspace{Closed: w.Closed})},
@@ -313,9 +321,10 @@ func (c *command) deployHosted(ctx context.Context, in hostedAsk, w shares.Works
 }
 
 // holds tells that the service listens to w, or that there is none. A change that
-// was cut off here may have reached it.
+// was cut off here may have reached it, also after a later one: whoever takes the
+// service over has a higher number.
 func holds(w shares.Workspace, now sharehost.Standing) bool {
-	return !now.Served || now.Registration == w.Registration || now.Registration == w.Raised
+	return !now.Served || now.Registration <= w.Registration || now.Registration == w.Raised
 }
 
 // takeOver asks before this computer takes the place of another one. Nothing
@@ -458,7 +467,7 @@ func (c *command) accessHosted(ctx context.Context, w shares.Workspace, dir stri
 		}
 	}
 	if !first {
-		if err = c.raise(ctx, &w); err != nil {
+		if err = c.raise(ctx, &w, now); err != nil {
 			return err
 		}
 	}
@@ -491,7 +500,7 @@ func (c *command) accessHosted(ctx context.Context, w shares.Workspace, dir stri
 		return list.Hosting(w.Name, func(x *shares.Workspace) {
 			x.Access = &next
 			if !first {
-				x.Registration, x.Raised = w.Registration, 0
+				x.Took(w.Registration)
 			}
 			if w.Takes {
 				x.Unmade, x.Takes = false, false
@@ -501,7 +510,7 @@ func (c *command) accessHosted(ctx context.Context, w shares.Workspace, dir stri
 		return err
 	}
 	if !first {
-		if err = c.applied(ctx, w, false); err != nil {
+		if err = c.applied(ctx, w, shares.Decision{}); err != nil {
 			return err
 		}
 		if w.Takes {
@@ -520,23 +529,30 @@ Then run its tmt page share hosted deploy command again, which puts the share se
 
 // raise keeps the number of a change before Cloudflare hears of it. From here on
 // w speaks with that number.
-func (c *command) raise(ctx context.Context, w *shares.Workspace) error {
+func (c *command) raise(ctx context.Context, w *shares.Workspace, now sharehost.Standing) error {
 	_, err := shares.Change(ctx, c.root, func(list *shares.Workspaces) error {
-		return list.Hosting(w.Name, func(x *shares.Workspace) { w.Registration = x.Raise(time.Now()) })
+		return list.Hosting(w.Name, func(x *shares.Workspace) { w.Registration = x.Raise(time.Now(), now.Registration) })
 	})
 	return err
 }
 
-// applied waits until every page has taken over what was deployed.
-func (c *command) applied(ctx context.Context, w shares.Workspace, open bool) error {
-	pending := 0
+// applied waits until every page has taken over what was deployed or decided. What a
+// later decision overtook is not asked for again.
+func (c *command) applied(ctx context.Context, w shares.Workspace, d shares.Decision) error {
+	pending, later := 0, false
 	if err := c.until(ctx, func() error {
-		list, err := cloudflare.applies(ctx, w, open)
+		list, err := cloudflare.applies(ctx, w, d)
+		var refused *shares.Refused
+		if later = errors.As(err, &refused) && refused.Code == shares.Superseded; later {
+			return nil
+		}
 		if pending = len(list); err == nil && pending > 0 {
 			err = errHostedUnconfirmed
 		}
 		return err
-	}); err != nil && pending > 0 {
+	}); later {
+		return errOvertaken
+	} else if err != nil && pending > 0 {
 		return says(errors.Join(errHostedUnconfirmed, err), "The change is at https://%s, but %d of its pages did not confirm it yet. Run the same command again: it asks them again.", w.Host(), pending)
 	} else if err != nil {
 		return says(errors.Join(errHostedUnconfirmed, err), "The change is at https://%s, but whether every page has it was not confirmed. Run the same command again. (%v)", w.Host(), err)
@@ -560,6 +576,9 @@ func (c *command) until(ctx context.Context, done func() error) error {
 }
 
 var errHostedUnconfirmed = errors.New("COLAB_SHARE_HOSTED_UNCONFIRMED")
+
+// errOvertaken: another decision about the service came after this one.
+var errOvertaken = errors.New("a later decision about the service stands")
 
 // closeHosted shuts the service down for guests, or opens it again. It says so
 // only after a guest was refused by the service itself, or not any more.
@@ -597,26 +616,45 @@ func (c *command) closeHosted(ctx context.Context, in hostedAsk, w shares.Worksp
 	if !holds(w, now) {
 		return replaced(w)
 	}
-	if err = c.raise(ctx, &w); err != nil {
+	decision := shares.Decision{Shut: shut, Open: !shut}
+	if !shut {
+		// Whatever is decided from here on stands, however long this takes. It is asked
+		// once: a later answer could count what was decided since the first question.
+		at := w
+		at.Registration = now.Registration
+		if decision.After, err = cloudflare.decided(ctx, at); err != nil {
+			return says(errors.Join(errHostedUnconfirmed, err), "Nothing was changed: the service at https://%[1]s did not say whether it was closed since. Run the command again. If that does not help, run tmt page share hosted close %[2]s and then this one. (%[3]v)", site.Host, w.Name, err)
+		}
+	}
+	if err = c.raise(ctx, &w, now); err != nil {
 		return err
 	}
 	site.Registration = w.Registration
-	keep := func(done bool) error {
+	// Kept first when it shuts down: a later deployment never opens it by mistake.
+	if shut {
+		if _, err = shares.Change(ctx, c.root, func(list *shares.Workspaces) error {
+			return list.Hosting(w.Name, func(x *shares.Workspace) { x.Closed = true })
+		}); err != nil {
+			return err
+		}
+	}
+	// done keeps what the service answered to, unless something later has begun here.
+	done := func(opened bool) error {
+		last := false
 		_, err := shares.Change(ctx, c.root, func(list *shares.Workspaces) error {
 			return list.Hosting(w.Name, func(x *shares.Workspace) {
-				x.Closed = shut
-				if done {
-					x.Registration, x.Raised = w.Registration, 0
+				if last = x.Took(w.Registration); last && opened {
+					x.Closed = false
 				}
 			})
 		})
+		if err == nil && !last {
+			err = errOvertaken
+		}
 		return err
 	}
-	// Kept first when it shuts down: a later deployment never opens it by mistake.
-	if shut {
-		if err = keep(false); err != nil {
-			return err
-		}
+	overtaken := func() error {
+		return says(errors.Join(errInputInvalid, errOvertaken), "Not opened: https://%s was closed again while this ran, or something else changed there, and that stands. To open it, run tmt page share hosted open %s again.", site.Host, w.Name)
 	}
 	if err = tool.Deploy(ctx, dir, site, nil); err != nil {
 		return unconfirmedClose(shut, site, hostedRefusal(err))
@@ -631,16 +669,30 @@ func (c *command) closeHosted(ctx context.Context, in hostedAsk, w shares.Worksp
 		return unconfirmedClose(shut, site, err)
 	}
 	// Also what a person closed there opens again, and nothing else opens it.
-	if err = c.applied(ctx, w, !shut); err != nil && shut {
+	if err = c.applied(ctx, w, decision); err != nil && shut {
+		return unconfirmedClose(shut, site, err)
+	} else if errors.Is(err, errOvertaken) {
+		if err = done(false); err != nil && !errors.Is(err, errOvertaken) {
+			return err
+		}
+		return overtaken()
+	} else if err != nil {
+		return err
+	}
+	if !shut {
+		if err = c.until(ctx, func() error { return cloudflare.opened(ctx, w) }); err != nil {
+			return unconfirmedClose(shut, site, err)
+		}
+	}
+	if err = done(!shut); errors.Is(err, errOvertaken) && !shut {
+		return overtaken()
+	} else if errors.Is(err, errOvertaken) {
 		return unconfirmedClose(shut, site, err)
 	} else if err != nil {
 		return err
 	}
-	if err = keep(true); err != nil {
-		return err
-	}
 	if !shut {
-		return c.say(object{"workspace": w.Name, "state": "open"}, "Open again: the addresses at https://%s work as before.", site.Host)
+		return c.say(object{"workspace": w.Name, "state": "open"}, "Open again: the service at https://%s says so itself. Its pages open after a sign-in, as before.", site.Host)
 	}
 	return c.say(object{"workspace": w.Name, "state": "shut down"}, "Shut down: https://%s refuses every guest now, and takes no page. Its pages are still there. tmt page share stop PAGE takes one home, and tmt page share hosted open %s opens it again.", site.Host, w.Name)
 }
@@ -656,13 +708,13 @@ func unconfirmedClose(shut bool, site sharehost.Site, err error) error {
 // and cannot delete it. It always asks.
 func (c *command) removeHosted(ctx context.Context, w shares.Workspace, uses []string, dir string) error {
 	if len(uses) > 0 {
-		return says(errInputInvalid, "Nothing was removed: these pages are shared there, or may still be: %s. Take each home first with tmt page share stop PAGE.", strings.Join(uses, ", "))
+		return says(errInputInvalid, "Nothing was removed: these pages are shared there: %s. Take each home first with tmt page share stop PAGE.", strings.Join(uses, ", "))
 	}
 	if c.reads == nil {
 		return says(errConfirm, "Nothing was removed. This cannot be undone, so it asks for the name of the workspace: run it in a terminal, without --json.")
 	}
 	site := siteOf(w)
-	question := "https://%s does not answer. If you deleted the Worker %s in Cloudflare's dashboard, this forgets the workspace and its key here, for good. Type its name, %s, to go on: "
+	question := "https://%s does not answer, which does not prove that it is gone. Only if you deleted the Worker %s in Cloudflare's dashboard, this forgets the workspace and its key here, for good. Type its name, %s, to go on: "
 	err := cloudflare.answers(ctx, w)
 	var refused *shares.Refused
 	if cut := w.Raised != 0 || w.Next != ""; !cut && (w.Takes || errors.As(err, &refused) && refused.Code == shares.Replaced) {
@@ -677,7 +729,11 @@ func (c *command) removeHosted(ctx context.Context, w shares.Workspace, uses []s
 	if typed != w.Name {
 		return says(errConfirm, "Nothing was removed: that is not the name.")
 	}
-	list, err := shares.Change(ctx, c.root, func(list *shares.Workspaces) error { return list.Remove(w.Name) })
+	left, err := c.leaveCopies(ctx, w, func() error { return cloudflare.answers(ctx, w) })
+	if err != nil {
+		return err
+	}
+	list, err := shares.Change(ctx, c.root, func(list *shares.Workspaces) error { return removeWorkspace(list, w.Name, left...) })
 	if err != nil {
 		return workspaceRefusal(err)
 	}

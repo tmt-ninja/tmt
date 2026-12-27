@@ -55,5 +55,6 @@ export function rehearseStaged(input: {
   floorTag?: string | null;
 }): Promise<{
   candidate: { archive: string; manifest: string; bootstrap?: string | null };
+  pageProof?: string;
   driver?: { archive: string; manifest: string };
 }>;

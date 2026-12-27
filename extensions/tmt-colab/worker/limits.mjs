@@ -24,9 +24,15 @@ export function daily() {
     }
   );
 }
+/** Asks the index, which answers only under the settings that this was let in by. */
 export function index(env, op, init) {
   const workspace = env.INDEX.get(env.INDEX.idFromName('workspace'));
-  return workspace.fetch('https://index.invalid/' + op, init);
+  const h = new Headers(init?.headers);
+  h.set('X-Colab-Settings', settings(env));
+  return workspace.fetch('https://index.invalid/' + op, { ...init, headers: h });
+}
+function refuse(status, code) {
+  return Response.json({ code }, { status, headers });
 }
 // Allow two checkpoint writes even for reads. Publishing can touch every
 // block. Charge a stream for all its pulls up front.
@@ -44,7 +50,7 @@ export async function allowance(page, id, op, length = 0) {
         : op === 'check' || op === 'row' || op === 'download'
           ? 0
           : op === 'page-change'
-            ? 1024
+            ? 1280
             : 64),
   };
   function needs() {
@@ -57,18 +63,24 @@ export async function allowance(page, id, op, length = 0) {
     return fields.join(',');
   }
   if (needs()) {
+    let failed = false;
     await page.ctx.blockConcurrencyWhile(async () => {
       const fields = needs();
       if (!fields) return;
       const res = await index(page.env, 'reserve/' + id + '/' + fields);
       if (res.status === 429) return;
-      if (!res.ok) throw Error();
+      // Not thrown in here, which would end every connection of the page.
+      if (!res.ok) {
+        failed = true;
+        return;
+      }
       const granted = await res.json();
       if (granted.day !== today()) return;
       if (page.credit?.day !== granted.day)
         page.credit = { day: granted.day, requests: 0, read: 0, write: 0 };
       for (const k of Object.keys(batch)) page.credit[k] += granted.amount[k];
     });
+    if (failed) throw Error();
   }
   if (needs()) return false;
   if (!page.spending) page.ctx.storage.kv.delete('balance');
@@ -114,6 +126,13 @@ export class Index {
   }
   async fetch(req) {
     const [, op, arg, fields] = new URL(req.url).pathname.split('/');
+    // What was asked under other settings, or of a program from before, is not done.
+    const { kv } = this.ctx.storage;
+    const registration = Number(this.env.REGISTRATION);
+    const heard = kv.get('registration') ?? 0;
+    if (req.headers.get('X-Colab-Settings') !== settings(this.env) || registration < heard)
+      return refuse(503, 'UNAVAILABLE');
+    if (registration > heard) kv.put('registration', registration);
     if (op === 'line') return this.mac.open(req);
     if (op === 'mac') return this.mac.ask();
     const day = today();
@@ -144,41 +163,50 @@ export class Index {
         this.sql.exec('DELETE FROM grants WHERE day<?', day);
       return Response.json({ day, amount });
     }
-    const { kv } = this.ctx.storage;
-    const shut = kv.get('shut') === true;
+    const shut = () => kv.get('shut') === true;
     // What holds for the whole service is done when each page has it. A page that did
     // not say so is told by name, and the same can be asked again.
     if (op === 'apply' || op === 'open' || op === 'close') {
-      if (op === 'close') kv.put('shut', true);
-      const to = op === 'close' ? '/shut' : '/apply';
-      const who = op === 'open' ? { 'X-Colab-Open': '1' } : {};
-      const pending = await this.ask('/owner/pages/', who, (id) => id, to);
+      const { number, closes } = this.decide(op, Number(arg)) ?? {};
+      if (number === undefined) return refuse(409, 'SHARE_SUPERSEDED');
+      const who = { 'X-Colab-Decision': String(number) };
+      if (op === 'open') who['X-Colab-Open'] = '1';
+      const pending = await this.ask('/owner/pages/', who, (id) => id, closes ? '/shut' : '/apply');
+      // Another decision can have come while the pages were asked. Then these answers
+      // say nothing about how the service stands now, also when both were to close it.
+      if (op !== 'apply' && this.decided().number !== number)
+        return refuse(409, 'SHARE_SUPERSEDED');
       if (op === 'open' && !pending.length) kv.delete('shut');
-      const registration = op === 'close' ? undefined : Number(this.env.REGISTRATION);
-      return Response.json({ registration, pending }, { headers });
+      const told = arg === 'person' ? { pending } : { registration, pending };
+      return Response.json(told, { headers });
     }
-    if (shut && (op === 'note' || op === 'home'))
-      return Response.json({ code: 'SHARE_CLOSED' }, { status: 503, headers });
+    if (shut() && (op === 'note' || op === 'home')) return refuse(503, 'SHARE_CLOSED');
     if (op === 'note') {
       if (this.sql.exec('SELECT count(*) AS n FROM pages WHERE id!=?', arg).one().n >= 32)
-        return Response.json({ code: 'CAPACITY' }, { status: 413, headers });
+        return refuse(413, 'CAPACITY');
       this.sql.exec('INSERT OR REPLACE INTO pages VALUES(?,?)', arg, crypto.randomUUID());
       return new Response(null, { status: 204 });
     }
-    // For the person a page checks the grant before it tells its title.
+    // For the person a page checks the grant before it tells its title. Without an
+    // answer nobody knows whether it is for them.
     if (op === 'home') {
       const who = {};
       for (const name of ['X-Colab-Person', 'X-Colab-Until']) who[name] = req.headers.get(name);
-      const pages = await this.ask('/api/guest/', who, (id) => ({ id }));
+      const pages = await this.ask('/api/guest/', who, () => undefined);
+      if (shut()) return refuse(503, 'SHARE_CLOSED');
       return Response.json({ pages }, { headers });
     }
+    // From before the pages are asked: a decision that comes meanwhile is a later one.
+    const { number: decision } = this.decided();
     const pages = await this.ask('/owner/pages/', {}, (page) => ({ page }));
     const full = !this.fits('', publication);
-    const publishing = shut || this.env.CLOSED === 'true' ? 'closed' : full ? 'daily' : 'open';
+    const publishing = shut() || this.env.CLOSED === 'true' ? 'closed' : full ? 'daily' : 'open';
     return Response.json(
       {
         version: 1,
         pages,
+        incomplete: pages.some(({ addresses }) => !addresses),
+        decision,
         limits: { pageBytes: 4 << 20, files: 128, fileBytes: 8 << 20 },
         publishing,
         until: publishing === 'daily' ? new Date(tomorrow()).toISOString() : undefined,
@@ -186,8 +214,26 @@ export class Index {
       { headers }
     );
   }
+  // Whether the service is open was decided so many times, and the last time it was closed.
+  decided() {
+    const { kv } = this.ctx.storage;
+    return kv.get('decision') ?? { number: 0, closes: kv.get('shut') === true };
+  }
+  // Counts a decision. One to open names the last one that it knew of, so whatever was
+  // decided since stands, however late it comes. Asked again, it is the same decision.
+  decide(op, after) {
+    const { kv } = this.ctx.storage;
+    const now = this.decided();
+    if (op === 'apply') return now;
+    if (op === 'open' && now.number !== after)
+      return now.number === after + 1 && !now.closes ? now : undefined;
+    const next = { number: now.number + 1, closes: op === 'close' };
+    kv.put('decision', next);
+    if (next.closes) kv.put('shut', true);
+    return next;
+  }
   // Asks every page at once. One that is not there, or not for this person, is left
-  // out. One that does not answer in time stands there by its ID alone.
+  // out. For one that does not answer in time stands what alone makes of its ID.
   async ask(path, who, alone, to = '') {
     const all = this.sql.exec('SELECT * FROM pages ORDER BY id').toArray();
     const rows = await Promise.all(

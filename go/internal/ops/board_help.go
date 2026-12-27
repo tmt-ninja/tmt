@@ -29,6 +29,7 @@ var helpTemplate = sync.OnceValue(func() *tui.SurfaceTemplate[struct{}] {
 type boardHelp struct {
 	ui, choices *pickerState
 	settings    bool
+	hosts       *hostsPanel
 }
 
 func newBoardHelp(settings bool) *boardHelp {
@@ -394,6 +395,10 @@ func (a *boardApp) renderHelp(buffer *tui.Buffer, body tui.Rect) {
 	if h.settings {
 		// Keep the calling row, but give the active dialog the only cursor and footer.
 		if a.menu != nil || a.settings != nil || a.coreSettings != nil || a.roomChecklistShown() || a.newMember != nil && a.newMember.shown {
+			return
+		}
+		if h.hosts != nil {
+			a.renderHosts(buffer, body, h.hosts)
 			return
 		}
 		a.renderWorkspaceSettings(buffer, body)

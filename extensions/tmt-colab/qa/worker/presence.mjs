@@ -284,10 +284,13 @@ const cases = {
   },
   // A deployment keeps the sockets of an object that sleeps.
   async 'a line from before a new setting is closed and not asked'(server) {
-    for (const setting of [{ REGISTRATION: '8' }, { OWNER_SHA256: sha('x') }]) {
+    // The number comes last: the object goes back to no earlier one.
+    for (const setting of [{ OWNER_SHA256: sha('x') }, { REGISTRATION: '8' }]) {
       const line = await ready(server);
-      await trial(server, JSON.stringify(setting));
-      await says('silent', mac(server));
+      const now = JSON.stringify(setting);
+      await trial(server, now);
+      await unknown(mac(server)); // asked under the settings from before
+      await says('silent', mac(server, { 'X-Trial-Env': now }));
       assert.equal(await line.ended, 1008);
       assert.equal(line.asked, 0);
       await trial(server, '{}');

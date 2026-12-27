@@ -1,5 +1,6 @@
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   realpathSync,
   rmSync,
@@ -13,13 +14,15 @@ import { expect, it, vi } from 'vite-plus/test';
 
 vi.mock('../../scripts/native-artifact-policy.mjs', () => ({
   selectNativeArtifact: (manifest: string) => ({
-    version: manifest === 'previous' ? '0.1.0-alpha.1' : '0.1.0-alpha.2',
+    skills: true,
+    version:
+      manifest === 'previous' || manifest === 'old-driver' ? '0.1.0-alpha.1' : '0.1.0-alpha.2',
   }),
   withNativeArtifact: async (
     _archive: string,
     _artifact: unknown,
     proof: (directory: string) => Promise<void>
-  ) => proof('/synthetic/archive'),
+  ) => proof(_archive === 'old-cli' ? '/synthetic/old' : '/synthetic/archive'),
 }));
 vi.mock('../../scripts/native-runtime-proof.mjs', () => ({
   assertMacOsArchitecture: vi.fn(),
@@ -77,6 +80,91 @@ it.each(['ETIMEDOUT', 'EACCES'])(
     expect(existsSync(root)).toBe(false);
   }
 );
+
+it.each([
+  ['warning', /Colab skills were not installed/],
+  ['refusal', /The page release lacks tmt-page/],
+  ['active', /Retired activation remains: bin\/tmt-colab/],
+  ['dangling', /Retired activation remains: lib\/tmt-colab\/current/],
+] as const)('rejects an incomplete first Pages replacement (%s)', async (mode, failure) => {
+  let home = '';
+  const run = (
+    file: string,
+    args: string[],
+    { cwd, env }: { cwd: string; env: NodeJS.ProcessEnv }
+  ) => {
+    if (args[0] === 'extension' && args[2] === 'colab') {
+      home = cwd;
+      expect(file).toBe('/synthetic/old/tmt');
+      expect(args).toContain('--skills');
+      const prefix = args[args.indexOf('--prefix') + 1];
+      mkdirSync(path.join(prefix, 'lib/tmt-colab/releases/previous'), { recursive: true });
+      mkdirSync(path.join(prefix, 'bin'));
+      writeFileSync(path.join(prefix, 'bin/tmt-colab'), '');
+      return JSON.stringify({
+        extension: 'colab',
+        installed: true,
+        changed: true,
+        version: '0.1.0-alpha.1',
+        skills: { status: mode === 'warning' ? 'warning' : 'current' },
+      });
+    }
+    if (args[1] === 'list')
+      return JSON.stringify({ extensions: [{ name: 'colab', version: '0.1.0-alpha.1' }] });
+    if (args[0] === '--version') return 'colab 0.1.0-alpha.1';
+    if (args[1] === 'create') return JSON.stringify({ pageId: 'kept' });
+    if (args[1] === 'insert') return JSON.stringify({ revision: 'one', blockIds: ['first'] });
+    if (args[0] === 'extension' && args[2] === 'page') {
+      expect(file).toBe('/synthetic/archive/tmt');
+      expect(args).not.toContain('--skills');
+      return JSON.stringify({
+        error: { code: 'EXTENSION_INSTALL_FAILED', message: 'Colab is already installed.' },
+      });
+    }
+    expect(file).toBe(path.join(home, 'page-upgrade'));
+    expect(existsSync(file)).toBe(true);
+    expect(cwd).toBe(home);
+    expect(env.HOME).toBe(home);
+    expect(args).toEqual([
+      path.join(home, 'prefix with spaces'),
+      '0.1.0-alpha.2',
+      '0.1.0-alpha.1',
+      '0.1.0-alpha.2',
+      'alpha',
+      path.resolve('page'),
+      path.resolve('current'),
+    ]);
+    if (mode === 'refusal') throw new Error('The page release lacks tmt-page.');
+    if (mode === 'dangling') {
+      unlinkSync(path.join(args[0], 'bin/tmt-colab'));
+      symlinkSync('missing', path.join(args[0], 'lib/tmt-colab/current'));
+    }
+    return '';
+  };
+  const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
+  const platform = process.platform === 'darwin' ? 'apple-darwin' : 'unknown-linux-musl';
+  await expect(
+    verifyExtensionUpgrade(
+      {
+        product: 'page',
+        target: `${arch}-${platform}`,
+        archive: 'page',
+        manifest: 'current',
+        'previous-archive': 'colab',
+        'previous-manifest': 'previous',
+        'driver-archive': 'cli',
+        'driver-manifest': 'driver',
+        'predecessor-cli': 'old-cli',
+        'predecessor-manifest': 'old-driver',
+        'page-store': true,
+        'page-proof': import.meta.filename,
+      },
+      run
+    )
+  ).rejects.toThrow(failure);
+  expect(home).not.toBe('');
+  expect(existsSync(home)).toBe(false);
+});
 
 it.each(['ok', 'replacement', 'revision', 'lost edit'])(
   'checks Pages state across both installed paths: %s',

@@ -132,7 +132,7 @@ func TestWorkspaceSettingsWalk(t *testing.T) {
 			t.Fatalf("%dx%d: selection %q not visible", width, height, id)
 			return nil
 		}
-		if b := paint(36); !bufferContains(b, "› TMT settings") || !bufferContains(b, "Tab help") || bufferContains(b, "Token window") {
+		if b := paint(36); !bufferContains(b, "› TMT settings") || !bufferContains(b, "Squad settings") || !bufferContains(b, "Tab help") || bufferContains(b, "Token window") {
 			t.Fatalf("%d: unclear settings", width)
 		}
 		for i, entry := range app.workspaceSettingEntries() {

@@ -17,8 +17,8 @@
 //   node release-upgrade.mjs acceptance --product cli --tag TAG --target T --directory DIR
 //   node release-upgrade.mjs reason --directory DIR   why the proof failed, from the hosts' logs
 // A CLI candidate runs the managed-install lifecycle verifier over the two archives. An extension
-// candidate is installed and upgraded by the newest published CLI, which is what a user's
-// `tmt extension install <extension>` runs, because an extension release carries no CLI.
+// candidate normally uses the newest published CLI. For the Colab transition the proof
+// also needs the predecessor CLI and the signed local installer from the release source.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -472,6 +472,8 @@ export function proveStaged({
   const driver = rehearsal?.driver ?? staged.driver;
   const bootstrap = staged.bootstrap && (rehearsal?.candidate?.bootstrap ?? staged.bootstrap);
   if (!previous) return { previous: null };
+  if (staged.previousDriver)
+    assert(rehearsal?.pageProof, 'First Pages release needs its signed archive proof');
   const common = [
     '--archive',
     now.archive,
@@ -533,6 +535,8 @@ export function proveStaged({
               staged.previousDriver.archive,
               '--predecessor-manifest',
               staged.previousDriver.manifest,
+              '--page-proof',
+              rehearsal.pageProof,
             ]
           : []),
         // Only staged releases have separately versioned Pages executables.
@@ -749,6 +753,14 @@ export function proveArchiveAcceptance({
 export function assessUpgrade({ plan, hasFileAt }) {
   requirePageHistory(plan);
   if (!plan.previous) return { outcome: 'nothing', reason: '' };
+  if (
+    plan.product === 'page' &&
+    productOfTag(plan.previous) === 'colab' &&
+    !hasFileAt('go/scripts/page-upgrade.go')
+  )
+    throw new Error(
+      'First Pages release requires the replacement proof in go/scripts/page-upgrade.go.'
+    );
   const required = PROOF_FILES.filter(
     (file) => file !== 'verify-native-driver-upgrade.mjs' || plan.product === 'driver-herdr'
   );

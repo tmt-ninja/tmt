@@ -158,3 +158,13 @@ func (w Workspaces) Earlier(id string) []Page {
 func (w *Workspaces) Confirm(p Page) {
 	w.Unconfirmed = slices.DeleteFunc(w.Unconfirmed, func(x Page) bool { return x.Remote == p.Remote })
 }
+
+// LeftOf returns the copies of a page that may still be online.
+func (w Workspaces) LeftOf(id string) []Left {
+	return slices.DeleteFunc(slices.Clone(w.Left), func(x Left) bool { return x.Page != id })
+}
+
+// Clear forgets them.
+func (w *Workspaces) Clear(id string) {
+	w.Left = slices.DeleteFunc(w.Left, func(x Left) bool { return x.Page == id })
+}

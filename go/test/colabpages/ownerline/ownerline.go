@@ -325,10 +325,26 @@ func checkRetire(t *testing.T, l *line) {
 		if err := l.Drop(t.Context(), live); !refused(err, "SHARE_OPEN") {
 			t.Fatal("a page that is not frozen was taken away:", err)
 		}
+		if err := l.Retire(t.Context(), live); !refused(err, "SHARE_OPEN") {
+			t.Fatal("a page that came was retired unread:", err)
+		}
 		l.state(live, Live)
 		must(t, l.EndAll(t.Context(), live))
 	}
 	l.freeze(live)
+	if err := l.Retire(t.Context(), live); !refused(err, "SHARE_OPEN") {
+		t.Fatal("a frozen page was retired unread:", err)
+	}
+	l.state(live, Frozen)
+	coming := l.newPage()
+	for range 2 {
+		must(t, l.Retire(t.Context(), coming))
+		l.restart()
+		l.state(coming, Retired)
+		if err := l.Publish(t.Context(), coming, text, files); !refused(err, "SHARE_EXISTS") {
+			t.Fatal("a retired ID was taken:", err)
+		}
+	}
 	never, staged := l.newPage(), l.newPage()
 	if code, raw := Ask(t, l.Workspace, "POST", "/owner/pages/"+staged.Remote+"/stage", l.Key, []byte(`{"receipt":"`+strings.Repeat("a", 64)+`"}`)); code != 200 {
 		t.Fatalf("stage: %d %s", code, raw)

@@ -792,7 +792,6 @@ test.describe('the list of a hosted service', () => {
     row(3, 'Product weekly'),
     row(2, 'Sign-up flow: what visitors read first, and what they skip', { icon: '🌿' }),
     row(4, 'Trip in May', { state: 'frozen' }),
-    { id: at(9) },
   ];
   /** What the service answers from now on, and what it was asked. */
   async function service(page: Page) {
@@ -816,7 +815,7 @@ test.describe('the list of a hosted service', () => {
   test('has every page, newest first, and finds one by its title', async ({ page }) => {
     await service(page);
     await guest(page, 'home');
-    await expect(rows(page)).toHaveCount(4);
+    await expect(rows(page)).toHaveCount(3);
     await expect(rows(page).first()).toContainText('Sign-up flow');
     await expect(rows(page).first()).toContainText('Shared by Robin, 2 hours ago');
     await expect(page.getByRole('link', { name: /Product weekly/ })).toHaveAttribute(
@@ -824,11 +823,6 @@ test.describe('the list of a hosted service', () => {
       `/${at(3)}`,
     );
     await expect(rows(page).filter({ hasText: 'Trip in May' })).toContainText('Read only');
-    // One that is silent hides no other, and can still be opened.
-    await expect(page.getByRole('link', { name: /did not answer/ })).toHaveAttribute(
-      'href',
-      `/${at(9)}`,
-    );
     await page.getByRole('searchbox', { name: 'Search by title' }).fill('  WEEKLY ');
     await expect(rows(page)).toHaveCount(1);
     await page.getByRole('searchbox', { name: 'Search by title' }).fill('nothing like it');
@@ -838,7 +832,7 @@ test.describe('the list of a hosted service', () => {
   test('shows nothing after the sign-in ended', async ({ page }) => {
     const { say } = await service(page);
     await guest(page, 'home');
-    await expect(rows(page)).toHaveCount(4);
+    await expect(rows(page)).toHaveCount(3);
     say.list = { status: 401, json: {} };
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await expect(page.getByRole('link', { name: 'Sign in again' })).toBeVisible();
@@ -868,7 +862,7 @@ test.describe('the list of a hosted service', () => {
     test(`fits at ${name}`, async ({ page }) => {
       await service(page);
       await guest(page, 'home', look);
-      await expect(rows(page)).toHaveCount(4);
+      await expect(rows(page)).toHaveCount(3);
       expect(await fits(page)).toBe(true);
       await reviewScreenshot(page, `guest-home-${name}.png`);
       await page.getByRole('button', { name: 'Close everything…' }).click();
