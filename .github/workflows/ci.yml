@@ -1338,9 +1338,24 @@ jobs:
         run: |
           set -euo pipefail
           files=$(grep -rl --include='*_test.go' '^//go:build colabshare$' internal)
-          names=$(sed -nE 's/^func (Test[A-Za-z0-9_]+)\(.*/\1/p' $files | paste -sd '|' -)
-          packages=$(dirname $files | sort -u | sed 's|^|./|')
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabshare -count=1 -timeout 5m -run "^($names)\$" $packages
+          # The tests mostly wait for a disk or a process, so two halves run at once (#9720).
+          # Any file that is not named here is in the other half.
+          half='/(topic_[a-z_]+|sharing_killed)_test\.go$'
+          share() {
+            local names packages
+            names=$(sed -nE 's/^func (Test[A-Za-z0-9_]+)\(.*/\1/p' "$@" | paste -sd '|' -)
+            packages=$(dirname "$@" | sort -u | sed 's|^|./|')
+            env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabshare -count=1 -timeout 5m -run "^($names)\$" $packages
+          }
+          first=$(grep -E "$half" <<< "$files")
+          other=$(grep -vE "$half" <<< "$files")
+          go test -tags nativecompat,colabshare -run '^$' $(dirname $files | sort -u | sed 's|^|./|') # builds once for both
+          share $first > "$RUNNER_TEMP/sharing-first.log" 2>&1 & pid=$!
+          status=0
+          share $other || status=$?
+          wait "$pid" || status=$?
+          cat "$RUNNER_TEMP/sharing-first.log"
+          exit "$status"
 
   go-race:
     name: Go race

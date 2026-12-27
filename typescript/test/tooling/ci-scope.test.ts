@@ -5517,6 +5517,13 @@ describe('required CI gate', () => {
     expect(tests).toContain(
       "- name: Pages sharing tests\n        if: ${{ !cancelled() && matrix.flavour == 'nativecompat' && matrix.shard == 'ordinary-rest-0' }}\n"
     );
+    // Two halves at once: a file is in the first or, whatever its name, in the other (#9720).
+    const sharing = tests.split('name: Pages sharing tests')[1]!;
+    expect(sharing).toContain('first=$(grep -E "$half" <<< "$files")\n');
+    expect(sharing).toContain('other=$(grep -vE "$half" <<< "$files")\n');
+    expect(sharing).toMatch(/share \$first .* & pid=\$!\n/);
+    expect(sharing).toMatch(/share \$other \|\| status=\$\?\n\s+wait "\$pid" \|\| status=\$\?\n/);
+    expect(sharing).toContain('exit "$status"\n');
     expect(tests).toContain('ORDINARY_TAGS=nativecompat');
     expect(tests).toContain(
       "uses: ./.github/actions/apt-install/cached\n        with:\n          family: shell\n          save: ${{ github.event_name == 'push' && matrix.flavour == 'standalone' && matrix.shard == 'ordinary-cli-0' }}"
