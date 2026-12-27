@@ -46,12 +46,8 @@ func (s *Server) moveAgentPage(ctx context.Context, m Management, payload []byte
 		// A board begins under this lock, and is open before anyone draws on it.
 		s.boards.mu.Lock()
 		defer s.boards.mu.Unlock()
-		empty, err := s.agentPageEmpty(ctx, v, catalog)
-		if err != nil {
-			return nil, err
-		}
-		if !empty {
-			return nil, agentPageKept
+		if empty, err := s.agentPageEmpty(ctx, v, catalog); err != nil || !empty {
+			return nil, agentPageKept // what cannot be read may be anything
 		}
 		change = s.owner.ArchiveAgentPage
 	} else {

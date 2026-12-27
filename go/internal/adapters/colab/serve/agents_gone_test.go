@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -628,6 +629,16 @@ func TestAnUnknownStoreKeepsEveryPage(t *testing.T) {
 		"boards that nobody opened": func(t *testing.T, a *agentSpace) {
 			must(t, os.WriteFile(filepath.Join(a.root, "colab", pagestore.BoardsName), nil, 0600))
 		},
+		"a staged file that cannot be read": func(t *testing.T, a *agentSpace) {
+			_, err := a.slots()
+			must(t, err)
+			must(t, os.Mkdir(filepath.Join(a.root, "colab", "attach-slots", strings.Repeat("a", 32)), 0700))
+		},
+		"a list of shares that cannot be read": func(t *testing.T, a *agentSpace) {
+			_, err := shares.Change(t.Context(), a.root, func(w *shares.Workspaces) error { w.Default = "home"; return nil })
+			must(t, err)
+			must(t, os.WriteFile(filepath.Join(a.root, "colab", "shares.json"), []byte("{"), 0600))
+		},
 		"a file that is just staged": func(t *testing.T, a *agentSpace) {
 			_, err := a.slots()
 			must(t, err)
@@ -645,7 +656,7 @@ func TestAnUnknownStoreKeepsEveryPage(t *testing.T) {
 			a.sync(t)
 			spoil(t, a)
 			a.list(t, saved(81, "builder"))
-			if out := a.sync(t); a.archived(t)[a.pageOf(82)] || out["archived"] != nil {
+			if out := a.sync(t); a.archived(t)[a.pageOf(82)] || out["archived"] != nil || len(out["skipped"].([]object)) != 0 {
 				t.Fatal(out)
 			}
 		})
