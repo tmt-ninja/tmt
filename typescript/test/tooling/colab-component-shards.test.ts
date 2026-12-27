@@ -50,7 +50,7 @@ it('uses the caller directory, pattern, weights and prefix without an acceptance
 
 it('runs the measured whole-file split without changing coverage or execution limits', () => {
   const workflow = readFileSync(
-    new URL('../../../.github/workflows/colab-browser.yml', import.meta.url),
+    new URL('../../../.github/workflows/page-browser.yml', import.meta.url),
     'utf8'
   );
   const app = workflow.split('\n  colab-app:\n')[1].split('\n  colab-served:\n')[0];
@@ -65,7 +65,7 @@ it('runs the measured whole-file split without changing coverage or execution li
     'shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} ${{ strategy.job-total }} component)"'
   );
   expect(app).toContain(
-    'name: Colab app component specs (Chromium, shard ${{ matrix.shard }}/${{ strategy.job-total }})'
+    'name: Pages app component specs (Chromium, shard ${{ matrix.shard }}/${{ strategy.job-total }})'
   );
   // The plan and every shard read the same selection, so a file cannot fall between them.
   expect(app).toContain(

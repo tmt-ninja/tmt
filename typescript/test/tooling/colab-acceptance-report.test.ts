@@ -59,7 +59,7 @@ function runReport(
   raw?: string,
   title = 'Exact source fixture'
 ) {
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'tmt-colab-report-')));
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'tmt-page-report-')));
   try {
     const source = path.join(root, 'extensions/tmt-colab/typescript/app/acceptance');
     mkdirSync(fixturePath(root, source), { recursive: true });
@@ -125,7 +125,7 @@ function runReport(
   }
 }
 
-describe('public Colab acceptance evidence', () => {
+describe('public Pages acceptance evidence', () => {
   it('rejects an outside fixture path before any filesystem call', () => {
     let calls = 0;
     const resolve = () => {
@@ -139,8 +139,8 @@ describe('public Colab acceptance evidence', () => {
   });
 
   it('rejects fixture writes through a symlink outside the temporary root', () => {
-    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'tmt-colab-guard-')));
-    const outside = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'tmt-colab-outside-')));
+    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'tmt-page-guard-')));
+    const outside = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'tmt-page-outside-')));
     try {
       symlinkSync(outside, fixturePath(root, path.join(root, 'link')));
       expect(() => fixturePath(root, path.join(root, 'link', 'private'))).toThrow(

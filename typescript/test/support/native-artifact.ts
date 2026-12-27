@@ -10,10 +10,10 @@ const { runtimeFiles, companionFiles } = (await import(
   new URL('../../scripts/native-artifact-policy.mjs', import.meta.url).href
 )) as unknown as {
   runtimeFiles: (
-    product?: 'cli' | 'ops' | 'digest' | 'remote' | 'colab' | 'driver-herdr'
+    product?: 'cli' | 'ops' | 'digest' | 'remote' | 'colab' | 'page' | 'driver-herdr'
   ) => string[];
   companionFiles: (
-    product?: 'cli' | 'ops' | 'digest' | 'remote' | 'colab' | 'driver-herdr'
+    product?: 'cli' | 'ops' | 'digest' | 'remote' | 'colab' | 'page' | 'driver-herdr'
   ) => string[];
 };
 
@@ -125,7 +125,7 @@ export type ArtifactSources = {
   readonly root: string;
   /** Override the synthetic installation note, for archive-local fixture configuration. */
   readonly installationNote?: string;
-  /** Current Colab archives carry plain files; historical fixtures may omit this tree. */
+  /** Current Pages archives carry plain files; historical fixtures may omit this tree. */
   readonly hosted?: Readonly<Record<string, string>>;
   readonly cli?: {
     readonly executable: string;
@@ -155,7 +155,7 @@ export async function createArtifact(
   sources: ArtifactSources,
   version: string,
   executableSuffix: Uint8Array = new Uint8Array(),
-  product: 'cli' | 'ops' | 'digest' | 'remote' | 'colab' | 'driver-herdr' = 'cli',
+  product: 'cli' | 'ops' | 'digest' | 'remote' | 'colab' | 'page' | 'driver-herdr' = 'cli',
   /** An extension's agent-skills tree, by path under `skills/`. */
   skills: Record<string, string> = {},
   archiveName?: string,

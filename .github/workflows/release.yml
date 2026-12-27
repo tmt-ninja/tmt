@@ -15,7 +15,7 @@ on:
         required: false
         default: all
         type: choice
-        options: [all, cli, ops, driver-herdr, remote, colab, digest]
+        options: [all, cli, ops, driver-herdr, remote, page, digest]
       version:
         description: Optional explicit stable or alpha version; requires a product and owner authorization
         required: false

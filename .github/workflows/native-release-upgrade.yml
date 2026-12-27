@@ -46,7 +46,7 @@ on:
           - ops
           - driver-herdr
           - remote
-          - colab
+          - page
           - digest
       tag:
         description: Release to prove, a draft or a published one

@@ -246,21 +246,21 @@ describe('release build plan', () => {
     );
   }, 30_000);
 
-  it('isolates Colab tags and leaves parked Colab drafts untouched', () => {
+  it('isolates Pages tags and leaves parked Pages drafts untouched', () => {
     const releases = [
-      draft('tmt-colab-v0.1.0-alpha.1', '1'),
+      draft('tmt-page-v0.1.0-alpha.1', '1'),
       draft('tmt-ops-v0.1.0-alpha.1', '1'),
       draft('v5.0.0-alpha.1', '1'),
     ];
-    expect(tags(planReleaseBuilds({ product: 'colab', releases }))).toEqual([
-      'tmt-colab-v0.1.0-alpha.1',
+    expect(tags(planReleaseBuilds({ product: 'page', releases }))).toEqual([
+      'tmt-page-v0.1.0-alpha.1',
     ]);
-    expect(planReleaseBuilds({ product: 'colab', releases, released: false })).toMatchObject({
+    expect(planReleaseBuilds({ product: 'page', releases, released: false })).toMatchObject({
       builds: [],
       awaiting: [],
-      unreleased: [{ tag: 'tmt-colab-v0.1.0-alpha.1' }],
+      unreleased: [{ tag: 'tmt-page-v0.1.0-alpha.1' }],
     });
-    const result = spawnSync(process.execPath, [script, '--product', 'colab'], {
+    const result = spawnSync(process.execPath, [script, '--product', 'page'], {
       input: JSON.stringify(releases),
       encoding: 'utf8',
       env: { ...process.env, GITHUB_OUTPUT: '', GITHUB_STEP_SUMMARY: '' },
@@ -268,7 +268,7 @@ describe('release build plan', () => {
     });
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain('any=true\n');
-    expect(result.stdout).toContain('tmt-colab-v0.1.0-alpha.1');
+    expect(result.stdout).toContain('tmt-page-v0.1.0-alpha.1');
   });
 
   it('plans every draft of the product that has no bundle, oldest first, whatever order GitHub lists them', () => {
@@ -702,7 +702,7 @@ describe('plan-release-builds.mjs', () => {
     expect(resume.summary).toContain('await their gates and publication');
   });
 
-  it.each(['digest', 'driver-herdr', 'remote', 'colab'])(
+  it.each(['digest', 'driver-herdr', 'remote', 'page'])(
     'plans no run for parked %s until its map activates it',
     (product) => {
       const directory = mkdtempSync(path.join(os.tmpdir(), 'plan-components-'));
@@ -712,7 +712,7 @@ describe('plan-release-builds.mjs', () => {
         };
         const drafts = [[draft(`tmt-${product}-v0.1.0-alpha.5`, '1', [BUNDLE_ASSET])]];
         const component =
-          map.components[['remote', 'colab'].includes(product) ? `tmt-${product}` : product];
+          map.components[['remote', 'page'].includes(product) ? `tmt-${product}` : product];
         component.release = false;
         const parked = path.join(directory, 'parked-components.json');
         writeFileSync(parked, JSON.stringify(map));

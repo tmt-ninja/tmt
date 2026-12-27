@@ -26,7 +26,7 @@ describe('extension upgrade proof against the real CLI', () => {
   // The driver is the newest published CLI: today's, carrying its companion, or one released
   // before companions existed (5.0.0-alpha.39), read against its own manifest.
   it.each(
-    (['ops', 'remote', 'colab'] as const).flatMap(
+    (['ops', 'remote', 'page'] as const).flatMap(
       (product) =>
         [
           [product, 'a current CLI', undefined],
@@ -43,14 +43,14 @@ describe('extension upgrade proof against the real CLI', () => {
         const artifact = (
           name: string,
           version: string,
-          product: 'cli' | 'ops' | 'remote' | 'colab'
+          product: 'cli' | 'ops' | 'remote' | 'page'
         ) =>
           createArtifact(
             {
               root: path.join(sandbox.root, name),
               // Upgrade from the historical inventory into the current plain-tree layout.
               hosted:
-                product === 'colab' && name === 'candidate'
+                product === 'page' && name === 'candidate'
                   ? {
                       'index.html': '<h1>Upgrade fixture</h1>',
                       'THIRD-PARTY-NOTICES.txt': 'Hosted upgrade fixture attribution',

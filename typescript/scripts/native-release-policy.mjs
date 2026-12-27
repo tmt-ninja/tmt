@@ -20,7 +20,8 @@ const PRODUCTS = {
   squad: { tagPrefix: 'tmt-squad-v', prerelease: true, latest: false, retired: true },
   'driver-herdr': { tagPrefix: 'tmt-driver-herdr-v', prerelease: true, latest: false },
   remote: { tagPrefix: 'tmt-remote-v', prerelease: true, latest: false },
-  colab: { tagPrefix: 'tmt-colab-v', prerelease: true, latest: false },
+  colab: { tagPrefix: 'tmt-colab-v', prerelease: true, latest: false, retired: true },
+  page: { tagPrefix: 'tmt-page-v', prerelease: true, latest: false },
   digest: { tagPrefix: 'tmt-digest-v', prerelease: true, latest: false },
 };
 

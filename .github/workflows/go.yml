@@ -12,8 +12,8 @@
 #
 # Demand rules (12-07, #6938): a dispatch replaces an older dispatch still
 # running on the same branch unless that one was started with keep_running,
-# and Colab parity runs by default only on poc/go and lead/integration-*
-# heads; a member branch that changes what Colab reaches asks for it.
+# and Pages parity runs by default only on poc/go and lead/integration-*
+# heads; a member branch that changes what Pages reaches asks for it.
 name: go
 on:
   schedule:
@@ -35,7 +35,7 @@ on:
         type: boolean
         default: false
       colab:
-        description: 'Colab parity: auto runs it on poc/go and lead/integration-* heads only'
+        description: 'Pages parity: auto runs it on poc/go and lead/integration-* heads only'
         type: choice
         options: [auto, 'yes', 'no']
         default: auto
@@ -635,7 +635,7 @@ jobs:
                   *native_options,
                   "--mount", f"type=bind,source={root / 'bin'},target=/parity-bin,readonly",
                   "--mount", f"type=bind,source={reports},target=/parity-reports",
-                  "--mount", f"type=bind,source={root / 'fixtures' / 'tmt-colab'},target=/workspace/rust/target/debug/tmt-colab,readonly",
+                  "--mount", f"type=bind,source={root / 'fixtures' / 'tmt-page'},target=/workspace/rust/target/debug/tmt-page,readonly",
                   # Extension archives use the driver at its own product path.
                   "--mount", f"type=bind,source={root / 'fixtures' / 'native-release-fixture' / 'tmt-driver-herdr'},target=/workspace/rust/target/debug/tmt-driver-herdr,readonly",
                   "--mount", f"type=bind,source={root / 'fixtures' / 'recording-cli-fixture'},target=/workspace/go/bin/fixtures/recording-cli-fixture,readonly",
@@ -709,7 +709,7 @@ jobs:
       - *go-cache-restore
       # The suite installs this executable and reads its embedded skill, so it
       # needs the shipped build, as in ci.yml.
-      - name: Build Go Colab for TypeScript fixtures
+      - name: Build Go Pages for TypeScript fixtures
         working-directory: .
         run: |
           set -euo pipefail
@@ -720,8 +720,8 @@ jobs:
             pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
             pnpm --filter @tmt/colab-app --fail-if-no-match build
           )
-          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist "$fixtures/tmt-colab" "$(cat go/internal/colabcmd/VERSION)"
-          "$fixtures/tmt-colab" skill | cmp - extensions/tmt-colab/skills/tmt-colab/SKILL.md
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist "$fixtures/tmt-page" "$(cat go/internal/colabcmd/VERSION)"
+          "$fixtures/tmt-page" skill | cmp - extensions/tmt-colab/skills/tmt-colab/SKILL.md
       - name: Build Go Digest for TypeScript fixtures
         working-directory: go
         env:
@@ -774,7 +774,7 @@ jobs:
           root="$RUNNER_TEMP/tmt-go-parity"
           files=(
             bin/storage-probe-go
-            fixtures/tmt-colab
+            fixtures/tmt-page
             fixtures/tmt-digest
             fixtures/recording-cli-fixture
             fixtures/native-release-fixture/tmt-driver-herdr
@@ -868,7 +868,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Select the Colab parity shards for this ref
+      - name: Select the Pages parity shards for this ref
         id: colab-matrix
         run: printf 'shards=[%s]\n' "$(seq -s, 1 "$COLAB_PARITY_SHARD_COUNT")" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/setup-go-toolchain
@@ -883,27 +883,27 @@ jobs:
         working-directory: typescript
         run: |
           start=$(date +%s)
-          trap 'echo "compile (Colab app): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          trap 'echo "compile (Pages app): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           pnpm --filter @tmt/colab-app --fail-if-no-match build
-      - name: Build the Go CLI, Colab, Remote and provider fixture
+      - name: Build the Go CLI, Pages, Remote and provider fixture
         shell: bash
         run: |
           start=$(date +%s)
-          trap 'echo "compile and fixture (Colab Go set): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          trap 'echo "compile and fixture (Pages Go set): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           set -euo pipefail
           bin="$RUNNER_TEMP/colab-parity-stage/bin"
           mkdir -p "$bin/examples"
           version=$(cat VERSION)
           sh scripts/build-cli.sh "$bin/tmt"
           test "$("$bin/tmt" --version)" = "$version"
-          sh scripts/build-colab.sh "$TMT_COLAB_APP_DIR" "$bin/tmt-colab" "$(cat internal/colabcmd/VERSION)"
+          sh scripts/build-colab.sh "$TMT_COLAB_APP_DIR" "$bin/tmt-page" "$(cat internal/colabcmd/VERSION)"
           go build -trimpath -tags nativecompat -o "$bin/tmt-remote" ./cmd/tmt-remote
           go build -trimpath -tags nativecompat -o "$bin/examples/provider-script-fixture" ./test/fixtures/provider-script-fixture
       - name: Pack and checksum the executables and app
         run: |
           set -euo pipefail
           start=$(date +%s)
-          trap 'echo "pack (Colab bundle): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          trap 'echo "pack (Pages bundle): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           bundle="$RUNNER_TEMP/colab-parity-bundle"
           mkdir -p "$bundle"
           test -s "$TMT_COLAB_APP_DIR/index.html"
@@ -911,7 +911,7 @@ jobs:
             | zstd -T2 -1 -o "$bundle/bundle.tar.zst"
           cd "$bundle"
           sha256sum bundle.tar.zst > bundle.sha256
-          printf 'Colab bundle: %d bytes\n' "$(wc -c < bundle.tar.zst)" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Pages bundle: %d bytes\n' "$(wc -c < bundle.tar.zst)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: colab-parity-bundle
@@ -938,13 +938,13 @@ jobs:
       PARITY_SHARD: ${{ matrix.shard }}
       TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
     steps:
-      - name: Require the same-run Colab bundle producer
+      - name: Require the same-run Pages bundle producer
         working-directory: ${{ runner.temp }}
         env:
           BUNDLE_RESULT: ${{ needs.colab-parity-bundle.result }}
         run: |
           if [ "$BUNDLE_RESULT" != success ]; then
-            echo "::error::Colab parity bundle producer did not succeed ($BUNDLE_RESULT)"
+            echo "::error::Pages parity bundle producer did not succeed ($BUNDLE_RESULT)"
             exit 1
           fi
       - uses: actions/checkout@v4
@@ -956,16 +956,16 @@ jobs:
         with:
           name: colab-parity-bundle
           path: ${{ runner.temp }}/colab-parity-bundle
-      - name: Verify and unpack the Colab bundle
+      - name: Verify and unpack the Pages bundle
         env:
           BUNDLE_DOWNLOAD: ${{ steps.colab-bundle.outcome }}
         run: |
           set -euo pipefail
           start=$(date +%s)
-          trap 'echo "verify and unpack (Colab bundle): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          trap 'echo "verify and unpack (Pages bundle): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           bundle="$RUNNER_TEMP/colab-parity-bundle"
           if [ "$BUNDLE_DOWNLOAD" != success ] || [ ! -s "$bundle/bundle.tar.zst" ] || [ ! -s "$bundle/bundle.sha256" ]; then
-            echo "::error::Missing or incomplete same-run Colab parity bundle"
+            echo "::error::Missing or incomplete same-run Pages parity bundle"
             exit 1
           fi
           (cd "$bundle" && sha256sum -c bundle.sha256)
@@ -975,7 +975,7 @@ jobs:
           test -s "$base/dist/index.html"
           test ! -e "$TMT_COLAB_APP_DIR" && test ! -L "$TMT_COLAB_APP_DIR"
           mv "$base/dist" "$TMT_COLAB_APP_DIR"
-          for file in tmt tmt-remote tmt-colab examples/provider-script-fixture; do
+          for file in tmt tmt-remote tmt-page examples/provider-script-fixture; do
             test -x "$base/bin/$file"
           done
       - uses: ./.github/actions/setup-tooling
@@ -989,19 +989,19 @@ jobs:
       - name: Install Chromium
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app exec playwright install chromium
-      - name: Verify the Colab executable set
+      - name: Verify the Pages executable set
         run: |
           dir="$RUNNER_TEMP/colab-parity/bin"
           reports="$RUNNER_TEMP/colab-parity/reports"
           test "$("$dir/tmt" --version)" = "$(cat VERSION)"
           mkdir -p "$reports"
-          (cd "$dir" && sha256sum tmt tmt-remote tmt-colab examples/provider-script-fixture) > "$reports/binaries.sha256"
-      - name: Run this Colab acceptance shard
+          (cd "$dir" && sha256sum tmt tmt-remote tmt-page examples/provider-script-fixture) > "$reports/binaries.sha256"
+      - name: Run this Pages acceptance shard
         working-directory: typescript
         shell: bash
         run: |
           start=$(date +%s)
-          trap 'echo "test (Colab acceptance): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          trap 'echo "test (Pages acceptance): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           # Record the selected child's status before rendering any report.
           set -uo pipefail
           evidence="$GITHUB_WORKSPACE/go/scripts/colab-parity-identities.mjs"
@@ -1017,15 +1017,15 @@ jobs:
             env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance \
             --list --forbid-only --reporter=json > "$base/discovery.log" 2>&1 ||
             ! node "$evidence" plan "$base/discovery.json" "$PARITY_SHARD" "$COLAB_PARITY_SHARD_COUNT" > "$base/identity-plan.json"; then
-            echo "Could not establish the exact Colab acceptance inventory." >&2
+            echo "Could not establish the exact Pages acceptance inventory." >&2
             exit 1
           fi
-          echo "Colab discovery and plan: $(( $(date +%s) - discovery_start ))s" >> "$GITHUB_STEP_SUMMARY"
+          echo "Pages discovery and plan: $(( $(date +%s) - discovery_start ))s" >> "$GITHUB_STEP_SUMMARY"
           rows="| Arm | Passed | Failed | Flaky | Skipped |"$'\n'"| --- | ---: | ---: | ---: | ---: |"
           failed=0
           arm="$PARITY_ARM"
           dir="$base/bin"
-          # Raw Playwright output stays private, as in colab-browser.yml; only the
+          # Raw Playwright output stays private, as in page-browser.yml; only the
           # report script's outcome rows are published.
           private="$base/$arm/colab-acceptance-private"
           mkdir -p "$private"
@@ -1078,7 +1078,7 @@ jobs:
           echo "#7402 $arm arm: memory.max=$(cat "$cg/memory.max" 2>/dev/null || echo n/a) memory.peak=$(cat "$cg/memory.peak" 2>/dev/null || echo n/a) cgroup=$cg"
           free -m | sed "s/^/#7402 $arm free: /"
           sudo dmesg 2>/dev/null | grep -i -E 'out of memory|oom-kill|killed process' | tail -5 | sed "s/^/#7402 $arm kernel: /" || true
-          printf '## Colab acceptance parity, shard %s/%s\n\n%s\n' "$PARITY_SHARD" "$COLAB_PARITY_SHARD_COUNT" "$rows" >> "$GITHUB_STEP_SUMMARY"
+          printf '## Pages acceptance parity, shard %s/%s\n\n%s\n' "$PARITY_SHARD" "$COLAB_PARITY_SHARD_COUNT" "$rows" >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()

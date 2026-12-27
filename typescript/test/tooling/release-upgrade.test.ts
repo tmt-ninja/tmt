@@ -52,7 +52,7 @@ describe('extension verifier options', () => {
     'driver-manifest',
     'target',
   ].flatMap((name) => [`--${name}`, name === 'product' ? 'ops' : name]);
-  it.each(['ops', 'remote', 'colab', 'digest'])('keeps same-product %s options', (product) => {
+  it.each(['ops', 'remote', 'page', 'digest'])('keeps same-product %s options', (product) => {
     const args = [...base];
     args[1] = product;
     expect(extensionUpgradeOptions(args)).toEqual({
@@ -66,9 +66,9 @@ describe('extension verifier options', () => {
       target: 'target',
     });
   });
-  it('refuses the Colab store proof for another extension', () => {
-    expect(() => extensionUpgradeOptions([...base, '--colab-store'])).toThrow(
-      '--colab-store requires Colab'
+  it('refuses the Pages store proof for another extension', () => {
+    expect(() => extensionUpgradeOptions([...base, '--page-store'])).toThrow(
+      '--page-store requires Pages'
     );
   });
   it.each(['previous-product', 'previous-driver-archive', 'previous-driver-manifest'])(
@@ -111,13 +111,15 @@ function release(
 ): DraftRelease {
   const product = tag.startsWith('tmt-colab-v')
     ? 'colab'
-    : tag.startsWith('tmt-digest-v')
-      ? 'digest'
-      : tag.startsWith('tmt-ops-v')
-        ? 'ops'
-        : tag.startsWith('tmt-driver-herdr-v')
-          ? 'driver-herdr'
-          : 'cli';
+    : tag.startsWith('tmt-page-v')
+      ? 'page'
+      : tag.startsWith('tmt-digest-v')
+        ? 'digest'
+        : tag.startsWith('tmt-ops-v')
+          ? 'ops'
+          : tag.startsWith('tmt-driver-herdr-v')
+            ? 'driver-herdr'
+            : 'cli';
   const asset = (name: string): DraftAsset => {
     const id = nextId++;
     const text = `${tag}:${name}`;
@@ -1451,21 +1453,96 @@ describe('fetchUpgrade and proveStaged', () => {
     });
   });
 
-  it('always proves the installed store handoff for staged Colab releases', () => {
-    const tag = 'tmt-colab-v0.1.0-alpha.4';
-    const { directory } = fetchInto('colab', tag, {
+  it('pins the signed predecessor and the two CLI generations for the first page release', () => {
+    const product = 'page';
+    const tag = 'tmt-page-v0.1.0-alpha.810';
+    const previous = release('tmt-colab-v0.1.0-alpha.809', { targets: TARGETS });
+    const candidate = release(tag, { draft: true, targets: TARGETS });
+    const drivers = [
+      release('v5.0.0-alpha.878', { targets: TARGETS }),
+      release('v5.0.0-alpha.879', { targets: TARGETS }),
+    ];
+    const directory = mkdtempSync(path.join(root, 'replacement-'));
+    const input = {
+      product,
+      tag,
+      directory,
+      download,
+      releases: [previous, candidate, ...drivers],
+      observeCli: (cli: DraftRelease) =>
+        cli === drivers[0]
+          ? { sha: 'b'.repeat(40), status: 'behind' as const }
+          : { sha: 'c'.repeat(40), status: 'ahead' as const },
+    };
+    expect(() => fetchUpgrade({ ...input, releases: [candidate, ...drivers] })).toThrow(
+      'lower published predecessor'
+    );
+    expect(() =>
+      fetchUpgrade({ ...input, observeCli: () => ({ sha: 'b'.repeat(40), status: 'behind' }) })
+    ).toThrow('does not contain registration');
+    expect(() => fetchUpgrade(input)).toThrow('Missing signed predecessor evidence');
+    const records = ['tmt-release-record.json', 'tmt-release-record.json.sig'].map((name) => {
+      const id = nextId++;
+      contents.set(id, name);
+      return { id, name, digest: digestOf(name) };
+    });
+    const signed = { ...previous, assets: [...previous.assets!, ...records] };
+    const plan = fetchUpgrade({ ...input, releases: [signed, candidate, ...drivers] });
+    expect(plan).toMatchObject({
+      previous: previous.tag_name,
+      driver: drivers[1].tag_name,
+      previousDriver: drivers[0].tag_name,
+    });
+    for (const target of TARGETS) {
+      const { calls } = prove(directory, { product, tag, target });
+      expect(calls).toHaveLength(1);
+      expect(extensionUpgradeOptions(calls[0].args)).toMatchObject({
+        product,
+        'page-store': true,
+        'previous-archive': path.join(directory, target, 'previous', `tmt-colab-${target}.tar.gz`),
+        'predecessor-cli': path.join(
+          directory,
+          target,
+          'previous-driver',
+          `tmt-cli-${target}.tar.gz`
+        ),
+        archive: path.join(directory, target, 'candidate', `tmt-page-${target}.tar.gz`),
+      });
+    }
+    const empty = { ...plan, previous: null };
+    expect(() => assessUpgrade({ plan: empty, hasFileAt: () => true })).toThrow(
+      'missing release history'
+    );
+    writeFileSync(path.join(directory, 'plan.json'), JSON.stringify(empty));
+    expect(() => prove(directory, { product, tag })).toThrow('missing release history');
+    writeFileSync(
+      path.join(directory, 'plan.json'),
+      JSON.stringify({ ...plan, requiresCliSha: 'd'.repeat(40) })
+    );
+    expect(() => prove(directory, { product, tag })).toThrow('invalid CLI registration provenance');
+    writeFileSync(path.join(directory, 'plan.json'), JSON.stringify(plan));
+    writeFileSync(
+      path.join(directory, TARGET, 'previous', 'tmt-release-record.json.sig'),
+      'changed'
+    );
+    expect(() => prove(directory, { product, tag })).toThrow('does not match its recorded digest');
+  });
+
+  it('always proves the installed store handoff for staged Pages releases', () => {
+    const tag = 'tmt-page-v0.1.0-alpha.4';
+    const { directory } = fetchInto('page', tag, {
       releases: [
         ...releases,
-        release('tmt-colab-v0.1.0-alpha.3', { targets: TARGETS }),
+        release('tmt-page-v0.1.0-alpha.3', { targets: TARGETS }),
         release(tag, { draft: true, targets: TARGETS }),
       ],
     });
-    const { calls } = prove(directory, { product: 'colab', tag });
+    const { calls } = prove(directory, { product: 'page', tag });
     expect(calls).toHaveLength(1);
     expect(calls[0].script).toBe('verify-native-extension-upgrade.mjs');
     expect(extensionUpgradeOptions(calls[0].args)).toMatchObject({
-      product: 'colab',
-      'colab-store': true,
+      product: 'page',
+      'page-store': true,
     });
   });
 

@@ -162,7 +162,7 @@ function missingScriptInputs(
   return [...missing].sort();
 }
 
-it('supplies Go Colab sources to the archive build without the retired workspace', () => {
+it('supplies Go Pages sources to the archive build without the retired workspace', () => {
   const file = readFileSync(path.join(root, 'typescript/test/native/artifact.Dockerfile'), 'utf8');
   const build = file.split('FROM node-tooling AS verification')[0];
   for (const input of [
@@ -199,9 +199,9 @@ it.each(dockerfiles)('preserves copied script import and file-read closure in %s
   expect(missingScriptInputs(file, readSource(file), trackedFiles, readSource)).toEqual([]);
 });
 
-it('packages Ops, Digest and Remote from Go with matching versions, notices and declarations', () => {
+it('packages Ops, Digest, Pages and Remote from Go with matching versions, notices and declarations', () => {
   const recipe = readSource('typescript/test/native/artifact.Dockerfile');
-  const branch = recipe.split('      ops|digest|remote|colab)')[1]?.split(';;')[0];
+  const branch = recipe.split('      ops|digest|remote|page)')[1]?.split(';;')[0];
   expect(branch).toContain('export TMT_RELEASE_VERSION_STATE=/run/secrets/release-version-state');
   expect(branch).toContain(
     'release-declaration.mjs generate /workspace "$TMT_RELEASE_VERSION_STATE" "$PRODUCT"'
@@ -216,7 +216,7 @@ it('packages Ops, Digest and Remote from Go with matching versions, notices and 
   const builder = readSource('go/scripts/go-native-artifact.sh');
   for (const [product, pkg] of [
     ['remote', 'remotecmd'],
-    ['colab', 'colabcmd'],
+    ['page', 'colabcmd'],
     ['digest', 'digestcmd'],
     ['ops', 'ops'],
   ]) {

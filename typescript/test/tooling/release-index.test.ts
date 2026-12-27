@@ -55,6 +55,7 @@ describe('release-index v1', () => {
     ['cli', 'v5.0.0-alpha.9'],
     ['ops', 'tmt-ops-v0.1.0-alpha.2'],
     ['colab', 'tmt-colab-v0.1.0'],
+    ['page', 'tmt-page-v0.1.0'],
   ])('binds %s record identity to each actual manifest/archive byte', (product, tag) => {
     const { directory, record, input } = fixture(product, tag);
     const manifest = readFileSync(path.join(directory, 'dist-manifest.json'));

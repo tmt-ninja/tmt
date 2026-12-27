@@ -14,7 +14,7 @@ import { parseIndexKeys, verifyIndexSignature } from '../../scripts/release-inde
 import { writeRecordFixture } from '../support/release-record-fixture.js';
 
 const map = componentMap();
-const all = ['cli', 'colab', 'digest', 'driver-herdr', 'ops', 'remote'];
+const all = ['cli', 'digest', 'driver-herdr', 'ops', 'page', 'remote'];
 const select = (...paths: string[]) => selectReleaseRehearsal(paths, map);
 
 describe('active products', () => {
@@ -104,7 +104,7 @@ describe('release rehearsal selection', () => {
   it('attributes the shared direct Remote SDK to both released consumers', () => {
     const changed = 'extensions/tmt-remote/typescript/remote-client/src/browser.ts';
     expect([...releasedComponentNamesOfPath(changed, map)].sort()).toEqual([
-      'tmt-colab',
+      'tmt-page',
       'tmt-remote',
     ]);
     expect(select(changed)).toEqual([]);
@@ -112,8 +112,8 @@ describe('release rehearsal selection', () => {
 
   it.each([
     ['go/internal/remotecmd/VERSION', ['remote']],
-    ['go/internal/colabcmd/VERSION', ['colab']],
-    ['go/scripts/build-colab.sh', ['colab']],
+    ['go/internal/colabcmd/VERSION', ['page']],
+    ['go/scripts/build-colab.sh', ['page']],
     ['go/internal/digestcmd/VERSION', ['digest']],
     ['go/internal/ops/VERSION', ['ops']],
     ['go/cmd/tmt-driver-herdr/VERSION', ['cli', 'driver-herdr']],
@@ -138,7 +138,7 @@ describe('release rehearsal selection', () => {
 
   it('unions upgrade proof with an extension version and keeps shared inputs conservative', () => {
     const upgrade = 'go/internal/adapters/install/upgrade_test.go';
-    expect(select(upgrade, 'go/internal/colabcmd/VERSION')).toEqual(['cli', 'colab']);
+    expect(select(upgrade, 'go/internal/colabcmd/VERSION')).toEqual(['cli', 'page']);
     expect(select(upgrade, 'typescript/scripts/bundled-license-policy.toml')).toEqual(all);
   });
 
@@ -163,14 +163,14 @@ describe('release rehearsal selection', () => {
     'go/internal/adapters/install_other/mod.go',
     'go/internal/adapters/skills_other/refresh.go',
     'go/internal/adapters/process/run.go',
-    'extensions/tmt-colab/rust/tmt-colab/src/main.rs',
+    'extensions/tmt-colab/rust/tmt-page/src/main.rs',
     'rust/Cargo.lock',
     'rust/Cargo.toml',
     'rust/rust-toolchain.toml',
     'rust/about.toml',
     'rust/licenses/Apache-2.0.txt',
     'rust/crates/tmt-invoke/Cargo.toml',
-    'extensions/tmt-colab/rust/tmt-colab/Cargo.toml',
+    'extensions/tmt-colab/rust/tmt-page/Cargo.toml',
     'extensions/tmt-ops/Cargo.toml',
     'typescript/test/fixtures/cargo/rust-toolchain.toml',
     'docs/guide.md',
@@ -184,7 +184,7 @@ describe('release rehearsal selection', () => {
   it('keeps a frontend edit from hiding a release input in the same change', () => {
     expect(
       select('extensions/tmt-colab/typescript/app/src/main.ts', 'go/internal/colabcmd/VERSION')
-    ).toEqual(['colab']);
+    ).toEqual(['page']);
     expect(
       select(
         'extensions/tmt-colab/typescript/app/src/main.ts',
@@ -267,7 +267,7 @@ describe('selection from a real git diff', () => {
 });
 
 describe('shared release runtime proof contracts (#6052)', () => {
-  it('uses the release expectations to refuse missing Remote commands and Colab references', async () => {
+  it('uses the release expectations to refuse missing Remote commands and Pages references', async () => {
     const { assertRemoteCommands, assertColabReferences, readColabReferences } = (await import(
       new URL('../../scripts/native-runtime-proof.mjs', import.meta.url).href
     )) as {
@@ -289,7 +289,7 @@ describe('shared release runtime proof contracts (#6052)', () => {
     const missing = { ...references };
     delete missing['tmt-design-system'];
     expect(() =>
-      assertColabReferences('Read `tmt colab skill tmt-design-system`.', missing)
+      assertColabReferences('Read `tmt page skill tmt-design-system`.', missing)
     ).toThrow('tmt-design-system');
     expect(() => assertColabReferences(skill, { ...references, unmentioned: 'bytes' })).toThrow(
       'unmentioned'
@@ -309,7 +309,7 @@ describe('shared release runtime proof contracts (#6052)', () => {
       expect(verify).toContain(
         'node typescript/scripts/verify-native-artifact.mjs "${verification_args[@]}"'
       );
-      expect(verify).toContain('--skills "extensions/tmt-$PRODUCT/skills"');
+      expect(verify).toContain('--skills "extensions/$source_dir/skills"');
       expect(verify).toContain('--app-dir "$RUNNER_TEMP/colab-app"');
     };
     for (const name of ['release-rehearsal.yml', 'native-release-bundle.yml']) {
@@ -343,11 +343,11 @@ describe('release-index signing rehearsal (#8009)', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'index-signing-'));
     try {
       const bundle = path.join(root, 'bundle');
-      writeRecordFixture(bundle, 'colab', 'tmt-colab-v0.1.0-alpha.3');
+      writeRecordFixture(bundle, 'page', 'tmt-page-v0.1.0-alpha.3');
       const output = path.join(root, 'signed');
       const summary = path.join(root, 'summary.md');
       const stderr = { text: '', write: (text: string) => (stderr.text += text) };
-      runReleaseRehearsal(['sign', 'colab', bundle, output, 'a'.repeat(40)], {
+      runReleaseRehearsal(['sign', 'page', bundle, output, 'a'.repeat(40)], {
         cwd: fileURLToPath(new URL('../../../', import.meta.url)),
         stdout: { write: () => true } as never,
         stderr: stderr as never,
@@ -355,8 +355,8 @@ describe('release-index signing rehearsal (#8009)', () => {
       });
       const report = JSON.parse(readFileSync(path.join(output, 'signing-rehearsal.json'), 'utf8'));
       expect(report).toMatchObject({
-        product: 'colab',
-        tag: 'tmt-colab-v0.1.0-alpha.3',
+        product: 'page',
+        tag: 'tmt-page-v0.1.0-alpha.3',
         sequence: 1,
       });
       expect(report.accepted.map(({ check }: { check: string }) => check)).toEqual([
@@ -381,7 +381,7 @@ describe('release-index signing rehearsal (#8009)', () => {
       expect(keys.map(({ keyId }) => keyId)).toEqual([report.keyId]);
       for (const [kind, file] of [
         ['record', 'tmt-release-record.json'],
-        ['pointer', 'channels/colab/alpha.json'],
+        ['pointer', 'channels/page/alpha.json'],
       ] as const)
         expect(
           verifyIndexSignature({

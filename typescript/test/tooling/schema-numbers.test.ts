@@ -128,6 +128,27 @@ it.each<[string, Files, string]>([
   expect(check(files)).toThrow(message);
 });
 
+it('protects both stores on each side of the page release boundary', () => {
+  const next = { ...good, ...spaces([1, 2, 3]), ...pages(['A', 'B']) };
+  const cut = commit(next);
+  git(['update-ref', 'refs/tags/tmt-page-v1.0.1', cut]);
+  for (const [rev, tag] of [
+    [released, 'tmt-colab-v1.0.0'],
+    [cut, 'tmt-page-v1.0.1'],
+  ] as const) {
+    const lines = checkSchemaNumbers(read, rev);
+    for (const store of ['Spaces', 'Pages']) {
+      expect(lines.find((line) => line.startsWith(store + ':'))).toContain('as in ' + tag);
+    }
+    expect(() => checkSchemaNumbers(read, commit({ ...next, ...pages(['changed']) }, rev))).toThrow(
+      'migration 2 is in ' + tag
+    );
+    expect(() => checkSchemaNumbers(read, commit({ ...next, ...spaces([1]) }, rev))).toThrow(
+      'migration 2 is in ' + tag
+    );
+  }
+});
+
 it('reads every real store at this commit', () => {
   const real = gitIn(fileURLToPath(new URL('../../../', import.meta.url)));
   expect(storesWithNewMigrations(real, 'HEAD', 'HEAD')).toEqual([]);

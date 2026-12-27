@@ -54,6 +54,31 @@ describe('native release publication policy', () => {
       latest: false,
     });
   });
+  it('keeps the old release identity readable and holds page for its main registration', () => {
+    const map = JSON.parse(
+      readFileSync(path.join(repositoryRoot, '../.github/components.json'), 'utf8')
+    );
+    const current = map.components['tmt-page'];
+    expect(current).toMatchObject({
+      package: 'tmt-page',
+      release: true,
+      predecessor: 'colab',
+      // Replace with the main squash commit after the rename lands.
+      requiresCliSha: '0'.repeat(40),
+      skills: true,
+    });
+    expect(current.requiresCliSha).toMatch(/^[0-9a-f]{40}$/);
+    expect(current.requiresCliSha).not.toBe('5e430bc8b5598066619fe556e8dfee2db9226691');
+    expect(current).not.toHaveProperty('initialVersion');
+    expect(current).not.toHaveProperty('bootstrapSha');
+    expect(map.components).not.toHaveProperty('tmt-colab');
+    expect(isProductRetired('colab')).toBe(true);
+    expect(isProductRetired('page')).toBe(false);
+    expect(archivePrefix('colab')).toBe('tmt-colab');
+    expect(archivePrefix('page')).toBe('tmt-page');
+    expect(productOfTag('tmt-colab-v0.1.0-alpha.809')).toBe('colab');
+  });
+
   it('pins the CLI Ops needs (the board API, #7821) while retaining Squad history', () => {
     const map = JSON.parse(
       readFileSync(path.join(repositoryRoot, '../.github/components.json'), 'utf8')
@@ -73,26 +98,24 @@ describe('native release publication policy', () => {
   });
 
   it('resolves prefixed components without permitting missing or ambiguous activation evidence', () => {
-    expect(
-      isProductReleased({ components: [{ name: 'tmt-colab', release: false }] }, 'colab')
-    ).toBe(false);
-    expect(isProductReleased({ components: [{ name: 'colab', release: true }] }, 'colab')).toBe(
-      true
+    expect(isProductReleased({ components: [{ name: 'tmt-page', release: false }] }, 'page')).toBe(
+      false
     );
-    expect(() => isProductReleased({ components: [] }, 'colab')).toThrow('Ambiguous or missing');
+    expect(isProductReleased({ components: [{ name: 'page', release: true }] }, 'page')).toBe(true);
+    expect(() => isProductReleased({ components: [] }, 'page')).toThrow('Ambiguous or missing');
     expect(() =>
       isProductReleased(
         {
           components: [
-            { name: 'colab', release: true },
-            { name: 'tmt-colab', release: false },
+            { name: 'page', release: true },
+            { name: 'tmt-page', release: false },
           ],
         },
-        'colab'
+        'page'
       )
     ).toThrow('Ambiguous or missing');
   });
-  it.each(['cli', 'ops', 'squad', 'driver-herdr', 'remote', 'colab', 'digest'])(
+  it.each(['cli', 'ops', 'squad', 'driver-herdr', 'remote', 'page', 'digest'])(
     'gates %s through the component release policy',
     (product) => {
       const result = spawnSync(
@@ -123,21 +146,21 @@ describe('native release publication policy', () => {
       prerelease: false,
       latest: true,
     });
-    for (const product of ['ops', 'squad', 'driver-herdr', 'remote', 'colab', 'digest'])
+    for (const product of ['ops', 'squad', 'driver-herdr', 'remote', 'page', 'digest'])
       expect(upgradeSupportFloor(product)).toBeNull();
     expect(() => upgradeSupportFloor('unknown')).toThrow('Unknown native product');
   });
 
   it('maps ownership names to workflow products without accepting arbitrary prefixes', () => {
     expect(productOfComponent('tmt-remote')).toBe('remote');
-    expect(productOfComponent('tmt-colab')).toBe('colab');
+    expect(productOfComponent('tmt-page')).toBe('page');
     expect(productOfComponent('driver-herdr')).toBe('driver-herdr');
     expect(() => productOfComponent('colab-client')).toThrow('No native publication policy');
     expect(productOfTag('tmt-remote-v0.1.0-alpha.1')).toBe('remote');
   });
   it('makes only the CLI the latest release', () => {
     expect(releaseFlags('cli')).toEqual(['--latest=true']);
-    for (const extension of ['ops', 'squad', 'driver-herdr', 'remote', 'colab', 'digest']) {
+    for (const extension of ['ops', 'squad', 'driver-herdr', 'remote', 'page', 'digest']) {
       expect(releasePolicy(extension).latest).toBe(false);
       expect(releaseFlags(extension)).toContain('--latest=false');
     }
@@ -151,7 +174,7 @@ describe('native release publication policy', () => {
     // same table. Change them together; neither side reads the other.
     expect(
       Object.fromEntries(
-        ['cli', 'ops', 'squad', 'driver-herdr', 'remote', 'colab', 'digest'].map((product) => [
+        ['cli', 'ops', 'squad', 'driver-herdr', 'remote', 'page', 'digest'].map((product) => [
           product,
           releasePolicy(product).prerelease,
         ])
@@ -162,18 +185,18 @@ describe('native release publication policy', () => {
       squad: true,
       'driver-herdr': true,
       remote: true,
-      colab: true,
+      page: true,
       digest: true,
     });
     expect(releaseFlags('cli')).not.toContain('--prerelease');
-    for (const extension of ['ops', 'squad', 'driver-herdr', 'remote', 'colab', 'digest']) {
+    for (const extension of ['ops', 'squad', 'driver-herdr', 'remote', 'page', 'digest']) {
       expect(releaseFlags(extension)).toContain('--prerelease');
     }
   });
 
   it('publishes a draft with every flag explicit, since each draft starts with component publication policy', () => {
     expect(publishFlags('cli')).toEqual(['--draft=false', '--prerelease=false', '--latest=true']);
-    for (const extension of ['ops', 'squad', 'driver-herdr', 'remote', 'colab', 'digest']) {
+    for (const extension of ['ops', 'squad', 'driver-herdr', 'remote', 'page', 'digest']) {
       expect(publishFlags(extension)).toEqual([
         '--draft=false',
         '--prerelease=true',
@@ -191,7 +214,7 @@ describe('native release publication policy', () => {
       'tmt-squad-v0.1.0-alpha.2',
       'tmt-driver-herdr-v99.0.0-alpha.1',
       'tmt-remote-v0.1.0-alpha.1',
-      'tmt-colab-v0.1.0-alpha.1',
+      'tmt-page-v0.1.0-alpha.1',
       'tmt-digest-v0.1.0-alpha.1',
       'install',
       'vnext',
@@ -206,7 +229,7 @@ describe('native release publication policy', () => {
     expect(productOfTag('tmt-ops-v0.1.0-alpha.2')).toBe('ops');
     expect(productOfTag('tmt-squad-v0.1.0-alpha.2')).toBe('squad');
     expect(productOfTag('tmt-driver-herdr-v0.1.0-alpha.1')).toBe('driver-herdr');
-    expect(productOfTag('tmt-colab-v0.1.0-alpha.1')).toBe('colab');
+    expect(productOfTag('tmt-page-v0.1.0-alpha.1')).toBe('page');
     expect(productOfTag('tmt-digest-v0.1.0-alpha.1')).toBe('digest');
     for (const tag of [
       'install',

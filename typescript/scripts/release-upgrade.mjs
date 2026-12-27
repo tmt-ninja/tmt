@@ -19,6 +19,7 @@
 // A CLI candidate runs the managed-install lifecycle verifier over the two archives. An extension
 // candidate is installed and upgraded by the newest published CLI, which is what a user's
 // `tmt extension install <extension>` runs, because an extension release carries no CLI.
+import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -34,7 +35,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { runPackedCommand } from './packed-command.mjs';
-import { archivePrefix, productOfTag, upgradeSupportFloor } from './native-release-policy.mjs';
+import { componentMap } from './ci-scope.mjs';
+import {
+  archivePrefix,
+  componentOfProduct,
+  predecessorOfProduct,
+  productOfTag,
+  upgradeSupportFloor,
+} from './native-release-policy.mjs';
 import { ghApi } from './release-draft-assets.mjs';
 import { retryReleaseRead } from './release-read-retry.mjs';
 import { compareVersions, publishedReleases, versionOfTag } from './release-versions.mjs';
@@ -52,14 +60,66 @@ const MANIFEST = 'dist-manifest.json';
 const PLAN = 'plan.json';
 const ASSET_LIMIT = 80 * 1024 * 1024;
 
-/** The newest published release of a product below the candidate's version, or null. */
+/** Published tag ancestry relative to the successor's CLI registration, not release dates. */
+function cliAncestry(release, registration, observeCli) {
+  if (!observeCli) throw new Error('Cross-product proof needs published CLI tag ancestry.');
+  const observation = observeCli(release, registration);
+  if (
+    typeof observation?.sha !== 'string' ||
+    !COMMIT.test(observation.sha) ||
+    !['ahead', 'behind', 'identical', 'diverged'].includes(observation?.status) ||
+    (observation.status === 'identical') !== (observation.sha === registration)
+  )
+    throw new Error(`Unknown CLI ancestry for ${release.tag_name}.`);
+  return observation;
+}
+
+/** The newest CLI drives the candidate; a rename also needs the newest strict older ancestor. */
+function upgradeDrivers({ releases, product, previousProduct, observeCli }) {
+  const published = publishedReleases(releases, 'cli');
+  const [driver] = published;
+  if (!driver)
+    throw new Error('An extension or driver upgrade proof needs a published CLI release.');
+  if (previousProduct === product) return { driver, previousDriver: null, provenance: {} };
+  const map = componentMap();
+  if (predecessorOfProduct(map, product) !== previousProduct)
+    throw new Error('Cross-product proof requires the declared immediate predecessor.');
+  const requiresCliSha = componentOfProduct(map, product).requiresCliSha;
+  if (!COMMIT.test(requiresCliSha ?? ''))
+    throw new Error('Cross-product proof needs the exact requiresCliSha registration.');
+  const current = cliAncestry(driver, requiresCliSha, observeCli);
+  if (!['ahead', 'identical'].includes(current.status))
+    throw new Error(`Newest published CLI ${driver.tag_name} does not contain registration.`);
+  for (const release of published.slice(1)) {
+    const observation = cliAncestry(release, requiresCliSha, observeCli);
+    if (observation.status !== 'behind') continue;
+    return {
+      driver,
+      previousDriver: release,
+      provenance: {
+        previousDriver: release.tag_name,
+        previousDriverSha: observation.sha,
+        driverSha: current.sha,
+        requiresCliSha,
+      },
+    };
+  }
+  throw new Error('No published CLI is a strict pre-registration ancestor.');
+}
+
+// A successor's first proof must not turn missing predecessor history into a skip.
 export function selectPrevious({ releases, product, candidateTag }) {
   const candidate = versionOfTag(candidateTag, product);
-  return (
-    publishedReleases(releases, product).find(
-      (release) => compareVersions(versionOfTag(release.tag_name, product), candidate) < 0
-    ) ?? null
+  const own = publishedReleases(releases, product).find(
+    (release) => compareVersions(versionOfTag(release.tag_name, product), candidate) < 0
   );
+  if (own || product !== 'page') return own ?? null;
+  const predecessor = predecessorOfProduct(componentMap(), product);
+  if (predecessor !== 'colab') throw new Error('Missing declared page predecessor.');
+  const [previous] = publishedReleases(releases, predecessor);
+  if (!previous || compareVersions(versionOfTag(previous.tag_name, predecessor), candidate) >= 0)
+    throw new Error('The first page proof needs its lower published predecessor.');
+  return previous;
 }
 
 /** Historical candidates at/below the floor retain their original single-source proof. */
@@ -205,7 +265,16 @@ export function localCandidate({ directory, product, tag }) {
  * `plan.json` with the tags and the digests. A product with no earlier published release stages
  * nothing: there is nothing to upgrade from.
  */
-export function fetchUpgrade({ releases, download, readSidecar, product, tag, directory, local }) {
+export function fetchUpgrade({
+  releases,
+  download,
+  readSidecar,
+  product,
+  tag,
+  directory,
+  local,
+  observeCli,
+}) {
   const candidate = local ? local.release : releases.find((release) => release.tag_name === tag);
   if (!candidate) throw new Error(`There is no release ${tag}.`);
   if (local) {
@@ -233,12 +302,15 @@ export function fetchUpgrade({ releases, download, readSidecar, product, tag, di
   if (previous) {
     const targets = archiveTargets({ release: candidate, product });
     if (targets.length === 0) throw new Error(`Release ${tag} has no archive to upgrade to.`);
-    let driverRelease = null;
+    const previousProduct = productOfTag(previous.tag_name);
+    let driverRelease;
+    let previousDriver;
     if (product !== 'cli') {
-      [driverRelease] = publishedReleases(releases, 'cli');
-      if (!driverRelease)
-        throw new Error('An extension or driver upgrade proof needs a published CLI release.');
+      const drivers = upgradeDrivers({ releases, product, previousProduct, observeCli });
+      driverRelease = drivers.driver;
+      previousDriver = drivers.previousDriver;
       plan.driver = driverRelease.tag_name;
+      Object.assign(plan, drivers.provenance);
     }
     for (const target of targets) {
       const stage = (release, kind, releaseProduct, source = download) => {
@@ -266,7 +338,14 @@ export function fetchUpgrade({ releases, download, readSidecar, product, tag, di
         }
       };
       stage(candidate, 'candidate', product, local?.download);
-      stage(previous, 'previous', product);
+      stage(previous, 'previous', previousProduct);
+      if (previousDriver) {
+        stage(previousDriver, 'previous-driver', 'cli');
+        for (const name of [RECORD, RECORD_SIDECAR]) {
+          if (!Object.hasOwn(plan.files, path.posix.join(target, 'previous', name)))
+            throw new Error(`Missing signed predecessor evidence: ${name}.`);
+        }
+      }
       if (floor && floor.tag_name !== previous.tag_name) stage(floor, 'floor', product);
       if (floor) {
         const bootstraps = candidate.assets.filter(({ name }) => name === 'install.sh');
@@ -287,6 +366,11 @@ export function fetchUpgrade({ releases, download, readSidecar, product, tag, di
   return plan;
 }
 
+function requirePageHistory(plan) {
+  if (plan.product === 'page' && !plan.previous)
+    throw new Error('Staged page upgrade is missing release history.');
+}
+
 /** Both proofs recheck fetch's staged digests before consuming matching-host archives. */
 function stagedUpgrade({ directory, product, tag, target }) {
   const plan = JSON.parse(readFileSync(path.join(directory, PLAN), 'utf8'));
@@ -301,12 +385,35 @@ function stagedUpgrade({ directory, product, tag, target }) {
     if (plan.floor !== floorTag || !plan.previous)
       throw new Error('Staged plan is missing the declared support floor.');
   }
+  requirePageHistory(plan);
   if (!plan.previous) return { previous: null };
-  if (productOfTag(plan.previous) !== product)
-    throw new Error('Cross-product upgrade proofs are not supported.');
+  const previousProduct = productOfTag(plan.previous);
+  const crossProduct = previousProduct !== product;
   const provenanceFields = ['previousDriver', 'previousDriverSha', 'driverSha', 'requiresCliSha'];
-  if (provenanceFields.some((field) => Object.hasOwn(plan, field)))
+  if (crossProduct) {
+    if (product !== 'page' || previousProduct !== 'colab')
+      throw new Error(`Unsupported upgrade product pair: ${previousProduct} -> ${product}.`);
+    const map = componentMap();
+    if (
+      predecessorOfProduct(map, product) !== previousProduct ||
+      typeof plan.previousDriverSha !== 'string' ||
+      !COMMIT.test(plan.previousDriverSha) ||
+      typeof plan.driverSha !== 'string' ||
+      !COMMIT.test(plan.driverSha) ||
+      typeof plan.requiresCliSha !== 'string' ||
+      !COMMIT.test(plan.requiresCliSha) ||
+      componentOfProduct(map, product).requiresCliSha !== plan.requiresCliSha ||
+      plan.previousDriverSha === plan.driverSha ||
+      plan.previousDriverSha === plan.requiresCliSha ||
+      typeof plan.previousDriver !== 'string' ||
+      typeof plan.driver !== 'string' ||
+      compareVersions(versionOfTag(plan.previousDriver, 'cli'), versionOfTag(plan.driver, 'cli')) >=
+        0
+    )
+      throw new Error('Staged cross-product plan has invalid CLI registration provenance.');
+  } else if (provenanceFields.some((field) => Object.hasOwn(plan, field))) {
     throw new Error('Same-product plan must not carry cross-product driver provenance.');
+  }
   const prefix = `${target}/`;
   const files = Object.entries(plan.files).filter(([name]) => name.startsWith(prefix));
   if (files.length === 0) throw new Error(`The staged assets have no files for ${target}.`);
@@ -328,11 +435,17 @@ function stagedUpgrade({ directory, product, tag, target }) {
     };
   };
   const now = staged('candidate', product);
-  const before = staged('previous', product);
+  const before = staged('previous', previousProduct);
+  if (crossProduct) {
+    for (const name of [RECORD, RECORD_SIDECAR])
+      if (!Object.hasOwn(plan.files, path.posix.join(target, 'previous', name)))
+        throw new Error(`Missing staged predecessor digest: ${name}.`);
+  }
   if (plan.floor && !Object.hasOwn(plan.files, path.posix.join(target, 'candidate', 'install.sh')))
     throw new Error('Staged candidate install.sh has no recorded digest.');
   return {
     previous: plan.previous,
+    previousDriver: crossProduct ? staged('previous-driver', 'cli') : null,
     now,
     before,
     driver: product === 'cli' ? null : staged('driver', 'cli'),
@@ -414,8 +527,16 @@ export function proveStaged({
         driver.archive,
         '--driver-manifest',
         driver.manifest,
-        // Only staged releases have separately versioned Colab executables.
-        ...(product === 'colab' ? ['--colab-store'] : []),
+        ...(staged.previousDriver
+          ? [
+              '--predecessor-cli',
+              staged.previousDriver.archive,
+              '--predecessor-manifest',
+              staged.previousDriver.manifest,
+            ]
+          : []),
+        // Only staged releases have separately versioned Pages executables.
+        ...(product === 'page' ? ['--page-store'] : []),
       ]
     );
   }
@@ -626,6 +747,7 @@ export function proveArchiveAcceptance({
  * `hasFileAt` says whether a file exists at the release's commit.
  */
 export function assessUpgrade({ plan, hasFileAt }) {
+  requirePageHistory(plan);
   if (!plan.previous) return { outcome: 'nothing', reason: '' };
   const required = PROOF_FILES.filter(
     (file) => file !== 'verify-native-driver-upgrade.mjs' || plan.product === 'driver-herdr'
@@ -752,6 +874,28 @@ export function ghIndexSidecarReader({ repository, env = process.env, spawn = sp
     if (result.status === 0) return result.stdout;
     if (/HTTP 404|Not Found/.test(String(result.stderr))) return null;
     throw new Error(`gh could not read the record sidecar of ${tag}: ${result.stderr}`);
+  };
+}
+
+/** Reuse the release-upgrade REST resolver with one cache, request cap and deadline. */
+export function boundedCliAncestry({ repository }) {
+  let requests = 0;
+  const deadline = Date.now() + 90_000;
+  const observe = ghCliAncestry({
+    repository,
+    spawn: (command, args, options) => {
+      assert(++requests <= 60 && Date.now() < deadline, 'CLI ancestry REST budget exceeded.');
+      return spawnSync(command, args, {
+        ...options,
+        timeout: Math.min(options.timeout, deadline - Date.now()),
+      });
+    },
+  });
+  const cache = new Map();
+  return (release, floor) => {
+    const key = `${release.tag_name}:${floor}`;
+    if (!cache.has(key)) cache.set(key, observe(release, floor));
+    return cache.get(key);
   };
 }
 
@@ -971,6 +1115,7 @@ async function main(argv, environment) {
       releases,
       download: ghAssetDownloader({ repository }),
       readSidecar: ghIndexSidecarReader({ repository }),
+      observeCli: boundedCliAncestry({ repository }),
       product: values.product,
       tag: values.tag,
       directory: values.directory,
