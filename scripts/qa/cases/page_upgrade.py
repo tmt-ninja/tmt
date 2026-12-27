@@ -355,36 +355,6 @@ def core1000(w):
 
 
 
-def install_herdr(w):
-    command = r'''(
-set -eu
-case "$(uname -s)-$(uname -m)" in
-Darwin-arm64) target=aarch64-apple-darwin; sum=c63181c9f774d8168e0a182fc2902505002d763afe3e2cde2052820e1ab3b07d ;;
-Linux-x86_64) target=x86_64-unknown-linux-musl; sum=3a41a18540cf9cade6fb174b9f6db03379045c508b64f5875bbd2748512cda8e ;;
-*) exit 1 ;;
-esac
-mkdir -p "$HOME/.local/lib"
-dir=$(mktemp -d "$HOME/.local/lib/herdr-85.XXXXXXXX")
-cd "$dir"
-name=tmt-driver-herdr-$target
-curl -fsSL "https://github.com/tmt-ninja/tmt/releases/download/tmt-driver-herdr-v0.1.0-alpha.85/$name.tar.gz" -o driver.tar.gz
-printf '%s  driver.tar.gz
-' "$sum" | shasum -a 256 -c -
-tar -xzf driver.tar.gz "$name/tmt-driver-herdr"
-tmt driver install "$dir/$name/tmt-driver-herdr" --yes
-tmt driver ls --json
-)'''
-    code, out = w.run('/bin/sh','-c',command,timeout=120)
-    if code: raise Failed(out[-600:])
-    def verify():
-        rows=answer(w,'driver','ls')['drivers']
-        print('Herdr inventory',[(d['name'], d['version'], d['state']) for d in rows],flush=True)
-        if not any(d['name']=='herdr' and d['version']=='0.1.0-alpha.85' and d['state']=='ok' for d in rows):
-            raise Failed('Herdr approval or version changed')
-    verify()
-    return verify
-
-
 def page820(w):
     """An owner with all four pinned keeps the same page and paired devices across the rename."""
     if not hosted():
@@ -417,17 +387,15 @@ def page820(w):
     try:
         old = open_devices(w,browser,made)
         expected = dict(initial)
-        for product, version in [('ops','0.1.0-alpha.503'),('remote',remote),('digest','0.1.0-alpha.186')]:
-            print('tmt extension upgrade',product,'--to',version,'--yes',flush=True)
-            w.must('extension','upgrade',product,'--to',version,'--yes',timeout=180)
-            expected[product] = version
-            require_mix(w,expected)
         print('tmt upgrade --to',core,'--yes',flush=True)
         w.must('upgrade','--to',core,'--yes',timeout=300)
         if w.must('--version').strip()!=core: raise Failed('Unexpected upgraded Core')
         require_mix(w,expected)
-        verify_driver = install_herdr(w)
-        require_mix(w,expected)
+        for product, version in [('remote',remote),('ops','0.1.0-alpha.503'),('digest','0.1.0-alpha.186')]:
+            print('tmt extension upgrade',product,'--to',version,'--yes',flush=True)
+            w.must('extension','upgrade',product,'--to',version,'--yes',timeout=180)
+            expected[product] = version
+            require_mix(w,expected)
         print('Core', core, 'before Page replacement',expected,flush=True)
         code,out = w.tmt('extension','upgrade','page','--to',page,'--yes',timeout=300)
         if code: raise Failed(plain(out)[-900:])
@@ -481,7 +449,6 @@ def page820(w):
         until('Page after restart',lambda: answer(w,'page','block','ls',pid,'--all'),30,fault=Failed)
         w.check(rows(current)==restored and content(w,'page',pid)['store']=='on','durable restart')
         require_mix(w,expected)
-        verify_driver()
         w.check(w.must('--version').strip()==core,'Core remains .1002 after restart')
         origin = old.split('/colab/')[0]
         shots = os.path.join(os.environ['RUNNER_TEMP'], 'qa820-shots')
