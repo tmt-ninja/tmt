@@ -12,7 +12,7 @@ the procedure; the rules it follows have their own owners:
 - [Browser style](../../../design/gui-style.md): visual and interaction rules per component.
 - [Browser component contracts](../../../design/gui-components.md) and the
   [shared browser leaf](../../../design/browser-ui/README.md): components, tokens and entries.
-- The [Colab page skill](../tmt-colab/SKILL.md) (`tmt colab skill components`): the
+- The [Colab page skill](../tmt-colab/SKILL.md) (`tmt page skill components`): the
   `tmt-ui-*` classes and icons a Colab page can use.
 
 Do not restate those rules in a mockup page or in this skill; link to them.
@@ -59,7 +59,7 @@ move-up and move-down icon actions, Edit and Delete, and a primary create action
 
 ## 4. Check before you say it matches
 
-- Run `tmt colab page check FILE --json` and fix every `unknown-ui-class` and `unknown-icon`;
+- Run `tmt page check FILE --json` and fix every `unknown-ui-class` and `unknown-icon`;
   an unknown name draws nothing. The checker's list of classes and icons is
   `go/internal/adapters/colab/pagecheck/catalog.json`.
 - Read the published page back and compare it with the file (see the Colab skill).
