@@ -22,6 +22,9 @@ func (c *command) topic(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if len(args) == 1 && args[0] == "ls" {
+		return c.archivedTopics(ctx)
+	}
 	check := len(args) == 4 && args[3] == "--check"
 	if check {
 		args = args[:3]
@@ -46,6 +49,63 @@ func (c *command) topic(ctx context.Context, args []string) error {
 		return c.print(moved)
 	}
 	return tellTopic(c.out, ask, moved)
+}
+
+// archivedTopics lists what can be brought back, also from a page that is gone.
+func (c *command) archivedTopics(ctx context.Context) error {
+	all, err := c.topicsArchivedOn(ctx, "")
+	if err != nil {
+		return err
+	}
+	if c.json {
+		return c.print(all)
+	}
+	return tellTopics(c.out, all)
+}
+
+func tellTopics(out io.Writer, all *serve.Topics) error {
+	lines := []string{}
+	for _, t := range all.Topics {
+		where := fmt.Sprintf("on page %q", t.PageTitle)
+		if t.Gone {
+			where = "its page is deleted"
+		}
+		lines = append(lines, fmt.Sprintf("%s  %q, %s\n  tmt colab topic unarchive %s %s", t.Code, t.Title, where, t.Page, t.Topic))
+	}
+	if len(lines) == 0 && all.Unread == 0 {
+		lines = append(lines, "No archived topics.")
+	}
+	switch {
+	case all.Unread == 1:
+		lines = append(lines, "1 archived topic cannot be read now. Run the command again in a moment.")
+	case all.Unread > 1:
+		lines = append(lines, fmt.Sprintf("%d archived topics cannot be read now. Run the command again in a moment.", all.Unread))
+	}
+	_, err := fmt.Fprintln(out, strings.Join(lines, "\n"))
+	return err
+}
+
+func (c *command) topicsArchivedOn(ctx context.Context, id string) (all *serve.Topics, err error) {
+	err = serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		all, err = serve.ArchivedTopics(ctx, o, id)
+		return err
+	})
+	return all, err
+}
+
+// topicsStay is said before a page is deleted. One that cannot be read may be
+// of this page too, so there is no number then.
+func topicsStay(on *serve.Topics) string {
+	count := len(on.Topics)
+	switch {
+	case on.Unread > 0:
+		return " Archived topics stay: tmt colab topic ls."
+	case count == 0:
+		return ""
+	case count == 1:
+		return " 1 archived topic stays: tmt colab topic ls."
+	}
+	return fmt.Sprintf(" %d archived topics stay: tmt colab topic ls.", count)
 }
 
 // topicOn finds a topic by its code or its ID, and its page. A page that is gone

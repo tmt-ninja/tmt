@@ -73,7 +73,13 @@ it('a page of blocks has the root and no template, layout or dashboard value', (
   expect(() => validateProjection({ ...base, attachments: [] })).not.toThrow();
   expect(() => validateProjection({ ...base, fromTemplate: { name: 'report' } })).not.toThrow();
   expect(() => validateProjection({ ...base, convertedAt: 1_794_000_000_000 })).not.toThrow();
+  // Where a topic was, and that it has left again.
+  const topicOf = { page: '00000000-0000-4000-8000-000000000001', code: 'T-120001' };
+  expect(() => validateProjection({ ...base, topicOf })).not.toThrow();
+  expect(() => validateProjection({ ...base, topicOf: { ...topicOf, empty: true } })).not.toThrow();
   for (const bad of [
+    { ...base, topicOf: { ...topicOf, empty: false } },
+    { ...base, topicOf: { ...topicOf, more: true } },
     { ...base, source: '<p>Old page</p>', layout: 'column' },
     { ...base, blocks: undefined },
     { ...base, shell: { version: 1, items: {}, order: [] } },
