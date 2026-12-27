@@ -1,7 +1,7 @@
 {
   "id": "QA-414",
   "title": "What is drawn on a whiteboard lands under the pointer after each way of opening it",
-  "area": "colab",
+  "area": "page",
   "severity": "high",
   "origin": [9466],
   "start": ["A page of blocks with a mockup, in the installed app and not in its development server."],

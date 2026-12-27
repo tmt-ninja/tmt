@@ -36,6 +36,7 @@ func (s *memberService) control(request ptyprotocol.Control, pending *[]byte) pt
 	if reply, handled := s.state.bindingControl(request); handled {
 		if request.Tag == ptyprotocol.ControlInspect {
 			reply.Paused = s.paused()
+			reply.Headless = terminal == nil && s.state.ended == nil && s.member.child.headless
 		}
 		return reply
 	}

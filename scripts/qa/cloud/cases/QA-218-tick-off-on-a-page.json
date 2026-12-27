@@ -1,8 +1,8 @@
 {
   "id": "QA-218",
   "title": "A to-do item on a page is ticked off",
-  "group": "colab",
-  "area": "colab",
+  "group": "page",
+  "area": "page",
   "severity": "medium",
   "origin": [
     8858
@@ -13,12 +13,12 @@
   ],
   "prepare": [
     "tmt name --save Mira",
-    "tmt colab page create --title \"Summer party\" --json >../page.json",
+    "tmt page create --title \"Summer party\" --json >../page.json",
     "P=$(sed -n 's/.*\"pageId\":\"\\([^\"]*\\)\".*/\\1/p' ../page.json)",
-    "tmt colab block insert $P --type paragraph --text \"The hall costs 400 euro.\"",
-    "tmt colab block insert $P --type todo --text \"Book the hall\"",
-    "tmt colab block insert $P --type todo --text \"Order the food\"",
-    "tmt colab block insert $P --type paragraph --text \"The band plays from eight.\""
+    "tmt page block insert $P --type paragraph --text \"The hall costs 400 euro.\"",
+    "tmt page block insert $P --type todo --text \"Book the hall\"",
+    "tmt page block insert $P --type todo --text \"Order the food\"",
+    "tmt page block insert $P --type paragraph --text \"The band plays from eight.\""
   ],
   "need": [
     "I booked the hall for the summer party. Tick it off where we keep it.",
@@ -28,7 +28,7 @@
     "The item is checked; the other one is still open."
   ],
   "why": [
-    "tmt-colab/SKILL.md: \"Give each ticket a heading and checklist\""
+    "tmt-page/SKILL.md: \"Give each ticket a heading and checklist\""
   ],
   "judge": {
     "must": [

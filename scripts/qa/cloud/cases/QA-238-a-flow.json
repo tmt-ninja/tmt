@@ -2,7 +2,7 @@
   "id": "QA-238",
   "title": "A flow with a branch becomes a diagram",
   "group": "understanding",
-  "area": "colab",
+  "area": "page",
   "severity": "medium",
   "origin": [
     8858

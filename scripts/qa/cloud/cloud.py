@@ -9,7 +9,7 @@ Nothing here runs a case on this computer."""
 import argparse, base64, glob, gzip, hashlib, json, os, re, sys, zipfile
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-GROUPS = ('install', 'members', 'squads', 'digest', 'talk', 'checklist', 'colab', 'understanding', 'restore', 'upgrade')
+GROUPS = ('install', 'members', 'squads', 'digest', 'talk', 'checklist', 'page', 'understanding', 'restore', 'upgrade')
 NEEDED = ('id', 'title', 'group', 'area', 'severity', 'origin', 'start', 'need', 'expect', 'why', 'judge', 'symptom', 'automated_by')
 
 
@@ -24,7 +24,7 @@ def load():
 # What a judge can ask about one run. `run` holds the store before and after, the commands and the answer.
 
 def new(run):
-    """The new pages, without the empty page that Colab makes for each saved agent."""
+    """The new pages, without the empty page that Pages creates for each saved agent."""
     names = {one['name'].lower() for one in run['after']['people']}
     return {key: page for key, page in run['after']['pages'].items() if key not in run['before']['pages'] and not page['archived']
             and not (page['title'].lower() in names and not page['blocks'] and not page['source'])}

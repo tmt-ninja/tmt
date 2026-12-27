@@ -46,6 +46,12 @@ export class AttachmentReadError extends Error {
     super(`Attachment read ${reason}`);
   }
 }
+/** The connection has no object channel: no read on it can succeed, one on a new connection can. */
+export class NoObjectChannelError extends AttachmentReadError {
+  constructor() {
+    super('unavailable');
+  }
+}
 export const readFailure = (error: unknown): ReadFailure =>
   error instanceof AttachmentReadError ? error.reason : 'unavailable';
 function reference(
