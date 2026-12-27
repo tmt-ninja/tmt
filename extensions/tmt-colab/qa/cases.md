@@ -780,8 +780,8 @@ IDs are never reused. A removed case leaves a gap.
   4. Delete it. Compare each step with `tmt page project ls`.
 - **Expected:** Each change is saved, and the command line shows the same projects and page counts. A
   rename takes the pages along, and one to an existing name joins the two. A delete leaves every page.
-- **Reproduce:** Without the mend of #9686 every step says "Projects were not saved: your machine did not accept
-  them."
+- **Reproduce:** Without the mend of #9686 step 1 fails: the dialog stays open and says that the
+  projects were not saved.
 - **Automated by:** `acceptance/projects.spec.ts` for steps 1, 2 and 4, and
   `TestABrowserManagesTheSpacesProjects` in the serve for step 3.
 - **Origin:** #9686
