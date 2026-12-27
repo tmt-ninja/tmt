@@ -2,7 +2,10 @@
 // testdata/dist-plan is a manifest a release run produced from cargo-dist's plan; see its README.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 const script = new URL('go-dist-plan.py', import.meta.url).pathname;
@@ -101,6 +104,42 @@ for (const product of ['ops', 'digest', 'page']) {
       assert.throws(() => run(flag, tag));
   });
 }
+
+test('assembles a Pages archive against the checked-out skills inventory', (t) => {
+  const out = mkdtempSync(join(tmpdir(), 'tmt-page-manifest-'));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  const target = 'aarch64-apple-darwin';
+  const plan = JSON.parse(run('--page', 'tmt-page-v0.1.0-alpha.123', target));
+  const root = `tmt-page-${target}`;
+  const name = `${root}.tar.gz`;
+  const stage = join(out, root);
+  mkdirSync(stage);
+  writeFileSync(join(out, 'plan.json'), JSON.stringify(plan));
+  // Only the skill inventory comes from the cut. Other assets are placeholders.
+  for (const { path } of plan.artifacts[name].assets) {
+    if (path !== 'skills') writeFileSync(join(stage, path), path);
+  }
+  const skills = join(stage, 'skills');
+  cpSync(new URL('extensions/tmt-colab/skills', repository), skills, { recursive: true });
+  const assemble = () => {
+    execFileSync('tar', ['-czf', name, root], {
+      cwd: out, env: { PATH: process.env.PATH, COPYFILE_DISABLE: '1' }, timeout: 10000,
+    });
+    const digest = createHash('sha256').update(readFileSync(join(out, name))).digest('hex');
+    writeFileSync(join(out, `${name}.sha256`), `${digest} *${name}\n\n`);
+    execFileSync('python3', ['-I', 'go/scripts/go-dist-manifest.py', join(out, 'plan.json'), out], {
+      cwd: repository, stdio: 'pipe', timeout: 10000,
+    });
+    return digest;
+  };
+  const digest = assemble();
+  const manifest = JSON.parse(readFileSync(join(out, 'dist-manifest.json'), 'utf8'));
+  assert.equal(manifest.releases[0].app_name, 'tmt-page');
+  assert.deepEqual(manifest.artifacts[name].checksums, { sha256: digest });
+  assert.equal(readFileSync(join(out, 'sha256.sum'), 'utf8'), `${digest} *${name}\n\n`);
+  rmSync(join(skills, 'tmt-design-system', 'SKILL.md'));
+  assert.throws(assemble, /are not the planned assets/);
+});
 
 test('Remote ships its executable and declaration for each target', () => {
   const plan = JSON.parse(run('--remote', 'tmt-remote-v0.1.0-alpha.123'));

@@ -3736,6 +3736,28 @@ describe('CI diff and command integration', () => {
     }
   }, 5000);
 
+  it('selects the Pages runtime proof for a change to its shipped skills alone', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'tmt-ci-scope-skills-'));
+    const { git, commit } = fixtureGit(root);
+    try {
+      git(['init', '--quiet']);
+      writeFileSync(path.join(root, 'README.md'), 'fixture\n');
+      const base = commit();
+      const skill = path.join(root, 'extensions/tmt-colab/skills/tmt-design-system/SKILL.md');
+      mkdirSync(path.dirname(skill), { recursive: true });
+      writeFileSync(skill, 'Pages skill fixture\n');
+      const skillHead = commit();
+      const skillOutput = capture();
+      runCiScope([base, skillHead], { cwd: root, stdout: skillOutput, stderr: capture() });
+      expect(outputs(skillOutput.text())).toMatchObject({
+        colab_runtime_proof: 'true',
+        remote_runtime_proof: 'false',
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 5000);
+
   it('writes only the step outputs to stdout and the evidence to stderr and the summary', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'tmt-ci-scope-run-'));
     const { git, commit } = fixtureGit(root);
