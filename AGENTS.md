@@ -16,6 +16,7 @@ Load relevant skills.
 | `go/internal/tui` and terminal drawing         | `tmt-tui`                        |
 | `extensions/tmt-remote`                        | `tmt-remote`                     |
 | `extensions/tmt-page`                          | `tmt-colab`                      |
+| Any visible change to the Pages GUI            | `tmt-live-ui`                    |
 | Site shell, browser UI and visual tokens       | `tmt-design`                     |
 | Blog, handbook prose and translations          | [site/README.md](site/README.md) |
 | New or moved files                             | `tmt-layout`                     |
@@ -126,7 +127,7 @@ never discard user data or uncommitted work.
 
 Prefer fixes that simplify ownership and data flow over defensive flags, counters
 or branches. Judge simplicity across the affected flow, rather than by the smallest
-diff. Implementation and test techniques belong to the [development skill](.agents/skills/tmt-dev/SKILL.md).
+diff.
 
 ## Host tmux safety
 
