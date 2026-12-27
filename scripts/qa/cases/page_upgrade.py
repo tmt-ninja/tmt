@@ -354,5 +354,93 @@ def core1000(w):
     require_mix(w, INITIAL)
 
 
+def page819(w):
+    """An owner with four exact pins keeps the same page and paired devices across the rename."""
+    if not hosted():
+        raise NotTested('Disposable hosted runner only')
+    core, remote, page = '5.0.0-alpha.1001', '0.1.0-alpha.503', '0.1.0-alpha.819'
+    start(w, '5.0.0-alpha.985', INITIAL, pinned=True, pin_all=True)
+    require_mix(w, INITIAL)
+    if w.must('--version').strip() != '5.0.0-alpha.985':
+        raise NotTested('Unexpected starting Core')
+    retained = os.path.realpath(w.home + '/.local/bin/tmt-colab')
+    made, before = fill(w)
+    pid = made['pageId']
+    def cli(*args):
+        result = answer(w, *args)
+        if not result:
+            raise Failed('No answer to ' + ' '.join(args[:3]))
+        return result
+    extra = cli('colab','page','create','--structured','--title','Scope','--no-open')['pageId']
+    def add(kind, text):
+        return cli('colab','block','insert',extra,'--type',kind,'--text',text)['blockIds'][0]
+    add('paragraph','Outside this topic')
+    heading = add('heading','Budget 819')
+    add('paragraph','Only inside 819')
+    add('heading','Next section 819')
+    cli('colab','block','topic',extra,heading)
+    topic = 'T-' + heading.replace('-','')[:6].upper()
+    browser = Browser(w)
+    try:
+        old = open_devices(w,browser,made)
+        installer = w.root + '/core-install.sh'
+        code,out = w.run('curl','-fsSL',f'{RELEASES}/v{core}/install.sh','-o',installer,timeout=90)
+        if code: raise NotTested(out[-500:])
+        code,out = w.run('sh',installer,'--no-setup','--no-skill',timeout=180)
+        if code or w.must('--version').strip()!=core: raise Failed(out[-500:])
+        require_mix(w,INITIAL)
+        w.must('extension','upgrade','remote','--to',remote,'--yes',timeout=180)
+        expected = {**INITIAL,'remote':remote}
+        require_mix(w,expected)
+        print('Core', core, 'before Page replacement',expected,flush=True)
+        code,out = w.tmt('extension','upgrade','page','--to',page,'--yes',timeout=300)
+        if code: raise Failed(plain(out)[-900:])
+        del expected['colab']
+        expected['page'] = page
+        require_mix(w,expected)
+        print('After replacement', expected,flush=True)
+        renamed(w)
+        now = skills(w)
+        w.check('tmt-page' in now and 'tmt-colab' not in now and 'tmt-design-system' in now,'managed skills transferred')
+        w.check(w.must('page','skill').startswith('---\nname: tmt-page\n'),'embedded skill')
+        same(w,made,before)
+        devices_go_on(w,browser,made,old)
+        link = w.home + '/.local/bin/tmt-page'
+        current = os.path.realpath(link)
+        w.must('page','stop')
+        def invoke(binary,*args):
+            code,out = w.run(binary,*args,'--json')
+            if code: raise Failed(out[-500:])
+            return json.JSONDecoder().raw_decode(out[out.index('{'):])[0]
+        def rows(binary):
+            return invoke(binary,'block','ls',pid)['blocks']
+        def insert(binary,text):
+            return invoke(binary,'block','insert',pid,'--type','paragraph','--text',text)['blockIds'][0]
+        post = insert(current,'After upgrade 819')
+        previous = rows(retained)
+        w.check(any(b['id']==post and b['text']['s']=='After upgrade 819' for b in previous),'retained .817 reads .819 write')
+        back = insert(retained,'Written by retained 817')
+        restored = rows(current)
+        w.check([b for b in restored if b['id']!=back]==previous and sum(b['id']==back and b['text']['s']=='Written by retained 817' for b in restored)==1,'Page reads retained binary write once, earlier blocks unchanged')
+        w.check(os.path.realpath(link)==current,'Page remains active')
+        w.must('page','serve','--background')
+        until('Page after restart',lambda: answer(w,'page','block','ls',pid,'--all'),30,fault=Failed)
+        w.check(rows(current)==restored and content(w,'page',pid)['store']=='on','durable restart')
+        require_mix(w,expected)
+        origin = old.split('/colab/')[0]
+        shots = os.path.join(os.environ['RUNNER_TEMP'], 'qa819-shots')
+        os.makedirs(shots,exist_ok=True)
+        for device in DEVICES:
+            for theme in ('light','dark'):
+                for path in ['/p/'+made['workNumber'],'/colab/pages/'+pid,'/colab/short/'+pid[:8],'/page/'+made['workNumber']]:
+                    seen = browser('visit',device=device,address=origin+path,theme=theme,words='Written by retained 817',shot=f'{shots}/{device}-{theme}-page.png' if path.startswith('/page/') else None)
+                    w.check(seen.get('ok') and WORDS in seen.get('body','') and 'After upgrade 819' in seen.get('body',''),f'{device} {theme} {path} shows all three edits',seen.get('error'))
+                for prefix in ['/page/','/colab/p/','/p/']:
+                    seen = browser('visit',device=device,address=origin+prefix+topic,theme=theme,words='Only inside 819',shot=f'{shots}/{device}-{theme}-topic.png' if prefix=='/colab/p/' else None)
+                    w.check(seen.get('ok') and seen.get('path')=='/page/'+topic and 'Budget 819' in seen.get('body','') and 'Outside this topic' not in seen['body'] and 'Next section 819' not in seen['body'],f'{device} {theme} {prefix} topic opens alone',seen.get('error'))
+    finally:
+        browser.close()
+
+
 if __name__ == '__main__':
-    main({'follows': follows, 'pinned': pinned, 'own-skill': own_skill, 'interrupted': interrupted}, __doc__)
+    main({'page819': page819, 'follows': follows, 'pinned': pinned, 'own-skill': own_skill, 'interrupted': interrupted}, __doc__)

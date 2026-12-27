@@ -15,7 +15,7 @@ async function chat(page) {
 
 const steps = {
   async pair({ device, link, profile, phone }) {
-    const size = phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : {};
+    const size = phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1440, height: 900 } };
     const context = await chromium.launchPersistentContext(profile, { headless: true, ...size });
     const page = await context.newPage();
     devices[device] = { context, page, loads: 0 };
@@ -31,6 +31,16 @@ const steps = {
     const status = devices[device].page.locator('#status:is([data-state="paired"], [data-state="blocked"])');
     await status.waitFor({ timeout: 30_000 });
     return { state: await status.getAttribute('data-state') };
+  },
+  async visit({device,address,words,theme,shot}) {
+    const {page}=devices[device];
+    await page.emulateMedia({colorScheme:theme});
+    await page.goto(address);
+    await page.getByText(words,{exact:true}).first().waitFor({state:'visible',timeout:12000});
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    if (shot) await page.screenshot({path:shot,animations:'disabled'});
+    const path = new URL(page.url()).pathname;
+    return {ok:path.startsWith('/page/'),path,body:await page.locator('body').innerText()};
   },
   async open({ device, address, words }) {
     const { page } = devices[device];
