@@ -4,8 +4,8 @@ Read when you need the board's shell, bands, panes, Usage and Exchanges views or
 
 ## Board appearance
 
-The board opens one `OPS / UI` shell with `1 Agents` and `2 Activity`. Agents rows show the leading Colab ticket bound to each
-member when one is known. Talk's `#` picker finds Colab work and Checklist items.
+The board opens one `OPS / UI` shell with `1 Agents` and `2 Activity`. Agents rows show the leading ticket bound to each
+member when one is known. Talk's `#` picker finds page work and Checklist items.
 Shortcut caps precede tab and filter labels and show effective configured keys;
 unbound actions have no cap. Selected tabs use a brighter neutral cap.
 Agents holds the whole workspace: a full-width Usage band (global usage and provider
@@ -438,7 +438,7 @@ and Digest and its program in Model; it has no chat (Enter and `z` open its term
 and receives no messages until an AI agent starts and binds in that terminal.
 A clean start on the built-in host closes the form and opens the member full screen.
 `z` on any built-in-host member does the same: its terminal fills the board under one
-header row (state, Digest, members, sessions, Checklist, Colab) and every key goes to the
+header row (state, Digest, members, sessions, Checklist, Pages) and every key goes to the
 program except Ctrl-g (the `member-back` action), which returns to the board. A paused
 member or an agent that ended shows a dialog to resume, start a new session or open a
 shell there; Esc hides it. After a reboot, the board asks once per run to resume the

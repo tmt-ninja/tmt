@@ -33,12 +33,17 @@ func (s workStatus) label() string {
 
 func (s workStatus) markedLabel() string { return s.mark() + " " + s.label() }
 
+const (
+	pageTokenPrefix       = "tmt/page/"
+	legacyPageTokenPrefix = "tmt/colab/"
+)
+
 // token is how a message names the reference.
 func (r *workReference) token() string {
 	if strings.HasPrefix(r.number, "colab://") {
 		return r.number
 	}
-	return "tmt/colab/" + r.number
+	return pageTokenPrefix + r.number
 }
 
 // sorted is the unambiguous references in key order.
@@ -60,7 +65,7 @@ func (r workReferences) sorted() []*workReference {
 // mentionState is the open completion and what it completes.
 type mentionState struct {
 	completion tui.Completion
-	// hash: a # token; work: in Talk, completing Colab work; todo: a ## token.
+	// hash: a # token; work: in Talk, completing page work; todo: a ## token.
 	hash, work, todo bool
 	hits             []mentionHit
 }
@@ -318,9 +323,9 @@ func (a *boardApp) paintMentions(buffer *tui.Buffer) {
 			info := "Checklist · # · ↑↓ choose · Tab insert"
 			switch {
 			case a.mentions.work && a.mentions.todo:
-				info = "Colab · ## to-dos · ↑↓ choose · ⏎ insert"
+				info = "Pages · ## to-dos · ↑↓ choose · ⏎ insert"
 			case a.mentions.work:
-				info = "Colab · # pages and sections · ↑↓ choose · ⏎ insert"
+				info = "Pages · # pages and sections · ↑↓ choose · ⏎ insert"
 			}
 			line = tui.StyledLine(info, look.role(clistyle.RoleMuted))
 		case row == height-1:

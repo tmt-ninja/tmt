@@ -9,7 +9,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
-// One Colab owner-list read for Talk references and Agents ticket chips
+// One page owner-list read for Talk references and Agents ticket chips
 // (board/work_references.rs).
 
 const (
@@ -119,7 +119,11 @@ func (r workReferences) get(number string) *workReference {
 	if strings.HasPrefix(number, "colab://") {
 		return r[number]
 	}
-	number = strings.TrimPrefix(number, "tmt/colab/")
+	if rest, ok := strings.CutPrefix(number, pageTokenPrefix); ok {
+		number = rest
+	} else {
+		number = strings.TrimPrefix(number, legacyPageTokenPrefix)
+	}
 	if len(number) > 26 {
 		return nil
 	}
@@ -170,7 +174,7 @@ func validAnchor(value string) bool {
 	return true
 }
 
-// decodeWorkSnapshot is Snapshot::decode over `tmt colab ls --work`.
+// decodeWorkSnapshot is Snapshot::decode over `tmt page ls --work`.
 func decodeWorkSnapshot(document any) (*workSnapshot, bool) {
 	pages, ok := Path(document, "pages").([]any)
 	space := workText(Path(document, "spaceId"), 128)
@@ -312,7 +316,7 @@ func (s *workSnapshot) bound(roster *OpsRoster) map[string]workBound {
 	return bound
 }
 
-// workState is the board's Colab read: the last snapshot and when to read.
+// workState is the board's Pages read: the last snapshot and when to read.
 type workState struct {
 	snapshot                              *workSnapshot
 	stale, pending, explicit, needsUpdate bool
@@ -351,10 +355,10 @@ func (w *workState) apply(now time.Time, snapshot *workSnapshot, needsUpdate boo
 	w.snapshot, w.stale = snapshot, false
 }
 
-// readWork is work_references.rs read: the owner list, or whether Colab
+// readWork is work_references.rs read: the owner list, or whether Pages
 // is missing or too old for --work.
 func readWork(core *Core) (*workSnapshot, bool) {
-	document, success, err := core.JSONFinished([]string{"colab", "ls", "--work"}, workWithin)
+	document, success, err := core.JSONFinished([]string{"page", "ls", "--work"}, workWithin)
 	if err != nil {
 		return nil, false
 	}
@@ -368,7 +372,7 @@ func readWork(core *Core) (*workSnapshot, bool) {
 	return nil, code == "EXTENSION_NOT_INSTALLED" || code == "COLAB_INPUT_INVALID" && first == "error: unexpected argument '--work' found"
 }
 
-// offerWorkRead reads Colab work on the Agents tab once a minute.
+// offerWorkRead reads page work on the Agents tab once a minute.
 func (a *boardApp) offerWorkRead() {
 	if a.tab != TabAgents || a.snapshot() == nil || a.isFramed() || !a.work.request(time.Now()) {
 		return
@@ -391,7 +395,7 @@ func (a *boardApp) openWorkPage(target workReference) {
 		a.say("No browser here: copy the reference")
 		return
 	}
-	a.submitBrowser("Opening Colab…", func(core *Core) (string, *SquadError) {
+	a.submitBrowser("Opening Pages…", func(core *Core) (string, *SquadError) {
 		link, notice, err := target.openLink(core)
 		if err != nil {
 			return "", newError(err.Code, singleLine(err.Message))
@@ -405,14 +409,14 @@ func (a *boardApp) openWorkPage(target workReference) {
 
 // The extension may report a refusal on stderr, or Core may wrap it in
 // the regular stdout error envelope. Both attempts share one deadline.
-func colabOpen(core *Core, page, block string, deadline time.Time) (any, *SquadError) {
-	args := []string{"colab", "open", page}
+func openPage(core *Core, page, block string, deadline time.Time) (any, *SquadError) {
+	args := []string{"page", "open", page}
 	if block != "" {
 		args = append(args, "--block", block)
 	}
 	left := time.Until(deadline)
 	if left <= 0 {
-		return nil, unavailable("Colab did not respond in time.")
+		return nil, unavailable("Pages did not respond in time.")
 	}
 	result, err := core.finish(append(args, "--json"), nil, left, invoke.Environment{})
 	if err != nil {
@@ -431,56 +435,56 @@ func (r workReference) openLink(core *Core) (string, string, *SquadError) {
 		return "", "", newError("SQUAD_ACTION_REFUSED", reason)
 	}
 	if !canonicalIdentity(r.page) {
-		return refuse("The Colab page ID is unavailable.")
+		return refuse("The page ID is unavailable.")
 	}
 	block := r.block
 	if block != "" && !validAnchor(block) {
-		return refuse("The Colab block ID is unavailable.")
+		return refuse("The block ID is unavailable.")
 	}
 	deadline := time.Now().Add(workWithin)
-	notice := "Opened Colab page."
-	value, err := colabOpen(core, r.page, block, deadline)
+	notice := "Opened page."
+	value, err := openPage(core, r.page, block, deadline)
 	if block != "" {
-		notice = "Opened Colab block."
+		notice = "Opened block."
 		if err != nil {
 			first, _, _ := strings.Cut(err.Message, "\n")
 			legacy := err.Code == "COLAB_INPUT_INVALID" && first == "error: unexpected argument '--block' found"
 			if legacy || err.Code == "COLAB_NOT_STRUCTURED" {
 				block = ""
-				notice = "Opened Colab page."
+				notice = "Opened page."
 				if legacy {
-					notice = "Opened the page; this Colab cannot open a section"
+					notice = "Opened the page. This version cannot open a section."
 				}
-				value, err = colabOpen(core, r.page, block, deadline)
+				value, err = openPage(core, r.page, block, deadline)
 			}
 		}
 	}
 	if err != nil {
 		if err.Code == "EXTENSION_NOT_INSTALLED" {
-			return "", "", newError(err.Code, "Run tmt extension install colab")
+			return "", "", newError(err.Code, "Run tmt extension install page")
 		}
 		return "", "", err
 	}
 	if Path(value, "pageId") != r.page {
-		return refuse("Colab did not confirm the selected page.")
+		return refuse("Pages did not confirm the selected page.")
 	}
 	if Path(value, "running") != true {
-		return refuse("Colab stopped · tmt colab serve")
+		return refuse("Pages stopped · tmt page serve")
 	}
 	link, ok := Str(Path(value, "link"))
 	if !ok {
 		link, ok = Str(Path(value, "shortLink"))
 	}
 	if !ok {
-		return refuse("No Colab link  tmt remote status")
+		return refuse("No page link  tmt remote status")
 	}
 	if _, err := webLink(link); err != nil {
-		return refuse("Colab did not return a valid web link.")
+		return refuse("Pages did not return a valid web link.")
 	}
 	if block != "" {
 		_, fragment, _ := strings.Cut(link, "#")
 		if fragment != "anchor=block-"+block {
-			return refuse("Colab did not confirm the selected block.")
+			return refuse("Pages did not confirm the selected block.")
 		}
 	}
 	return link, notice, nil
