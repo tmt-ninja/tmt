@@ -2122,7 +2122,7 @@ A picture's type is what its bytes say. Cleaning gives the file's room back in s
 | `board-file-refused` | Serve | `file`, `code` and `message`, for either                                                                                 |
 | `board-keep`         | Tab   | Gives the board a page of its own, by `title`. Only if `board-ready` said `keeps`                                        |
 | `board-kept`         | Serve | `kept` with `page` and `workNumber`, to every tab on the page of the conversation. `board-joined` has `kept` too         |
-| `board-keep-refused` | Serve | `code` and `message`                                                                                                     |
+| `board-keep-refused` | Serve | `code`, and `message` if there is one                                                                                    |
 | `board-leave`        | Tab   | The board was closed                                                                                                     |
 
 **An agent** uses a board with two commands. The running serve does both, over its local socket alone.
@@ -2162,7 +2162,8 @@ that of the page's Chat (`chat`) or of the thread with this ID. Such a page has 
 `topicOf` nor `fromTemplate`. **Only `board-keep` sets the field.** Sharing it by a link, with a person or on
 a share service is refused with `COLAB_SHARE_BOARD`, since they get no boards.
 
-- **To keep a board** a tab sends `board-keep` with `board` and `title`, the name of the page. The page gets a work number, the first project
+- **To keep a board** a tab sends `board-keep` with `board` and `title`, the name of the page: one line
+  of at most 512 bytes, else `COLAB_INVALID`. The page gets a work number, the first project
   of the page that it came from, and the same Owner. A board with nothing on it, the board of an archived page and that of a thread that is not there are
   refused; a resolved thread's board can be kept. Asking again is safe: it answers with the page that there is.
 - **The board stays where it is stored** and gets a mark, sealed with its key, that names the page (`kept` in `boards.db`, made with
