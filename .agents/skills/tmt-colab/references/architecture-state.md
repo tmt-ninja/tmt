@@ -6,9 +6,9 @@ which owns the DTOs, codes and limits.
 ## App and integration ownership
 
 `ARCHITECTURE.md` owns the Core/Remote trust seams. The executable embeds its app
-and skill; `tmt colab skill` reads embedded bytes without Core or storage. App
+and skill; `tmt page skill` reads embedded bytes without Core or storage. App
 selection uses `serve --app-dir`, then embedded `TMT_COLAB_APP_DIR` bytes, then the
-checkout's Vite output. `Product::Colab` registers the installer product.
+checkout's Vite output. `officialExtension` names the installer product `page`.
 
 The serve's owner-only socket is `<dataRoot>/colab/door.sock`, mounted by Remote
 at `/r/<prefix>/x/colab/`. The mount carries verified `tmt-device-context` and
@@ -100,7 +100,7 @@ appended answer decodes only its own stream. A page's edit lock and its open doc
 its edits are made in order, on the page as it is. Each caller gets its own projection. The owner runs at
 most two children at a time (`Children`), and an attachment read does not take the serve's writer.
 
-The serve has three locks, taken only in this order (`serve/locks.go`): a page's edit lock, the write
+The serve has four locks, taken only in this order (`serve/locks.go`): a page's sharing lock, its edit lock, the write
 lock, the broadcast lock. An edit that concerns one page (`concernsOnePage` in `save.go`) is read, decoded
 and signed under its page's lock alone, so a large page does not delay another one. It then takes the
 write and broadcast locks, compares the page's current revision with the one it was prepared on, and
@@ -229,7 +229,7 @@ and admitted owner state with SHA-256, excluding neighboring anchor context; cha
 The captured Clear all confirmation outlives projection refresh. Layer-owned jumps only scroll/focus existing targets
 and open question disclosures.
 
-The main app uses one Colab-local `components/rich-input.tsx` editor lifetime and
+The main app uses one shared `@tmt/browser-ui/rich-input` editor lifetime and
 editable surface. `components/message-composer.tsx` configures its mention nodes,
 completion and message submission for Chat, annotations, agent follow-ups, plain
 replies and comment edits. The shared input accepts a caller-owned document adapter
@@ -237,12 +237,12 @@ and keyboard policy; its optional `accessory` slot is presentation inside the in
 below text, aligned to its left edge; adding or removing it retains the editor root,
 focus, caret and selection. A caller without mentions uses
 `plainRichInputDocument`; it receives no recipient, transport or send capability.
-`rich-input-document.ts` also owns the token, caret and range helpers both callers use
+`design/browser-ui/src/rich-input/document.ts` also owns the token, caret and range helpers both callers use
 (`$richInputTokens`, `$richInputCaret`, `$selectRichInputRange`, `$replaceRichInput` with
 caller tokens), so the composer's mentions and the page list's `project:`/`by:` tokens share one
 document model and no second editor exists. Exact 0.52.0
-`lexical`, `@lexical/react`, `@lexical/plain-text` and `@lexical/history` are app-only
-runtime dependencies; only plaintext/history extensions are imported. The source
+`lexical`, `@lexical/react`, `@lexical/plain-text` and `@lexical/history` are
+runtime dependencies of the app and `@tmt/browser-ui`; only plaintext/history extensions are imported. The source
 editor is a separate editing mode. Reader and recovery entries have no composer.
 
 `ComposerEdit` emits one atomic snapshot of exact plaintext and mention references
@@ -507,7 +507,7 @@ a protocol violation or a refusal. A failure that reopening may cure (any recove
 `session` and `generic` causes) is plain copy ("This page could not open."), a Retry that runs the page
 loader again (`router.invalidate()`; the router then shows the same opening frame as a first open),
 Return to space and the raw token as the muted `Code: …` reference, with no red state. A page over the
-read limits (`large`) is the same card without Retry, with the way out (`tmt colab export`) and a
+read limits (`large`) is the same card without Retry, with the way out (`tmt page export`) and a
 readable label in place of the token.
 Only a refusal (access ended, not paired, page gone, session limit, or no verified page key)
 keeps the red card, now with its sentence instead of the raw message. The recognized generic
@@ -613,10 +613,10 @@ group and socket after stop.
   Go `extstate` package; Colab adds only its file names and
   error codes. A settings change is one `extstate` document update (the shared lock
   in `<dataRoot>/document-locks/`, an atomic rename, a five-second wait whose refusal names the
-  file and the exact `tmt colab settings` retry), so a reader takes no lock and a crash leaves the
+  file and the exact `tmt page settings` retry), so a reader takes no lock and a crash leaves the
   old file; a file past its 4,096-byte bound is refused, never replaced. `space.db` waits five
-  seconds (`store::BUSY`) for another connection. `Keyring` publishes the owner seed create-only; an existing wrong-length key
-  fails closed (`COLAB_KEY_INVALID`) and is never replaced. The seed never leaves
+  seconds (`busyMillis`) for another connection. `Keyring` publishes the owner seed create-only; an existing wrong-length key
+  fails closed (`ErrInvalidOwnerKey`) and is never replaced. The seed never leaves
   `Keyring`; callers ask it to sign or seal.
 - Storage and ownership each have one place, so either can be replaced later: only `colabstore` and its
   `pagestore` use SQL, and only `openOwner` and `openPages` (`serve/server.go`) open them, after
@@ -655,7 +655,7 @@ group and socket after stop.
   row may exist, until their removal completes). 11 and 12 cache cloud rows and edit decisions; 13 `projects` and `page_projects`, which replace `page_labels`. Migration leaves legacy times null and legacy
   outcomes unscoped without backfill. Epoch
   secrets are local key material, not an encrypted-at-rest guarantee.
-- `Store::open` creates and migrates, first copying an existing store (`schema::backup`:
+- `colabstore.Open` creates and migrates, first copying an existing store (`schemacopy.Take`:
   `space.db.pre-v<N>.bak`, 0600, partial file synced and renamed; once the migration commits, the copy just
   taken and the newest other stay and the rest go, and a failed migration prunes nothing; a failed copy
   refuses to migrate with `COLAB_STORE_BACKUP_FAILED`; SQLite's backup API reads through a separate
@@ -663,13 +663,13 @@ group and socket after stop.
   the snapshot retains schema and row data while SQLite owns its header cache/change counters;
   the store has a rollback journal, and a serve turns the write-ahead log on (`UseLog`) until `Close`:
   [what is on the disk](../../../../extensions/tmt-colab/contracts/colab-v1.md#what-is-on-the-disk)) and, for a newer store, naming the newest copy this
-  build can open in the `COLAB_STORE_NEWER` message (`schema::copies`; contract: Copy before a migration).
+  build can open in the `COLAB_STORE_NEWER` message (`schemacopy.List`; contract: Copy before a migration).
   `Store::read` and `Store::write_existing` open only
   existing 0600 state owned by the user, create nothing and never migrate;
   `write_existing` requires the serve lifecycle lock and exactly the current schema.
   Database admission checks path metadata without opening a separate file descriptor, so it cannot
-  release another connection's POSIX locks; SQLite opens retain `SQLITE_OPEN_NOFOLLOW`.
-  Both existing-state paths check the version derived from `MIGRATIONS`; a future
+  release another connection's POSIX locks; SQLite opens retain `sqliteopen.Options.NoFollow`.
+  Both existing-state paths check the version against `SchemaVersion`; a future
   schema fails closed with `COLAB_STORE_NEWER` and the `tmt upgrade` instruction.
   Current-schema CLI inspection rejects an older migratable schema with
   `COLAB_STORE_OUTDATED` and "Run tmt colab stop, then tmt colab serve --background."
@@ -683,7 +683,7 @@ group and socket after stop.
   checkpoints and receipt identities survive. The publication store bounds local pruning at
   the verified paired checkpoint and preserves owner-fold anchors. A retained legacy stream
   publication cursor does not affect local pruning or recovery eligibility. The retirement keeps
-  stored rows intact. Capacity returns `Fault::Capacity`; it does not evict data.
+  stored rows intact. Capacity returns `ErrCapacity`; it does not evict data.
 - The shared create-only append samples the injected server clock only for new
   content, in the same transaction as its receipt. Page time is nondecreasing; exact
   replay, own/discussion/Ask updates, checkpoints and policy/epoch changes do not
@@ -709,7 +709,7 @@ group and socket after stop.
 - Signed statement, secrets, baseline, wraps, page epoch and the operation receipt commit in
   one transaction or not at all; `owner_operations` makes an exact retry return the saved
   outcome with its original head. Callers propagate mutation errors so everything rolls back.
-- `page::commit_publication` reuses the immediate device transaction and a
+- `Store.Publish` reuses the immediate device transaction and a
   content savepoint for a verified sealed batch plus one scoped terminal outcome. Expected
   admitted rejection rolls back content/stream/receipt/device/time changes before retaining the rejection;
   unexpected failure rolls back the enclosing transaction. Original-key replay returns exact
@@ -718,13 +718,13 @@ group and socket after stop.
   it never issues a chain or persists UNKNOWN. Shared capacity includes scoped outcomes in
   existing page budgets across epochs, without eviction. The contract owns wire details;
   CLI `page patch`, its serving route and browser Save call it; Save reaches it through
-  `Admission::commit_save`, not `LocalWrite` IPC (see
+  `commitEdit` (`serve/save.go`), not `LocalWrite` IPC (see
   [Page source and export](architecture-sync-decoder.md#page-source-and-export)).
 - Link seeds are borrowed for key derivation and never persisted or returned
   by the owner transition code. While the seed is borrowed, the same transaction derives the link's
-  devices, one per `link::Transport` (`door`, `hosted`: `link::device_chain`, byte-equal to the
-  `authority-v1.json` `linkDevice` and `linkHostedDevice` oracles; `device_signer` and `device_id`
-  are the same derivation), and keeps their chains as device rows naming the `link.add` statement
+  devices, one per `colabmodel.LinkTransport` (`door`, `hosted`: `LinkDeviceChain`, byte-equal to the
+  `authority-v1.json` `linkDevice` and `linkHostedDevice` oracles; `LinkDevice`
+  is the same derivation), and keeps their chains as device rows naming the `link.add` statement
   in the membership store; they are never registrations, so `local_streams` does not
   treat them as streams this machine writes. A reset or removal revokes the rows with the link;
   the cloud snapshot publishes every live one. Each transport has its own stream, so a door/hosted
@@ -735,22 +735,22 @@ group and socket after stop.
 - The serve router treats registration, session, pages, management, the reserved page-publish, page-edit, page-lock,
   page-compact and device-events routes and the reader challenge/session routes specially. The root-local
   management, page-publish, page-edit, page-lock and page-compact routes deny any request carrying a forwarded
-  `tmt-device-context` or device-event header (`local_denied`), and Remote refuses to
+  `tmt-device-context` or device-event header (`ServeHTTP` in `serve/routes.go`), and Remote refuses to
   forward the reserved `/.tmt/` subtree from browsers.
 - **Lock order: the sync lock before the `Registration` mutex**.
   Management serializes with sync first, so an owner change and the shutdown of matching
   live handles are one step.
-- `registration::Registration` owns the store/keyring pair. It verifies both
+- `page.Owner` owns the store/keyring pair. `Store.Register` verifies both
   remote-owned extension-key certificates against the full forwarded owner context before
   signing. Remote owns pairing, cookies and grants.
 - Pins (`page_pins` in schema 17, #4356) are display-only owner-store state beside projects: `page.pin`
-  (`{pageId, pinned}`, empty `expectedRevision`) goes through `Engine::set_pinned` ->
-  `Store::project_transaction`, no head change and no receipt. The list builder puts pinned, non-archived
-  pages first in pin order with `pinned:true`; `drop_page_pin` runs in the archive transaction and
-  `delete_page_data` removes the row, so unarchive restores nothing. `SPACE_PINS` (20) bounds them.
+  (`{pageId, pinned}`, empty `expectedRevision`) goes through
+  `Store.SetPinned`, no head change and no receipt. The list builder puts pinned, non-archived
+  pages first in pin order with `pinned:true`; `applyTransition` drops the pin in the archive transaction and
+  in the delete transaction, so unarchive restores nothing. `MaxPagePins` (20) bounds them.
   The app keeps the owner's order for pinned pages (`pinnedFirst` in `projects.ts`, the quick switcher's
   `pin` rank when nothing is typed), `ManagementPort.setPinned` signs the request, and Home's
-  `PagePinAction` and the page header's pin control (hidden on a phone, where the title needs the room) call it. The Go CLI exposes `pin` and `unpin`.
+  `togglePin` and the page header's pin control (hidden on a phone, where the title needs the room) call it. The Go CLI exposes `pin` and `unpin`.
   Browser discovery preserves this display order and validates visible page IDs for uniqueness. The list names no deleted page:
   `livePages` reads every ID once, takes deletions from the signed log and gives each live row its
   `shortLength`; `NamedPages` answers a short selector with the deleted pages included, for the CLI
@@ -795,17 +795,17 @@ group and socket after stop.
   handle, which never creates or migrates state:
   the page's full fingerprint is captured before the fold and compared again inside the immediate
   `project_transaction`, so a concurrent edit, membership change, archive or delete installs
-  nothing. A row keeps the head-less `page_progress` key, and `page_titles()` serves only a row whose key is current.
+  nothing. A row keeps the head-less `pageProgress` key, and `Store.Catalog` serves only a row whose key is current.
   A write error is ignored by design (the row is rebuildable); `page.archive` drops the row in its
-  own transaction and `delete_page_data` drops it with the page. The serve calls
+  own transaction and `page.delete` drops it with the page. The serve calls
   `Registration::start_summaries` once at start (the same single-flight `summary::drain` a list read
   schedules), so a store upgraded to schema 16 fills without the list being opened; no backfill state.
   `Registration::close` first runs `SummaryCache::close`, which stops the worker before its next page
   and joins it: a serve that exits inside the worker's commit leaves a hot journal that read-only
   `Store::read` cannot roll back (`SQLITE_READONLY_ROLLBACK`, #6235).
-  `Registration::pages` reads the current rows in the catalog's own transaction (`CatalogRead`) and
-  `attach_to_catalog` adds them as `title` newest page first while the reply stays within
-  `DISCOVERY_BYTES`; mounted `spaceHome` shows that title instead of the browser's hint.
+  `Store.Catalog` reads the current rows in the catalog's own transaction and
+  `listed` (`serve/titles.go`) keeps them as `title` newest page first while the reply stays within
+  2 MiB; mounted `spaceHome` shows that title instead of the browser's hint.
 - Revocation arrives as a revision-ordered device event and commits one short transaction
   (`colabstore/ended.go`); the statement and the pages' new keys follow as the contract's
   "Ending access" says. Every writer calls `Owner.FreshKey` or `ReadToWrite` before it reads the
@@ -814,9 +814,9 @@ group and socket after stop.
 - The native source reader defines the interpretation of a page's numbered lines (LF records that keep their
   LF, a CR is content, an empty page is one empty line) and of a range's hash; the anchored patch
   and the ranged read both use it.
-- The native CLI captures one existing `page::read` snapshot for whole source, exact line
+- The native CLI captures one existing `Owner.Read` snapshot for whole source, exact line
   ranges and bounded literal grep/context blocks; revision and range hashes refer to that
-  same snapshot. `--out` uses `export::publish_source` to publish exact bytes through the
+  same snapshot. `--out` uses `page.PublishSource` to publish exact bytes through the
   existing owned staging/exclusive-file owner, without overwriting a destination or
   changing full-fidelity export. Read projection carries no write or transport authority.
 - `page patch` evaluates an anchored change (exact find,
@@ -825,11 +825,11 @@ group and socket after stop.
   so limits, the markup check, the no-op and lost-reply replay retain one owner.
   Repeated find/replace pairs match the original source and commit together; overlapping
   ranges refuse. Existing-page `page write` refuses before reading source input. The
-  evaluated base is fenced by `PublishOptions::base_source_sha256`; a stale base or commit
+  evaluated base is fenced by the manifest's `BaseRevision`; a stale base or commit
   re-evaluates on the page as it is, at most 3 more times, unless `--expected-revision` fences.
   The browser Save's merge uses the same evaluator (`apply_hunks`, `conflicting_hunks`), so a
   hunk places by the same rules in both front doors.
-- The edit analysis owns the regions a source edit replaces: `content_hunks` (a bounded Myers line
+- The edit analysis owns the regions a source edit replaces: `ContentHunks` (a bounded Myers line
   diff, each region trimmed to the characters that differ; an edit past 400 changed lines or the
   step budget is one region over the differing span). The isolated decoder child emits one delta
   per region, last to first, so text between far-apart edits is not rewritten and the source is
@@ -840,13 +840,13 @@ group and socket after stop.
   command a patch receipt names; a normal edit names nothing. `print_receipt` uses the same
   scale to add a `large-patch` warning in JSON and human output after a large patch applies;
   this advice never refuses publication under `--strict`.
-- `PageUsage` is the page's usage: the tail count and bytes the write path refuses
+- `page.Usage` is the page's usage: the tail count and bytes the write path refuses
   at, the checkpoints, and the whole state with its gzipped size from 256 KiB. The fold counts
-  them once (`UsageCounts::add`, `MaterializationInput::usage`) for the refusal and for the
+  them once (`View.tally`) for the refusal and for the
   report, so the two cannot disagree; `page read` returns it as `usage`.
 - `page compact` asks the serve (route
-  `page-compact`, `Server::compact_page` under the sync mutex) or, when stopped, runs
-  `page::compact::request` under the lifecycle lock. `request` is the automatic combine with a
+  `page-compact`, `Server.compactPage` under the write and broadcast locks) or, when stopped, runs
+  `serve.Compact` under the lifecycle lock. `request` is the automatic combine with a
   trigger of one change plus the report, then `page::owner_fold::fold_others` (the owner fold,
   #3983): it combines other owner-member devices' streams as folds signed by the local writer and
   reports `folded` / `left` / `unfolded`; a stream a fold cannot cover stays and is named.
@@ -882,7 +882,7 @@ route, redirects to `/` with its search (`beforeLoad`), so an old link or histor
 on it. The list reads the loader's `spaceHome()` pages through `useHomeSpace` (`home-space.ts`),
 which fills a missing title by the bounded hint read; the ⌘K search is the header's control.
 The native summary derives pending target IDs from the admitted owner fold and
-`page_check::summary`'s static-source quote associations (200 ms projection bound), without
+`pagecheck.SummaryAnchors`'s static-source quote associations (200 ms projection bound), without
 executing authored code or trusting device labels. Native questions count each registered open
 entry from the verified answer projection, including one whose markup was removed;
 readings and reviews retain their existing deduplication. Shared vectors pin these states and
@@ -956,13 +956,13 @@ Only one native modal is active. Busy requests retain their existing dismissal f
 archived impact and partial-write/refusal outcomes keep the same project contract and writer.
 
 The list follows the concept website’s `/#/colab/pages` composition: a hero with New page, the owner's actual pinned pages in pin order,
-then view tabs, project-scope pills, search and Sort, then the list. `page-list-items.tsx`
+then view tabs, project-scope pills, search and Sort, then the list. `@tmt/browser-ui/data-table`
 owns display-only pinned cards and rows; Home retains filtering, selection and all write lifetimes.
 Pins wrap after three on a wide screen and stack on compact screens; no pins means no card block.
 Project membership remains plural; `projectTone` maps exact names deterministically to existing role tints for header, pin and row tags; missing summaries never become a fabricated stage.
 Wide rows have Title, Project, Stage, Updated, Author and Access columns, with compact sub-page-count words under the title; compact rows stack metadata without sideways overflow. Unknown authors stay absent; a long author is one ellipsized line with the full label as its tooltip, and a project name used as the heading wraps in at most two lines with the full name as its tooltip, so neither moves `New page` or the row height. The shared
 flat tabs show separate numeric counts and wrap on compact screens, without a horizontal scroller. The `New page` action (`new-page-dialog.tsx`) still gives the
-`tmt colab page create` command with `CopyCommand`; the browser creates no page.
+`tmt page create` command with `CopyCommand`; the browser creates no page.
 The list fills the shell content pane using the shared `tmt-ui-page` insets. Home is its one vertical viewport: hero, pins, controls, rows and footer scroll together; `.page-list-scroll` adds no nested scroller. Successful action feedback stays in a visually hidden live region; refusals remain visible.
 Home passes every matching page to a `windowed` DataTable, which draws only the rows near Home's
 viewport (`@tmt/browser-ui/windowed-list`): spacers keep the undrawn rows' height, the focused row
@@ -992,7 +992,7 @@ counts only under Archived, and a page whose summary has not arrived (`pageStage
 fresh summary without `work` is in discussion) under no stage, so it is in All only. A stage is one
 state with the search: a typed `stage:<name>` (`takeStage`, applied with Enter) or a suggestion pick
 selects the tab and leaves the search text, and a tab click removes one still typed. A row shows its
-sub-page progress (`page-work.tsx`: the count from `summary.work` as `done of total sub-pages
+sub-page progress (`home.tsx`: the count from `summary.work` as `done of total sub-pages
 done`); an empty stage tab names its stage, an empty
 In progress offers Discussion and All and never opens another tab by itself, and a stage tab says
 `Reading page details…` while `useSummaryFill` is still reading (at most 15 re-reads) and a page in
@@ -1074,8 +1074,8 @@ A non-frozen CLI management intent may rebuild once after a verified pre-effect 
 head, revalidating the same target and confirmation scope; explicit IDs/revisions,
 changed scope, a second stale head and unknown outcomes never rebuild (colab-v1 Local management CLI).
 
-- `readers::Sessions` keeps at most 64 ephemeral challenges, tickets and active readers
-  (`CAP`), with a one-minute challenge and ten-minute session. Readers are page- and
+- `readerSessions` keeps at most 64 ephemeral challenges, tickets and active readers
+  (`readerCap`), with a one-minute challenge and ten-minute session. Readers are page- and
   epoch-scoped and never owner devices. A link session writes only through `sync::Access::Write` and
   `Append`: `Sessions::writer` reads the live link, so its role admits `content` and `own` (editor),
   `own` (commenter) or nothing (viewer), signed by the link device (`Admission::device`); the fold
@@ -1088,11 +1088,11 @@ changed scope, a second stale head and unknown outcomes never rebuild (colab-v1 
   `Expired` is the link's answer and refuses, any other error leaves the request undecided) and runs
   the request as a `SaveJob` with `for_request` through the same `run_save_job` and `finish_save` as
   a browser Save, answering no peer. Decisions live in the Store's `edit_decisions` (schema 12), at
-  most `EDIT_DECISIONS` per epoch, checked before a request is saved. A link session schedules
+  most `EditDecisionLimit` per epoch, checked before a request is saved. A link session schedules
   settlement after storing its own original; the next connection poll settles the pages in
   `State::requests_due`.
 - Version-2 `edit-request` records carry only a question's handled/reopen state and agent; an old tab's `creator.set` is answered with what to do. The native schema and serve own grammar, target comparison and the bounded Core identity read. The serve
-  automatically publishes through the existing metadata `SaveJob`, without an approval queue.
+  automatically publishes through the existing metadata `settleMetadata`, without an approval queue.
   The relevant content before-image is checked before a fresh conditional revision, so the request's
   own append does not invalidate its base. Schema 19 retains the first terminal save result with
   the decision; owner-authenticated `edit-result` own records transport it to the local share-link
@@ -1275,7 +1275,7 @@ and browser `workresult`; it runs for list actions only, since the summary is th
 First, though, it refuses every action but `work.migrate` on a page still at version 1
 (`COLAB_WORK_NOT_MIGRATED`), and its creation preflight does the same from the work index;
 `work::apply` refuses the same, so a racing write cannot rewrite the value either.
-CLI `subpage create` and `page/subpage_create` run its creation preflight before a page is made,
+CLI `subpage create` and `serve/subpages.go` run its creation preflight before a page is made,
 then the ordinary attach admission and publication fences. Detach and move are always admitted so
 stored conflicts remain repairable; value and authority/revision checks still apply.
 
@@ -1294,7 +1294,7 @@ only (#5820). `subpageTree` (`work-tree.ts`) derives the rows: direct sub-pages 
 `work.order`, deeper levels and titles/states from owner-list parent links, counts from direct
 sub-page manual states, and Add refusals (self, ancestor, already attached). Archived pages leave
 every level and count but keep their links; the serve's list `work` and the CLI's progress use the
-same rule (`Graph::progress` takes the archived set), while `subpage ls` still lists them marked
+same rule (`addListLinks` and `inspectPage` leave archived pages out), while `subpage ls` still lists them marked
 `archived`. The owner list comes
 from `useLinkedPages` (`work-stages.ts`), without wider rows or child subscriptions; share readers
 make no owner reads and get no counts. The list is one CSS grid whose rows are subgrids, so the

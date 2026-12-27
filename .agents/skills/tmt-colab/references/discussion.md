@@ -121,14 +121,14 @@ owns record fields, limits, revision semantics and trust boundaries.
   `ThreadStore.create/createChat/reply` take the preallocated message ID and committed
   originals and write the proofs with the message in one batch; edit refuses a message that
   has references. A message attachment is fenced by `messageFence` (page head, epoch,
-  author; `attachments.ts` `currentBase`), mirrored by native `message_fence`, so a foreign
+  author; `attachments.ts` `currentBase`), mirrored by native `MessageAttachmentFence`, so a foreign
   write mid-upload never stales it. Checks: `test/attachment-{file,service,draft}.test.ts`,
   `colab-client/test/attachment-fence.test.ts`, the
   attachment cases in `test/thread-records.test.ts`, `e2e/attachments.spec.ts` and the
   real-binary `acceptance/attachments.spec.ts`.
 - Page files (#1855): `document-files.ts` (`LiveDocumentFiles`, `PageBinding.files`) proves
   with `AttachmentService.publication(stored, source)` then saves the typed change through
-  `Live.edit`; `files-panel.tsx` holds the writer panel and the shared `FilesList` rows (also
+  `Live.edit`; `files-panel.tsx` holds the writer panel and the shared `FilesSurface` (also
   the read-only reader list via `ReaderSession.attachments`); `attachment-opener.ts` is the
   shared scoped serial read owner; Files enter only on a trusted click. Checks: `test/document-files.test.ts`,
   `e2e/files-panel.spec.ts` and the Files case of `acceptance/attachments.spec.ts`.
@@ -245,7 +245,7 @@ device.` once per failure and keeps the in-tab draft. For paired-owner Chat and 
   `ThreadStatusCoordinator`, not a thread edit: the window receives the thread's
   `ThreadPresentation.status` and awaits one status change (shown only when
   the local device has owner-member provenance, `Admission.ownerDevice`, the
-  browser form of native `status_writers`; the fold already counts only writers
+  browser form of native `PageSnapshot.OwnerDevice`; the fold already counts only writers
   admitted that way), collapses the anchored layout only after a resolve that left
   nothing to tell, and lists mentions that could not become recipients as
   `Not notified`. Only the parent's trusted open paths call

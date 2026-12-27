@@ -12,7 +12,7 @@ The Page look starter in `guides/page-style.md` is generated from `design/tokens
 those tokens or the starter generator, run
 `node extensions/tmt-colab/scripts/generate-page-style.mjs --write`, then `--check`.
 The generator replaces only the marked style block; the surrounding prose stays
-handwritten. It is a development command, never a Cargo, serve or install hook.
+handwritten. It is a development command, never a Go build, serve or install hook.
 The app's `page-style.test.ts` checks token equality, forbidden chrome and effects,
 non-writing failures, and budgets of 3,000 bytes for the starter and 12,000 bytes / 500 lines for its reference.
 The native skill checks are in `go/internal/colabcmd/skill_test.go`. The app's
@@ -77,8 +77,8 @@ python3 extensions/tmt-colab/contracts/vectors/send-preview-reference.py
 ```bash
 sh go/scripts/build-cli.sh go/bin/tmt
 sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-page
-PATH="$PWD/go/bin:$PATH" tmt colab spaces --json
-PATH="$PWD/go/bin:$PATH" tmt colab serve --json
+PATH="$PWD/go/bin:$PATH" tmt page spaces --json
+PATH="$PWD/go/bin:$PATH" tmt page serve --json
 ```
 
 `serve` listens on the owner-only `<dataRoot>/colab/door.sock`; the data root comes
@@ -91,22 +91,22 @@ file at the path refuses with `COLAB_STATE_UNSAFE`, and a too-deep root with
 Page source and export:
 
 ```bash
-tmt colab page read <page-uuid> --json
-tmt colab page patch <page-uuid> --find 'old passage' --replace 'new passage' --expected-revision 'v1:<token-from-read>' --json
-tmt colab export <page-uuid> --json          # or --dir /existing/export-parent
+tmt page read <page-uuid> --json
+tmt page patch <page-uuid> --find 'old passage' --replace 'new passage' --expected-revision 'v1:<token-from-read>' --json
+tmt page export <page-uuid> --json          # or --dir /existing/export-parent
 ```
 
 Use the exact revision from `read`; a stale base returns `COLAB_STALE_BASE` (exit 1)
 and is never retried. Without that fence a patch retries against current source when an
 unrelated edit lands; a changed anchor returns `COLAB_PATCH_CONFLICT`. Existing-page
-`page write` refuses; use `page create --file` for new source. Serving publication never
+`page write` refuses; use `page create --html --reason <text> --file` for new source. Serving publication never
 falls back offline; uncertain outcomes retain their operation ID as defined by the contract. Export needs an existing parent, creates a new UUID
 directory with `page.html` (plus `page.standalone.html`, which every ordinary page gets since it compiles Tailwind (#6077), or
 the reason there is none), `conversations.json`, `conversations.md`, `manifest.json` and an
 `attachments/` directory of the files it could read (never replacing output), and reports
 `error.partialDirectory` on a failed publication. Attachments are read through the running serve,
-so `tmt colab attachment read <page-uuid> --reference <manifest-row-reference.json> [--output <dir>]`
-and the attachments of `export` need `tmt colab serve`; without it each is unavailable. `tmt colab attachment attach <page-uuid> <file>` also needs an established object channel (open the page once in a browser through `tmt remote`). The type is detected from bytes on native seal and read (matching browser uploads); `--type` is refused. Focused checks are the Go serve attachment tests, app `test/attachment-file.test.ts`, and acceptance `agent-attachments.spec.ts`.
+so `tmt page attachment read <page-uuid> --reference <manifest-row-reference.json> [--output <dir>]`
+and the attachments of `export` need `tmt page serve`; without it each is unavailable. `tmt page attachment attach <page-uuid> <file>` also needs an established object channel (open the page once in a browser through `tmt remote`). The type is detected from bytes on native seal and read (matching browser uploads); `--type` is refused. Focused checks are the Go serve attachment tests, app `test/attachment-file.test.ts`, and acceptance `agent-attachments.spec.ts`.
 
 For the real-binary door lifecycle use `acceptance/one-command.spec.ts`.
 It resolves the Go CLI and extensions from the world's private PATH.
@@ -235,7 +235,7 @@ groups). `COLAB_HARNESS_ROOTS` and
 
 ## Packaging and archives
 
-Colab is prereleased under `tmt-colab-v<version>`. The component map owns its
+Colab is prereleased under `tmt-page-v<version>`. The component map owns its
 CLI compatibility gate. Core registers Colab with the shared installer. Follow
 the [release reference](../../tmt-release/references/native-release.md#remote-and-colab-installer-registration)
 for packaging, notices and the historical release paths.
@@ -256,11 +256,11 @@ the expected Vite app from the same frozen source and move its dist outside the
 checkout, then:
 
 ```sh
-node typescript/scripts/verify-native-artifact.mjs --product colab \
+node typescript/scripts/verify-native-artifact.mjs --product page \
   --manifest /absolute/colab-manifest.json \
-  --archive /absolute/tmt-colab-aarch64-apple-darwin.tar.gz \
+  --archive /absolute/tmt-page-aarch64-apple-darwin.tar.gz \
   --target aarch64-apple-darwin --app-dir /absolute/expected-colab-app \
-  --skills extensions/tmt-colab/skills \
+  --skills extensions/tmt-colab/skills --version-state /absolute/release-version-state.json \
   --notices /absolute/combined-notices.txt --license LICENSE
 ```
 
