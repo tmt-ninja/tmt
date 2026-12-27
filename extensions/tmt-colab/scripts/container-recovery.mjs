@@ -26,11 +26,11 @@ let volume;
 let container;
 const mount = () => `type=volume,source=${volume},target=/var/lib/tmt`;
 const cli = (...args) => JSON.parse(docker('exec', container, 'tmt', ...args, '--json'));
-const colab = (...args) => cli('colab', ...args);
+const pageCli = (...args) => cli('page', ...args);
 const state = () => JSON.parse(docker('inspect', '--format', '{{json .State}}', container));
 
 function checkCatalog(ownPage, otherPage) {
-  const ids = colab('ls', '--archived').pages.map((page) => page.pageId);
+  const ids = pageCli('ls', '--archived').pages.map((page) => page.pageId);
   assert(ids.includes(ownPage), 'Volume lost its own page');
   assert(!ids.includes(otherPage), 'Volume inherited a page from another space');
 }
@@ -218,10 +218,10 @@ try {
   const original = createVolume();
   volume = original;
   const machine = await start();
-  const { pageId, spaceId } = colab('create', '--title', 'Recovery');
+  const { pageId, spaceId } = pageCli('create', '--title', 'Recovery');
   assert(pageId && spaceId);
   const read = () => {
-    const page = colab('read', pageId);
+    const page = pageCli('read', pageId);
     assert.equal(page.spaceId, spaceId);
     assert.equal(page.pageId, pageId);
     assert.equal(page.meta.title, 'Recovery');
@@ -229,7 +229,7 @@ try {
     return { revision: page.revision, blocks: page.blocks };
   };
   function append(text, previous) {
-    const edit = colab('block', 'insert', pageId, '--type', 'paragraph', '--text', text);
+    const edit = pageCli('block', 'insert', pageId, '--type', 'paragraph', '--text', text);
     assert.equal(edit.changed, true);
     const page = read();
     assert.equal(page.revision, edit.revision);
@@ -276,7 +276,7 @@ try {
   // The same image on an empty volume must start a separate machine and space.
   volume = createVolume();
   assert.notEqual(await start(), machine);
-  const fresh = colab('create', '--title', 'Independent');
+  const fresh = pageCli('create', '--title', 'Independent');
   assert(fresh.pageId && fresh.spaceId);
   assert.notEqual(fresh.spaceId, spaceId);
   checkCatalog(fresh.pageId, pageId);

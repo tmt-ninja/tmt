@@ -142,9 +142,7 @@ export const tokenPages: { slug: string; title: string; lead: string; render(): 
         </ul>
         <h2>Families</h2>
         <p style={{ fontFamily: 'var(--tmt-ui-font-body)' }}>Inter — body and headings.</p>
-        <p style={{ fontFamily: 'var(--tmt-ui-font-mono)' }}>
-          JetBrains Mono — tmt page check
-        </p>
+        <p style={{ fontFamily: 'var(--tmt-ui-font-mono)' }}>JetBrains Mono — tmt page check</p>
       </>
     ),
   },
