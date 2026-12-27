@@ -6,7 +6,11 @@ const HOUR = 3600000;
 // A sender's unknown key asks for the keys again at most once in this time.
 const MINUTE = 60000;
 const encoder = new TextEncoder();
+// Longer than one fetch of the keys may take.
+const PATIENCE = 6000;
 let known = { team: '', keys: new Map(), at: 0, asked: [] };
+// The fetch that is under way, for all who wait for the same keys.
+let asking;
 
 /** Whether the deployment says who may enter. Nobody does until then. */
 export function guarded(env) {
@@ -58,14 +62,38 @@ async function fetched(team, now) {
   }
   known = { ...known, team, keys: found, at: now };
 }
+/** Waits for a fetch that may belong to another request. Whether it came to an end:
+ * one whose request was cut off never does, so nobody waits for it without a limit. */
+async function ended(done) {
+  let timer;
+  const late = new Promise((resolve) => (timer = setTimeout(resolve, PATIENCE, false)));
+  try {
+    return await Promise.race([done.then(() => true), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 async function key(team, kid, now) {
   const fresh = () => known.team === team && now - known.at < HOUR;
-  const asked = known.asked.filter((at) => now - at < MINUTE);
-  // Several requests can find the keys missing at once. One that names a key
-  // which nobody knows cannot make the next one ask again.
-  if (!fresh() ? asked.length < 20 : !known.keys.has(kid) && asked.length === 0) {
-    known.asked = [...asked, now];
-    await fetched(team, now);
+  // What another request began can end with that request, so it is asked for once more.
+  for (let again = true; ; again = false) {
+    // Several requests can find the keys missing at once. One that names a key
+    // which nobody knows cannot make the next one ask again.
+    const asked = known.asked.filter((at) => now - at < MINUTE);
+    if (fresh() ? known.keys.has(kid) || asked.length > 0 : asked.length >= 20) break;
+    let one = asking;
+    const mine = one?.team !== team;
+    if (mine) {
+      known.asked = [...asked, now];
+      one = asking = { team, done: fetched(team, now) };
+    }
+    try {
+      if ((await ended(one.done)) || mine || !again) break;
+    } catch (e) {
+      if (mine || !again) throw e;
+    } finally {
+      if (asking === one) asking = undefined;
+    }
   }
   return fresh() ? known.keys.get(kid) : undefined;
 }
@@ -94,7 +122,7 @@ export async function entered(req, env, now = Date.now()) {
       type !== 'app' ||
       !Number.isFinite(exp) ||
       exp * 1000 <= now ||
-      (nbf !== undefined && !(nbf * 1000 <= now + MINUTE))
+      (nbf !== undefined && !(Number.isFinite(nbf) && nbf * 1000 <= now + MINUTE))
     )
       return;
     const until = exp * 1000;

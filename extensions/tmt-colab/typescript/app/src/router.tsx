@@ -3,6 +3,7 @@ import { topicCode } from './topics.js';
 import { addressedTopics } from './topic-address.js';
 import { TopicPlace } from './topic-place.js';
 import { blockNode, laterTop } from './later-blocks.js';
+import { takeReload } from './left-pages.js';
 import { useNeedsYouVersions } from './use-needs-you-versions.js';
 import { previewTransport } from './local-pages.js';
 import { useEditLockLayer } from './edit-lock-layer.js';
@@ -5844,6 +5845,7 @@ export function createAppRouter(transport: PageTransport, space?: string, pages:
         })
       : createHashHistory();
   if (space) keepListSearch(history);
+  takeReload();
   const router = createRouter({
     routeTree: root.addChildren([
       work.addChildren([workOverview, workList]),

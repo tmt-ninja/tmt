@@ -10,6 +10,10 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
+// WorkspaceReader uses the same existing-file inspection as ReadWorkspacePreview
+// for the member listing and start-option reads. It never opens a writer.
+func WorkspaceReader(root home.Root) *Storage { return &Storage{inspection: &root} }
+
 const workspaceIdentityLimit = 1024
 
 var errWorkspaceIdentityLimit = errors.New("workspace identity limit exceeded")

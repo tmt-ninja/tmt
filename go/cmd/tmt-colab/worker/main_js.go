@@ -83,6 +83,7 @@ func dispatch(_ js.Value, args []js.Value) (reply any) {
 	if err != nil {
 		return failure(err)
 	}
+	t.out["over"] = t.store.Over()
 	return t.out
 }
 

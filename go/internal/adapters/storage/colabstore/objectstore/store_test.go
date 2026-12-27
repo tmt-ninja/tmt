@@ -4,6 +4,7 @@ package objectstore
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,7 @@ type local struct {
 	db     *sql.DB
 	tx     *sql.Tx
 	before func()
+	fail   int // the statement that fails, counted from 1
 }
 
 func (l *local) Transaction(fn func() error) error {
@@ -41,6 +43,11 @@ func (l *local) Transaction(fn func() error) error {
 }
 
 func (l *local) Query(q string, args ...any) ([][]string, error) {
+	if l.fail > 0 {
+		if l.fail--; l.fail == 0 {
+			return nil, errors.New("cut")
+		}
+	}
 	if !strings.HasPrefix(q, "SELECT") && !strings.Contains(q, " RETURNING ") {
 		_, err := l.tx.Exec(q, args...)
 		return nil, err
@@ -106,10 +113,6 @@ func fixture(t *testing.T) storetest.Fixture {
 			return func() { _, err := db.db.Exec(fmt.Sprintf("PRAGMA max_page_count=%d", max)); must(err) }
 		},
 		IsFull: colabstore.DiskRefuses,
-		Older: func() {
-			_, err := db.db.Exec("DROP TABLE standing")
-			must(err)
-		},
 		Invite: func(id string) (string, string) {
 			if id != "" {
 				must(s.MakeAddresses(t.Context(), [][32]byte{{1}}, []colabpage.Address{{ID: "visitor", Page: id, Kind: colabpage.BrowserAddress, Edit: true, Made: 1}}))
@@ -153,6 +156,214 @@ func TestPageObjectSchema(t *testing.T) {
 	const index = "SELECT name FROM pragma_index_info('comment_id') WHERE EXISTS (SELECT 1 FROM pragma_index_list('comments') WHERE name='comment_id' AND [unique]=1)"
 	if err := db.QueryRow(index).Scan(&column); err != nil || column != "id" {
 		t.Fatal("missing unique comment ID index", column, err)
+	}
+}
+
+// A page of an earlier build is brought up to date in one step, wherever that was
+// cut before, and keeps all that it had.
+func TestAPageOfAnEarlierBuildIsBroughtUpToDate(t *testing.T) {
+	ctx, f := t.Context(), fixture(t)
+	s := f.Store.(*Store)
+	upgrade := func() error { return s.Upgrade(ctx) }
+	schemaOf := func() (names string) {
+		t.Helper()
+		if err := s.db.(*local).db.QueryRow("SELECT coalesce(group_concat(name||coalesce(sql,''),char(10)),'') FROM (SELECT name,sql FROM sqlite_schema ORDER BY name)").Scan(&names); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if err := upgrade(); err != nil || schemaOf() != "" {
+		t.Fatal("an object without a page got tables", err)
+	}
+	if err := s.Create(ctx, s.id, 1, map[string][]byte{"meta": []byte("{}")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Load(ctx, s.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(at uint64, value string) {
+		t.Helper()
+		step := &colabpage.Step{Change: colabpage.Change{Revision: p.Revision + 1, At: at, Value: []byte("{}")}, KeepFrom: 1,
+			Versions: []colabpage.Version{{ID: "block", Person: "robin", Value: []byte(value)}}}
+		if err := s.Save(ctx, p, []*colabpage.Step{step}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(2, "first")
+	save(2+2*colabpage.TypingVersion, "second")
+	present := schemaOf()
+	l := s.db.(*local)
+	const old = "DROP INDEX version_age; DROP INDEX version_person; ALTER TABLE page DROP COLUMN version_bytes; DROP TABLE standing;"
+	if _, err := l.db.Exec(old + "WITH RECURSIVE c(i) AS (SELECT 100 UNION ALL SELECT i+1 FROM c WHERE i<5000) INSERT INTO changes SELECT i,3,'{}' FROM c"); err != nil {
+		t.Fatal(err)
+	}
+	earlier := schemaOf()
+	cuts := 0
+	for ; ; cuts++ {
+		l.fail = cuts + 1
+		err := upgrade()
+		if l.fail != 0 { // it came to its end before
+			l.fail = 0
+			if err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+		if err == nil || schemaOf() != earlier {
+			t.Fatal("a cut upgrade left something:", cuts, err)
+		}
+	}
+	if cuts != 5 {
+		t.Fatal("cuts:", cuts)
+	}
+	if got := schemaOf(); strings.Count(got, "\n") != strings.Count(present, "\n") || !strings.Contains(got, "version_person") {
+		t.Fatal(got)
+	}
+	var bytes, changes int
+	if err := l.db.QueryRow("SELECT version_bytes,(SELECT count(*) FROM changes) FROM page").Scan(&bytes, &changes); err != nil || bytes != len("firstsecond") || changes != keptChanges {
+		t.Fatal(bytes, changes, err)
+	}
+	if err := upgrade(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.db.Exec("DELETE FROM changes"); err != nil {
+		t.Fatal(err)
+	}
+	if p, err = s.Load(ctx, s.id); err != nil {
+		t.Fatal(err)
+	}
+	save(3+2*colabpage.TypingVersion, "too soon")
+	save(4+4*colabpage.TypingVersion, "third")
+	list, err := s.Versions(ctx, p, "block", 0)
+	if err != nil || len(list) != 3 || string(list[0].Value) != "third" || string(list[2].Value) != "first" {
+		t.Fatal(list, err)
+	}
+}
+
+// One large change does not have to remove all that is too much then.
+func TestOneChangeRemovesOnlySoManyVersions(t *testing.T) {
+	ctx, f := t.Context(), fixture(t)
+	s := f.Store.(*Store)
+	if err := s.Create(ctx, s.id, 1, map[string][]byte{"meta": []byte("{}")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	db := s.db.(*local).db
+	const small = 80000
+	if _, err := db.Exec("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<?1) INSERT INTO versions SELECT 'block-'||(i%60),i,i,'',104,'{}' FROM c; UPDATE page SET version_bytes=104*?1", small); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Load(ctx, s.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := func() (n, bytes int) {
+		if err := db.QueryRow("SELECT count(*),(SELECT version_bytes FROM page) FROM versions").Scan(&n, &bytes); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	step := &colabpage.Step{Change: colabpage.Change{Revision: 2, At: small + 1}, Versions: []colabpage.Version{{ID: "large", Value: []byte(strings.Repeat("v", 100000))}}}
+	if err := s.Save(ctx, p, []*colabpage.Step{step}); err != nil {
+		t.Fatal(err)
+	}
+	if n, bytes := count(); n != small+1-mostGone || bytes <= colabpage.VersionBytes {
+		t.Fatal(n, bytes)
+	}
+	if err := s.Expire(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if n, bytes := count(); bytes > colabpage.VersionBytes || bytes != 104*(n-1)+100000 {
+		t.Fatal(n, bytes)
+	}
+}
+
+// Large changes one after the other stay below the most, and the cleanup comes to
+// its end in bounded steps, wherever one is cut.
+func TestTheCleanupGoesOnUntilItIsDone(t *testing.T) {
+	ctx, f := t.Context(), fixture(t)
+	s := f.Store.(*Store)
+	if err := s.Create(ctx, s.id, 1, map[string][]byte{"meta": []byte("{}")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	l := s.db.(*local)
+	if _, err := l.db.Exec("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<80000) INSERT INTO versions SELECT 'block-'||(i%60),i,i,'',104,'{}' FROM c; UPDATE page SET version_bytes=80000*104"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Load(ctx, s.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := func() (n, bytes int) {
+		t.Helper()
+		var sum int
+		if err := l.db.QueryRow("SELECT count(*),sum(size),(SELECT version_bytes FROM page) FROM versions").Scan(&n, &sum, &bytes); err != nil || sum != bytes {
+			t.Fatal(sum, bytes, err)
+		}
+		return
+	}
+	most := 0
+	for n := range 20 {
+		step := &colabpage.Step{Change: colabpage.Change{Revision: p.Revision + 1, At: uint64(100000 + n)}}
+		for i := range 10 {
+			step.Versions = append(step.Versions, colabpage.Version{ID: fmt.Sprint("large-", i), Value: make([]byte, 100000)})
+		}
+		if err := s.Save(ctx, p, []*colabpage.Step{step}); err != nil || !s.Over() {
+			t.Fatal(n, err)
+		}
+		_, bytes := count()
+		most = max(most, bytes)
+	}
+	if most > mostHeld || most < mostHeld-200000 {
+		t.Fatal("the versions took", most)
+	}
+	steps := 0
+	for more := true; more; steps++ {
+		before, _ := count()
+		l.fail = 7 // between two removals
+		if _, err := s.Clean(ctx, 1); err == nil {
+			t.Fatal("the step was not cut")
+		}
+		if n, _ := count(); n != before {
+			t.Fatal("a cut step left something")
+		}
+		s = New(l, s.id)
+		if more, err = s.Clean(ctx, 1); err != nil {
+			t.Fatal(err)
+		}
+		if n, _ := count(); before-n > cleaned {
+			t.Fatal("one step removed", before-n)
+		}
+		if n, bytes := count(); !more && (bytes > colabpage.VersionBytes || bytes+100000 < colabpage.VersionBytes) {
+			t.Fatal(n, bytes)
+		} else if steps == 1000 {
+			t.Fatal("no end of the steps")
+		}
+	}
+	if steps < 100 {
+		t.Fatal("steps:", steps)
+	}
+}
+
+// Every turn reads the kept changes, so many small ones may not pile up.
+func TestSmallChangesDoNotPileUp(t *testing.T) {
+	ctx, f := t.Context(), fixture(t)
+	s := f.Store.(*Store)
+	if err := s.Create(ctx, s.id, 1, map[string][]byte{"meta": []byte("{}")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Load(ctx, s.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 * keptChanges {
+		step := &colabpage.Step{Change: colabpage.Change{Revision: p.Revision + 1, At: 2, Value: []byte("{}")}, KeepFrom: 1}
+		if err = s.Save(ctx, p, []*colabpage.Step{step}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p, err = s.Load(ctx, s.id); err != nil || len(p.Changes) != keptChanges || p.Changes[keptChanges-1].Revision != p.Revision {
+		t.Fatal(len(p.Changes), err)
 	}
 }
 

@@ -328,6 +328,7 @@ func (p *Page) follow(ctx context.Context, want colabschema.PageState, revision 
 		return want, err
 	}
 	if len(step.Parts)+len(step.Trash) > 0 {
+		applied.Blocks = p.now.moved(next, rows)
 		if err = p.save(ctx, []*colabpage.Step{step}, next); err != nil {
 			return want, err
 		}

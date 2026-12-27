@@ -21,6 +21,15 @@ type handle struct {
 	fingerprint [32]byte
 	kept        Mark   // of a whiteboard
 	fresh       []byte // the sealed key of a page that is not stored yet
+	versions    held   // as last stored
+}
+
+// held is what the page's earlier versions take. Only the page's owner adds to
+// them, so it counts them once and not at each change.
+type held struct {
+	known   bool
+	bytes   int64
+	expired uint64 // of the store, when they were counted
 }
 
 func (p *handle) Hash(change []byte) []byte { return p.keys.hash(change) }
@@ -178,10 +187,14 @@ func (s *Store) Reread(ctx context.Context, p *colabpage.Page) (map[string][]byt
 // transaction it refuses an owner from before and a device that was removed.
 func (s *Store) Save(ctx context.Context, p *colabpage.Page, steps []*colabpage.Step) error {
 	after := p.Left
+	var versions held
 	err := s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		h, err := s.owned(ctx, tx, p)
 		if err != nil {
 			return err
+		}
+		if versions = h.versions; versions.expired != s.expired.Load() {
+			versions = held{}
 		}
 		counted := true
 		for _, step := range steps {
@@ -208,6 +221,9 @@ func (s *Store) Save(ctx context.Context, p *colabpage.Page, steps []*colabpage.
 			if err = h.rows(ctx, tx, step); err != nil {
 				return err
 			}
+			if err = h.keepVersions(ctx, tx, step, &versions); err != nil {
+				return err
+			}
 			counted = counted && len(step.Trash) == 0
 		}
 		if counted {
@@ -218,6 +234,7 @@ func (s *Store) Save(ctx context.Context, p *colabpage.Page, steps []*colabpage.
 	})
 	if err == nil {
 		p.Left, p.Revision = after, steps[len(steps)-1].Change.Revision
+		p.Handle.(*handle).versions = versions
 	}
 	return err
 }
@@ -256,19 +273,6 @@ func (p *handle) rows(ctx context.Context, tx *sql.Tx, step *colabpage.Step) err
 			return err
 		}
 	}
-	for _, v := range step.Versions {
-		err := run(`INSERT INTO versions(page,id,revision,at,person,size,value,who) SELECT ?1,?2,?3,?4,?5,?6,?7,?9 WHERE ?5='' OR NOT EXISTS(SELECT 1 FROM versions WHERE page=?1 AND id=?2 AND person=?5 AND at>?4-?8)`,
-			p.ID, v.ID, revision, at, v.Person, len(v.Value), p.keys.seal(v.Value, "version", p.ID, v.ID, revision, at, v.Person), colabpage.TypingVersion, p.keys.sealWho(v.Who, "version", p.ID, v.ID, revision))
-		if err != nil {
-			return err
-		}
-	}
-	if len(step.Versions) > 0 {
-		if err := run(`DELETE FROM versions WHERE page=?1 AND (id,revision) IN (SELECT id,revision FROM
- (SELECT id,revision,sum(size) OVER (ORDER BY at DESC,revision DESC,id) AS held FROM versions WHERE page=?1) WHERE held>?2)`, p.ID, colabpage.VersionBytes); err != nil {
-			return err
-		}
-	}
 	if step.Change.Value == nil {
 		return nil
 	}
@@ -276,6 +280,65 @@ func (p *handle) rows(ctx context.Context, tx *sql.Tx, step *colabpage.Step) err
 		return err
 	}
 	return run("DELETE FROM changes WHERE page=? AND revision<?", p.ID, int64(step.KeepFrom))
+}
+
+// keepVersions stores a step's versions and removes the oldest that are too many.
+func (p *handle) keepVersions(ctx context.Context, tx *sql.Tx, step *colabpage.Step, h *held) error {
+	revision, at := int64(step.Change.Revision), int64(step.Change.At)
+	added := int64(0)
+	for _, v := range step.Versions {
+		result, err := tx.ExecContext(ctx, `INSERT INTO versions(page,id,revision,at,person,size,value,who) SELECT ?1,?2,?3,?4,?5,?6,?7,?9 WHERE ?5='' OR NOT EXISTS(SELECT 1 FROM versions WHERE page=?1 AND id=?2 AND person=?5 AND at>?4-?8)`,
+			p.ID, v.ID, revision, at, v.Person, len(v.Value), p.keys.seal(v.Value, "version", p.ID, v.ID, revision, at, v.Person), colabpage.TypingVersion, p.keys.sealWho(v.Who, "version", p.ID, v.ID, revision))
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		added += n * int64(len(v.Value))
+	}
+	if h.known {
+		h.bytes += added
+	} else if len(step.Versions) > 0 {
+		h.known, h.expired = true, p.store.expired.Load()
+		if err := tx.QueryRowContext(ctx, "SELECT coalesce(sum(size),0) FROM versions WHERE page=?", p.ID).Scan(&h.bytes); err != nil {
+			return err
+		}
+	}
+	if h.bytes <= colabpage.VersionBytes {
+		return nil
+	}
+	type row struct {
+		id       string
+		revision int64
+	}
+	var oldest []row
+	if err := func() error {
+		rows, err := tx.QueryContext(ctx, "SELECT id,revision,size FROM versions WHERE page=? ORDER BY at,revision,id DESC", p.ID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for h.bytes > colabpage.VersionBytes && rows.Next() {
+			var r row
+			var size int64
+			if err := rows.Scan(&r.id, &r.revision, &size); err != nil {
+				return err
+			}
+			h.bytes -= size
+			oldest = append(oldest, r)
+		}
+		return rows.Err()
+	}(); err != nil {
+		return err
+	}
+	for _, r := range oldest {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM versions WHERE page=? AND id=? AND revision=?", p.ID, r.id, r.revision); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // InTrash reports whether any of these blocks is deleted, from the index alone.
@@ -435,6 +498,7 @@ func (s *Store) remove(ctx context.Context, removals []removal) error {
 
 func (s *Store) drop(ctx context.Context, removals []removal) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		s.expired.Add(1)
 		gone := int64(0)
 		for _, r := range removals {
 			result, err := tx.ExecContext(ctx, r.query, r.which...)

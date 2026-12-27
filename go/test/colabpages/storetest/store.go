@@ -28,7 +28,8 @@ type Fixture struct {
 	// ahead of the supplied writes and releases them only once all are waiting.
 	Invite func(page string) (guest, device string)
 	End    func(guest string, writes ...func() error) []error
-	// Older leaves the store as a build did that knew no state of a page.
+	// Older leaves the store as a build did that knew no state of a page. It is nil
+	// where such a page is refused.
 	Older func()
 }
 
@@ -37,6 +38,7 @@ func Run(t *testing.T, fresh func(*testing.T) Fixture) {
 	t.Run("NothingComesBackAfterItsTime", func(t *testing.T) { checkNothingComesBackAfterItsTime(t, fresh(t).Store) })
 	t.Run("TypingKeepsOneVersionForAWhile", func(t *testing.T) { checkTypingKeepsOneVersionForAWhile(t, fresh(t).Store) })
 	t.Run("VersionsHaveALimit", func(t *testing.T) { checkVersionsHaveALimit(t, fresh(t).Store) })
+	t.Run("TheOldestVersionsGoFirst", func(t *testing.T) { checkTheOldestVersionsGoFirst(t, fresh(t)) })
 	t.Run("AFormerOwnerAndARemovedDeviceCannotSave", func(t *testing.T) { checkAFormerOwnerAndARemovedDeviceCannotSave(t, fresh(t).Store) })
 
 	t.Run("Create", func(t *testing.T) { checkCreate(t, fresh(t)) })

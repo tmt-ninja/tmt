@@ -49,12 +49,12 @@ func (s *Server) bringHome(ctx context.Context, remote, workspace string) (objec
 		}
 	}
 	out := object{"saved": p.ID}
-	home, err := s.endEarlier(ctx, p.ID)
+	home, undeleted, err := s.endEarlier(ctx, p.ID)
 	if home != nil && len(home.Comments) > 0 {
 		out["comments"] = home.Comments
 	}
-	if errors.Is(err, errUndeleted) {
-		out["undeleted"], err = true, nil
+	if undeleted {
+		out["undeleted"] = true
 	}
 	return out, err
 }

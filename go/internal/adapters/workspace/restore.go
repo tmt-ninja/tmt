@@ -142,16 +142,7 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 	if err != nil {
 		return LayoutRestoreResult{}, err
 	}
-	live := make([]restoreLiveSession, 0, len(observed))
-	fresh := make(map[string]tmux.RestoredTarget)
-	for _, session := range observed {
-		row := restoreLiveSession{id: session.ID, name: session.Name, marker: session.Marker, viewed: session.Viewed}
-		if session.Fresh != nil {
-			row.freshWindow = &session.Fresh.Index
-			fresh[session.Name] = *session.Fresh
-		}
-		live = append(live, row)
-	}
+	live, fresh := liveRestoreSessions(observed)
 	if r.document.PlainOf != "" {
 		snapshot = snapshot.notOpenYet(host.Process() == snapshot.Server.Process, host.Marked)
 	}
@@ -1176,4 +1167,53 @@ func truncateRestoreReport(data []byte) ([]byte, error) {
 		out = append(append(append(out, entry.name...), ':'), entry.value...)
 	}
 	return append(out, '}'), nil
+}
+
+// liveRestoreSessions keeps the read-only preview and the actual layout
+// restore on the same session collision and merge rules.
+func liveRestoreSessions(observed []tmux.RestoreSessionEvidence) ([]restoreLiveSession, map[string]tmux.RestoredTarget) {
+	live := make([]restoreLiveSession, 0, len(observed))
+	fresh := make(map[string]tmux.RestoredTarget)
+	for _, session := range observed {
+		row := restoreLiveSession{id: session.ID, name: session.Name, marker: session.Marker, viewed: session.Viewed}
+		if session.Fresh != nil {
+			row.freshWindow = &session.Fresh.Index
+			fresh[session.Name] = *session.Fresh
+		}
+		live = append(live, row)
+	}
+	return live, fresh
+}
+
+// LayoutDestinations observes only the explicit saved socket. It does not
+// acquire targets or apply a layout.
+func (s Source) LayoutDestinations(ctx context.Context, client tmux.Client) (map[string]string, map[string]bool, error) {
+	snapshot := s.Document.Snapshot
+	host, err := client.BeginWorkspaceRestore(ctx, snapshot.Server.Socket)
+	if err != nil {
+		return nil, nil, err
+	}
+	seen, err := host.RestoreSessions(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	live, _ := liveRestoreSessions(seen)
+	same := host.Process() == snapshot.Server.Process
+	if s.Document.PlainOf != "" {
+		snapshot = snapshot.notOpenYet(same, host.Marked)
+	}
+	plans, err := planRestoreSessions(snapshot, live, same, s.Document.Rest)
+	if err != nil {
+		return nil, nil, err
+	}
+	names, windows := map[string]string{}, map[string]bool{}
+	for _, plan := range plans {
+		names[plan.recorded.Name] = plan.name
+		for _, link := range plan.links {
+			if link.create {
+				windows[link.window] = true
+			}
+		}
+	}
+	return names, windows, nil
 }

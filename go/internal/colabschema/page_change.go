@@ -68,6 +68,9 @@ type AppliedChange struct {
 	Writer   string      `json:"writer,omitempty"`
 	Number   uint64      `json:"number,omitempty"`
 	Ops      []AppliedOp `json:"ops"`
+	// Blocks tells who sends the change on that a block left the page or came
+	// back. It is not kept.
+	Blocks bool `json:"-"`
 }
 
 // AppliedOp takes a reader from one revision to the next. Put is a whole part

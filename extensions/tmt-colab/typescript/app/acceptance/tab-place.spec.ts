@@ -157,7 +157,11 @@ for (const viewport of [
           look();
         });
         await returned();
-        return page.evaluate(() => (window as unknown as { seen: number[] }).seen);
+        // The page may have got its size since the last frame: the next ones say where that leaves it.
+        return page.evaluate(async () => {
+          for (let frame = 0; frame < 2; frame += 1) await new Promise(requestAnimationFrame);
+          return (window as unknown as { seen: number[] }).seen;
+        });
       };
       const patch = (find: string, replace: string) =>
         promisify(execFile)(

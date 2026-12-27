@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vite-plus/test';
 import {
   enqueueDeferred,
-  pushCadence,
+  mainCadence,
   releaseMode,
   resumeDeferred,
 } from '../../scripts/release-mode.mjs';
@@ -17,7 +17,7 @@ const MAIN = 'refs/heads/main';
 const BRANCH = 'refs/heads/feature';
 
 describe('release run mode', () => {
-  it.each(['push', 'schedule'])('makes %s live on main with no App dependency', (event) => {
+  it.each(['workflow_run', 'schedule'])('makes %s live on main with no App dependency', (event) => {
     expect(releaseMode({ event, ref: MAIN }).live).toBe(true);
   });
   it('lets a dispatch choose without silently falling back', () => {
@@ -26,7 +26,7 @@ describe('release run mode', () => {
   });
   it('is live only on main for every supported event', () => {
     for (const ref of [BRANCH, 'refs/pull/1/merge', 'refs/tags/v1', '', undefined]) {
-      for (const event of ['push', 'schedule', 'workflow_dispatch']) {
+      for (const event of ['workflow_run', 'schedule', 'workflow_dispatch']) {
         expect(() => releaseMode({ event, ref, dryRun: 'false' })).toThrow(
           'only allowed on refs/heads/main'
         );
@@ -41,7 +41,7 @@ describe('release run mode', () => {
       expect(() => releaseMode({ event: 'workflow_dispatch', ref: MAIN, dryRun })).toThrow(
         'needs dry_run to be true or false'
       );
-    for (const event of ['pull_request', 'merge_group', ''])
+    for (const event of ['push', 'pull_request', 'merge_group', ''])
       expect(() => releaseMode({ event, ref: MAIN })).toThrow('does not start on');
   });
 });
@@ -75,7 +75,7 @@ function pushJobs(admitted: boolean) {
 describe('push cut cadence admission', () => {
   function gate(runs: ReturnType<typeof workflowRun>[], jobs = pushJobs(true)) {
     const calls: string[] = [];
-    const mode = pushCadence(cadenceInputs, (executable, args, options) => {
+    const mode = mainCadence(cadenceInputs, (executable, args, options) => {
       expect(executable).toBe('gh');
       expect(args.slice(-2)).toEqual(['--method', 'GET']);
       expect(options.env.GH_TOKEN).toBe('test-token');
@@ -87,7 +87,7 @@ describe('push cut cadence admission', () => {
     return { mode, calls };
   }
 
-  it.each(['schedule', 'workflow_dispatch', 'push'])(
+  it.each(['schedule', 'workflow_dispatch', 'workflow_run'])(
     'skips after a recent live %s cut',
     (event) => {
       expect(gate([workflowRun(1, 54, event)]).mode).toEqual({ live: false, reason: 'cadence' });
@@ -98,21 +98,21 @@ describe('push cut cadence admission', () => {
   });
   it('admits the first cut and excludes the current run from its own history', () => {
     expect(gate([]).mode.live).toBe(true);
-    expect(gate([workflowRun(999, 0, 'push')]).mode.live).toBe(true);
+    expect(gate([workflowRun(999, 0, 'workflow_run')]).mode.live).toBe(true);
   });
   it('does not count dry dispatches or pushes skipped by cadence', () => {
     const dry = {
       ...workflowRun(2, 1, 'workflow_dispatch'),
       display_title: 'Release cut (dry dispatch)',
     };
-    expect(gate([dry, workflowRun(3, 60, 'push')]).mode.live).toBe(true);
-    const skipped = gate([workflowRun(4, 1, 'push')], pushJobs(false));
+    expect(gate([dry, workflowRun(3, 60, 'workflow_run')]).mode.live).toBe(true);
+    const skipped = gate([workflowRun(4, 1, 'workflow_run')], pushJobs(false));
     expect(skipped.mode.live).toBe(true);
     expect(skipped.calls[1]).toContain('actions/runs/4/attempts/1/jobs?');
     // A skipped push cannot hide an earlier live cut still inside the interval.
-    expect(gate([workflowRun(4, 1, 'push'), workflowRun(5, 30)], pushJobs(false)).mode.live).toBe(
-      false
-    );
+    expect(
+      gate([workflowRun(4, 1, 'workflow_run'), workflowRun(5, 30)], pushJobs(false)).mode.live
+    ).toBe(false);
   });
   it('counts failed admitted attempts, but not a pending run that has not started', () => {
     expect(gate([{ ...workflowRun(), conclusion: 'failure' }]).mode.live).toBe(false);
@@ -130,16 +130,19 @@ describe('push cut cadence admission', () => {
   });
   it('fails closed on REST errors, including admission job reads', () => {
     expect(() =>
-      pushCadence(cadenceInputs, () => {
+      mainCadence(cadenceInputs, () => {
         throw new Error('API unavailable');
       })
-    ).toThrow('Release cadence history unavailable; refusing live push cut: API unavailable');
+    ).toThrow('Release cadence history unavailable; refusing live main cut: API unavailable');
     expect(() =>
-      pushCadence(cadenceInputs, (_exe, args) => {
+      mainCadence(cadenceInputs, (_exe, args) => {
         if (args[1].includes('/jobs?')) throw new Error('job API unavailable');
-        return JSON.stringify({ total_count: 1, workflow_runs: [workflowRun(1, 1, 'push')] });
+        return JSON.stringify({
+          total_count: 1,
+          workflow_runs: [workflowRun(1, 1, 'workflow_run')],
+        });
       })
-    ).toThrow('refusing live push cut: job API unavailable');
+    ).toThrow('refusing live main cut: job API unavailable');
   });
   it.each([
     {},
@@ -148,21 +151,21 @@ describe('push cut cadence admission', () => {
     { total_count: 2, workflow_runs: [workflowRun(1, 60), workflowRun(1, 60)] },
     { total_count: 1, workflow_runs: [{ ...workflowRun(), run_started_at: null }] },
   ])('refuses malformed or incomplete history: %j', (response) => {
-    expect(() => pushCadence(cadenceInputs, () => JSON.stringify(response))).toThrow(
-      'refusing live push cut'
+    expect(() => mainCadence(cadenceInputs, () => JSON.stringify(response))).toThrow(
+      'refusing live main cut'
     );
   });
   it('fails closed when a recent push has no admission job evidence', () => {
-    expect(() => gate([workflowRun(1, 1, 'push')], { total_count: 0, jobs: [] })).toThrow(
+    expect(() => gate([workflowRun(1, 1, 'workflow_run')], { total_count: 0, jobs: [] })).toThrow(
       'no cut admission evidence'
     );
   });
   it('does not count a cancelled push with a complete zero-job attempt', () => {
-    const cancelled = { ...workflowRun(1, 1, 'push'), conclusion: 'cancelled' };
+    const cancelled = { ...workflowRun(1, 1, 'workflow_run'), conclusion: 'cancelled' };
     const empty = { total_count: 0, jobs: [] };
     expect(gate([cancelled], empty).mode).toEqual({
       live: true,
-      reason: 'push cadence elapsed',
+      reason: 'cadence elapsed',
     });
     // No-job evidence cannot hide another admitted cut inside the cadence window.
     expect(gate([cancelled, workflowRun(2, 30)], empty).mode).toEqual({
@@ -173,7 +176,7 @@ describe('push cut cadence admission', () => {
   it.each([true, false])(
     'uses admission evidence for a cancelled push whose cut job was admitted: %s',
     (admitted) => {
-      const cancelled = { ...workflowRun(1, 1, 'push'), conclusion: 'cancelled' };
+      const cancelled = { ...workflowRun(1, 1, 'workflow_run'), conclusion: 'cancelled' };
       expect(gate([cancelled], pushJobs(admitted)).mode.live).toBe(!admitted);
     }
   );
@@ -181,7 +184,7 @@ describe('push cut cadence admission', () => {
     'refuses a zero-job push whose conclusion is %s',
     (conclusion) => {
       expect(() =>
-        gate([{ ...workflowRun(1, 1, 'push'), conclusion }], { total_count: 0, jobs: [] })
+        gate([{ ...workflowRun(1, 1, 'workflow_run'), conclusion }], { total_count: 0, jobs: [] })
       ).toThrow('no cut admission evidence');
     }
   );
@@ -191,15 +194,15 @@ describe('push cut cadence admission', () => {
     { total_count: 1, jobs: [] },
     { total_count: 0, jobs: pushJobs(true).jobs },
   ])('refuses ambiguous or incomplete jobs even for a cancelled push: %j', (jobs) => {
-    expect(() => gate([{ ...workflowRun(1, 1, 'push'), conclusion: 'cancelled' }], jobs)).toThrow(
-      'refusing live push cut'
-    );
+    expect(() =>
+      gate([{ ...workflowRun(1, 1, 'workflow_run'), conclusion: 'cancelled' }], jobs)
+    ).toThrow('refusing live main cut');
   });
   it.each([425, 10_000, 100_000])(
     'does not acquire %s accumulated historical runs',
     (historicalCount) => {
       const calls: string[] = [];
-      const mode = pushCadence(cadenceInputs, (_exe, args) => {
+      const mode = mainCadence(cadenceInputs, (_exe, args) => {
         calls.push(args[1]);
         // An unbounded request receives the accumulated history and must fail this control.
         const bounded = decodeURIComponent(args[1]).includes('created=>=2026-10-04T09:00:00.000Z');
@@ -215,7 +218,7 @@ describe('push cut cadence admission', () => {
   it('follows all pages within the creation window to find a recent start', () => {
     const calls: string[] = [];
     const old = Array.from({ length: 100 }, (_, i) => workflowRun(i + 1, 60));
-    const mode = pushCadence(cadenceInputs, (_exe, args) => {
+    const mode = mainCadence(cadenceInputs, (_exe, args) => {
       calls.push(args[1]);
       return JSON.stringify({
         total_count: 101,
@@ -276,7 +279,7 @@ describe('release-mode.mjs', () => {
   it('exits successfully as cadence with no live admission output', () => {
     const result = run(
       {
-        EVENT: 'push',
+        EVENT: 'workflow_run',
         REF: MAIN,
         GITHUB_REPOSITORY: 'pj-tmt/tmt',
         GH_TOKEN: 'secret',
@@ -294,7 +297,7 @@ describe('release-mode.mjs', () => {
   it('fails closed without any admission output when the REST command fails', () => {
     const result = run(
       {
-        EVENT: 'push',
+        EVENT: 'workflow_run',
         REF: MAIN,
         GITHUB_REPOSITORY: 'pj-tmt/tmt',
         GH_TOKEN: 'secret',
@@ -304,7 +307,7 @@ describe('release-mode.mjs', () => {
     );
     expect(result.status).toBe(1);
     expect(result.output).toBe('');
-    expect(result.stderr).toContain('refusing live push cut');
+    expect(result.stderr).toContain('refusing live main cut');
     expect(result.stderr).not.toContain('secret');
   });
   it('leaves schedule and manual dispatch independent of cadence API availability', () => {
@@ -350,7 +353,11 @@ describe('deferred release cadence', () => {
   const historyInputs = { ...cadenceInputs, repository: 'tmt-ninja/tmt' };
   const workflowPath = '.github/workflows/release.yml';
   const time = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
-  const origin = { ...workflowRun(10, 56, 'push'), path: workflowPath, created_at: time(56) };
+  const origin = {
+    ...workflowRun(10, 56, 'workflow_run'),
+    path: workflowPath,
+    created_at: time(56),
+  };
   const deferred = {
     ...workflowRun(999, 54, 'workflow_dispatch'),
     path: workflowPath,
@@ -360,7 +367,13 @@ describe('deferred release cadence', () => {
     status: 'in_progress',
     conclusion: null,
   };
-  const originInput = { ...historyInputs, runId: '10', attempt: '1', event: 'push', ref: MAIN };
+  const originInput = {
+    ...historyInputs,
+    runId: '10',
+    attempt: '1',
+    event: 'workflow_run',
+    ref: MAIN,
+  };
   const resumeInput = { ...historyInputs, attempt: '1', origin: '10/1' };
   const originJob = {
     name: 'Cut releases from main',
@@ -451,7 +464,7 @@ describe('deferred release cadence', () => {
     const { state, execute } = fixture();
     state.visible = false;
     expect(
-      pushCadence(originInput, (_command, args) => {
+      mainCadence(originInput, (_command, args) => {
         if (args[1].includes('/workflows/')) {
           return JSON.stringify({ total_count: 1, workflow_runs: [workflowRun(11)] });
         }
@@ -469,11 +482,11 @@ describe('deferred release cadence', () => {
     expect(state.posts).toBe(1);
     expect(resumeDeferred(resumeInput, execute)).toEqual({
       live: true,
-      reason: 'deferred push cadence elapsed',
+      reason: 'deferred cadence elapsed',
     });
   });
 
-  it.each(['push', 'schedule', 'workflow_dispatch'])(
+  it.each(['workflow_run', 'schedule', 'workflow_dispatch'])(
     'is superseded by a newer admitted %s cut',
     (event) => {
       const { state, execute } = fixture();
@@ -492,7 +505,7 @@ describe('deferred release cadence', () => {
       conclusion: 'success',
     };
     state.jobs.set('999/1', [admitted(1)]);
-    expect(pushCadence({ ...historyInputs, runId: '12' }, execute)).toEqual({
+    expect(mainCadence({ ...historyInputs, runId: '12' }, execute)).toEqual({
       live: false,
       reason: 'cadence',
     });
@@ -522,7 +535,7 @@ describe('deferred release cadence', () => {
 
   it('fails closed on missing or unreadable exact-attempt history', () => {
     const { state, execute } = fixture();
-    state.runs.push(workflowRun(11, 45, 'push'));
+    state.runs.push(workflowRun(11, 45, 'workflow_run'));
     expect(() => resumeDeferred(resumeInput, execute)).toThrow('no cut admission evidence');
     state.unreadable = 'actions/runs/10/attempts/1/jobs';
     expect(() => resumeDeferred(resumeInput, execute)).toThrow('API unavailable');

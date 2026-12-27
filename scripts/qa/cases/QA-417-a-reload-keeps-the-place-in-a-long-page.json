@@ -1,0 +1,22 @@
+{
+  "id": "QA-417",
+  "title": "A reload in the middle of a long page keeps the place",
+  "area": "page",
+  "severity": "high",
+  "origin": [9599],
+  "start": ["A page of 60 blocks with pictures and a long HTML page, in the installed app and not in its development server."],
+  "steps": [
+    "Open the page by its address with a work number, scroll to its middle with the wheel and reload, twice, at 1440 and 390 wide.",
+    "Reload once more while its pictures come late.",
+    "Do the same on the HTML page. Open an address that names a block, scroll away and reload.",
+    "Open the page by its owner route, the Remote mount with #space= and &path= only, scroll to its middle and reload."
+  ],
+  "expect": [
+    "The same block stands at the same height of the window, within 2 pixels, and no frame shows the top of the page first.",
+    "A new visit starts at the top. An address that names a block opens at that block."
+  ],
+  "symptom": ["The page opens at its top after the reload."],
+  "control": "The same page reloaded at its top stays at its top.",
+  "needs": { "platform": ["macos", "linux"], "tools": ["node", "chromium"], "provider": "none" },
+  "automated_by": "extensions/tmt-colab/typescript/app/acceptance/reload-place.spec.ts"
+}

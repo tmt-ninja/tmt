@@ -77,6 +77,7 @@ const certs = JSON.stringify({
 const adapter = `
 import worker,{Page as LivePage,Index as LiveIndex} from "./worker.mjs";
 import door from "./door.mjs";
+import {settings} from "./access.mjs";
 // Settings that a deployment changed. They outlive an instance, as there.
 let changed={};
 export class Index extends LiveIndex{
@@ -104,13 +105,20 @@ export class Index extends LiveIndex{
  return super.fetch(req);
  }
 }
-let memory,boots=0,maxPiece=0,reads=0,writes=0;
+let memory,boots=0,maxPiece=0,reads=0,writes=0,cutUpgrade=false,cutCleanup=false;
 globalThis.Go=class extends globalThis.Go {
  run(instance){
  memory=instance.exports.mem;boots++;
  const ready=super.run(instance);
  const call=globalThis.colabTurn;
  globalThis.colabTurn=(db,page,op,input)=>{
+ if(op==="expire" && cutCleanup){cutCleanup=false;throw Error("cut")}
+ if(op==="upgrade" && cutUpgrade){
+ cutUpgrade=false;
+ const query=db.query;
+ db.query=(q,args)=>{if(q.startsWith("UPDATE page SET version_bytes"))throw Error("cut");return query.call(db,q,args)};
+ try{return call(db,page,op,input)}finally{delete db.query}
+ }
  const result=call(db,page,op,input);
  maxPiece=Math.max(maxPiece,input.data?.length??0,result.data?.length??0);
  return result;
@@ -123,8 +131,8 @@ export class Page extends LivePage {
  super(ctx,env);
  if(env.FULL==="true")ctx.storage.kv.delete("balance");
  }
- async alarm(){
- await super.alarm();
+ async alarm(info){
+ await super.alarm(info);
  this.cleaned?.();
  }
  charge(db){reads+=db.read;writes+=db.written;super.charge(db)}
@@ -153,15 +161,66 @@ export class Page extends LivePage {
  const mode=req.headers.get("X-Trial-Mode");
  if(mode){
  this.trial=mode;
+ this.came=new Promise((resolve)=>(this.comes=resolve));
  return new Response(null,{status:204});
  }
  if(req.headers.has("X-Colab-List")){
  if(this.trial==="broken")return new Response(null,{status:500});
  if(this.trial==="silent")await new Promise((resolve)=>setTimeout(resolve,20000));
+ // Holds the next change or read, which arrives after what is asked later.
+ if(this.trial===(req.method==="POST"?"held":"held-read")){
+ this.trial="well";
+ this.comes();
+ const arrives=new Promise((resolve)=>(this.arrive=resolve));
+ const answer=arrives.then(()=>super.fetch(req));
+ this.held=answer.then(({status})=>status);
+ return answer;
+ }
+ }
+ if(req.headers.get("X-Trial-Arrive")==="held"){
+ await this.came;
+ return new Response(null,{status:204});
+ }
+ if(req.headers.has("X-Trial-Arrive")){
+ this.arrive();
+ return Response.json(await this.held);
  }
  if(req.headers.has("X-Trial-Schema")){
  const storage=this.ctx.storage;
  return Response.json({tables:storage.sql.exec("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE '_cf_%'").toArray(),balance:storage.kv.get("balance")??null,alarm:await storage.getAlarm()});
+ }
+ // Puts so many small earlier versions there, and tells the rows counted so far.
+ if(req.headers.has("X-Trial-Fill")){
+ const sql=this.ctx.storage.sql, fill=req.headers.get("X-Trial-Fill"), n=Number(fill);
+ if(fill==="old"){
+ sql.exec("DROP INDEX version_age; DROP INDEX version_person; ALTER TABLE page DROP COLUMN version_bytes; DROP TABLE standing");
+ sql.exec("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<5000) INSERT INTO changes SELECT revision+i,at,value FROM c,(SELECT * FROM changes ORDER BY revision DESC LIMIT 1); UPDATE page SET revision=revision+5000");
+ // The storage fails once while the tables change.
+ cutUpgrade=true;
+ return new Response(null,{status:204});
+ }
+ // The storage fails once while the cleanup runs.
+ if(fill==="cut"){
+ cutCleanup=true;
+ return new Response(null,{status:204});
+ }
+ // So many earlier versions of one block, by whoever changed it last. None is new.
+ const block=req.headers.get("X-Trial-Block");
+ if(block){
+ const {person}=sql.exec("SELECT person FROM versions WHERE id=?",block).one();
+ if(!person)throw Error("nobody changed the block");
+ sql.exec("UPDATE versions SET at=at-1000000");
+ sql.exec("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<?) INSERT INTO versions SELECT ?,-i,?-i,?,?,printf('%.*c',400,'v') FROM c",n,block,Date.now()-2000000,person,Number(req.headers.get("X-Trial-Size")));
+ sql.exec("UPDATE page SET version_bytes=(SELECT sum(size) FROM versions)");
+ return new Response(null,{status:204});
+ }
+ if(n){
+ sql.exec("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<?) INSERT INTO versions SELECT 'block-'||(i%60),-i,?-i,'',279,printf('%.*c',400,'v') FROM c",n,Date.now()-1000000);
+ sql.exec("UPDATE page SET version_bytes=(SELECT sum(size) FROM versions)");
+ }
+ const {bytes}=sql.exec("SELECT version_bytes AS bytes FROM page").one();
+ const {held,sum}=sql.exec("SELECT count(*) AS held,coalesce(sum(size),0) AS sum FROM versions").one();
+ return Response.json({reads,writes,held,sum,bytes});
  }
  const room=req.headers.get("X-Trial-Room");
  if(room){
@@ -268,6 +327,7 @@ export default {fetch(req,env){
  const request=new Request(url,new Request(req,{headers:h}));
  if(h.has("X-Trial-Index")){
  const test=env.INDEX.get(env.INDEX.idFromName("test-"+h.get("X-Trial-Index")));
+ request.headers.set("X-Colab-Settings",settings(env));
  return test.fetch(request);
  }
  if(h.has("X-Trial-Line"))return env.INDEX.get(env.INDEX.idFromName("workspace")).fetch(request);
@@ -279,7 +339,8 @@ export default {fetch(req,env){
 }};
 `;
 
-export async function local(dir, bundle, owner, closed = false, full = false) {
+/** keysAfter is how long the first answer with the keys of the sign-in takes, in milliseconds. */
+export async function local(dir, bundle, owner, closed = false, full = false, keysAfter = 0) {
   const modules = [
     'adapter.mjs',
     'worker.mjs',
@@ -303,7 +364,11 @@ export async function local(dir, bundle, owner, closed = false, full = false) {
   writeFileSync(join(dir, 'adapter.mjs'), adapter);
   writeFileSync(
     join(dir, 'keys.mjs'),
-    `export default { fetch(req) {
+    `let after = ${keysAfter};
+    export default { async fetch(req) {
+      const wait = after;
+      after = 0;
+      if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
       return req.url === 'https://${signIn.ACCESS_TEAM}/cdn-cgi/access/certs'
         ? new Response(${JSON.stringify(certs)}) : new Response(null, { status: 404 });
     } };`
@@ -448,6 +513,6 @@ export async function tab(base, id, secret, edit = true, headers = {}) {
   if (secret) send({ type: 'open', person: randomUUID(), secret });
   send({ type: 'page-join', writer: edit ? randomUUID() : '', fresh: edit });
   const joined = await next('page-joined');
-  await next('threads');
-  return { socket, send, next, joined, ended };
+  const { threads } = await next('threads');
+  return { socket, send, next, joined, threads, ended };
 }

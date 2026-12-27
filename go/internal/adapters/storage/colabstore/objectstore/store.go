@@ -34,6 +34,7 @@ type Store struct {
 	current *handle
 	closed  bool
 	guest   string
+	over    bool
 }
 
 var _ pageowner.Store = (*Store)(nil)
@@ -103,14 +104,31 @@ func (t *tx) encode(v any) string {
 	return string(b)
 }
 
-// exists tells whether the page has its tables. One from before a page had a
-// state gets that table here.
+// exists tells whether the page has its tables.
 func (t *tx) exists() bool {
-	have := t.query("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('page','standing')")
-	if len(have) == 1 {
+	return len(t.query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='page'")) == 1
+}
+
+// Upgrade brings the tables of an earlier build up to date, in one step. The
+// caller runs it before anything else of the page.
+func (s *Store) Upgrade(ctx context.Context) error {
+	return s.owner(ctx, nil, func(t *tx) error {
+		have := map[string]bool{}
+		for _, r := range t.query("SELECT name FROM sqlite_schema WHERE name IN ('page','version_age','version_person')") {
+			have[r[0]] = true
+		}
+		if !have["page"] || have["version_person"] {
+			return nil
+		}
+		if !have["version_age"] {
+			t.query("ALTER TABLE page ADD COLUMN version_bytes INTEGER NOT NULL DEFAULT 0")
+		}
 		t.query(schema)
-	}
-	return len(have) != 0
+		t.query("UPDATE page SET version_bytes=(SELECT coalesce(sum(size),0) FROM versions)")
+		// One edit could not afford to remove all that were kept before.
+		t.query("DELETE FROM changes WHERE revision<=(SELECT max(revision) FROM changes)-?", keptChanges)
+		return nil
+	})
 }
 
 func (s *Store) owner(ctx context.Context, p *colabpage.Page, fn func(*tx) error) error {
