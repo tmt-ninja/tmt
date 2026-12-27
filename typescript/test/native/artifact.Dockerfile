@@ -63,7 +63,7 @@ COPY contracts/ contracts/
 COPY .github/components.json .github/components.json
 COPY typescript/test/e2e/shard-weights.json typescript/test/e2e/shard-weights.json
 COPY typescript/scripts/release-declaration.mjs typescript/scripts/release-cut-read.mjs typescript/scripts/release-upgrade.mjs typescript/scripts/ci-scope.mjs typescript/scripts/native-release-policy.mjs typescript/scripts/release-versions.mjs typescript/scripts/release-draft-assets.mjs typescript/scripts/release-source-at-ref.mjs typescript/scripts/packed-command.mjs typescript/scripts/cargo-workspace.mjs typescript/scripts/e2e-shards.mjs typescript/scripts/component-skills.mjs typescript/scripts/native-artifact-policy.mjs typescript/scripts/plan-release-builds.mjs typescript/scripts/read-stdin.mjs typescript/scripts/release-read-retry.mjs typescript/scripts/release-index.mjs typescript/scripts/
-RUN if [ "$PRODUCT" = colab ]; then \
+RUN if [ "$PRODUCT" = page ]; then \
       cd typescript && corepack pnpm@10.33.0 --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts && \
       corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match build; \
     fi
@@ -81,7 +81,7 @@ RUN --mount=type=secret,id=release-version-state \
         cp target/distrib/dist-manifest.json native-manifest.json; \
         mkdir -p rust/target/native-notices; \
         cp "target/distrib/$TARGET_TRIPLE-notices.txt" rust/target/native-notices/THIRD-PARTY-NOTICES.txt ;; \
-      ops|digest|remote|colab) \
+      ops|digest|remote|page) \
         set -eu; \
         export TMT_RELEASE_VERSION_STATE=/run/secrets/release-version-state; \
         test -s "$TMT_RELEASE_VERSION_STATE"; \

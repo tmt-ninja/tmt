@@ -460,9 +460,9 @@ export async function smokeRelease({
     }
     return listed.version;
   });
-  if (listed && product === 'colab') {
-    await check('colab embedded app', async () => {
-      const executable = realpathSync(path.join(extensionPrefix, 'bin', 'tmt-colab'));
+  if (listed && product === 'page') {
+    await check('page embedded app', async () => {
+      const executable = realpathSync(path.join(extensionPrefix, 'bin', 'tmt-page'));
       await verifyColab({
         executable,
         tmtExecutable: binary,

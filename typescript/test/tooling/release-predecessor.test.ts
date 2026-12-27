@@ -500,7 +500,7 @@ describe('upgrade proof predecessor retirement', () => {
     {
       previous: 'tmt-fixture-old-v0.1.0-alpha.9',
       provenance: {},
-      message: 'Cross-product upgrade proofs are not supported.',
+      message: 'Unsupported upgrade product pair: fixture-old -> fixture-new.',
     },
     ...['previousDriver', 'previousDriverSha', 'driverSha', 'requiresCliSha'].map((field) => ({
       previous: 'tmt-fixture-new-v0.1.0-alpha.8',

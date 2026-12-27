@@ -192,7 +192,7 @@ assert (temp / 'go-build789').is_symlink()
 `);
     expect(output.match(/"action": "removed"/g)).toHaveLength(4);
     expect(output).toContain('busy or unknown');
-    expect(output).toContain('Colab store');
+    expect(output).toContain('Pages store');
     expect(output).toContain('not only a vitest cache');
   });
 

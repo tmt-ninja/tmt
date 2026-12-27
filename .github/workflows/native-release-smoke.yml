@@ -31,7 +31,7 @@ on:
           - ops
           - driver-herdr
           - remote
-          - colab
+          - page
           - digest
       tag:
         description: Published release to install

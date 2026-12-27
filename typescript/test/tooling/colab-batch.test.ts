@@ -12,11 +12,11 @@ const history = (head: number) =>
   });
 const run = (id: number, commit: number, fields: Record<string, unknown> = {}) => ({
   id,
-  display_title: `Colab pinned release cut ${sha(commit)}`,
+  display_title: `Pages pinned release cut ${sha(commit)}`,
   head_sha: sha(commit),
   head_branch: 'main',
   event: 'workflow_dispatch',
-  path: '.github/workflows/colab-browser.yml',
+  path: '.github/workflows/page-browser.yml',
   status: 'completed',
   conclusion: 'success',
   run_attempt: 1,
@@ -62,7 +62,7 @@ const decide = ({
   });
 const moving = { last: null, status: 'in_progress' };
 
-describe('the Colab batch run decision (#8829)', () => {
+describe('the Pages batch run decision (#8829)', () => {
   it('runs the newest head once main is quiet, and a failed CI is quiet too', () => {
     expect(decide({})).toMatchObject({ action: 'dispatch', sha: sha(3) });
     expect(decide({ last: 'failure' })).toMatchObject({ action: 'dispatch' });
@@ -173,12 +173,33 @@ describe('the quiet signal (#8829)', () => {
       "github.event_name == 'push' && github.ref == 'refs/heads/main' && 'ci-main-verification'"
     );
     expect(concurrency).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
-    expect(workflow('colab-batch')).toContain('workflows: [CI, Colab browser verification]');
+    expect(workflow('page-batch')).toContain('workflows: [CI, Pages browser verification]');
     expect(workflow('ci')).toMatch(/^name: CI$/m);
   });
 
+  it('binds both scheduled failure selectors and the batch trigger to the live workflows', () => {
+    const browser = workflow('page-browser');
+    const batch = workflow('page-batch');
+    const reporter = workflow('report-scheduled-failure');
+    expect(browser).toMatch(/^name: Pages browser verification$/m);
+    expect(batch).toMatch(/^name: Pages batch run$/m);
+    expect(batch).toContain(
+      "github.event.workflow_run.path == '.github/workflows/page-browser.yml'"
+    );
+    for (const [source, marker] of [
+      [browser, 'nightly-colab-stress'],
+      [batch, 'colab-batch-red'],
+    ]) {
+      const title = /^name: (.+)$/m.exec(source)![1];
+      expect(source).toContain('uses: ./.github/workflows/report-scheduled-failure.yml');
+      const selected = reporter.split('\n').filter((line) => line.trim().startsWith(`'${title}')`));
+      expect(selected).toHaveLength(1);
+      expect(selected[0]).toContain(`<!-- ${marker} -->`);
+    }
+  });
+
   it('runs trusted main code, one decision at a time, with writes only where needed', () => {
-    const batch = workflow('colab-batch');
+    const batch = workflow('page-batch');
     expect(batch).toContain('head_repository.full_name == github.repository');
     expect(batch).toContain('ref: main\n');
     expect(batch).toContain('group: colab-batch\n      cancel-in-progress: false');

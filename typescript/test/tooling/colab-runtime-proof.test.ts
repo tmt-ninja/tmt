@@ -44,7 +44,7 @@ const proof = (variant = 'valid', combined = notices) =>
     version: '0.1.0-alpha.1',
   });
 
-describe('relocated native Colab app proof', () => {
+describe('relocated native Pages app proof', () => {
   it('serves headers sent only after the native fixture accepts the connection', async () => {
     const spawn = childProcess.spawn;
     const requestAsset = http.request;
@@ -115,7 +115,7 @@ describe('relocated native Colab app proof', () => {
     syncBuiltinESMExports();
     try {
       await expect(proof('STARTUP_FAILURE')).rejects.toThrow(
-        'Colab exited before readiness: 1/null: COLAB_APP_UNAVAILABLE\n'
+        'Pages exited before readiness: 1/null: COLAB_APP_UNAVAILABLE\n'
       );
       expect(diagnosticAtExit).toBe('');
       expect(diagnostic).toBe('COLAB_APP_UNAVAILABLE\n');
@@ -178,17 +178,17 @@ describe('relocated native Colab app proof', () => {
     }
   });
 
-  it('rejects different embedded skill bytes before the Colab app proof runs', async () => {
+  it('rejects different embedded skill bytes before the Pages app proof runs', async () => {
     await expect(
       verifyNativeRuntime({
         executable: path.join(root, 'colab-fixture'),
         target: nativeHostTarget(),
         version: '0.1.0-alpha.1',
-        product: 'colab',
+        product: 'page',
         colabSkill: 'Different skill bytes\n',
         colabApp: app,
         notices,
-        subject: 'Colab fixture archive',
+        subject: 'Pages fixture archive',
       })
     ).rejects.toThrow('embedded skill mismatch');
   });
@@ -198,11 +198,11 @@ describe('relocated native Colab app proof', () => {
       executable: path.join(root, 'colab-fixture'),
       target: nativeHostTarget(),
       version: '0.1.0-alpha.1',
-      product: 'colab',
-      colabSkill: 'Colab fixture skill\n',
+      product: 'page',
+      colabSkill: 'Pages fixture skill\n',
       colabApp: app,
       notices,
-      subject: 'Colab fixture archive',
+      subject: 'Pages fixture archive',
     });
     // No source app path is passed to the child; the independent input only belongs to the verifier.
     expect(readFileSync(path.join(app, 'assets/app.js'), 'utf8')).toContain('embedded fixture');
@@ -243,7 +243,7 @@ describe('relocated native Colab app proof', () => {
     ['PLACEHOLDER', 'placeholder or incomplete app'],
     ['CORRUPT_ASSET', 'embedded bytes differ: /assets/app.js'],
     ['WRONG_DIGEST', 'embedded index differs from the digest-versioned build'],
-    ['MISSING_VERSIONED_ASSET', 'Colab asset unavailable: /assets/857325387'],
+    ['MISSING_VERSIONED_ASSET', 'Pages asset unavailable: /assets/857325387'],
     ['STARTUP_FAILURE', 'COLAB_APP_UNAVAILABLE'],
     ['LEAK_SOCKET', 'did not clean up its socket'],
   ])('fails the %s mutation after the positive control passes', async (variant, message) => {

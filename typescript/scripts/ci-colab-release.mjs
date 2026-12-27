@@ -7,7 +7,8 @@ import { HOLD_ASSET } from './plan-release-builds.mjs';
 import { isAlphaVersion, publishedReleases, versionOfTag } from './release-versions.mjs';
 
 const target = 'x86_64-unknown-linux-musl';
-const archive = `${archivePrefix('colab')}-${target}.tar.gz`;
+const products = ['page', 'colab'];
+const archiveFor = (product) => `${archivePrefix(product)}-${target}.tar.gz`;
 const [mode, file, tag] = process.argv.slice(2);
 
 if (mode === 'resolve') {
@@ -17,14 +18,14 @@ if (mode === 'resolve') {
     (row) =>
       row.draft === false &&
       Number.isFinite(Date.parse(row.published_at)) &&
-      productOfTag(row.tag_name) === 'colab' &&
-      isAlphaVersion(versionOfTag(row.tag_name, 'colab')) &&
+      products.includes(productOfTag(row.tag_name)) &&
+      isAlphaVersion(versionOfTag(row.tag_name, productOfTag(row.tag_name))) &&
       !row.assets.some((asset) => asset.name === HOLD_ASSET)
   );
-  const [latest] = publishedReleases(eligible, 'colab');
+  const latest = products.map((product) => publishedReleases(eligible, product)[0]).find(Boolean);
   if (!latest) {
     // A full page may consist entirely of newer drafts and other products.
-    assert(page.length === 100, 'No published Colab alpha found');
+    assert(page.length === 100, 'No published Pages alpha found');
   } else {
     // Never fall back to an older alpha when this release is incomplete.
     const asset = (name) => {
@@ -35,14 +36,19 @@ if (mode === 'resolve') {
       );
       return matches[0];
     };
-    asset(archive);
+    const product = productOfTag(latest.tag_name);
+    asset(archiveFor(product));
     const digest = /^sha256:([a-f0-9]{64})$/.exec(asset('dist-manifest.json').digest);
     assert(digest, 'Missing dist-manifest.json SHA-256');
-    console.log(`tag=${latest.tag_name}\nmanifest_sha256=${digest[1]}`);
+    console.log(
+      `binary=${archivePrefix(product)}\ntag=${latest.tag_name}\nmanifest_sha256=${digest[1]}`
+    );
   }
 } else if (mode === 'checksum') {
-  const artifact = selectNativeArtifact(file, archive, target, 'colab');
-  assert.equal(artifact.version, versionOfTag(tag, 'colab'), 'Colab release version mismatch');
+  const product = productOfTag(tag);
+  assert(products.includes(product), 'Unexpected release tag');
+  const artifact = selectNativeArtifact(file, archiveFor(product), target, product);
+  assert.equal(artifact.version, versionOfTag(tag, product), 'Pages release version mismatch');
   console.log(`sha256=${artifact.sha256}`);
 } else {
   throw new Error('Expected resolve <page.json> or checksum <dist-manifest.json> <tag>');
