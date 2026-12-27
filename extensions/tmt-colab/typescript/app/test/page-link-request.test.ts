@@ -69,6 +69,35 @@ describe('untrusted page link admission', () => {
     expect(shortLinkRoute('/colab/p/20000000', '', false)).toBeUndefined();
     expect(shortLinkRoute('/colab/pages/20000000', '', true)).toBeUndefined();
   });
+  it("opens a topic's address from another page, its older forms too (#9479)", () => {
+    for (const [name, code] of [
+      ['T-8F4A', 'T-8F4A'],
+      ['t-8f4a', 'T-8F4A'],
+      ['T-ABCDEF', 'T-ABCDEF'],
+      // A page of a project T can have this one: the topic's route asks which is meant.
+      ['T-1234', 'T-1234'],
+      ['t-1234', 'T-1234'],
+    ])
+      for (const home of ['/page/', '/colab/p/', '/p/', 'https://owner.example/page/'])
+        expect(classifyPageLink(`${home}${name}#risks`, base, space, true), home + name).toEqual({
+          kind: 'internal',
+          href: new URL(`${home}${name}#risks`, base).href,
+          route: `/topics/${code}`,
+          anchor: 'risks',
+          label: `/page/${code}#risks`,
+        });
+    // Three digits are a page's number only, and letters that are no hex digits are nothing.
+    expect(classifyPageLink('/page/T-123', base, space, true)).toMatchObject({
+      route: '/short/T-123',
+    });
+    for (const href of ['/page/T-8F4', '/page/T-WXYZ', '/page/T-8F4A?seed=secret'])
+      expect(classifyPageLink(href, base, space, true)).toEqual({ kind: 'refused' });
+    // Only the app opens a topic on its own.
+    expect(classifyPageLink('/p/T-8F4A', base, space, false)).toEqual({ kind: 'refused' });
+    expect(classifyPageLink('/p/T-1234', base, space, false)).toMatchObject({
+      route: '/short/T-1234',
+    });
+  });
   it('opens the shell page route, a block on it too, on an http loopback door as on https (#6749)', () => {
     for (const door of ['http://127.0.0.1:4173', 'https://owner.example']) {
       const shellBase = `${door}/colab/pages/${space.replace('1000', '3000')}`;

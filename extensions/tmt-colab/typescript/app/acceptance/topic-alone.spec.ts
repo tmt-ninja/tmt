@@ -5,6 +5,7 @@ import {
   annotationInput,
   composeChat,
   composerText,
+  createPage,
   freePort,
   openChat,
   run,
@@ -80,6 +81,22 @@ for (const pageStore of [false, true])
         // Links from before lead there.
         for (const old of ['/colab/p/', '/p/']) {
           await page.goto(at(old + code));
+          await alone();
+        }
+
+        // A link on another page opens it in place, in any letter case and in its older forms.
+        const links = [`/page/${code}`, `/page/${code.toLowerCase()}`, `/colab/p/${code}`];
+        const other = createPage(
+          world,
+          'Links to a topic',
+          links.map((href, at) => `<p><a href="${href}">Link ${at}</a></p>`).join(''),
+        );
+        for (const [index] of links.entries()) {
+          await page.goto(at(other.path));
+          await page
+            .frameLocator('.frame-host iframe')
+            .getByRole('link', { name: `Link ${index}` })
+            .click();
           await alone();
         }
 
