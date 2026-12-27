@@ -30,7 +30,7 @@ leak a request before teardown; the app does not promise complete exfiltration
 prevention.
 
 The [Colab development reference](../../../../.agents/skills/tmt-colab/references/development.md#app-and-browser-client) owns the
-install, dev, build and test commands. `test:browser` requires a built native `tmt-colab`
+install, dev, build and test commands. `test:browser` requires a built native `tmt-page`
 and runs the Chromium isolation and real-socket static app scenarios, separately from the client primitive conformance harness.
 
 Component tests build their own fixture bundle under `node_modules/.colab-preview` and run

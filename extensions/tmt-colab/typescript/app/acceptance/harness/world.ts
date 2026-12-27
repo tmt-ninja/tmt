@@ -65,12 +65,12 @@ export function resolveBinaries(env = process.env): Binaries {
   const binaries = {
     tmt: path.join(directory, 'tmt'),
     remote: path.join(directory, 'tmt-remote'),
-    colab: path.join(directory, 'tmt-colab'),
+    colab: path.join(directory, 'tmt-page'),
   };
   for (const file of Object.values(binaries)) {
     if (!path.isAbsolute(file) || !fs.existsSync(file))
       throw new Error(
-        `Missing ${file}. Build the Go CLI, Remote, and Colab binaries using the Colab acceptance guide or set TMT_ACCEPTANCE_BIN_DIR to an absolute directory.`,
+        `Missing ${file}. Build the Go CLI, Remote, and Page binaries using the acceptance guide or set TMT_ACCEPTANCE_BIN_DIR to an absolute directory.`,
       );
   }
   return binaries;
@@ -80,10 +80,10 @@ export function resolveBinaries(env = process.env): Binaries {
  * build command, never a skip. */
 export function resolvePageStoreColab(env = process.env): string {
   const directory = env.TMT_ACCEPTANCE_BIN_DIR ?? path.join(repository, 'go/bin');
-  const file = path.join(directory, 'tmt-colab-unpackaged-page-store-on');
+  const file = path.join(directory, 'tmt-page-unpackaged-page-store-on');
   if (!path.isAbsolute(file) || !fs.existsSync(file))
     throw new Error(
-      `Missing ${file}. Build with: sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab-unpackaged-page-store-on`,
+      `Missing ${file}. Build with: sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-colab/typescript/app/dist go/bin/tmt-page-unpackaged-page-store-on`,
     );
   return file;
 }
@@ -141,7 +141,7 @@ export interface Agent {
  * One isolated Colab acceptance world: a short root under /tmp (Unix socket paths are
  * limited to about 100 bytes), private HOME/XDG roots, a private tmux server
  * reached only through an asserted `-S` socket, and the real tmt, tmt-remote and
- * tmt-colab binaries. Every child lives in its own process group and dispose()
+ * tmt-page binaries. Every child lives in its own process group and dispose()
  * proves each of them, the tmux server and the sockets are gone.
  */
 export class AcceptanceWorld {
@@ -338,13 +338,13 @@ export class AcceptanceWorld {
   }
 
   /**
-   * Put the built `tmt-remote` and `tmt-colab` on the world's PATH, which is how the real core
+   * Put the built `tmt-remote` and `tmt-page` on the world's PATH, which is how the real core
    * resolves `tmt remote ...` (the public CLI Colab uses to attach to or start the door).
    */
   linkExtensions(): void {
     for (const [name, target] of [
       ['tmt-remote', this.binaries.remote],
-      ['tmt-colab', this.binaries.colab],
+      ['tmt-page', this.binaries.colab],
     ] as const) {
       const link = path.join(this.wrapperDirectory, name);
       if (!fs.existsSync(link)) fs.symlinkSync(target, link);

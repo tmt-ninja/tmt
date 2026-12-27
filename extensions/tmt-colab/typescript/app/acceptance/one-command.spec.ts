@@ -18,7 +18,7 @@ test.afterEach(disposeActiveWorlds);
 test('Colab help lists one form per command and shows how to edit HTML', async () => {
   await withWorld(async (world) => {
     world.linkExtensions();
-    const cli = (...args: string[]) => run(world, world.binaries.tmt, ['colab', ...args]);
+    const cli = (...args: string[]) => run(world, world.binaries.tmt, ['page', ...args]);
     const page = cli('page', '--help');
     const commands = [...page.matchAll(/^(?:Usage: | +)tmt colab page (\S+)/gm)].map((m) => m[1]);
     expect(commands).toEqual(expect.arrayContaining(['read', 'patch', 'write', 'create', 'check']));
@@ -129,7 +129,7 @@ exec ${word(world.binaries.colab)} "$@"
     const reopened = await openPage({ address }, device, created);
     await expect(reopened.frameLocator('iframe').locator('#body')).toHaveText('After upgrade');
     expect(await doorAnswers(origin)).toBe(true);
-    const stopped = await world.tmt(['colab', 'stop', '--json']);
+    const stopped = await world.tmt(['page', 'stop', '--json']);
     expect(stopped.code, stopped.stdout + stopped.stderr).toBe(0);
     expect(JSON.parse(stopped.stdout)).toEqual({ state: 'stopped', door: 'started' });
     await colab.exited;
@@ -162,7 +162,7 @@ test('one command starts the door; pairing opens a page; stopping it closes both
     // through the real Remote door as the paired device without a hand-built URL.
     const printed2 = await world.tmt(
       [
-        'colab',
+        'page',
         'page',
         'create',
         '--html',
@@ -229,13 +229,13 @@ test('tmt colab stop ends Colab and the door it started, and is idempotent', asy
     const device = await pairBrowser(world, 'stop-device');
     expect(await doorAnswers(door.origin)).toBe(true);
 
-    const stopped = await world.tmt(['colab', 'stop', '--json']);
+    const stopped = await world.tmt(['page', 'stop', '--json']);
     expect(stopped.code, stopped.stdout + stopped.stderr).toBe(0);
     expect(JSON.parse(stopped.stdout)).toEqual({ state: 'stopped', door: 'started' });
     await door.colab.exited;
     expect(await doorAnswers(door.origin)).toBe(false);
 
-    const again = await world.tmt(['colab', 'stop', '--json']);
+    const again = await world.tmt(['page', 'stop', '--json']);
     expect(again.code).toBe(0);
     expect(JSON.parse(again.stdout)).toEqual({ state: 'not-running', door: null });
 
@@ -267,7 +267,7 @@ test('Colab attaches to a running door; stop and exit leave that door running', 
     const door = await startServe(world);
     expect(door.state).toBe('attached');
     expect(door.address).toBe(remote.address);
-    const stopped = await world.tmt(['colab', 'stop', '--json']);
+    const stopped = await world.tmt(['page', 'stop', '--json']);
     expect(stopped.code, stopped.stdout + stopped.stderr).toBe(0);
     expect(JSON.parse(stopped.stdout)).toEqual({ state: 'stopped', door: 'attached' });
     await door.colab.exited;

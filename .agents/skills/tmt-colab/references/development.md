@@ -76,7 +76,7 @@ python3 extensions/tmt-colab/contracts/vectors/send-preview-reference.py
 
 ```bash
 sh go/scripts/build-cli.sh go/bin/tmt
-sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab
+sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-page
 PATH="$PWD/go/bin:$PATH" tmt colab spaces --json
 PATH="$PWD/go/bin:$PATH" tmt colab serve --json
 ```
@@ -146,7 +146,7 @@ corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app install --frozen-
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match check
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match test
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match build
-sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab
+sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-page
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app exec playwright install chromium
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match test:browser
 ```
@@ -156,7 +156,7 @@ corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-matc
 `COLAB_APP_UNAVAILABLE` before creating state). Rebuild the binary to adopt new
 embedded assets; restart serve to adopt disk builds.
 
-- For a native `test:browser` run, build `go/bin/tmt-colab` or set
+- For a native `test:browser` run, build `go/bin/tmt-page` or set
   `COLAB_SERVE_EXECUTABLE` to its absolute path. For an embedded relocation run set
   `COLAB_SERVE_EMBEDDED=1` and `COLAB_SERVE_APP_DIR` to a separate expected-byte copy,
   and make the checkout `dist` unavailable.
