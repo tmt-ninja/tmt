@@ -77,7 +77,7 @@ it('can tear down a timed-out setup before Colab emits its descriptor', async ()
 
 it('stops the restarted door after a failed page command', async () => {
   const door = await launch(`
-if (process.argv[2] === 'page') process.exit(1);
+if (process.argv[2] === 'create') process.exit(1);
 console.log('{"state":"mounted"}');
 `);
   try {

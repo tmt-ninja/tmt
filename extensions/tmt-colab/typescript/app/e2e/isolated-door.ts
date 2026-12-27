@@ -131,7 +131,6 @@ export function startIsolatedDoor() {
         const file = `${root}/${title.replaceAll(/\W+/g, '-')}.html`;
         await writeFile(file, html);
         const created = start('create', colabBinary, [
-          'page',
           'create',
           '--html',
           '--reason',
@@ -161,7 +160,6 @@ export function startIsolatedDoor() {
       },
       async patchPage(id, find, replace) {
         const patched = start('patch', colabBinary, [
-          'page',
           'patch',
           id,
           '--find',
