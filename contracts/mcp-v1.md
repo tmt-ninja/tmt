@@ -119,8 +119,8 @@ behavior and grant no authority.
 ## Bounds and recovery
 
 One input frame, excluding its LF, is bounded to 6,365,184 bytes
-(`api::INPUT_LIMIT + 65,536`). One output frame including LF is bounded to
-38,010,880 bytes (`3 * api::OUTPUT_LIMIT + 65,536`). The existing resource itself
+(the API input limit + 65,536). One output frame including LF is bounded to
+38,010,880 bytes (three times the API output limit + 65,536). The existing resource itself
 must fit the API's 12,648,448-byte output bound; otherwise the tool reports
 `MCP_OUTPUT_TOO_LARGE` rather than returning truncated content. Canonical
 [exchange text limits](request-response-v1.md#durable-final-submission) still apply
@@ -148,7 +148,7 @@ Final submission and attention revision decisions stay with the shared
 [request/response contract](request-response-v1.md); MCP adds no exchange states,
 receipt type, storage or retry semantics.
 
-## Boundaries and later slices
+## Boundaries and unshipped work
 
 The CLI owns launch selection and composes existing command services in-process.
 `go/internal/adapters/mcp` owns only bounded framing, MCP lifecycle and typed schemas;
@@ -164,6 +164,6 @@ All tools compose existing command owners. The API wire still has the same
 operations; its internal dispatch selector distinguishes ordinary local name/UUID
 selection from a pinned saved UUID, which never falls back to a display name.
 Answer and ack use the same exact saved selection in their existing CLI owners.
-The name `talk` is reserved for a later blocking operation. Waiting talk and
-consented provider setup/uninstall remain separately tracked work. No automatic
+The name `talk` is reserved for a blocking operation. That operation and consented
+provider setup/uninstall are not shipped. No automatic
 provider registration or runtime enrollment is supplied by this server.

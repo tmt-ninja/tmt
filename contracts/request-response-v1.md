@@ -20,7 +20,7 @@ owns implementation boundaries and
 
 ## Durable final submission
 
-`RequestService::submit_response` and `get_response` share one storage owner.
+Submitting a final response and reading it share one storage owner.
 Submission supplies a request ID, recorded or compact proof of the attempt and
 six-field endpoint, and an exact body. A response record carries those values, its UTF-8
 `bodyBytes`, and immutable `submittedAtMs`. The body limit is 1,048,576 bytes,
@@ -411,9 +411,8 @@ The digest binds the whole recorded association without storing another token. I
 predictable; native callers must generate independent random request/attempt IDs.
 This local correlation format is not a remote MCP access credential.
 
-The existing `submit_response` takes one `SubmitResponse` with a recorded or
-compact `ResponseProof`. Within its existing immediate transaction it looks up
-the explicit request ID, prefers a retained final, and validates the proof using
+A submission takes one recorded or compact proof. Within its existing immediate
+transaction it looks up the explicit request ID, prefers a retained final, and validates the proof using
 that record's attempt/endpoint. It never scans by token, looks up a current pane
 or performs a preliminary housekeeping read. Identifier uniqueness still fails
 atomically; there is no token registry, retry loop or collision-resolution table.

@@ -47,7 +47,7 @@ The following launch-selection rules apply when the setting is enabled.
 
 - The launcher selects one mode for both run and exact resume: Default when
   neither flag is present, Disabled for `--no-channel`, Required for `--channel`.
-  The flags conflict in clap and go before the identity; `resume --forget`
+  The flags conflict and go before the identity; `resume --forget`
   conflicts with either flag. Drivers advertise only their default through
   `RuntimeChannel::enabled_by_default`; the CLI contains no provider-name policy.
   Claude advertises false and stays opt-in; the
@@ -83,7 +83,7 @@ The following launch-selection rules apply when the setting is enabled.
   cleanup and existing pane evidence permit it and binding authority still holds.
   Unknown or retained enrollment stays terminal. Disabled does not enroll and
   never bypasses the no-paste evidence check.
-- The driver owns the launch plan through `runtime::channel::RuntimeChannel`.
+- The driver owns the launch plan.
   `enroll` receives the prepared command (selected executable and argv, resume
   substitution and optional session-only hooks included), the launch directory,
   the identity and pane address
@@ -140,8 +140,8 @@ a list: a build the channel was never exercised on launches with an advisory on
 stderr that names it (`Claude Code <version> has not been tested with message
 channels (tested: <list>)…`), and if its handshake does not complete the session
 stays `not_ready`, which is terminal and never pasted to ("Delivery mapping").
-Builds on which the channel was exercised against the real provider are recorded in
-`drivers::claude::channel::TESTED_VERSIONS`:
+These are the tested builds, on which the channel was exercised against the real
+provider:
 
 | Build | Evidence |
 | --- | --- |
@@ -158,7 +158,7 @@ accepted but untested. Claude 2.1.285 does not list
 `--dangerously-load-development-channels` in `--help`, so that preview flag is
 covered only by the spike evidence and the handshake. The check passes against the
 installed 2.1.286 (`--version` and `--help` only); no recorded session proof exists
-for it yet, so it is accepted but not in `TESTED_VERSIONS`. This range is separate
+for it yet, so it is accepted but not a tested build. This range is separate
 from `TestProviderResumeContract`, whose resume pin is a different provider version.
 
 ## Channel endpoint and enrollment record
@@ -212,9 +212,9 @@ underlying read and write, so a trickling sender cannot hold the single acceptor
 ## Enrollment ownership and serialization
 
 A launch is identified by its generation (random per `enroll`) together with its
-launch owner. One lock file, `<global>/channels/.lock`, taken through the existing
-`file_lock::exclusive` with a bounded retry that fails closed, is held across
-every mutation of the record or the socket, so no check-then-change race exists:
+launch owner. One lock file, `<global>/channels/.lock`, taken exclusively
+with a bounded retry that fails closed, is held across every mutation of the record
+or the socket, so no check-then-change race exists:
 
 | Mutation | Under the lock, it proceeds only if |
 | --- | --- |
@@ -290,9 +290,8 @@ not observed in the spike, which is why an unready session is never pasted to.
 
 ## Every delivery route
 
-An opted-in session is never pasted to, whichever command delivers. All routes
-share `delivery::send`, which prefers the driver and falls back only after
-`Unsupported` or `NotSent`. A record under the binding names its driver before any
+An opted-in session is never pasted to, whichever command delivers. Every route
+prefers the driver and falls back only after `Unsupported` or `NotSent`. A record under the binding names its driver before any
 preferred harness does (the preference is written only after the launch is
 admitted), so the enrollment decides the route; the preference chooses only among
 sessions that never opted in. A channel directory that cannot be discovered is
@@ -304,10 +303,10 @@ unverifiable, never "no enrollment":
   no paste of its own and claims each hint once. A notification that is
   unavailable or uncertain is never resent, and the durable reply stays accepted
   regardless.
-- `talk` to a raw pane address. The pane's current binding is resolved through
-  the existing `target::resolve`; when it names an identity the send goes through
-  `delivery::send` for that identity. When it names none, `talk` pastes directly,
-  behind the baseline-paste check below.
+- `talk` to a raw pane address. The pane's current binding is resolved
+  first; when it names an identity, the send goes to that identity as a talk to its
+  name does. When it names none, `talk` pastes directly, behind the baseline-paste
+  check below.
 
 ### The baseline-paste check
 
@@ -425,7 +424,7 @@ Every refusal leaves every file in place and says that nothing was removed.
 
 ## Talk behavior
 
-`delivery::send` maps `Unacknowledged` to the request's `uncertain` wake state and
+`talk` maps `Unacknowledged` to the request's `uncertain` wake state and
 keeps waiting for the durable reply. A timed-out wait reports `TIMEOUT` and that
 delivery was uncertain. It never resends and never pastes. A paste that fails
 mid-transport keeps its existing `DELIVERY_UNCERTAIN` failure and stops.

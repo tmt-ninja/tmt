@@ -2489,18 +2489,19 @@ wake has no universal empty-prompt or person-typing gate; reply-notice activity
 debouncing is not such a guarantee. Unknown native enrollment evidence blocks
 paste, but this does not make every legacy unknown runtime fail closed.
 
-A positive public readiness fence and the strict no-input criteria for bare
-shells, person-typing and unknown approval dialogs remain open in
-[#600](https://github.com/tmt-ninja/tmt/issues/600), with their real disposable-tmux
-acceptance evidence. Remote's reserved delivery projection is proposed until core
-publishes it and would be advisory, not a dispatch lease. This work does not
+Core types nothing into a terminal with [a shell in front](request-response-v1.md#talk-completion)
+that it can see.
+
+Not shipped: a positive public readiness fence, that is an operation that says beforehand
+that input is safe, and, for an ordinary direct send, a refusal because a person is typing
+or because an unknown approval dialog is open. Core publishes no delivery projection for
+Remote either; one would be advisory, not a dispatch lease. This work does not
 reinstate mandatory hold: the remote channel's newer direct-by-default grants and
 opt-in hold govern [#1055](https://github.com/tmt-ninja/tmt/issues/1055), which owns the
 remote operation implementation and integration tests. Remote application
 operations currently remain deny-all; pairing or presence alone does not enable
-them. The retargeted channel API work in [#597](https://github.com/tmt-ninja/tmt/issues/597)
-does not supply a readiness fence. A busy native channel's valid queue acceptance
-is not itself an unsafe-input refusal.
+them. The channel API supplies no readiness fence. A busy native channel's valid queue
+acceptance is not itself an unsafe-input refusal.
 
 ## Other operation details
 
@@ -2802,9 +2803,8 @@ prefix on refusal; healthy repair remains a no-op.
 
 **Message protocols.** Version 1 may also declare optional `messageProtocols`: one to eight ascending
 integers from 1 to 255, the Core message-protocol versions the extension's `message` command speaks.
-Core reads it only from the installed, verified release (`native_install::message_protocols`), never
-freezes it in the receipt and never runs the extension to probe it. No declaration means none. As with
-`requiresCli`, an older installer rejects the unknown key, so the supporting CLI must publish first.
+Core reads it only from the installed, verified release, never freezes it in the receipt and never runs
+the extension to probe it. No declaration means none. As with `requiresCli`, an older installer rejects the unknown key, so the supporting CLI must publish first.
 
 `extension ls` determines CLI compatibility from the verified installed receipt only. A declared minimum adds
 `cli: {requires, running, compatible}` to that extension's JSON row. An incompatible minimum adds one
@@ -2847,16 +2847,15 @@ This is a warning only: the consent gate is unchanged and nothing is blocked.
 
 ## Command-line style
 
-An extension CLI looks like core TMT by depending on `tmt-cli-style` (its only
-permitted TMT dependency) and following the [CLI style](../design/cli-style.md). Build each
-command with `tmt_cli_style::command`, resolve `<cli> help <command>` with
-`tmt_cli_style::route` so it prints what `<command> -h` prints, and print
-through its list, message and table renderers.
+An extension CLI looks like core TMT by depending on the
+[clistyle package](../go/internal/clistyle) (its only permitted TMT dependency) and
+following the [CLI style](../design/cli-style.md). `<cli> help <command>` prints what
+`<command> -h` prints. Print help, lists, messages and tables through the renderers of
+that package.
 
 An action that only makes sense in a full-screen surface is not a command, and
-a hidden subcommand needs an allowlist entry with a reason that
-`tmt_cli_style::audit::hidden_report` checks in the extension's own tests: see
-[Hidden commands](../design/cli-style.md#hidden-commands). Agents never call a
+a hidden subcommand needs an allowlist entry with a reason that the extension's own
+tests check: see [Hidden commands](../design/cli-style.md#hidden-commands). Agents never call a
 hidden or `__` command, including the `__tmt-hooks` entry below, which only core
 invokes.
 
@@ -3105,7 +3104,7 @@ its broader ordinary eligibility and relies on the admitted provider adapter.
 Both paths recheck [orchestration receiving](orchestration-v1.md#receiving): Sleep
 admits no items and Focus seals only urgent Incoming membership. Direct receiving
 restores ordinary eligibility even before an old lease is cleared. A due-now or
-`whenBusy` flag never bypasses these gates. Due-now grants no transport permission and starts no worker. No core scheduler exists.
+`whenBusy` flag never bypasses these gates. Due-now grants no transport permission and starts no worker. The [unified clock](orchestration-v1.md#unified-clock) runs Digest's timed work.
 
 [`digest.wake.step`](orchestration-v1.md#incoming-summaries-and-wake-spacing)
 admits at most one Incoming summary through the existing Digest claim/transport/
