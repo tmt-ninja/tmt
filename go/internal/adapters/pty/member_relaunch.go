@@ -39,6 +39,7 @@ func (s *memberService) relaunch(kind ptyprotocol.RelaunchKind, program []string
 	if len(program) == 0 || program[0] == "" {
 		return refuse("a relaunch needs a program")
 	}
+	wasHeadless := s.member.child.headless
 	if err := s.member.reopenChild(s.size, program); err != nil {
 		text := fmt.Sprintf("the program could not start: %v", err)
 		for len(text) > 200 {
@@ -53,6 +54,12 @@ func (s *memberService) relaunch(kind ptyprotocol.RelaunchKind, program []string
 		state.replaced = &memberBinding{panePID: state.panePID, key: state.key, marker: state.marker}
 		state.panePID, state.key, state.marker = uint32(s.member.child.pid), "", ""
 		s.launchReady, s.launcherListening = false, false
+	}
+	if wasHeadless && !s.member.child.headless {
+		// The headless agent wrote there that this terminal only shows.
+		blank := clearRows(s.size.Rows)
+		s.screen.Feed(blank)
+		s.broadcast(ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerOutput, Data: blank})
 	}
 	s.startOutput()
 	return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyApplied, Applied: true}
