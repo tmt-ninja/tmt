@@ -200,7 +200,7 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
 - A record is written only with explicit consent (`tmt driver install`), never by product
   install or upgrade; without a terminal or with `--json` it refuses with
   `DRIVER_CONSENT_REQUIRED`. Removing a driver leaves bindings stored and unavailable.
-- The one exception is the first-party driver the running release ships, which carries no
+- One exception is the first-party driver the running release ships, which carries no
   trust beyond the `tmt` already running. `RefreshShippedDrivers` writes the record
   `tmt driver install herdr --yes` writes, once, in `execute` before `core.RegisterExternalHosts`, for
   commands that work with hosts (`shippedHostApprovalEligible`: not machine channels,
@@ -214,6 +214,9 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   empty), which blocks both cases until an explicit `tmt driver install` clears it. A path
   approval, a third-party driver, a release without a verified driver and any failure approve
   nothing and leave the install hint.
+- The other exception is a `tmt` run from its build folder: `RefreshBuiltDrivers` renews the record
+  of an already recorded Herdr or Rex driver that lies beside it, because who can replace that
+  driver can replace `tmt` too.
 - `DriverProcess` runs one operation through the bounded owner under its deadline and output
   bound with `TMT_DRIVER_CALL=1`; `executable_trust` (shared with extension hooks) checks
   ownership and fingerprint before every call and the digest once per process; a `tmt`
