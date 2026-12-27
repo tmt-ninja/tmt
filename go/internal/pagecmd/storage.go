@@ -157,7 +157,7 @@ func storedFilesText(report serve.StoredFilesReport) string {
 		}
 	}
 	line("All checked pages", all)
-	out += fmt.Sprintf("%d of %d pages were not checked. Nothing was removed.\nTaken off: once on the page; an earlier version can still show it. Unused: nothing names it.\n", unchecked, len(report.Pages))
+	out += fmt.Sprintf("%d of %d pages were not checked. Nothing was removed.\nTaken off: once on the page; an earlier version can still show it. Unused: nothing here names it now. That can also be a file that a browser is still adding, so this is no list of what is safe to remove.\n", unchecked, len(report.Pages))
 	return out
 }
 

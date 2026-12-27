@@ -9321,8 +9321,9 @@ running serve, which asks Remote for the page's usage (`POST /.tmt/colab/local/s
   An earlier version of the page can still name them. A file that a browser is adding to the list is
   here between its record and the list.
 - `unused`: the rest. A file's copy under an earlier key is here once it has a new one. A file that is
-  named and missing makes this number too small. A file that a browser stored for a message it has
-  not sent yet is here until then.
+  named and missing makes this number too small. A file that a browser is adding, to the
+  page or to a message, is here from when Remote has it until its record or the message is published: the
+  serve does not see that attach. So no file may be removed because of this number.
 
 `notChecked` is `remote-away`, `shared-online`, `public` (also a page with a link mode), `changing` (an upload
 or attach is under way, or the page changed meanwhile), `files-missing` (more objects are named than stored) or `unreadable`: a

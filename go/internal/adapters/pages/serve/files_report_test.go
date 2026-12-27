@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/extobjects"
+	"github.com/tmt-ninja/tmt/go/internal/extstate"
 	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
@@ -228,6 +230,64 @@ func TestAFileThatArrivesDuringTheCountIsNotCalledUnused(t *testing.T) {
 			f.wantFiles(t, 1, 0, 0)
 		})
 	}
+}
+
+// steppedPage stops an attach before each of its two writes to the page.
+type steppedPage struct {
+	nativePage
+	at   chan string
+	goOn chan struct{}
+}
+
+func (p steppedPage) PublishProof(ctx context.Context, base string, proofs ...pagemodel.AttachmentPublication) error {
+	p.at <- "record"
+	<-p.goOn
+	return p.nativePage.PublishProof(ctx, base, proofs...)
+}
+
+func (p steppedPage) PublishList(ctx context.Context, id, base string, source [32]byte, change pagemodel.DocumentAttachmentChange) error {
+	p.at <- "list"
+	<-p.goOn
+	return p.nativePage.PublishList(ctx, id, base, source, change)
+}
+
+// A browser stores a file, publishes its record and then lists it. The serve does
+// not know of that attach, as here with a folder of its own: until the record the
+// file counts as unused, and until the list as taken off. The contract says so.
+func TestWhereAFileCountsWhileABrowserAddsIt(t *testing.T) {
+	f, _ := withFiles(t)
+	ctx := t.Context()
+	client, _ := f.objects.Current()
+	layout, err := extstate.OpenLayout(t.TempDir(), "colab", nil)
+	must(t, err)
+	slots, err := objectchannel.OpenSlots(layout)
+	must(t, err)
+	data := []byte("one")
+	slot, err := slots.Stage(id(1), "one.txt", "", data, uint64(time.Now().UnixMilli()))
+	must(t, err)
+	digest := sha256.Sum256(data)
+	page := steppedPage{nativePage{f.Server}, make(chan string), make(chan struct{})}
+	attached := make(chan error, 1)
+	go func() { _, err := slots.Attach(ctx, slot, &digest, page, client); attached <- err }()
+	reaches := func(step string) {
+		t.Helper()
+		select {
+		case at := <-page.at:
+			if at != step {
+				t.Fatal(at)
+			}
+		case err := <-attached:
+			t.Fatal("the attach ended early: ", err)
+		}
+	}
+	reaches("record")
+	f.wantFiles(t, 0, 0, 1)
+	page.goOn <- struct{}{}
+	reaches("list")
+	f.wantFiles(t, 0, 1, 0)
+	page.goOn <- struct{}{}
+	must(t, <-attached)
+	f.wantFiles(t, 1, 0, 0)
 }
 
 func TestAPageWithNothingStoredIsCheckedToo(t *testing.T) {

@@ -236,7 +236,7 @@ Shared                    not checked: it is shared online
 c                         not checked: of-a-newer-serve
 All checked pages              6       3          2       1     4 KiB   2 KiB
 2 of 4 pages were not checked. Nothing was removed.
-Taken off: once on the page; an earlier version can still show it. Unused: nothing names it.
+Taken off: once on the page; an earlier version can still show it. Unused: nothing here names it now. That can also be a file that a browser is still adding, so this is no list of what is safe to remove.
 `
 	if got != want {
 		t.Fatal(got)

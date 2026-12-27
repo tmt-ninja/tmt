@@ -33,9 +33,11 @@ type FileCount struct {
 	StoredBytes uint64 `json:"storedBytes"`
 	InUse       uint64 `json:"inUse"`
 	InUseBytes  uint64 `json:"inUseBytes"`
-	// TakenOff were on the page once. An earlier version can still name them.
+	// TakenOff have a record and are not on the list. An earlier version can name
+	// them, or a browser is about to list them.
 	TakenOff uint64 `json:"takenOff"`
-	// Unused is what nothing names that this computer can read.
+	// Unused is what nothing that this computer can read names now. A file that
+	// a browser is adding is here too: it is stored before anything names it.
 	Unused uint64 `json:"unused"`
 }
 
