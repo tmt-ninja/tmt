@@ -85,6 +85,10 @@ const steps = {
   async place({device,origin,root,shot}) {
     const page = await devices[device].context.newPage();
     let stage='open';
+    const faults=[];
+    page.on('response', r=>{if (r.status()>=400) faults.push(r.status());});
+    page.on('pageerror', e=>faults.push(e.name));
+
     try {
       const {width,height} = page.viewportSize();
       const machine = JSON.parse(execFileSync('tmt',['remote','status','--machine','--json'],{encoding:'utf8',timeout:15000}));
@@ -246,7 +250,11 @@ const steps = {
       expect(await depth()).toBe(1_200);
 
       return {ok:true,measurements};
-    } catch (e) {return {ok:false,stage,error:String(e).slice(0,500)};} finally { await page.close(); }
+    } catch (e) {
+      await page.screenshot({path:shot.replace('.png','-failure.png')}).catch(()=>{});
+      const state = await page.evaluate(()=>({blocks:document.querySelectorAll('[data-block-id]').length, y:scrollY, text:document.body.innerText.slice(0,170)})).catch(()=>null);
+      return {ok:false,stage,state,faults:faults.slice(-10),error:String(e).slice(0,500)};
+    } finally { await page.close(); }
   },
 
   async pair({ device, link, profile, phone }) {
@@ -266,6 +274,12 @@ const steps = {
     const status = devices[device].page.locator('#status:is([data-state="paired"], [data-state="blocked"])');
     await status.waitFor({ timeout: 30_000 });
     return { state: await status.getAttribute('data-state') };
+  },
+  async dismiss({device}) {
+    const {page}=devices[device];
+    await page.keyboard.press('Escape');
+    await page.getByTestId('chat-panel').waitFor({state:'hidden',timeout:5000});
+    return {ok:true};
   },
   async visit({device,address,words,theme,shot}) {
     const {page}=devices[device];

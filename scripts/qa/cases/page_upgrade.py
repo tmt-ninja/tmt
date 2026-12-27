@@ -355,6 +355,36 @@ def core1000(w):
 
 
 
+def install_herdr(w):
+    command = r'''(
+set -eu
+case "$(uname -s)-$(uname -m)" in
+Darwin-arm64) target=aarch64-apple-darwin; sum=c63181c9f774d8168e0a182fc2902505002d763afe3e2cde2052820e1ab3b07d ;;
+Linux-x86_64) target=x86_64-unknown-linux-musl; sum=3a41a18540cf9cade6fb174b9f6db03379045c508b64f5875bbd2748512cda8e ;;
+*) exit 1 ;;
+esac
+mkdir -p "$HOME/.local/lib"
+dir=$(mktemp -d "$HOME/.local/lib/herdr-85.XXXXXXXX")
+cd "$dir"
+name=tmt-driver-herdr-$target
+curl -fsSL "https://github.com/tmt-ninja/tmt/releases/download/tmt-driver-herdr-v0.1.0-alpha.85/$name.tar.gz" -o driver.tar.gz
+printf '%s  driver.tar.gz
+' "$sum" | shasum -a 256 -c -
+tar -xzf driver.tar.gz "$name/tmt-driver-herdr"
+tmt driver install "$dir/$name/tmt-driver-herdr" --yes
+tmt driver ls --json
+)'''
+    code, out = w.run('/bin/sh','-c',command,timeout=120)
+    if code: raise Failed(out[-600:])
+    def verify():
+        rows=answer(w,'driver','ls')['drivers']
+        print('Herdr inventory',[(d['name'], d['version'], d['state']) for d in rows],flush=True)
+        if not any(d['name']=='herdr' and d['version']=='0.1.0-alpha.85' and d['state']=='ok' for d in rows):
+            raise Failed('Herdr approval or version changed')
+    verify()
+    return verify
+
+
 def page820(w):
     """An owner with all four pinned keeps the same page and paired devices across the rename."""
     if not hosted():
@@ -424,6 +454,7 @@ def page820(w):
             w.check(again.get('seen') and '/page/'+made['workNumber'] in again.get('address',''),f'{device} reloads the same page',again.get('error'))
             kept = browser('drafted', device=device, text=f'{DRAFT} {device}')
             w.check(f'{DRAFT} {device}' in kept.get('draft',''),f'{device} draft after full reload',kept.get('error'))
+            w.check(browser('dismiss',device=device).get('ok'),f'{device} closes Chat after draft check')
         link = w.home + '/.local/bin/tmt-page'
         current = os.path.realpath(link)
         w.must('page','stop')
@@ -454,6 +485,10 @@ def page820(w):
         shots = os.path.join(os.environ['RUNNER_TEMP'], 'qa820-shots')
         os.makedirs(shots,exist_ok=True)
         for device in DEVICES:
+            result = browser('place',device=device,origin=origin,root=w.root,shot=f'{shots}/{device}-reload.png')
+            print('QA-417',device,result,flush=True)
+            w.check(result.get('ok'),f'{device} reload position, late pictures, fresh navigation, block, owner route and HTML',result.get('error'))
+        for device in DEVICES:
             for theme in ('light','dark'):
                 for path in ['/p/'+made['workNumber'],'/colab/pages/'+pid,'/colab/short/'+pid[:8],'/page/'+made['workNumber']]:
                     seen = browser('visit',device=device,address=origin+path,theme=theme,words='Written by retained 817',shot=f'{shots}/{device}-{theme}-page.png' if path.startswith('/page/') else None)
@@ -461,10 +496,11 @@ def page820(w):
                 for prefix in ['/page/','/colab/p/','/p/']:
                     seen = browser('visit',device=device,address=origin+prefix+topic,theme=theme,words='Only inside 820',shot=f'{shots}/{device}-{theme}-topic.png' if prefix=='/colab/p/' else None)
                     w.check(seen.get('ok') and seen.get('path')=='/page/'+topic and 'Budget 820' in seen.get('body','') and 'Outside this topic' not in seen['body'] and 'Next section 820' not in seen['body'],f'{device} {theme} {prefix} topic opens alone',seen.get('error'))
-        for device in DEVICES:
-            result = browser('place',device=device,origin=origin,root=w.root,shot=f'{shots}/{device}-reload.png')
-            print('QA-417',device,result,flush=True)
-            w.check(result.get('ok'),f'{device} reload position, late pictures, fresh navigation, block, owner route and HTML',result.get('error'))
+        verify = install_herdr(w)
+        require_mix(w,expected)
+        verify()
+        same_rows = rows(current)==restored
+        w.check(same_rows,'Page writes intact with standalone Herdr .85')
     finally:
         browser.close()
 
