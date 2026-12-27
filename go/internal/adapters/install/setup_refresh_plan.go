@@ -103,7 +103,8 @@ func planRecordedIntegration(entries []usage.SetupHookConsent, entry usage.Setup
 	if entry.Settings != filepath.Clean(entry.Settings) || filepath.Base(entry.Settings) != settingsName {
 		return refuse(integrationSkipped, "settings_unavailable", "The record does not name an approved provider settings file.")
 	}
-	before, err := readRecordedIntegrationSettings(entry.Settings)
+	provider := guidanceProvider{guidanceTarget: guidanceTarget{agent: entry.Driver}, settings: entry.Settings}
+	before, target, err := readRecordedIntegrationSettings(provider)
 	if err != nil {
 		return refuse(integrationSkipped, "settings_unavailable", err.Error())
 	}
@@ -129,9 +130,11 @@ func planRecordedIntegration(entries []usage.SetupHookConsent, entry usage.Setup
 		return refuse(integrationNeedsApproval, "invalid_settings", err.Error())
 	}
 	plan.usage = recordedIntegrationUsage(entries, entry, stop)
+	// A linked file is published as setup does it: only while the link still
+	// leads to the target that was read.
+	direct := target == entry.Settings
 	plan.file = &setupFilePlan{
-		provider: guidanceProvider{guidanceTarget: guidanceTarget{agent: entry.Driver}, settings: entry.Settings},
-		target:   entry.Settings, before: before, after: after, stopBefore: stop, strictPaths: true, recorded: true,
+		provider: provider, target: target, before: before, after: after, stopBefore: stop, strictPaths: direct, recorded: direct,
 	}
 	plan.file.pinSetupDirectory()
 	return plan
@@ -157,11 +160,18 @@ func recordedIntegrationUsage(entries []usage.SetupHookConsent, entry usage.Setu
 
 // readRecordedIntegrationSettings reads a recorded settings file through
 // whatever is above it, as native read_settings does (setup/publication.rs
-// :102-112); the settings file itself is never followed, on either side.
-func readRecordedIntegrationSettings(path string) ([]byte, error) {
+// :102-112). A settings file that is a link itself is followed for Agy only, as
+// setup does, and refused for the others. target is the file that was read.
+func readRecordedIntegrationSettings(provider guidanceProvider) (body []byte, target string, err error) {
+	path := provider.settings
 	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return nil, errors.New("Could not verify the unlinked recorded provider settings path.")
+		return readSetupSettingsEvidence(provider)
 	}
+	body, err = readUnlinkedIntegrationSettings(path)
+	return body, path, err
+}
+
+func readUnlinkedIntegrationSettings(path string) ([]byte, error) {
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil

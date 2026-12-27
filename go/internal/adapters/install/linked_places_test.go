@@ -1,7 +1,10 @@
 package install
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -252,5 +255,90 @@ func TestGuidanceRefreshReplacesTheFormerNameThroughALinkedDirectoryAsNative(t *
 	}
 	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
 		t.Fatalf("the linked provider directory was replaced: %v", err)
+	}
+}
+
+// Agy's setup follows a hooks file that is a link. So does its refresh at an
+// upgrade, if the target still has the recorded hooks: the link stays and the
+// target gets the new ones. Anything else is left alone, and the message says why.
+func TestAnUpgradeRefreshesAgyHooksThroughTheirLink(t *testing.T) {
+	for _, state := range []string{"stale", "current", "retargeted", "foreign", "dangling", "codex"} {
+		t.Run(state, func(t *testing.T) {
+			world := integrationPlanFixture(t)
+			root := home.Root{Dir: filepath.Join(world, "state")}
+			entry := usage.SetupHookConsent{Driver: "agy", Settings: filepath.Join(world, "agy", "hooks.json"),
+				Launcher: filepath.Join(world, "launcher", "tmt"), Usage: new(true)}
+			if state == "codex" {
+				entry.Driver = "codex"
+			}
+			current, _, err := planSetupDocument([]byte("{\"mine\":{\"keep\":1}}\n"), entry.Driver, entry.Launcher, false, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := current
+			if state == "stale" || state == "retargeted" { // a hook of this build is missing
+				var document map[string]map[string]any
+				if err := json.Unmarshal(current, &document); err != nil {
+					t.Fatal(err)
+				}
+				delete(document["tmt"], "Stop")
+				if before, err = json.Marshal(document); err != nil {
+					t.Fatal(err)
+				}
+				if current, _, err = planSetupDocument(before, entry.Driver, entry.Launcher, false, false); err != nil || bytes.Equal(before, current) {
+					t.Fatal("the fixture is not stale", err)
+				}
+			}
+			if state == "foreign" {
+				before = []byte("{\"mine\":{\"keep\":1}}\n")
+			}
+			target, other := filepath.Join(world, "dotfiles", "agy.json"), filepath.Join(world, "dotfiles", "other.json")
+			writeIntegrationFixture(t, target, before)
+			writeIntegrationFixture(t, other, before)
+			if err := os.Mkdir(filepath.Dir(entry.Settings), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, entry.Settings); err != nil {
+				t.Fatal(err)
+			}
+			if state == "dangling" {
+				if err := os.Remove(target); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeIntegrationRecord(t, root, entry)
+			plans, err := PlanRecordedIntegrations(root)
+			if err != nil || len(plans) != 1 {
+				t.Fatal(plans, err)
+			}
+			if state == "retargeted" {
+				if err := errors.Join(os.Remove(entry.Settings), os.Symlink(other, entry.Settings)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			row := refreshRecordedIntegration(root, plans[0])
+			want := map[string][2]string{
+				"stale": {"updated", "refreshed"}, "current": {"unchanged", "current"},
+				"retargeted": {"skipped", "publication_failed"}, "foreign": {"needsApproval", "unowned_settings"},
+				"dangling": {"skipped", "settings_unavailable"}, "codex": {"skipped", "settings_unavailable"},
+			}[state]
+			if row.Status != want[0] || row.Reason != want[1] {
+				t.Fatalf("refresh = %+v, want %v", row, want)
+			}
+			if want[0] == "skipped" && state != "retargeted" && !strings.Contains(row.Message, "is a symlink to "+target) {
+				t.Fatalf("the message does not name the link: %s", row.Message)
+			}
+			assertIntegrationFixture(t, other, before)
+			if state == "stale" {
+				before = current
+			}
+			if state != "dangling" {
+				assertIntegrationFixture(t, target, before)
+			}
+			link, err := os.Readlink(entry.Settings)
+			if wantLink := map[bool]string{true: other, false: target}[state == "retargeted"]; err != nil || link != wantLink {
+				t.Fatal("the link changed:", link, err)
+			}
+		})
 	}
 }

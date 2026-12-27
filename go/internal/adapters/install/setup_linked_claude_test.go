@@ -48,10 +48,10 @@ func TestClaudeSetupFollowsALinkedConfigurationDirectoryAsNative(t *testing.T) {
 	// provider other than Claude was refused here ("Refusing linked Claude
 	// setup path: <link>" and "Could not verify the unlinked recorded
 	// provider settings path.").
-	if body, err := readRecordedIntegrationSettings(settings); err != nil || string(body) != "{}\n" {
+	claude := guidanceProvider{guidanceTarget: guidanceTarget{agent: "claude"}, settings: settings}
+	if body, _, err := readRecordedIntegrationSettings(claude); err != nil || string(body) != "{}\n" {
 		t.Fatalf("recorded settings through the link = %q, %v", body, err)
 	}
-	const unverified = "Could not verify the unlinked recorded provider settings path."
 
 	// The leaves stay refused for Claude too.
 	for _, leaf := range []string{setupBackupDirectory, ".tmt-setup.lock"} {
@@ -84,8 +84,8 @@ func TestClaudeSetupFollowsALinkedConfigurationDirectoryAsNative(t *testing.T) {
 	if err := confirmClaudeSetupPaths(settings); err == nil || err.Error() != linkedSettingsRefusal(settings, target).Error() {
 		t.Fatalf("linked settings file = %v", err)
 	}
-	if _, err := readRecordedIntegrationSettings(settings); err == nil || err.Error() != unverified {
-		t.Fatalf("recorded Claude settings that are a link = %v, want %q", err, unverified)
+	if _, _, err := readRecordedIntegrationSettings(claude); err == nil || err.Error() != linkedSettingsRefusal(settings, target).Error() {
+		t.Fatalf("recorded Claude settings that are a link = %v", err)
 	}
 	if body, err := os.ReadFile(target); err != nil || string(body) != "{}\n" {
 		t.Fatalf("settings changed: %q, %v", body, err)
