@@ -2784,6 +2784,15 @@ export function useBlockEditing(
     [cutHere, pasteInto, pasteTopics, pastable, inTopic],
   );
 
+  /** The line without what was typed for the menu. When none of that went out yet there is nothing to
+   * send either, so the draft goes here: a reload would bring it back (#9466). */
+  const dropSlash = useCallback(
+    (current: BlockTextSync) => {
+      current.put('');
+      recovery?.remember(current.id, current.cell, current.base, current.text);
+    },
+    [recovery],
+  );
   /** The insert menu's choice: the slash paragraph turns into another text type in place, and a
    * new block of any other type replaces it. A paragraph just clears the slash. */
   const pick = useCallback(
@@ -2828,7 +2837,7 @@ export function useBlockEditing(
       setMenuAt(undefined);
       if (entry === WHITEBOARD.id) {
         // The line is empty again, and the keys are the board's.
-        current.put('');
+        dropSlash(current);
         leave();
         sync.current = undefined;
         setEditing(undefined);
@@ -2837,7 +2846,7 @@ export function useBlockEditing(
       }
       const type = insertType(entry);
       if (type === 'paragraph' || entry === 'file') {
-        current.put('');
+        dropSlash(current);
         open(current, 0);
         flush();
         // The picked files go after the cleared paragraph (#6202).
@@ -2880,7 +2889,7 @@ export function useBlockEditing(
       }
       if (!(await out(undefined, ops)) && arriving.current === focus) arriving.current = undefined;
     },
-    [edit, open, out, flush, leave, turnFocused, mayChange, goBelow, openWhiteboard],
+    [edit, open, out, flush, leave, dropSlash, turnFocused, mayChange, goBelow, openWhiteboard],
   );
 
   /** A notice in the status line, in place of a delete's. */

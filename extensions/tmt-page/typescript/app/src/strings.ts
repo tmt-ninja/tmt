@@ -1079,9 +1079,9 @@ export const text = {
     notProgress: 'Not progress',
     automatic: 'Count automatically',
   },
-  /** An H2 marked as a topic, the page's big ticket (#7243). */
   /** In the menu that `/` opens, under Whiteboard. */
-  whiteboardRow: 'Draw on the board of this page’s Chat',
+  whiteboardRow: 'Draw on this page’s board',
+  /** An H2 marked as a topic, the page's big ticket (#7243). */
   topic: {
     chip: 'Topic',
     archived: (at: number) =>

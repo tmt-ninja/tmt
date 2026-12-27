@@ -122,7 +122,11 @@ func writeNew(file string, data []byte) error {
 		return err
 	}
 	_, err = f.Write(data)
-	return errors.Join(err, f.Close())
+	if err = errors.Join(err, f.Close()); err != nil {
+		// Half a picture would be in the way of the next one.
+		return errors.Join(err, os.Remove(file))
+	}
+	return nil
 }
 
 func drawOps(raw string) ([]boardowner.DrawOp, error) {

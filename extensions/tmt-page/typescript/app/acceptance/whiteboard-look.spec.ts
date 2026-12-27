@@ -94,17 +94,22 @@ test('the menu that / opens has the whiteboard of the page’s Chat', async () =
     const before = await blocks.count();
     const row = page.getByRole('option', { name: /^Whiteboard/ });
     const captures = process.env.COLAB_9466_CAPTURE_DIR;
-    const open = async () => {
+    const open = async (query: string) => {
       await page.getByText('The two buttons stand').click();
       const editor = page.locator('[contenteditable="true"]').first();
       await editor.press(textEnd);
       await editor.press('Enter');
       await page.keyboard.type('/');
       await expect(page.getByRole('option').first()).toBeVisible();
-      await page.keyboard.type('board');
-      await expect(row).toBeVisible();
+      await page.keyboard.type(query);
     };
-    await open();
+    // A row that leaves the line as it is empties it, too.
+    await open('text');
+    await expect(page.getByRole('option', { name: /^Text/ })).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('option')).toHaveCount(0);
+    await open('board');
+    await expect(row).toBeVisible();
     if (captures)
       for (const width of [1440, 390])
         for (const colorScheme of ['light', 'dark'] as const) {
@@ -117,8 +122,8 @@ test('the menu that / opens has the whiteboard of the page’s Chat', async () =
     await page.keyboard.press('Enter');
     await expect(page.locator('.board-surface')).toBeVisible({ timeout: 30_000 });
     // What was typed for the menu is gone, and the line is there, empty.
-    await expect(blocks).toHaveCount(before + 1);
-    await expect(page.getByText('/board')).toHaveCount(0);
+    await expect(blocks).toHaveCount(before + 2);
+    await expect(page.getByText(/^\/(text|board)/)).toHaveCount(0);
     await drawBox(page, 200, 200);
     await expect.poll(async () => (await items(page)).length).toBe(1);
     // It is the board that the button in Chat opens.
@@ -127,7 +132,9 @@ test('the menu that / opens has the whiteboard of the page’s Chat', async () =
     await openChat(page);
     await openBoard(page);
     await expect.poll(async () => (await items(page)).length).toBe(1);
-    await expect(page.getByText('/board')).toHaveCount(0);
+    // Nor does a reload bring back what was typed for the menu.
+    await expect(page.getByText(/unsaved text/)).toHaveCount(0);
+    await expect(page.getByText(/^\/(text|board)/)).toHaveCount(0);
   });
 });
 
