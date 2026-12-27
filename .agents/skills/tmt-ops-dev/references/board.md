@@ -391,7 +391,7 @@ operation review. Public Config and `ls --tab` projections remain independent of
 interactive navigation; tab/pick/reorder and factory-view bindings report
 migration notices instead of providing a legacy UI.
 
-`board::work_references` owns one bounded Colab owner-list read for Talk
+`board::work_references` owns one bounded `tmt page ls --work` read for Talk
 numbered references and the Agents ticket chips. The read retains the existing
 worker, deduplication and cancellation. The shared opener validates the chosen
 page or block on the action lane. Retired Work settings remain in user TOML,
@@ -537,6 +537,21 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
   (`unread`, `read`), and the guard counts from the frame that first draws a card. A request with
   `cut` offers no choice, except a question that takes text or marks. An open form shows in the row
   before a restart that waits for the turn.
+- A member without a terminal ("chat only" on the screen, never "headless") uses the same card.
+  `board_ask.go` makes its menu from `forms.list`: nothing is chosen at first, letters and digits
+  choose nothing, and choices come only with the last page of a long text. `board_ask_state.go` paints
+  Core's `wait.line` as it is: a card when the member cannot go on by itself, else the row above the
+  message field. Every state, also of an unknown kind, keeps "go on in a terminal". `heldUp` is the one
+  answer to "does it need the person": the squad's marks, Blocked and Waiting above, also for a folded
+  squad, and the attention list use it.
+  `board_member_place.go` owns the move in Edit, the stop and the way out. A letter key (`s`, `t`)
+  only opens a question that any further letter closes, since it may start a message. QA-421 plays them.
+  `sendRestart` asks Core for the restart before it interrupts, so a refusal has stopped nothing; missing
+  start options are named and need the person's own yes.
+- What a chat only member says comes from its `member.stream` when Core's record lacks it
+  (`board_said.go`), for a provider may run no hooks there. `convSession.timeline` joins the two and
+  shows each answer once; read that, not the page of Core, for what the chat shows. The runner keeps
+  the stream in memory only: after a restart the chat has what Core recorded.
 - Message fields use the same editor for grapheme-safe multiline
   editing, source-preserving bracketed paste and cached cell geometry. Enter
   submits; distinct Shift+Enter, Alt+Enter, Ctrl+J or retained Ctrl+N inserts a newline, and Escape
@@ -693,7 +708,7 @@ the frozen parity approval/regeneration gate. Relevant tests live in `view/tests
 the member is paused, whether its agent ended (`exit N`/`signal N`) and whether a shell runs in
 its place; a `TERMINAL_STREAM_UNAVAILABLE` refusal means no frame, any other failure is retried.
 `discovery::act` runs the frame's Core actions: `terminal.resume`, `terminal.relaunch` (`resume`,
-`new` or `shell`) and the Colab link. `stream` runs one thread per open frame that owns the Unix
+`new` or `shell`) and the Pages link. `stream` runs one thread per open frame that owns the Unix
 socket: `Hello`, `Welcome`, one `Snapshot`, then live output applied on top of the snapshot
 (frames before `SnapshotStart` are superseded, a second `SnapshotStart` discards an unfinished
 one). The board queues commands and signals the worker through a nonblocking local wake socket.
@@ -742,7 +757,7 @@ The header shows the member's name and state (`◌ connecting…` before the fir
 `◌ reconnecting…` while a lost stream retries, `● connected`, `■ paused` with Resume,
 `○ ended` with Resume/New after the program ended, `◌ starting…`, `○ shell`, or the member's
 waiting operation), its Digest backlog, the
-`▾ Members`, `▾ Session` and `▾ Checklist N` menus, Colab, and the back key on the right. The
+`▾ Members`, `▾ Session` and `▾ Checklist N` menus, Pages, and the back key on the right. The
 header and its menus answer the mouse; an open menu also takes ↑↓, ⏎, Esc and its rows' letters.
 Members lists the other roster members with the Agents tree's STATE dot (`state_cell::glyph`
 with `columns::activity_style`, ✕ in the Blocked role), then Back to board and `n` Next member

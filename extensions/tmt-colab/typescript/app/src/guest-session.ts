@@ -19,7 +19,7 @@ import {
   type PageLine,
 } from './page-channel.js';
 import type { CommentView, ThreadAnchor, ThreadView } from './thread-records.js';
-import { attachmentDigest } from './export-attachments.js';
+import { attachmentDigest } from './hex.js';
 import { guestText } from './share-strings.js';
 import { text } from './strings.js';
 import type { PageBinding } from './transport.js';

@@ -242,6 +242,11 @@ func (a *boardApp) unreadCount(member string) unreadCount {
 	var count unreadCount
 	if page != nil {
 		count = page.count(member)
+		for _, answer := range page.answers(member) {
+			if !answer.acknowledged && a.readsNow(actor, answer) {
+				count.total--
+			}
+		}
 		if a.unreadOverlay != nil {
 			count.add(a.unreadOverlay.additionalCount(page, member))
 		}
@@ -266,11 +271,40 @@ func (a *boardApp) unreadCount(member string) unreadCount {
 	}
 	count.total = 0
 	for _, answer := range known {
-		if a.answerUnread(actor, answer) {
+		if a.answerUnread(actor, answer) && (a.unread.local.contains(actor, answer) || !a.readsNow(actor, answer)) {
 			count.total++
 		}
 	}
 	return count
+}
+
+// arrivesWithin is how long an answer to the person in front of its chat may
+// take from Core's list of answers to the chat itself.
+const arrivesWithin = 3_000
+
+// readsNow: Core calls the answer unread, but the person has it on the screen
+// or gets it there in a moment. It never counts in between (#9562).
+func (a *boardApp) readsNow(actor string, answer unreadAnswer) bool {
+	if held, ok := a.unread.writer.updates[ackKey{actor, answer.request}]; ok && held.revision >= answer.revision && a.unread.writer.failures == 0 {
+		return true // seen, and on its way to Core
+	}
+	open := a.conversation.active // of the last frame: the rows themselves ask here
+	if open == nil || *open != keyOf(&actor, answer.member) || !a.readsChat() {
+		return false
+	}
+	if slices.ContainsFunc(a.unread.displayed, func(body answerBody) bool {
+		return body.actor == actor && body.member == answer.member && body.request == answer.request &&
+			(body.revision != nil && *body.revision >= answer.revision || body.revision == nil && body.atMS != nil && *body.atMS == answer.answeredAtMS)
+	}) {
+		return true
+	}
+	session := a.conversation.sessions[*open]
+	since := a.unread.readsSinceMS
+	if session == nil || !session.follow || since == 0 || answer.answeredAtMS < since || a.nowMS >= answer.answeredAtMS+arrivesWithin {
+		return false
+	}
+	a.clock.changesAt(answer.answeredAtMS + arrivesWithin)
+	return true
 }
 
 // unreadPending: something is unread for the viewer.
@@ -388,7 +422,7 @@ func (a *boardApp) unreadIdentities() map[string]bool {
 	}
 	identities := map[string]bool{}
 	for member := range page.replies {
-		if page.count(member).total > 0 {
+		if slices.ContainsFunc(page.answers(member), func(answer unreadAnswer) bool { return !answer.acknowledged && !a.readsNow(page.actor, answer) }) {
 			identities[member] = true
 		}
 	}

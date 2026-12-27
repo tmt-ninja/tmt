@@ -7,6 +7,7 @@ import { pairBrowser, restartColab, startDoor } from '../acceptance/harness/brow
 import { slowLine } from '../acceptance/harness/slow-line.js';
 import { textEnd } from '../acceptance/harness/structured-page.js';
 import { disposeActiveWorlds, withWorld } from '../acceptance/harness/with-world.js';
+import { blockWords } from '../src/block-strings.js';
 import { text } from '../src/strings.js';
 import type { AcceptanceWorld } from '../acceptance/harness/world.js';
 
@@ -85,7 +86,7 @@ function randomOf(seed: number) {
 const shown = async (blocks: Locator) =>
   (await blocks.allInnerTexts()).map((words) =>
     words
-      .replace(text.blockText.paragraph, '')
+      .replace(blockWords.blockText.paragraph, '')
       .replace(/\u200b/g, '')
       .trim(),
   );

@@ -425,8 +425,8 @@ func (a *boardApp) frameAct(hit frameHit) bool {
 		if hit.ask != nil {
 			a.confirmFramed(hit.ask)
 		}
-	case hitColab:
-		a.openFramedColab()
+	case hitPages:
+		a.openFramedPages()
 	case hitMember:
 		if row := a.identityRow(hit.member); row != nil && a.jumpToTerminal(row) {
 			break
@@ -472,11 +472,11 @@ func (a *boardApp) frameCall(progress, operation string, input any, within time.
 	})
 }
 
-// openFramedColab opens Colab in the browser.
-func (a *boardApp) openFramedColab() {
+// openFramedPages opens Pages in the browser.
+func (a *boardApp) openFramedPages() {
 	opener := a.linkOpener()
-	a.submitAct("Opening Colab…", func(core *Core) (string, *SquadError) {
-		opened, err := core.JSON("colab", "open")
+	a.submitAct("Opening Pages…", func(core *Core) (string, *SquadError) {
+		opened, err := core.JSON("page", "open")
 		if err != nil {
 			return "", err
 		}
@@ -485,12 +485,12 @@ func (a *boardApp) openFramedColab() {
 			link, ok = Str(Path(opened, "shortLink"))
 		}
 		if !ok {
-			return "", newError("SQUAD_CORE_INVALID", "Colab gave no link. Start it with: tmt colab serve")
+			return "", newError("SQUAD_CORE_INVALID", "Pages gave no link. Run tmt page serve")
 		}
 		if err := openLink(link, opener); err != nil {
 			return "", newError("SQUAD_LINK_FAILED", err.Error())
 		}
-		return "Opened Colab in the browser.", nil
+		return "Opened Pages in the browser.", nil
 	})
 }
 
@@ -658,7 +658,7 @@ type framePiece struct {
 }
 
 // paintFrameHeader is `▌ name  state  Digest N held   ▾ Members  ▾ Session
-// ▾ Checklist N  Colab   …   ctrl-g  Board`.
+// ▾ Checklist N  Pages   …   ctrl-g  Board`.
 func (a *boardApp) paintFrameHeader(buffer *tui.Buffer, row tui.Rect, name string) {
 	look := a.look
 	bar := look.role(clistyle.RoleTrack)
@@ -750,7 +750,7 @@ func (a *boardApp) paintFrameHeader(buffer *tui.Buffer, row tui.Rect, name strin
 		}
 		pieces = append(pieces, framePiece{each.label, style, hit(frameHit{kind: hitMenu, menu: each.menu})}, framePiece{"  ", plain, nil})
 	}
-	pieces = append(pieces, framePiece{"Colab", plain.WithModifier(tui.ModifierUnderlined), hit(frameHit{kind: hitColab})})
+	pieces = append(pieces, framePiece{"Pages", plain.WithModifier(tui.ModifierUnderlined), hit(frameHit{kind: hitPages})})
 	back := a.memberBackLabel()
 	right := back + "  Board "
 	rightWidth := uint16(clistyle.DisplayWidth(right))

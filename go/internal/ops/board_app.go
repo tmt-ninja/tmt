@@ -93,6 +93,7 @@ type boardApp struct {
 	skills        skillsState
 	// working is the agents' working state from working.read (#8040).
 	working workingReads
+	said    saidReads
 	watch   chatWatch
 	look    Look
 	// typed is the run of typing that the list's shortcuts leave alone.
@@ -254,7 +255,7 @@ type boardApp struct {
 	coreDrafts      map[string]string
 	// settings is the open Settings overlay.
 	settings *settingsOverlay
-	// work is the Colab owner-list read behind ticket chips and # references.
+	// work is the page owner-list read behind ticket chips and # references.
 	work workState
 	// themePicker is the open theme preview.
 	themePicker *themePicker

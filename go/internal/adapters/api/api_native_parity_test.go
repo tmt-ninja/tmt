@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -96,12 +97,17 @@ func forEachAPIRuntime(t *testing.T, test func(t *testing.T, w *apiWorld)) {
 // runCli is cli-process.ts runCli.
 func (w *apiWorld) runCli(stdin []byte, args ...string) ports.Bounded {
 	w.t.Helper()
+	return w.runProgram(w.ctx, w.rt.executable, stdin, args...)
+}
+
+func (w *apiWorld) runProgram(ctx context.Context, path string, stdin []byte, args ...string) ports.Bounded {
+	w.t.Helper()
 	env := make([]string, 0, len(w.env))
 	for key, value := range w.env {
 		env = append(env, key+"="+value)
 	}
 	slices.Sort(env)
-	res, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.rt.executable, Args: args, Dir: w.sandbox, Env: env,
+	res, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: path, Args: args, Dir: w.sandbox, Env: env,
 		Stdin: stdin, Timeout: 20 * time.Second, MaxOut: 4 << 20})
 	if err != nil {
 		w.t.Fatalf("%v: %v", args, err)
@@ -751,6 +757,41 @@ var (
 	uuidValue    = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 )
 
+// service.start detaches this test's private executable. Look for its exact
+// command even if the caller failed before the clock reported its PID.
+func (w *apiWorld) clockRunning(ctx context.Context) bool {
+	w.t.Helper()
+	result := w.runProgram(ctx, "/bin/ps", nil, "-axww", "-o", "command=")
+	if result.ExitCode != 0 || result.Truncated || len(result.Stdout) == 0 {
+		w.t.Fatalf("inspect background clock: status %d, truncated %t, %s", result.ExitCode, result.Truncated, result.Stderr)
+	}
+	for line := range strings.Lines(string(result.Stdout)) {
+		if strings.TrimSpace(line) == w.rt.executable+" "+tick.BackgroundCommand {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *apiWorld) stopAdmissionClock() {
+	// A stop records intent before the clock finishes writing. Also cover
+	// failures before the service.stop probe, when no stop was recorded.
+	if err := tick.StopService(home.Root{Dir: w.root}, uint64(time.Now().UnixMilli())); err != nil {
+		w.t.Error(err)
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(w.ctx), 20*time.Second)
+	defer cancel()
+	poll := time.NewTicker(50 * time.Millisecond)
+	defer poll.Stop()
+	for w.clockRunning(ctx) {
+		select {
+		case <-ctx.Done():
+			w.t.Fatal("background clock outlived the admission test")
+		case <-poll.C:
+		}
+	}
+}
+
 // Both runtimes get the same admission inputs for every advertised operation.
 // Digest rejects all probes. The inbox admits a canonical but absent recipient
 // through validation. The other Go board reads accept only {} among the probes.
@@ -770,8 +811,17 @@ func TestAPIAdmissionAnswersMatchNativeBytesForEveryOperation(t *testing.T) {
 		got := map[string]string{}
 		for _, raw := range ops {
 			op := raw.(string)
+			if op == serviceStart {
+				t.Cleanup(w.stopAdmissionClock)
+			}
 			for _, input := range admissionInputs {
 				res := w.runCli([]byte(`{"version":1,"operation":"`+op+`","input":`+input+`}`), "api")
+				if input == "{}" && (op == serviceStart || op == serviceStop) {
+					w.requireOK(res, op)
+					if op == serviceStart && !w.clockRunning(w.ctx) {
+						t.Fatalf("service.start did not start the private clock: %s", res.Stdout)
+					}
+				}
 				text := strings.ReplaceAll(string(res.Stdout), w.root, "<root>")
 				text = strings.ReplaceAll(text, ada, "<ada>")
 				text = observedAtMs.ReplaceAllString(text, `"observedAtMs":0`)

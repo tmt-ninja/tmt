@@ -6,7 +6,7 @@ import type { AppliedOp, PageContent } from '../src/page-change.js';
 import { blocksOverFrame } from '../src/connection.js';
 import { PageChannel, type PageLine } from '../src/page-channel.js';
 import { SaveNotApplied, SaveRefused } from '../src/save.js';
-import { text } from '../src/strings.js';
+import { blockWords } from '../src/block-strings.js';
 
 const ID = '10000000-0000-4000-8000-000000000001';
 const FRAME = 64 * 1024;
@@ -182,7 +182,7 @@ it('sends a paste of many paragraphs with their marks, and names the count of wh
   expect(blocksOverFrame(scope, ops.slice(0, 256))).toBeUndefined();
   const over = blocksOverFrame(scope, ops.slice(0, 257))!;
   expect(over).toEqual({ size: 257, most: 256, count: true, store: true });
-  expect(text.blockEdit.pasteTooBig(over)).toBe(
+  expect(blockWords.blockEdit.pasteTooBig(over)).toBe(
     'Nothing was pasted. It has 257 blocks and formats and one change here can take 256. Use smaller parts. More at once needs the page store, which the owner turns on with tmt colab settings.',
   );
 });
@@ -276,9 +276,9 @@ it('says before a paste what the page has room for', () => {
 });
 
 it('names the limit of a page of blocks as an agent reads it, in one unit (#9237)', () => {
-  expect(text.blockEdit.pageFull).toContain('A page holds 4 MiB,');
+  expect(blockWords.blockEdit.pageFull).toContain('A page holds 4 MiB,');
   expect(
-    text.blockEdit.pasteTooBig({
+    blockWords.blockEdit.pasteTooBig({
       size: 5 * 1024 * 1024,
       most: BLOCK_DOCUMENT_BYTES,
       page: true,

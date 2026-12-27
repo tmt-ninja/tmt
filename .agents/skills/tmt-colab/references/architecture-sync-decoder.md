@@ -51,6 +51,8 @@ input, budget and canonical-output checks with a decoder change.
 - `go/internal/adapters/colab/serve/assets.go` supplies the native standalone
   export. Browser export uses `export.ts`, `export-attachments.ts`,
   `standalone.ts`, `conversations.ts` and the trusted `export-panel.tsx`.
+  `Live.export` loads what makes the copy with the late dialogs (`dialogs.ts`);
+  `export-files.ts` and `downloads.ts` are what the panel itself needs.
   `export-runtime.ts` obtains the runtime and design files from the same
   admitted renderer base. Export uses a committed projection, verified head
   and admitted attachment reads. Serialization evidence comes from

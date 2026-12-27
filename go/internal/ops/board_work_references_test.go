@@ -72,7 +72,7 @@ func agentsWorkCase(t *testing.T, look Look) *boardApp {
 	return app
 }
 
-func TestColabWorkBindsPageOwnersAndOnlyUniqueExactTodoNames(t *testing.T) {
+func TestPageWorkBindsPageOwnersAndOnlyUniqueExactTodoNames(t *testing.T) {
 	document, _ := Decode([]byte(strings.Replace(workOwnerList(1_800_000_000_000), `"assignee":"worker","checked":false,"ask":"sent"`, `"assignee":"worker\u001b[0m","checked":false,"ask":"sent"`, 1)))
 	snapshot, ok := decodeWorkSnapshot(document)
 	if !ok {
@@ -92,10 +92,21 @@ func TestColabWorkBindsPageOwnersAndOnlyUniqueExactTodoNames(t *testing.T) {
 	}
 }
 
-func TestColabRecoveryOnNarrowBoard(t *testing.T) {
+func TestPageMessageReferences(t *testing.T) {
+	ref := &workReference{number: "W-116", title: "Outline"}
+	work := workReferences{ref.number: ref}
+	for _, token := range []string{"tmt/page/W-116", "tmt/colab/W-116"} {
+		got := expandWorkReferences(token, work, 100)
+		if work.get(token) != ref || got == nil || *got != "tmt/page/W-116 (Outline)" {
+			t.Fatalf("failed to resolve and send %q as a page reference", token)
+		}
+	}
+}
+
+func TestPageRecoveryOnNarrowBoard(t *testing.T) {
 	for script, command := range map[string]string{
-		`echo '{"error":{"code":"EXTENSION_NOT_INSTALLED","message":"missing"}}'; exit 3`: "tmt extension install colab",
-		`echo '{"pageId":"` + workPage + `","running":false}'`:                            "tmt colab serve",
+		`echo '{"error":{"code":"EXTENSION_NOT_INSTALLED","message":"missing"}}'; exit 3`: "tmt extension install page",
+		`echo '{"pageId":"` + workPage + `","running":false}'`:                            "tmt page serve",
 		`echo '{"pageId":"` + workPage + `","running":true,"link":null}'`:                 "tmt remote status",
 	} {
 		a := agentsWorkCase(t, boardLooks()[0].look)
@@ -110,7 +121,7 @@ func TestColabRecoveryOnNarrowBoard(t *testing.T) {
 	}
 }
 
-func TestWorkReadsOncePerMinuteUntilColabNeedsAnUpdate(t *testing.T) {
+func TestWorkReadsOncePerMinuteUntilPagesNeedsAnUpdate(t *testing.T) {
 	var w workState
 	now := time.Unix(1_800_000_000, 0)
 	if !w.request(now) || w.request(now) {
@@ -130,11 +141,12 @@ func TestWorkReadsOncePerMinuteUntilColabNeedsAnUpdate(t *testing.T) {
 	}
 }
 
-func TestTheAgentsTabReadsColabWorkOnTheLane(t *testing.T) {
+func TestTheAgentsTabReadsPageWorkOnTheLane(t *testing.T) {
 	app := sceneBoard(t, boardLooks()[0].look)
-	core := keysTMT(t, app)
+	core := fakeTMT(t, `[ "$*" = "page ls --work --json" ] || exit 8
+echo '`+workOwnerList(int64(app.nowMS))+`'`)
 	app.work = workState{}
-	if progress := runJobs(t, app, core); len(progress) != 1 || progress[0] != "" || app.work.pending || app.work.nextRead.IsZero() {
+	if progress := runJobs(t, app, core); len(progress) != 1 || progress[0] != "" || app.work.pending || app.work.snapshot == nil || app.work.nextRead.IsZero() {
 		t.Fatalf("jobs %q work %+v", progress, app.work)
 	}
 	if progress := runJobs(t, app, core); len(progress) != 0 {
@@ -150,7 +162,7 @@ func TestWorkLinkChoice(t *testing.T) {
 	writeExecutable(t, opener, "#!/bin/sh\nprintf '%s' \"$1\" > '"+opened+"'\n")
 	a.opener = []string{opener, "{url}"}
 	const link = "https://example.test/p/33333333#anchor=block-h3"
-	core := fakeTMT(t, `[ "$*" = "colab open `+workPage+` --block h3 --json" ] || exit 8
+	core := fakeTMT(t, `[ "$*" = "page open `+workPage+` --block h3 --json" ] || exit 8
 echo '{"pageId":"`+workPage+`","running":true,"link":"`+link+`"}'`)
 	key := "colab://block/" + workPage + "/h3"
 	choose := func() {
@@ -161,7 +173,7 @@ echo '{"pageId":"`+workPage+`","running":true,"link":"`+link+`"}'`)
 	}
 	choose()
 	pressKey(a, tui.KeyEnter, 0)
-	if progress := runJobs(t, a, core); len(progress) != 1 || a.notice == nil || a.notice.text != "Opened Colab block." {
+	if progress := runJobs(t, a, core); len(progress) != 1 || a.notice == nil || a.notice.text != "Opened block." {
 		t.Fatalf("jobs %v notice %+v", progress, a.notice)
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; {
@@ -180,7 +192,7 @@ echo '{"pageId":"`+workPage+`","running":true,"link":"`+link+`"}'`)
 	if len(a.TakeJobs()) != 0 || a.notice == nil || !strings.Contains(a.notice.text, "changed") {
 		t.Fatal("a refresh redirected an open menu")
 	}
-	a.openWorkLink("tmt/colab/colab-119", tui.Rect{})
+	a.openWorkLink("tmt/page/colab-119", tui.Rect{})
 	if a.menu == nil || a.menu.entries[0].work.page != workPage {
 		t.Fatal("number alias failed")
 	}
@@ -191,7 +203,7 @@ echo '{"pageId":"`+workPage+`","running":true,"link":"`+link+`"}'`)
 	pressKey(a, tui.KeyDown, 0)
 	pressKey(a, tui.KeyEnter, 0)
 	runJobs(t, a, core)
-	if raw, _ := os.ReadFile(copyPath); string(raw) != "tmt/colab/colab-119" {
+	if raw, _ := os.ReadFile(copyPath); string(raw) != "tmt/page/colab-119" {
 		t.Fatalf("copied %q", raw)
 	}
 }
@@ -200,14 +212,14 @@ func TestWorkLinkResolution(t *testing.T) {
 	const page = "https://example.test/p/33333333"
 	const reply = `{"pageId":"` + workPage + `","running":true,"shortLink":"` + page + `"}`
 	for _, tc := range []struct{ name, refusal, want string }{
-		{"unstructured", `echo '{"code":"COLAB_NOT_STRUCTURED","message":"plain page"}' >&2`, "Opened Colab page."},
-		{"legacy", `echo "{\"error\":{\"code\":\"COLAB_INPUT_INVALID\",\"message\":\"error: unexpected argument '--block' found\"}}"`, "Opened the page; this Colab cannot open a section"},
+		{"unstructured", `echo '{"code":"COLAB_NOT_STRUCTURED","message":"plain page"}' >&2`, "Opened page."},
+		{"legacy", `echo "{\"error\":{\"code\":\"COLAB_INPUT_INVALID\",\"message\":\"error: unexpected argument '--block' found\"}}"`, "Opened the page. This version cannot open a section."},
 		{"missing", `echo '{"error":{"code":"COLAB_BLOCK_NOT_FOUND","message":"gone"}}'`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			core := fakeTMT(t, `case "$*" in
-"colab open `+workPage+` --block h3 --json") `+tc.refusal+`; exit 1;;
-"colab open `+workPage+` --json") echo '`+reply+`';;
+"page open `+workPage+` --block h3 --json") `+tc.refusal+`; exit 1;;
+"page open `+workPage+` --json") echo '`+reply+`';;
 *) exit 9;;
 esac`)
 			link, notice, err := (workReference{page: workPage, block: "h3"}).openLink(core)
@@ -227,7 +239,7 @@ esac`)
 	}{
 		{"pageId", workOther, "", "selected page"},
 		{"running", false, "", "stopped"},
-		{"shortLink", nil, "", "No Colab link"},
+		{"shortLink", nil, "", "No page link"},
 		{"shortLink", "file:///tmp/other", "", "valid web link"},
 		{"shortLink", page + "#anchor=block-h30", "h3", "selected block"},
 	} {
