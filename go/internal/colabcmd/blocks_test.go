@@ -430,15 +430,15 @@ func TestWorkNumberOperandsAndOutput(t *testing.T) {
 func TestATerminalShowsATitleOnOneLine(t *testing.T) {
 	c, run := testLocalCommand(t)
 	const title = "Plan\u202e \x1b[2J\nB"
-	id := run("page", "create", "--title", title, "--no-open")["pageId"].(string)
+	id := run("create", "--title", title, "--no-open")["pageId"].(string)
 	child := run("subpage", "create", id, "--title", "Part")["childPage"].(string)
-	run("page", "title", child, title, "--expected-revision", run("page", "read", child)["revision"].(string))
-	if got := run("page", "show", id)["page"].(object)["title"]; got != title {
+	run("title", child, title, "--expected-revision", run("read", child)["revision"].(string))
+	if got := run("show", id)["page"].(object)["title"]; got != title {
 		t.Fatalf("the stored title is another one: %q", got)
 	}
 	c.json = false
 	for want, args := range map[string][]string{
-		" Plan [2J B todo\n":                 {"page", "show", id},
+		" Plan [2J B todo\n":                 {"show", id},
 		"Plan [2J B  in-progress (0/1 done)": {"subpage", "ls", id},
 	} {
 		var human bytes.Buffer

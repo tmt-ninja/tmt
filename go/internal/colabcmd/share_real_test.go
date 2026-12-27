@@ -248,7 +248,7 @@ func TestAPersonOpensAPageWhoseServiceHasANewFolder(t *testing.T) {
 // The service comes back while the question stands, and can delete its copy.
 func TestAWorkspaceStaysWhenItsServiceAnswersAgain(t *testing.T) {
 	c, run := testLocalCommand(t)
-	id := run("page", "create", "--title", "Plan", "--no-open")["pageId"].(string)
+	id := run("create", "--title", "Plan", "--no-open")["pageId"].(string)
 	folder := filepath.Join(t.TempDir(), "share")
 	service, end := shareServiceIn(t, c.exe, folder, 0)
 	colabRuns(t, c)
