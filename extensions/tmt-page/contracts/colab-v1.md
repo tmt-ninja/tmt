@@ -6151,7 +6151,8 @@ Attach and recipient controls at the start of its row and a primary `Send` (the 
 `Posts as a comment.` appears only without a recipient. In Chat, a manually edited
 draft without the Owner mention hides the toggle for the default; a fresh default-only
 draft shows it again. The stored preference and send decision are unchanged. Failed delivery shows
-`✕ Not delivered` and the existing ask-again action labelled `Retry` on the message.
+`✕ Not delivered` and the existing ask-again action labelled `Retry` on the message, in Chat and
+in comments as soon as that agent failed, also while the message still goes to other agents.
 Chat and comments reserve one delivery row per message. Sending, sent and delivered
 keep the same space without dots on the person's message. One `Recheck` on hover or
 keyboard focus checks all eligible current records for that message. Failures keep

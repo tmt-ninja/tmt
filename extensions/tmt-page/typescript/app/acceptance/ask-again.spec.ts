@@ -85,12 +85,21 @@ for (const surface of ['chat', 'thread'])
           await route.abort('failed');
         } else await route.continue();
       });
+      // The page says so while the next recipient's delivery still goes on (#9680).
+      world.armNextBarrier('before');
       await input.press('Enter');
       const panel = surface === 'chat' ? composer : discussionThread(page);
-      if (surface === 'thread') await expect(composer).toHaveCount(0);
-      await expect(panel.getByTestId('recipient-failure')).toContainText(
-        `${alpha.name} · Not delivered`,
-      );
+      try {
+        await world.barrierEntered();
+        if (surface === 'thread') await expect(composer).toHaveCount(0);
+        await expect(panel.getByTestId('recipient-failure')).toContainText(
+          `${alpha.name} · Not delivered`,
+        );
+        expect(beta.received()).toHaveLength(0);
+        await captures(page, panel, surface, 'sending');
+      } finally {
+        world.releaseBarrier();
+      }
       const again = panel.getByRole('button', {
         name: surface === 'chat' ? 'Retry' : 'Ask again',
         exact: true,

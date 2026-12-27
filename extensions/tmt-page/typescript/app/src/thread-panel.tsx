@@ -115,7 +115,16 @@ function UploadLine({ files, percent }: { files: PendingFiles; percent?: number 
   );
 }
 
-export function MessageEchoTurn({ echo, writer }: { echo: MessageEcho; writer?: string }) {
+export function MessageEchoTurn({
+  echo,
+  writer,
+  failures,
+}: {
+  echo: MessageEcho;
+  writer?: string;
+  /** The agents that the recorded message did not reach, while others are still asked. */
+  failures?: ReactNode;
+}) {
   const chat = useContext(ConversationPresentation) === 'chat';
   const echoedCitations = useBlockReferenceText(echo.body);
   const files = filesNamed(echo.attachments);
@@ -170,6 +179,7 @@ export function MessageEchoTurn({ echo, writer }: { echo: MessageEcho; writer?: 
           <UploadLine files={files} percent={echo.uploaded} />
         ) : undefined
       }
+      delivery={failures}
     >
       <MarkdownText
         className="comment-body"

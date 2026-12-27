@@ -662,7 +662,7 @@ export function AnnotationInput({
         try {
           await previous;
           const deliveries: MessageEcho['deliveries'][number][] = [];
-          const failures = await sendCommentAsks(
+          await sendCommentAsks(
             binding,
             recordedOrigin,
             captured.destinations,
@@ -690,9 +690,9 @@ export function AnnotationInput({
                 echoHost?.show(echoed);
               }
             },
+            recordFailure,
           );
           if (echoed) echoed = { ...echoed, deliveries };
-          failures.forEach(recordFailure);
         } finally {
           window.removeEventListener('beforeunload', leaving);
         }

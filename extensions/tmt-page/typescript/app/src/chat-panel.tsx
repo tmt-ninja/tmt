@@ -14,6 +14,7 @@ import type {
   ComposerRecovery,
 } from './components/message-composer-edit.js';
 import type { RegisteredAgent } from './question-registry.js';
+import { ChatSendFailures } from './comment-send-failures.js';
 import { CommentExchange, MessageEchoTurn, useMessageEcho } from './thread-panel.js';
 import {
   ChatReplySlots,
@@ -307,7 +308,19 @@ function ChatContents({
       visibleEchoes.map((echo) => (
         <Fragment key={echo.local}>
           {dayHeading(echo.at)}
-          <MessageEchoTurn echo={echo} writer={discussion?.deviceId} />
+          <MessageEchoTurn
+            echo={echo}
+            writer={discussion?.deviceId}
+            failures={
+              echo.message && (
+                <ChatSendFailures
+                  message={echo.message}
+                  binding={binding}
+                  blocked={blocked || archived}
+                />
+              )
+            }
+          />
         </Fragment>
       ));
     let previousDay: string | undefined;
@@ -348,7 +361,19 @@ function ChatContents({
     );
     const legacyDays = legacy.map((record) => dayHeading(record.issuedAt));
     return { history, legacyDays };
-  }, [rows, legacy, visibleEchoes, discussion, exchange, today, saidOn, unmounted]);
+  }, [
+    rows,
+    legacy,
+    visibleEchoes,
+    discussion,
+    binding,
+    blocked,
+    archived,
+    exchange,
+    today,
+    saidOn,
+    unmounted,
+  ]);
   return (
     <ConversationPresentation value="chat">
       <ConversationWindow
