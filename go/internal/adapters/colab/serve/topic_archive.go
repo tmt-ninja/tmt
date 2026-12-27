@@ -2,6 +2,7 @@ package serve
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -81,11 +82,13 @@ const topicTries = 5
 // topicStep is the time that putting some files on a page can take.
 const topicStep = 20 * time.Second
 
-func (s *Server) topicRequest(ctx context.Context, raw []byte) (any, error) {
+// topicRequest answers one. by is the browser that asks, whatever it says itself.
+func (s *Server) topicRequest(ctx context.Context, raw []byte, by string) (any, error) {
 	var ask TopicAsk
 	if strict(raw, &ask) != nil || ask.Version != 1 || !colabmodel.ValidGeneratedID(ask.Page) || !colabmodel.ValidGeneratedID(ask.Topic) || ask.Page == ask.Topic {
 		return nil, colabstore.ErrInvalid
 	}
+	ask.By = cmp.Or(by, ask.By)
 	// The same lock as for sharing: neither starts while the other is at work.
 	defer s.sharing.lock(ask.Page)()
 	if s.owner.Away.Has(ask.Page) {
@@ -356,7 +359,7 @@ func (s *Server) topicPage(ctx context.Context, l *leavingTopic, ask TopicAsk) e
 		if err = s.owner.Store.NoteTopicPage(ctx, ask.Topic); err != nil {
 			return err
 		}
-		return s.owner.CreateIn(ctx, ask.Topic, s.local, object{"html": "", "blocks": object{}, "meta": l.meta(ask, nil)}, "")
+		return s.owner.CreateIn(ctx, ask.Topic, s.local, object{"html": "", "blocks": object{}, "meta": emptied(l.meta(ask, nil))}, "")
 	}
 	v, err := s.owner.Read(ctx, ask.Topic)
 	if err != nil {
@@ -384,6 +387,24 @@ func (s *Server) pageThere(ctx context.Context, id string) (bool, error) {
 
 func restsFor(v *page.View, id string) bool {
 	return topicOf(v)["page"] == id
+}
+
+// topicRests tells whether an archived topic is in this page of its own. A page
+// that an archive has just made says that it is empty, and so does one that the
+// topic has left.
+func topicRests(v *page.View) bool {
+	of := topicOf(v)
+	return of != nil && of["empty"] == nil
+}
+
+// emptied is the meta of a topic's page without the topic.
+func emptied(meta object) object {
+	meta = maps.Clone(meta)
+	of, _ := meta["topicOf"].(object)
+	of = maps.Clone(of)
+	of["empty"] = true
+	meta["topicOf"] = of
+	return meta
 }
 
 // topicOf names the page and the topic that this page holds the content of, if any.
@@ -713,14 +734,20 @@ func (s *Server) bringTopicBack(ctx context.Context, ask TopicAsk) (*TopicMoved,
 	if err != nil {
 		return nil, err
 	}
-	if !restsFor(own, ask.Page) {
-		return nil, errTopicUnknown
-	}
 	home, err := s.pageThere(ctx, ask.Page)
 	if err != nil {
 		return nil, err
 	}
 	meta, _ := own.Content["meta"].(object)
+	if topicOf(own) == nil && !home {
+		// Somebody else has brought it back as a page of its own.
+		if gone, err := s.owner.Store.PageDeleted(ctx, s.owner.Key, ask.Page); err != nil || gone {
+			return &TopicMoved{Page: ask.Topic, Topic: ask.Topic, Title: str(meta["title"]), Apart: true}, err
+		}
+	}
+	if !restsFor(own, ask.Page) || !home && !topicRests(own) {
+		return nil, errTopicUnknown
+	}
 	held, _ := own.Content["blocks"].(object)
 	out := &TopicMoved{Page: ask.Page, Topic: ask.Topic, Title: str(meta["title"]), Changed: true, Blocks: len(held)}
 	// The record is only shown. A topic comes back also when it cannot be read
@@ -750,8 +777,14 @@ func (s *Server) bringTopicBack(ctx context.Context, ask TopicAsk) (*TopicMoved,
 		return nil, page.ErrArchived
 	}
 	if open(v, ask.Topic) {
-		out.Changed = false
+		blocks, _ := v.Content["blocks"].(object)
+		block, _ := blocks[ask.Topic].(object)
+		text, _ := block["text"].(object)
+		out.Title, out.Changed = str(text["s"]), false
 		return out, nil
+	}
+	if !topicRests(own) {
+		return nil, errTopicUnknown
 	}
 	if lockedIn(v, ask.Topic, held) {
 		return nil, errTopicLocked
@@ -795,7 +828,7 @@ func (s *Server) bringTopicBack(ctx context.Context, ask TopicAsk) (*TopicMoved,
 	}
 	line := object{"type": "topic", "props": props, "text": object{"s": meta["title"], "marks": []any{}}}
 	edit := object{"kind": "topic", "action": "topic.unarchive", "body": object{"id": ask.Topic, "line": line, "blocks": colabschema.RenameFiles(held, names)}}
-	rest := maps.Clone(meta)
+	rest := emptied(meta)
 	keep := ""
 	if out.Record || unread != nil { // the only copy of those comments
 		keep = colabschema.TopicRecordOf(own.Content)

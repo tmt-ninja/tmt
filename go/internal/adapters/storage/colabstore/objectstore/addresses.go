@@ -45,7 +45,7 @@ func (s *Store) add(t *tx, hashes [][32]byte, list []colabpage.Address) error {
 		return colabpage.ErrDenied
 	}
 	for i, a := range list {
-		if a.Page != s.id || a.ID == "" || a.Kind != colabpage.BrowserAddress && a.Kind != colabpage.MCPAddress {
+		if a.Page != s.id || a.ID == "" || a.Kind != colabpage.BrowserAddress && a.Kind != colabpage.MCPAddress && a.Kind != colabpage.PersonAddress {
 			return colabpage.ErrDenied
 		}
 		hash := hex.EncodeToString(hashes[i][:])

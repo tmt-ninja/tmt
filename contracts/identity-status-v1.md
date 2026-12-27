@@ -607,7 +607,9 @@ close restores Idle. A UI opening cannot leave startup readiness active.
 This adds no Digest exception: delivery still uses its usual live,
 activity, approval, channel and checklist guards. A process seen without a hook
 remains Unknown. Codex and agy starts remain Unknown: Codex 0.169 dispatches its
-start inside the first turn; agy documents only a pre-model boundary.
+start inside the first turn; agy documents only a pre-model boundary. A resumed
+Codex that TMT started can still take a held checklist before that turn, by the
+separate rule of [flush](extension-api.md#digest-policy-and-checklist).
 Provider evidence and audited pins: [#6447 evidence table](https://github.com/tmt-ninja/tmt/issues/6447#issuecomment-6910558066),
 [Claude contract](https://code.claude.com/docs/en/hooks#sessionstart), and
 [Pi input queue](https://github.com/earendil-works/pi/blob/b4afdddf44e059c67ccf5097e5317d913521b470/packages/coding-agent/src/modes/interactive/interactive-mode.ts#L3512-L3523).

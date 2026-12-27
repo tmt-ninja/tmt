@@ -11,8 +11,11 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/gemini"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -118,6 +121,12 @@ func (s *requestSession) flushChecklist(ctx context.Context, in flushInput, now 
 		if err != nil {
 			return nil, err
 		}
+		if target == nil {
+			target, err = s.prepareFirstTurn(ctx, in.IdentityID, delay)
+			if err != nil {
+				return nil, err
+			}
+		}
 		input.AllowSummary = target != nil
 		if target == nil {
 			target, err = s.prepareLive(ctx, in, delay)
@@ -220,6 +229,57 @@ func (s *requestSession) prepareIdleFlush(ctx context.Context, id core.IdentityI
 		return nil, err
 	}
 	return digest.TmuxIdleLaunchGuard(s.root, *client, s.store.DigestIdleBinding, s.readFlushTarget, delay).Prepare(ctx, id)
+}
+
+// prepareFirstTurn serves a resumed Codex before its first turn. Codex sends
+// its first hook with that turn, so it cannot report idle. The start that TMT
+// admitted and an empty input line on its screen stand in for the report; a
+// dialog, a draft, a running turn or an unknown screen keeps the messages.
+// The guard reads both again directly before it sends.
+func (s *requestSession) prepareFirstTurn(ctx context.Context, id core.IdentityID, delay time.Duration) (*digest.PreparedDelivery, error) {
+	first, err := s.store.DigestFirstTurnBinding(ctx, id)
+	if err != nil || first == nil {
+		return nil, err
+	}
+	var client *tmux.Client
+	if first.Expected.Server.Host == "tmux" {
+		if client, err = digestTmuxClient(); err != nil || client == nil {
+			return nil, err
+		}
+	}
+	read := func(ctx context.Context, id core.IdentityID) (*core.DigestLaunchFence, error) {
+		launch, err := s.store.DigestFirstTurnBinding(ctx, id)
+		if err != nil || !reflect.DeepEqual(launch, first) {
+			return nil, err
+		}
+		// A screen that cannot be read proves nothing.
+		text, err := s.memberScreen(ctx, client, launch.Expected)
+		if err != nil || (codex.Driver{}).Classify(ports.Screen{Text: text}) != ports.DriverIdle {
+			return nil, ctx.Err()
+		}
+		return launch, nil
+	}
+	if client != nil {
+		return digest.TmuxIdleLaunchGuard(s.root, *client, read, s.readFlushTarget, delay).Prepare(ctx, id)
+	}
+	readTarget := func(ctx context.Context) (*core.ResumeSnapshot, error) { return s.readFlushTarget(ctx, id) }
+	target, err := readTarget(ctx)
+	if err != nil || target == nil {
+		return nil, err
+	}
+	return digest.NonTmuxLaunchGuard(s.root, target.Identity, read, readTarget, "", delay).Prepare(ctx, id)
+}
+
+func (s *requestSession) memberScreen(ctx context.Context, client *tmux.Client, b core.Binding) (string, error) {
+	switch b.Server.Host {
+	case "tmux":
+		screen, err := client.Capture(ctx, ports.PaneRef{Server: b.Server.Socket, PaneID: b.PaneID}, ports.CaptureOpts{})
+		return screen.Text, err
+	case core.BuiltinHost:
+		return pty.CapturePane(ctx, b.Server.Socket, b.PaneID, 0)
+	default:
+		return host.CaptureExternalPane(ctx, s.root, process.Runner{}, b.Server, b.PaneID, 0)
+	}
 }
 
 // prepareNonTmuxIdle serves a member on the built-in or an approved external

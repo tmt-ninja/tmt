@@ -351,6 +351,7 @@ function guardEscapeFocus(document) {
 	document.addEventListener("keydown", nextKey, true);
 	document.defaultView?.requestAnimationFrame(clear);
 }
+var givenFocus = /* @__PURE__ */ new WeakSet();
 /** Internal binding shared by icon renderers; activation and its busy fence stay with the caller. */
 function bindIconActionTooltip(wrapper, button, tooltip, placement) {
 	const document = button.ownerDocument;
@@ -442,7 +443,7 @@ function bindIconActionTooltip(wrapper, button, tooltip, placement) {
 		if (!button.matches(":focus-visible")) return;
 		focused = true;
 		expanded = button.getAttribute("aria-expanded") === "true";
-		dismissed = expanded || returnGuard || escapeFocus.has(document);
+		dismissed = expanded || returnGuard || escapeFocus.has(document) || givenFocus.has(document);
 		paint();
 	};
 	const blur = () => {

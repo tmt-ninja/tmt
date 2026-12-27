@@ -125,7 +125,8 @@ func cutEachStep(t *testing.T, service *ownerline.Carrier, how string) {
 	t.Cleanup(between.Close)
 	_, err := shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error {
 		err := w.Add(shares.Workspace{Name: "home", Address: between.URL, Key: service.Key})
-		w.List[0].Hosted = service.Hosted // Add takes a hosted one at https only
+		// Add takes a hosted one at https only.
+		w.List[0].Hosted, w.List[0].Access, w.List[0].Registration = service.Hosted, service.Access, service.Registration
 		return err
 	})
 	must(t, err)
@@ -171,8 +172,7 @@ func cutEachStep(t *testing.T, service *ownerline.Carrier, how string) {
 		must(t, err)
 		p, err := list.Page(id(1))
 		must(t, err)
-		agent := shares.NewAddress(shares.MCP, true, "Robin")
-		must(t, service.Open(t.Context(), p, agent))
+		agent := ownerline.OpenAgent(t, service.Workspace, p)
 
 		file, bytesOfIt := colabmodel.NewGeneratedID(), fmt.Appendf(nil, "Picture number %d", n)
 		if code, raw := ownerline.Upload(t, service.Workspace, p, p.Addresses[0], file, "new.png", bytesOfIt); code != 200 {

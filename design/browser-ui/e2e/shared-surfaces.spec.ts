@@ -286,3 +286,49 @@ for (const width of [1440, 1024, 390]) {
     await expect(aside).toHaveCount(1);
   });
 }
+
+// #9568: showModal() gives the focus to the header's close control, and after a key that is a
+// visible focus. Its help would cover the first lines of what the surface says.
+for (const [frame, opens] of [
+  ['dialog', 'Open dialog'],
+  ['drawer', 'Open drawer'],
+] as const)
+  test(`a ${frame} opened by keyboard shows help for its close control only on the way back to it`, async ({
+    page,
+  }) => {
+    // Each help that opens, also one that is gone before the test looks.
+    await page.addInitScript(() => {
+      const shown: string[] = [];
+      Object.assign(window, { shown });
+      document.addEventListener(
+        'beforetoggle',
+        (event) => {
+          const node = event.target as HTMLElement;
+          if ((event as ToggleEvent).newState === 'open' && node.popover)
+            shown.push(node.textContent ?? '');
+        },
+        true,
+      );
+    });
+    const shown = () => page.evaluate(() => (window as unknown as { shown: string[] }).shown);
+    await page.goto(`/?frame=${frame}&open=false`);
+    await page.getByRole('button', { name: opens, exact: true }).focus();
+    await page.keyboard.press('Enter');
+    const surface = page.getByRole('dialog');
+    const close = surface.getByRole('button', { name: /^Close / });
+    const help = page.locator('.tmt-ui-icon-action-tooltip:popover-open');
+    await expect(close).toBeFocused();
+    expect(await close.evaluate((node) => node.matches(':focus-visible'))).toBe(true);
+    await expect(help).toHaveCount(0);
+    expect(await shown()).toEqual([]);
+
+    await page.keyboard.press('Tab');
+    await expect(close).not.toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(close).toBeFocused();
+    await expect(help).toHaveCount(1);
+    await page.keyboard.press('Tab');
+    await expect(help).toHaveCount(0);
+    await close.hover();
+    await expect(help).toHaveCount(1);
+  });

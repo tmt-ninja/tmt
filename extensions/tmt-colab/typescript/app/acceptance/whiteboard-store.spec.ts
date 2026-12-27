@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { boardPage } from './harness/board-page.js';
+import { boardPage, openChat } from './harness/board-page.js';
 import { freePort, run } from './harness/ask.js';
 import { pairBrowser, restartColab, restartRemote, startDoor } from './harness/browser.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
@@ -28,7 +28,7 @@ const waits = (page: Page) => page.getByText('Not stored yet: waiting for the co
 
 /** Chat opens by itself on a page where it was open before, so a click then would close it. */
 async function openBoard(page: Page, chat: 'closed' | 'opens by itself' = 'closed') {
-  if (chat === 'closed') await page.getByRole('button', { name: /^Chat/ }).first().click();
+  if (chat === 'closed') await openChat(page);
   await button(page, 'Whiteboard').click();
   const hands = page.getByRole('button', { name: /^(Give to agent|Add to comment)$/ });
   // CI keeps no picture of a failure, so this names what the page shows in place of the board (#9547).

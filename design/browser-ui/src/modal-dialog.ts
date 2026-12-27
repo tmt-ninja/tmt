@@ -7,6 +7,7 @@ import {
   type PointerEvent,
   type MouseEvent,
 } from 'react';
+import { giveFocusWithoutHelp } from './icon-action-tooltip.js';
 import { admitsOverlayEscape, outsideOverlay, restoreOverlayFocus } from './overlay.js';
 import { enterScopedModal, trapScopedTab } from './scoped-modal.js';
 
@@ -40,14 +41,16 @@ export function useModalDialog({
     setScoped(!!scope);
     const release = scope ? enterScopedModal(scope, node) : undefined;
     try {
-      if (scope) node.show();
-      else node.showModal();
+      giveFocusWithoutHelp(node.ownerDocument, () => {
+        if (scope) node.show();
+        else node.showModal();
+        const target = current.current.initialFocus?.();
+        if (target && node.contains(target)) target.focus({ preventScroll: true });
+      });
     } catch (error) {
       release?.();
       throw error;
     }
-    const target = current.current.initialFocus?.();
-    if (target && node.contains(target)) target.focus({ preventScroll: true });
     return () => {
       node.close();
       release?.();

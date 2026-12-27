@@ -240,7 +240,7 @@ and keeps the `x show` pointer otherwise.
   emptied by a later offer), so no column records it. `ReleaseMissedDigest` serves a Codex turn end and
   never releases a request whose typed text already has a capture. One handed to a Stop hook marks a continuation open
   (`digest_continuation_open`), cleared by the continuation's own Stop, any later prompt or the end of its provider run
-  (`end_digest_continuation`, called from `bindings::session::set_state` and binding removal); `digest::idle_entry` refuses an idle opportunity meanwhile. `digest_claimable_items` and
+  (`end_digest_continuation`, called from `bindings::session::set_state` and binding removal); `digest::idle_entry` refuses an idle opportunity meanwhile. `DigestFirstTurnBinding` is start evidence for a resumed Codex, never idle evidence: only flush uses it, together with the member's screen. `digest_claimable_items` and
   `claim_digest_checklist` add the unconfirmed items only at a turn-boundary opportunity, skipping
   an incoming request that no longer admits a first final (`worth_offering`), and the claim returns
   them to the held pool before sealing, so an idle claim never types them twice; it also confirms

@@ -41,6 +41,8 @@ import { GuestRefused, guestView, type GuestPort } from './guest-port.js';
 import type { shareClient, ShareOperation, SharePort } from './share-port.js';
 import { storagePort, type StoragePort } from './storage-usage.js';
 import { readTemplates, type TemplateListing } from './templates.js';
+import type { ArchivedTopics } from './archived-topics.js';
+import type { TopicArchive } from './topic-archive.js';
 
 export interface Recipient {
   id: string;
@@ -135,6 +137,9 @@ export interface ManagementPort {
   setDefaultTemplate(template: string | null): Promise<string>;
   /** The owner's templates and the serving machine's default (`GET /api/templates`). */
   readTemplates(signal?: AbortSignal): Promise<TemplateListing>;
+  /** The archived topics of the space (`GET /api/topics`), and the way there and back (`POST`). */
+  archivedTopics?(signal?: AbortSignal): Promise<ArchivedTopics>;
+  topicArchive?: TopicArchive;
   /** The agents this machine's Remote lists, for a page's owner; absent without Remote. */
   agents?(): Promise<{ id: string; name: string }[]>;
 }
@@ -909,11 +914,14 @@ export class ManagementClient implements ManagementPort {
           COLAB_SHARE_LOST: 409,
           COLAB_SHARE_DISK: 409,
           COLAB_SHARE_CLOSED: 409,
+          COLAB_SHARE_REPLACED: 409,
           COLAB_SHARE_DAILY: 409,
           COLAB_SHARE_UNFINISHED: 503,
           COLAB_SHARE_ADDRESS_UNKNOWN: 404,
           COLAB_SHARE_WORKSPACE_UNKNOWN: 404,
           COLAB_SHARE_WORKSPACE_UNFINISHED: 409,
+          COLAB_SHARE_NO_PERSON: 409,
+          COLAB_SHARE_SIGN_IN_ONLY: 409,
           COLAB_SHARE_UNREACHABLE: 503,
           COLAB_SHARED: 409,
         };

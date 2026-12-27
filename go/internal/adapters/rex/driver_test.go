@@ -3,6 +3,7 @@ package rex
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -167,5 +168,36 @@ func TestLastLines(t *testing.T) {
 		if got := lastLines(test.text, test.count); got != test.want {
 			t.Errorf("last %d of %q = %q, want %q", test.count, test.text, got, test.want)
 		}
+	}
+}
+
+func TestHostStatusReadsRexWithoutStartingIt(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "only.sock")
+	var rows []map[string]string
+	for i := range 257 {
+		rows = append(rows, map[string]string{"session_id": fmt.Sprintf("session:s%d", i), "label": "work"})
+	}
+	raw, _ := json.Marshal(map[string]any{"ok": map[string]any{"version": "1", "sessions": rows}})
+	d, proc := scriptedDriver(t, ports.Bounded{Stdout: raw})
+	request := ask(driverprotocol.HostStatusRequest{Socket: &socket})
+	status, err := d.HostStatus(request)
+	if err != nil || !status.Running || !status.Installed || status.Version == nil || *status.Version != "1" ||
+		!status.Truncated || len(status.Sessions) != 256 || status.Sessions[0].ID != "s0" ||
+		status.Keys != nil || status.Check(nil) != nil {
+		t.Fatalf("unexpected status: %v, %d sessions", err, len(status.Sessions))
+	}
+	if len(proc.asked) != 1 || !slices.Contains(proc.asked[0].Args, "--autostart=false") ||
+		!slices.Contains(proc.asked[0].Args, serverURL(socket)) || !strings.Contains(string(proc.asked[0].Stdin), `"op":"overview"`) {
+		t.Fatalf("unexpected calls: %d", len(proc.asked))
+	}
+	for _, bad := range []ports.Bounded{{ExitCode: 1, Stderr: []byte("deadline")}, {Stdout: []byte(`{"ok":{}}`)}} {
+		proc.result = bad
+		if _, err := d.HostStatus(request); err == nil {
+			t.Fatal("missing answer became a status")
+		}
+	}
+	proc.result = ports.Bounded{ExitCode: 1, Stderr: []byte("Error: no Rex server is running at " + socket)}
+	if status, err := d.HostStatus(request); err != nil || !status.Installed || status.Running {
+		t.Fatalf("absent server: %+v, %v", status, err)
 	}
 }

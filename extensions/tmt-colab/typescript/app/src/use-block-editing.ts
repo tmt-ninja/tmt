@@ -702,8 +702,12 @@ function askBeforeLeaving(landed: Promise<unknown>) {
 }
 
 /** What a cut or a paste over blocks says of those that stay, and of what does not come back. */
-const keptNotice = (stay: number, lost: readonly LostKind[]) =>
-  [stay && strings.blockDelete.kept(stay), lost.length && strings.blockDelete.lost(lost)]
+const keptNotice = (stay: number, lost: readonly LostKind[], removable = true) =>
+  [
+    stay && strings.blockDelete.kept(stay),
+    stay && removable && strings.blockDelete.remove(stay),
+    lost.length && strings.blockDelete.lost(lost),
+  ]
     .filter(Boolean)
     .join(' ') || undefined;
 
@@ -3724,7 +3728,11 @@ export function useBlockEditing(
           setSelection(selectBlock(made.last));
           // The same blocks over themselves: the table among them, say, is only its text now.
           const same = plain === copiedBlocks(tree, ids).text;
-          const kept = keptNotice(made.stay.length, same ? lostBlocks(tree, made.take) : []);
+          const kept = keptNotice(
+            made.stay.length,
+            same ? lostBlocks(tree, made.take) : [],
+            !guest || made.stay.every(({ id }) => guestMay(tree, id) === 'edit'),
+          );
           const left = made.left ? strings.blockDelete.left(made.left) : undefined;
           const said = [asText, kept, left].filter(Boolean).join(' ');
           if (said) noticeRef.current(said);
@@ -3749,7 +3757,7 @@ export function useBlockEditing(
       }
       return true;
     },
-    [chosen, selection, gesture, deleteIds, guestRefused, pastable, pasteRefused, over],
+    [chosen, selection, gesture, deleteIds, guest, guestRefused, pastable, pasteRefused, over],
   );
   const openBlockMenu = useCallback(
     (id: string) => {

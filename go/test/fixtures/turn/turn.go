@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -26,6 +27,10 @@ func Run(dir, binary string) error {
 	input := bufio.NewScanner(os.Stdin)
 	for input.Scan() {
 		step := input.Text()
+		// A notice that TMT types is input like any other prompt, not a stage.
+		if strings.HasPrefix(step, "▚ TMT") {
+			continue
+		}
 		switch step {
 		case "exit":
 			return nil

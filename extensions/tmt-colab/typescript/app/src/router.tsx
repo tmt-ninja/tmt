@@ -25,11 +25,12 @@ import { PageOutline, type OutlineAgent } from './page-outline.js';
 import { askTodoProgress } from './ask-todo-line.js';
 import { usePageWorkflow } from './use-page-workflow.js';
 import { pageLocation, parentRefusal } from './work-tree.js';
-import { PageOperationDialog } from './page-operation-dialog.js';
 import {
+  PageOperationDialog,
   StructuredConversionDialog,
   StructuredRevertDialog,
-} from './structured-conversion-dialog.js';
+} from './late-dialogs.js';
+import './page-operation-dialog.css';
 import { pageDesignSystems, withoutDesignSystems } from './design-system-pages.js';
 import { mentionPages } from './mention-pages.js';
 import { usePageAttachmentDownload } from './page-attachment-download.js';
@@ -4372,6 +4373,8 @@ function OpenPage({
       <PageOperationDialog
         operation={pageOperation}
         titles={[view.title || snapshot.title]}
+        pages={[snapshot.id]}
+        management={transport.management}
         busy={pageOperationBusy}
         onConfirm={() => void runLifecycle()}
         onCancel={() => setPageOperation(undefined)}

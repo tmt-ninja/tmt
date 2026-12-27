@@ -145,20 +145,29 @@ func (d *driver) Caller(request driverprotocol.Request[driverprotocol.CallerRequ
 }
 
 func (d *driver) Server(request driverprotocol.Request[driverprotocol.ServerRequest]) (reply driverprotocol.ServerResponse, _ *failure) {
-	socket := ""
-	if request.Body.Socket != nil {
-		if socket = *request.Body.Socket; !validSocket(socket) {
-			return reply, badRequest("the socket is not an absolute path")
-		}
-	} else if inherited, present := invoke.LookupEnv("REX_SERVER"); present {
-		var local bool
-		if socket, local = localSocket(inherited); !local {
-			return reply, nil
-		}
+	socket, local, err := chosenSocket(request.Body.Socket)
+	if err != nil || !local {
+		return reply, err
 	}
 	found, err := d.server(socket, deadline(request.DeadlineMs))
 	reply.Server = found
 	return reply, err
+}
+
+// chosenSocket is the named socket, or the one in the caller's environment, or
+// "" for the user's default server. A server on another machine is not local.
+func chosenSocket(named *string) (socket string, local bool, _ *failure) {
+	if named != nil {
+		if !validSocket(*named) {
+			return "", false, badRequest("the socket is not an absolute path")
+		}
+		return *named, true, nil
+	}
+	if inherited, present := invoke.LookupEnv("REX_SERVER"); present {
+		socket, local = localSocket(inherited)
+		return socket, local, nil
+	}
+	return "", true, nil
 }
 
 // server reads one server, the user's default for "", or nil when none runs.

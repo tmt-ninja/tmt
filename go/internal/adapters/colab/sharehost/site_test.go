@@ -60,8 +60,8 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 			t.Errorf("%s would be uploaded: %v", name, err)
 		}
 	}
-	for _, s := range []Site{{Host: "pages.example.com"}, {Host: "pages.example.com", Closed: true, Now: true}} {
-		done, err := s.configure(dir, Secrets("the-key", &Entrants{Person: "person@example.com", Owner: "o", Agent: "a"}))
+	for _, s := range []Site{{Host: "pages.example.com", Registration: 2}, {Host: "pages.example.com", Registration: 2, Closed: true}} {
+		done, err := s.configure(dir, Secrets("the-key", &Entrants{Person: "person@example.com", Owner: "o"}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -95,6 +95,9 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 			if off == nil || *off {
 				t.Errorf("%s are not off", name)
 			}
+		}
+		if !strings.Contains(string(raw), `"REGISTRATION": "2"`) || !strings.Contains(string(raw), `"mode": "immediate"`) {
+			t.Errorf("an open page would go on with old settings: %s", raw)
 		}
 		if c.Name != "tmt-pages-example-com" || c.WorkersDev == nil || *c.WorkersDev || !c.Assets.First || strings.Contains(string(raw), "the-key") || strings.Contains(string(raw), "person@example.com") {
 			t.Errorf("the configuration: %s", raw)
@@ -147,7 +150,7 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 	}
 	want["main"] = "worker/door.mjs"
 	want["vars"].(object)["PROOF"] = "said"
-	if got := door.config(); !reflect.DeepEqual(got, want) || !reflect.DeepEqual(got["vars"], object{"HOST": service.Host, "CLOSED": "false", "ACCESS_TEAM": service.Team, "ACCESS_AUD": "tag", "PROOF": "said"}) {
+	if got := door.config(); !reflect.DeepEqual(got, want) || !reflect.DeepEqual(got["vars"], object{"HOST": service.Host, "CLOSED": "false", "REGISTRATION": "0", "ACCESS_TEAM": service.Team, "ACCESS_AUD": "tag", "PROOF": "said"}) {
 		t.Errorf("the empty Worker: %v", got)
 	}
 	delete(worker, "page.wasm")
@@ -156,29 +159,52 @@ func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
 	}
 }
 
-func TestOnlyAGivenTokenThatFindsTheWorkerIsUsed(t *testing.T) {
+func TestTheWorkerIsReadBeforeSomethingIsPutThere(t *testing.T) {
 	site := Site{Host: "pages.example.com"}
+	const one = `{"created_on":"2026-12-26T01:02:03Z","versions":[{"version_id":"v1","percentage":100}]}`
 	var ran []string
+	var status, version string
 	var answer error
 	w := Wrangler{Run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		ran = args
-		return nil, answer
+		ran = append(ran, strings.Join(args, " "))
+		if args[0] == "versions" {
+			return []byte(version), nil
+		}
+		return []byte(status), answer
 	}}
 	for _, missing := range []string{"CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"} {
 		t.Setenv("CLOUDFLARE_API_TOKEN", "t")
 		t.Setenv("CLOUDFLARE_ACCOUNT_ID", "a")
 		t.Setenv(missing, "")
-		if err := w.Reaches(t.Context(), "", site); !errors.Is(err, ErrToken) || ran != nil {
+		if _, err := w.Standing(t.Context(), "", site); !errors.Is(err, ErrToken) || ran != nil {
 			t.Errorf("without %s: %v %v", missing, err, ran)
 		}
 	}
 	t.Setenv("CLOUDFLARE_API_TOKEN", "t")
 	t.Setenv("CLOUDFLARE_ACCOUNT_ID", "a")
+	const since = "2026-12-26T01:02:03Z"
 	other := &Failed{"Authentication error [code: 10000]"}
-	for _, c := range []struct{ answer, want error }{{nil, nil}, {&Failed{"does not exist [code: 10007]"}, ErrMissing}, {other, other}} {
-		answer = c.answer
-		if err := w.Reaches(t.Context(), "", site); !errors.Is(err, c.want) || !slices.Contains(ran, "tmt-pages-example-com") {
-			t.Errorf("%v: %v %v", c.answer, err, ran)
+	for _, c := range []struct {
+		name, status, version string
+		answer, err           error
+		want                  Standing
+	}{
+		{"no Worker", "", "", &Failed{"does not exist [code: 10007]"}, ErrMissing, Standing{}},
+		{"no right", "", "", other, other, Standing{}},
+		{"an empty one", one, `{"resources":{"bindings":[]}}`, nil, nil, Standing{Since: since}},
+		{"a served one", one, `{"resources":{"bindings":[{"type":"secret_text","name":"OWNER_SHA256"},{"type":"plain_text","name":"CLOSED","text":"true"},{"type":"plain_text","name":"REGISTRATION","text":"1798000000"}]}}`, nil, nil, Standing{Served: true, Closed: true, Registration: 1798000000, Since: since}},
+		// What cannot be read is never taken for an empty one.
+		{"no words", "", "", nil, ErrUnreadable, Standing{}},
+		{"two versions", `{"versions":[{"version_id":"v1"},{"version_id":"v2"}]}`, "", nil, ErrUnreadable, Standing{}},
+		{"no bindings", one, `{"resources":{}}`, nil, ErrUnreadable, Standing{}},
+	} {
+		ran, status, version, answer = nil, c.status, c.version, c.answer
+		now, err := w.Standing(t.Context(), "", site)
+		if !errors.Is(err, c.err) || now != c.want {
+			t.Errorf("%s: %+v %v", c.name, now, err)
+		}
+		if want := "deployments status --name tmt-pages-example-com --json"; ran[0] != want || len(ran) == 2 && ran[1] != "versions view v1 --name tmt-pages-example-com --json" {
+			t.Errorf("%s: %q", c.name, ran)
 		}
 	}
 }

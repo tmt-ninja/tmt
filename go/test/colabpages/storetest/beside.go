@@ -233,6 +233,46 @@ func checkPublish(t *testing.T, f Fixture) {
 	absent(t, f)
 }
 
+// grants is where a share service looks up who may enter.
+type grants interface {
+	FindAddress(ctx context.Context, page string, hash [32]byte, kind string) (colabpage.Address, error)
+}
+
+// RunPerson checks a store that knows people who sign in. It has a page whose only grant names a person. Whoever signs in as
+// that person finds it, and nobody by presenting a secret.
+func RunPerson(t *testing.T, f Fixture) {
+	ctx, s, g := t.Context(), f.Store.(pageowner.Beside), f.Store.(grants)
+	f.Invite("")
+	grant := colabpage.Address{ID: uuid(1), Page: page, Edit: true, Kind: colabpage.PersonAddress, Name: "Robin", Made: now}
+	hash := colabpage.PersonHash("robin@example.com")
+	must2(s.Stage(ctx, page, "receipt"))(t)
+	made, err := s.Fresh(page)
+	must(t, err)
+	must(t, s.Publish(ctx, made, now, parts("One"), [][32]byte{hash}, []colabpage.Address{grant}, "receipt"))
+
+	got, err := g.FindAddress(ctx, page, hash, colabpage.PersonAddress)
+	must(t, err)
+	if got != grant {
+		t.Fatalf("got %+v, want %+v", got, grant)
+	}
+	for _, kind := range []string{colabpage.BrowserAddress, colabpage.MCPAddress} {
+		_, err = g.FindAddress(ctx, page, hash, kind)
+		want(t, err, colabpage.ErrDenied)
+	}
+	_, err = g.FindAddress(ctx, page, colabpage.PersonHash("kim@example.com"), colabpage.PersonAddress)
+	want(t, err, colabpage.ErrDenied)
+
+	p := load(t, f, page)
+	c := talk{t, s, p, grant.ID}
+	must(t, c.say(alice, 11, colabpage.GuestComment{Block: "block-0", Body: "Signed in"}))
+	waiting := c.place(alice, 12, colabpage.GuestComment{Block: "block-0", Body: "too late"})
+	for _, err := range f.End(grant.ID, func() error { return s.Say(ctx, p, waiting) }) {
+		want(t, err, colabpage.ErrDenied)
+	}
+	_, err = g.FindAddress(ctx, page, hash, colabpage.PersonAddress)
+	want(t, err, colabpage.ErrDenied)
+}
+
 // maker stores more addresses, as the store of a share service does.
 type maker interface {
 	MakeAddresses(ctx context.Context, hashes [][32]byte, list []colabpage.Address) error

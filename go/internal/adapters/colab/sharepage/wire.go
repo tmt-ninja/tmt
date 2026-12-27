@@ -28,11 +28,24 @@ func ValidPersonName(name string) bool {
 	return utf8.ValidString(name) && name != "" && strings.TrimSpace(name) == name && utf8.RuneCountInString(name) <= NameLength && !strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) })
 }
 
+// ReadAddresses takes addresses that open with a secret.
 func ReadAddresses(page string, given []GivenAddress) (hashes [][32]byte, list []colabpage.Address, err error) {
+	return readAddresses(page, given, func(g GivenAddress) bool {
+		return g.Kind == colabpage.BrowserAddress && g.Name == "" || g.Kind == colabpage.MCPAddress && (g.Name == "" || ValidPersonName(g.Name))
+	})
+}
+
+// ReadGrants takes what a hosted service opens a page with: people who sign in,
+// and never a secret.
+func ReadGrants(page string, given []GivenAddress) (hashes [][32]byte, list []colabpage.Address, err error) {
+	return readAddresses(page, given, func(g GivenAddress) bool { return g.Kind == colabpage.PersonAddress && ValidPersonName(g.Name) })
+}
+
+func readAddresses(page string, given []GivenAddress, takes func(GivenAddress) bool) (hashes [][32]byte, list []colabpage.Address, err error) {
 	now := uint64(time.Now().UnixMilli())
 	for _, g := range given {
 		hash, ok := colabmodel.Binary(g.Hash, 32)
-		if !ok || len(hash) != 32 || !colabmodel.ValidGeneratedID(g.ID) || g.Kind != colabpage.BrowserAddress && g.Kind != colabpage.MCPAddress || g.Name != "" && (g.Kind == colabpage.BrowserAddress || !ValidPersonName(g.Name)) {
+		if !ok || len(hash) != 32 || !colabmodel.ValidGeneratedID(g.ID) || !takes(g) {
 			return nil, nil, ErrInvalid
 		}
 		hashes = append(hashes, [32]byte(hash))

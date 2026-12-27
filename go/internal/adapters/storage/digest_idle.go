@@ -68,6 +68,58 @@ func (s *Storage) DigestLiveBinding(ctx context.Context, id core.IdentityID) (*c
 	return fence, nil
 }
 
+// DigestFirstTurnBinding is the start evidence for a resumed Codex, whose
+// first hook comes only with its first turn. It is never idle evidence.
+func (s *Storage) DigestFirstTurnBinding(ctx context.Context, id core.IdentityID) (*core.DigestLaunchFence, error) {
+	var fence *core.DigestLaunchFence
+	err := s.transact(ctx, true, func(r records) error {
+		var err error
+		fence, err = readDigestFirstTurnBinding(r, id)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return fence, nil
+}
+
+func readDigestFirstTurnBinding(r records, id core.IdentityID) (*core.DigestLaunchFence, error) {
+	recipient, err := digestRecipientEvidence(r, id)
+	if isNoRows(err) {
+		return nil, nil
+	}
+	if err != nil || recipient.binding == nil || recipient.rememberedDriver == nil || *recipient.rememberedDriver != core.DriverCodex {
+		return nil, err
+	}
+	session := recipient.binding.Session
+	if session.RuntimeState != "running" || session.Runtime == nil || session.LaunchOwner == nil || session.PlainProgram != nil ||
+		session.StartRefusal != nil || session.ProviderSessionID == nil || recipient.rememberedSession == nil ||
+		*session.ProviderSessionID != *recipient.rememberedSession {
+		return nil, nil
+	}
+	// Any report of this process, also one that cannot be read, ends the start.
+	if recipient.rawState != nil {
+		if recipient.stateVersion == nil ||
+			readDriverState(&core.ResumeDriverState{Version: *recipient.stateVersion, JSON: string(recipient.rawState)}) == nil {
+			return nil, nil
+		}
+		if a := recipient.state.Activity; a != nil && a.PID == session.Runtime.PID && a.Start == session.Runtime.StartIdentity {
+			return nil, nil
+		}
+	}
+	var admitted, open bool
+	if err := r.one(`SELECT EXISTS(SELECT 1 FROM launch_observations l
+		JOIN identity_session_preferences p ON p.identity_id=?1
+		WHERE l.binding_id=?2 AND l.owner_pid=?3 AND l.owner_start=?4 AND l.driver=p.remembered_harness AND l.status='admitted'
+		AND p.stale_at_ms IS NULL AND l.created_at_ms>=p.resume_pending_at_ms),
+		EXISTS(SELECT 1 FROM focus_checklists WHERE `+openDigestContinuation+")",
+		id, recipient.binding.ID, session.LaunchOwner.PID, session.LaunchOwner.StartIdentity).Scan(&admitted, &open); err != nil || !admitted || open {
+		return nil, err
+	}
+	return &core.DigestLaunchFence{Expected: *recipient.binding, Driver: core.DriverCodex,
+		ProviderSession: *session.ProviderSessionID, BeforeFirstTurn: true}, nil
+}
+
 func readDigestIdleBinding(r records, id core.IdentityID) (*core.DigestLaunchFence, error) {
 	recipient, err := digestRecipientEvidence(r, id)
 	if isNoRows(err) {

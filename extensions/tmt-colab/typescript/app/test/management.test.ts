@@ -823,12 +823,14 @@ it('shares a page, and tells a refusal from no answer', async () => {
     await expect(shares.copy(v.page, address)).rejects.toThrow();
     const hosted = 'https://pages.example.dev';
     await expect(shares.copy(v.page, address, hosted)).rejects.toThrow();
-    const bearer = 'k'.repeat(43);
-    more = { url: `${hosted}/mcp/P`, bearer };
-    expect(await shares.copy(v.page, address, hosted)).toEqual(more);
+    more = { url: `${hosted}/P` };
+    expect(await shares.copy(v.page, address, hosted)).toBe(`${hosted}/P`);
     await expect(shares.copy(v.page, address)).rejects.toThrow();
     more = { url: 'http://127.0.0.1:7444/#x' };
-    expect(await shares.copy(v.page, address)).toEqual(more);
+    expect(await shares.copy(v.page, address)).toBe('http://127.0.0.1:7444/#x');
+    const person = { id: address, right: 'edit', client: 'person', name: 'Robin' };
+    more = { share: { ...view, shared: { ...view.shared, addresses: [person] } } };
+    expect((await shares.read(v.page)).shared!.addresses).toEqual([person]);
     const trial = { name: 'Trial', address: hosted, default: false, hosted: true };
     const goes = { pictures: 0, files: 0, bytes: 0, missing: [], text: 5, hostedText: 9 };
     const wide = { shared: { ...view.shared, workspace: 'Trial' }, workspaces: [trial], goes };

@@ -127,6 +127,7 @@ export class Bridge {
     if (op === 'remove') {
       const result = call(this, page, op, input);
       if (result.status !== 204) return result;
+      this.storage.kv.delete('sharedBy');
       this.clear();
       return { status: 204 };
     }
@@ -150,8 +151,11 @@ export class Bridge {
       const result = call(this, page, op, input);
       if (result.status === 204)
         this.rows('UPDATE publication SET receipt=?,expires=NULL', input.hash);
+      if (result.status === 204 && result.sharedBy)
+        this.storage.kv.put('sharedBy', result.sharedBy);
       return result;
     }
+    if (op === 'row') input.sharedBy = this.storage.kv.get('sharedBy') ?? '';
     if (op !== 'stage' && op !== 'upload') return call(this, page, op, input);
     const { file, hash, size, token, parts, name } = input;
     const guest = op === 'upload';

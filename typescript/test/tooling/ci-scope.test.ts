@@ -7597,6 +7597,9 @@ describe('Docker E2E selection', () => {
       expect.arrayContaining(['go/cmd/tmt', 'go/internal/cli', 'go/internal/adapters/storage'])
     );
     expect(sources.packages).not.toContain('go/internal/colabcmd');
+    // Remote's line to a share service is in no released build, and so not in the image.
+    expect(sources.packages).toContain('go/internal/remotecmd');
+    expect(sources.packages).not.toContain('go/internal/adapters/colab/shares');
     expect(checkE2eImageSources(undefined, () => sources.packages)).toBe(sources.packages.length);
     expect(() => checkE2eImageSources(undefined, () => ['go/internal/unseen'])).toThrow(
       'misses Go packages: go/internal/unseen'
