@@ -1,17 +1,17 @@
 # Runtime smoke matrix
 
-Native smoke required on full-scope PRs includes Apple Silicon (macOS 15), Linux glibc
-x64 and arm64, and Linux musl x64 and arm64.
+Native smoke required on full-scope PRs includes Linux glibc x64 and arm64, and Linux musl
+x64 and arm64. Main pushes, weekly runs and dispatches add Apple Silicon (macOS 15).
 
 - The macOS proof requires `lipo -archs` to report exactly `arm64`.
-- CI builds three raw targets once (Apple Silicon and two static musl) and reuses the musl
-  executable for both Linux smokes. Preserve the `Packed install (<environment>)` check
+- CI builds each raw target once (two static musl, and Apple Silicon where macOS runs) and
+  reuses the musl executable for both Linux smokes. Preserve the `Packed install (<environment>)` check
   names and the `Native package matrix` aggregator. Each smoke runs outside the checkout
   with isolated HOME/state and no Node or Rust on the product `PATH`, and checks
   version/help, exact embedded skill bytes, managed skill installation and SQLite reopen.
-- Merge groups keep the two Linux builds and four Linux smoke rows and skip the macOS
-  build and install jobs (the aggregate requires `skipped` only on that event); PRs and
-  native release workflows still run macOS. The queue tests each cumulative group head.
+- PRs keep the two Linux builds and two Linux smoke rows (each covers glibc and musl). PRs
+  and merge groups skip the macOS build and install jobs (the aggregate requires `skipped`
+  only on those events); main and native release workflows still run macOS. The queue tests each cumulative group head.
 - Raw PR executables prove source-runtime behavior only, not archive inventory, notices,
   checksums or bootstrap.
 
