@@ -66,7 +66,7 @@ One spelling per value kind; anything else fails admission with a located error:
   surface. `tmt-picker` supplies its own modal and scroll body.
 - Callers perform effects: route input through `Route` before base handlers,
   discard row maps on resize or model replacement, and call `Picker.Reconcile`
-  after `QueryChanged`. Rendering never runs effects.
+  after `PickerQueryChanged`. Rendering never runs effects.
 - Authored `h-N` sets modal height demand within placement bounds (body references still fill
   the body); wrapped footer/status text reserves its measured lines before the scroll
   viewport, while nowrap slots keep their one-line default.

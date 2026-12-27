@@ -93,7 +93,7 @@ counts with a trailing direction arrow and truncated non-scrollable counts as
   pipeline, so generated templates obey the same depth/node limits. Component IDs
   are static scoped IDs outside repeats. One list or table is supported per scroll
   surface.
-- Modal sheets: a `Center` or `Docked` modal is a full-width sheet below the `md`
+- Modal sheets: a `PlacementCenter` or `PlacementDocked` modal is a full-width sheet below the `md`
   breakpoint and nine tenths of the body from it (never wider than its authored
   demand). Breakpoint names and cell values come from `design/tokens/tokens.json`
   through `clistyle`; callers ask the modal for its width instead of
@@ -135,7 +135,7 @@ counts with a trailing direction arrow and truncated non-scrollable counts as
   cell for cell over generated lines, areas and buffer origins. `Outline` is the
   single-line frame with a styled title for panes of a base layer; unlike
   `Modal` it neither clears nor fills what is inside. Both default to square
-  borders. Their explicit `paint_flat` choice shares horizontal rules and blank
+  borders. Their explicit `PaintFlat` choice shares horizontal rules and blank
   side slots, retaining every edge reservation, title policy and inner rectangle;
   Modal also retains its full Clear/opaque mask and fixed slots.
 - `StatusSlot` paints the first row of a caller-reserved rectangle through `strip`,
