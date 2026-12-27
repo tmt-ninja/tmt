@@ -82,8 +82,9 @@ between Settings → Hosts and New member. A missing status leaves the host
 unknown. The form opens on the template read. An independent job fills in
 titles and sessions without changing the draft. A session placeholder offers
 a picker except on Herdr and the built-in host. Create rechecks external
-hosts and refuses a known stopped server. In Rex, `z` opens the conversation
-for other hosts and sends ordinary `tmt focus` for a Rex member. Core owns
+hosts and refuses a known stopped server. In Rex, `z` sends ordinary
+`tmt focus` for a Rex member. Other hosts use the standalone board's
+terminal view when available and the conversation otherwise. Core owns
 caller verification and refuses a target in another session.
 `board_new_member_jobs.go` reloads
 the inputs and rechecks the executable and frozen argv before launch.
@@ -739,7 +740,7 @@ screen model. `board_keys.go` encodes member keys with `tui.TerminalKeyBytes`.
 
 ### Member frame
 
-Outside Rex, `z` on a built-in-host member (`App::jump_to_terminal`), a
+`z` on a built-in-host member (`App::jump_to_terminal`), a
 clean built-in New member create, and Enter on a plain program open the frame
 (`App::open_member_frame`): the member's terminal fills the board under one TMT header row
 (`paint::frame`). `tab::Tab` (on `App`) holds the answer of `terminal.stream` per member
@@ -856,8 +857,8 @@ something else.
 
 ### Members in tmux
 
-On a standalone or Herdr board, `z` on a tmux member fills the same frame.
-In tmux it focuses the pane and in Rex it opens the conversation. Core has no stream for it: `ops/run/terminal_client.go` runs `tmt attach` on a
+`z` on a tmux member fills the same frame, unless the board itself runs in tmux, where `z`
+focuses the pane. Core has no stream for it: `ops/run/terminal_client.go` runs `tmt attach` on a
 private PTY without `TMUX`. That opens a tmux session of its own over the same windows
 (`adapters/tmux/attach.go`, `View`): it changes no window, pane or size that another client sees,
 tmux ends it with its client, also after a crash, and Core's scans leave it out. Closing the frame hangs up only

@@ -411,9 +411,10 @@ An authored `overview`, `overview-view` or `overview-filter` binding gets a
 located retirement notice and is not applied.
 In Rex, `z` focuses the selected member in the same Rex session. For a member
 in another session, switch to that session in Rex. On a Rex board, `z` opens
-the conversation for a member on any other host. Inside tmux, `z` uses the
-tmux binding even when tmux runs inside Rex. Outside Rex, `z` on a
-built-in member opens its terminal full screen and Ctrl-g leads back.
+a tmux or built-in member’s terminal full screen. Ctrl-g leads back.
+For a Herdr member or another host without a terminal view, `z` opens the
+conversation. Inside tmux, `z` uses the tmux binding even when tmux runs
+inside Rex.
 Herdr focus is unavailable. Standalone `z` opens the shared conversation
 for members without a terminal view and Esc returns.
 The header names the target and effective action; custom bindings retain their
@@ -447,7 +448,7 @@ shell, never through `sh -c`; blank runs your `$SHELL`), and the preview shows
 and Digest and its program in Model; it has no chat (Enter and `z` open its terminal)
 and receives no messages until an AI agent starts and binds in that terminal.
 A clean start on the built-in host closes the form and opens the member full screen.
-Outside Rex, `z` on a built-in-host member does the same: its terminal fills the board under one
+`z` on a built-in-host member does the same: its terminal fills the board under one
 header row (state, Digest, members, sessions, Checklist, Pages) and every key goes to the
 program except Ctrl-g (the `member-back` action), which returns to the board. A paused
 member or an agent that ended shows a dialog to resume, start a new session or open a

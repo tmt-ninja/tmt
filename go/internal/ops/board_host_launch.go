@@ -64,7 +64,8 @@ func (l *launchLoaded) hasSession(host string) bool {
 }
 
 func (l *launchLoaded) label(name string) string {
-	if l != nil {
+	// A late status report must not rename the board's familiar choices.
+	if l != nil && name != tmuxHost && name != builtInHost && name != "herdr" {
 		if row := l.status.find(name); row != nil {
 			return row.title
 		}

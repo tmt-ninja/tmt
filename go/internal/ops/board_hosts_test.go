@@ -133,10 +133,28 @@ func TestRexMixedHosts(t *testing.T) {
 				}
 				return
 			}
+			if host == tmuxHost || host == builtInHost {
+				framedID, framed := a.terminal.framedIdentity()
+				if !framed || framedID != sceneMember || !strings.Contains(preview, "open member terminal") || id != "" || !strings.Contains(reason, "terminal") || a.notice != nil || len(a.jobs) != 0 {
+					t.Fatalf("preview %q, target %q, reason %q, frame %q %v, notice %+v", preview, id, reason, framedID, framed, a.notice)
+				}
+				return
+			}
 			if !strings.Contains(preview, "open conversation") || id != "" || !strings.Contains(reason, "conversation") || a.isFramed() || a.focus != 1 || a.rightTab != RightTalk || a.notice != nil || len(a.jobs) != 0 {
 				t.Fatalf("preview %q, target %q, reason %q, focus %d, frame %v, notice %+v", preview, id, reason, a.focus, a.isFramed(), a.notice)
 			}
 		})
+	}
+}
+
+func TestNewMemberStableHostLabels(t *testing.T) {
+	l := &launchLoaded{}
+	for name, want := range map[string]string{tmuxHost: "tmux", builtInHost: "Built-in terminal (no tmux)", "herdr": "Herdr"} {
+		before := l.label(name)
+		l.status = append(l.status, hostStatus{name: name, title: "Different title"})
+		if got := l.label(name); before != want || got != want {
+			t.Fatalf("%s changed from %q to %q, want %q", name, before, got, want)
+		}
 	}
 }
 

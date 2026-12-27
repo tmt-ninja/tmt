@@ -315,8 +315,8 @@ func (h *hostAction) preview(line string) (string, string) {
 			return "", "This binding targets the squad lead; Focus agent is a different preset."
 		}
 		host, _ := Str(Path(row, "pane", "location", "host"))
-		if h.selection.driver == "hosted" || jumpOpensConversation(h.selection.driver, host) {
-			return "UI: open conversation (no shell command)", ""
+		if jumpUsesBoard(h.selection.driver, host) {
+			return "UI: open " + boardJumpView(row, host) + " (no shell command)", ""
 		}
 		id, problem := hostFocusID(row, h.selection.driver)
 		if problem != "" {
@@ -352,14 +352,18 @@ func (h *hostAction) preview(line string) (string, string) {
 	return "UI: " + workspaceDescription(action) + " (no shell command)", ""
 }
 
+func boardJumpView(row *Object, host string) string {
+	if host == builtInHost || host == tmuxHost && Path(row, "presence") == "active" {
+		return "member terminal"
+	}
+	return "conversation"
+}
+
 // hostFocusID is overview::actions::host: the focus target on the driver.
 func hostFocusID(row *Object, driver string) (string, string) {
 	host, _ := Str(Path(row, "pane", "location", "host"))
-	if jumpOpensConversation(driver, host) {
-		return "", "another host · opens the conversation"
-	}
-	if driver == "hosted" {
-		return "", "standalone · opens the conversation"
+	if jumpUsesBoard(driver, host) {
+		return "", "opens the " + boardJumpView(row, host)
 	}
 	switch {
 	case host != "" && host == driver:

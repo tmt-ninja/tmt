@@ -126,12 +126,11 @@ func (a *boardApp) perform(action *Action) {
 		if Path(row, "presence") == "offline" && a.offlineResumeRow(id) {
 			return
 		}
-		host, _ := Str(Path(row, "pane", "location", "host"))
-		conversation := jumpOpensConversation(a.driver, host)
-		if !conversation && a.jumpToTerminal(row) {
+		if a.jumpToTerminal(row) {
 			return
 		}
-		if conversation || a.driver == "hosted" {
+		host, _ := Str(Path(row, "pane", "location", "host"))
+		if jumpUsesBoard(a.driver, host) {
 			if target := a.messageTarget(); target != nil {
 				fromActivity := a.tab == TabActivity
 				a.showConversation(*target)
@@ -239,10 +238,10 @@ func (a *boardApp) rowDestination(action *Action, row *Object) (string, string) 
 	return value, ""
 }
 
-// A Rex board focuses only its own host. Elsewhere keep the existing
-// full-screen view for built-in and tmux members.
-func jumpOpensConversation(driver, host string) bool {
-	return driver == "rex" && host != driver
+// A Rex board handles other hosts like a standalone board. The member
+// terminal takes precedence over the conversation when available.
+func jumpUsesBoard(driver, host string) bool {
+	return driver == "hosted" || driver == "rex" && host != driver
 }
 
 // jump focuses member's pane on the lane; a popup board closes after a
