@@ -16,7 +16,7 @@
     "check": "node src/blog/hygiene.mjs && pnpm type:check && pnpm lint && pnpm format:check && node scripts/i18n-sync.mjs && pnpm test:scripts",
     "blog:demo": "TMT_BLOG_DEMO=1 pnpm build:demo",
     "build:demo": "tsc --noEmit && vp build && node scripts/spa-routes.mjs && node src/blog/verify-dist.mjs --demo",
-    "blog:colab": "node src/blog/colab.mjs"
+    "blog:page": "node src/blog/page.mjs"
   },
   "dependencies": {
     "@mdx-js/react": "3.1.1",

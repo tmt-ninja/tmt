@@ -13,7 +13,7 @@ const tags = new Set(
     " ",
   ),
 );
-const forbiddenAttributes = /^(?:on|data-(?:tmt|colab)-)/i;
+const forbiddenAttributes = /^(?:on|data-(?:tmt|colab|page)-)/i;
 const attrNames = new Set(
   "id class title role aria-label aria-labelledby aria-describedby aria-live aria-hidden aria-controls aria-expanded tabindex type value min max step checked disabled selected name for width height alt src href loading rel scope colspan rowspan viewBox d fill stroke stroke-width cx cy r x y x1 x2 y1 y2 points xmlns style data-demo data-col transform text-anchor font-family font-size font-weight stroke-linecap stroke-linejoin stroke-dasharray pathLength".split(
     " ",
@@ -152,14 +152,14 @@ export function extractArticle(raw, images = new Map()) {
       if (
         forbiddenAttributes.test(item.name) ||
         !attrNames.has(item.name) ||
-        /(?:^|\s)(?:colab|tmt)-(?:annotation|discussion|proposal|comment)/i.test(item.value)
+        /(?:^|\s)(?:colab|page|tmt)-(?:annotation|discussion|proposal|comment)/i.test(item.value)
       )
         throw new Error(`Unsupported article attribute: ${item.name}`);
       if (item.name === "href" && !/^(?:https:\/\/[^\s]+|#[a-zA-Z][\w-]*)$/.test(item.value))
         throw new Error("Only HTTPS and fragment links are allowed");
       if (item.name === "src") {
         if (node.tagName !== "img" || !images.has(item.value))
-          throw new Error("Images must be verified Colab raster attachments");
+          throw new Error("Images must be verified raster attachments from Pages");
         const image = images.get(item.value);
         if (
           !["png", "jpg", "webp"].includes(image.extension) ||

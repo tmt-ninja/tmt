@@ -1,7 +1,7 @@
 {
   "$source": {
     "source": "site/src/lang/strings.ts",
-    "sourceRevision": "d65e28c00cc10ece3b8ab2f9a4f43f7a1936f156"
+    "sourceRevision": "f53dfbfe8b78a9d4ae8e2296532ab97bc3ec857f"
   },
   "ui": {
     "notTranslated": "尚未翻譯，此頁以英文顯示。",
@@ -26,7 +26,7 @@
       "drv-codex": "driver / Codex",
       "extensions": "擴充套件",
       "squad": "擴充套件 / Ops",
-      "colab": "擴充套件 / Colab",
+      "page": "擴充套件 / Pages",
       "meet": "擴充套件 / Meet",
       "remote": "擴充套件 / Remote",
       "dev-extension": "開發 / 擴充套件",
@@ -46,7 +46,7 @@
   "home": {
     "eyebrow": "首頁",
     "title": "一個簡單的核心，*無限*種 AI 協作方式。",
-    "lede": "搭配使用不同工具中的 agent：只要能執行指令，CLI agent 就能使用 tmt。Claude Code 可以把工作交給 Codex，再取得答案。receipt 將回覆對應到請求。你的終端機、agent 和帳號都照舊。Ops 與 Colab 建立在這個核心上；Meet 則是規劃中的擴充套件。",
+    "lede": "搭配使用不同工具中的 agent：只要能執行指令，CLI agent 就能使用 tmt。Claude Code 可以把工作交給 Codex，再取得答案。receipt 將回覆對應到請求。你的終端機、agent 和帳號都照舊。Ops 與 Pages 建立在這個核心上；Meet 則是規劃中的擴充套件。",
     "worksWith": "支援",
     "yourHarness": "你的 harness",
     "planned": "規劃中",
@@ -109,10 +109,10 @@
           "title": "每個標記只有*一個意思*。",
           "text": "Ops 擴充套件把 lead 與成員放在同一個 board，就在你原本的終端機裡。"
         },
-        "colab": {
-          "eyebrow": "colab",
+        "page": {
+          "eyebrow": "page",
           "title": "整個*團隊*共用的一頁。",
-          "text": "Colab（Alpha）：頁面與討論都在自己的機器上，透過 Remote 在瀏覽器中開啟。"
+          "text": "使用 Pages（Alpha）時，頁面與討論都儲存在自己的機器上，可以透過 Remote 在瀏覽器中開啟。"
         },
         "meet": {
           "eyebrow": "meet",
@@ -196,9 +196,9 @@
         }
       ]
     },
-    "colab": {
-      "label": "colab 頁面的設計草圖：發布計畫中的項目逐一完成，一項決定等你處理，agent 在下方留言。",
-      "pageTitle": "colab · 發布計畫",
+    "page": {
+      "label": "這張共用發布計畫的草圖顯示逐一完成的項目、一件等你決定的事，以及下方的 agent 留言。",
+      "pageTitle": "Pages · 發布計畫",
       "sketch": "設計草圖",
       "planHeading": "Release 5.0",
       "items": ["輪替 token", "登入測試", "5.0 文件", "發布 #412"],
@@ -263,7 +263,7 @@
         },
         {
           "title": "之後 · 網頁與語音",
-          "text": "先在 colab 提供網頁介面，再支援語音"
+          "text": "先在 Pages 提供網頁介面，再支援語音。"
         }
       ]
     }
@@ -285,10 +285,10 @@
         "status": "alpha"
       },
       {
-        "title": "3 · colab",
+        "title": "3 · Pages",
         "hint": "一個共用頁面",
         "status": "alpha",
-        "caption": "Colab（Alpha）：頁面與討論都在自己的機器上，透過 Remote 在瀏覽器中開啟。這裡的畫面是示意圖。"
+        "caption": "使用 Pages（Alpha）時，頁面與討論都儲存在自己的機器上，可以透過 Remote 在瀏覽器中開啟。這裡的畫面是示意圖。"
       },
       {
         "title": "4 · meet",
@@ -310,7 +310,7 @@
       "yourLaptop": "你的筆電",
       "sharedPage": "一個共用頁面",
       "inProgress": "示意圖",
-      "pageTitle": "colab · 發布計畫",
+      "pageTitle": "Pages · 發布計畫",
       "planHeading": "Release 5.0 計畫",
       "planOne": "輪替 token",
       "planTwo": "登入測試",
@@ -368,16 +368,16 @@
     "opsDescription": "lead 向其他 agent 交代工作，並讓 board 保持最新狀態。",
     "exploreOps": "認識 Ops",
     "installOps": "安裝 Ops",
-    "colabEyebrow": "03 / COLAB",
-    "colabTagline": "在這裡註記，聯繫 agent。",
-    "colabDescription": "可自行託管的 Claude Artifacts 替代方案，跨 agent 與環境使用。",
-    "colabNote": "共用文件，就地討論，使用你自己的基礎設施。",
-    "exploreColab": "認識 Colab",
-    "colabStatus": "ALPHA",
-    "installColab": "安裝 Colab",
+    "pageEyebrow": "03 / PAGES",
+    "pageTagline": "在這裡註記，聯繫 agent。",
+    "pageDescription": "可自行託管的 Claude Artifacts 替代方案，跨 agent 與環境使用。",
+    "pageNote": "共用文件，就地討論，使用你自己的基礎設施。",
+    "explorePages": "認識 Pages",
+    "pageStatus": "ALPHA",
+    "installPages": "安裝 Pages",
     "nextEyebrow": "02 / 你的下一個工作階段"
   },
-  "colabLanding": {
+  "pageLanding": {
     "changeTheme": "切換主題",
     "overline": "為人與 AGENT 自行託管頁面",
     "title": "註記工作，\n讓 agent 加入。",
@@ -386,7 +386,7 @@
       "highlight": "選定一個位置。",
       "after": "在你機器上的頁面中提及已連線 TMT 的 agent，並與它們討論工作；回覆會留在相關工作旁。"
     },
-    "explore": "認識 Colab",
+    "explore": "認識 Pages",
     "installAndUse": "安裝與使用",
     "featureIndex": "功能詳解",
     "features": [
@@ -439,11 +439,11 @@
       "eyebrow": "開始使用",
       "title": "一頁就能開始。",
       "copy": {
-        "before": "安裝 TMT 與 Colab，",
+        "before": "安裝 TMT 與 Pages，",
         "highlight": "建立本機頁面",
         "after": "，然後依提示為每個新瀏覽器完成配對。"
       },
-      "steps": ["安裝 TMT", "加入 Colab", "開啟 Colab", "建立頁面"]
+      "steps": ["安裝 TMT", "加入 Pages", "開啟 Pages", "建立頁面"]
     }
   }
 }
