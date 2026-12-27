@@ -885,16 +885,24 @@ func (s *Server) ownPage(ctx context.Context, id string) error {
 }
 
 // lineHome is the page that has the line of the archived topic whose page this
-// is, or nothing.
+// is, or nothing. A page that cannot be read now has none, so who deletes it
+// looks again.
 func (s *Server) lineHome(ctx context.Context, id string) string {
 	if !colabmodel.ValidGeneratedID(id) {
 		return ""
 	}
 	v, err := s.owner.Read(ctx, id)
-	if err != nil || !topicRests(v) {
+	if err != nil {
 		return ""
 	}
-	return str(topicOf(v)["page"])
+	return restingFrom(v)
+}
+
+func restingFrom(own *page.View) string {
+	if !topicRests(own) {
+		return ""
+	}
+	return str(topicOf(own)["page"])
 }
 
 func hasLine(v *page.View, topic string) bool {

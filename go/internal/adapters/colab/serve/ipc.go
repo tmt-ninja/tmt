@@ -237,19 +237,14 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device, home 
 	defer s.writer.Unlock()
 	defer s.pause(m.Page)()
 	var with []*page.Publication
-	if m.Operation == "page.delete" {
-		if s.lineHome(ctx, m.Page) != home {
-			return nil, colabstore.ErrConflict // archived or brought back in between
+	if m.Operation == "page.delete" && home != "" {
+		defer s.pause(home)()
+		line, err := s.withoutLine(ctx, home, m.Page)
+		if err != nil {
+			return nil, topicRefusal(err)
 		}
-		if home != "" {
-			defer s.pause(home)()
-			line, err := s.withoutLine(ctx, home, m.Page)
-			if err != nil {
-				return nil, topicRefusal(err)
-			}
-			if line != nil {
-				with = append(with, line)
-			}
+		if line != nil {
+			with = append(with, line)
 		}
 	}
 	ended := false
@@ -365,6 +360,11 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device, home 
 	}
 	if topicOf(v) != nil && m.Operation != "page.delete" {
 		return nil, pageowner.ErrTopic // it can only be brought back or deleted
+	}
+	if m.Operation == "page.delete" && restingFrom(v) != home {
+		// Archived or brought back in between, or not read before: its line
+		// would stay behind.
+		return nil, colabstore.ErrConflict
 	}
 	narrowed := m.Operation == "page.share" && slices.ContainsFunc(catalog.Pages, func(p colabstore.CatalogPage) bool {
 		return p.ID == m.Page && (p.Sharing == "public" || p.Sharing == "link" && fields["mode"] == "private")

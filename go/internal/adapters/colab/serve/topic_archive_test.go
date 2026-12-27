@@ -651,6 +651,33 @@ func TestATopicAndItsLineAreDeletedInOneStep(t *testing.T) {
 	}
 }
 
+// The page with the line is looked up before the locks are taken. A lookup that
+// failed, or that somebody overtook, deletes nothing.
+func TestATopicIsNotDeletedWithoutThePageOfItsLine(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	f.topic(t, "archive", false, 200)
+	erase := func(home string) error {
+		c, err := f.Catalog(t.Context())
+		must(t, err)
+		_, err = f.commitManagement(t.Context(), wire(t, Management{Space: f.Space(), Page: id(71), Revision: c.Revision, ID: newTestID(t), Operation: "page.delete", Payload: encode(wire(t, object{"pageId": id(71)}))}), "", home)
+		return err
+	}
+	if err := erase(""); !errors.Is(err, colabstore.ErrConflict) {
+		t.Fatal("deleted while its line stayed", err)
+	}
+	if line := f.blocks(t)[id(71)].(object); line["deleted"] != nil {
+		t.Fatal(line)
+	}
+	f.topic(t, "unarchive", false, 200)
+	if err := erase(id(1)); !errors.Is(err, colabstore.ErrConflict) {
+		t.Fatal("deleted as archived after it was brought back", err)
+	}
+	if topic := f.blocks(t)[id(71)].(object); topic["deleted"] != nil {
+		t.Fatal(topic)
+	}
+}
+
 func TestAnArchivedTopicIsOnlyBroughtBackOrDeleted(t *testing.T) {
 	f := typedFixture(t)
 	f.launch(t)
