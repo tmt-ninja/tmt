@@ -93,6 +93,13 @@ func (a *boardApp) stateOf(identity string) *askState {
 		// The button beside the line says it, also where the line is cut.
 		state.line, state.leave = strings.CutSuffix(state.line, inTerminal)
 		state.leave = state.leave || state.kind == "updated"
+	case "review", "reviewStopped":
+		if lost {
+			return lostQuestion()
+		}
+		// An automatic review is no question to the person. Only a turn that
+		// ended with a refusal, and nothing said after it, waits for a word.
+		state.stands = state.kind == "reviewStopped" && !state.busy
 	default:
 		state.stands = true
 	}
@@ -106,8 +113,13 @@ func lostQuestion() *askState {
 // word is the state in the member's row; empty while it only informs.
 func (s *askState) word() string {
 	switch s.kind {
-	case "command", "notice", "updated":
+	case "command", "notice", "updated", "review":
 		return ""
+	case "reviewStopped":
+		if !s.stands {
+			return ""
+		}
+		return "not approved"
 	case "ended":
 		return "not running"
 	case "failed":

@@ -194,6 +194,9 @@ func TestEveryStateOfAChatOnlyMemberHasALineAndAnAction(t *testing.T) {
 		{"mcpSignIn", `"reply","moveNow"`, "◆ MCP sign-in", ""},
 		{"mcpFailed", `"reply","moveNow"`, "✕ MCP failed", ""},
 		{"updated", `"reply","moveNow"`, "", ""},
+		{"review", `"interrupt","moveNow"`, "", stateStop},
+		{"reviewStopped", `"interrupt","moveNow"`, "", stateStop},
+		{"reviewStopped", `"reply","moveNow"`, "◆ not approved", stateLeave},
 		{"notice", `"reply","moveNow"`, "", ""},
 	} {
 		a, draw := askScene(t)
@@ -384,6 +387,9 @@ func TestAChatOnlyMemberThatNeedsThePersonCountsForItsSquad(t *testing.T) {
 		{"retrying", `"interrupt"`, false, "0", "0"},
 		{"command", `"interrupt"`, false, "0", "0"},
 		{"mcpFailed", `"reply"`, false, "0", "0"},
+		{"review", `"interrupt"`, false, "0", "0"},
+		{"reviewStopped", `"interrupt"`, false, "0", "0"},
+		{"reviewStopped", `"reply"`, false, "0", "1"},
 		{"usageLimit", `"reply"`, true, "0", "0"},
 	} {
 		for _, folded := range []bool{false, true} {
@@ -536,6 +542,32 @@ func TestALongCommandKeepsTheWayOutInView(t *testing.T) {
 		if !a.glanceMouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: hit.X + 1, Row: hit.Y}) || a.confirm == nil {
 			t.Errorf("%v: the button does nothing", size)
 		}
+	}
+}
+
+// The buttons beside a state name their key only where it works: in the message
+// field it is a letter of the message, and the button still does it.
+func TestTheButtonsNameAKeyOnlyWhereItWorks(t *testing.T) {
+	a, _ := askScene(t)
+	draw := func() string { return screenOf(a, 220, 50) } // room for both
+	wait, err := Decode([]byte(`{"kind":"command","line":"Runs make · If it waits for a key, continue in a terminal","sinceMs":1,"actions":["interrupt","moveNow"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.references.agents[sceneMember].parameters.Set("wait", wait)
+	a.focus = 1
+	if screen := draw(); !strings.Contains(screen, " s  "+stateStop) || !strings.Contains(screen, " t  "+stateLeave) {
+		t.Errorf("no keys in the chat:\n%s", screen)
+	}
+	a.composeMessage()
+	screen := draw()
+	show(t, screen)
+	if strings.Contains(screen, " s  "+stateStop) || strings.Contains(screen, " t  "+stateLeave) || !strings.Contains(screen, stateStop) || !strings.Contains(screen, stateLeave) {
+		t.Errorf("in the message field the buttons stand without their keys:\n%s", screen)
+	}
+	hit := a.glance.stopHit
+	if !a.glanceMouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: hit.X + 1, Row: hit.Y}) || len(a.jobs) != 1 {
+		t.Error("the button does nothing from the message field")
 	}
 }
 

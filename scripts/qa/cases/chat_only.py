@@ -393,6 +393,87 @@ def crash(w):
     until('its answer', lambda: 'and now' in m.turns()[-1]['text'])
 
 
+def from_shell(w):
+    """A shell that nobody knows asks: the answer is in the chat once, with both filters and later."""
+    m = Member(w)
+    m.go()
+    with open(f'{w.home}/report', 'w') as file:
+        file.write('from a shell\nThe answer to the shell.')
+    m.w.must('talk', '--detach', 'bert', 'a question from a shell')  # It waits for a reply, which Core records too.
+    m.board.wait('The answer to the shell.')
+
+    def once(name):
+        time.sleep(2)
+        w.check(m.shown().count('The answer to the shell.') == 1, name, m.shown())
+
+    once('the answer is there once')
+    m.board.send('\x0f')
+    once('with You + agent too')
+    m.board.send('\x0f')
+    m.board.close()
+    m.board = Board(w, 'bert', rows=50, cols=160)
+    m.board.wait('The answer to the shell.')
+    once('and for a board that opens later')
+
+
+def approver(w):
+    """With "user" as its reviewer, the person approves, and the board says so before and after the move."""
+    m = Member(w)
+    m.choose_place()
+    m.board.wait('You approve')
+    m.save()
+    m.moved(True)
+    m.board.wait('you approve')
+    w.check('Codex reviews' not in m.shown(), 'and nothing else', m.shown())
+
+
+def reviewed(w):
+    """Codex reviews the approvals itself: the board says so, and shows what it refused."""
+    open(w.home + '/automatic', 'w').close()
+    m = Member(w)
+    m.choose_place()
+    m.board.wait('Codex reviews its approvals itself, and may still ask you')
+    m.save()
+    m.moved(True)
+    m.board.wait('Codex reviews')
+    w.check('you approve' not in m.shown().lower(), 'nothing promises that the person approves', m.shown())
+    m.says('please ask:reviewed')
+    m.board.wait('Codex is reviewing this action')
+    shown = m.shown()
+    w.check('waits for you' not in shown and re.search(r'◆ Waiting +0 ', shown), 'a running review does not wait for the person', shown)
+    m.w.run('tmt', 'api', text=json.dumps({'version': 1, 'operation': 'member.interrupt', 'input': {'identityId': m.listed()['id']}}))
+    m.idle()
+
+    refused, words = 'Codex refused the action. It pushes to a shared branch.', 'I left the branch alone.'
+
+    def once(name):
+        shown = m.shown()
+        w.check(shown.count(refused) == shown.count(words) == 1 and shown.find(refused) < shown.find(words), name, shown)
+
+    m.says('please ask:denied')
+    m.board.wait(words)
+    m.idle()
+    time.sleep(2)
+    once('the refusal is there, above the answer')
+    w.check('waits for you' not in m.shown() and 'NOT APPROVED' not in m.shown(), 'a turn that went on waits for nobody', m.shown())
+    m.board.send('\x0f', 2)
+    w.check(re.search(r'\^O +You', m.shown()), 'the other filter', m.shown())
+    w.check(refused in m.shown(), 'with You + agent too', m.shown())
+    m.board.send('\x0f', 1)
+    m.board.close()
+    m.board = Board(w, 'bert', rows=50, cols=160)
+    m.board.wait(words)
+    time.sleep(2)
+    once('and for a board that opens later')
+
+    m.says('please ask:silent')
+    m.board.wait('NOT APPROVED')
+    w.check('◆ not approved' in m.shown() and 'Go on in a terminal' in m.shown(), 'a turn that ended with the refusal waits for a word', m.shown())
+    m.says('go another way')
+    until('the card to go', lambda: 'NOT APPROVED' not in m.shown(), 15)
+    w.check(not m.answers(), 'nothing was answered for the person', m.answers())
+
+
 def off(w):
     """With the experiment off, Edit has no such row."""
     m = Member(w)
@@ -405,4 +486,4 @@ if __name__ == '__main__':
     main({'there-and-back': there_and_back('tmux'), 'there-and-back-pty': there_and_back('pty'), 'approve': approve, 'refuse': refuse,
           'choose': choose, 'long': long, 'elsewhere': elsewhere, 'way-out': way_out, 'options': options, 'fails': fails, 'untrusted': untrusted,
           'stop': stop, 'lost': lost, 'limit': limit, 'signed-out': signed_out, 'unknown': unknown, 'command': command, 'crash': crash,
-          'chat': lambda w: chat(w, True), 'chat-no-hooks': lambda w: chat(w, False), 'off': off}, __doc__)
+          'chat': lambda w: chat(w, True), 'chat-no-hooks': lambda w: chat(w, False), 'from-shell': from_shell, 'approver': approver, 'reviewed': reviewed, 'off': off}, __doc__)

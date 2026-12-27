@@ -81,9 +81,12 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 		}
 	}
 	model := tui.StyledSpan(" "+singleLine(modelText), look.role(clistyle.RoleAccent))
-	driver := tui.RawSpan("")
+	driver, reviewer := tui.RawSpan(""), tui.RawSpan("")
 	if a.chatOnly(target.Identity) {
 		driver = tui.StyledSpan(" · chat only", look.role(clistyle.RoleWaiting))
+		if said := a.said.members[target.Identity]; said != nil && said.reviewer != "" {
+			reviewer = tui.StyledSpan(" · "+reviewerWord(said.reviewer), look.role(clistyle.RoleWaiting))
+		}
 	} else if hasHost {
 		label := host
 		if pane, ok := Str(Path(row, "pane", "target")); ok && pane != "" {
@@ -99,14 +102,25 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 		}
 		return chipGap + tag.Width()
 	}
-	left := namePad + clistyle.DisplayWidth(name) + scope.Width() + tagWidth() + chipGap + chip.Width() + model.Width() + driver.Width()
-	for _, optional := range []*tui.Span{&driver, &scope} {
-		if left+sideGap+controls.width() > width {
-			left -= optional.Width()
-			*optional = tui.RawSpan("")
+	left := namePad + clistyle.DisplayWidth(name) + scope.Width() + tagWidth() + chipGap + chip.Width() + model.Width() + driver.Width() + reviewer.Width()
+	drop := func(optionals ...*tui.Span) {
+		for _, optional := range optionals {
+			if left+sideGap+controls.width() > width {
+				left -= optional.Width()
+				*optional = tui.RawSpan("")
+			}
 		}
 	}
+	if reviewer.Content == "" {
+		drop(&driver, &scope)
+	} else {
+		// The list has the squad and the model too, but not who approves.
+		drop(&scope, &model)
+	}
 	for left+sideGap+controls.width() > width && controls.shorten() {
+	}
+	if reviewer.Content != "" {
+		drop(&driver, &reviewer)
 	}
 	if left+sideGap+controls.width() > width {
 		left -= model.Width()
@@ -122,7 +136,7 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 		leftWidth = max(width-(right+sideGap), 0)
 	}
 	chipWidth := min(chip.Width(), max(leftWidth-(namePad+1+chipGap), 0))
-	nameWidth := max(leftWidth-(namePad+scope.Width()+tagWidth()+chipGap+chipWidth+model.Width()+driver.Width()), 0)
+	nameWidth := max(leftWidth-(namePad+scope.Width()+tagWidth()+chipGap+chipWidth+model.Width()+driver.Width()+reviewer.Width()), 0)
 	name = strings.TrimRight(fit(name, nameWidth), " ")
 	chip = tui.StyledSpan(fit(chip.Content, chipWidth), chipStyle)
 	separator := ""
@@ -139,7 +153,7 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 	tui.PaintLeft(buffer, tui.NewRect(area.X, y, uint16(leftWidth), 1), tui.LineFromSpans(lead,
 		tui.StyledSpan(name, look.role(clistyle.RoleText).WithModifier(tui.ModifierBold)),
 		scope, tui.RawSpan(strings.Repeat(" ", max(0, tagWidth()-tag.Width()))), tag, tui.RawSpan("  "), chip, model,
-		tui.StyledSpan(separator, look.role(clistyle.RoleDim)), driver))
+		tui.StyledSpan(separator, look.role(clistyle.RoleDim)), driver, reviewer))
 	if right > 0 {
 		a.paintMemberControls(buffer, tui.NewRect(area.Right()-uint16(right), y, uint16(right), 1), controls, target)
 	}
