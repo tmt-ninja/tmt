@@ -2,6 +2,7 @@ package sharehost
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -23,6 +24,8 @@ var (
 	ErrToken = errors.New("no Cloudflare token and account are given")
 	// ErrMissing reports that the token finds no Worker of this name.
 	ErrMissing = errors.New("the Worker is not there")
+	// ErrUnreadable reports that nobody can say what the Worker holds.
+	ErrUnreadable = errors.New("what is in the Worker could not be read")
 )
 
 // Failed is a Wrangler that ended with an error.
@@ -103,18 +106,72 @@ func (w Wrangler) Check(ctx context.Context, dir string, s Site, secrets map[str
 	return size(out), errors.Join(err, done())
 }
 
-// Reaches reports whether there is a token, and whether it finds the Worker. It
-// is a person who makes the Worker: nothing here can take another one's place.
-func (w Wrangler) Reaches(ctx context.Context, dir string, s Site) error {
+// Standing is what a Worker holds before something is put there.
+type Standing struct {
+	// Served is a share service that some computer gave its key, and Registration
+	// that computer's number. Closed is one that was shut down.
+	Served, Closed bool
+	Registration   uint64
+	Since          string // when it was put there
+}
+
+// Standing reports what the Worker holds, or that there is no token or no Worker.
+// It is a person who makes the Worker. What cannot be read is an error, never an
+// empty Worker.
+func (w Wrangler) Standing(ctx context.Context, dir string, s Site) (now Standing, err error) {
 	// A login of Wrangler opens the whole account, so it does not take their place.
 	if os.Getenv("CLOUDFLARE_API_TOKEN") == "" || os.Getenv("CLOUDFLARE_ACCOUNT_ID") == "" {
-		return ErrToken
+		return now, ErrToken
 	}
-	_, err := w.Run(ctx, dir, "deployments", "list", "--name", s.Worker(), "--json")
+	read := func(into any, args ...string) error {
+		out, err := w.Run(ctx, dir, append(args, "--name", s.Worker(), "--json")...)
+		if err == nil && json.Unmarshal(out, into) != nil {
+			err = ErrUnreadable
+		}
+		return err
+	}
+	var latest struct {
+		Created  string `json:"created_on"`
+		Versions []struct {
+			ID string `json:"version_id"`
+		}
+	}
+	err = read(&latest, "deployments", "status")
 	if failed := (*Failed)(nil); errors.As(err, &failed) && notThere.MatchString(failed.Text) {
-		return ErrMissing // This Worker does not exist on your account.
+		return now, ErrMissing // This Worker does not exist on your account.
 	}
-	return err
+	// Only one version is ever put there, for all requests.
+	if err == nil && (len(latest.Versions) != 1 || latest.Versions[0].ID == "") {
+		err = ErrUnreadable
+	}
+	if err != nil {
+		return now, err
+	}
+	var version struct {
+		Resources struct {
+			Bindings *[]struct{ Type, Name, Text string }
+		}
+	}
+	if err = read(&version, "versions", "view", latest.Versions[0].ID); err != nil {
+		return now, err
+	}
+	if version.Resources.Bindings == nil {
+		return now, ErrUnreadable
+	}
+	now.Since = latest.Created
+	for _, b := range *version.Resources.Bindings {
+		switch b.Name {
+		case "OWNER_SHA256":
+			now.Served = true
+		case "CLOSED":
+			now.Closed = b.Text == "true"
+		case "REGISTRATION":
+			if now.Registration, err = strconv.ParseUint(b.Text, 10, 64); err != nil {
+				return now, ErrUnreadable
+			}
+		}
+	}
+	return now, nil
 }
 
 // Deploy puts the program into the Worker. Cloudflare keeps the secrets that it does not name.

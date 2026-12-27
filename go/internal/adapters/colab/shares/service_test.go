@@ -83,10 +83,10 @@ func TestAPageGoesOutWithItsFilesAndHashesOnly(t *testing.T) {
 			t.Fatal(sent)
 		}
 	}
-	if u, _ := p.URL(w, p.Addresses[0]); u != w.Address+"/"+remotePage+"#"+p.Addresses[0].Secret {
+	if u := p.URL(w, p.Addresses[0]); u != w.Address+"/"+remotePage+"#"+p.Addresses[0].Secret {
 		t.Fatal(u)
 	}
-	if u, bearer := p.URL(w, p.Addresses[1]); bearer != "" || u != w.Address+"/mcp/"+remotePage+"/"+p.Addresses[1].Secret {
+	if u := p.URL(w, p.Addresses[1]); u != w.Address+"/mcp/"+remotePage+"/"+p.Addresses[1].Secret {
 		t.Fatal(u)
 	}
 }
