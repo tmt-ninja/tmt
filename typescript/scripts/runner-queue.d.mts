@@ -8,6 +8,5 @@ export function startCommand(
 export function giveWay(
   workflow: string,
   branch: string | undefined,
-  api: (route: string) => any,
-  now: number
-): { busy: boolean; message: string };
+  ports: { api: (route: string) => any; cancel: () => void; now: number }
+): { cancelled: boolean; message: string };

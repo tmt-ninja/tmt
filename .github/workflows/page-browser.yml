@@ -31,10 +31,44 @@ on:
 permissions: {}
 
 jobs:
+  # An experiment is a run started by hand on a side branch. Only it asks for the runner queue.
+  # GitHub skips every job behind a skipped one, unless its condition names a status function:
+  # so each job below has `!cancelled()` and names the results it depends on.
+  give-way:
+    name: Give way when runners are busy
+    if: github.event_name == 'workflow_dispatch' && !inputs.release_cut && !inputs.ignore_queue && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # To cancel this run: cancelled is neither passed nor failed.
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-toolchain
+        with:
+          node-version: 26.15.1
+      - name: Read the runner queue and cancel this run when it is too long
+        id: queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node typescript/scripts/runner-queue.mjs give-way page-browser.yml
+      - name: Runners are busy, so this run ends before any test
+        if: steps.queue.outputs.cancelled == 'true'
+        run: |
+          # The cancellation stops this step.
+          sleep 60
+          message='GitHub accepted the cancellation but did not end this run, so its tests run after all.'
+          echo "::warning title=Not cancelled::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+
   changes:
     name: Select affected Pages browser checks
+    needs: give-way
     # Adding the acceptance label reads the selection too, so a selected head never runs twice.
-    if: github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance')
+    if: github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance') && !cancelled()
     concurrency:
       group: colab-browser-changes-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && '-label' || '' }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -42,11 +76,6 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      # Only the step that ends an experiment run uses it.
-      actions: write
-    env:
-      # A run started by hand on a side branch. Release cuts, main and pull requests never give way.
-      EXPERIMENT: ${{ github.event_name == 'workflow_dispatch' && !inputs.release_cut && github.ref != 'refs/heads/main' && !inputs.ignore_queue }}
     outputs:
       colab_harness: ${{ steps.scope.outputs.colab_harness || 'false' }}
       colab_app: ${{ steps.scope.outputs.colab_app || 'false' }}
@@ -70,29 +99,6 @@ jobs:
             base=$(gh api "repos/$GITHUB_REPOSITORY/compare/$CUT...$GITHUB_SHA" --jq '.merge_base_commit.sha')
             test "$base" = "$CUT"
           fi
-      - if: env.EXPERIMENT == 'true'
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - if: env.EXPERIMENT == 'true'
-        uses: ./.github/actions/setup-node-toolchain
-        with:
-          node-version: 26.15.1
-      - name: Read the runner queue for an experiment run
-        if: env.EXPERIMENT == 'true'
-        id: queue
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node typescript/scripts/runner-queue.mjs give-way page-browser.yml
-      # Every other job needs this one. Cancelled is neither passed nor failed; the step above said why.
-      - name: Runners are busy, so end this run before any test
-        if: steps.queue.outputs.busy == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # The cancellation stops this step while it waits.
-          if gh api --silent -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"; then sleep 60; fi
-          echo "::warning title=Not cancelled::GitHub did not cancel this run, so its tests run after all."
       - if: github.event_name == 'pull_request'
         uses: actions/checkout@v4
         with:
@@ -135,7 +141,7 @@ jobs:
     concurrency:
       group: colab-browser-interop-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    if: github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || (github.event.action != 'labeled' && needs.changes.outputs.colab_harness == 'true')
+    if: (github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || (github.event.action != 'labeled' && needs.changes.outputs.colab_harness == 'true')) && needs.changes.result == 'success' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -255,8 +261,7 @@ jobs:
 
   colab-webkit-macos:
     name: Pages WebKit conformance (macOS)
-    # Waits only so that an experiment run can end before it starts.
-    needs: changes
+    needs: give-way
     if: (github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)) && !cancelled()
     concurrency:
       group: colab-browser-webkit-macos-${{ github.ref }}
@@ -321,7 +326,7 @@ jobs:
       group: colab-browser-app-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}-${{ matrix.shard }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     # One of the two crons fires each day, so every day runs all shards on main.
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (!inputs.release_cut || inputs.component_specs)) || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')
+    if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (!inputs.release_cut || inputs.component_specs)) || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')) && needs.changes.result == 'success' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Whole files are balanced by measured duration (#3618), using the acceptance helper.
@@ -668,8 +673,8 @@ jobs:
 
   colab-stress:
     name: Pages nightly real-binary stress (Chromium)
-    needs: colab-binaries
-    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    needs: [changes, colab-binaries]
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && needs.changes.result == 'success' && needs.colab-binaries.result == 'success' && !cancelled()
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

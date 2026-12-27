@@ -1018,8 +1018,9 @@ const COLAB_DERIVED_ROOTS = [
   'typescript/test',
 ];
 const COLAB_WORKFLOW = '.github/workflows/page-browser.yml';
-// The selector's own job: its result is the selection, which ci-scope.test.ts proves.
-const COLAB_SELECTOR_JOBS = new Set(['changes']);
+// Jobs that run no browser check: the selector, whose result ci-scope.test.ts proves, and the one
+// that asks for the runner queue (runner-queue.test.ts).
+const COLAB_SELECTOR_JOBS = new Set(['give-way', 'changes']);
 // Pages sources whose relative reads outside their extension are shared inputs (served.spec.ts
 // imports typescript/test/support/executable-fixture.mjs, for example).
 const COLAB_SOURCE_ROOTS = [

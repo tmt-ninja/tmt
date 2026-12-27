@@ -6516,7 +6516,7 @@ describe('required CI gate', () => {
       expect(body).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
     }
     expect(job('changes')).toContain(
-      "if: github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance')"
+      "if: github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance') && !cancelled()\n"
     );
     // A label run reads the selection in its own group, never cancelling the head's own run.
     expect(job('changes')).toContain("${{ github.event.action == 'labeled' && '-label' || '' }}");
@@ -6526,16 +6526,18 @@ describe('required CI gate', () => {
     expect(app).toMatch(/^ {4}concurrency:\n {6}group: colab-browser-app-/m);
     expect(app).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
     expect(app).toContain(
-      "if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (!inputs.release_cut || inputs.component_specs)) || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')"
+      "if: (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (!inputs.release_cut || inputs.component_specs)) || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')) && needs.changes.result == 'success' && !cancelled()\n"
     );
     // The component specs run every day, on demand and for selected PRs, never for an alpha cut.
     const runsApp = new Function(
       'github',
       'inputs',
       'needs',
-      `return (${app.match(/^ {4}if: (.+)$/m)![1]})`
+      `const cancelled = () => false; return (${app.match(/^ {4}if: (.+)$/m)![1]})`
     ) as (github: object, inputs: object, needs: object) => boolean;
-    const selected = (value: string) => ({ changes: { outputs: { colab_app: value } } });
+    const selected = (value: string) => ({
+      changes: { result: 'success', outputs: { colab_app: value } },
+    });
     const dispatch = { event_name: 'workflow_dispatch', event: {} };
     const cut = { release_cut: 'a'.repeat(40) };
     for (const schedule of ['23 5 * * 1', '37 2 * * 0,2-6'])
@@ -6578,7 +6580,7 @@ describe('required CI gate', () => {
     expect(app).not.toContain('cargo');
     expect(workflow).toContain('ci-scope.mjs "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"');
     expect(workflow).toContain(
-      "if: github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || (github.event.action != 'labeled' && needs.changes.outputs.colab_harness == 'true')"
+      "if: (github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || (github.event.action != 'labeled' && needs.changes.outputs.colab_harness == 'true')) && needs.changes.result == 'success' && !cancelled()\n"
     );
     expect(workflow).toContain('test:browser --engines chromium 2>&1 | tee');
     expect(workflow).toContain('shell: bash');
@@ -6618,8 +6620,8 @@ describe('required CI gate', () => {
     const macos = job('colab-webkit-macos');
     expect(macos).toContain('runs-on: macos-latest');
     expect(macos).not.toContain('COLAB_EXPECT_REFUSED_ENGINES');
-    // It waits for the job that can end an experiment run (runner-queue.test.ts), not for its result.
-    expect(macos).toContain('\n    needs: changes\n');
+    // Only the job that can end an experiment run comes before it (runner-queue.test.ts).
+    expect(macos).toContain('\n    needs: give-way\n');
     expect(macos).toContain('permissions:\n      contents: read');
     expect(macos).toContain('playwright install webkit');
     expect(macos).toContain('test:browser --engines webkit 2>&1 | tee');
@@ -6896,9 +6898,9 @@ describe('required CI gate', () => {
     expect(workflow).toContain("cron: '37 2 * * 0,2-6'");
     expect(binaries).toContain("github.event_name == 'schedule' ||");
     expect(stress).toContain(
-      "if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'"
+      "if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && needs.changes.result == 'success' && needs.colab-binaries.result == 'success' && !cancelled()\n"
     );
-    expect(stress).toContain('needs: colab-binaries');
+    expect(stress).toContain('needs: [changes, colab-binaries]');
     expect(stress).toContain('permissions:\n      contents: read');
     expect(stress).toContain('- *download-colab-binaries\n      - *place-colab-binaries');
     expect(stress).toContain(
