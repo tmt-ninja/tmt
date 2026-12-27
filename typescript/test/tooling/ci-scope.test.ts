@@ -2204,10 +2204,7 @@ describe('component map', () => {
   });
 
   it('rejects skipping Unit tests for a scoped component whose sources tooling tests read', () => {
-    // Code quality runs these on every pull request; Unit tests runs the rest.
-    const qualityCommand = /vp test run ([^\n]+)/.exec(
-      readFileSync(path.join(repository, '.github/workflows/ci.yml'), 'utf8')
-    )![1];
+    const qualityCommand = qualityTests('none');
     const tooling = tracked().filter(
       (file) =>
         /^typescript\/test\/tooling\/[^/]+\.ts$/.test(file) &&
@@ -2287,12 +2284,11 @@ describe('component map', () => {
     ).toEqual([]);
   });
 
-  it('keeps the tooling tests, which the Ops scope skips, from reading Ops sources', () => {
+  it('requires the tooling tests that read Ops sources even without Unit tests', () => {
     const files = tracked().filter((file) =>
       /^typescript\/test\/(tooling|support)\/[^/]+\.ts$/.test(file)
     );
-    // Code quality runs these on every pull request, so skipping Unit tests does not skip
-    // them: they check inputs that Ops-only changes can also change.
+    // Ops selects Unit today. Even if it stops doing so, these readers must still run.
     const alwaysRun = [
       'typescript/test/tooling/markdown-links.test.ts',
       'typescript/test/tooling/ci-scope.test.ts',
@@ -2303,12 +2299,9 @@ describe('component map', () => {
       'typescript/test/tooling/release-version-injection.test.ts',
       'typescript/test/tooling/release-workflow.test.ts',
     ];
-    const qualityCommand = /vp test run ([^\n]+)/.exec(
-      readFileSync(path.join(repository, '.github/workflows/ci.yml'), 'utf8')
-    )?.[1];
-    for (const file of alwaysRun) {
-      expect(qualityCommand, file).toContain(file.replace('typescript/', ''));
-    }
+    const fallback = qualityTests('ops', { SCOPED_UNIT: 'false' });
+    for (const file of alwaysRun)
+      expect(fallback, file).toContain(file.slice('typescript/'.length));
     const readers = files.filter(
       (file) =>
         !alwaysRun.includes(file) &&
@@ -2711,26 +2704,141 @@ it('keeps Go Pages chrome inputs in full verification', () => {
     );
 });
 
-it('runs every rule that reads files without a job of their own in Code quality (#9389)', () => {
-  const read = (file: string) => readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
-  const quality = read('.github/workflows/ci.yml')
+// Record the three workflow scripts' arguments without starting another suite.
+function qualityTests(scope: string, overrides: Record<string, string> = {}) {
+  const quality = readFileSync(
+    new URL('../../../.github/workflows/ci.yml', import.meta.url),
+    'utf8'
+  )
     .split('\n  code-quality:\n')[1]
     .split(/\n {2}[a-z0-9-]+:\n/)[0];
-  // The job itself runs whatever the change selects.
   expect(quality.split('    steps:\n')[0]).not.toContain('native_scope');
-  const step = quality.split('      - name: ').find((text) => text.startsWith('Check the rules'))!;
-  expect(step).not.toMatch(/^ +(?:if|continue-on-error):/m);
-  for (const [name, input] of [
-    ['architecture', 'extensions/tmt-colab/typescript/app/src/reader.ts'],
+  const steps = quality
+    .split('      - name: ')
+    .filter((step) =>
+      /^(Run code quality checks|Check the rules|Verify isolated browser presentation leaf)/.test(
+        step
+      )
+    );
+  expect(steps).toHaveLength(3);
+  for (const step of steps) expect(step).not.toMatch(/^ +(?:if|continue-on-error):/m);
+  expect(steps[0]).toContain('id: rules');
+  for (const step of steps.slice(1))
+    expect(step).toContain('UNIT_COVERAGE: ${{ steps.rules.outputs.unit_coverage }}');
+  const [checks, rules, leaf] = steps.map((step) => step.split('run: |')[1]);
+  const directory = mkdtempSync(path.join(tmpdir(), 'tmt-quality-'));
+  try {
+    const result = spawnSync(
+      'bash',
+      [
+        '-ec',
+        `
+    pnpm() {
+      if [[ "$*" == check:tooling ]]; then return; fi
+      if [[ "$1 $2" == '--filter @tmt/browser-ui' ]]; then
+        printf '%s\\n' "$*"
+        return
+      fi
+      [[ "$1 $2 $3 $4 $5 $6" == 'exec vp test run --config vitest.config.ts' ]]
+      shift 6
+      printf '%s\\n' "$@"
+    }
+    (${checks})
+    UNIT_COVERAGE=
+    if [[ -f "$GITHUB_OUTPUT" ]] && grep -qx 'unit_coverage=true' "$GITHUB_OUTPUT"; then UNIT_COVERAGE=true; fi
+    (${rules})
+    ${leaf}
+  `,
+      ],
+      {
+        encoding: 'utf8',
+        env: {
+          SELECTION: 'success',
+          GITHUB_OUTPUT: path.join(directory, 'output'),
+          VERIFY: 'true',
+          SCOPE: scope,
+          SCOPED_UNIT: String(scopedChecks(scope).unitTests),
+          REUSED: '',
+          ...overrides,
+        },
+      }
+    );
+    expect(result.status, result.stderr).toBe(0);
+    const args = result.stdout.trim().split('\n');
+    const browser = [
+      '--filter @tmt/browser-ui install --frozen-lockfile --ignore-scripts',
+      '--filter @tmt/browser-ui --fail-if-no-match check',
+      '--filter @tmt/browser-ui --fail-if-no-match test',
+    ];
+    expect(args.filter((arg) => arg.startsWith('--filter'))).toEqual(browser);
+    const guard = args.indexOf('test/tooling/browser-ui-boundary.test.ts');
+    if (guard >= 0) expect(guard).toBeGreaterThan(args.indexOf(browser[2]));
+    return args.filter((arg) => !arg.startsWith('--filter')).sort();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+it('runs every rule that reads files without a job of their own in Code quality (#9389)', () => {
+  const read = (file: string) => readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
+  const step = read('.github/workflows/ci.yml')
+    .split('      - name: Run code quality checks')[1]
+    .split('      - name: ')[0];
+  for (const [name, source] of Object.entries({
+    SELECTION: 'result',
+    VERIFY: 'outputs.verify',
+    SCOPE: 'outputs.native_scope',
+    SCOPED_UNIT: 'outputs.scoped_unit_tests',
+    REUSED: 'outputs.reused',
+  })) {
+    expect(step).toContain(name + ': ${{ needs.changes.' + source + ' }}');
+  }
+  const guards = [
     ['colab-acceptance-shards', 'extensions/tmt-colab/typescript/app/acceptance/ask.spec.ts'],
     ['fill-tool-cache', '.github/workflows/site.yml'],
     ['go-toolchain-pin', '.github/workflows/browser-addon.yml'],
     ['repository-layout', 'extensions/tmt-colab/qa/cases.md'],
     ['tmux-server-boundary', 'extensions/tmt-colab/scripts/generate-renderer-style.mjs'],
     ['xcrun-warmup', '.github/workflows/site.yml'],
+  ];
+  const paired = [
+    'ci-scope',
+    'release-cut-live',
+    'release-workflow',
+    'architecture',
+    'browser-ui-boundary',
+  ];
+  const paths = (names: string[]) => names.map((name) => `test/tooling/${name}.test.ts`);
+  const complete = qualityTests('none');
+  for (const file of paths([...guards.map(([name]) => name), ...paired])) {
+    expect(complete, file).toContain(file);
+  }
+  const always = complete.filter((file) => !paths(paired).includes(file));
+  expect(complete.length - always.length).toBe(paired.length);
+  for (const input of [
+    ...guards.map(([, input]) => input),
+    'extensions/tmt-colab/typescript/app/src/reader.ts',
+    'README.md',
   ]) {
     expect(selectNativeScope([input]), input).toBe('none');
-    expect(step.split(/\s+/), name).toContain(`test/tooling/${name}.test.ts`);
+  }
+  for (const scope of ['full', 'tooling', 'ops', 'queue-release']) {
+    expect(qualityTests(scope), scope).toEqual(always);
+  }
+  for (const scope of ['tooling', 'ops', 'queue-release']) {
+    expect(qualityTests(scope, { SCOPED_UNIT: 'false' })).toEqual(complete);
+  }
+  for (const scope of ['queue', '', 'unknown']) expect(qualityTests(scope)).toEqual(complete);
+  const fallbacks: Record<string, string>[] = [
+    { VERIFY: 'false' },
+    { SELECTION: 'failure' },
+    { REUSED: '|unit-release|' },
+    { REUSED: '|unit-tooling|' },
+    { REUSED: '|native-runtime-build|' },
+    { SCOPED_UNIT: '' },
+  ];
+  for (const overrides of fallbacks) {
+    expect(qualityTests('full', overrides)).toEqual(complete);
   }
   // The layout test runs the check, and qa.py reads Pages’ list by a path joined from parts.
   expect(read('typescript/test/tooling/repository-layout.test.ts')).toContain(

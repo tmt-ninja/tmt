@@ -110,9 +110,14 @@ CI scope, ownership, binary consumption and version inheritance are separate con
   and unknown contract paths retain full scope.
 - Remote pairing requires explicit passes for both interop directions.
 
-The required `Unit tests` context collects three Vitest projects from two workers. Retained
-tooling uses three Vitest workers on the four-vCPU CI runner to leave room for
-child processes. Local runs keep two. The second worker runs
+The required `Unit tests` context collects three Vitest projects from two jobs. On a fresh
+full, tooling, Ops or queue-release run with both jobs selected, Code quality leaves
+`ci-scope`, `architecture`, `release-workflow`, `release-cut-live` and `browser-ui-boundary`
+to Unit tests. With partial, reused or uncertain selection it runs all five itself.
+Both jobs install the locked browser leaf before its import guard. Code quality always
+runs the leaf's own checks and tests.
+Retained tooling uses three Vitest workers on the four-vCPU CI runner to leave room for
+child processes. Local runs keep two. The second job runs
 `publication-gates-script` and `release-cut-live` with two Vitest workers, then installs zsh
 and exercises onboarding against the downloaded Linux executable. All three projects use one
 source-file inventory. The collector requires their successful results and a
