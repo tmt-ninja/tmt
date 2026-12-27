@@ -21,7 +21,7 @@ export const topicArchiveText = {
   cancel: 'Cancel',
   close: 'Close',
   unsaved:
-    'Your last change is not saved yet, so nothing was archived. Wait until it is saved, then try again.',
+    'A change you made on this page is not saved, so nothing was archived. Close this and save that change first: the page offers Retry. Then archive the topic.',
   notChecked: 'What is in the topic could not be read. Nothing was changed.',
   /** Nobody knows whether it was done. Asked again it says so, and does nothing twice. */
   unknown: 'The topic may not be archived yet. Try again to finish it.',

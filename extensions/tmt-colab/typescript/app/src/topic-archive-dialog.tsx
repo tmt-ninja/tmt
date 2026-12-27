@@ -13,24 +13,25 @@ type Stage =
   | { at: 'asking' | 'archiving'; moved: TopicMoved }
   /** `again` is what Try again does. */
   | { at: 'refused'; words: string; again?: 'check' | 'archive'; moved?: TopicMoved }
-  | { at: 'done'; words: string; back?: boolean };
+  | { at: 'done'; moved: TopicMoved; words: string; back?: boolean };
 
 /** Archive one topic (#9479): what goes, before the person confirms, and the notice after it with the
  * way back. ⌘Z does not bring it back, since what others wrote went with it. */
 export function TopicArchiving({
   pageId,
   topicId,
-  title,
+  title: drawn,
   archive,
-  settle,
+  stored,
   onClose,
 }: {
   pageId: string;
   topicId: string;
+  /** The title until the page has answered, which knows the one that is stored. */
   title: string;
   archive: TopicArchive;
-  /** Waits until what was typed here is stored. */
-  settle(): Promise<void>;
+  /** Waits for the saves of this tab: whether everything typed here is stored. */
+  stored(): Promise<boolean>;
   onClose(): void;
 }) {
   const [stage, setStage] = useState<Stage>({ at: 'checking' });
@@ -39,6 +40,14 @@ export function TopicArchiving({
   const close = useRef(onClose);
   close.current = onClose;
 
+  /** Asks only with everything typed here stored: the numbers and the title are of what is stored,
+   * and what is not would stay behind. */
+  const settled =
+    (ask: () => Promise<TopicAnswer>): (() => Promise<TopicAnswer | Stage>) =>
+    async () =>
+      (await stored().catch(() => false))
+        ? ask()
+        : { at: 'refused', words: t.unsaved, again: 'check' };
   /** One request at a time. Its answer is dropped when the page is gone. */
   async function run(
     ask: () => Promise<TopicAnswer | Stage>,
@@ -65,7 +74,7 @@ export function TopicArchiving({
   const check = () => {
     setStage({ at: 'checking' });
     return run(
-      () => archive.check(pageId, topicId),
+      settled(() => archive.check(pageId, topicId)),
       (moved) => ({ at: 'asking', moved }),
       'check',
     );
@@ -73,20 +82,13 @@ export function TopicArchiving({
   const confirm = (moved: TopicMoved) => {
     setStage({ at: 'archiving', moved });
     return run(
-      async () => {
-        try {
-          await settle();
-        } catch {
-          return { at: 'refused', words: t.unsaved, again: 'check' };
-        }
-        return archive.archive(pageId, topicId);
-      },
-      () => ({ at: 'done', words: t.done(title), back: true }),
+      settled(() => archive.archive(pageId, topicId)),
+      (done) => ({ at: 'done', moved: done, words: t.done(done.title), back: true }),
       'archive',
       moved,
     );
   };
-  const bringBack = async () => {
+  const bringBack = async (moved: TopicMoved) => {
     if (busy.current) return;
     busy.current = true;
     const answer = await archive.unarchive(pageId, topicId);
@@ -94,8 +96,8 @@ export function TopicArchiving({
     if (!live.current) return;
     setStage(
       'moved' in answer
-        ? { at: 'done', words: t.back(title) }
-        : { at: 'done', words: bringBackFailure(answer.refused), back: true },
+        ? { at: 'done', moved: answer.moved, words: t.back(answer.moved.title) }
+        : { at: 'done', moved, words: bringBackFailure(answer.refused), back: true },
     );
   };
 
@@ -122,7 +124,7 @@ export function TopicArchiving({
         <BlockToast
           shortcut=""
           undoLabel={t.bringBack}
-          onUndo={stage.back ? () => void bringBack() : undefined}
+          onUndo={stage.back ? () => void bringBack(stage.moved) : undefined}
         >
           {stage.words}
         </BlockToast>
@@ -134,7 +136,7 @@ export function TopicArchiving({
   return (
     <BrowserDialog
       open
-      title={t.title(title)}
+      title={t.title(moved?.title ?? drawn)}
       onDismiss={() => {
         if (!archiving) onClose();
       }}

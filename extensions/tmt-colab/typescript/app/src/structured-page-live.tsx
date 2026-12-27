@@ -140,7 +140,8 @@ export function LiveStructuredPage({
   /** A file card's Download: the page's confirmed download path. */
   onDownloadFile?(attachmentId: string): void;
   /** Give page actions the editor's flush-and-admit barrier. */
-  onSettle?(settle: (() => Promise<void>) | undefined): void;
+  /** Hands out the wait for the saves of this tab; it says whether all of it is stored. */
+  onSettle?(stored: (() => Promise<boolean>) | undefined): void;
   /** Gives the Files panel its way to change the page's files (#9447). */
   onFiles?(files: PageFiles | undefined): void;
   /** Other pages an @ can name, under the page list's authority (#6208). */
@@ -151,7 +152,7 @@ export function LiveStructuredPage({
   onCopyTopicReference?(id: string): void;
   onOpenTopic?(id: string): void;
   /** Asks whether to archive a topic; none where that cannot be done (#9479). */
-  onArchiveTopic?(id: string): void;
+  onArchiveTopic?(id: string, title: string): void;
   onAnnotateBlock?(text: string | undefined, block: HTMLElement, whole: boolean): void;
   onOpenAnnotation?(id: string): void;
   /** The page as this tab draws it, its own changes on their way included (#6687): what the page
@@ -392,6 +393,7 @@ export function LiveStructuredPage({
     typed,
     flush,
     settle,
+    stored,
     key,
     menu,
     pick,
@@ -577,9 +579,9 @@ export function LiveStructuredPage({
   }, [tree, onDrawn]);
   useEffect(() => () => onDrawn?.(undefined), [onDrawn]);
   useEffect(() => {
-    onSettle?.(settle);
+    onSettle?.(stored);
     return () => onSettle?.(undefined);
-  }, [onSettle, settle]);
+  }, [onSettle, stored]);
   useEffect(() => {
     onFiles?.(panelFiles);
     return () => onFiles?.(undefined);

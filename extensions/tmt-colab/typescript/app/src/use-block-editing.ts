@@ -783,7 +783,7 @@ export function useBlockEditing(
   /** Opens a topic of the page on its own. */
   openTopic?: (id: string) => void,
   /** Asks whether to archive a topic (#9479); none where that cannot be done. */
-  archiveTopic?: (id: string) => void,
+  archiveTopic?: (id: string, title: string) => void,
 ) {
   /** This tab's batches on their way: the page draws them at once and drops each when the page's
    * view shows it (`shownAt`: the view order of its commit), or when it was refused (#6249). A
@@ -794,6 +794,13 @@ export function useBlockEditing(
   /** The batches the serve refused for good, oldest first (#6220): the page no longer draws them,
    * and the status line says so and sends the oldest again on Retry. */
   const [refusals, setRefusals] = useState<readonly Refusal[]>([]);
+  /** The same, known before the page is drawn with them. */
+  const refusalsRef = useRef(refusals);
+  refusalsRef.current = refusals;
+  const refuse = useCallback((refusal: Refusal) => {
+    refusalsRef.current = [...refusalsRef.current, refusal];
+    setRefusals((now) => [...now, refusal]);
+  }, []);
   const [uploads, setUploads] = useState<ReadonlyMap<string, BlockUpload>>(new Map());
   const [failedFirstText, setFailedFirstText] = useState<string>();
   const batchKey = useRef(0);
@@ -920,6 +927,8 @@ export function useBlockEditing(
   sendRef.current = send;
   const heldRef = useRef(held);
   heldRef.current = held;
+  const blockedRef = useRef(blocked);
+  blockedRef.current = blocked;
   /** This tab's own gestures, for ⌘Z and Undo (`BlockHistory`). */
   const history = useRef(new BlockHistory());
   /** A pause in typing ends the run: the next typing is a step of its own (#6742). */
@@ -1363,10 +1372,7 @@ export function useBlockEditing(
             }
             // No editor holds the text any more, so the status line offers it.
             text.again = false;
-            setRefusals((now) => [
-              ...now,
-              refusalOf(key, [text.operation(text.text, text.base)], error),
-            ]);
+            refuse(refusalOf(key, [text.operation(text.text, text.base)], error));
           }
         },
       );
@@ -1381,7 +1387,7 @@ export function useBlockEditing(
               // A timed line (a delete's Undo) no longer tells the truth: the batch did not land.
               clearTimeout(toastTimer.current);
               setToast(undefined);
-              setRefusals((now) => [...now, refusal]);
+              refuse(refusal);
             } else noticeRef.current(refusal.message);
           }
           return false;
@@ -1390,7 +1396,7 @@ export function useBlockEditing(
       lastBatch.current = settled;
       return settled;
     },
-    [recovery, drawRest, owe],
+    [recovery, drawRest, owe, refuse],
   );
   /** The typing not sent yet, with the marks its new characters take from the text they were
    * typed into (as the editor draws them). It joins this tab's history as a typing run (#6742),
@@ -1511,6 +1517,39 @@ export function useBlockEditing(
       !closed.current &&
       (sync.current?.pending || owed.current.size || lastBatch.current !== last)
     );
+  }, [flush]);
+  /** Whether everything typed and changed here is stored, once what is on its way has its answer
+   * (#9479). A refusal that still waits for its Retry is a no, and so is a save that fails again, or
+   * a page that takes no edits any more. */
+  const stored = useCallback(async () => {
+    let failed = 0;
+    let counted;
+    while (!closed.current) {
+      flush();
+      const last = lastBatch.current;
+      const landed = await Promise.race([
+        last,
+        new Promise<undefined>((resolve) => setTimeout(resolve, TEXT_FLUSH_MS)),
+      ]);
+      if (blockedRef.current) return false;
+      if (landed === undefined) continue;
+      if (!landed && last !== counted) {
+        counted = last;
+        failed++;
+      }
+      // A refused text goes once more by itself, after the page is drawn without it.
+      await new Promise((resolve) => setTimeout(resolve));
+      if (refusalsRef.current.length || failed > 2) return false;
+      if (
+        !sync.current?.pending &&
+        !owed.current.size &&
+        !leaving.current.size &&
+        !onWay.current.size &&
+        lastBatch.current === last
+      )
+        return true;
+    }
+    return false;
   }, [flush]);
   const show = useCallback(
     (current: BlockTextSync, shown: Shown, follows = false) => {
@@ -2792,8 +2831,6 @@ export function useBlockEditing(
     toastTimer.current = setTimeout(() => setToast(undefined), TOAST_MS);
   }, []);
   noticeRef.current = notice;
-  const refusalsRef = useRef(refusals);
-  refusalsRef.current = refusals;
   /** Sends the oldest refused batch again, as a new turn of this tab's queue. */
   const retryRefused = useCallback(() => {
     const [first] = refusalsRef.current;
@@ -3603,7 +3640,8 @@ export function useBlockEditing(
       }
       if (action === 'comment') return;
       if (action === 'topic-archive') {
-        archiveTopic?.(id);
+        // The title as it is drawn: a new one may still be on its way.
+        archiveTopic?.(id, treeRef.current.get(id)?.text?.trim() ?? '');
         return;
       }
       if (action === 'earlier-text') {
@@ -4231,6 +4269,7 @@ export function useBlockEditing(
     typed,
     flush,
     settle,
+    stored,
     key,
     menu,
     pick,
