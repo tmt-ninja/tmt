@@ -14,7 +14,7 @@ import type {
   ComposerRecovery,
 } from './components/message-composer-edit.js';
 import type { RegisteredAgent } from './question-registry.js';
-import { ChatSendFailures } from './comment-send-failures.js';
+import { ChatSendFailures, useMessageSendFailures } from './comment-send-failures.js';
 import { CommentExchange, MessageEchoTurn, useMessageEcho } from './thread-panel.js';
 import {
   ChatReplySlots,
@@ -147,6 +147,7 @@ function ChatContents({
   const own = chats.find((thread) => thread.ref.writer === discussion?.deviceId);
   const legacy = useMemo(() => asks.filter((ask) => !ask.thread), [asks]);
   const [echoes, echoHost, held] = useMessageEcho(own?.comments ?? [], asks);
+  const failuresOf = useMessageSendFailures();
   const presentation = useActivityPresentation();
   const messageStates = presentation.messages;
   const visibleEchoes = useMemo(() => echoes.filter((echo) => !echo.awaitingRetention), [echoes]);
@@ -189,8 +190,13 @@ function ChatContents({
   for (const echo of echoes) {
     if (echo.failure) continue;
     const message = echo.message;
+    const failed = new Set(
+      message && failuresOf(message).map((failure) => recipientId(failure.recipient)),
+    );
     for (const recipient of echo.recipients) {
       const key = recipientId(recipient);
+      // Its failure is on the message already, while the others are still asked.
+      if (failed.has(key)) continue;
       const delivery = echo.deliveries.find((value) => recipientId(value.recipient) === key);
       // An intent without a state can appear between adoption and dispatch. A live echo still
       // owns Sending then. Once a state is admitted it owns presentation, including a reply

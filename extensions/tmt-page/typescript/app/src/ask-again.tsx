@@ -66,7 +66,12 @@ export function AskAgainAction({
     setBusy(true);
     setError(undefined);
     const captured = structuredClone({ input, recipient, retryOf });
-    const current = () => active.current && owner.current === binding && !disabled.current;
+    // Chat's recorded row replaces the row that was clicked. The request's owner keeps the click
+    // then, for as long as the same connection is in force.
+    const current = () =>
+      active.current
+        ? owner.current === binding && !disabled.current
+        : retry !== undefined && (!binding.current || binding.current() === binding);
     let keepBusy = false;
     // A click abandoned before Send (binding replaced or conversation blocked) is reported,
     // never dropped silently; nothing was sent, so the reader can ask again.

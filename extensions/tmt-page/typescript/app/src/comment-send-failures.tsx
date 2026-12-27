@@ -114,6 +114,16 @@ export function ThreadSendFailureProvider({
   );
 }
 
+/** The agents that one message did not reach. */
+export function useMessageSendFailures() {
+  const entries = useContext(ThreadSendFailureContext)?.entries;
+  return (message: MessageSendFailure['input']['context']['message']) =>
+    (entries ?? []).filter(
+      ({ input }) =>
+        input.context.message.writer === message.writer && input.context.message.id === message.id,
+    );
+}
+
 /** Retained pre-adoption/uncertain outcomes use the same explicit retry as annotations. */
 export function ChatSendFailures({
   message,
@@ -125,12 +135,10 @@ export function ChatSendFailures({
   blocked: boolean;
 }) {
   const owner = useContext(ThreadSendFailureContext);
+  const failuresOf = useMessageSendFailures();
   const chat = useContext(ConversationPresentation) === 'chat';
   if (!owner || !chat) return null;
-  const failures = owner.entries.filter(
-    ({ input }) =>
-      input.context.message.writer === message.writer && input.context.message.id === message.id,
-  );
+  const failures = failuresOf(message);
   if (!failures.length) return null;
   return (
     <div className="chat-send-failures">

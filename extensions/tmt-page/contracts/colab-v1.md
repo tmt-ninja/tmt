@@ -5792,6 +5792,8 @@ It refreshes the directory and matches the original machine/agent UUID pair; nam
 never reroute it. Local preparation rejection or explicit `adopted: false` retains
 the original capture in memory only. Chat keeps it with its message until successful
 replacement or close, including across a later Send. It does not survive reload.
+A retry pressed while the message still goes to other agents waits for them, then goes out once.
+Such an agent is no longer announced as Sending.
 A rejected directory lookup or
 preparation is a definite pre-send failure. Show the failed stage without exception
 text or credentials, with the original recipient's explicit retry on the Chat message. Missing adoption evidence or a thrown Send is uncertain.
