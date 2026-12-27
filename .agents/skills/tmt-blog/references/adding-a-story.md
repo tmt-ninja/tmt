@@ -11,7 +11,7 @@ six to a shelf, and the archive lists them all. You add one drawing and check tw
    writes the number, so its text there does not matter.
 3. Cut flat shapes from the palette in [drawing.md](drawing.md). No ids: drawings repeat on
    the page.
-4. The cart prints the post's `keyNumber`. A label up to 28 characters stays at full size and
+4. The cart prints the post's `keyNumber`. A label up to 27 characters stays at full size and
    one over 45 is left off; shorten it in `editorial.json`. For a drawn label, add
    `workshop/cart/<slug>.svg`, a group placed on the parcel front (from 68,305, 220 by 80).
 5. Draw the link card with the opening picture and title: `src/blog/share/<slug>.png`,
