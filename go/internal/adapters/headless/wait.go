@@ -83,6 +83,10 @@ func (r *runner) observe(e Event) {
 		r.last = reason{}
 		r.running = nil
 	case EventWork, EventTextPart, EventText:
+		// A tool finishing after a refusal is not new work.
+		if r.last.kind == "review" || r.last.kind == "reviewStopped" && (e.Kind != EventWork || e.State == "running") {
+			r.last = reason{}
+		}
 		if r.last.kind == "network" || r.last.kind == "retrying" {
 			r.last = reason{}
 		}
@@ -101,6 +105,10 @@ func (r *runner) observe(e Event) {
 			r.last = reason{"message", "Ended its turn: “" + cmp.Or(plain(e.Text), "Read the latest reply.") + "”", e.ID, e.AtMs}
 		}
 	case EventTurnEnded:
+		r.problems = slices.DeleteFunc(r.problems, func(v reason) bool { return v.kind == "review" })
+		if r.last.kind == "review" {
+			r.last = reason{}
+		}
 		r.running = nil
 		if at := r.problemIndex("thread"); at >= 0 && r.problems[at].kind == "input" {
 			r.problems = slices.Delete(r.problems, at, at+1)
@@ -108,7 +116,7 @@ func (r *runner) observe(e Event) {
 		// A generic final error can follow a specific retry notification.
 		if e.State == "failed" && (e.cause != "" && e.cause != "failed" || r.last.kind == "" || r.last.kind == "message" || r.last.kind == "plan" || r.last.kind == "retrying" || r.last.kind == "notice") {
 			r.last = reason{cmp.Or(e.cause, "failed"), cmp.Or(plain(e.Text), "The turn failed. Try again."), "", e.AtMs}
-		} else if e.State == "interrupted" || e.State == "done" && (r.last.kind == "network" || r.last.kind == "retrying") {
+		} else if e.State == "interrupted" && r.last.kind != "reviewStopped" || e.State == "done" && (r.last.kind == "network" || r.last.kind == "retrying") {
 			r.last = reason{}
 		}
 		if r.last.kind == "network" {
@@ -118,6 +126,20 @@ func (r *runner) observe(e Event) {
 			r.last.line = "The turn failed: " + plain(e.Text)
 		}
 	case EventNotice:
+		if r.last.kind == "reviewStopped" && e.ID == "" && e.cause == "notice" {
+			return
+		}
+		if e.cause == "reviewStopped" || e.cause == "resolved" && strings.HasPrefix(e.ID, "review/") {
+			r.notice(Event{ID: e.ID, cause: "resolved"})
+			if r.last.kind == "review" {
+				r.last = reason{}
+			}
+			if e.cause == "reviewStopped" {
+				e.ID = ""
+				r.notice(e)
+			}
+			return
+		}
 		r.notice(e)
 	}
 }
@@ -143,7 +165,9 @@ func (r *runner) wait() *Wait {
 		return &Wait{kind, line, q.OpenedMs, []string{"answer", "interrupt", "moveNow"}}
 	}
 	v := r.last
-	if len(r.running) > 0 {
+	if at := slices.IndexFunc(r.problems, func(p reason) bool { return p.kind == "review" }); at >= 0 {
+		v = r.problems[at]
+	} else if len(r.running) > 0 && v.kind != "reviewStopped" && v.kind != "review" {
 		v = r.running[0]
 		if time.Since(time.UnixMilli(int64(v.since))) >= 5*time.Minute {
 			v.line += " · If it waits for a key, continue in a terminal"

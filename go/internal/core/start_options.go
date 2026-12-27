@@ -31,6 +31,26 @@ type StartOptions struct {
 	Folder string `json:"folder,omitempty"`
 }
 
+// CodexReviewer accepts only the named reviewer setting, never an arbitrary configuration value.
+func CodexReviewer(value string) string {
+	key, raw, ok := strings.Cut(value, "=")
+	if !ok || strings.TrimSpace(key) != "approvals_reviewer" {
+		return ""
+	}
+	raw = strings.TrimSpace(raw)
+	if len(raw) >= 2 && (raw[0] == '"' || raw[0] == '\'') && raw[len(raw)-1] == raw[0] {
+		raw = raw[1 : len(raw)-1]
+	}
+	if ValidCodexReviewer(raw) {
+		return raw
+	}
+	return ""
+}
+
+func ValidCodexReviewer(name string) bool {
+	return name == "user" || name == "auto_review" || name == "guardian_subagent"
+}
+
 // Valid reports a record that TMT can have written.
 func (o StartOptions) Valid() bool {
 	if o.Unknown < 0 || o.Folder != "" && !path.IsAbs(o.Folder) || strings.ContainsRune(o.Folder, 0) {

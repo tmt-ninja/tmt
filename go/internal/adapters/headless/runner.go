@@ -88,7 +88,8 @@ type response struct {
 
 // Stream is what happened after a cursor, and how things stand now.
 type Stream struct {
-	Wait *Wait `json:"wait,omitempty"`
+	Reviewer string `json:"approvalsReviewer,omitempty"`
+	Wait     *Wait  `json:"wait,omitempty"`
 	// Run changes with each runner, whose cursors begin anew.
 	Run          string  `json:"run"`
 	Conversation string  `json:"conversation"`
@@ -110,6 +111,7 @@ type Question struct {
 
 // Member is the agent that a runner keeps, and for whom.
 type Member struct {
+	Reviewer     string
 	Root         home.Root
 	Pane         string
 	Agent        Agent // open already
@@ -478,7 +480,7 @@ func (r *runner) stream(ctx context.Context, after uint64, wait time.Duration) *
 	defer timer.Stop()
 	for {
 		r.mu.Lock()
-		stream := &Stream{Wait: r.wait(), Run: r.run, Conversation: r.Conversation, Working: r.inTurn(), Cursor: after,
+		stream := &Stream{Reviewer: r.Reviewer, Wait: r.wait(), Run: r.run, Conversation: r.Conversation, Working: r.inTurn(), Cursor: after,
 			Events: []Event{}, Questions: append([]Question{}, r.questions...)}
 		if after > r.cursor {
 			// A cursor of another runner: begin anew.
@@ -583,7 +585,7 @@ func (r *runner) do(ctx context.Context, asked request, peer int) response {
 	case asked.Do == "questions":
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		return response{Stream: &Stream{Wait: r.wait(), Run: r.run, Conversation: r.Conversation, Working: r.inTurn(), Cursor: r.cursor,
+		return response{Stream: &Stream{Reviewer: r.Reviewer, Wait: r.wait(), Run: r.run, Conversation: r.Conversation, Working: r.inTurn(), Cursor: r.cursor,
 			Events: []Event{}, Questions: append([]Question{}, r.questions...)}}
 	case asked.Do == "stream":
 		return response{Stream: r.stream(ctx, asked.After, time.Duration(min(asked.WaitMs, uint64(streamWait.Milliseconds())))*time.Millisecond)}

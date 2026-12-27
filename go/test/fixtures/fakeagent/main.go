@@ -31,17 +31,19 @@ import (
 
 // record is one line of the log a test reads.
 type record struct {
-	Kind    string `json:"kind"`
-	Name    string `json:"name"`
-	Pane    string `json:"pane"`
-	Session string `json:"session,omitempty"`
-	Resumed bool   `json:"resumed,omitempty"`
-	Model   string `json:"model,omitempty"`
-	Effort  string `json:"effort,omitempty"`
-	Prompt  string `json:"prompt,omitempty"`
+	Reviewer string `json:"reviewer,omitempty"`
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	Pane     string `json:"pane"`
+	Session  string `json:"session,omitempty"`
+	Resumed  bool   `json:"resumed,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Effort   string `json:"effort,omitempty"`
+	Prompt   string `json:"prompt,omitempty"`
 }
 
 type agent struct {
+	reviewer       string
 	name, dir, tmt string
 	session, model string
 	effort, prompt string
@@ -80,7 +82,7 @@ func (a *agent) is(name string) bool {
 }
 
 func (a *agent) log(kind, prompt string) error {
-	line, err := json.Marshal(record{Kind: kind, Name: a.name, Pane: os.Getenv("TMUX_PANE"), Session: a.session,
+	line, err := json.Marshal(record{Reviewer: a.reviewer, Kind: kind, Name: a.name, Pane: os.Getenv("TMUX_PANE"), Session: a.session,
 		Resumed: a.resumed, Model: a.model, Effort: a.effort, Prompt: prompt})
 	if err != nil {
 		return err
@@ -227,6 +229,9 @@ func (a *agent) arguments(args []string) {
 			value := next()
 			if strings.HasPrefix(value, "hooks=") {
 				a.codexHooks()
+			}
+			if reviewer, ok := strings.CutPrefix(value, "approvals_reviewer="); ok {
+				a.reviewer = strings.Trim(reviewer, `"`)
 			}
 			if effort, ok := strings.CutPrefix(value, "model_reasoning_effort="); ok {
 				a.effort = strings.Trim(effort, `"`)

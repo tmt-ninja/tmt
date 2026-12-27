@@ -173,7 +173,7 @@ func (t startOptionTable) sort(args []string) (found []startOption, rest []strin
 			}
 			key, _, _ := strings.Cut(setting, "=")
 			switch key = strings.TrimSpace(key); {
-			case slices.Contains(t.configKept, key):
+			case key == "approvals_reviewer" && core.CodexReviewer(setting) != "", slices.Contains(t.configKept, key):
 				option.kind = optionKept
 			case key == "model" || key == "model_reasoning_effort":
 				option.kind = optionPassing

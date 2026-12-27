@@ -173,21 +173,20 @@ func (f *fixture) received(method string) []map[string]any {
 	return found
 }
 
-// Every start names the folder, the sandbox, the policy and the person as the
-// one who approves, whatever Codex's own settings say.
+// Every start names the folder, sandbox, policy and reviewer.
 func TestCodexStartNamesWhatItMayDo(t *testing.T) {
 	for _, tc := range []struct {
-		name, settings string
-		start          Start
-		method         string
-		sandbox        string
-		approval       string
+		name, settings     string
+		start              Start
+		method             string
+		sandbox            string
+		approval, reviewer string
 	}{
-		{"nothing is set", `{}`, Start{}, "thread/start", "workspace-write", "on-request"},
+		{"nothing is set", `{}`, Start{}, "thread/start", "workspace-write", "on-request", "user"},
 		{"Codex's settings", `{"sandbox_mode":"read-only","approval_policy":"untrusted","approvals_reviewer":"auto_review"}`,
-			Start{}, "thread/start", "read-only", "untrusted"},
+			Start{}, "thread/start", "read-only", "untrusted", "auto_review"},
 		{"the member's options", `{"sandbox_mode":"danger-full-access","approval_policy":"never"}`,
-			Start{Sandbox: "read-only", Approval: "on-request", Conversation: "thread-9"}, "thread/resume", "read-only", "on-request"},
+			Start{Sandbox: "read-only", Approval: "on-request", Reviewer: "guardian_subagent", Conversation: "thread-9"}, "thread/resume", "read-only", "on-request", "guardian_subagent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t, "trusted")
@@ -207,7 +206,7 @@ func TestCodexStartNamesWhatItMayDo(t *testing.T) {
 			}
 			started := f.received(tc.method)
 			if len(started) != 1 || started[0]["cwd"] != f.folder || started[0]["sandbox"] != tc.sandbox ||
-				started[0]["approvalPolicy"] != tc.approval || started[0]["approvalsReviewer"] != "user" {
+				started[0]["approvalPolicy"] != tc.approval || started[0]["approvalsReviewer"] != tc.reviewer {
 				t.Fatalf("%s: %v", tc.method, started)
 			}
 		})
@@ -708,5 +707,85 @@ func TestInterruptedTurnShowsItsSurvivingCommand(t *testing.T) {
 	}
 	if !ended(t, pid) {
 		t.Fatal("warning cleared before the command ended")
+	}
+}
+
+func TestReviewerFromTrustedLayers(t *testing.T) {
+	for _, tc := range []struct{ source, own, want string }{
+		{"system", "", "guardian_subagent"}, {"mdm", "", "guardian_subagent"}, {"enterpriseManaged", "", "guardian_subagent"}, {"user", "", "guardian_subagent"}, {"project", "", "user"}, {"sessionFlags", "", "user"}, {"user", "user", "user"}, {"project", "auto_review", "auto_review"}, {"disabled", "", "user"},
+	} {
+		t.Run(tc.source+tc.own, func(t *testing.T) {
+			f := newFixture(t, "trusted")
+			source := tc.source
+			if source == "disabled" {
+				source = "user"
+			}
+			layer := map[string]any{"name": map[string]string{"type": source}, "config": map[string]string{"approvals_reviewer": "guardian_subagent"}}
+			if tc.source == "disabled" {
+				layer["disabledReason"] = "ignored"
+			}
+			cfg := map[string]any{"approvals_reviewer": "guardian_subagent", "layers": []any{layer, map[string]any{"name": map[string]string{"type": "user"}, "config": map[string]any{"projects": map[string]any{f.folder: map[string]string{"trust_level": "trusted"}}}}}}
+			body, _ := json.Marshal(cfg)
+			f.write("config.json", string(body))
+			if _, err := f.agent.Open(f.ctx, Start{Folder: f.folder, Reviewer: tc.own, Conversation: "thread-9"}); err != nil {
+				t.Fatal(err)
+			}
+			got := f.received("thread/resume")
+			if len(got) != 1 || got[0]["approvalsReviewer"] != tc.want || f.agent.reviewer != tc.want {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
+func TestCodexConfirmsTheReviewer(t *testing.T) {
+	for _, method := range []string{"thread/start", "thread/resume"} {
+		for _, tc := range []struct {
+			want, got string
+			ok        bool
+		}{
+			{"user", "", false}, {"user", "unknown", false}, {"user", "auto_review", false}, {"guardian_subagent", "user", false}, {"auto_review", "unknown", false},
+			{"auto_review", "guardian_subagent", true}, {"guardian_subagent", "auto_review", true},
+		} {
+			t.Run(method+"/"+tc.want+"/"+tc.got, func(t *testing.T) {
+				f := newFixture(t, "trusted")
+				f.write("reviewer", tc.got)
+				start := Start{Folder: f.folder, Reviewer: tc.want}
+				if method == "thread/resume" {
+					start.Conversation = "thread-9"
+				}
+				id, err := f.agent.Open(f.ctx, start)
+				if tc.ok {
+					if err != nil || id == "" || f.agent.Reviewer() != tc.got {
+						t.Fatal(id, err, f.agent.Reviewer())
+					}
+				} else if err == nil || !strings.Contains(err.Error(), "approval reviewer") || id != "" || f.agent.Reviewer() != "" || len(f.received("turn/start")) != 0 {
+					t.Fatalf("thread %q, %v", id, err)
+				}
+			})
+		}
+	}
+}
+
+func TestAutomaticReviewLeavesTheQuestionForThePerson(t *testing.T) {
+	for _, status := range []string{"denied", "timedOut", "aborted", "unknown"} {
+		t.Run(status, func(t *testing.T) {
+			f := newFixture(t, "trusted")
+			f.write("config.json", `{"approvals_reviewer":"auto_review","projects":{`+strconv.Quote(f.folder)+`:{"trust_level":"trusted"}}}`)
+			f.serve()
+			f.say("review "+status, false)
+			f.until(EventQuestionOpened)
+			s, err := ReadStream(f.ctx, f.root, testPane, 0, 0)
+			if err != nil || len(s.Questions) != 1 || s.Questions[0].Form.Kind != core.FormPermission {
+				t.Fatal(s, err)
+			}
+			if err := Interrupt(f.ctx, f.root, testPane); err != nil {
+				t.Fatal(err)
+			}
+			f.until(EventTurnEnded)
+			if replies := f.received(""); len(replies) != 0 {
+				t.Fatalf("answered the request: %v", replies)
+			}
+		})
 	}
 }

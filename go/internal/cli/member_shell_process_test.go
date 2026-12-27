@@ -20,15 +20,16 @@ import (
 )
 
 type terminalAnswer struct {
-	Ended      *struct{ Code, Signal *int }
-	Foreground string
-	Paused     bool
-	Running    []string
-	Reset      bool
-	Pane       string
-	Socket     string
-	Error      struct{ Code, Message, Fix string }
-	Seen       []string
+	ApprovalsReviewer string
+	Ended             *struct{ Code, Signal *int }
+	Foreground        string
+	Paused            bool
+	Running           []string
+	Reset             bool
+	Pane              string
+	Socket            string
+	Error             struct{ Code, Message, Fix string }
+	Seen              []string
 }
 
 func (w *restartWorld) api(operation string, input map[string]any) (answer terminalAnswer) {
