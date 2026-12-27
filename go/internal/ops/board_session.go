@@ -45,6 +45,22 @@ type BoardSession struct {
 	limits *limitSampler
 }
 
+// The host for focus can differ from the hosts with configurable keys.
+// A nested tmux or Herdr keeps its existing controls. Core verifies the
+// caller and the target again on every focus.
+func boardDriver() string {
+	driver := CurrentKeyDriver()
+	if driver == KeyHosted {
+		block, _ := invoke.LookupEnv("REX_BLOCK")
+		server, _ := invoke.LookupEnv("REX_SERVER")
+		pane, _ := invoke.LookupEnv("TMT_PTY_PANE")
+		if block != "" && server != "" && pane == "" {
+			return "rex"
+		}
+	}
+	return driver.Table()
+}
+
 // envDepth is Depth::from_env for the board's own terminal.
 func envDepth() clistyle.Depth {
 	if value, ok := invoke.LookupEnv("NO_COLOR"); ok && value != "" {
@@ -205,7 +221,7 @@ func (l *BoardLaunch) Configure(core *Core, startProgram func([]string) error) (
 		chart:        newUsageChart(),
 		scrolls:      scrollOffsets{},
 		follow:       true,
-		driver:       CurrentKeyDriver().Table(),
+		driver:       boardDriver(),
 		clipboard:    clipboard,
 		opener:       opener,
 		startProgram: startProgram,

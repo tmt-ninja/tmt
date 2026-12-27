@@ -77,7 +77,16 @@ are owned by the verification reference.
 `board_new_member.go` and `board_member_edit.go` handle New member and Edit.
 `board_host_launch.go` loads public templates and Config, prepares host argv
 and reads `drivers.models` for suggestions. `launch.go` validates and fills
-templates. `board_new_member_jobs.go` reloads
+templates. `board_hosts.go` shares the bounded `tmt host ls --json` read
+between Settings → Hosts and New member. A missing status leaves the host
+unknown. The form opens on the template read. An independent job fills in
+titles and sessions without changing the draft. A session placeholder offers
+a picker except on Herdr and the built-in host. Create rechecks external
+hosts and refuses a known stopped server. In Rex, `z` sends ordinary
+`tmt focus` for a Rex member. Other hosts use the standalone board's
+terminal view when available and the conversation otherwise. Core owns
+caller verification and refuses a target in another session.
+`board_new_member_jobs.go` reloads
 the inputs and rechecks the executable and frozen argv before launch.
 Host selection starts on `templates`'
 `callerHost` when eligible (only `null` means the built-in host), else the first eligible host;
@@ -731,7 +740,7 @@ screen model. `board_keys.go` encodes member keys with `tui.TerminalKeyBytes`.
 
 ### Member frame
 
-`z` on a built-in-host member (`App::jump_to_terminal`; a tmux member keeps the host jump), a
+`z` on a built-in-host member (`App::jump_to_terminal`), a
 clean built-in New member create, and Enter on a plain program open the frame
 (`App::open_member_frame`): the member's terminal fills the board under one TMT header row
 (`paint::frame`). `tab::Tab` (on `App`) holds the answer of `terminal.stream` per member

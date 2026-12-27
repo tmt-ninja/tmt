@@ -330,9 +330,46 @@ func (a *boardApp) loadMemberForm() {
 				owner.loadEditPreset(preset, problem)
 			}
 			a.finishedNewMemberLoad(loaded, err)
+			if err == nil && owner.edit == nil && owner.destination == destinationMember {
+				a.loadMemberHosts(owner, loaded)
+			}
 			a.checkPlace(owner)
 		}
 	})
+}
+
+// Host probes can outlast the template read. Offer the form immediately
+// and apply suggestions only to the draft that requested them.
+func (a *boardApp) loadMemberHosts(owner *newMemberForm, loaded *launchLoaded) {
+	a.jobs = append(a.jobs, AsideJob(func(core *Core) BoardEvent {
+		rows := readHostStatuses(core)
+		return BoardEvent{apply: func(a *boardApp) {
+			if a.newMember != owner || owner.loaded != loaded {
+				return
+			}
+			list := owner.list
+			if list == nil || list.slot != slotSession && list.slot != slotHost {
+				loaded.status = rows
+				return
+			}
+			// Keep the highlighted choice when new suggestions arrive, including
+			// a typed session at the end of the filtered list.
+			before := owner.rows()
+			loaded.status = rows
+			if list.row >= len(before) {
+				list.row = 0
+				return
+			}
+			value := before[list.row].value
+			list.row = 0
+			for i, choice := range owner.rows() {
+				if value == nil && choice.value == nil || value != nil && choice.value != nil && *value == *choice.value {
+					list.row = i
+					break
+				}
+			}
+		}}
+	}))
 }
 
 // finishedNewMemberLoad takes the host templates read for the open form.
@@ -420,7 +457,7 @@ func (c *newMemberForm) bodyLines() []string {
 			if r.host == builtInHost {
 				return []string{"Starting " + r.name + " in the built-in terminal…"}
 			}
-			return []string{"Starting " + r.name + " in " + hostLabel(r.host) + " / " + r.session + "…"}
+			return []string{"Starting " + r.name + " in " + c.loaded.label(r.host) + " / " + r.session + "…"}
 		}
 		return nil
 	case memberStageResult:
@@ -457,7 +494,7 @@ func (c *newMemberForm) moreSummary() string {
 		}
 		switch slot {
 		case slotHost:
-			shown, ok := c.draft.shown(slot)
+			shown, ok := c.draft.shown(slot, c.loaded)
 			if !ok {
 				shown = "choose host"
 			}
@@ -475,7 +512,7 @@ func (c *newMemberForm) moreSummary() string {
 				parts = append(parts, "temporary")
 			}
 		case slotEffort:
-			if effort, ok := c.draft.shown(slot); ok {
+			if effort, ok := c.draft.shown(slot, c.loaded); ok {
 				parts = append(parts, effort+" effort")
 			} else {
 				parts = append(parts, "default effort")
@@ -588,7 +625,7 @@ func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
 	title := "+ New agent"
 	switch c.stage {
 	case memberStageTemplate, memberStageSaving:
-		title = "Launch template · " + safe(hostLabel(c.draft.text(slotHost)))
+		title = "Launch template · " + safe(c.loaded.label(c.draft.text(slotHost)))
 	case memberStageHosts:
 		title = "Launch templates"
 	}
@@ -740,7 +777,7 @@ func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
 					c.hits.fields = append(c.hits.fields, memberHit{kind: "host", row: index, area: tui.NewRect(content.X, content.Y+uint16(index+2), content.Width, 1)})
 				}
 			}
-			paint(cursor+" "+hostLabel(host.Name)+" · "+source, index+2, role)
+			paint(cursor+" "+c.loaded.label(host.Name)+" · "+source, index+2, role)
 		}
 	case c.stage == memberStageTemplate:
 		_, source := c.selectedTemplate()
@@ -904,7 +941,7 @@ func (a *boardApp) paintMemberForm(buffer *tui.Buffer, c *newMemberForm, content
 
 			}
 		} else {
-			shown, ok := c.draft.shown(slot)
+			shown, ok := c.draft.shown(slot, c.loaded)
 			if !ok {
 				shown = providerDefault
 				if slot == slotHost {

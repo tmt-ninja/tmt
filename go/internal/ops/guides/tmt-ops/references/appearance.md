@@ -409,19 +409,30 @@ shows `tmt extension install remote` or `tmt remote serve`. Ops never
 installs, starts or pairs anything itself. `T` returns to Talk.
 An authored `overview`, `overview-view` or `overview-filter` binding gets a
 located retirement notice and is not applied.
-Default `z` jumps through the observed tmux binding only from a tmux invoker; on a
-built-in member it opens that member full screen instead, and Ctrl-g leads back. Herdr focus is unavailable. Standalone `z` opens the shared conversation and Esc returns.
+In Rex, `z` focuses the selected member in the same Rex session. For a member
+in another session, switch to that session in Rex. On a Rex board, `z` opens
+a tmux or built-in member’s terminal full screen. Ctrl-g leads back.
+For a Herdr member or another host without a terminal view, `z` opens the
+conversation. Inside tmux, `z` uses the tmux binding even when tmux runs
+inside Rex.
+Herdr focus is unavailable. Standalone `z` opens the shared conversation
+for members without a terminal view and Esc returns.
 The header names the target and effective action; custom bindings retain their
 actual argv. `z` is not tree navigation.
 New member shows Name, AI tool, Model, Effort, Host, Session, Squad and Keep
 (Saved/Temporary); Effort appears only when the tool's driver lists efforts, and
-Session only on tmux. ↑↓ move through the fields and the Cancel/Create buttons, ←→
+Session appears for hosts with a session placeholder, including tmux and
+Rex, except Herdr and the built-in terminal. In **More**, choose **Host** and **Session**.
+Rex defaults to the squad name or `common` outside a squad. Choose a session
+reported by Core or type its name to use it or create it. If Rex is stopped,
+open Rex before starting a new draft. Check **Settings → Hosts** for driver approval.
+↑↓ move through the fields and the Cancel/Create buttons, ←→
 change a listed (▾) field or move between buttons, and Tab does nothing. Enter opens a
 listed field's list (Esc closes just the list): type to filter, and
 the last row takes free text (a model id, a session, or a new squad created with the
 kept member). Model and Effort lists come from Core's `drivers.models`, else from
-observed models; "(provider default)" omits the option. The built-in host shows as
-"Built-in terminal (no tmux)". Defaults use public observations in the selected squad, with the
+observed models; "(provider default)" omits the option. Host labels and session suggestions arrive separately from Core
+so you can fill in the form while the board checks hosts. Defaults use public observations in the selected squad, with the
 model chosen only within the selected tool; changing tool clears model and effort.
 Outside a squad, with no location/session, Host starts
 at the first `builtin`/`ok` published host with a launch template, and Session at
@@ -437,7 +448,7 @@ shell, never through `sh -c`; blank runs your `$SHELL`), and the preview shows
 and Digest and its program in Model; it has no chat (Enter and `z` open its terminal)
 and receives no messages until an AI agent starts and binds in that terminal.
 A clean start on the built-in host closes the form and opens the member full screen.
-`z` on any built-in-host member does the same: its terminal fills the board under one
+`z` on a built-in-host member does the same: its terminal fills the board under one
 header row (state, Digest, members, sessions, Checklist, Pages) and every key goes to the
 program except Ctrl-g (the `member-back` action), which returns to the board. A paused
 member or an agent that ended shows a dialog to resume, start a new session or open a

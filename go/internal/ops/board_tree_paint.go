@@ -166,7 +166,7 @@ func (a *boardApp) memberOpenHint(target OpsTarget) *tui.Line {
 		return nil
 	}
 	host, _ := Str(Path(row, "pane", "location", "host"))
-	if a.driver != "hosted" && host != builtInHost && !ended {
+	if !jumpUsesBoard(a.driver, host) && host != builtInHost && !ended {
 		if id, _ := Str(row.Get("id")); host != a.driver || id == "" {
 			return nil
 		}

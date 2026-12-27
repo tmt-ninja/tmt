@@ -1058,7 +1058,7 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 		text := ""
 		switch field.kind {
 		case "member":
-			shown, ok := c.draft.shown(field.slot)
+			shown, ok := c.draft.shown(field.slot, c.loaded)
 			switch {
 			case field.slot == slotSquad && c.draft.text(slotSquad) == "" && e.target.squad == nil && e.target.source == nil && len(e.target.memberships) > 0:
 				text = "add to a squad"

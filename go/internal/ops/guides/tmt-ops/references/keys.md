@@ -21,6 +21,10 @@ the end opens Settings. ↑ on the first row returns to Help.
   Choose with ↑↓ and Enter, or press Esc to leave the value unchanged.
 - Space or Enter toggles **Motion** and **Live board**. **Panels** previews
   visibility on the current dashboard. **Theme** previews a shared or squad look.
+- **Hosts** shows each host Core reports, its version and driver approval.
+  Select a row for the next step. Enter expands **Not installed**. A failed
+  check shows **Not known**. Press `r` to check again. The board never starts
+  a host or approves a driver during this check.
 - **Terminal keys** appears when the host reports its shortcuts. **Bindings**
   includes the `z` presets. **Launch templates** edits the command for new members.
 - **Actions** uses the current selection. Select a squad or its member for

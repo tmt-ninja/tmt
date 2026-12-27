@@ -68,6 +68,7 @@ func (a *boardApp) saveLaunchTemplate(argv []string) {
 					a.hiddenMemberNotice()
 					return
 				}
+				loaded.status = owner.loaded.status
 				a.finishedNewMemberLoad(loaded, nil)
 				text := "Launch template saved."
 				if argv == nil {
@@ -209,6 +210,11 @@ func launchMember(core *Core, review *memberReview) (launchResult, *SquadError) 
 	loaded, err := readLaunch(core)
 	if err != nil {
 		return launchResult{}, err
+	}
+	// Only external launches require a running host. Check again after
+	// review without making local launches wait for unrelated drivers.
+	if requiresRunningHost(review.host) {
+		loaded.status = readHostStatuses(core)
 	}
 	again, err := loaded.prepare(review.host, review.session, review.command)
 	if err != nil {

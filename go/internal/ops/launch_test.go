@@ -10,12 +10,12 @@ func TestPublishedLiteralsAndEachLaunchSlotStayOneWord(t *testing.T) {
 	if command != `tmt run 'a'\''b' codex '--model=a $b; c'` {
 		t.Fatal(command)
 	}
-	filled, problem := FillLaunch(argv, "my session", command)
+	filled, problem := FillLaunch(tmuxHost, argv, "my session", command)
 	if problem != "" || len(filled) != 6 || filled[2] != argv[2] || filled[4] != "my session" || filled[5] != command {
 		t.Fatal(filled, problem)
 	}
 	for _, session := range []string{"", "a.b", "a:b", "a\n"} {
-		if _, problem := FillLaunch(argv, session, "tmt run n codex"); problem == "" {
+		if _, problem := FillLaunch(tmuxHost, argv, session, "tmt run n codex"); problem == "" {
 			t.Fatalf("%q", session)
 		}
 	}
