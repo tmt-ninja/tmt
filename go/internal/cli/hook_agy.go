@@ -312,7 +312,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		if isTool {
 			session = tool.Session
 		}
-		target = continueAgyHookSession(promptWriter(ctx), store, *target, probe, *owner, incarnation, session)
+		target = continueAgyHookSession(ctx, store, *target, probe, *owner, incarnation, session)
 		if target == nil {
 			return hookReport{}
 		}

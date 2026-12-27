@@ -128,7 +128,7 @@ func (app application) continueManagedPrompt(ctx context.Context, root home.Root
 	}
 	event := ports.OwnedSessionContinuation{Expected: target.binding, PreferencesFence: snapshot.Fence,
 		Owner: *state.LaunchOwner, Runtime: main, Session: target.session, ObservedAtMs: now}
-	err := commitDigestContinuation(promptWriter(ctx), func(ctx context.Context) (ports.Store, func() error, error) {
+	err := commitDigestContinuation(ctx, func(ctx context.Context) (ports.Store, func() error, error) {
 		return app.openClaudeContinuationStore(ctx, root)
 	}, event, write)
 	if err == hookDigestRefusal("launch:binding") {
@@ -179,13 +179,6 @@ func renderPromptBoundary(ctx context.Context, root home.Root, store ports.Store
 		}
 	}
 	return text, nil
-}
-
-// promptWriter lets each write of a prompt wait for another writer as long as
-// the work budget allows. No later event repeats a prompt: without it the whole
-// turn is shown as idle.
-func promptWriter(ctx context.Context) context.Context {
-	return storage.WithHookWriterReserve(ctx, hookCommitReserve)
 }
 
 // commitManagedPrompt holds no transaction while an extension runs. The
@@ -241,7 +234,7 @@ func commitManagedPrompt(ctx context.Context, store ports.Store, target managedP
 		return "", false, err
 	}
 	var committed bool
-	err = hookCommit(promptWriter(ctx), store, func(tx ports.StoreTx) error {
+	err = hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		repo := tx.Bindings()
 		if err := recheck(repo); err != nil {
 			return err
@@ -464,7 +457,7 @@ func (app application) commitIndependentClaudePrompt(ctx context.Context, root h
 	store ports.Store, current *core.ResumeSnapshot, probe core.EndpointProbe, incarnation core.ProcessIncarnation,
 	read func() (*core.ResumeSnapshot, error),
 ) output.Report {
-	current = admitIndependentHookKey(promptWriter(ctx), root, store, current, incarnation, core.DriverClaude, session, read)
+	current = admitIndependentHookKey(ctx, root, store, current, incarnation, core.DriverClaude, session, read)
 	if current == nil {
 		return hookReport{}
 	}
