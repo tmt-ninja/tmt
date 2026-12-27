@@ -124,6 +124,8 @@ The optional `wait` on a headless member in `ls --json`, `board.members` and `me
 comes from the same runner snapshot as its activity and open questions.
 It has `kind`, `line` (one plain line), `sinceMs` (Unix milliseconds)
 and `actions` (strings). Omission means no current reason is known. A form takes precedence.
+A failed MCP startup emits one notice per outage. Once work proceeds or another
+turn starts, the notice stays in the conversation and no longer covers the work.
 A completed reply or a plan remains visible above an earlier MCP startup failure or sign-in notice.
 The server notice remains available on the next turn until that server recovers.
 Automatic review appears as `review`. A refusal, timeout or cancellation produces a stream notice

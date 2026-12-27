@@ -77,7 +77,17 @@ func (r *runner) notice(e Event) {
 	}
 }
 
+// Keep the server ID for deduplication and recovery, but once work
+// proceeds the startup failure belongs only in the conversation.
 func (r *runner) observe(e Event) {
+	switch e.Kind {
+	case EventTurnStarted, EventWork, EventTextPart, EventText:
+		for i, p := range r.problems {
+			if p.kind == "mcpFailed" {
+				r.problems[i].kind = "mcpNotice"
+			}
+		}
+	}
 	switch e.Kind {
 	case EventTurnStarted:
 		r.last = reason{}
@@ -177,6 +187,9 @@ func (r *runner) wait() *Wait {
 		// hide a reply or plan from a turn that completed without that tool.
 		for i := len(r.problems) - 1; i >= 0; i-- {
 			p := r.problems[i]
+			if p.kind == "mcpNotice" {
+				continue
+			}
 			if (p.kind == "mcpFailed" || p.kind == "mcpSignIn") && v.kind != "" && p.since <= v.since && (v.kind == "plan" || !r.working) {
 				continue
 			}
@@ -186,6 +199,24 @@ func (r *runner) wait() *Wait {
 	}
 	if v.kind == "" || v.kind == "message" && r.working {
 		return nil
+	}
+	// A turn error has no window ID. Only one outstanding limit can
+	// unambiguously supply the time that the generic error omitted.
+	if v.kind == "usageLimit" && v.line == usageLine {
+		var limit *reason
+		for i, p := range r.problems {
+			if p.kind != "usageLimit" {
+				continue
+			}
+			if limit != nil {
+				limit = nil
+				break
+			}
+			limit = &r.problems[i]
+		}
+		if limit != nil {
+			v.line = limit.line
+		}
 	}
 	action := "reply"
 	if r.working {

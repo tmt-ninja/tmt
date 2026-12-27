@@ -172,6 +172,11 @@ func (app application) resolveTalkRecipient(ctx context.Context, root home.Root,
 	probe, err := app.talkRecipientObservation(ctx, root, *binding)
 	if err != nil {
 		if binding.Server.Host == "pty" {
+			// Both built-in terminals and members without a terminal have a
+			// supervisor socket. A refused connection here precedes any send.
+			if pty.SupervisorRefused(err) {
+				return nil, nil, bindingFailure("RECONCILIATION_FAILED", fmt.Sprintf("%s is not accepting messages. Nothing was sent. Run %s workspace restore, then send the message again.", identity.Name, flavor.Binary), 1)
+			}
 			return nil, nil, builtInEndpointFailure(err, &binding.Server, directPTYEvidenceFailure())
 		}
 		return nil, nil, recipientEndpointFailure(ctx, binding.Server, err)
