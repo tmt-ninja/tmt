@@ -77,8 +77,8 @@ owns approval in `go/internal/adapters/host/driver_approval.go`.
 
 ## Context and inbox
 
-`test/native/context.test.ts` owns the unbound/missing-configuration no-side-effect
-checks for `tmt whoami --context`; the `identity-context` and `identity-context-requests`
-Docker scenarios own bound acceptance (independent SQLite snapshots must not change on a
-context read). `test/native/inbox.test.ts` owns the no-tmux queue, bounded listen, receipt
+`TestOutsideContextReadOnly` in `go/internal/cli/preflight_process_test.go` owns the unbound/missing-configuration no-side-effect
+checks for `tmt whoami --context`; `identity_context_process_test.go` and
+`identity_context_requests_process_test.go` beside it own bound acceptance (independent SQLite snapshots must not change on a
+context read). `inbox_command_process_test.go` owns the no-tmux queue, bounded listen, receipt
 and reply path; fake-clock unit tests own debounce timing.
