@@ -37,8 +37,10 @@ type SquadError struct {
 	Request string
 	// Suggestion is what Core advises next, "" for nothing.
 	Suggestion string
-	hintAt     [2]int
-	hinted     bool
+	// Fix is the command that Core names for a person's terminal.
+	Fix    string
+	hintAt [2]int
+	hinted bool
 }
 
 func (e *SquadError) Error() string { return e.Message + " (" + e.Code + ")" }

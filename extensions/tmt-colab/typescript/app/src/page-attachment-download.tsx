@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AttachmentBinding } from './attachment-service.js';
 import { useAttachmentOpener } from './attachment-opener.js';
 import { downloadCooldown } from './download-cooldown.js';
-import { BlobDownloads } from './export.js';
+import { BlobDownloads } from './downloads.js';
 import { imageBytes, type ImageDownload } from './image-download.js';
 import { text } from './strings.js';
 import './page-link-bar.css';

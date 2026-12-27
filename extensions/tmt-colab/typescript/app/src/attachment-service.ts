@@ -12,12 +12,13 @@ import type { AttachmentObjectOutcome, UsageDetails } from './attachment-channel
 import {
   AdmittedAttachmentRead,
   AttachmentReadError,
+  NoObjectChannelError,
   currentBase,
   prepareAttachmentPublication,
 } from './attachments.js';
 import type { Connection } from './connection.js';
 import type { OwnRecord } from './fold-protocol.js';
-import { hex } from './export.js';
+import { hex } from './hex.js';
 
 /** An upload request carries its own bound; a late reply ends the connection's generation. */
 const REQUEST_MS = 15_000;
@@ -27,6 +28,8 @@ const NO_DEADLINE = Number.POSITIVE_INFINITY;
 /** Mirrors Remote's `OBJECT_REACTIVATION_COOLDOWN` (1 s, `contracts/remote-channel-v1.md`): an upgrade
  * sooner than this after a failed object setup is refused the same way. Change both together. */
 const OBJECT_REOPEN_MS = 1_000;
+/** How long reads do not reopen a connection that a read just opened. */
+const READ_REOPEN_MS = 10_000;
 
 export interface AttachmentInput {
   filename: string;
@@ -136,10 +139,20 @@ export function disclosureScope(c: Connection | null | undefined): string {
   return head ? `${c!.admission.epoch}:${head.revision}:${hex(head.hash)}` : 'closed';
 }
 
+/** The last reopening that a read asked for. */
+interface Reopening {
+  readonly from: Connection;
+  done: Promise<boolean>;
+  to?: Connection;
+  /** Until then a read that `to` refuses does not reopen it. */
+  until: number;
+}
+
 /** Owns the upload, status, discard and read protocol over the connection's object
  * channel. It publishes nothing: ThreadStore adds `publication()` records to the
  * same batch as the message that references them. */
 export class AttachmentService implements AttachmentBinding {
+  #reopening?: Reopening;
   constructor(private options: AttachmentServiceOptions) {}
   scope() {
     return this.options.scope?.() ?? '';
@@ -456,7 +469,44 @@ export class AttachmentService implements AttachmentBinding {
     c.attachmentObjects.prepareMints(selectors, NO_DEADLINE);
   }
 
+  /** A read that finds no object channel asks once more on a new connection. */
   async open(reference: AttachmentReference, descriptor: attachment.AttachmentDescriptor) {
+    const from = this.options.line?.();
+    try {
+      return await this.#open(reference, descriptor);
+    } catch (error) {
+      if (!(error instanceof NoObjectChannelError) || !from || !(await this.#reopenedToRead(from)))
+        throw error;
+      return this.#open(reference, descriptor);
+    }
+  }
+  /** The reads that `from` refused share one reopening. When the new connection has no object
+   * channel either, the reads that follow at once take that answer: a page of pictures does not
+   * reconnect for each of them. False for those, and when no new connection came. */
+  #reopenedToRead(from: Connection): Promise<boolean> {
+    const last = this.#reopening;
+    if (last?.from === from) return last.done;
+    if (!this.options.reopen || (last?.to === from && performance.now() < last.until))
+      return Promise.resolve(false);
+    const next: Reopening = { from, until: 0, done: Promise.resolve(false) };
+    next.done = this.#reopened(from)
+      // The replacement can be read once its discussion is verified too.
+      .then(() => this.options.connection())
+      .then(
+        (to) => {
+          next.to = to;
+          next.until = performance.now() + READ_REOPEN_MS;
+          return true;
+        },
+        () => {
+          if (this.#reopening === next) this.#reopening = undefined;
+          return false;
+        },
+      );
+    this.#reopening = next;
+    return next.done;
+  }
+  async #open(reference: AttachmentReference, descriptor: attachment.AttachmentDescriptor) {
     const c = reference.kind === 'document' ? await this.#fenced() : await this.#channel(),
       d = attachment.attachmentDescriptor(descriptor),
       descriptorHash = hex(await attachment.attachmentHash(d)),

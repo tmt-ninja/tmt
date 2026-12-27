@@ -110,6 +110,7 @@ import { drawnText } from './block-caret.js';
 import { BlockTextEditor, type BlockTextEditorProps, type TextRange } from './block-text-editor.js';
 import type { BlockTree } from './block-tree.js';
 import { text as strings } from './strings.js';
+import { blockWords } from './block-strings.js';
 import { clearRecentUpdate, markRecentUpdate } from './recent-update.js';
 import { DiagramBlock } from './diagram-block.js';
 import { type Drag, useBlockDrag } from './use-block-drag.js';
@@ -198,7 +199,7 @@ function RecoveryNotice({
             ? strings.unsentDraft
             : missing
               ? strings.blockDelete.draft
-              : strings.blockEdit.restored
+              : blockWords.blockEdit.restored
         }
         body={draft.value || '“”'}
         actions={
@@ -217,7 +218,7 @@ function RecoveryNotice({
                 type="button"
                 variant="primary"
                 presentation="compact"
-                label={missing ? strings.blockDelete.keep : strings.blockEdit.keepRestored}
+                label={missing ? strings.blockDelete.keep : blockWords.blockEdit.keepRestored}
                 disabled={props.recoveryHeld}
                 onActivate={() => props.onRestore?.(draft)}
               />
@@ -246,7 +247,7 @@ export interface StructuredPageProps {
   onForget?(draft: RecoveryDraft): void;
   recoveryError?: string;
   recoveryHeld?: boolean;
-  recoveryProblems?: readonly (keyof typeof strings.blockDraftRecoveryProblems)[];
+  recoveryProblems?: readonly (keyof typeof blockWords.blockDraftRecoveryProblems)[];
   onDismissRecoveryProblems?(): void;
   tree: BlockTree;
   admittedBlocks?: readonly BlockRecord[];
@@ -946,9 +947,9 @@ export function StructuredPage(props: StructuredPageProps) {
             variant="tinted"
             announcement="status"
             mark={<TriangleAlert size="1em" />}
-            stateLabel={strings.blockDraftsRecoveryUnavailable}
+            stateLabel={blockWords.blockDraftsRecoveryUnavailable}
             body={props.recoveryProblems.map((reason) => (
-              <p key={reason}>{strings.blockDraftRecoveryProblems[reason]}</p>
+              <p key={reason}>{blockWords.blockDraftRecoveryProblems[reason]}</p>
             ))}
             actions={
               <BrowserAction
@@ -1100,7 +1101,7 @@ export function StructuredPage(props: StructuredPageProps) {
           type="file"
           multiple
           hidden
-          aria-label={strings.blockFiles.pick}
+          aria-label={blockWords.blockFiles.pick}
           onChange={(event) => {
             const files = [...(event.currentTarget.files ?? [])];
             if (files.length) props.onAttach?.(files, chosenAfter.current);
@@ -1111,7 +1112,11 @@ export function StructuredPage(props: StructuredPageProps) {
         <ToastPlace key={props.toast.id} about={props.toast.about}>
           {props.toast.notice ? (
             // A refused batch offers Retry in the toast's action place, without the Undo shortcut.
-            <BlockToast onUndo={props.toast.retry} undoLabel={strings.blockEdit.retry} shortcut="">
+            <BlockToast
+              onUndo={props.toast.retry}
+              undoLabel={blockWords.blockEdit.retry}
+              shortcut=""
+            >
               {props.toast.notice}
             </BlockToast>
           ) : (
@@ -1335,7 +1340,7 @@ function EmptyDocument({
             text={draft}
             caret={[...draft].length}
             version={0}
-            placeholder={strings.blockText.paragraph}
+            placeholder={blockWords.blockText.paragraph}
             onTyped={(text) => {
               latest.current = text;
               if (!composing.current) typed(text);
@@ -1344,7 +1349,7 @@ function EmptyDocument({
         </div>
       ) : (
         <button type="button" className="tmt-block-empty-start" onClick={() => setEditing(true)}>
-          {strings.blockText.paragraph}
+          {blockWords.blockText.paragraph}
         </button>
       )}
       {failedText !== undefined && (
@@ -2305,7 +2310,7 @@ function InsertPopover({
     >
       <BlockMenu
         kind="insert"
-        label={strings.blockInsert.label}
+        label={blockWords.blockInsert.label}
         placement={sheet ? 'sheet' : side}
         activeId={menu.active && `block-insert-${menu.active}`}
       >
@@ -2335,7 +2340,9 @@ function InsertPopover({
             </Fragment>
           );
         })}
-        {menu.entries.length === 0 && <BlockMenuEmpty>{strings.blockInsert.empty}</BlockMenuEmpty>}
+        {menu.entries.length === 0 && (
+          <BlockMenuEmpty>{blockWords.blockInsert.empty}</BlockMenuEmpty>
+        )}
         {!sheet && <MenuKeys />}
       </BlockMenu>
     </div>
@@ -2412,7 +2419,7 @@ function MentionPopover({
     >
       <BlockMenu
         kind="insert"
-        label={strings.blockMention.label}
+        label={blockWords.blockMention.label}
         placement={side}
         activeId={mention.active && rowId(mention.active)}
       >
@@ -2420,8 +2427,8 @@ function MentionPopover({
         {pages.length > 0 && (
           <>
             {here.length > 0 && <BlockMenuSeparator />}
-            <div role="group" aria-label={strings.blockMention.otherPages}>
-              <BlockMenuGroup>{strings.blockMention.otherPages}</BlockMenuGroup>
+            <div role="group" aria-label={blockWords.blockMention.otherPages}>
+              <BlockMenuGroup>{blockWords.blockMention.otherPages}</BlockMenuGroup>
               {pages.map(row)}
             </div>
           </>
@@ -2429,10 +2436,10 @@ function MentionPopover({
         {late.length > 0 && <BlockMenuSeparator />}
         {late.map(row)}
         {mention.reading ? (
-          <BlockMenuEmpty>{strings.blockMention.reading}</BlockMenuEmpty>
+          <BlockMenuEmpty>{blockWords.blockMention.reading}</BlockMenuEmpty>
         ) : (
           !mention.entries.some((entry) => entry.mark !== 'back') && (
-            <BlockMenuEmpty>{strings.blockMention.empty}</BlockMenuEmpty>
+            <BlockMenuEmpty>{blockWords.blockMention.empty}</BlockMenuEmpty>
           )
         )}
         <MenuKeys action={active === 'page' ? 'open' : active === 'back' ? 'back' : 'insert'} />
@@ -2444,8 +2451,8 @@ function MentionPopover({
 /** The key hints under the insert and @ menus, as the DS block-menu tag draws them: each key a
  * DS kbd chip, then what it does. */
 function MenuKeys({ action = 'insert' }: { action?: 'insert' | 'open' | 'back' }) {
-  const { choose, close } = strings.blockInsert.keys;
-  const insert = strings.blockInsert.keys[action];
+  const { choose, close } = blockWords.blockInsert.keys;
+  const insert = blockWords.blockInsert.keys[action];
   return (
     <BlockMenuFooter>
       <span>
@@ -2756,7 +2763,7 @@ function Table({
         const id = newColumnId();
         edit({
           action: 'add-column',
-          column: { id, name: strings.blockTable.newColumn(columns.length + 1) },
+          column: { id, name: blockWords.blockTable.newColumn(columns.length + 1) },
           after: column.id,
         });
         return setRenaming(id);
@@ -2767,9 +2774,9 @@ function Table({
   };
   const columnMenu = (column: TableColumn, index: number) => (
     <PageMenu<ColumnMenuKey>
-      label={strings.blockTable.columnActions(column.name)}
+      label={blockWords.blockTable.columnActions(column.name)}
       items={COLUMN_MENU.map((key) => {
-        const t = strings.blockTable;
+        const t = blockWords.blockTable;
         switch (key) {
           case 'rename':
             return { key, label: t.rename };
@@ -2806,7 +2813,7 @@ function Table({
         <span aria-hidden="true">{column.name}</span>
         <Input
           className="tmt-block-table-rename-field"
-          aria-label={strings.blockTable.columnName}
+          aria-label={blockWords.blockTable.columnName}
           defaultValue={column.name}
           autoFocus
           onFocus={(event) => event.currentTarget.select()}
@@ -2850,19 +2857,19 @@ function Table({
         rowKeys={rows.map((row) => row.id)}
         {...(editable &&
           onRowAction && {
-            rowActionsLabel: strings.blockTable.rowActionsHeading,
+            rowActionsLabel: blockWords.blockTable.rowActionsHeading,
             rowActions: rows.map((row, index) => (
               <PageMenu<TableRowAction>
                 key={row.id}
-                label={strings.blockTable.rowActions(index + 1)}
+                label={blockWords.blockTable.rowActions(index + 1)}
                 items={ROW_MENU.map((key) => ({
                   key,
                   label:
                     key === 'above'
-                      ? strings.blockTable.insertAbove
+                      ? blockWords.blockTable.insertAbove
                       : key === 'below'
-                        ? strings.blockTable.insertBelow
-                        : strings.blockTable.removeRow,
+                        ? blockWords.blockTable.insertBelow
+                        : blockWords.blockTable.removeRow,
                   ...(key === 'remove' && { separated: true }),
                 }))}
                 onSelect={(key) => onRowAction(block.id, row.id, key)}
@@ -2879,7 +2886,7 @@ function Table({
                   references={references}
                   maxBytes={BLOCK_CELL_BYTES}
                   onFull={() => onFull?.(true)}
-                  label={strings.blockTable.cell(column.name, index + 1)}
+                  label={blockWords.blockTable.cell(column.name, index + 1)}
                   text={editing.text}
                   caret={editing.caret}
                   version={editing.version}
@@ -2911,7 +2918,7 @@ function Table({
         empty={
           editable && columns.length ? (
             <Button size="sm" variant="ghost" onClick={() => onAddRow?.(block.id)}>
-              {strings.blockTable.addRow}
+              {blockWords.blockTable.addRow}
             </Button>
           ) : undefined
         }
@@ -3186,9 +3193,9 @@ function Content({
   const typing = !rest.readonly && editing?.id === block.id;
   const placeholder =
     block.type === 'paragraph'
-      ? strings.blockText.paragraph
+      ? blockWords.blockText.paragraph
       : block.type === 'heading' || block.type === 'topic'
-        ? strings.blockText.heading
+        ? blockWords.blockText.heading
         : undefined;
   const references = block.type === 'code' ? undefined : rest.references;
   const text = typing ? (
@@ -3197,7 +3204,7 @@ function Content({
       onFull={() => rest.onFull?.()}
       label={
         rest.waiting?.id === block.id
-          ? strings.blockEdit.typeOver(rest.waiting.count)
+          ? blockWords.blockEdit.typeOver(rest.waiting.count)
           : blockLabel(block)
       }
       text={editing.text}
@@ -3343,7 +3350,7 @@ function Content({
       return (
         <TodoBlock
           checked={block.props.checked === true}
-          label={block.text || strings.blockText.todo}
+          label={block.text || blockWords.blockText.todo}
           indent={indentOf(block)}
           onCheckedChange={
             rest.readonly || !rest.onChecked

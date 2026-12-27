@@ -35,8 +35,8 @@ export class AccessEndedError extends Error {
 /** Page modes a link may read: `link`, or `public` where anyone may. */
 const SHARING = ['link', 'public'];
 const RETRIES = 5;
-/** How long an edit waits for the session to reconnect before it is not sent. */
-const EDIT_CONNECT_MS = 10_000;
+/** How long an edit or a read waits for the session to reconnect. */
+const CONNECT_MS = 10_000;
 
 async function post(mount: URL, path: string, body: unknown) {
   const response = await fetch(new URL(path, mount), {
@@ -59,6 +59,12 @@ export class ReaderSession {
     connection: async () => {
       if (!this.#connection) throw new Error('Reader unavailable');
       return this.#connection;
+    },
+    line: () => this.#connection ?? undefined,
+    // The session takes it as any other drop: an edit on its way is settled on the next connection.
+    reopen: (from) => {
+      if (from === this.#connection) from.close(new Error('No object channel'));
+      return this.#active();
     },
     available: () => !this.#closed && this.#connection !== null,
     sharing: SHARING,
@@ -310,9 +316,9 @@ export class ReaderSession {
     );
     return this.#writer;
   }
-  /** The connection to write over, waiting a short while for a dropped one to return. */
+  /** The connection in force, waiting a short while for a dropped one to return. */
   async #active(): Promise<Connection> {
-    const deadline = Date.now() + EDIT_CONNECT_MS;
+    const deadline = Date.now() + CONNECT_MS;
     for (;;) {
       if (this.#closed) throw new Error('Page editing unavailable');
       const connection = this.#connection;
