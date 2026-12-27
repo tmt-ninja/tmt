@@ -57,17 +57,28 @@ func TestAStartInAnExtraTerminalNamesItsOwner(t *testing.T) {
 	worker := w.member("worker")
 	var opened struct{ TerminalID string }
 	w.call(&opened, "terminal.open", map[string]any{"identityId": worker.ID})
+	screen := func() string {
+		t.Helper()
+		var screen struct{ Text string }
+		w.call(&screen, "terminal.read", map[string]any{"terminalId": opened.TerminalID})
+		return screen.Text
+	}
+	// terminal.run takes a command only while the shell itself is in the
+	// foreground. Each program of its startup files, and each command typed
+	// before, is there until it ends; the shell draws its prompt after that.
 	types := func(command string) {
 		t.Helper()
+		w.until("at the prompt before "+command, func() bool {
+			text := strings.TrimSpace(screen())
+			return strings.HasSuffix(text, "$") || strings.HasSuffix(text, "#")
+		})
 		var submitted struct{ Submitted bool }
 		w.call(&submitted, "terminal.run", map[string]any{"identityId": worker.ID, "terminalId": opened.TerminalID, "command": command})
 	}
 	reads := func(text string) {
 		t.Helper()
 		w.until("showing "+text, func() bool {
-			var screen struct{ Text string }
-			w.call(&screen, "terminal.read", map[string]any{"terminalId": opened.TerminalID})
-			return strings.Contains(strings.ReplaceAll(screen.Text, "\n", ""), text)
+			return strings.Contains(strings.ReplaceAll(screen(), "\n", ""), text)
 		})
 	}
 	if w.besideOf("worker") != nil {
