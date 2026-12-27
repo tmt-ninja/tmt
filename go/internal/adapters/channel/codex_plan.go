@@ -30,6 +30,7 @@ type CodexPlan struct {
 	server     []string
 	sandbox    string
 	approval   string
+	reviewer   string
 	model      string
 }
 
@@ -128,7 +129,9 @@ func (p *CodexPlan) option(name, value, cwd string) bool {
 		p.serverConfig("approval_policy", value)
 		return true
 	case "-c", "--config":
-		if !validCodexOverride(value) {
+		if reviewer := core.CodexReviewer(value); reviewer != "" {
+			p.reviewer = reviewer
+		} else if !validCodexOverride(value) {
 			return false
 		}
 	case "-m", "--model":
@@ -253,9 +256,9 @@ func validLaunchValue(value string) bool {
 // CodexHeadless is a launch without a screen: the app-server with only the
 // member's own runner on its pipes, and what each start names to it.
 type CodexHeadless struct {
-	Server                           ports.ProcessSpec
-	Folder, Resume                   string
-	Model, SandboxMode, ApprovalMode string
+	Server                                     ports.ProcessSpec
+	Folder, Resume                             string
+	Model, SandboxMode, ApprovalMode, Reviewer string
 }
 
 // Headless turns the same options that a launch with a screen takes.
@@ -265,5 +268,5 @@ func (p CodexPlan) Headless() CodexHeadless {
 	server.Args = append(slices.Clone(p.server), "app-server", "--listen", "stdio://")
 	server.Env = invoke.OverlayEnv(slices.Clone(server.Env), []string{"NO_COLOR=1", "RUST_LOG=error"})
 	return CodexHeadless{Server: server, Folder: p.cwd, Resume: p.resume,
-		Model: p.model, SandboxMode: p.sandbox, ApprovalMode: p.approval}
+		Model: p.model, SandboxMode: p.sandbox, ApprovalMode: p.approval, Reviewer: p.reviewer}
 }

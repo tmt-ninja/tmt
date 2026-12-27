@@ -127,6 +127,53 @@ func (c *Codex) status(m wireMessage) {
 	}
 }
 
+// Only Codex decides an automatic review. A request passed on to a person
+// still comes through ask, with its own answer and lifetime.
+func (c *Codex) reviewStatus(m wireMessage) {
+	var n struct {
+		ThreadID, TurnID, ReviewID string
+		Review                     struct{ Status, Rationale string }
+	}
+	if json.Unmarshal(m.Params, &n) != nil || n.ThreadID == "" || n.TurnID == "" {
+		return
+	}
+	c.mu.Lock()
+	current := n.ThreadID == c.thread && n.TurnID == c.turn
+	c.mu.Unlock()
+	if !current {
+		return
+	}
+	e := Event{Kind: EventNotice, ID: "review/" + n.ReviewID, cause: "review", Text: "Codex is reviewing this action."}
+	switch m.Method {
+	case "autoApprovalReview/strictReviewRequired":
+		e.ID = ""
+		e.Text = "Codex requires a stricter review."
+	case "item/autoApprovalReview/started":
+		if n.ReviewID == "" {
+			return
+		}
+	case "item/autoApprovalReview/completed":
+		if n.ReviewID == "" {
+			return
+		}
+		e.State = n.Review.Status
+		switch n.Review.Status {
+		case "approved":
+			e.cause = "resolved"
+			e.Text = "Codex approved the action."
+		case "denied", "timedOut", "aborted":
+			e.cause = "reviewStopped"
+			e.Text = map[string]string{"denied": "Codex refused the action.", "timedOut": "The automatic review timed out.", "aborted": "The automatic review stopped."}[n.Review.Status]
+			if why := plain(n.Review.Rationale); why != "" {
+				e.Text += " " + why
+			}
+		default:
+			return
+		}
+	}
+	c.emit(e)
+}
+
 // There is no upgrade notification. Compare the installed executable with
 // the one launched, without invoking a replacement.
 func (c *Codex) changedExecutable() bool {

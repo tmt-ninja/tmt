@@ -39,6 +39,7 @@ type restartWorld struct {
 }
 
 type fakeAgentRecord struct {
+	Reviewer                                         string
 	Kind, Name, Pane, Session, Model, Effort, Prompt string
 	Resumed                                          bool
 }

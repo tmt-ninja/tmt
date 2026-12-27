@@ -89,6 +89,9 @@ func fakeCodex(dir string) {
 			note("item/agentMessage/delta", map[string]any{"itemId": "text-1", "delta": rest[:1]})
 			item("item/completed", map[string]any{"type": "agentMessage", "id": "text-1", "phase": "final_answer", "text": rest})
 			end("completed")
+		case "review":
+			note("item/autoApprovalReview/completed", map[string]any{"turnId": turn, "reviewId": "r", "review": map[string]string{"status": rest}})
+			fallthrough
 		case "command":
 			item("item/started", command)
 			ask(7, "item/commandExecution/requestApproval", map[string]any{"itemId": "item-1", "command": "/bin/zsh -lc 'touch x'",
@@ -182,8 +185,8 @@ func fakeCodex(dir string) {
 			ID     json.RawMessage
 			Method string
 			Params struct {
-				ThreadID, ExpectedTurnID string
-				Input                    []struct{ Text string }
+				ThreadID, ExpectedTurnID, ApprovalsReviewer string
+				Input                                       []struct{ Text string }
 			}
 			Result json.RawMessage
 			Error  json.RawMessage
@@ -209,10 +212,20 @@ func fakeCodex(dir string) {
 				layered.Layers = fmt.Appendf(nil, `[{"name":{"type":"user"},"config":%s}]`, settings)
 			}
 			reply(map[string]any{"config": json.RawMessage(settings), "layers": layered.Layers})
-		case "thread/start":
-			reply(map[string]any{"thread": map[string]string{"id": "thread-1"}})
-		case "thread/resume":
-			reply(map[string]any{"thread": map[string]string{"id": message.Params.ThreadID}})
+		case "thread/start", "thread/resume":
+			id := message.Params.ThreadID
+			if message.Method == "thread/start" {
+				id = "thread-1"
+			}
+			answer := map[string]any{"thread": map[string]string{"id": id}}
+			reviewer := message.Params.ApprovalsReviewer
+			if forced, err := os.ReadFile(dir + "/reviewer"); err == nil {
+				reviewer = string(forced)
+			}
+			if reviewer != "" {
+				answer["approvalsReviewer"] = reviewer
+			}
+			reply(answer)
 		case "turn/start":
 			text := message.Params.Input[0].Text
 			if text == "silence" {

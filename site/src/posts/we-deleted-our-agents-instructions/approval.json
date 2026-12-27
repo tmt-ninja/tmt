@@ -2,10 +2,10 @@
   "decision": "approved",
   "method": "owner-instruction",
   "approvedBy": "Ben Hsieh",
-  "instruction": "比完加入到文章裡面多一個章節，但是整個內文也要調整確保文意通順; 好吧補上去吧 (direct chat with tmt-mkt-lead, 2026-12-25, about the published story on the shorter instructions: add a chapter that compares the cost of finished work before and after, and explain why real issues got no cheaper)",
+  "instruction": "blog裏面desktop這邊怪怪的 (with a screenshot of the chapter Two judges, two rankings); 把右邊的插圖搬到heading下面好了？不並排？ (direct chat with tmt-mkt-lead, 2026-12-27)",
   "pageId": "54f0908f-240a-40a9-884a-ebd2200ea21c",
   "pageRevision": "v1:007e7950bbabfe404366cfdc630f067802e8932789b8c973d1caf1e954927830",
   "sourceSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "approvedAt": "2026-12-25T09:30:00.000Z",
-  "artifactSha256": "dc711894ee8b203da561fa1af7ce369b7e51020218bf2b46098076fac41bdb2f"
+  "approvedAt": "2026-12-27T02:10:00.000Z",
+  "artifactSha256": "7f1d3058c4368e793c523902677b7dd6af419e1def01fe95fb36319e76dd5dcd"
 }
