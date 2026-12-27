@@ -250,6 +250,33 @@ for (const pageStore of [false, true])
         const block = page.locator(`[data-block-id="${last}"]`);
         await expect(block).toBeVisible();
 
+        await test.step('its code stands above its title, as a page number does', async () => {
+          const row = page.locator('.page-title-row h1');
+          for (const width of [390, 1440]) {
+            await page.setViewportSize({ width, height: 900 });
+            // Both in one reading, once the page has this width. The title is measured by its
+            // letters: the button around them reaches out for its hover.
+            await expect
+              .poll(() =>
+                row.evaluate((heading) => {
+                  const code = heading.querySelector('.page-title-number')!;
+                  const letters = document.createRange();
+                  letters.selectNodeContents(code.nextElementSibling!);
+                  const [above, title] = [code, letters].map((part) =>
+                    part.getBoundingClientRect(),
+                  );
+                  return {
+                    width: innerWidth,
+                    title: letters.toString(),
+                    above: above!.bottom <= title!.top,
+                    aligned: Math.abs(above!.left - title!.left) <= 1,
+                  };
+                }),
+              )
+              .toEqual({ width, title: 'Billing', above: true, aligned: true });
+          }
+        });
+
         await test.step('its menu is about the topic', async () => {
           await page.getByRole('button', { name: 'More', exact: true }).click();
           const items = page.getByRole('menuitem');
