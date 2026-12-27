@@ -31,7 +31,7 @@ func TestHostsSettings(t *testing.T) {
 printf '%s\n' '`+hostReportFixture+`'`))
 	for _, width := range []uint16{160, 100, 80, 60, 80} {
 		text := screenOf(a, width, 24)
-		for _, s := range []string{"› Rex", "✓ Running", "1.0.1", "driver approved", "Not known", "▸ Not installed", "Herdr"} {
+		for _, s := range []string{"› Rex", "Built-in terminal", "✓ Running", "1.0.1", "driver approved", "Not known", "▸ Not installed", "Herdr"} {
 			if !strings.Contains(text, s) {
 				t.Fatalf("missing %q at %d\n%s", s, width, text)
 			}
@@ -69,6 +69,28 @@ printf '%s\n' '`+hostReportFixture+`'`))
 	runJobs(t, a, fakeTMT(t, "exit 1"))
 	if a.help == nil || a.help.hosts != nil {
 		t.Fatal("outside click or late read reopened Hosts")
+	}
+}
+
+func TestHostsSettingsNextSteps(t *testing.T) {
+	for _, tc := range []struct{ state, report, status, approval, next string }{
+		{"ok", `"status":{"installed":true,"running":false}`, "○ Not running", "driver approved", "Open Rex to use it, then press r."},
+		{"unapproved", `"status":null,"error":"driver not approved"`, "Not known", "not approved", "Review the Rex driver with tmt approve in your own terminal."},
+		{"changed", `"status":null,"error":"could not verify driver approval"`, "◆ Driver changed", "not approved", "Review the Rex driver with tmt approve in your own terminal."},
+		{"ok", `"status":null,"error":"timeout"`, "Not known", "driver approved", "Status not known. Press r to check again or run tmt host ls."},
+	} {
+		t.Run(tc.state+"-"+tc.status, func(t *testing.T) {
+			a := sceneCaseAt(t, "hosts", boardLooks()[0].look, [2]uint16{100, 36})
+			p := a.help.hosts
+			p.rows = decodeHostStatuses(decodeText(t, `{"version":1,"hosts":[{"host":"rex","title":"Rex","state":"`+tc.state+`",`+tc.report+`}]}`))
+			p.reconcile()
+			text := screenOf(a, 100, 36)
+			for _, want := range []string{"› Rex", tc.status, tc.approval, tc.next} {
+				if !strings.Contains(text, want) {
+					t.Fatalf("missing %q\n%s", want, text)
+				}
+			}
+		})
 	}
 }
 

@@ -298,6 +298,10 @@ func (a *boardApp) renderHosts(b *tui.Buffer, body tui.Rect, p *hostsPanel) {
 				tui.PaintLeft(b, tui.NewRect(rect.X+x, rect.Y, w, 1), tui.StyledLine(tui.FitLine(singleLine(text), w, tui.TruncateFlow(), clistyle.AlignLeft), a.role(role)))
 			}
 			name := min(uint16(26), box.Width/3)
+			if box.Width < 60 {
+				// The compact row has only a name and a status.
+				name = min(uint16(26), box.Width-17)
+			}
 			put(2, name-3, h.title, clistyle.RoleText)
 			put(name, min(uint16(17), box.Width-name), status, role)
 			if box.Width >= 60 {
