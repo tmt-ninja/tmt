@@ -23,7 +23,7 @@ and guides link here instead of repeating it.
   first use in a pane of its host, unless the user removed it. The Herdr driver implements `name-agent` and a pane's
   `agentName`. Core calls `name-agent` after an explicit bind or rename and
   before it clears a marker; it shows `agentName` in `tmt ls` (#2892).
-- **Runtime drivers:** the format, the crate's encoding and the conformance
+- **Runtime drivers:** the format, its encoding and the conformance
   harness, approval registry and bounded client exist. `tmt driver install|ls|rm`
   accepts either kind. Runtime approval calls `locations`, validates its write
   targets and discloses them before consent. Runtime recognition, launch,
@@ -449,7 +449,7 @@ ended, or a person's shell runs in its terminal. `attach`, `resume`, the
   names what did not answer, and says that no launch was sent when none was.
 The existing provider and exchange admission contracts apply unchanged.
 
-`check` reads the supervisor's current `vt100` screen, with zero scrollback, bounded
+`check` reads the supervisor's current screen, with zero scrollback, bounded
 by the supervisor control-frame limit (64 KiB); a larger screen read fails whole.
 No redraw or historical output capture is implied. Focus remains unsupported.
 The Core-internal control frames share the member socket at protocol version 1;
@@ -1102,7 +1102,8 @@ Everything in the host [trust boundary](#trust-boundary) applies, and:
   over a command that a built-in driver handles.
 
 Approval also calls `locations` for the current home and declared environment,
-and applies `LocationsResponse::within(home)` before accepting the skills target.
+and accepts the skills target only inside one of its `configDirs` or as the shared
+skills root of that home, `~/.agents/skills`.
 The shared locations client is the same admission boundary setup must use before
 writing. The consent view lists executables, claims, the direct argv rule, operations,
 hook events, `configDirs`, skills, hook settings, transcript root, declared `env`
@@ -1320,8 +1321,8 @@ fingerprint and capabilities, and for a runtime driver its locations.
 
 ## Conformance
 
-The crate's `conformance::check` runs a driver through any invoker, a spawned
-executable or `serve` in process. It checks:
+`Check` in the [driverprotocol package](../go/internal/driverprotocol) runs a driver
+through any invoker, a spawned executable or `Serve` in process. It checks:
 
 - the capabilities and the envelope;
 - `unsupported` for undeclared operations;
@@ -1331,9 +1332,9 @@ executable or `serve` in process. It checks:
   running it against a live server changes nothing there.
 
 Checks that need a bound pane belong to the host's own fixture. A host
-driver conforms when `check` reports no findings.
+driver conforms when `Check` reports no findings.
 
-`conformance::check_runtime` does the same for a runtime driver. It runs every
+`CheckRuntime` does the same for a runtime driver. It runs every
 operation, declared or not, and checks:
 
 - the declaration, including its hooks;
@@ -1345,4 +1346,4 @@ operation, declared or not, and checks:
   `null` or an error answer.
 
 Nothing it asks changes the agent's files. A runtime driver conforms when
-`check_runtime` reports no findings.
+`CheckRuntime` reports no findings.

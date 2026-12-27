@@ -66,8 +66,8 @@ nullable `planId`/`identityId`, revision, nullable `slot` bounds, and `defaulted
 Evaluation uses the current configuration at the requested instant; it does not
 reconstruct past plan definitions. Historical explanations come from the journal.
 Timeline intervals identify the actual active plans and boundaries rather than
-fixed-duration sampling. Job details are `null` in this slice, never invented
-counts of existing Ops jobs.
+fixed-duration sampling. A member's `jobs` is always `null` here, never an invented
+count of existing Ops jobs; the [jobs read projection](#jobs-read-projection) lists jobs.
 
 Receiving also reports `available`. Before the first configured Digest publication,
 it is false, `value` is null, and `proposedValue` explains the resolver's proposed
@@ -110,7 +110,8 @@ access/refusal contract.
 
 A fresh store shows **Base only**, configuration revision 0, and no recorded decisions.
 No settings row is created until an explicit configuration write. No missing plan
-or job is fabricated; job dispatch and catch-up-once belong to slice 3 (#4891).
+or job is fabricated. [Job execution](#job-execution) owns job dispatch, and the
+[unified clock](#unified-clock) runs a missed job once.
 `orchestration.read` is additive: the API envelope stays version 1.
 `--plan` filters the displayed timeline; effective member policies still include
 all competing plans, and `plans` retains their source definitions.
@@ -339,8 +340,8 @@ advertised-operation error never falls back after a possible effect.
 
 Real wake admissions and outcomes use the existing transaction-local journal and
 frozen claim provenance. Reads, config saves, marker scans, blocked/no-op
-observations and rollback append no decisions. No new command, daemon or timer
-is added. Jobs, catch-up once and the merged `tmt tick` remain slice 3.
+observations and rollback append no decisions. The step adds no
+command, daemon or timer of its own. The [unified clock](#unified-clock) owns timed work.
 
 ## Sending and talk limits
 
@@ -870,7 +871,7 @@ whose manager does not confirm the stop, is left in place and named.
 
 One machine IANA zone is configured; absent configuration uses the system's named
 zone without writing a default. There is no silent UTC fallback. Core receives
-calendar conversion through a port; adapters own Jiff zone lookup and the clock.
+calendar conversion through a port; adapters own zone lookup and the clock.
 
 Schedules are `{"kind":"always"}`, `{"kind":"once","startMs":N,"endMs":N}`,
 `{"kind":"daily","start":"HH:MM","end":"HH:MM","allDay":false}`, or
@@ -885,7 +886,7 @@ Intervals are `[start,end)`. A nonexistent boundary clamps to the first valid
 instant after the gap. A folded start uses the earlier occurrence, a folded end
 the later occurrence. A collapsed interval is omitted. Biweekly membership uses
 anchor-week distance, not ISO week-number parity. These slot rules differ from
-the future job execution policy; no cron parser is copied into Core.
+the times of a [job](#job-execution); Core has no cron parser.
 
 ## Decision journal and storage
 

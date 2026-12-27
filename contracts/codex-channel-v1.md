@@ -40,7 +40,7 @@ resume establishes a fresh enrollment for the selected thread.
 The [shared launcher policy](claude-channel-v1.md#opt-in-and-the-launch-lease)
 selects one mode for both `tmt run` (including `--resume`) and
 `tmt resume`: Default when neither flag is present, Disabled for `--no-channel`,
-or Required for `--channel`. The flags conflict in clap, before launch. Each
+or Required for `--channel`. The flags conflict, before launch. Each
 driver advertises only whether its channel is enabled by default through the
 shared channel port. Codex and Claude advertise disabled and remain opt-in.
 The CLI
@@ -167,10 +167,9 @@ all future provider versions. Message drift fails closed to uncertainty.
 
 ## Transport and qualification
 
-The Codex adapter alone uses synchronous tungstenite 0.30.0 with default features
-disabled and only `handshake` enabled. No TLS, async runtime or handwritten
-WebSocket/SHA1 implementation is added. Core and shared driver ports do not
-reference this dependency.
+The Codex adapter speaks WebSocket to its own loopback endpoint, without TLS. It uses a
+library, never a handwritten WebSocket/SHA1 implementation. Core and shared driver
+ports do not reference that library.
 
 The enrollment owner establishes ownership of the exact endpoint
 process and capability before constructing a client. A loopback address or an
@@ -236,7 +235,7 @@ nonregular, symlink, public, foreign-owned, malformed and oversized records fail
 closed. An absent record alone means no record, not a synthesized ready state.
 
 Creation records opt-in before readiness. Every mutation uses the existing
-stable per-binding `file_lock`; the lock inode is never unlinked. Ready publication
+stable per-binding lock file; the lock inode is never unlinked. Ready publication
 and withdrawal compare generation plus the whole expected launch incarnation,
 including PID and start identity, while holding that lock. Withdrawal leaves a
 different replacement unchanged even when its owner has exited.
@@ -329,10 +328,9 @@ CLI tests for thread admission, foreground identity and terminal routing.
 ## Consumer lifecycle
 
 A fresh channel's first app-server lifecycle hook may establish remembered
-session/model without an existing remembered preference. Its
-`LifecycleObservation::verified_binding` locator comes only from the parsed
-private enrollment record, with the matching generation, exact ready thread
-and known foreground. The shared hook caller uses this locator only to select a
+session/model without an existing remembered preference. Its binding
+locator comes only from the parsed private enrollment record, with the matching
+generation, exact ready thread and known foreground. The shared hook caller uses this locator only to select a
 read-only stored binding snapshot. All existing active host, exact app-server,
 live owner/foreground/thread and transactional checks remain required before
 context is returned or preferences change. A missing, stale, mismatched or
@@ -395,13 +393,13 @@ Auxiliary `ephemeral: true` threads are excluded from binding, activity and
 routing by their distinct session IDs and the non-ephemeral binding gate;
 notification counts never establish authority.
 
-The launcher's default no-op `ChannelEnrollment::foreground_admitted` callback
-runs once after a committed Running admission of the original observed child,
-with storage closed. Codex then rechecks its generation, candidate, original
-foreground, owner and endpoint under the record lock before publishing Ready.
-Failure warns, leaves the admitted child and unready evidence intact, and never
-undoes admission, pastes or silently downgrades. Claude and plain launches take
-the no-op path. Cleaning an endpoint never proves an Unknown foreground ended.
+The launcher calls the Codex enrollment once after a committed Running admission of
+the original observed child, with storage closed. Codex then rechecks its
+generation, candidate, original foreground, owner and endpoint under the record lock
+before publishing Ready. Failure warns, leaves the admitted child and unready
+evidence intact, and never undoes admission, pastes or silently downgrades. Claude
+and plain launches take the no-op path. Cleaning an endpoint never proves an Unknown
+foreground ended.
 Known foreground, owner and any recorded endpoint must all be conclusively gone
 before an ended record is pruned; read-only delivery never prunes.
 Enrollment pruning observes immutable record snapshots outside their publication
@@ -454,15 +452,15 @@ window and explicit confirmed withdrawal. The registered driver participates in 
 and `enrolled_in_pane` guards; it does not create a second paste policy. This
 includes originator reply notifications, identity sends and identity-less panes.
 
-`RuntimeLifecycle::activity_process` maps only activity attribution and never
-rewrites a binding. Its default returns the observed incarnation without reads
-or probes, retaining Claude/plain hook behavior. Codex channel prompt/Stop hooks
+The activity mapping changes only activity attribution and never rewrites a
+binding. Claude and plain hooks have no mapping: they use the process that they
+observed. Codex channel prompt/Stop hooks
 execute in the app-server while the binding retains the original foreground.
 The driver verifies the exact private generation, Ready session, observed
 server, recorded/current foreground, launch owner and their live incarnations
 under the existing hook deadline before returning that foreground. Missing,
 malformed, replaced, unready or auxiliary proof yields no activity/context write.
-The mapping runs before `turn_state`, so usage scans receive the actual remainder.
+The mapping runs before a usage scan, which receives the actual remainder.
 It applies equally to fresh and exact-resume channel launches; the source-confirmed
 alpha.41 server/foreground equality gap is recorded on #1198.
 
