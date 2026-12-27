@@ -7,9 +7,9 @@ validated send effects belong to [config-and-effects.md](config-and-effects.md).
 
 ## Acquisition and model ownership
 
-`board::home::Home` retains the existing attention, sampled-history and provider
-limit projections. Its `workspace::observe::OpsWorkspaceSnapshot` is built from the
-same `tab_view::Acquired` documents, room records and global identity inventory;
+`boardView` retains the existing attention, sampled-history and provider
+limit projections. Its `OpsWorkspaceSnapshot` is built from the
+same `acquired` documents, room records and global identity inventory;
 painting and input perform no Core reads. Public aggregate documents and
 `ls --tab all` keep their independent projection.
 
@@ -21,16 +21,16 @@ A lead remains one identity in its squad count. Repeated memberships do not
 inflate the unique identity total. Unknown, stale, partial and measured zero stay
 distinct. Per-squad rank/state never becomes a global identity state.
 
-`workspace::OpsWorkspace` owns expansion, filtering and the exact selected
+`OpsWorkspace` owns expansion, filtering and the exact selected
 `OpsTarget`: pool, room UUID, or room/identity UUID pair. It derives the tree from
 one snapshot. Pool remains first outside a launch scope; squads follow the selected tree sort order. Session visibility holds resolved launch room UUIDs and the
 explicit hidden-room reveal. Scope wins saved hiding. Hidden memberships never
 become Common pool members. Outside a scope, hidden squads leave the tree for the
-`OpsTarget::Hidden` group that closes it; `reveal_hidden` is that group's fold state,
+`TargetHidden` group that closes it; `RevealHidden` is that group's fold state,
 and unfolded (or under search) it lists them one level in. The
 group only selects, folds and counts; it is never a recipient or room. Saved hiding
 filters Agents; launch scope applies across destinations and shows as the scope chip
-(`view::scope_chip`) at the right end of the tab strip on both tabs; there is
+(`scopeLabels`) at the right end of the tab strip on both tabs; there is
 no boundary band. The folded group reports UUID-deduplicated blocked evidence from hidden
 rooms in the existing state role, cached when preferences configure the snapshot;
 it omits absent attention and drops the count while unfolded. The
@@ -79,7 +79,7 @@ sooner paints nothing; a job the user did not ask to wait on (`Job::shows_progre
 none, and a result or failure is shown at once. Persistent
 migration and acquisition failures retain their existing footer priority. `board::buttons` owns hover and hit registration per layer, including ChipGroup selectors, and paints through tmt-tui's `Button` and `ButtonRow`; callers keep activation authority.
 
-`board::unread` projects what answered the user's messages from one page of Core's
+`board_unread.go` projects what answered the user's messages from one page of Core's
 originator `answers` view (a submitted final, or a passthrough's captured turn), limited
 to 50 with no continuation fetch just to count; it is read by the same Leads job that
 reads the results page, which still feeds the reply list. A request is one item, so a
@@ -93,13 +93,13 @@ member's oldest answer on the page is unacknowledged.
 Aggregate `+` is the OR of eligible members' partial flags;
 observed zero renders no unread state, even when older replies are possible. Its ordered lane acknowledges painted body rows and explicit Mark read through public `requests.ack`, and consumes legacy cutoffs through bounded pages under Config's lock.
 
-StateCell supplies `● N unread` in place of the glyph and activity words
+`unreadLine` supplies `◆ N unread` in place of the glyph and activity words
 (working/idle/ended/stale/`?`). The Agents tree passes observed activity alone to
 `columns::activity_projection`. Other admitted surfaces can append the member's
 authored squad state. That suffix clips first, and the activity form omits a
 suffix that repeats its activity word.
 Only the glyph uses the canonical `unread` role, with neutral count/words and
-unchanged text under NO_COLOR. TeamStrip retains lead-first UUID order and admits
+unchanged text under NO_COLOR. `teamStrip` retains lead-first UUID order and admits
 whole labels or its existing overflow mark. Unread members sort first within tree
 sibling groups without rewriting raw state or waiting
 permission. Acknowledgment/page updates invalidate the existing row cache and reconcile
@@ -109,7 +109,7 @@ partial `≥` counts take precedence over the redundant totals-unknown suffix an
 named layer caption. Conversation admission and acknowledgment publication belong
 to [the reply owner](board-notebooks.md#replies-and-verification).
 
-Member CRUD uses the existing frozen `workspace::manage` review and ordered
+Member CRUD uses the existing frozen `workspaceDraft` review and ordered
 worker effects. Rename keeps Core's identity/name CAS; assignment keeps admitted
 room revisions and destination-before-source ordering. `board_close_jobs.go`
 begins a member's delete from the same frozen workspace draft: one `identity.stop` with `remove`, whose Core liveness/CAS guard decides. It runs as a job aside
@@ -130,8 +130,8 @@ wording ([lead data](data-and-state.md#membership-and-leadership)).
 
 ## Shell, geometry and input
 
-`board::shell` owns Agents and Digest selection, with one inactive destination
-anchor kept only for the board session. First ordinary Digest entry selects `all`;
+`selectTab` owns Agents and Activity selection, with one inactive destination
+anchor kept only for the board session. First ordinary Activity entry selects `all`;
 explicit named-view and exec restores retain their UUID. Agents uses the squad tree
 and a right column for Talk and Measure. The tree rule carries search and the right
 rule carries the pane controls; totals sit at the bottom right of the list. T and M
@@ -144,8 +144,8 @@ win; App retains the only search query and editing state.
 While focus is in a conversation, the selected agent's row takes the
 `conversation` tint and a bold name instead of the plain selection, with state
 colours unchanged. Without background colours it is reverse video plus the bold
-name (`Look::conversation`, `tree_row::Row::in_conversation`).
-`overview::monitor` caches canonical rows and the scoped numeric summary; acquired
+name (`Look.conversation`, `treeRowPaint.inConversation`).
+`overviewProjection` caches canonical rows and the scoped numeric summary; acquired
 roster, preferences, label and meter/job updates invalidate it. Waiting membership
 occurrences are admitted before UUID deduplication, so an unobserved or nonwaiting
 room cannot mask observed waiting in another eligible room. Global attention never
@@ -206,7 +206,7 @@ supplier data does not become current zero. Narrow layouts stack these modules
 when their named minimum widths cannot fit. Placement reserves their space below
 the primary list. Filter bar, section rule and column header remain fixed above the
 scrolling data rows; there is still only one list scroll/selection owner.
-The wide right column uses `digest_matrix` directly: all scoped identities,
+The wide right column uses `board_digest_matrix.go` directly: all scoped identities,
 then highest observed HOUR-usage identities, one row per agent limited by section
 height. Muted metric headers and right-aligned whole values share one table; the
 all row is bold. Its fixed 1d estimate columns consume matching held supplier
@@ -240,12 +240,12 @@ provenance share the selected exact membership or the squad's observed current l
 Short columns drop optional static
 modules before the response and editor. The Talk matrix is absent until its data is shipped.
 
-Shared `top_bar` and `tab_strip` own shell paint; the host supplies held counts
+Shared `paintTopBar` and `paintTabs` own shell paint; the host supplies held counts
 and publishes whole tab hits. Only nonzero waiting/blocked glyphs use state colour.
 Attention keeps priority over a truncated named-layer caption.
 
-`workspace::render` projects the Agents tree through `tree_row`; `agents_focus`
-projects the selected member or squad through the shared board components.
+`paintTree` projects the Agents tree through `paintTreeRow`; `renderMemberHeader`
+and `paintSquadBanner` project the selected member or squad through the shared board components.
 Conversation, editor, drafts, reply reader and Send keep their existing owners. Digest projects the
 Core usage/traffic and supplier-owned Digest status through `digest_dashboard`:
 a cached TOK used/saved chart with window totals and one-line allowance, a TOK-ranked
@@ -262,7 +262,7 @@ admitted UUID rows and range; cursor movement does not reacquire or rebuild it.
 Names yield first; gray dots mean missing observations, known zero stays zero, and explicit
 source absence spans the numeric tracks as `no usage source`. SAVED and SAVED % stay in
 fixed units; the local totals switch never mutates `workspace.savings_unit`. The shared
-`SavingsSummary` retains independent token, cost and percent coverage and refuses mixed
+`savingsSummary` retains independent token, cost and percent coverage and refuses mixed
 source windows or price versions. Partial sums use bounds, percentages name coverage.
 
 `exchange_matrix` ranks sent plus received then name/UUID, fits at most five participants
@@ -303,14 +303,14 @@ actor-only `Exchanges with you`. State-since labels wait for proven evidence.
 The selected squad contains its observed current lead, task/pending/next fields,
 per-member HOUR spark rows and shares, scoped Timers, and the same exchange/input
 owner. A missing lead grants no substitute recipient. Common pool stays virtual.
-`identity_line` and `stat_tiles` own their fitted inert elements.
+`renderMemberHeader` and `paintStatTiles` own their fitted inert elements.
 The shared HOUR observations supply member values and room totals, deduplicated
 once per member (~ when any member is missing/partial, — when none is observed).
 Each mini-trend uses the same admitted meter observation and bounded buckets;
 no new history is acquired. Common-pool group tokens remain unavailable.
 A reported open provider form replaces the member's STATE text with `◆ form` and a
 clipped summary. The selected member's Talk pane shows the retained form,
-including truncation and terminal-jump availability. `provider_answer` owns the
+including truncation and terminal-jump availability. `board_provider_answer.go` owns the
 shared dialog for complete, fresh forms that Core admits for client answers.
 Only the user's explicit confirmation queues a bounded, one-shot
 `forms.answer` through the command lane. Core's cursor-driven list read remains
@@ -371,7 +371,7 @@ Offsets and drafts survive; only repaint grants fresh pointer geometry. Single-l
 labels escape sanitized display text without promoting names to target identities.
 Clipped controls publish no action authority.
 
-`workspace::manage::Draft` freezes typed operations, UUIDs/revisions and observed
+`workspaceDraft` freezes typed operations, UUIDs/revisions and observed
 timer impact for review. Agents uses the exact selected squad; Digest and Common-pool members resolve memberships only from a Complete roster. One
 membership supplies context; several require the existing Menu's explicit room
 choice; none reports no membership rather than incomplete data. Choice rechecks
@@ -438,7 +438,7 @@ Footer-only balances remain usable without claiming this API-backed pace. Detail
 uses the same projection and gives source timestamps and complete reset/depletion
 values. Paint and input perform no acquisition.
 
-`board::overview::chart::host` owns one session Each/Range selection for Agents
+`usageChart` owns one session Each/Range selection for Agents
 and Digest. `u` resolves through effective bindings in their list scopes; Agents,
 Reader, search and composers retain their own input. Tab selects Range, Each,
 quota and buckets in Agents (without quota in Digest). Enter opens a dropdown
@@ -465,46 +465,46 @@ effective view, Details and usage-control keys remain reachable.
 
 ## Shared board components
 
-Shared board modules own visual elements once. `section_rule` owns neutral rules
-and right-side counts; `team_strip` owns lead-first glyphs; `state_cell` owns
-attention glyph roles; `activity` owns the one typed projection of core's
-`session.activity`, the STATE words (`Label`) and the agent `Tally`, and
-`workspace::columns::activity_spans` owns every member STATE cell's words and
-colours; `paint_activity` and `tree_row` report the separate activity/task areas
+Shared board modules own visual elements once. `paintSectionRule` owns neutral rules
+and right-side counts; `teamStrip` owns lead-first glyphs; `stateMark` owns
+attention glyph roles; `ObservedActivity` is the one typed projection of core's
+`session.activity`, `activityLabel` owns the STATE words, and
+`activityProjection` owns every member STATE cell's words and
+colours; `paintTreeRow` reports the separate activity/task areas
 for their layouts; `filter_bar` composes `chip_group` selectors and the idle
-search field; `key_hints` owns fitted effective-key hints. `spark_row` owns admitted
+search field; `fitHints` owns fitted effective-key hints. `board_spark_row.go` owns admitted
 trends, numeric headings, totals, shares, optional quota tracks and drawn-width
-time axes. `chip_group` owns option padding, selection and clipped option hits;
-`empty_state` owns the honest unavailable/empty sentence. `timer_rows` owns bounded
-job tracks and their more hint, `key_value` owns aligned metric values, and
-`divider` owns joined band separators. Agents adapts acquired
+time axes. `board_chip_group.go` owns option padding, selection and clipped option hits;
+`paintEmptyState` owns the honest unavailable/empty sentence. `paintTimersBand` owns bounded
+job tracks and their more hint, `keyValueLine` owns aligned metric values, and
+`joinDivider` owns joined band separators. Agents adapts acquired
 observations and owns effects. These painters perform no acquisition or
 view-specific projection. Agents focus reuses these same modules.
-`top_bar` and `tab_strip` paint the neutral shared shell from held values.
+`paintTopBar` and `paintTabs` paint the neutral shared shell from held values.
 The Agents tab has one footer row at every height, so focusing the composer never
 moves its box; panes end directly above it and sparse exchanges still grow down.
-`footer::agents_legend` builds that row: one ordered key list per row kind, fitted
-by `fit_hints` with search, help and quit kept; the focused reply pane's selection
+`agentsLegend` builds that row: one ordered key list per row kind, fitted
+by `fitHints` with search, help and quit kept; the focused reply pane's selection
 guidance replaces it.
-`workspace::moving` owns `m`'s lifted membership: `App::moving` holds the member, its source
-and target rooms; `render::tree` paints the placeholder and lifted line from
-`moving::placement` (skipped entirely when nothing is lifted), keys and pointer events are
-taken while lifted, and Enter sends the existing `Operation::Assign`/`Remove` on the lane.
-`exchange_view` paints grouped exchange headers and body gutters, `input_field`
-paints the filled editor surface, and `digest_matrix` paints observed metrics
-across identity columns. The host retains data projection, recipient authority,
+`board_moving.go` owns `m`'s lifted membership: `boardApp.moving` holds the member, its source
+and target rooms; `paintTree` paints the placeholder and lifted line from
+`movingPlacement` (skipped entirely when nothing is lifted), keys and pointer events are
+taken while lifted, and Enter sends the existing `assign`/`remove` `workspaceOperation` on the lane.
+`board_exchange_view.go` paints grouped exchange headers and body gutters, `board_composer.go`
+paints the filled editor surface, and `board_digest_matrix.go` paints observed metrics
+in one row per identity. The host retains data projection, recipient authority,
 editor/session state, effective keys and clipped hits; these painters acquire no
 data and perform no effects.
-Core's idle alert reaches the board through the same acquisition: `tab_view::roster_documents_with`
-runs `idle_alert::overs`/`annotate` on the squad document and its projected rows (Home passes the
-identities list as `idle_source`, so no presence is read), `OpsMembershipState::idle_over` and
-`OpsSquad::idle_alert` carry the result, and `activity::Label::idle_over` (only while the label
-reads idle) makes `columns::activity_spans`, `team_strip::line` and the squad team strip paint
-`state_cell::over` (`◷`, `!` under the ASCII glyph set) in the attention colour before the idle word.
+Core's idle alert reaches the board through the same acquisition: `rosterDocumentsWith`
+runs `idleOvers`/`annotateIdle` on the squad document and its projected rows (Home passes the
+identities list as `idleSource`, so no presence is read), `OpsMembershipState.IdleOver` and
+`OpsSquad.IdleAlert` carry the result, and `activityLabel.idleOver` (only while the label
+reads idle) makes `activityProjection` and the squad `teamStrip` paint
+`overMark` (`◷`, `!` under the ASCII glyph set) in the attention colour before the idle word.
 The selected squad detail's Idle alert control shows `◷ 30m` or `○ off` from that observation;
-`idle_alert_editor` owns its clipped hit, effective `i` entry, scoped chooser and disposable
+`idleEditor` owns its clipped hit, effective `i` entry, scoped chooser and disposable
 form. It uses shared Modal/ChipGroup/Editor/input styles. The action lane loads Config and
-validates both settings before writing changed keys through `set_setting` (After, then enabled).
+validates both settings before writing changed keys through `Config.SetSetting` (After, then enabled).
 A second-write refusal rereads the saved setting, keeps the draft and names the partial result.
 Its threshold preview uses held activity and published over marks; paint/input acquire nothing
 and never dispatch alerts. The catalog supplies Help, Settings and whole footer hints.
@@ -512,7 +512,7 @@ The per-squad settings overlay is reached from the Workspace settings menu (`Cho
 after a `Choice::Rule`; absent without a selected squad): `Opening::SquadSettings` opens it in that squad's
 context with `Overlay::from_menu`, which keeps a refresh from closing it, returns Esc to the menu, titles it
 `Squad settings: <squad>` and scrolls the `idle_alert` group into view once (`reveal_group`). A STATE suffix
-that does not fit its cell whole is dropped, never cut (`Label::fit`, `activity_spans`).
+that does not fit its cell whole is dropped, never cut (`activityLabel.fit`, `activityProjection`).
 
 Only ◆ and ✕ carry attention color; activity words and other marks remain neutral,
 and a member's secondary task state is muted unless it is `blocked` (✕, red). Agent working/idle
@@ -523,7 +523,7 @@ Sent-message feedback shares that acquired activity; the [conversation owner](bo
 
 One identity-total series uses the existing Rate owner. Its header reads
 `Usage · last <range> · <total> tok`, with independent right-aligned Range and Each
-dropdowns. Range offers 5m, 10m, 1h, 6h, 1d, 7d and 30d. The two short ranges use 1m bars.
+dropdowns. Range offers 1m, 5m, 10m, 30m, 1h, 3h, 6h, 1d, 7d and 30d. Ranges below 1h use 1m bars.
 For longer ranges Each offers Auto, 5m, 15m, 30m,
 1h, 2h, 6h, 12h and 1d, omitting intervals longer than the range. Choices exceeding
 720 buckets remain visible but disabled, with their minimum interval in the menu
@@ -582,7 +582,7 @@ cells/styles/hits/oracle diff is approved by the UX primary reviewer. Regenerati
 
 ## Checklist todo projection
 
-`conversation_checklist::State` owns held room and conversation counts and the global
+`notesState` owns held room and conversation counts and the global
 admission set: each squad room once, alongside its exact room/member conversations.
 Its explicit subject keeps conversation drafts/writes separate from room-list writes.
 The existing quiet lane admits one read at a
@@ -592,7 +592,7 @@ conversation Checklist page. The existing write epoch fences late reads. Scope p
 delivery update the cached header total, so paint does not scan every list.
 An admitted room-modal observation updates its room summary and fences older quiet reads.
 Shared completion counts treat references as attributes, including linked open items.
-`columns::todo_span` adds the whole suffix after the displayed state only for a
+`todoSpan` adds the whole suffix after the displayed state only for a
 known positive count. The state and unread words keep their width first. If the full
 `N todo` suffix does not fit, the suffix is omitted.
 The shared track solver keeps header, row and hit geometry aligned. The Agents tree

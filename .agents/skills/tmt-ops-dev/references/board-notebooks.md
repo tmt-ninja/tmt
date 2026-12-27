@@ -1,6 +1,6 @@
 # Board notebooks, detail and replies
 
-[board.md](board.md) owns frame reset, composers and `Scrolls`. The shipped Squad
+[board.md](board.md) owns frame reset, composers and `scrollOffsets`. The shipped Squad
 skill owns [notebook controls and link syntax](../../../../extensions/tmt-ops/skills/tmt-ops/SKILL.md#keep-it-current)
 and [detail/reply appearance](../../../../go/internal/ops/guides/tmt-ops/references/appearance.md#board-appearance).
 Effect policy belongs to [config-and-effects.md](config-and-effects.md#actions-and-effects);
@@ -116,15 +116,15 @@ announcements and unknown final states are excluded from this projection.
 
 `requests::bodies` retains the bounded room-final acquisition. The refresh worker
 also requests one bounded originator-results page for HOME, member boards and
-boards configured with a Replies pane. `home_leads::State` fences that projection by sender
-UUID. `row_detail` keeps the newest eight finals (`Detail.finals`, oldest first, one per
+boards configured with a Replies pane. `leadsState` fences that projection by sender
+UUID. `board_row_detail.go` keeps the newest eight finals (`convDetail.finals`, oldest first, one per
 request ID, with author, exact text and `submittedAtMs`) for the selected recipient UUID
-across room and global observations; `Detail.reply` is the newest of them. In the Squads tree every
-open request of the agent to the user (`pending_question`, from `waitingOnYou`) is placed among
+across room and global observations; `convDetail.reply` is the newest of them. In the Squads tree every
+open request of the agent to the user (`pendingQuestion`, from `waitingOnYou`) is placed among
 them by its send time, so an agent that answers by sending new requests still shows in the
 thread. Those windows are
-bounded and shared, so the painted conversation (`pane_output_enabled`, Replies pane visible)
-also reads its agent's own newest eight once per activation (`SelectedRead::Finals`,
+bounded and shared, so the painted conversation (`paneOutputEnabled`, Replies pane visible)
+also reads its agent's own newest eight once per activation (`finalsKey.read`,
 `requests.list` with `originatorId`, `recipientId`, `view:"results"`); a core that refuses
 that form leaves the windows as the only source. The user's own sends to that agent and what became
 of them come from the committed stream, read with `includeWaiting` (`timelinePage.sentBy`): every
@@ -144,7 +144,7 @@ questions only from `convSession.finals`; the session keeps no copy of its own.
 Only for a Core that refuses `includeWaiting` does the board keep the list beside the stream
 (`sentKey.readWith`): one `requests.list` of the agent's recipient history, the newest 20 own sends
 and the messages of others that still wait (`waitsForDelivery`), with at most five full prompts a read.
-They are `Detail.sent`; a live session entry
+They are `convDetail.sent`; a live session entry
 with the same request ID replaces its restored copy, so sends survive an Ops restart. They carry Core's
 [message state](../../../../contracts/request-response-v1.md#message-state) and passthrough
 capture by exact sender/recipient/request ID. Delivery labels keep `reason.text`
@@ -216,7 +216,7 @@ back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). These rules keep
   while the stored text keeps its bytes.
 
 When Core publishes `responses.timeline`, the selected worker acquires its committed
-conversation stream and canonical response bodies together. `conversation::committed`
+conversation stream and canonical response bodies together. `committedBlocks`
 groups only consecutive inputs with the same explicit `inputBatchId`; finals end an
 input group. Core's ascending entry order is preserved, including clock rollback and
 interleaved batches. A final appears once by opaque `responseId`; an explicit reply
@@ -224,7 +224,7 @@ appears once by `requestId`, independently of any provider final. No body, time 
 request-only provider-final matching is allowed. A pruned canonical final may use the
 request's retained first-answer copy only through the same `responseId`.
 
-`conversation::timeline` is the single renderer for this stream and the legacy
+`timelineTranscript` is the single renderer for this stream and the legacy
 observations. Inputs and agent replies use the existing reply-block primitives;
 captured answers have an `in turn` header without a second `turn output` or `pane
 output` heading. A text is headed and coloured by whom it is for (see the rules above): a
@@ -248,7 +248,7 @@ exchanges…`; "Exchange history unavailable" appears only after a failed read, 
 held messages. Finals come from storage
 alone (`requests.list` and `requests.show`): the originator notification, which is
 `unavailable` for a person with no live pane, and pane output never supply one. A header
-derives its age from `Reply.at_ms` at paint, so a held reply keeps its true age.
+derives its age from `convReply.atMS` at paint, so a held reply keeps its true age.
 The conversation renders every loaded final as a distinct request-keyed message,
 deduplicating a local outgoing reply by request ID rather than text. Replies and
 pane captures preserve authored single newlines through the conversation Markdown
@@ -262,7 +262,7 @@ The [checklist owner](data-and-state.md#checklist-storage-and-service) holds the
 mutation log cursor and bounded facts; the transcript neither infers changes from snapshots
 nor performs reads while painting.
 
-`board::conversation` owns one session per sender/recipient UUID and paints the
+`board_conversation.go` owns one session per sender/recipient UUID and paints the
 same selected-agent response in the Agents detail area for both list modes. Each session
 retains the response, source anchor, follow state and Markdown render cache keyed
 by source, width and look. Bounded outgoing turns use typed acceptance and exact
@@ -288,7 +288,7 @@ Text for the recipient and other names, and Working for the spinner, `is working
 and `✓`; arrow/time metadata and queued feedback keep their neutral roles.
 Status spans are styled before the shared word wrapper so narrow continuations
 retain their role without parsing member names or changing layout.
-`Scrolls` remains the sole viewport owner. Rendering and reading acknowledge
+`scrollOffsets` remains the sole viewport owner. Rendering and reading acknowledge
 nothing. Layout uses terminal cells and degrades side/stack preferences to one
 focused pane when dimensions cannot support a split.
 In Agents member focus, the selected worker discovers the public conversation
@@ -300,7 +300,7 @@ older entries prepend in committed order. The legacy numeric cursor and returned
 capture order keep their existing meanings. Core owns retention; Ops never expires
 or count-prunes acquired history or sorts a timeline by time or opaque IDs.
 
-`recent_responses` admits page metadata and reconciles cursor chains. An ordinary
+`board_recent_paging.go` admits page metadata and reconciles cursor chains. An ordinary
 latest read splices at the held stable entry IDs (timeline) or one exact held-newest
 answer record including provider/truncation metadata (legacy). Ambiguous/missing alignment (including an unalignable retention cut)
 or an explicit refresh key/action rebuilds only the held window serially and cancellably:
@@ -359,10 +359,10 @@ that one of them cleared stays cleared. It is a queue of writes, never evidence 
 was read; losing it leaves messages unread.
 
 Every painted `● N unread` (top bar, an Agents row's STATE, the conversation header,
-the composer info line) records an `unread_hits` area. The one under the pointer
-(`App::unread_hover`, while the board takes input without an overlay) is restyled after
+the composer info line) records an `unreadHits` area. The one under the pointer
+(`boardApp.unreadHover`, while the board takes input without an overlay) is restyled after
 the frame's counts with the composer chip's Hot style. A press on one, or the
-`unread` action (`u`), opens `board/unread_overlay` for
+`unread` action (`u`), opens `board_unread_overlay.go` for
 their member scope. The overlay fills the board body, keeping the top bar and tabs.
 At 100 columns and wider, a grouped list (two fifths, capped at 58 columns) sits beside
 the selected answer's markdown, agent/time header and exact-request `re:` line. Below
@@ -376,7 +376,7 @@ none. Actor/member/request/revision fences prevent an old draw from reading a ne
 answer. The existing selected lane acquires head pages for previews and follows older
 timeline cursors for the selected answer only; no per-row show calls or paint reads.
 `r` toggles the selected answer's effective read state, or explicitly retries a failed
-read. `board/unread/local` owns the per-viewer machine-local manual marks: effective
+read. `board_unread_local.go` owns the per-viewer machine-local manual marks: effective
 unread is Core-unacknowledged OR manually marked. Detail/conversation paint may still
 acknowledge Core-unread answers, but never removes a manual mark. Only explicit `r`,
 confirmed `a` or member Mark read clears one, after the exact Core acknowledgment
@@ -397,7 +397,7 @@ older metadata in 50-item pages on the existing ordered action lane, filtering t
 member set; it never starts a new head scan for later arrivals. One batch is in flight;
 conflicts keep the new revision unread and failures are repeated as above. Member-menu
 Mark read uses the same walk with one member.
-`SelectedRead::UnreadPage` appends older metadata after held scope entries settle, fenced
+`unreadPageRead` appends older metadata after held scope entries settle, fenced
 by actor/session. HOME head refreshes do not reset the continuation; metadata reads alone
 never acknowledge. Counts combine the bounded HOME summary and older metadata already
 held by the open overlay and manual-mark metadata without double counting. The body-derived prompt uses only the
@@ -468,7 +468,7 @@ also ends each quote with an empty line when the text after it would otherwise c
 the quote. An empty draft starts with the fold, an empty line and the answer line. Repeating the gesture
 keeps quotes and answers in draft order. Before admission, quote CRLF and lone CR
 breaks become LF and one terminal break is removed; additional empty lines remain.
-Editor owns those admitted bytes and fold ranges; `composer::chat_quotes` retains
+Editor owns those admitted bytes and fold ranges; `board_chat_quotes.go` retains
 only typed provenance by fold ID. The
 shared paste/file fold painter, current-hit fences, atomic × removal and full-source
 preview also serve quotes. Caret motion skips collapsed folds; there is no undo
@@ -513,7 +513,7 @@ unsent draft is retained instead of being replaced. The held room/member/actor
 must still match at entry and submission; an unread checklist cannot be written.
 The conversation checklist records descriptive message provenance in the existing item body;
 its render metadata grants no request authority and introduces no schema or store.
-`conversation::note_source` maps rendered rows to held message metadata, separately
+`noteSourceAt` maps rendered rows to held message metadata, separately
 from exact response/quote authority. From shows author, kind and time; the existing
 checklist body records one human-readable Source line with the exact request ID or
 pane-observation context and timestamp. Mixed and missing sources stay explicit.
@@ -523,18 +523,18 @@ matching chooses a message source, and source descriptions grant no jump-back
 authority. All reads and writes retain the existing checklist worker, revision and
 failure ownership.
 
-`board::conversation::screen` shows the selected agent's `pane.screen` in the Talk
-pane while `l` is on (`screen_mode`); it replaces the chat and every chat read,
-and the Agents-tab Talk pane draws it through `agents_focus`. It is one
-selected-read lane, `SelectedRead::PaneScreen(key, round)`: a read is requested
-only when the pane is visible and `screen_due_ms` has passed, `round` makes each
+`board_live_screen.go` shows the selected agent's `pane.screen` in the Talk
+pane while `v` is on (`screenMode`); it replaces the chat and every chat read,
+and the Agents-tab Talk pane draws it through `board_focus.go`. It is one
+selected-read lane, `screenJob`: a read is requested
+only when the pane is visible and `dueMS` has passed, `round` makes each
 request distinct, and a result applies only while the same read is still
 selected. A failed read keeps the last good screen marked stale and doubles the
-wait up to eight seconds. `board::screen_view` is the trust boundary: it keeps SGR
-and drops every other escape and control from the foreign text, and maps colour
+wait up to eight seconds. `clistyle.ParseForeign` is the trust boundary: it keeps SGR
+and drops every other escape and control from the foreign text, and `tui.ForeignStyle` maps colour
 by the terminal's depth. The screen is not selectable.
 
-`board::response` separately owns exact raw source, the full-response Reader and
+`board_row_dialog.go` separately owns exact raw source, the full-response Reader and
 request-bound row-note admission. Its selections insert through the same inline
 fold owner, retaining request, passage and recipient revalidation. Sending replaces
 each quote fold in place: rendered literal selections use the existing flattened
