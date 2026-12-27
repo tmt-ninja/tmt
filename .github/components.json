@@ -193,7 +193,7 @@
       "release": true,
       "predecessor": "colab",
       "uses": [],
-      "requiresCliSha": "0000000000000000000000000000000000000000"
+      "requiresCliSha": "e364e54fd1a18197573aaf04a8aa8ac653a0968a"
     },
     "tmt-remote": {
       "go": {

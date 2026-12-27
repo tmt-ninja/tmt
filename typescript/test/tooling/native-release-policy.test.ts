@@ -54,7 +54,7 @@ describe('native release publication policy', () => {
       latest: false,
     });
   });
-  it('keeps the old release identity readable and holds page for its main registration', () => {
+  it('keeps the old release identity readable and pins the Pages registration on main', () => {
     const map = JSON.parse(
       readFileSync(path.join(repositoryRoot, '../.github/components.json'), 'utf8')
     );
@@ -63,11 +63,11 @@ describe('native release publication policy', () => {
       package: 'tmt-page',
       release: true,
       predecessor: 'colab',
-      // Replace with the main squash commit after the rename lands.
-      requiresCliSha: '0'.repeat(40),
+      requiresCliSha: 'e364e54fd1a18197573aaf04a8aa8ac653a0968a',
       skills: true,
     });
     expect(current.requiresCliSha).toMatch(/^[0-9a-f]{40}$/);
+    expect(current.requiresCliSha).not.toBe('0'.repeat(40));
     expect(current.requiresCliSha).not.toBe('5e430bc8b5598066619fe556e8dfee2db9226691');
     expect(current).not.toHaveProperty('initialVersion');
     expect(current).not.toHaveProperty('bootstrapSha');
