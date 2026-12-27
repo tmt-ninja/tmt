@@ -215,8 +215,7 @@ for (const pageStore of [false, true])
           await expect(dialog.getByRole('alert')).toContainText('is not saved');
           // It went once more by itself before that.
           expect(refused).toBe(2);
-          await dialog.getByRole('button', { name: 'Try again' }).click();
-          await expect(dialog.getByRole('alert')).toContainText('is not saved');
+          await expect(dialog.getByRole('button', { name: 'Try again' })).toHaveCount(0);
           expect(asked).toEqual([]);
           await capture(page, 'unsaved');
           await dialog.getByRole('button', { name: 'Close', exact: true }).click();

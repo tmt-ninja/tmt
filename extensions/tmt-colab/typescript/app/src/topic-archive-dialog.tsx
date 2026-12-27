@@ -41,13 +41,11 @@ export function TopicArchiving({
   close.current = onClose;
 
   /** Asks only with everything typed here stored: the numbers and the title are of what is stored,
-   * and what is not would stay behind. */
+   * and what is not would stay behind. Asking again would not save it, so that is not offered. */
   const settled =
     (ask: () => Promise<TopicAnswer>): (() => Promise<TopicAnswer | Stage>) =>
     async () =>
-      (await stored().catch(() => false))
-        ? ask()
-        : { at: 'refused', words: t.unsaved, again: 'check' };
+      (await stored().catch(() => false)) ? ask() : { at: 'refused', words: t.unsaved };
   /** One request at a time. Its answer is dropped when the page is gone. */
   async function run(
     ask: () => Promise<TopicAnswer | Stage>,
