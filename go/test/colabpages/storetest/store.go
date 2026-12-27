@@ -37,6 +37,7 @@ func Run(t *testing.T, fresh func(*testing.T) Fixture) {
 	t.Run("NothingComesBackAfterItsTime", func(t *testing.T) { checkNothingComesBackAfterItsTime(t, fresh(t).Store) })
 	t.Run("TypingKeepsOneVersionForAWhile", func(t *testing.T) { checkTypingKeepsOneVersionForAWhile(t, fresh(t).Store) })
 	t.Run("VersionsHaveALimit", func(t *testing.T) { checkVersionsHaveALimit(t, fresh(t).Store) })
+	t.Run("TheOldestVersionsGoFirst", func(t *testing.T) { checkTheOldestVersionsGoFirst(t, fresh(t)) })
 	t.Run("AFormerOwnerAndARemovedDeviceCannotSave", func(t *testing.T) { checkAFormerOwnerAndARemovedDeviceCannotSave(t, fresh(t).Store) })
 
 	t.Run("Create", func(t *testing.T) { checkCreate(t, fresh(t)) })
