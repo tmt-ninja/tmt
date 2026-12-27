@@ -37,6 +37,7 @@ export const SPEC_HOLDS = {
   'acceptance/large-paste.spec.ts': withRemote,
   'acceptance/layout-shift.spec.ts': withRemote,
   'acceptance/left-page.spec.ts': withRemote,
+  'acceptance/live-ui-world.spec.ts': withRemote,
   'acceptance/live-ui.spec.ts': withRemote,
   'acceptance/management.spec.ts': withRemote,
   'acceptance/mention-send.spec.ts': withCore, // one turn reaches live agents and the offline inbox once

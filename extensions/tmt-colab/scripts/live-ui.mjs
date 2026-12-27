@@ -1,15 +1,23 @@
 // Only this private browser tab sees the worktree's module.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { lstatSync, mkdirSync, realpathSync } from 'node:fs';
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const base = '/__colab_ui__/';
-const port = 5173;
-const local = 'http://127.0.0.1:' + port;
 const appPath = 'extensions/tmt-colab/typescript/app';
 const load = (root, name) =>
   import(pathToFileURL(createRequire(join(root, appPath, 'package.json')).resolve(name)));
@@ -61,7 +69,8 @@ export function compatible(root, version) {
   }
 }
 
-export async function startUI(root, plugins = [], checkRelease = compatible) {
+export async function startUI(root, plugins = [], checkRelease = compatible, port = 5173) {
+  const local = 'http://127.0.0.1:' + port;
   const app = join(root, appPath);
   const { createServer } = await load(root, 'vite');
   const key = token();
@@ -267,15 +276,187 @@ function privateFolder(path) {
   return path;
 }
 
+/** Names one process: a reused pid has another start time. Empty when it is gone. */
+function born(pid) {
+  try {
+    return execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], {
+      encoding: 'utf8',
+      env: { LC_ALL: 'C' },
+      timeout: 5000,
+    }).trim();
+  } catch (error) {
+    if (error.status === 1) return '';
+    throw error;
+  }
+}
+/** The folder's mark: the processes that use it. */
+function claim(folder, ...pids) {
+  const users = pids.map((pid) => ({ pid, born: born(pid) }));
+  // Replaced whole: the session reads it while the command adds the session.
+  writeFileSync(join(folder, 'users.next'), JSON.stringify(users), { mode: 0o600 });
+  renameSync(join(folder, 'users.next'), join(folder, 'users.json'));
+}
+const memberHome = () => privateFolder(join(homedir(), '.tmt-live-ui'));
+/** The one way to a member's folder: by its name, as a private folder right below its home. */
+function memberFolder(name) {
+  if (typeof name !== 'string' || !/^member-[A-Za-z0-9]{6}$/.test(name))
+    throw Error('Not a live window folder');
+  const folder = join(realpathSync(memberHome()), name);
+  const stat = lstatSync(folder);
+  if (!stat.isDirectory() || stat.uid !== process.getuid() || stat.mode & 0o077)
+    throw Error('Not a live window folder');
+  return folder;
+}
+/** The processes in the folder's mark, or an error when it has no sound one. */
+function users(name) {
+  const marked = JSON.parse(readFileSync(join(memberFolder(name), 'users.json'), 'utf8'));
+  if (
+    !Array.isArray(marked) ||
+    !marked.length ||
+    !marked.every((user) => Number.isSafeInteger(user?.pid) && user.pid > 1 && user.born)
+  )
+    throw Error('Not a live window folder');
+  return marked;
+}
+/** Removes a member's folder, but not while the harness still lists a world in it. The list goes
+ * once the world is proven gone. Until then it is the only trace of what may still run. */
+function removeMember(name) {
+  const folder = memberFolder(name);
+  if (readdirSync(folder).some((file) => file.startsWith('tmt-acceptance-worlds-'))) {
+    console.error(
+      'A live window ended before its world was taken down, so its programs may still run.\n' +
+        'Stop those that have a "root" from the list in this folder in their command or as their ' +
+        'working folder. Then remove the folder: ' +
+        folder,
+    );
+    return false;
+  }
+  rmSync(folder, { recursive: true, force: true });
+  return true;
+}
+/** Removes what a command left that was killed together with its session. */
+function clearAbandoned() {
+  for (const name of readdirSync(memberHome())) {
+    try {
+      if (users(name).every((user) => born(user.pid) !== user.born)) removeMember(name);
+    } catch {
+      // Not a member's folder, unmarked or just removed by another start: not ours to judge.
+    }
+  }
+}
+
+// A member's window: the same UI on a world of its own, made by the acceptance harness.
+// The session (acceptance/harness/live-ui.ts) owns every process. It ends by a file or when this
+// process is gone, never by a signal, so its world is always taken down in order.
+async function launchWorld(args) {
+  const options = { window: false };
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--window') options.window = true;
+    else if (['--page', '--shots'].includes(args[i]) && args[i + 1])
+      options[args[i].slice(2)] = resolve(args[++i]);
+    else if (!options.root && !args[i].startsWith('--')) options.root = realpathSync(args[i]);
+    else throw Error(usage);
+  }
+  if (options.window && options.shots) throw Error(usage);
+  const own = resolve(import.meta.dirname, '../../..');
+  const app = join(own, appPath);
+  // The browser slot knows a live window by its profile, which is below this folder.
+  clearAbandoned();
+  const name = basename(mkdtempSync(join(memberHome(), 'member-')));
+  const control = memberFolder(name);
+  claim(control, process.pid);
+  const end = () => writeFileSync(join(control, 'end'), '');
+  // Neither the caller's tmux nor its wish to keep test worlds reaches this one.
+  const { TMUX, TMUX_PANE, TMT_ACCEPTANCE_KEEP, ...env } = process.env;
+  let ended = false;
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+  const stop = () => {
+    if (!ended) console.log('Ending. This stops the window and removes its world.');
+    ended = true;
+    end();
+  };
+  for (const signal of signals) process.on(signal, stop);
+  try {
+    const child = spawn(
+      process.execPath,
+      [import.meta.filename, '--session', JSON.stringify({ root: own, ...options, name })],
+      {
+        cwd: app,
+        // Own process group: Ctrl-C reaches this process alone.
+        detached: true,
+        stdio: ['ignore', 'inherit', 'inherit'],
+        env: {
+          ...env,
+          // The harness keeps its list of worlds here, so no other run sweeps this one.
+          TMPDIR: control,
+        },
+      },
+    );
+    if (child.pid) claim(control, process.pid, child.pid);
+    const code = await new Promise((done, fail) => {
+      child.once('error', fail);
+      child.once('exit', (value) => done(value ?? 1));
+    });
+    if (code) process.exitCode = 1;
+  } finally {
+    for (const signal of signals) process.off(signal, stop);
+    if (!removeMember(name)) process.exitCode = 1;
+  }
+}
+
+// The process that owns a member's world. Vite loads the harness, so no test runner stands open.
+async function runSession({ name, root, window, page, shots }) {
+  // Only the command that made the folder may start its session. Nothing is loaded or removed before.
+  const control = memberFolder(name);
+  const owner = process.ppid;
+  if (!users(name).some((user) => user.pid === owner && user.born === born(owner)))
+    throw Error('This live window folder belongs to another process');
+  const app = join(resolve(import.meta.dirname, '../../..'), appPath);
+  const { createServer } = await load(resolve(import.meta.dirname, '../../..'), 'vite');
+  const loader = await createServer({
+    root: app,
+    configFile: false,
+    appType: 'custom',
+    logLevel: 'error',
+    cacheDir: join(control, 'loader'),
+    optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+  });
+  try {
+    const { liveSession } = await loader.ssrLoadModule('/acceptance/harness/live-ui.ts');
+    // Handed over: loaded by Vite, this file would start once more.
+    await liveSession({ root, window, page, shots, control, owner }, { startUI, compatible });
+  } finally {
+    await loader.close();
+    // The command removes its folder. A command that was killed cannot.
+    if (!born(owner)) removeMember(name);
+  }
+}
+
 const usage = `node extensions/tmt-colab/scripts/live-ui.mjs [W-number] [worktree]
 Defaults to the Pages home and the checkout containing this script.
 Requires installed app dependencies, Playwright Chromium, the local release tag
 and a running Remote on 127.0.0.1:50711. Use only a trusted checkout.
 This creates a private backup of Pages, then opens a dedicated development tab.
-Pair once in that tab. Edits and comments are real. Close the tab to stop Vite.`;
+Pair once in that tab. Edits and comments are real. Close the tab to stop Vite.
+
+node extensions/tmt-colab/scripts/live-ui.mjs --world [--window | --shots FOLDER] [--page FILE] [worktree]
+For members: a sample page in a world of its own, never the running service. Several at once.
+Needs the built programs in go/bin or TMT_ACCEPTANCE_BIN_DIR.
+It shows nothing. Every hot update writes captures at 1440 and 390, light and dark; --shots
+keeps them. "drive" is the address for Playwright's connectOverCDP, to click before a look.
+--window opens a visible window for a person instead. Closing it ends the command.
+--page takes page.html of an export, or a JSON list of block operations.
+Ctrl-C ends every process and removes the world.`;
 
 export async function launch(args) {
   if (args.length === 1 && args[0] === '--help') return console.log(usage);
+  if (args[0] === '--world') return launchWorld(args.slice(1));
+  if (args[0] === '--session')
+    return runSession(JSON.parse(args[1])).catch((error) => {
+      console.error(error);
+      process.exitCode = 1;
+    });
   const [work, checkout = resolve(import.meta.dirname, '../../..')] = args;
   if (args.length > 2 || (work && !/^W-[1-9]\d*$/.test(work))) throw Error(usage);
   const root = realpathSync(checkout);
@@ -297,7 +478,8 @@ export async function launch(args) {
   try {
     const result = JSON.parse(tmt('page', 'backup', backup, '--json'));
     if (!Number.isInteger(result.pages) || !lstatSync(backup).isDirectory()) throw Error();
-    if (result.keyFile) console.warn('Keep the separate key file of Pages safe. Recovery needs it.');
+    if (result.keyFile)
+      console.warn('Keep the separate key file of Pages safe. Recovery needs it.');
   } catch {
     throw Error('Backup failed. Check tmt page backup FOLDER before retrying.');
   }
