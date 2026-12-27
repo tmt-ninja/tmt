@@ -75,10 +75,19 @@ func (a *boardApp) workspaceSettingEntries() []workspaceSetting {
 	return entries
 }
 
+// Keep the 12-row card stable for smaller menus. Let the surface measure
+// longer lists so the last action is visible when the terminal has room.
 var workspaceSettingsTemplate = sync.OnceValue(func() *tui.SurfaceTemplate[struct{}] {
-	const markup = `<tmt-view version="1"><tmt-modal id="settings" title="Settings" placement="center" class="w-64 h-17"><tmt-scroll id="body"><tmt-list id="choices" bind="$.rows" empty="Loading workspace…"><tmt-row class="grid grid-cols-[1_19_1fr] gap-x-1"><tmt-text bind="row.cursor"/><tmt-text bind="row.label" token="text" class="truncate"/><tmt-text bind="row.value" token="muted" class="truncate-middle"/></tmt-row></tmt-list></tmt-scroll><tmt-text slot="status" token="dim" bind="$.status" wrap="true"/><tmt-text slot="footer" token="muted" bind="$.footer"/></tmt-modal></tmt-view>`
-	return compilePicker(helpFile, markup, pickerSchema([]string{"cursor", "label", "value"}, nil))
+	return compileWorkspaceSettings(" h-17")
 })
+var tallWorkspaceSettingsTemplate = sync.OnceValue(func() *tui.SurfaceTemplate[struct{}] {
+	return compileWorkspaceSettings("")
+})
+
+func compileWorkspaceSettings(height string) *tui.SurfaceTemplate[struct{}] {
+	markup := `<tmt-view version="1"><tmt-modal id="settings" title="Settings" placement="center" class="w-64` + height + `"><tmt-scroll id="body"><tmt-list id="choices" bind="$.rows" empty="Loading workspace…"><tmt-row class="grid grid-cols-[1_19_1fr] gap-x-1"><tmt-text bind="row.cursor"/><tmt-text bind="row.label" token="text" class="truncate"/><tmt-text bind="row.value" token="muted" class="truncate-middle"/></tmt-row></tmt-list></tmt-scroll><tmt-text slot="status" token="dim" bind="$.status" wrap="true"/><tmt-text slot="footer" token="muted" bind="$.footer"/></tmt-modal></tmt-view>`
+	return compilePicker(helpFile, markup, pickerSchema([]string{"cursor", "label", "value"}, nil))
+}
 
 func (a *boardApp) reconcileWorkspaceSettings() []workspaceSetting {
 	ui := a.help.choices
@@ -116,7 +125,11 @@ func (a *boardApp) renderWorkspaceSettings(buffer *tui.Buffer, body tui.Rect) {
 	if body.Width < 52 {
 		footer = "↑↓ · " + action + " · Tab help · Esc"
 	}
-	ui.render(helpFile, workspaceSettingsTemplate(), map[string]any{"rows": rows, "status": hint, "footer": footer, "query": "", "notes": []any{}}, buffer, a.look, body)
+	template := workspaceSettingsTemplate
+	if len(entries) > 12 {
+		template = tallWorkspaceSettingsTemplate
+	}
+	ui.render(helpFile, template(), map[string]any{"rows": rows, "status": hint, "footer": footer, "query": "", "notes": []any{}}, buffer, a.look, body)
 	areas := ui.frame.Areas
 	areas.Position = tui.Rect{}
 	a.frameDialogCard(buffer, areas, false)
