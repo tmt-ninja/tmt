@@ -1,0 +1,161 @@
+{
+  "id": "QA-422",
+  "title": "A member without a terminal: no state is a dead end",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    9458
+  ],
+  "start": [
+    "A Codex member without a terminal, with a conversation, and the board beside it. experimental.headless is on. A stand-in speaks Codex's app-server protocol; no provider account is used."
+  ],
+  "steps": [
+    "Codex reports each state in its own words: a full conversation, a limit, a lost connection, a sign-in, a plan, two questions, something unknown.",
+    "Kill Codex or TMT's runner, idle, in a turn and with a question open. Replace the program under it.",
+    "Look at the row and the chat, open the board again, and once in a window of 80 x 30. Then take the action that is offered."
+  ],
+  "expect": [
+    "Each state has one plain line in the row and in the chat, and an action beside it. A later board and a small one say the same.",
+    "A usage limit says when it ends.",
+    "After each state the same conversation goes on with the next message.",
+    "Every question can be reached, and gets one answer. Only a person can give it, and nobody allows what was not on the screen.",
+    "What Codex adds later and TMT does not know stops nothing."
+  ],
+  "symptom": [
+    "The member stands still and the board does not say why, or offers nothing.",
+    "The board says that it works, for good, after its agent ended."
+  ],
+  "control": "The member answers a message before the move and has the same conversation after it.",
+  "proof": {
+    "fails_on": [],
+    "passes_on": [],
+    "by": "qa-claude on 2026-12-27, main f0c8c8a4d9, three runs each on macOS: all pass but the three with open issues"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 180,
+  "run": "chat_only_states.py",
+  "variants": [
+    {
+      "name": "plan",
+      "runs": 3,
+      "what": "a plan ends the turn and can be read",
+      "open": [
+        9458
+      ]
+    },
+    {
+      "name": "mcp-sign-in",
+      "runs": 3,
+      "what": "an MCP server asks for a sign-in in the browser",
+      "open": [
+        9458
+      ]
+    },
+    {
+      "name": "mcp-failed",
+      "runs": 3,
+      "what": "an MCP server does not start"
+    },
+    {
+      "name": "context",
+      "runs": 3,
+      "what": "the conversation is full"
+    },
+    {
+      "name": "reset",
+      "runs": 3,
+      "what": "a usage limit says when it ends, and the member goes on after it",
+      "open": [
+        9458
+      ]
+    },
+    {
+      "name": "network",
+      "runs": 3,
+      "what": "the connection is lost, tried again, and given up"
+    },
+    {
+      "name": "signed-out",
+      "runs": 3,
+      "what": "signed out between two turns"
+    },
+    {
+      "name": "elsewhere",
+      "runs": 3,
+      "what": "Codex waits for something that TMT never got"
+    },
+    {
+      "name": "news",
+      "runs": 3,
+      "what": "notifications that nobody knows"
+    },
+    {
+      "name": "two",
+      "runs": 3,
+      "what": "two questions in one turn"
+    },
+    {
+      "name": "twice",
+      "runs": 3,
+      "what": "a second answer, and one after the end of the turn"
+    },
+    {
+      "name": "agent",
+      "runs": 3,
+      "what": "another agent tries to allow it"
+    },
+    {
+      "name": "huge",
+      "runs": 3,
+      "what": "a command of 300 lines"
+    },
+    {
+      "name": "updated",
+      "runs": 3,
+      "what": "Codex is replaced under the member, then by one that is too old"
+    },
+    {
+      "name": "codex-ends-idle",
+      "runs": 3,
+      "what": "Codex is killed while the member is idle"
+    },
+    {
+      "name": "codex-ends-turn",
+      "runs": 3,
+      "what": "Codex is killed in a turn"
+    },
+    {
+      "name": "codex-ends-question",
+      "runs": 3,
+      "what": "Codex is killed with a question open"
+    },
+    {
+      "name": "runner-ends-idle",
+      "runs": 3,
+      "what": "TMT's runner is killed while the member is idle"
+    },
+    {
+      "name": "runner-ends-turn",
+      "runs": 3,
+      "what": "TMT's runner is killed in a turn"
+    },
+    {
+      "name": "runner-ends-question",
+      "runs": 3,
+      "what": "TMT's runner is killed with a question open"
+    }
+  ],
+  "automated_by": "The tests in go/internal/adapters/headless and board_ask_test.go cover each side alone, without the other"
+}

@@ -25,6 +25,9 @@
 // "codex app-server" is Codex without a screen: a message with "ask:" and one of command, files, long, choose
 // waits for the answer, which $HOME/answers.jsonl keeps; "ask:work" and "ask:run" work until they are interrupted,
 // and "ask:limit", "ask:signedout", "ask:unknown", "ask:die" and "ask:crash" end or stop as those words say.
+// With "ask:play" it sends the rows of $HOME/play.json: each has a method with params, an id when it is a request,
+// or the end of the turn as "end" with "words" or "error". Its turn also ends when every request is answered.
+// The file $HOME/oldserver holds the version that it says instead of 0.180.0.
 // The file $HOME/noserver makes it refuse every conversation, and $HOME/untrusted trust no folder.
 // The file $HOME/flood makes it print numbered lines without a pause.
 package main
@@ -438,6 +441,7 @@ func (a *agent) serve() {
 	is := func(name string) bool { _, err := os.Stat(filepath.Join(a.home, name)); return err == nil }
 	send := func(row map[string]any) { line, _ := json.Marshal(row); fmt.Println(string(line)) }
 	turn, asked, method := "", 0, ""
+	open := map[string]string{} // the requests of "ask:play" that wait for an answer
 	note := func(event string, params map[string]any) {
 		params["threadId"], params["turnId"] = a.session, turn
 		send(map[string]any{"method": event, "params": params})
@@ -450,6 +454,36 @@ func (a *agent) serve() {
 		}
 		note("turn/completed", map[string]any{"turn": map[string]any{"id": turn, "status": status}})
 		turn, method = "", ""
+		clear(open)
+	}
+	play := func() {
+		var rows []struct {
+			Method, End, Words string
+			ID                 json.RawMessage
+			Params, Error      map[string]any
+		}
+		text, _ := os.ReadFile(filepath.Join(a.home, "play.json"))
+		if err := json.Unmarshal(text, &rows); err != nil {
+			panic(err)
+		}
+		for _, row := range rows {
+			switch {
+			case row.Error != nil:
+				ended := turn
+				turn = ""
+				clear(open)
+				send(map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": a.session, "turnId": ended,
+					"turn": map[string]any{"id": ended, "status": "failed", "error": row.Error}}})
+			case row.End != "":
+				end(row.End, row.Words)
+			case row.ID != nil:
+				open[string(row.ID)] = row.Method
+				row.Params["threadId"], row.Params["turnId"] = a.session, turn
+				send(map[string]any{"id": row.ID, "method": row.Method, "params": row.Params})
+			default:
+				note(row.Method, row.Params)
+			}
+		}
 	}
 	ask := func(what string, params map[string]any) {
 		asked, method = asked+1, what
@@ -466,7 +500,7 @@ func (a *agent) serve() {
 				Cwd, ThreadID string
 				Input         []struct{ Text string }
 			}
-			Result json.RawMessage
+			Result, Error json.RawMessage
 		}
 		if input.Decode(&message) != nil {
 			if begun {
@@ -477,7 +511,11 @@ func (a *agent) serve() {
 		reply := func(result any) { send(map[string]any{"id": message.ID, "result": result}) }
 		switch message.Method {
 		case "initialize":
-			reply(map[string]any{"userAgent": "fake/0.180.0"})
+			version := "0.180.0"
+			if old, err := os.ReadFile(filepath.Join(a.home, "oldserver")); err == nil {
+				version = strings.TrimSpace(string(old))
+			}
+			reply(map[string]any{"userAgent": "fake/" + version})
 		case "config/read":
 			projects := map[string]any{message.Params.Cwd: map[string]any{"trust_level": "trusted"}}
 			if is("untrusted") {
@@ -517,6 +555,8 @@ func (a *agent) serve() {
 			item("completed", map[string]any{"type": "userMessage", "id": "said-" + turn, "content": []any{map[string]any{"type": "text", "text": text}}})
 			a.hook("UserPromptSubmit", map[string]any{"turn_id": turn, "prompt": text})
 			switch {
+			case strings.Contains(text, "ask:play"):
+				play()
 			case strings.Contains(text, "ask:command"):
 				ask("item/commandExecution/requestApproval", map[string]any{"command": "git push origin main", "cwd": a.cwd, "reason": "The tests pass, and the change is ready."})
 			case strings.Contains(text, "ask:files"), strings.Contains(text, "ask:long"):
@@ -567,6 +607,15 @@ func (a *agent) serve() {
 				end("interrupted", "")
 			}
 		case "":
+			if what, ok := open[string(message.ID)]; ok {
+				a.record("answers.jsonl", map[string]any{"at": time.Now().UnixMilli(), "method": what, "id": message.ID, "answer": message.Result, "refused": message.Error != nil})
+				delete(open, string(message.ID))
+				note("serverRequest/resolved", map[string]any{"requestId": message.ID})
+				if len(open) == 0 && message.Error == nil {
+					end("completed", "I got your answer")
+				}
+				continue
+			}
 			if string(message.ID) != strconv.Itoa(100+asked) || method == "" {
 				continue
 			}
