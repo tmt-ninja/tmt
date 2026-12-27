@@ -16,7 +16,7 @@ func installRelease(t *testing.T, dir, version, action string) string {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	program := filepath.Join(dir, "tmt-colab")
+	program := filepath.Join(dir, "tmt-page")
 	script := fmt.Sprintf(`#!/bin/sh
 set -eu
 test "$*" = "serve --upgrade-check --inherit-serve-lock --json --no-open"
@@ -26,7 +26,7 @@ echo '{"state":"prepared","version":"%s","spaceId":"space","schema":1}'
 	if err := os.WriteFile(program, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	receipt := fmt.Sprintf(`{"version":%q,"file_sha256":{"tmt-colab":"%x"}}`, version, sha256.Sum256([]byte(script)))
+	receipt := fmt.Sprintf(`{"version":%q,"file_sha256":{"tmt-page":"%x"}}`, version, sha256.Sum256([]byte(script)))
 	if err := os.WriteFile(filepath.Join(dir, "receipt.json"), []byte(receipt), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestReleaseSelection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			base := filepath.Join(root, "tmt-colab")
+			base := filepath.Join(root, "tmt-page")
 			old := filepath.Join(base, "releases", "running")
 			var server Server
 			var warnings bytes.Buffer
@@ -106,7 +106,7 @@ ln -s releases/running current`
 			} else if len(status) != 1 {
 				t.Fatal(status)
 			}
-			if warned := strings.Contains(warnings.String(), "Colab 3 is installed, but 2 is still running"); warned != tc.failed {
+			if warned := strings.Contains(warnings.String(), "Pages 3 is installed, but 2 is still running"); warned != tc.failed {
 				t.Fatalf("warned %q", &warnings)
 			}
 			if tc.name == "wrong-space" {

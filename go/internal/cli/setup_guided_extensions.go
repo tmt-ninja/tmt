@@ -71,17 +71,17 @@ func (p guidedExtensionPlan) toggle(product string) string {
 		return ""
 	}
 	p[index].selected = !p[index].selected
-	remote, colab := p.index("remote"), p.index("colab")
-	if remote < 0 || colab < 0 {
+	remote, page := p.index("remote"), p.index("page")
+	if remote < 0 || page < 0 {
 		return ""
 	}
-	if product == "remote" && !p[remote].selected && p[colab].selected {
-		p[colab].selected = false
-		return "Colab was unchecked because it needs Remote."
+	if product == "remote" && !p[remote].selected && p[page].selected {
+		p[page].selected = false
+		return "The page extension was unchecked because it needs Remote."
 	}
-	if product == "colab" && p[colab].selected && !p[remote].selected {
+	if product == "page" && p[page].selected && !p[remote].selected {
 		p[remote].selected = true
-		return "Remote was checked because Colab needs it."
+		return "Remote was checked because the page extension needs it."
 	}
 	return ""
 }
@@ -91,8 +91,8 @@ func (p guidedExtensionPlan) index(product string) int {
 }
 
 func (r guidedExtensionRow) label() string {
-	if r.product == "colab" {
-		return "colab (needs remote)"
+	if r.product == "page" {
+		return "page (needs remote)"
 	}
 	return r.product
 }

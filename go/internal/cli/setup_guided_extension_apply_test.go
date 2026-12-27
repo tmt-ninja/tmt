@@ -91,13 +91,13 @@ func TestGuidedExtensionWriterKeepsInvalidOrDriftedRelease(t *testing.T) {
 		t.Fatal("stale release selection changed the private fixture")
 	}
 
-	if err := os.Remove(filepath.Join(fixture.prefix, "bin", "tmt-colab")); err != nil {
+	if err := os.Remove(filepath.Join(fixture.prefix, "bin", "tmt-page")); err != nil {
 		t.Fatal(err)
 	}
 	before = snapshotInstallFixture(t, fixture.world)
-	out = app.applyGuidedExtensionProduct(t.Context(), fixture.root, fixture.env["HOME"], fixture.prefix, "colab", nil)
+	out = app.applyGuidedExtensionProduct(t.Context(), fixture.root, fixture.env["HOME"], fixture.prefix, "page", nil)
 	if out.failure == nil || out.failure.Code != "EXTENSION_INSTALLATION_INVALID" ||
-		!strings.Contains(out.failure.Message, "Finish removal with: tmt extension rm colab --yes") {
+		!strings.Contains(out.failure.Message, "Finish removal with: tmt extension rm page --yes") {
 		t.Fatalf("partial release result = %+v", out.failure)
 	}
 	if after := snapshotInstallFixture(t, fixture.world); !reflect.DeepEqual(before, after) {

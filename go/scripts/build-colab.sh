@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the shipped Colab executable from the supplied browser output.
+# Build the shipped Pages executable from the supplied browser output.
 # Separate staging directories keep simultaneous builds and source trees apart.
 # With --unpackaged-page-store-on it builds an executable for browser tests whose page
 # store is on (#8101). Its name and version say so, and no release step may name it.
@@ -71,8 +71,8 @@ CGO_ENABLED=0 go build -trimpath -tags nativecompat \
   -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/colabcmd.Version=$version" -o "$out" "$stage"
 if [ -z "${GOOS:-}${GOARCH:-}" ]; then
   reported=$("$out" --version)
-  if [ "$reported" != "colab $version" ]; then
-    echo "Built tmt-colab reports $reported, expected colab $version." >&2
+  if [ "$reported" != "page $version" ]; then
+    echo "Built tmt-page reports $reported, expected page $version." >&2
     exit 1
   fi
 fi

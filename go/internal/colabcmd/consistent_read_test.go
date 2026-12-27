@@ -41,7 +41,7 @@ func newBusySpace(t *testing.T) *busySpace {
 	// runs here: the writer is a command of its own.
 	root := filepath.Join(s.dir, "data")
 	core, hook := filepath.Join(s.dir, "tmt"), filepath.Join(s.dir, "decoder")
-	s.writer = filepath.Join(s.dir, "tmt-colab")
+	s.writer = filepath.Join(s.dir, "tmt-page")
 	if err := os.Symlink(exe, s.writer); err != nil {
 		t.Fatal(err)
 	}

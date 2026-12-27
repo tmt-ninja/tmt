@@ -81,7 +81,7 @@ func TestGuidedSetupFullPreviewMatchesNative(t *testing.T) {
 				} else {
 					must(os.WriteFile(filepath.Join(agy, "hooks.json"), []byte("{"), 0600))
 				}
-				partial := writeExtensionPlanRelease(t, prefix, "colab", "tmt-colab", "", executable)
+				partial := writeExtensionPlanRelease(t, prefix, "page", "tmt-page", "", executable)
 				must(os.Remove(partial))
 			}
 			before := snapshotInstallFixture(t, world)

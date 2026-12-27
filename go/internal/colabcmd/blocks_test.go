@@ -24,7 +24,7 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "__decoder" {
 		os.Exit(Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, nil))
 	}
-	if filepath.Base(os.Args[0]) == "tmt-colab" {
+	if filepath.Base(os.Args[0]) == "tmt-page" {
 		os.Exit(installedCommand())
 	}
 	// A person's shell, also when an agent runs the tests: an agent needs a lock.

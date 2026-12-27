@@ -112,7 +112,7 @@ func TestGuidedSetupSelectionRestoresTerminalBeforeConsent(t *testing.T) {
 		{name: "cancel", keys: "\x03yes\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			plan := guidedExtensionPlan{{product: "remote", selected: true}, {product: "colab", selected: true}}
+			plan := guidedExtensionPlan{{product: "remote", selected: true}, {product: "page", selected: true}}
 			raw := false
 			screen := upgradeTerminal{
 				input: strings.NewReader(test.keys),
@@ -132,7 +132,7 @@ func TestGuidedSetupSelectionRestoresTerminalBeforeConsent(t *testing.T) {
 				}
 				return
 			}
-			if plan[0].selected || plan[1].selected || !strings.Contains(stdout.String(), "Colab was unchecked because it needs Remote.") {
+			if plan[0].selected || plan[1].selected || !strings.Contains(stdout.String(), "The page extension was unchecked because it needs Remote.") {
 				t.Fatalf("dependency selection = %+v, output = %q", plan, &stdout)
 			}
 			approved, err := askGuidedSetupConsent(screen.input, &stdout, &stderr)

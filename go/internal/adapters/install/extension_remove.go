@@ -17,13 +17,18 @@ import (
 // DeactivateExtension follows native remove.rs::uninstall_extension for an
 // official extension. The caller owns consent.
 func DeactivateExtension(ctx context.Context, product, prefix string) (bool, error) {
+	return deactivateExtension(ctx, product, prefix, nil)
+}
+
+// before runs under the product lock, against the verified selection, before either link is removed.
+func deactivateExtension(ctx context.Context, product, prefix string, before func(installedExtensionReceipt) error) (bool, error) {
 	if flavor.Trial {
 		return false, ErrTrialInstallation
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if !officialExtension(product) {
+	if !officialExtension(product) && !(product == "colab" && before != nil) {
 		return false, errors.New("Removal is only supported for official extensions.")
 	}
 	if prefix == "" {
@@ -133,6 +138,17 @@ func DeactivateExtension(ctx context.Context, product, prefix string) (bool, err
 	}
 	if err := confirmLayout(); err != nil {
 		return false, err
+	}
+	if before != nil {
+		if err := before(observed.receipt); err != nil {
+			return false, err
+		}
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if err := confirmLayout(); err != nil {
+			return false, err
+		}
 	}
 	current := observed.entries[filepath.Join(namespace, "current")]
 	currentTarget := filepath.Join("releases", observed.releaseID)
