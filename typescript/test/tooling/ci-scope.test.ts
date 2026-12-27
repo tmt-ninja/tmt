@@ -7818,7 +7818,10 @@ describe('Pages acceptance Go sources', () => {
       expect(args).toEqual(
         expect.arrayContaining(['-e', './cmd/tmt', './cmd/tmt-remote', './cmd/tmt-colab'])
       );
-      const rows = dirs.map((dir) => ({
+      // As go list does, leave out the package that only a build with online sharing has.
+      const sharing = args[args.indexOf('-tags') + 1]!.split(',').includes('colabshare');
+      const listed = dirs.filter((dir) => sharing || dir !== 'internal/adapters/colab/sharehost');
+      const rows = listed.map((dir) => ({
         ImportPath: `${module}/${dir}`,
         Dir: path.join(repository, 'go', dir),
         Module: { Path: module },
@@ -7890,6 +7893,9 @@ describe('Pages acceptance Go sources', () => {
       // The decoder child is `tmt-page __decoder`; race_on.go builds only under a tag.
       'go/internal/adapters/colabdecoder/request.go',
       'go/internal/adapters/colabdecoder/race_on.go',
+      // Online sharing is in no released build, but its changes select acceptance too.
+      'go/internal/adapters/colab/sharehost/new.go',
+      'go/internal/colabcmd/share_hosted.go',
       'go/go.sum',
       'go/test/fixtures/provider-script-fixture/main.go',
       'go/VERSION',
@@ -7917,6 +7923,28 @@ describe('Pages acceptance Go sources', () => {
     const { selected, evidence } = select('go/scripts/race-duration-weights.json', sources);
     expect(selected).toBe('true');
     expect(evidence).toContain('Go tmt build closure unreadable (keeping acceptance selected)');
+  });
+
+  it('reads the real package list in Code quality, which has the pinned Go', () => {
+    const quality = readFileSync(path.join(repository, '.github/workflows/ci.yml'), 'utf8')
+      .split('\n  code-quality:\n')[1]!
+      .split(/\n  [\w-]+:\n/)[0]!;
+    const command = 'run: node typescript/scripts/ci-scope.mjs check-acceptance-sources\n';
+    expect(quality.indexOf(command)).toBeGreaterThan(
+      quality.indexOf('uses: ./.github/actions/setup-go-toolchain')
+    );
+    let out = '';
+    const check = (dirs: string[]) =>
+      runCiScope(['check-acceptance-sources'], {
+        cwd: repository,
+        stdout: { write: (text: string) => (out += text) },
+        readTmtSources: () => read(dirs),
+      } as never);
+    check(reached());
+    expect(out).toBe(`Pages acceptance selection reads all ${reached().length} Go packages.\n`);
+    expect(() => check(reached().filter((dir) => dir !== 'internal/colabcmd'))).toThrow(
+      'go list did not report: go/internal/colabcmd'
+    );
   });
 });
 

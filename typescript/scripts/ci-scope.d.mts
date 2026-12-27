@@ -199,7 +199,9 @@ export function readGoTmtSources(
   /** Release platforms (GOOS/GOARCH) read offline and unioned; absent reads the host. */
   platforms?: readonly string[],
   /** The Go packages built; ./cmd/tmt when absent. */
-  commands?: readonly string[]
+  commands?: readonly string[],
+  /** The Go build tags; nativecompat, as released, when absent. */
+  tags?: string
 ): GoTmtSources;
 export function goTmtSourcesInclude(closure: GoTmtSources, path: string): boolean;
 export function selectColabChrome(paths: readonly string[], map?: ComponentMap): boolean;

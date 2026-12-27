@@ -236,6 +236,8 @@ jobs:
         run: cd go && go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version
       - name: Check the Docker E2E selection against the Go build
         run: node typescript/scripts/ci-scope.mjs check-e2e-sources
+      - name: Check the Pages acceptance selection against the Go build
+        run: node typescript/scripts/ci-scope.mjs check-acceptance-sources
       - name: Check portable CLI style on WebAssembly
         working-directory: go
         run: GOOS=js GOARCH=wasm go test -c -o "$RUNNER_TEMP/clistyle.wasm" ./internal/clistyle
