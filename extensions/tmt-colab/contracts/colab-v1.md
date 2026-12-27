@@ -4802,11 +4802,11 @@ agent that is gone (#9613):
 - When the same ID is in the list again, `agent.restore` brings the page back, unless another
   unarchived page is bound to the ID. Names are never compared: a new agent with an old name gets
   a page of its own.
-- What a person did wins. `agent_pages` in `space.db`, an optional table, says of a page whether
-  sync archived it (`archived`), sync brought it back (`restored`) or anybody else did either
-  (`kept`). The mark is written in the transaction of the statement. Sync brings back only an
-  `archived` page, and archives only a `restored` one or one that was never archived. It deletes
-  nothing.
+- What a person did wins. `agent_pages` in `space.db`, an optional table, has only pages that sync
+  archived: `archived`, then `restored` once sync brought the page back, or `kept` once anybody
+  else archived it or brought it back. The mark is written in the transaction of the statement.
+  Sync brings back only an `archived` page, and archives only a `restored` one or one that the
+  signed log never saw archived. It deletes nothing.
 
 The owner serve runs sync in its own process, bounded to 2 minutes, through its socket as any local
 caller does: once it is up, every 10 minutes, and within 10 seconds of the lifecycle hook marking a

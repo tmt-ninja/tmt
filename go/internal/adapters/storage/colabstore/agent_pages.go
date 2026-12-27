@@ -13,7 +13,8 @@ import (
 // agentPagesSQL remembers who archived a page or brought it back last (#9613):
 // the sync of the agents' pages, or a person. Each mark is written in the
 // transaction of the statement that it is about. Other builds can ignore the
-// table. A page without a mark is one that the sync never archived.
+// table. It has only pages that the sync archived at some time. Of any other
+// page the signed log says whether it was ever archived.
 const agentPagesSQL = "CREATE TABLE IF NOT EXISTS agent_pages(page TEXT PRIMARY KEY, state TEXT NOT NULL) WITHOUT ROWID"
 
 const (
@@ -83,8 +84,7 @@ func mayArchiveAgent(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) e
 }
 
 func agentMark(ctx context.Context, q rowQuerier, page string) (state string, err error) {
-	var there bool
-	err = q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='agent_pages')").Scan(&there)
+	there, err := hasAgentPages(ctx, q)
 	if err != nil || !there {
 		return "", err
 	}
@@ -95,7 +95,21 @@ func agentMark(ctx context.Context, q rowQuerier, page string) (state string, er
 	return state, err
 }
 
+// hasAgentPages is false in a space that only an earlier build has opened.
+func hasAgentPages(ctx context.Context, q rowQuerier) (there bool, err error) {
+	err = q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='agent_pages')").Scan(&there)
+	return there, err
+}
+
+// setAgentMark notes a person's decision only about a page that has a mark.
 func setAgentMark(ctx context.Context, tx *sql.Tx, page, state string) error {
+	if state == agentKept {
+		there, err := hasAgentPages(ctx, tx)
+		if err == nil && there {
+			_, err = tx.ExecContext(ctx, "UPDATE agent_pages SET state=? WHERE page=?", state, page)
+		}
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, agentPagesSQL); err != nil {
 		return err
 	}

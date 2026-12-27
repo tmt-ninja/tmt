@@ -684,3 +684,57 @@ func TestAFailureKeepsOnlyItsOwnPage(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+// Only what the sync did has a mark, so the archive of any other page writes
+// what it wrote before there were marks.
+func TestAnOrdinaryPageLeavesNoMark(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	db := f.database(t)
+	count := func(query string) (n int) {
+		t.Helper()
+		must(t, db.QueryRowContext(t.Context(), query).Scan(&n))
+		return n
+	}
+	round := func() {
+		t.Helper()
+		for _, operation := range []string{"page.archive", "page.unarchive"} {
+			f.manage(t, operation, object{"pageId": id(1)})
+			if archived := f.read(t, id(1)).Archived(); archived != (operation == "page.archive") {
+				t.Fatal(operation, archived)
+			}
+		}
+	}
+	round()
+	if n := count("SELECT count(*) FROM agent_pages"); n != 0 {
+		t.Fatal("marks", n)
+	}
+	_, err := db.ExecContext(t.Context(), "DROP TABLE agent_pages")
+	must(t, err)
+	round()
+	if n := count("SELECT count(*) FROM sqlite_schema WHERE name='agent_pages'"); n != 0 {
+		t.Fatal("an ordinary page made the table")
+	}
+}
+
+// What a person did counts with no mark at all, and also when the table is
+// missing for all of it.
+func TestWhatAPersonDidCountsWithoutTheTable(t *testing.T) {
+	f := start(t)
+	a := agentsBeside(t, f)
+	builder, archived, back := saved(81, "builder"), saved(82, "archived"), saved(84, "back")
+	a.list(t, builder, archived, back)
+	a.sync(t)
+	a.raw(t, "space.db", "DROP TABLE agent_pages")
+	for _, page := range []string{a.pageOf(82), a.pageOf(84)} {
+		f.managePage(t, page, "page.archive", object{"pageId": page})
+	}
+	f.managePage(t, a.pageOf(84), "page.unarchive", object{"pageId": a.pageOf(84)})
+	for _, rows := range [][]object{{builder}, {builder, archived, back}, {builder}} {
+		a.list(t, rows...)
+		out := a.sync(t)
+		if now := a.archived(t); !now[a.pageOf(82)] || now[a.pageOf(84)] || out["archived"] != nil || out["restored"] != nil {
+			t.Fatal(out, now)
+		}
+	}
+}
