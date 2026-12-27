@@ -1,3 +1,4 @@
+import { sidePanelAtRest } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { boardPage, openChat } from './harness/board-page.js';
 import { freePort, run } from './harness/ask.js';
@@ -448,6 +449,7 @@ test('the board of a resolved comment is seen and not drawn on, until it is reop
     await heading.getByRole('button', { name: 'Comment on block', exact: true }).click();
     const compose = ann.getByRole('dialog', { name: 'Annotate selection' });
     await compose.getByRole('combobox', { name: 'Message', exact: true }).fill('Too close.');
+    await sidePanelAtRest(ann);
     await compose.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/ }).click();
     await openBoard(ann, 'opens by itself');
     await draws(ann, '2', 200, 300);
@@ -492,6 +494,7 @@ test('a comment’s board goes into that comment, also when it is not on the scr
     await heading.getByRole('button', { name: 'Comment on block', exact: true }).click();
     const compose = ann.getByRole('dialog', { name: 'Annotate selection' });
     await compose.getByRole('combobox', { name: 'Message', exact: true }).fill('Too close.');
+    await sidePanelAtRest(ann);
     await compose.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/ }).click();
     await openBoard(ann, 'opens by itself');
 

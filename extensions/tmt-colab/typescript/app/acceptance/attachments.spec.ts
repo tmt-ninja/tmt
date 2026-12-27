@@ -1,4 +1,4 @@
-import { pageAction } from '../test/page-actions.js';
+import { pageAction, openDrawer, drawerAtRest } from '../test/page-actions.js';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -516,6 +516,7 @@ async function openFiles(page: Page) {
   const toggle = await pageAction(page, 'Files');
   await expect(toggle).toBeVisible({ timeout: 30_000 });
   await toggle.click();
+  await drawerAtRest(page);
   return page.getByTestId('files-panel');
 }
 
@@ -947,7 +948,7 @@ test('files added to the page reach another device and a read-only link byte-ide
     await expect(await pageAction(reader.page, 'Files')).toHaveAccessibleName(`${text.files} 3`, {
       timeout: 30_000,
     });
-    await (await pageAction(reader.page, 'Files')).click();
+    await openDrawer(reader.page, 'Files');
     await check(reader.page, false);
     await expect(reader.page.getByRole('button', { name: text.attachFiles })).toHaveCount(0);
 
@@ -968,7 +969,7 @@ test('files added to the page reach another device and a read-only link byte-ide
       timeout: 30_000,
     });
 
-    await (await pageAction(reader.page, 'Files')).click();
+    await openDrawer(reader.page, 'Files');
     // Removing a reference ended the earlier display lifetime. Read the remaining picture
     // under the new reference before testing that ending the link disposes its preview.
     await expect(reader.page.locator('.tmt-block-image-viewer')).toHaveCount(0);
@@ -1145,7 +1146,7 @@ test('export and attachment read return the same bytes as the browser, and say w
       expect(fs.statSync(path.join(directory, 'attachments')).mode & 0o777).toBe(0o700);
 
       // The browser's Export panel offers the same three files under their own names.
-      await (await pageAction(first, 'Export page')).click();
+      await openDrawer(first, 'Export page');
       const exportPanel = first.getByRole('region', { name: 'Export page' });
       for (const file of [notes, picture, chat]) {
         const pending = first.waitForEvent('download');

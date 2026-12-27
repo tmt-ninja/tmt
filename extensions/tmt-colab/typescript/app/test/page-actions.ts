@@ -33,6 +33,26 @@ export function chatAction(host: Page | Locator) {
 export async function sidePanelAtRest(page: Page) {
   await expect(page.locator('[data-side-panel-moving]')).toHaveCount(0);
 }
+/** The open drawer has come to its place. */
+export async function drawerAtRest(page: Page) {
+  const drawer = page.locator('.tmt-ui-drawer[open]');
+  await drawer.waitFor();
+  await drawer.evaluate((node) =>
+    Promise.allSettled(node.getAnimations().map((animation) => animation.finished)),
+  );
+}
+/** Opens a drawer from the page's menu, and is done once it stands: a press on a button that still
+ * slides can end beside it, which is no click for the browser (#9547). */
+export async function openDrawer(host: Page | Locator, name: string) {
+  await (await pageAction(host, name)).click();
+  await drawerAtRest('page' in host ? host.page() : host);
+}
+/** Opens Comments from the page's menu, and is done once the panel stands. */
+export async function openComments(page: Page) {
+  await (await pageAction(page, 'Comments')).click();
+  await commentsRegion(page).waitFor();
+  await sidePanelAtRest(page);
+}
 /** A fixture can keep a hidden earlier page beside the live one. */
 export function moreAction(host: Page | Locator) {
   return host

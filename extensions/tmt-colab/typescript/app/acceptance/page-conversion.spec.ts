@@ -6,7 +6,14 @@ import { pairBrowser, startDoor } from './harness/browser.js';
 import { createPage, freePort, openPage, run } from './harness/ask.js';
 import { pageTest } from './harness/page-journey.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
-import { pageAction, selectDiscussion, selectionAction } from '../test/page-actions.js';
+import {
+  pageAction,
+  selectDiscussion,
+  selectionAction,
+  openDrawer,
+  openComments,
+  sidePanelAtRest,
+} from '../test/page-actions.js';
 
 test.afterEach(disposeActiveWorlds);
 
@@ -66,7 +73,7 @@ pageTest('an HTML source save survives creation of another page', async ({ runPa
       page.frameLocator('iframe').getByRole('heading', { name: 'Original' }),
     ).toBeVisible();
     createPage(world, 'Other page', '<p>Other</p>');
-    await (await pageAction(page, 'Source')).click();
+    await openDrawer(page, 'Source');
     const source = '<h1>Original edited</h1>';
     await page.getByRole('textbox', { name: 'Page source', exact: true }).fill(source);
     await page.getByRole('button', { name: 'Save source', exact: true }).click();
@@ -150,6 +157,7 @@ test('a page converts in place and restores retained HTML after counted confirma
     await annotation
       .getByRole('combobox', { name: 'Message', exact: true })
       .fill('Keep this discussion.');
+    await sidePanelAtRest(page);
     await annotation
       .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
       .click();
@@ -244,7 +252,7 @@ test('a page converts in place and restores retained HTML after counted confirma
     await expect(heading).toBeVisible();
     await capture(page, 'html-restored');
     expect(colab(['read', created.pageId]).source).toBe(source);
-    await (await pageAction(page, 'Comments')).click();
+    await openComments(page);
     await selectDiscussion(page, 'Legacy example');
     await expect(page.getByTestId('comment-entry').locator('.comment-body')).toHaveText(
       'Keep this discussion.',

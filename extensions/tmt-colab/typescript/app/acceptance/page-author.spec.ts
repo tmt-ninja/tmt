@@ -1,4 +1,4 @@
-import { pageAction, readerAction } from '../test/page-actions.js';
+import { readerAction, openDrawer } from '../test/page-actions.js';
 import { expect, test } from '@playwright/test';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { pairBrowser, startDoor, openReaderLink } from './harness/browser.js';
@@ -29,7 +29,7 @@ test('About shows the configured retention period for each page (#8453)', async 
       if (days === null)
         run(world, world.binaries.colab, ['retention', created.pageId, 'forever', '--json']);
       const page = await openPage(door, browser, created);
-      await (await pageAction(page, 'About this page')).click();
+      await openDrawer(page, 'About this page');
       await expect(page.locator('.tmt-ui-drawer[data-panel="about"] .retention-hint')).toHaveText(
         days === null ? 'kept forever' : '30-day retention',
       );
@@ -144,7 +144,7 @@ test('original author survives later publishing and owner reload and reads to a 
     // The bar names no author (#6611): About names the original author.
     const author = async () => {
       await expect(page.locator('.tmt-ui-topbar:visible .tmt-ui-caption')).toHaveCount(0);
-      await (await pageAction(page, 'About this page')).click();
+      await openDrawer(page, 'About this page');
       await expect(page.locator('.page-attribution')).toContainText(
         `Original author${creator.name}`,
       );
@@ -152,7 +152,7 @@ test('original author survives later publishing and owner reload and reads to a 
     };
     await author();
     // Browser Save carries no CLI label, so it removes the previous one; the original stays.
-    await (await pageAction(page, 'Source')).click();
+    await openDrawer(page, 'Source');
     const source = page.locator('.tmt-ui-drawer[data-panel=source]');
     await source
       .getByRole('textbox', { name: 'Page source', exact: true })
@@ -181,7 +181,7 @@ test('original author survives later publishing and owner reload and reads to a 
     ).toBeVisible();
     await author();
     await page.reload();
-    await (await pageAction(page, 'About this page')).click();
+    await openDrawer(page, 'About this page');
     await expect(page.locator('.page-attribution')).toContainText(`Original author${creator.name}`);
     await expect(page.locator('.page-attribution')).toContainText(
       `Latest publisher${publisher.name}`,
@@ -199,7 +199,7 @@ test('original author survives later publishing and owner reload and reads to a 
     }
     await page.setViewportSize({ width: 1440, height: 844 });
     await page.getByRole('button', { name: 'Close About this page', exact: true }).click();
-    await (await pageAction(page, 'Export page')).click();
+    await openDrawer(page, 'Export page');
     const pending = page.waitForEvent('download');
     await page.getByRole('button', { name: /Download manifest.json/ }).click();
     const downloaded = await pending;

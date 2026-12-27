@@ -1,4 +1,4 @@
-import { pageAction } from '../../test/page-actions.js';
+import { drawerAtRest, pageAction } from '../../test/page-actions.js';
 import { expect, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { text } from '../../src/strings.js';
@@ -15,6 +15,7 @@ export const source = (page: Page) =>
   page.getByRole('textbox', { name: 'Page source', exact: true });
 export async function openSource(page: Page) {
   await (await pageAction(page, 'Source')).click({ timeout: 60_000 });
+  await drawerAtRest(page);
   return source(page);
 }
 // A save is done when the Save action leaves its busy state: the reply arrives after the serve has

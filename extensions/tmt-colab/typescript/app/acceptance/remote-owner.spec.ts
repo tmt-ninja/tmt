@@ -9,7 +9,7 @@ import {
   type Response,
 } from '@playwright/test';
 import { text } from '../src/strings.js';
-import { pageAction } from '../test/page-actions.js';
+import { openDrawer } from '../test/page-actions.js';
 import { annotationInput, createPage, freePort, run } from './harness/ask.js';
 import { startDoor } from './harness/browser.js';
 import { textEnd } from './harness/structured-page.js';
@@ -326,7 +326,7 @@ test('a browser that is removed while it sends a file stays out, also after a ch
       };
 
       const addFile = async (page: Page) => {
-        await (await pageAction(page, 'Files')).click();
+        await openDrawer(page, 'Files');
         const panel = page.getByTestId('files-panel');
         const buffer = Buffer.alloc(150 * 1024, 'a');
         await panel

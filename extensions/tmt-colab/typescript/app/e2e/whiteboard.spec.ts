@@ -72,12 +72,7 @@ async function openBoard(page: Page) {
   await button(page, 'Whiteboard').click();
   await boardIsOpen(page);
 }
-/** Done once Chat stands: a press on a button that still slides in can end beside it (#9547). */
-const openChat = async (page: Page) => {
-  await page.getByRole('button', { name: /^Chat/ }).first().click();
-  await expect(button(page, 'Whiteboard')).toBeVisible();
-  await expect(page.locator('[data-side-panel-moving]')).toHaveCount(0);
-};
+const openChat = (page: Page) => page.getByRole('button', { name: /^Chat/ }).first().click();
 const capture = async (page: Page, name: string) => {
   if (process.env.COLAB_CAPTURE_DIR)
     await page.screenshot({ path: capturePath(`whiteboard-${name}.png`) });

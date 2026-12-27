@@ -1,3 +1,4 @@
+import { sidePanelAtRest } from '../test/page-actions.js';
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { writeFileSync } from 'node:fs';
@@ -168,6 +169,7 @@ test('a finger, and a click without a pointer, reach the comment of any block', 
     const draft = page.getByRole('dialog', { name: 'Annotate selection' });
     const discard = async () => {
       await expect(draft).toBeVisible();
+      await sidePanelAtRest(page);
       await draft.getByRole('button', { name: text.commentCancel, exact: true }).click();
       await expect(draft).toHaveCount(0);
       await page.keyboard.press('Escape');

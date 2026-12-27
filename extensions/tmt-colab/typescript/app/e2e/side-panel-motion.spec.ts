@@ -133,6 +133,43 @@ test('a second click turns the movement round from where it is', async ({ page }
   expect((await places(page)).stage).toEqual(closed.stage);
 });
 
+// What a person gets today: a click needs its press and its release on the same button. Early in
+// the slide the button leaves the pointer in between, and the press does nothing.
+test('a press on a travelling button counts only if the button is still under the pointer', async ({
+  page,
+}) => {
+  await open(page, 1440);
+  await slow(page);
+  const close = chatAction(page);
+  const press = async (from: number, to: number) => {
+    await close.click();
+    await seek(page, from);
+    const at = (await close.boundingBox())!;
+    const x = at.x + at.width / 2;
+    await page.mouse.move(x, at.y + at.height / 2);
+    await page.mouse.down();
+    await seek(page, to);
+    const then = (await close.boundingBox())!;
+    expect(then.x).toBeLessThan(at.x - 2);
+    await page.mouse.up();
+    return x < then.x + then.width;
+  };
+  // Late in the slide it moves less than half its width.
+  expect(await press(0.7, 0.9)).toBe(true);
+  await expect(pagePanel(page)).toHaveAttribute('hidden', '');
+  await seek(page, 1);
+  await expect(pagePanel(page)).toBeHidden();
+  await expect(moving(page)).toHaveCount(0);
+
+  // Early it goes on without the pointer: the panel stays open, and the next press closes it.
+  expect(await press(0.6, 0.9)).toBe(false);
+  await seek(page, 1);
+  await expect(moving(page)).toHaveCount(0);
+  await expect(pagePanel(page)).toBeVisible();
+  await close.click();
+  await expect(pagePanel(page)).toHaveAttribute('hidden', '');
+});
+
 test('typing and Escape work while the panel is still on its way', async ({ page }) => {
   await open(page, 1440);
   await slow(page);

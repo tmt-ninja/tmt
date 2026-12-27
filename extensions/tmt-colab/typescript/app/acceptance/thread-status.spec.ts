@@ -5,7 +5,12 @@ import {
   commentsRegion,
   openCard,
 } from '../test/comments-region.js';
-import { pageAction, commentsAction, commentsStatus } from '../test/page-actions.js';
+import {
+  pageAction,
+  commentsAction,
+  commentsStatus,
+  sidePanelAtRest,
+} from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import fs, { mkdirSync } from 'node:fs';
@@ -28,6 +33,7 @@ async function comments(page: Page) {
   await expect(commentsStatus(page)).toHaveAccessibleName(/^Comments \(\d+\)/);
   if (!(await commentsRegion(page).isVisible())) await (await pageAction(page, 'Comments')).click();
   await expect(commentsRegion(page)).toBeVisible();
+  await sidePanelAtRest(page);
 }
 const threadAction = (page: Page, name: string) =>
   commentsRegion(page).getByRole('button', { name, exact: true });
@@ -41,6 +47,7 @@ async function annotate(page: Page, body: string, selector = '#quote') {
   await expect(input).toBeEnabled();
   await input.fill(body);
   if (await page.getByRole('listbox').isVisible()) await input.press('Escape');
+  await sidePanelAtRest(page);
   await compose
     .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
     .click();
@@ -60,6 +67,8 @@ async function annotate(page: Page, body: string, selector = '#quote') {
 async function reopenSelected(page: Page) {
   await commentsClose(page, 'discussion').click();
   await (await commentsAction(page)).click();
+  await expect(commentsRegion(page)).toBeVisible();
+  await sidePanelAtRest(page);
   await openCard(page);
 }
 
@@ -230,6 +239,8 @@ test('status states captured for the UX look', async () => {
     await shoot(second, 'agent-unseen-dock');
     // Comments opens to its cards; the resolved thread's card shows it and acknowledges (#7089).
     await (await commentsAction(second)).click();
+    await expect(commentsRegion(second)).toBeVisible();
+    await sidePanelAtRest(second);
     await openCard(second, 'Please check');
     await expect(commentsStatus(second)).toHaveAccessibleName('Comments (1)');
     await shoot(second, 'agent-seen');
@@ -316,6 +327,7 @@ test('a held annotation closes; a second one opens, keeps its text and sends, an
       await expect(input).toBeEnabled();
       await input.fill(body);
       if (await page.getByRole('listbox').isVisible()) await input.press('Escape');
+      await sidePanelAtRest(page);
       await expect.poll(() => composerText(input)).toBe(body);
     };
     const send = () =>

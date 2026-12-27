@@ -1,3 +1,4 @@
+import { sidePanelAtRest } from '../test/page-actions.js';
 import { expect, test, type Locator } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { freePort, openChat, run } from './harness/ask.js';
@@ -72,6 +73,7 @@ test('a comment that asks an agent becomes a to-do the agent checks', async () =
     const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
     const input = annotation.getByRole('combobox', { name: 'Message' });
     await input.fill('@');
+    await sidePanelAtRest(page);
     await page
       .getByRole('option', { name: /todo-agent/ })
       .first()

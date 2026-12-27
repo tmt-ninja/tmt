@@ -1,4 +1,4 @@
-import { pageAction } from '../test/page-actions.js';
+import { openComments, openDrawer, pageAction } from '../test/page-actions.js';
 import { openCard } from '../test/comments-region.js';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -27,7 +27,7 @@ const FILES = [
 
 /** Every file the parent's Export panel offers, downloaded through the real browser. */
 async function browserExport(page: Page): Promise<Record<string, Buffer>> {
-  await (await pageAction(page, 'Export page')).click();
+  await openDrawer(page, 'Export page');
   const panel = page.getByRole('region', { name: 'Export page' });
   await expect(panel.getByRole('button', { name: 'Download page.html' })).toBeEnabled();
   const list = panel.getByRole('list', { name: 'Page files', exact: true });
@@ -75,7 +75,7 @@ test('browser and CLI export the same two-writer discussion and Ask conversation
     await expect(t1.getByTestId('ask-reply')).toBeVisible();
     const operationId = (await t1.getByTestId('ask-entry').getAttribute('data-operation-id'))!;
     const messageId = (await t1.getByTestId('comment-entry').getAttribute('data-message-id'))!;
-    await (await pageAction(second, 'Comments')).click();
+    await openComments(second);
     // Comments opens to its cards (#7089); the thread's card opens it.
     await openCard(second);
 

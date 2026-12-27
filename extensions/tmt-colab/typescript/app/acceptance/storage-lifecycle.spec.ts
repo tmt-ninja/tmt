@@ -1,7 +1,7 @@
 // Product acceptance of the local attachment lifecycle (#1857) on the three shipped binaries.
 // Each case states what it adds to the matrix in references/acceptance.md; the backend contract
 // and the native lifecycle policy are cited there, not repeated.
-import { pageAction } from '../test/page-actions.js';
+import { pageAction, openDrawer, drawerAtRest, openComments } from '../test/page-actions.js';
 import { openCard } from '../test/comments-region.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -101,7 +101,7 @@ test('annotation attachments: PNG, JPEG and WebP preview, video is download-only
     await expect(composer.getByTestId('attachment-chip')).toHaveCount(4);
     await input.press('Enter');
 
-    await (await pageAction(second, 'Comments')).click();
+    await openComments(second);
     // Comments opens to its cards (#7089); the thread's card opens it.
     await openCard(second);
 
@@ -165,6 +165,7 @@ async function openFiles(page: Page) {
   const toggle = await pageAction(page, 'Files');
   await expect(toggle).toBeVisible({ timeout: 30_000 });
   await toggle.click();
+  await drawerAtRest(page);
   return page.getByTestId('files-panel').or(page.locator('dialog[data-panel=files]'));
 }
 async function downloaded(page: Page, row: ReturnType<Page['locator']>, name: string) {
@@ -198,7 +199,7 @@ test('principals: owner, a second paired device and a read-only link read; a rev
 
     await expect(panel.locator('button[aria-busy="true"]')).toHaveCount(0, { timeout: 30_000 });
     await captureResponsive(first, 'files');
-    await (await pageAction(first, 'Export page')).click();
+    await openDrawer(first, 'Export page');
     await expect(
       first
         .getByRole('region', { name: 'Export page' })
@@ -221,7 +222,7 @@ test('principals: owner, a second paired device and a read-only link read; a rev
     await expect(rowsOf(second)).toHaveCount(1, { timeout: 30_000 });
     expect(await downloaded(second, rowsOf(second).first(), note.name)).toBe(sha(note.buffer));
     const reader = await openReaderLink(world, door, link.readerPath as string, 'life-reader');
-    await (await pageAction(reader.page, 'Files')).click();
+    await openDrawer(reader.page, 'Files');
     await expect(rowsOf(reader.page)).toHaveCount(1, { timeout: 30_000 });
     await expect(reader.page.getByRole('button', { name: text.attachRemove })).toHaveCount(0);
     expect(await downloaded(reader.page, rowsOf(reader.page).first(), note.name)).toBe(

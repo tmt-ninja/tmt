@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { expect, type Page } from '@playwright/test';
+import { sidePanelAtRest } from '../../test/page-actions.js';
 import { run } from './ask.js';
 import type { AcceptanceWorld } from './world.js';
 
@@ -85,5 +86,5 @@ export function boardPage(world: AcceptanceWorld, address: string): string {
 export async function openChat(page: Page) {
   await page.getByRole('button', { name: /^Chat/ }).first().click();
   await expect(page.getByRole('button', { name: 'Whiteboard', exact: true })).toBeVisible();
-  await expect(page.locator('[data-side-panel-moving]')).toHaveCount(0);
+  await sidePanelAtRest(page);
 }

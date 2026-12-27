@@ -1,3 +1,4 @@
+import { sidePanelAtRest } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { createPage, freePort, openPage, run, selectInRenderer } from './harness/ask.js';
@@ -82,6 +83,7 @@ test('the annotation window closes by Cancel, Escape anywhere in it, an outside 
         commentsRegion(page).getByRole('dialog', { name: 'Annotate selection' }),
       ).toHaveCount(1);
       await expect(input).toHaveText(`@${agent.name} `, { useInnerText: true });
+      await sidePanelAtRest(page);
     };
     for (const width of [1440, 390]) {
       const touch = width === 390;

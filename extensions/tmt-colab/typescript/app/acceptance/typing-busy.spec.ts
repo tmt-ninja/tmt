@@ -4,7 +4,7 @@
 // the median, and at most two long tasks. The per-key latency is recorded, not asserted. The
 // composer's final text must also match exactly, including while background work settles (#6267).
 import { backToComments, discussionThread, commentsRegion } from '../test/comments-region.js';
-import { pageAction, commentsStatus } from '../test/page-actions.js';
+import { commentsStatus, openComments, sidePanelAtRest } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { createPage, freePort, openChat, openPage, selectInRenderer } from './harness/ask.js';
@@ -67,6 +67,7 @@ async function annotate(page: Page, body: string, selector: string, held = false
   await expect(input).toBeEnabled();
   await input.fill(body);
   if (await page.getByRole('listbox').isVisible()) await input.press('Escape');
+  await sidePanelAtRest(page);
   await compose
     .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
     .click();
@@ -170,8 +171,7 @@ for (const [size, rows] of [
       await world.barrierEntered();
       await page.keyboard.press('Escape');
       await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(0);
-      if (!(await commentsRegion(page).isVisible()))
-        await (await pageAction(page, 'Comments')).click();
+      if (!(await commentsRegion(page).isVisible())) await openComments(page);
       await commentsRegion(page)
         .getByRole('button', { name: /^Resolve all open \(\d+\)$/ })
         .click();

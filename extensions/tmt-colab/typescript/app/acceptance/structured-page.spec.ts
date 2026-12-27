@@ -1858,6 +1858,7 @@ test('a diagram report shows the recipient and waits for a trusted Send (#7025)'
       await expect(window).toBeVisible();
       const input = window.getByRole('combobox', { name: 'Message' });
       await expect(input).toContainText('This diagram could not be drawn');
+      await sidePanelAtRest(page);
       // A new thread's window is m3's card: its primary is Comment, with or without a recipient
       // (#7089); the recipient line says who is asked.
       const send = window.getByRole('button', { name: 'Comment', exact: true });
