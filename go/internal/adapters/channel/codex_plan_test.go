@@ -16,6 +16,15 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
+func TestCodexMemberReviewer(t *testing.T) {
+	for _, value := range []string{"user", "guardian_subagent", "auto_review"} {
+		plan, err := PlanCodexLaunch(ports.ProcessSpec{Path: "/fixtures/codex", Args: []string{"-c", `approvals_reviewer="` + value + `"`}}, "/work", "")
+		if err != nil || plan.Headless().Reviewer != value {
+			t.Fatal(value, err)
+		}
+	}
+}
+
 func TestCodexChannelPlansFromInvocationOnly(t *testing.T) {
 	selected := ports.ProcessSpec{
 		Path: "/fixtures/codex", Env: []string{"PATH=/fixtures", codexTokenEnv + "=stale"},

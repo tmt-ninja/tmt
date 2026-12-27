@@ -30,52 +30,54 @@ import (
 
 // checkHeadless says what a headless start would miss, before anything of the
 // member is stopped.
-func (app application) checkHeadless(ctx context.Context, root home.Root, view restartView, plan *startOptionsPlan) *output.Failure {
+func (app application) checkHeadless(ctx context.Context, root home.Root, view restartView, plan *startOptionsPlan) (string, *output.Failure) {
 	settings, err := loadSettings(root)
 	if err != nil {
-		return configFileFailure(err)
+		return "", configFileFailure(err)
 	}
 	if settings[headlessSetting].value != true {
-		return headlessDisabled()
+		return "", headlessDisabled()
 	}
 	folder := app.memberFolder(root, view)
 	if folder == "" {
-		return restartRefusal("RESUME_UNAVAILABLE", "TMT does not know the folder of "+string(view.identity.Name)+". Nothing was stopped.")
+		return "", restartRefusal("RESUME_UNAVAILABLE", "TMT does not know the folder of "+string(view.identity.Name)+". Nothing was stopped.")
 	}
 	words, ok := plan.give(folder, nil)
 	if !ok {
-		return startOptionsUnavailable()
+		return "", startOptionsUnavailable()
 	}
 	return checkCodexHeadless(ctx, folder, words, "Nothing was stopped.")
 }
 
 // headlessCheck answers the board before a person chooses: what
 // "restart --host headless" would say now, or nil.
-func (app application) headlessCheck(ctx context.Context, root home.Root, id core.IdentityID) (*output.Failure, error) {
+func (app application) headlessCheck(ctx context.Context, root home.Root, id core.IdentityID) (string, *output.Failure, error) {
 	view, err := readRestartView(ctx, app.store, id)
 	if err != nil || view == nil {
-		return nil, cmp.Or(err, errAgentReplaced)
+		return "", nil, cmp.Or(err, errAgentReplaced)
 	}
 	inv := invocation{operands: []string{string(id)}, options: map[string]string{"host": core.HeadlessHost}}
 	inv.settleHeadless()
-	_, failure := app.planRestart(ctx, root, *view, inv, io.Discard)
-	return failure, nil
+	_, reviewer, failure := app.planRestart(ctx, root, *view, inv, io.Discard)
+	return reviewer, failure, nil
 }
 
 // checkCodexHeadless asks Codex itself, which records nothing for it.
-func checkCodexHeadless(ctx context.Context, folder string, options []string, effect string) *output.Failure {
+func checkCodexHeadless(ctx context.Context, folder string, options []string, effect string) (string, *output.Failure) {
 	path, err := exec.LookPath(string(core.DriverCodex))
 	if err != nil {
-		return bindingFailure("LAUNCH_FAILED", "codex is not installed here. "+effect, 1)
+		return "", bindingFailure("LAUNCH_FAILED", "codex is not installed here. "+effect, 1)
 	}
 	plan, err := channel.PlanCodexLaunch(ports.ProcessSpec{Path: path, Args: options, Dir: folder, Env: os.Environ()}, folder, "")
 	if err != nil {
-		return headlessOptions(effect)
+		return "", headlessOptions(effect)
 	}
-	if err := headless.CheckCodex(ctx, runtime.Observer{Process: process.Runner{}}, plan.Headless().Server); err != nil {
-		return headlessStartFailure(err, effect)
+	launch := plan.Headless()
+	reviewer, err := headless.CheckCodex(ctx, runtime.Observer{Process: process.Runner{}}, launch.Server, launch.Reviewer)
+	if err != nil {
+		return "", headlessStartFailure(err, effect)
 	}
-	return nil
+	return reviewer, nil
 }
 
 // memberFolder is the folder of the running agent, or the last one recorded.

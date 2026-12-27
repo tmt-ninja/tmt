@@ -1548,3 +1548,22 @@ article:not(.report) > .spread + .end {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* A chapter picture stands under its heading, not beside the text, and is as wide as the text column. */
+.eval .chapter > figure.scene {
+  margin-block: 4px 30px !important;
+}
+.eval .chapter > figure.scene > svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.eval .chapter > figure.scene > figcaption {
+  max-width: none;
+  margin-top: -20px;
+}
+@media (max-width: 600px) {
+  .eval .chapter > figure.scene > figcaption {
+    margin-top: -4px;
+  }
+}

@@ -19,6 +19,6 @@ trap 'rm -rf "$bin"' EXIT
 sh go/scripts/build-cli.sh "$bin/tmt" "linux/$arch"
 export GOOS=linux GOARCH="$arch" CGO_ENABLED=0
 (cd go && go build -trimpath -tags nativecompat -o "$bin/tmt-remote" ./cmd/tmt-remote)
-sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist "$bin/tmt-colab" \
+sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist "$bin/tmt-page" \
   "$(cat go/internal/colabcmd/VERSION)"
 docker build --network none --platform "linux/$arch" -t "$1" -f extensions/tmt-colab/Dockerfile "$bin"

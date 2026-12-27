@@ -65,8 +65,8 @@ func (a *agent) serve(args []string) error {
 			ID     json.RawMessage
 			Method string
 			Params struct {
-				Cwd, ThreadID string
-				Input         []struct{ Text string }
+				Cwd, ThreadID, ApprovalsReviewer string
+				Input                            []struct{ Text string }
 			}
 			Result json.RawMessage
 		}
@@ -83,6 +83,9 @@ func (a *agent) serve(args []string) error {
 				projects = nil
 			}
 			config := map[string]any{"projects": projects, "sandbox_mode": "read-only", "approval_policy": "on-request"}
+			if a.is("automatic") {
+				config["approvals_reviewer"] = "guardian_subagent"
+			}
 			reply(map[string]any{"config": config, "layers": []any{map[string]any{"name": map[string]string{"type": "user"}, "config": config}}})
 		case "thread/start", "thread/resume":
 			if a.is("refuse") {
@@ -101,7 +104,7 @@ func (a *agent) serve(args []string) error {
 			if err := a.remember(); err != nil {
 				return err
 			}
-			reply(map[string]any{"thread": map[string]string{"id": a.session}})
+			reply(map[string]any{"thread": map[string]string{"id": a.session}, "approvalsReviewer": message.Params.ApprovalsReviewer})
 		case "thread/queue/add":
 			queued = message.Params.Input[0].Text
 			reply(map[string]string{})

@@ -105,7 +105,8 @@ func (app application) checkHeadlessRun(ctx context.Context, folder string, inv 
 	if driver := filepath.Base(inv.operands[1]); driver != string(core.DriverCodex) {
 		return headlessUnsupported(driver)
 	}
-	return checkCodexHeadless(ctx, folder, inv.operands[2:], "No agent was launched.")
+	_, failure := checkCodexHeadless(ctx, folder, inv.operands[2:], "No agent was launched.")
+	return failure
 }
 
 // headlessCommand puts TMT's runner in the place of the agent's screen.
@@ -137,12 +138,44 @@ func headlessCommand(pane string, command ports.ProcessSpec, resume *core.Resume
 	}
 	launch := plan.Headless()
 	start, err := output.Marshal(headless.Start{Conversation: launch.Resume, Folder: launch.Folder, Model: launch.Model,
-		Sandbox: launch.SandboxMode, Approval: launch.ApprovalMode})
+		Sandbox: launch.SandboxMode, Approval: launch.ApprovalMode, Reviewer: launch.Reviewer})
 	if err != nil {
 		return refuse("The start could not be described. No agent was launched.")
 	}
 	args := append([]string{runtime.HeadlessCommand, "codex", pane, string(start), launch.Server.Path}, launch.Server.Args...)
 	return ports.ProcessSpec{Path: executable, Args: args, Dir: launch.Server.Dir, Env: launch.Server.Env}, nil
+}
+
+// A resumed thread remembers the previous review mode. On return to a
+// terminal use the same source as the runner, without recording an inherited
+// value as one of the member's own options.
+func returnCodexReviewer(ctx context.Context, store ports.Store, resume *core.ResumeExpectation, command *ports.ProcessSpec, stderr io.Writer) *output.Failure {
+	var returning bool
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		m, err := tx.Identities().ReadMetadata(resume.IdentityID)
+		returning = m[core.MemberHeadlessKey] != ""
+		return err
+	}); err != nil {
+		return resumeStoreFailure()
+	}
+	if !returning {
+		return nil
+	}
+	plan, err := channel.PlanCodexLaunch(*command, command.Dir, resume.ProviderSession)
+	if err != nil {
+		return headlessOptions("No agent was launched.")
+	}
+	launch := plan.Headless()
+	if launch.Reviewer != "" {
+		return nil
+	}
+	reviewer, err := headless.CheckCodex(ctx, runtime.Observer{Process: process.Runner{}}, launch.Server, "")
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "Could not confirm the Codex reviewer. Returning to the terminal without an override.")
+		return nil
+	}
+	command.Args = slices.Insert(command.Args, 1, "-c", `approvals_reviewer="`+reviewer+`"`)
+	return nil
 }
 
 // runHeadless is the runner: the member's agent process, from its start to
@@ -186,7 +219,7 @@ func (app application) runHeadless(ctx context.Context, root home.Root, inv invo
 	if err := observe(headless.Event{}); err != nil && start.Conversation != "" {
 		_ = warn(stderr, err.Error())
 	}
-	left, err := headless.Serve(ctx, headless.Member{Root: root, Pane: pane, Agent: agent, Conversation: conversation,
+	left, err := headless.Serve(ctx, headless.Member{Reviewer: agent.Reviewer(), Root: root, Pane: pane, Agent: agent, Conversation: conversation,
 		Observer: observer, Screen: stdout, BelowAgent: observer.BelowAgent,
 		ObserveTurn: observe,
 		TurnEnded: func() {

@@ -79,15 +79,16 @@ func (s *requestSession) respondMemberHeadless(ctx context.Context, raw jsontext
 	if identity == nil {
 		return nil, &Fault{Code: "NAME_NOT_FOUND", Message: "The selected identity was not found."}
 	}
-	refusal, err := s.board.HeadlessCheck(ctx, s.store, id)
+	reviewer, refusal, err := s.board.HeadlessCheck(ctx, s.store, id)
 	if err != nil {
 		return nil, unavailable()
 	}
 	return struct {
 		IdentityID core.IdentityID  `json:"identityId"`
 		Possible   bool             `json:"possible"`
+		Reviewer   string           `json:"approvalsReviewer,omitempty"`
 		Refusal    *HeadlessRefusal `json:"refusal,omitempty"`
-	}{id, refusal == nil, refusal}, nil
+	}{id, refusal == nil, reviewer, refusal}, nil
 }
 
 func decodeMemberID(raw jsontext.Value) (core.IdentityID, bool) {

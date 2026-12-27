@@ -151,7 +151,7 @@ console.log(JSON.stringify({dataRoot: ${JSON.stringify(root)}}));`,
     if (embedded) {
       // The existing isolated publisher closes all writable handles before exec.
       await mkdir(`${root}/install`);
-      executable = `${root}/install/tmt-colab`;
+      executable = `${root}/install/tmt-page`;
       writeExecutable(executable, await readFile(binary));
       await expect(access(`${root}/install/colab-app`)).rejects.toThrow();
       if (!explicit) await expect(access(checkout)).rejects.toThrow();

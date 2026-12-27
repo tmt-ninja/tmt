@@ -45,6 +45,7 @@ type Start struct {
 	Model        string `json:"model,omitempty"`
 	Effort       string `json:"effort,omitempty"`
 	Sandbox      string `json:"sandbox,omitempty"`
+	Reviewer     string `json:"approvalsReviewer,omitempty"`
 	Approval     string `json:"approval,omitempty"`
 }
 
