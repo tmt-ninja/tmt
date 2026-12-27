@@ -30,6 +30,14 @@ func WithShutdown(stop *atomic.Bool, run func(context.Context) error) error {
 	return run(ctx)
 }
 
+// Beside runs work beside the door until the returned stop, which waits for it.
+func Beside(ctx context.Context, work func(context.Context)) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	var running sync.WaitGroup
+	running.Go(func() { work(ctx) })
+	return func() { cancel(); running.Wait() }
+}
+
 // Every calls work once each interval, until the returned stop, which waits for
 // a call in progress.
 func Every(ctx context.Context, interval time.Duration, work func()) (stop func()) {

@@ -1,0 +1,69 @@
+/* The list of a hosted service: one column that starts where a page's title does. */
+.guest-home {
+  box-sizing: border-box;
+  width: min(100%, 720px);
+  margin-inline: auto;
+  padding: var(--tmt-ui-space-l);
+}
+.guest-home h1 {
+  margin: 32px 0 16px;
+  font: 600 28px/1.25 var(--tmt-ui-font-body);
+}
+.guest-home h2 {
+  margin: 0;
+  font: 600 16px/1.4 var(--tmt-ui-font-body);
+}
+.guest-home-search {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--tmt-ui-control-size);
+  padding-inline: var(--tmt-ui-space-m);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-field);
+  background: var(--tmt-ui-surface-sheet);
+  color: var(--tmt-ui-color-text);
+  /* A phone zooms into a field with smaller letters. */
+  font: 400 16px/1.4 var(--tmt-ui-font-body);
+}
+.guest-home-list {
+  margin: var(--tmt-ui-space-m) 0;
+  padding: 0;
+  list-style: none;
+}
+.guest-home-list > li + li {
+  border-block-start: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+}
+.guest-home-row {
+  display: grid;
+  gap: 2px;
+  padding: var(--tmt-ui-space-m) 0;
+  color: var(--tmt-ui-color-text);
+  text-decoration: none;
+}
+.guest-home-row:hover .guest-home-title {
+  text-decoration: underline;
+}
+.guest-home-title {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.guest-home-note {
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
+.guest-home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tmt-ui-space-s);
+}
+.guest-home-close {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+  margin-block-start: var(--tmt-ui-space-l);
+  padding: var(--tmt-ui-space-l);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-menu);
+}
+.guest-home-close p {
+  margin: 0;
+}

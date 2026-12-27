@@ -9,6 +9,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/line"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objecthub"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
@@ -103,6 +104,11 @@ func (s *Server) dispatch(ctx context.Context, d document) (any, error) {
 			// loopback entry only.
 			if cfg.Invites != nil {
 				v["origins"] = []string{cfg.Origin, cfg.Invites.Origin}
+			}
+			if cfg.Sharing != nil {
+				if state := cfg.Sharing(); state != line.None {
+					v["sharing"] = state
+				}
 			}
 			return v, nil
 		case d.only("op", "machine") && string(d["machine"]) == "true":

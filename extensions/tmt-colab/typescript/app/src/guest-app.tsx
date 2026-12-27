@@ -88,7 +88,8 @@ export type GuestState =
       right: 'edit' | 'view';
       /** What this person's comments are signed with, empty until they say. */
       name: string;
-      rename(name: string): void;
+      /** Not for whoever signed in: the service has their name. */
+      rename?(name: string): void;
     }
   | { kind: 'ended' }
   /** This tab was opened without the secret part of an address. */
@@ -114,7 +115,7 @@ function guestRouter() {
 }
 
 /** Opens beside this tab, which keeps its page and everything unsent. */
-function SignIn() {
+export function SignIn() {
   return (
     <a className="guest-sign-in" href="/signed-in" target="_blank" rel="noreferrer">
       {guestText.signIn}
@@ -123,7 +124,7 @@ function SignIn() {
 }
 
 /** The shell's pill without a menu: a guest has one page, and nothing to go to. */
-function GuestBar({
+export function GuestBar({
   title,
   held,
   daily,

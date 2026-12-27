@@ -1700,14 +1700,16 @@ export function e2eImageCommands(root = REPOSITORY) {
 
 /**
  * The Go sources of the Docker E2E image. The selector job installs no Go toolchain, so this follows
- * every import in the files themselves and ignores build constraints. Code quality compares it with
- * `go list` (checkE2eImageSources).
+ * every import in the files themselves and ignores build constraints, but for the files of online
+ * sharing, which the image is built without. Code quality compares it with `go list`
+ * (checkE2eImageSources).
  */
 export function readE2eImageSources(root = REPOSITORY) {
-  return scanGoSources(root, e2eImageCommands(root));
+  return scanGoSources(root, e2eImageCommands(root), /^\/\/go:build colabshare$/m);
 }
 
-function scanGoSources(root, commands) {
+/** `without` matches the text of files that no build of these commands has. */
+function scanGoSources(root, commands, without) {
   const packages = new Set(commands.map((command) => posix.join('go', command)));
   const embedded = [];
   for (const dir of packages) {
@@ -1717,6 +1719,7 @@ function scanGoSources(root, commands) {
     if (files.length === 0) throw new Error(`No Go sources in ${dir}.`);
     for (const name of files) {
       const text = readFileSync(resolve(root, dir, name), 'utf8');
+      if (without?.test(text)) continue;
       for (const [, path] of text.matchAll(/"([^"\s]+)"/g))
         if (path.startsWith(GO_MODULE)) {
           const target = posix.join('go', path.slice(GO_MODULE.length));

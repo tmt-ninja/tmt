@@ -15,13 +15,17 @@ import (
 )
 
 // Access is what a hosted service is closed with: Cloudflare Access stands before
-// it and lets in one person and two service tokens. Client and Secret are this
-// computer's token, which opens the owner's part alone.
+// it and lets in one person and one service token. Client and Secret are that
+// token, this computer's, which opens the owner's part alone.
 type Access struct {
 	Team     string `json:"team"`
 	Audience string `json:"audience"`
 	Client   string `json:"client"`
 	Secret   string `json:"secret"`
+	// Person is the hash that the service knows the person by, and Name what
+	// stands beside their comments. A service from before both has neither.
+	Person string `json:"person,omitempty"`
+	Name   string `json:"name,omitempty"`
 	// Proven tells that Access stood before the empty Worker, and let this
 	// computer through with a live connection.
 	Proven bool `json:"proven,omitempty"`

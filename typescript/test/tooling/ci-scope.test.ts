@@ -5379,7 +5379,11 @@ describe('required CI gate', () => {
     expect(tests).toContain(
       `        shard:\n${shards.map((shard) => `          - ordinary-${shard}\n`).join('')}`
     );
-    expect(tests).toContain("matrix.shard == 'ordinary-rest-1'");
+    expect(tests).toContain("if: ${{ !cancelled() && matrix.shard == 'ordinary-rest-1' }}");
+    // The sharing tests run beside the other shard (race-shards.py ORDINARY_REST_STEPS).
+    expect(tests).toContain(
+      "- name: Colab sharing tests\n        if: ${{ !cancelled() && matrix.flavour == 'nativecompat' && matrix.shard == 'ordinary-rest-0' }}\n"
+    );
     expect(tests).toContain('ORDINARY_TAGS=nativecompat');
     expect(tests).toContain(
       "uses: ./.github/actions/apt-install/cached\n        with:\n          family: shell\n          save: ${{ github.event_name == 'push' && matrix.flavour == 'standalone' && matrix.shard == 'ordinary-cli-0' }}"
@@ -7597,6 +7601,9 @@ describe('Docker E2E selection', () => {
       expect.arrayContaining(['go/cmd/tmt', 'go/internal/cli', 'go/internal/adapters/storage'])
     );
     expect(sources.packages).not.toContain('go/internal/colabcmd');
+    // Remote's line to a share service is in no released build, and so not in the image.
+    expect(sources.packages).toContain('go/internal/remotecmd');
+    expect(sources.packages).not.toContain('go/internal/adapters/colab/shares');
     expect(checkE2eImageSources(undefined, () => sources.packages)).toBe(sources.packages.length);
     expect(() => checkE2eImageSources(undefined, () => ['go/internal/unseen'])).toThrow(
       'misses Go packages: go/internal/unseen'

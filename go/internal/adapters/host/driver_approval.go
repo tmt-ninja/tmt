@@ -205,11 +205,11 @@ func (gap *firstPartyDriverGap) Error() string { return gap.reason }
 // shippedDrivers are the host drivers a release ships, each with the caller
 // variables that together place a process in one of the host's panes.
 var shippedDrivers = [...]struct {
-	name    string
-	present []string
+	name, title string
+	present     []string
 }{
-	{"herdr", []string{"HERDR_PANE_ID", "HERDR_SOCKET_PATH"}},
-	{"rex", []string{"REX_BLOCK"}},
+	{"herdr", "Herdr", []string{"HERDR_PANE_ID", "HERDR_SOCKET_PATH"}},
+	{"rex", "Rex", []string{"REX_BLOCK"}},
 }
 
 func shippedDriver(name string) bool {

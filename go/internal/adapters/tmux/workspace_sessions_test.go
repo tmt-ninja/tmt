@@ -71,3 +71,31 @@ func TestWorkspaceSessionNamesOnPrivateServer(t *testing.T) {
 		t.Fatal("session name read initialized server identity")
 	}
 }
+
+func TestHostSessionsNeedsEvidenceOfAbsence(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "private.sock")
+	if socket == tmuxtest.HostDefaultSocket() {
+		t.Fatal("refusing default socket")
+	}
+	for _, tc := range []struct {
+		result           ports.Bounded
+		failure          error
+		running, unknown bool
+	}{
+		{result: ports.Bounded{ExitCode: 1}},
+		{failure: context.DeadlineExceeded, unknown: true},
+		{result: ports.Bounded{Stdout: []byte("malformed")}, unknown: true},
+		{result: ports.Bounded{Stdout: []byte(strings.Repeat("0"+workspaceSessionSeparator+"work\n", 1025))}, running: true},
+	} {
+		client := Client{Path: "/unit/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+			if !slices.Equal(spec.Args, []string{"-u", "-S", socket, "list-sessions", "-F", workspaceSessionFormat}) {
+				t.Fatalf("unexpected call: %q", spec.Args)
+			}
+			return tc.result, tc.failure
+		})}
+		names, running, err := client.HostSessions(t.Context(), socket)
+		if running != tc.running || (err != nil) != tc.unknown || running && len(names) != 1025 {
+			t.Fatalf("got %d sessions running=%t err=%v", len(names), running, err)
+		}
+	}
+}

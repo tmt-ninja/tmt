@@ -27,12 +27,15 @@ SHARD_PACKAGE = {shard: pkg for pkg, group in PACKAGE_SHARDS.items() for shard i
 SHARDS = (*SHARD_PACKAGE, "remainder", "workspace")
 # Ordinary (no -race) shards for CI's Go tests job and go.yml's dispatched test jobs:
 # internal/cli split by measured test duration, and every other package split
-# by its source test count (#7096). The workspace budget tests run in their own
+# by its measured duration (#9600). The workspace budget tests run in their own
 # workflow step beside the last rest shard.
 ORDINARY_CLI_SHARDS = tuple(f"ordinary-cli-{index}" for index in range(4))
 ORDINARY_REST_SHARDS = ("ordinary-rest-0", "ordinary-rest-1")
+# What the later steps of each rest job in ci.yml cost, in hundredths of a second as the
+# weights: the Colab sharing tests, and the workspace budget tests. A shard runs about two
+# packages at a time and a step one, so a step counts twice.
+ORDINARY_REST_STEPS = (2 * 215_00, 2 * 85_00)
 ORDINARY_SHARDS = (*ORDINARY_CLI_SHARDS, *ORDINARY_REST_SHARDS)
-TEST_FUNCTION = re.compile(r"^func (?:Test|Fuzz|Example)\w*\(", re.M)
 GO_TEST = ["go", "test", "-trimpath", "-json"]
 GO_RACE = [*GO_TEST, "-race"]
 GO_NATIVE_RACE = [*GO_RACE, "-tags", "nativecompat"]
@@ -45,7 +48,8 @@ DURATION_WEIGHTS = Path(__file__).with_name("race-duration-weights.json")
 RACE_PACKAGES = frozenset({
     "internal/extobjects/carrier", "internal/ops/run",
     *(f"internal/adapters/{name}" for name in (
-        "channel", "extserve", "headless", "process", "pty", "release", "remote/door", "remote/objecthub", "tick",
+        "channel", "extserve", "headless", "process", "pty", "release", "remote/door", "remote/line",
+        "remote/objecthub", "tick",
     )),
 })
 
@@ -197,10 +201,10 @@ def select(inventory, shard, module, weights):
     return balance(candidates, len(shards), weights.get(package, {}))[shards.index(shard)]
 
 
-def balance(candidates, count, weights, name=lambda key: key[1], default=100):
-    costs = {key: weights.get(name(key), default) for key in candidates}
+def balance(candidates, count, weights, name=lambda key: key[1], loads=()):
+    costs = {key: weights.get(name(key), 100) for key in candidates}
     buckets = [set() for _ in range(count)]
-    loads = [0 for _ in range(count)]
+    loads = list(loads) or [0] * count
     for key in sorted(candidates, key=lambda item: (-costs[item], item)):
         i = min(range(count), key=lambda index: (loads[index], len(buckets[index]), index))
         buckets[i].add(key)
@@ -208,12 +212,12 @@ def balance(candidates, count, weights, name=lambda key: key[1], default=100):
     return buckets
 
 
-def package_test_count(module, package):
-    # Placement only, read before anything compiles: a rest shard never lists
-    # the other shard's packages, and the live listing stays the membership.
-    directory = Path(__file__).resolve().parents[1] / package.removeprefix(module).lstrip("/")
-    return sum(len(TEST_FUNCTION.findall(path.read_text(errors="replace")))
-               for path in directory.glob("*_test.go"))
+def rest_packages(module, packages):
+    # Placement only: a package without a measured duration counts one second.
+    weights = duration_weights().get("ordinary-rest", {})
+    return balance(set(packages), len(ORDINARY_REST_SHARDS), weights,
+                   name=lambda package: package.removeprefix(f"{module}/"),
+                   loads=ORDINARY_REST_STEPS if weights else ())
 
 
 def list_tests(packages, command=GO_RACE):
@@ -430,9 +434,7 @@ def record_ordinary_shard(shard, output):
         if packages.count(f"{module}/{CLI}") != 1:
             raise ValueError("internal/cli missing or duplicated in the package list")
         packages = [package for package in packages if package != f"{module}/{CLI}"]
-        counts = {package: package_test_count(module, package) for package in packages}
-        packages = sorted(balance(set(packages), len(ORDINARY_REST_SHARDS), counts,
-                                  name=lambda package: package, default=0)[ORDINARY_REST_SHARDS.index(shard)])
+        packages = sorted(rest_packages(module, packages)[ORDINARY_REST_SHARDS.index(shard)])
         inventory = list_tests(packages, command) - moved
         expected = {key for key in inventory if not budget.fullmatch(key[1])}
         args = ["-skip", ordinary_skip(budget.pattern, TARGETS.keys() - {CLI} if split else []), *packages]

@@ -34,6 +34,9 @@ type DigestStore interface {
 	ReadHistory(context.Context, core.DigestChecklistQuery) (core.DigestHistoryPage, error)
 	// DigestIdleBinding reports saved eligibility and leaves host verification to the caller.
 	DigestIdleBinding(context.Context, core.IdentityID) (*core.DigestLaunchFence, error)
+	// DigestFirstTurnBinding reports a resumed Codex that TMT started and that
+	// has begun no turn. The caller verifies its host and its empty input line.
+	DigestFirstTurnBinding(context.Context, core.IdentityID) (*core.DigestLaunchFence, error)
 	SettleDigestWakeLine(context.Context, core.DigestSettlement) (bool, error)
 	// DigestHandoffMissed reports that the latest idle delivery never reached a prompt hook.
 	DigestHandoffMissed(context.Context, core.IdentityID) (bool, error)

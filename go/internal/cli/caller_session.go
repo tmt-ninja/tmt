@@ -42,9 +42,9 @@ var callerSessionLayers = []string{
 
 // learnsCallerSession is native main.rs learn_session: every invocation but
 // help, version, provider and digest hooks, the hook flusher, the reply and
-// request workers, MCP and the API.
+// request workers, MCP and the API. The local host list also skips discovery.
 func learnsCallerSession(inv invocation) bool {
-	if inv.help || inv.version || len(inv.path) == 0 {
+	if isHostList(inv.path) || inv.help || inv.version || len(inv.path) == 0 {
 		return false
 	}
 	switch inv.path[0] {

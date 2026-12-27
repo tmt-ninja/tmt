@@ -110,3 +110,33 @@ func TestEveryDoorListenerNeedsAdmission(t *testing.T) {
 		}
 	}
 }
+
+// The outgoing line answers one question. It cannot reach a door, an operation, a
+// page or a store of this computer, so nothing that comes over it can either. The
+// door, which lets requests in, does not know the line.
+func TestTheOutgoingLineAndTheDoorAreApart(t *testing.T) {
+	const line = "internal/adapters/remote/line"
+	lines, doors := 0, 0
+	for _, f := range load(t) {
+		if f.test {
+			continue
+		}
+		switch f.pkg {
+		case line:
+			lines++
+			for _, name := range f.imports {
+				if strings.HasPrefix(name, module+"/") || slices.Contains([]string{"os", "os/exec", "net", "syscall"}, name) {
+					t.Errorf("%s imports %s", f.path, name)
+				}
+			}
+		case doorPackage:
+			doors++
+			if slices.Contains(f.imports, module+"/"+line) {
+				t.Errorf("%s imports the line", f.path)
+			}
+		}
+	}
+	if lines == 0 || doors == 0 {
+		t.Fatalf("found %d files of the line and %d of the door", lines, doors)
+	}
+}

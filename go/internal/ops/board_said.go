@@ -23,6 +23,7 @@ const (
 type saidText struct {
 	id, text string
 	whole    bool
+	plan     bool // a plan stands beside what is said, and is no answer
 }
 
 type saidTurn struct {
@@ -53,11 +54,22 @@ func (t *saidTurn) text() string {
 
 func (t *saidTurn) last() string {
 	for index := len(t.texts) - 1; index >= 0; index-- {
-		if t.texts[index].whole {
+		if t.texts[index].whole && !t.texts[index].plan {
 			return strings.TrimSpace(t.texts[index].text)
 		}
 	}
 	return ""
+}
+
+// plan is the plans of the turn. Core's record of its answer has none.
+func (t *saidTurn) plan() string {
+	var parts []string
+	for _, piece := range t.texts {
+		if piece.plan {
+			parts = append(parts, piece.text)
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 // memberSaid is what the board has read of one member's stream.
@@ -118,8 +130,13 @@ func (m *memberSaid) event(event any) {
 	id, _ := Str(Path(event, "id"))
 	text, _ := Str(Path(event, "text"))
 	at, _ := U64(Path(event, "atMs"))
+	work, _ := Str(Path(event, "work", "kind"))
+	plan, _ := Str(Path(event, "work", "output"))
+	if plan = strings.TrimSpace(plan); kind == "work" && work == "plan" && plan != "" {
+		kind = "plan"
+	}
 	turn := m.open()
-	if kind == "turnStarted" || turn == nil && (kind == "text" || kind == "textPart" || kind == "message") {
+	if kind == "turnStarted" || turn == nil && (kind == "text" || kind == "textPart" || kind == "message" || kind == "plan") {
 		// The runner no longer keeps the start of a long turn.
 		if turn != nil {
 			turn.endedMS = max(at, 1)
@@ -135,8 +152,10 @@ func (m *memberSaid) event(event any) {
 		turn.endedMS, turn.tool = max(at, 1), nil
 	case "message":
 		turn.heard = append(turn.heard, text)
+	case "plan":
+		turn.texts = append(turn.texts, saidText{id: id, text: "**Plan**\n\n" + plan, whole: true, plan: true})
 	case "text", "textPart":
-		index := slices.IndexFunc(turn.texts, func(held saidText) bool { return held.id == id })
+		index := slices.IndexFunc(turn.texts, func(held saidText) bool { return held.id == id && !held.plan })
 		if index < 0 {
 			index = len(turn.texts)
 			turn.texts = append(turn.texts, saidText{id: id})
@@ -148,12 +167,11 @@ func (m *memberSaid) event(event any) {
 		}
 	case "work":
 		if state, _ := Str(Path(event, "state")); state == "running" {
-			name, _ := Str(Path(event, "work", "kind"))
 			title, _ := Str(Path(event, "work", "title"))
 			if turn.work != id || turn.tool == nil {
 				turn.tool = &workingTool{startedAtMS: at}
 			}
-			turn.work, turn.tool.name, turn.tool.label = id, name, title
+			turn.work, turn.tool.name, turn.tool.label = id, work, title
 		} else if turn.work == id {
 			turn.tool = nil
 		}
@@ -271,6 +289,11 @@ func (s *convSession) withSaid(core *timelinePage) *timelinePage {
 		}
 		if at := page.recorded(turn, last, used); at >= 0 {
 			from = max(from, at+1)
+			if plan := turn.plan(); plan != "" {
+				item := page.responses[page.entries[at].responseID]
+				item.text, item.originalBytes = plan+"\n\n"+item.text, item.originalBytes+uint64(len(plan)+2)
+				page.responses[page.entries[at].responseID] = item
+			}
 			continue
 		}
 		asked, at := s.placeOf(&page, turn, from)

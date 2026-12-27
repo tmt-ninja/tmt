@@ -104,7 +104,7 @@ local [MCP](contracts/mcp-v1.md) and [lifecycle hooks](contracts/extension-api.m
 The [extension surface reference](.agents/skills/tmt-core-runtime/references/extension-surface.md)
 owns their module rules and the Core command surface.
 
-[Session launches](contracts/driver-protocol-v1.md#launch-templates) share restore’s pane opening and startup checks. Core owns typed output and stream selection across human, JSON and
+[Host status](contracts/driver-protocol-v1.md#host-list) reads local hosts independently without activation or approval. [Session launches](contracts/driver-protocol-v1.md#launch-templates) share restore’s pane opening and startup checks. Core owns typed output and stream selection across human, JSON and
 specialized protocols, as defined in the [command output boundary](.agents/skills/tmt-core-runtime/references/extension-surface.md#command-output-boundary).
 
 Files under `contracts/` are Core contracts;
@@ -212,7 +212,7 @@ registry, release catalog, process runner, archive parser or memory/MCP layer.
 ## Remote extension
 
 `go/cmd/tmt-remote` serves the door and owns `<dataRoot>/remote/`.
-It defaults to loopback. Opt-in `network-https` grants no Core operations and refuses mounted Colab.
+It defaults to loopback; `line` holds its one outgoing connection. Opt-in `network-https` grants no Core operations and refuses mounted Colab.
 `extensions/tmt-remote` owns the browser SDK, served assets and protocol fixtures.
 [Channel contract](contracts/remote-channel-v1.md) and [architecture](.agents/skills/tmt-remote/references/architecture.md).
 

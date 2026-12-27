@@ -1,0 +1,156 @@
+==== empty 80
+
+
+
+
+  Local  ⌃x b cycle
+
+────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────
+  GPT-6.3 Astra low fast · ~/dev/tmux-team · Approve for me · Context 0% used ·
+  weekly 95% left
+  ← for agents · ? for shortcuts                      ⚠ 9 warnings · f2 to view
+==== draft 80
+
+
+
+
+  Local  ⌃x b cycle
+
+────────────────────────────────────────────────────────────────────────────────
+› half a thought
+────────────────────────────────────────────────────────────────────────────────
+  GPT-6.3 Astra low fast · ~/dev/tmux-team · Approve for me · Context 0% used ·
+  weekly 95% left
+                                                      ⚠ 9 warnings · f2 to view
+==== two-line draft 80
+
+
+
+  Local  ⌃x b cycle
+
+────────────────────────────────────────────────────────────────────────────────
+› first line
+  second line
+────────────────────────────────────────────────────────────────────────────────
+  GPT-6.3 Astra low fast · ~/dev/tmux-team · Approve for me · Context 0% used ·
+  weekly 95% left
+                                                      ⚠ 9 warnings · f2 to view
+==== command menu 80
+  /model         GPT-6.3 Astra · choose model and reasoning effort
+  /exit          exit Codex
+  /presets       run or save reusable prompts and slash commands
+  /daybreak      Learn about broader access for cybersecurity work
+  /ide           include current selection, open files, and other context from
+                 your IDE
+  /permissions   choose what Codex is allowed to do
+────────────────────────────────────────────────────────────────────────────────
+› /
+────────────────────────────────────────────────────────────────────────────────
+  GPT-6.3 Astra low fast · ~/dev/tmux-team · Approve for me · Context 0% used ·
+  weekly 95% left
+==== warnings panel 80
+  Warnings · 1 of 9 · Startup
+
+  -c/--config is deprecated for model_reasoning_effort. Save defaults in
+  config.toml.
+
+
+
+
+
+
+
+  k keep & next · esc dismiss & close · ⌃o copy · ←/→ warning
+==== running turn 80
+  sixty-nine
+  seventy
+  seventy-one
+  seventy-two
+  se
+
+────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────
+  GPT-6.3 Astra low fast · ~/dev/tmux-team · Approve for me · Context 0% used ·
+  weekly 95% left
+  ← for agents · esc to interrupt                     ⚠ 9 warnings · f2 to view
+==== empty 60
+
+
+
+
+  Local  ⌃x b cycle
+
+────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────
+  GPT-6.3 Astra low fast · ~/dev/tmux-team · Approve for me
+  · Context 0% used · weekly 95% left
+  ← for agents · ? for shortcuts  ⚠ 9 warnings · f2 to view
+==== draft 60
+
+
+
+
+  Local  ⌃x b cycle
+
+────────────────────────────────────────────────────────────
+› half a thought
+────────────────────────────────────────────────────────────
+  GPT-6.3 Astra low fast · ~/dev/tmux-team · Approve for me
+  · Context 0% used · weekly 95% left
+                                  ⚠ 9 warnings · f2 to view
+==== two-line draft 60
+
+
+
+  Local  ⌃x b cycle
+
+────────────────────────────────────────────────────────────
+› first line
+  second line
+────────────────────────────────────────────────────────────
+  GPT-6.3 Astra low fast · ~/dev/tmux-team · Approve for me
+  · Context 0% used · weekly 95% left
+                                  ⚠ 9 warnings · f2 to view
+==== command menu 60
+  /presets       run or save reusable prompts and slash
+                 commands
+  /daybreak      Learn about broader access for
+                 cybersecurity work
+  /ide           include current selection, open files, and
+                 other context from your IDE
+  /permissions   choose what Codex is allowed to do
+────────────────────────────────────────────────────────────
+› /
+────────────────────────────────────────────────────────────
+  GPT-6.3 Astra low fast · ~/dev/tmux-team · Approve for me
+  · Context 0% used · weekly 95% left
+==== warnings panel 60
+  Warnings · 1 of 9 · Startup
+
+  -c/--config is deprecated for model_reasoning_effort.
+  Save defaults in config.toml.
+
+
+
+
+
+
+
+  k keep & next · esc dismiss & close · ⌃o copy
+==== running turn 60
+  ninety-two
+  ninety-three
+  ninety-four
+  ninety-five
+  ninety-six
+
+────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────
+  GPT-6.3 Astra low fast · ~/dev/tmux-team · Approve for me
+  · Context 0% used · weekly 95% left
+  ← for agents · esc to interrupt ⚠ 9 warnings · f2 to view

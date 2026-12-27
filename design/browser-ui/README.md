@@ -636,7 +636,8 @@ ephemeral replacement owner is independent of menu/dialog ownership.
 The tooltip is a manual native popover bounded by the visual viewport. It opens
 below the button, flips above when its measured height does not fit below and
 there is more room above, and clamps to that side when neither side fits. Pointer movement over the action and keyboard `:focus-visible` show it
-immediately; layout-only pointer entry does not. The display-only
+immediately; layout-only pointer entry and the focus that an opening dialog or
+drawer gives do not. The display-only
 tooltip never receives pointer events. Activation dismisses it synchronously; a
 fresh pointer movement after leaving restores hover help. It closes when neither
 pointer hover nor keyboard focus remains;
