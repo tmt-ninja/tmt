@@ -55,6 +55,7 @@ const setup = vi.hoisted(() => {
       close: ReturnType<typeof vi.fn>;
       join: ReturnType<typeof vi.fn>;
     }[],
+    topicCheck: vi.fn(),
     managementRead: vi.fn(async () => ({ page: { pageId: 'page' } })),
     managementPrepare: vi.fn(async () => ({ id: 'operation' })),
     managementSend: vi.fn(async () => ({ operationId: 'operation' })),
@@ -141,6 +142,12 @@ vi.mock('../src/management.js', () => ({
       return { boot: { pages: setup.snapshotPages }, log: [] };
     }
   },
+}));
+vi.mock('../src/late-dialogs.js', () => ({
+  loadDialogs: async () => ({
+    readArchivedTopics: async () => ({ topics: [], unread: 0 }),
+    topicArchive: () => ({ check: setup.topicCheck }),
+  }),
 }));
 vi.mock('../src/live.js', () => ({
   Live: class {
@@ -1012,5 +1019,23 @@ it('a replacement Session reads once after the stale Remote snapshot settles', a
   await presence.refresh();
   expect(presence.snapshot()).toMatchObject({ kind: 'confirmed', count: 0 });
   expect(secondRead).toHaveBeenCalledTimes(1);
+  mounted.close();
+});
+
+it('the mounted port asks for archived topics, and says so when an answer cannot be trusted (#9479)', async () => {
+  setup.register.mockReset().mockResolvedValueOnce(setup.first).mockResolvedValueOnce(setup.second);
+  setup.remote.mockReset().mockResolvedValue({});
+  const mounted = await mountedTransport();
+  await mounted.transport.page('page');
+  const port = mounted.transport.management!;
+  await expect(port.archivedTopics!()).resolves.toEqual({ topics: [], unread: 0 });
+  setup.topicCheck.mockReset().mockResolvedValueOnce({ refused: 'COLAB_SHARED' });
+  await expect(port.topicArchive!.check('page', 'topic')).resolves.toEqual({
+    refused: 'COLAB_SHARED',
+  });
+  expect(setup.topicCheck).toHaveBeenCalledWith('page', 'topic');
+  // Its code did not come, or it failed on the way: nobody knows whether it was done.
+  setup.topicCheck.mockRejectedValueOnce(new Error('gone'));
+  await expect(port.topicArchive!.check('page', 'topic')).resolves.toEqual({ refused: '' });
   mounted.close();
 });

@@ -51,6 +51,21 @@ func (f *fixture) topic(t *testing.T, operation string, check bool, want int) (T
 	return out, string(raw)
 }
 
+// The line says which browser archived it: the serve knows that, so nothing the
+// browser sends counts.
+func TestABrowserArchivesATopicUnderItsName(t *testing.T) {
+	f, _ := withFiles(t)
+	f.launch(t)
+	f.register(t, 2)
+	ask := TopicAsk{Version: 1, Operation: "archive", Page: id(1), Topic: id(71), By: "Somebody else"}
+	var out TopicMoved
+	must(t, json.Unmarshal(f.request(t, "POST", browserTopicsPath, wire(t, ask), device(t, 2), 200), &out))
+	line := f.blocks(t)[id(71)].(object)["props"].(object)["archived"].(object)
+	if !out.Archived || !out.Changed || line["by"] != "Laptop" {
+		t.Fatal(out, line)
+	}
+}
+
 func (f *fixture) contentOf(t *testing.T, id string) object {
 	t.Helper()
 	v, err := f.owner.Read(t.Context(), id)
@@ -302,10 +317,81 @@ func TestATopicComesBackWithoutItsPage(t *testing.T) {
 	if topicOfContent(own) != nil || text(own["blocks"].(object)[id(73)]) != "Two levels down." {
 		t.Fatal(own)
 	}
+	// Another tab still has the topic in its list and asks as well.
+	if again, _ := f.topic(t, "unarchive", false, 200); again.Changed || !again.Apart || again.Page != id(71) || again.Title != "Launch" {
+		t.Fatal(again)
+	}
 	list, err := f.Server.listed(t.Context())
 	must(t, err)
 	if len(list.Pages) != 1 || list.Pages[0].ID != id(71) {
 		t.Fatal(string(wire(t, list)))
+	}
+}
+
+// The topic's own page says whether the topic is in it. So one that is only a
+// title stays in the list without its page, and one that came back does not
+// return to it, even if its comments' record is still there.
+func TestATopicsOwnPageSaysWhetherItIsArchived(t *testing.T) {
+	f, _ := withFiles(t)
+	f.launch(t)
+	listed := func() int {
+		t.Helper()
+		all, err := ArchivedTopics(t.Context(), f.owner, "")
+		must(t, err)
+		if all.Unread != 0 {
+			t.Fatal(all)
+		}
+		return len(all.Topics)
+	}
+	f.command(t, object{"op": "insert", "id": id(90), "type": "topic", "parent": "root", "text": "Only a title"})
+	title := TopicAsk{Version: 1, Operation: "archive", Page: id(1), Topic: id(90), By: "Ada"}
+	l, err := f.readTopic(t.Context(), title)
+	must(t, err)
+	must(t, f.topicPage(t.Context(), l, title))
+	if n := listed(); n != 0 {
+		t.Fatal("a page that was only made is listed:", n)
+	}
+	send := func(ask TopicAsk, want int) (out TopicMoved) {
+		t.Helper()
+		code, raw, err := Post(t.Context(), f.root, TopicsPath, wire(t, ask))
+		must(t, err)
+		if code != want {
+			t.Fatal(code, string(raw))
+		}
+		if code == 200 {
+			must(t, json.Unmarshal(raw, &out))
+		}
+		return out
+	}
+	send(title, 200)
+	// The other topic was there and came back, and a record stays that only it has.
+	f.commentOn(t, id(73), 80)
+	ask := TopicAsk{Version: 1, Operation: "archive", Page: id(1), Topic: id(71), By: "Ada"}
+	l, err = f.readTopic(t.Context(), ask)
+	must(t, err)
+	must(t, f.topicPage(t.Context(), l, ask))
+	record := []byte(`{"threads":[{"writer":"` + id(300) + `","id":"` + id(301) + `","comments":[{"body":"Only here."}]}],"asks":[]}`)
+	_, err = f.putFiles(t.Context(), id(71), []wantedFile{{colabmodel.NewGeneratedID(), colabschema.TopicRecord, uint64(len(record)), func() ([]byte, error) { return record, nil }}})
+	must(t, err)
+	f.topic(t, "archive", false, 200)
+	if n := listed(); n != 2 {
+		t.Fatal(n)
+	}
+	f.topic(t, "unarchive", false, 200)
+	if colabschema.TopicRecordOf(f.contentOf(t, id(71))) == "" {
+		t.Fatal("the record is gone, so this test shows nothing")
+	}
+	if n := listed(); n != 1 {
+		t.Fatal(n)
+	}
+	f.manage(t, "page.delete", object{"pageId": id(1)})
+	if n := listed(); n != 1 {
+		t.Fatal(n)
+	}
+	f.topic(t, "unarchive", false, 404)
+	title.Operation, title.By = "unarchive", ""
+	if back := send(title, 200); !back.Changed || !back.Apart || back.Title != "Only a title" {
+		t.Fatal(back)
 	}
 }
 
@@ -775,4 +861,51 @@ func private(folder string) error {
 		}
 		return os.Chmod(path, 0o600)
 	})
+}
+
+// No archived topic is ever without a way to it: not when its line was deleted,
+// and not when its page was.
+func TestEveryArchivedTopicIsInTheList(t *testing.T) {
+	f := typedFixture(t)
+	f.launch(t)
+	list := func(of string) []ArchivedTopic {
+		t.Helper()
+		got, err := ArchivedTopics(t.Context(), f.owner, of)
+		must(t, err)
+		if got.Unread != 0 {
+			t.Fatal(got)
+		}
+		return got.Topics
+	}
+	if got := list(""); len(got) != 0 {
+		t.Fatal(got)
+	}
+	f.topic(t, "archive", false, 200)
+	code := f.blocks(t)[id(71)].(object)["props"].(object)["code"]
+	got := list(id(1))
+	if len(got) != 1 || got[0].Topic != id(71) || got[0].Page != id(1) || got[0].Title != "Launch" || got[0].Code != code || got[0].Gone || len(list(id(2))) != 0 {
+		t.Fatal(got, code)
+	}
+	var sent Topics
+	must(t, json.Unmarshal(f.request(t, "GET", browserTopicsPath, nil, device(t, 2), 200), &sent))
+	if len(sent.Topics) != 1 || sent.Topics[0] != got[0] {
+		t.Fatal(sent)
+	}
+	f.topic(t, "unarchive", false, 200)
+	if got = list(""); len(got) != 0 {
+		t.Fatal("a topic that is back is listed:", got)
+	}
+	f.topic(t, "archive", false, 200)
+	f.command(t, object{"op": "delete", "id": id(71)})
+	if got = list(""); len(got) != 1 || got[0].Gone {
+		t.Fatal("a deleted line hides the topic:", got)
+	}
+	f.manage(t, "page.delete", object{"pageId": id(1)})
+	if got = list(""); len(got) != 1 || !got[0].Gone || got[0].Title != "Launch" || got[0].Code != code {
+		t.Fatal(got)
+	}
+	f.topic(t, "unarchive", false, 200)
+	if got = list(""); len(got) != 0 {
+		t.Fatal("the topic has a page of its own:", got)
+	}
 }
