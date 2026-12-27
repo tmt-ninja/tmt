@@ -144,6 +144,25 @@ func TestPageReplacement(t *testing.T) {
 	if flavor.Trial {
 		t.Skip("requires ordinary installation")
 	}
+	// Feed the archive the actual package names. Inventing the destination
+	// names here would hide a release that movePageSkills cannot use.
+	const skillRoot = "../../../extensions/tmt-colab/skills"
+	entries, err := os.ReadDir(skillRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := make(map[string]string)
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		body, err := os.ReadFile(filepath.Join(skillRoot, entry.Name(), "SKILL.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundle["skills/"+entry.Name()+"/SKILL.md"] = string(body)
+	}
+
 	const current, next = "1.2.3-alpha.4", "1.2.3-alpha.5"
 	for _, scenario := range []string{"ordinary", "interrupted", "pinned", "edited", "foreign", "download failure", "damaged page", "occupied destination"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -264,7 +283,7 @@ func TestPageReplacement(t *testing.T) {
 					t.Fatalf("unexpected request %s %s %s", product, channel, exact)
 				}
 				name := "tmt-page-" + target + ".tar.gz"
-				manifest, archive := privateExtensionArchive(t, product, name, target, exact, "", map[string]string{"skills/tmt-page/SKILL.md": "new page", "skills/tmt-design-system/SKILL.md": "new design"})
+				manifest, archive := privateExtensionArchive(t, product, name, target, exact, "", bundle)
 				evidence := release.NativeReleaseEvidence{Version: exact, Channel: channel, Target: target, ReleaseID: 42, ArchiveName: name, ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(archive)), ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(manifest))}
 				return evidence, checks.Verify(evidence, manifest, archive)
 			}}
@@ -311,12 +330,12 @@ func TestPageReplacement(t *testing.T) {
 				}
 				return
 			}
+			if result.exitStatus() != 0 || !former.Missing {
+				t.Fatalf("replacement %+v %+v", result, former)
+			}
 			owners, err := skills.ReadOwners(root.Dir)
 			if err != nil || owners["tmt-page"].Owner != "page" || owners["tmt-design-system"].Owner != "page" || owners["tmt-colab"].Owner != "" {
 				t.Fatalf("owners %+v %v", owners, err)
-			}
-			if result.exitStatus() != 0 || !former.Missing {
-				t.Fatalf("replacement %+v %+v", result, former)
 			}
 			read := func(dir string) string {
 				t.Helper()
@@ -326,7 +345,7 @@ func TestPageReplacement(t *testing.T) {
 				}
 				return string(b)
 			}
-			if read(paths["tmt-design-system"]) != "new design" {
+			if read(paths["tmt-design-system"]) != bundle["skills/tmt-design-system/SKILL.md"] {
 				t.Fatal("design skill was not transferred")
 			}
 			switch scenario {
@@ -339,7 +358,7 @@ func TestPageReplacement(t *testing.T) {
 					t.Fatal("foreign link changed")
 				}
 			default:
-				if _, err := os.Lstat(old); !os.IsNotExist(err) || read(filepath.Join(filepath.Dir(old), "tmt-page")) != "new page" {
+				if _, err := os.Lstat(old); !os.IsNotExist(err) || read(filepath.Join(filepath.Dir(old), "tmt-page")) != bundle["skills/tmt-page/SKILL.md"] {
 					t.Fatal("skill was not renamed")
 				}
 			}
