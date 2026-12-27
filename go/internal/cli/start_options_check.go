@@ -641,7 +641,12 @@ func (app application) checkResumeOptions(ctx context.Context, root home.Root, s
 
 // resumeAgain is the same resume with a person's agreement.
 func resumeAgain(inv invocation, name string) string {
-	command := flavor.Binary + " resume --" + acceptMissingOptions
+	return resumeWith(inv, acceptMissingOptions, name)
+}
+
+// resumeWith is the same resume with one more option.
+func resumeWith(inv invocation, added, name string) string {
+	command := flavor.Binary + " resume --" + added
 	if inv.has("host") {
 		host := inv.options["host"]
 		if inv.headless {
@@ -652,8 +657,8 @@ func resumeAgain(inv invocation, name string) string {
 	if inv.has("driver") {
 		command += " --driver " + core.CommandWord(inv.options["driver"])
 	}
-	for _, option := range []string{"move", "new", "no-channel", "channel"} {
-		if inv.has(option) {
+	for _, option := range []string{"move", "now", "new", "no-channel", "channel", acceptMissingOptions} {
+		if inv.has(option) && option != added {
 			command += " --" + option
 		}
 	}
@@ -717,6 +722,9 @@ func (app application) checkBuiltInStart(ctx context.Context, root home.Root, in
 			return nil
 		}
 		plan, failure := app.checkResumeOptions(ctx, root, store, inv, snapshot, *driver, false, stderr)
+		if failure == nil {
+			failure = app.confirmMoveFirst(ctx, root, store, inv, *snapshot, stderr)
+		}
 		if failure == nil && plan.folder.path != "" {
 			folder = plan.folder.path
 			_, _ = fmt.Fprintln(stderr, startsInText(snapshot.Identity.Name, folder))

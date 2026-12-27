@@ -88,6 +88,6 @@ func (h templateHost) hasPlaces(ctx context.Context, saved workspace.Source) boo
 	if h.name != "tmux" || saved.Socket != h.socket {
 		return false
 	}
-	live, err := h.liveTmux(ctx)
+	live, err := h.LiveTmux(ctx)
 	return err == nil && !live.Restored() && live.Process() != saved.Document.Snapshot.Server.Process
 }

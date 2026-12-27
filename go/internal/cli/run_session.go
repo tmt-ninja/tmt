@@ -112,8 +112,10 @@ func (app application) runInSession(ctx context.Context, root home.Root, inv inv
 			if failure != nil {
 				return failure
 			}
-			_, failure = prepareExactResume(ctx, root, inv, snapshot, plan, io.Discard, providers, options)
-			return failure
+			if _, failure = prepareExactResume(ctx, root, inv, snapshot, plan, io.Discard, providers, options); failure != nil {
+				return failure
+			}
+			return app.confirmMoveFirst(ctx, root, store, inv, *snapshot, stderr)
 		})
 		if failure != nil {
 			return failure

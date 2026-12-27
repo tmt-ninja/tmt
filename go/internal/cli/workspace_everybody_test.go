@@ -285,6 +285,27 @@ func TestTheQuestionSaysThatSplitsBecomeTabs(t *testing.T) {
 	}
 }
 
+// The question counts what another host leaves closed, and only for that host.
+func TestTheQuestionSaysWhatAnotherHostLeavesClosed(t *testing.T) {
+	part := restorePart{source: savedPlaces("tmux", "/tmux/socket", "rex", "ann", ".", ".+bob"), closed: map[string]bool{"%1": true, "%2": true}}
+	found := everybody{parts: []restorePart{part}}
+	var asked strings.Builder
+	ask := guide{in: bufio.NewReader(strings.NewReader("1\n")), out: &asked}
+	if _, _, err := ask.place(found, []templateHost{{name: "tmux"}, {name: "rex"}}, "", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if text := asked.String(); !strings.Contains(text, "everybody in tmux\n") ||
+		!strings.Contains(text, "everybody in rex  (one tab for each member or pane of another host; not opened: 2 plain shells and TMT commands)\n") {
+		t.Fatal(text)
+	}
+	if got := placesOf(found.into("rex").parts[0].source); got != "ann@tmux/tmux bob@tmux/tmux" {
+		t.Fatalf("rex opens %q", got)
+	}
+	if got := placesOf(found.into("tmux").parts[0].source); got != placesOf(part.source) {
+		t.Fatalf("tmux opens %q", got)
+	}
+}
+
 // "No workspace has been saved yet" is not true advice for members of a host
 // whose workspace is never saved (#8731).
 func TestMembersOfAHostThatIsNotSavedAreNamedAsThat(t *testing.T) {

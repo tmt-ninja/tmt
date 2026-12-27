@@ -1038,13 +1038,17 @@ func (w *restartWorker) replace(ctx context.Context) (again bool, refused *outpu
 // A runner that does not answer is no reason to wait longer here; replace asks
 // it once more and stops nothing without its word.
 func (w restartWorker) working(ctx context.Context, view *restartView) bool {
+	return memberWorking(ctx, w.root, view)
+}
+
+func memberWorking(ctx context.Context, root home.Root, view *restartView) bool {
 	if view.place() != core.HeadlessHost {
 		return view.working()
 	}
 	if view.binding == nil || !processAlive(ctx, view.binding.Session.Runtime) {
 		return false
 	}
-	working, err := headless.Working(ctx, w.root, view.binding.PaneID)
+	working, err := headless.Working(ctx, root, view.binding.PaneID)
 	return err == nil && working
 }
 
@@ -1410,7 +1414,8 @@ func restartResume(operation core.MemberOperation, elsewhere bool) []string {
 			args = append(args, "--new")
 		}
 	case elsewhere:
-		args = append(args, "--move")
+		// A restart does not ask about the turn that it ends.
+		args = append(args, "--move", "--now")
 	}
 	for _, option := range [][2]string{{"--model", operation.Model}, {"--effort", operation.Effort}} {
 		if option[1] != "" {

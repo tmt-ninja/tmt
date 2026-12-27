@@ -470,10 +470,11 @@ var clapConstraints = map[string]clapRules{
 	"restart": {conflicts: map[string][]string{"now": {"when-idle", "cancel"}, "cancel": {"driver", "model", "effort", "new", "host", "when-idle", acceptMissingOptions}},
 		values: map[string][]string{"host": {core.HeadlessHost, core.BuiltinHost}}},
 	"resume": {
-		requires: map[string][]string{"driver": {"name"}, "move": {"name"}},
+		requires: map[string][]string{"driver": {"name"}, "move": {"name"}, "now": {"move"}},
 		conflicts: map[string][]string{
 			"driver":        {"forget", "forget-launch", "show"},
 			"move":          {"forget", "forget-launch", "show"},
+			"now":           {"driver"},
 			"new":           {"move", "retry", "forget", "forget-launch", "show"},
 			"retry":         {"forget"},
 			"show":          {"forget", "forget-launch", "retry", "channel", "no-channel", "model", "effort", acceptMissingOptions},

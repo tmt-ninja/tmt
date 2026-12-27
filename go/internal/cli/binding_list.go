@@ -1495,10 +1495,20 @@ func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 	case mark == clistyle.MarkRunning && p.headless:
 		table.AddNote("headless"+p.waitNote(), cells...)
 	case mark == clistyle.MarkRunning && p.driverSupport == "basic":
-		table.AddNote("basic", cells...)
+		table.AddNote(strings.TrimSuffix("basic, "+p.otherHost(), ", "), cells...)
+	case mark == clistyle.MarkRunning && p.otherHost() != "":
+		table.AddNote(p.otherHost(), cells...)
 	default:
 		table.AddRow(cells...)
 	}
+}
+
+// otherHost names the host of a member that is not in tmux, or answers "".
+func (p bindingPresence) otherHost() string {
+	if p.binding == nil || p.binding.Server.Host == "tmux" {
+		return ""
+	}
+	return p.binding.Server.Host
 }
 
 func (b bindingCLI) listTarget(ctx context.Context, target, socket string) output.Report {

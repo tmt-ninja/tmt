@@ -173,7 +173,10 @@ func (app application) runResumeMove(ctx context.Context, root home.Root, inv in
 		return fail(failure)
 	}
 	plan.closeStore = closeStore
-	moving, failure := app.moveBinding(ctx, bindings, store, target, *snapshot, &effect, nil)
+	confirm := func(old core.ResumeSnapshot) (bool, *output.Failure) {
+		return app.confirmMove(ctx, root, store, inv, old, stderr)
+	}
+	moving, failure := app.moveBinding(ctx, bindings, store, target, *snapshot, &effect, nil, confirm)
 	if failure != nil {
 		return lost(failure)
 	}
@@ -238,9 +241,11 @@ func moveRefusal(code, reason string) *output.Failure {
 // moveBinding is native move_session::move_binding without a handoff
 // (move_session.rs:86-325): it proves and stops the old agent, then returns
 // the stopped incarnation the bind may replace, or nil when the identity has
-// no binding (an ordinary bind).
+// no binding (an ordinary bind). confirm may refuse the stop of a running agent,
+// and says whether it asked a person about it.
 func (app application) moveBinding(ctx context.Context, bindings bindingCLI, store ports.Store, target moveTarget,
 	captured core.ResumeSnapshot, effect *launchEffect, handoff func(core.Binding) *output.Failure,
+	confirm func(core.ResumeSnapshot) (asked bool, _ *output.Failure),
 ) (*replacedAgent, *output.Failure) {
 	refreshed, failure := readResumeSnapshot(ctx, store, identitySelection{explicit: new(string(captured.Identity.ID))}, false)
 	if failure != nil {
@@ -294,7 +299,17 @@ func (app application) moveBinding(ctx context.Context, bindings bindingCLI, sto
 			!reflect.DeepEqual(current.Session.LaunchOwner, old.Session.LaunchOwner) {
 			return nil, moveRefusal("IDENTITY_CONFLICT", "The old attachment changed during handoff; no stop was requested.")
 		}
-		return app.moveBinding(ctx, bindings, store, target, *after, effect, nil)
+		return app.moveBinding(ctx, bindings, store, target, *after, effect, nil, nil)
+	}
+	if source.alive && confirm != nil {
+		asked, failure := confirm(*refreshed)
+		if failure != nil {
+			return nil, failure
+		}
+		if asked {
+			// The answer took its time: prove everything again.
+			return app.moveBinding(ctx, bindings, store, target, captured, effect, nil, nil)
+		}
 	}
 	if failure := requestMoveStop(ctx, bindings, store, *refreshed, source, target, server, destination); failure != nil {
 		return nil, failure
