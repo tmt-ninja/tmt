@@ -439,6 +439,87 @@ func TestTheEmptyPageOfAGoneAgentGoesAndComesBack(t *testing.T) {
 	is(false, a.sync(t), "archived")
 }
 
+// The agent has another name when it comes back. One run brings its page back
+// and does what any run does for a renamed agent.
+func TestAPageComesBackUnderTheNewName(t *testing.T) {
+	f := start(t)
+	a := agentsBeside(t, f)
+	const plain, titled, broken = 82, 84, 85
+	builder := saved(81, "builder")
+	named := func(name string) []object {
+		return []object{builder, saved(plain, name), saved(titled, name), saved(broken, name)}
+	}
+	a.list(t, named("old")...)
+	a.sync(t)
+	// The sync itself archives no page with a title of a person.
+	a.change(t, a.pageOf(titled), f.local, "title", "page.title", object{"title": "Mine"})
+	f.managePage(t, a.pageOf(titled), "page.archive", object{"pageId": a.pageOf(titled)})
+	a.raw(t, "space.db", "INSERT INTO agent_pages VALUES(?,'archived')", a.pageOf(titled))
+	a.list(t, builder)
+	if out := a.sync(t); len(rowsOf(t, out, "archived")) != 2 {
+		t.Fatal(out)
+	}
+
+	// Nothing can be written to one of them.
+	abort := " WHEN NEW.page='" + a.pageOf(broken) + "' BEGIN SELECT RAISE(ABORT,'broken'); END"
+	a.raw(t, "space.db", "CREATE TRIGGER broken BEFORE INSERT ON receipts"+abort)
+	if a.owner.Pages != nil {
+		a.raw(t, pagestore.DatabaseName, "CREATE TRIGGER broken BEFORE INSERT ON changes"+abort)
+	}
+	a.list(t, named("new")...)
+	out := a.sync(t)
+	is := func(n int, title, name string) {
+		t.Helper()
+		v := f.read(t, a.pageOf(n))
+		meta := v.Content["meta"].(object)
+		if meta["title"] != title || boundAgent(v) != (savedAgent{id(n), name}) || v.Archived() {
+			t.Error(n, v.Archived(), string(wire(t, meta)))
+		}
+	}
+	is(plain, "new", "new")
+	is(titled, "Mine", "new")
+	is(broken, "old", "old")
+	if got := rowsOf(t, out, "restored"); len(got) != 3 {
+		t.Error(out)
+	}
+	retitled := map[string]any{}
+	for _, row := range out["renamed"].([]object) {
+		if row["name"] != "new" || row["previous"] != "old" {
+			t.Error(row)
+		}
+		retitled[str(row["pageId"])] = row["retitled"]
+	}
+	if len(retitled) != 2 || retitled[a.pageOf(plain)] != true || retitled[a.pageOf(titled)] != false {
+		t.Error(out)
+	}
+	skipped := out["skipped"].([]object)
+	if len(skipped) != 1 || skipped[0]["pageId"] != a.pageOf(broken) || skipped[0]["reason"] != "failed" || skipped[0]["error"] == nil || !syncFailed(out) {
+		t.Error(out)
+	}
+	if len(out["created"].([]object)) != 0 {
+		t.Error(out)
+	}
+
+	// The next run renames what this one could not.
+	a.raw(t, "space.db", "DROP TRIGGER broken")
+	if a.owner.Pages != nil {
+		a.raw(t, pagestore.DatabaseName, "DROP TRIGGER broken")
+	}
+	if out = a.sync(t); !slices.Equal(rowsOf(t, out, "renamed"), []string{a.pageOf(broken)}) || out["restored"] != nil {
+		t.Error(out)
+	}
+	is(broken, "new", "new")
+
+	// Both are as empty as before.
+	a.list(t, builder)
+	if out = a.sync(t); len(rowsOf(t, out, "archived")) != 2 || len(out["skipped"].([]object)) != 0 {
+		t.Fatal(out)
+	}
+	if now := a.archived(t); !now[a.pageOf(plain)] || now[a.pageOf(titled)] || !now[a.pageOf(broken)] {
+		t.Fatal(now)
+	}
+}
+
 func TestWhatAPersonArchivedStaysArchived(t *testing.T) {
 	f := start(t)
 	a := agentsBeside(t, f)
@@ -561,16 +642,19 @@ func TestNoPageGoesWithoutACompleteList(t *testing.T) {
 		code  string
 		fails bool
 	}{
-		"failed":           {good, "1", true},
-		"cut off":          {good[:len(good)-3], "0", true},
-		"nothing":          {nil, "0", true},
-		"no rows":          {[]byte(`{}`), "0", true},
-		"a row without ID": {wire(t, object{"identities": []object{builder, {"name": "x", "lifetime": "saved"}}}), "0", true},
-		"too large":        {append(slices.Clone(good), slices.Repeat([]byte(" "), 5<<20)...), "0", true},
-		"empty":            {wire(t, object{"identities": []object{}}), "0", false},
-		"no saved agent":   {wire(t, object{"identities": []object{saved(83, "person"), {"id": id(90), "name": "t", "lifetime": "temporary"}}}), "0", false},
-		"now temporary":    {wire(t, object{"identities": []object{builder, {"id": id(82), "name": "loose", "lifetime": "temporary"}}}), "0", false},
-		"now retired":      {wire(t, object{"identities": []object{builder, {"id": id(82), "name": "loose", "lifetime": "saved", "retired": true}}}), "0", false},
+		"failed":                {good, "1", true},
+		"cut off":               {good[:len(good)-3], "0", true},
+		"nothing":               {nil, "0", true},
+		"no rows":               {[]byte(`{}`), "0", true},
+		"a row without ID":      {wire(t, object{"identities": []object{builder, {"name": "x", "lifetime": "saved"}}}), "0", true},
+		"too large":             {append(slices.Clone(good), slices.Repeat([]byte(" "), 5<<20)...), "0", true},
+		"twice, also temporary": {wire(t, object{"identities": []object{builder, {"id": id(81), "name": "builder", "lifetime": "temporary"}}}), "0", true},
+		"twice, also retired":   {wire(t, object{"identities": []object{{"id": id(81), "name": "builder", "lifetime": "saved", "retired": true}, builder}}), "0", true},
+		"the person twice":      {wire(t, object{"identities": []object{builder, saved(83, "person"), saved(83, "person")}}), "0", true},
+		"empty":                 {wire(t, object{"identities": []object{}}), "0", false},
+		"no saved agent":        {wire(t, object{"identities": []object{saved(83, "person"), {"id": id(90), "name": "t", "lifetime": "temporary"}}}), "0", false},
+		"now temporary":         {wire(t, object{"identities": []object{builder, {"id": id(82), "name": "loose", "lifetime": "temporary"}}}), "0", false},
+		"now retired":           {wire(t, object{"identities": []object{builder, {"id": id(82), "name": "loose", "lifetime": "saved", "retired": true}}}), "0", false},
 	} {
 		must(t, os.WriteFile(a.dir+"/list", answer.list, 0600))
 		must(t, os.WriteFile(a.dir+"/code", []byte(answer.code), 0600))

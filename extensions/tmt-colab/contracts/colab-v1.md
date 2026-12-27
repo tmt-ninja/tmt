@@ -4762,7 +4762,8 @@ identities from Core's public `tmt ls --json` rows, only their `id`, `name`, `li
 `retired` (5 seconds, 4 MiB), and the configured person from `user.person`; temporary and retired
 identities and the person get no page. Any failed, slow, oversized or malformed Core read changes
 nothing, and is never taken as agents that are gone: the command fails with
-`COLAB_IDENTITIES_UNAVAILABLE`, and a serve skips that run without a warning. For each agent:
+`COLAB_IDENTITIES_UNAVAILABLE`, and a serve skips that run without a warning. A list that has an ID
+twice, in rows of any kind, is malformed. For each agent:
 
 - An unarchived page bound to it by `meta.agent` keeps it. When the agent was renamed, sync reads
   the page once, writes the new name to the title while the title is still the name the page
@@ -4794,8 +4795,10 @@ agent that is gone (#9613):
   local caller may ask), so what was written after sync read the page keeps it. A page that stays
   has no row in the reply.
 - When the same ID is in the list again, `agent.restore` brings the page back, unless another
-  unarchived page is bound to the ID. Names are never compared: a new agent with an old name gets
-  a page of its own.
+  unarchived page is bound to the ID. The same run then treats it as any other page of that agent,
+  so an agent that has a new name by then has a row in `restored` and one in `renamed`, or in
+  `skipped` if the rename failed; the page stays restored. Names are never compared: a new agent
+  with an old name gets a page of its own.
 - What a person did wins. `agent_pages` in `space.db`, an optional table, has only pages that sync
   archived: `archived`, then `restored` once sync brought the page back, or `kept` once anybody
   else archived it or brought it back. The mark is written in the transaction of the statement.

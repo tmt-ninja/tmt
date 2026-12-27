@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 
@@ -164,24 +165,31 @@ type goneAgents struct {
 	report           object
 }
 
-// move does one step for one page. It reports false if the page stays as it is
-// because somebody used it or decided about it, which is no news.
-func (g goneAgents) move(ctx context.Context, operation, group string, a savedAgent) bool {
-	id := ownAgentPage(g.space, a.ID)
+// move does one step for one page and reports it. It is false without an error
+// if the page stays as it is because somebody used it or decided about it,
+// which is no news.
+func (g goneAgents) move(ctx context.Context, operation, group string, a savedAgent) (bool, error) {
 	payload, err := json.Marshal(object{"id": a.ID})
 	if err == nil {
-		_, _, err = Manage(ctx, g.root, g.exe, Management{Space: g.space, Page: id, ID: colabmodel.NewGeneratedID(), Operation: operation, Payload: encode(payload)})
+		_, _, err = Manage(ctx, g.root, g.exe, Management{Space: g.space, Page: ownAgentPage(g.space, a.ID), ID: colabmodel.NewGeneratedID(), Operation: operation, Payload: encode(payload)})
 	}
 	if errors.Is(err, colabstore.ErrAgentPageKept) {
-		return false
+		return false, nil
 	}
-	row := object{"agentId": a.ID, "name": a.Name, "pageId": id}
 	if err != nil {
-		group = "skipped"
-		row["reason"] = "failed"
-		row["error"] = object{"code": "COLAB_ERROR", "message": err.Error()}
+		return false, err
 	}
+	g.add(group, a, nil)
+	return true, nil
+}
+
+func (g goneAgents) fail(a savedAgent, err error) {
+	g.add("skipped", a, object{"reason": "failed", "error": object{"code": "COLAB_ERROR", "message": err.Error()}})
+}
+
+func (g goneAgents) add(group string, a savedAgent, more object) {
+	row := object{"agentId": a.ID, "name": a.Name, "pageId": ownAgentPage(g.space, a.ID)}
+	maps.Copy(row, more)
 	rows, _ := g.report[group].([]object)
 	g.report[group] = append(rows, row)
-	return true
 }
