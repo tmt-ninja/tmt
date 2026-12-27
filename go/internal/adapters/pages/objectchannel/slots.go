@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -29,6 +30,12 @@ type Slots struct {
 	allocate sync.Mutex
 	mu       sync.Mutex
 	busy     map[string]chan struct{}
+	watches  map[*watch]bool
+}
+
+type watch struct {
+	page    string
+	arrived bool
 }
 
 type record struct {
@@ -75,6 +82,7 @@ func syncDir(path string) error {
 	return errors.Join(dir.Sync(), dir.Close())
 }
 
+// OpenSlots creates nothing. Stage makes the folder for the first file.
 func OpenSlots(layout *extstate.Layout) (*Slots, error) {
 	if layout == nil || filepath.Base(layout.Directory) != "colab" {
 		return nil, ErrDenied
@@ -83,17 +91,54 @@ func OpenSlots(layout *extstate.Layout) (*Slots, error) {
 		return nil, err
 	}
 	dir := filepath.Join(layout.Directory, "attach-slots")
-	if err := os.Mkdir(dir, 0700); err == nil {
-		if err = syncDir(layout.Directory); err != nil {
-			return nil, err
+	if err := private(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return &Slots{dir: dir, busy: map[string]chan struct{}{}, watches: map[*watch]bool{}}, nil
+}
+
+func (s *Slots) makeDir() error {
+	if err := os.Mkdir(s.dir, 0700); err == nil {
+		if err = syncDir(filepath.Dir(s.dir)); err != nil {
+			return err
 		}
 	} else if !os.IsExist(err) {
+		return err
+	}
+	return private(s.dir)
+}
+
+// Watch follows the attaches of one page. ended says whether one was unfinished
+// at any time since Watch was called, and then the watch is over. It writes nothing.
+func (s *Slots) Watch(page string) (ended func() bool, err error) {
+	w := &watch{page: page}
+	s.mu.Lock()
+	s.watches[w] = true
+	s.mu.Unlock()
+	ended = func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.watches, w)
+		return w.arrived
+	}
+	// What was staged before is on the disk by now; Stage tells of the rest.
+	pending, err := s.Pending()
+	if err != nil {
+		ended()
 		return nil, err
 	}
-	if err := private(dir); err != nil {
-		return nil, err
+	if slices.ContainsFunc(pending, func(p Pending) bool { return p.Page == page }) {
+		s.arrives(page)
 	}
-	return &Slots{dir: dir, busy: make(map[string]chan struct{})}, nil
+	return ended, nil
+}
+
+func (s *Slots) arrives(page string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for w := range s.watches {
+		w.arrived = w.arrived || w.page == page
+	}
 }
 
 func validID(id string) bool {
@@ -131,7 +176,9 @@ func (s *Slots) claim(ctx context.Context, id string, wait bool) (func(), error)
 }
 
 func (s *Slots) entries() ([]os.DirEntry, error) {
-	if err := private(s.dir); err != nil {
+	if err := private(s.dir); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
 		return nil, err
 	}
 	return os.ReadDir(s.dir)
@@ -316,6 +363,9 @@ func (s *Slots) Stage(page, filename, replaces string, source []byte, now uint64
 	if used >= 16 {
 		return "", ErrFull
 	}
+	if err = s.makeDir(); err != nil {
+		return "", err
+	}
 	var nonce [16]byte
 	rand.Read(nonce[:])
 	id := hex.EncodeToString(nonce[:])
@@ -335,6 +385,8 @@ func (s *Slots) Stage(page, filename, replaces string, source []byte, now uint64
 	if err != nil {
 		return "", errors.Join(err, x.dispose())
 	}
+	// Nobody knows the slot yet, so its file is not stored before this.
+	s.arrives(page)
 	return id, syncDir(s.dir)
 }
 
@@ -357,9 +409,6 @@ func (s *Slots) PageOf(id string) (string, bool) {
 func Staged(colab, page string) (bool, error) {
 	s := &Slots{dir: filepath.Join(colab, "attach-slots")}
 	entries, err := s.entries()
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
 	if err != nil {
 		return true, err
 	}

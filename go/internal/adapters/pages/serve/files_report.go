@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
@@ -41,35 +40,47 @@ type FileCount struct {
 }
 
 // countFiles compares what Remote stores for a page with what names a file
-// there, and names row, which says the page. It writes nothing.
+// there, and names row, which says the page. It reads through its own
+// connection, on which SQLite refuses every write.
 func (s *Server) countFiles(ctx context.Context, row *FileCounts) (*FileCount, string) {
-	id := row.Page
 	ctx, cancel := context.WithTimeout(ctx, storedFilesWithin)
 	defer cancel()
 	client, _ := s.objects.Current()
 	if client == nil {
 		return nil, "remote-away"
 	}
-	if s.owner.Away.Has(id) {
+	if s.owner.Away.Has(row.Page) {
 		return nil, "shared-online"
 	}
-	return s.countStored(ctx, row, func() (extobjects.Usage, error) { return client.Usage(ctx, id, s.deletedPolicy) })
-}
-
-func (s *Server) countStored(ctx context.Context, row *FileCounts, usage func() (extobjects.Usage, error)) (*FileCount, string) {
-	id := row.Page
-	// A file is stored before the page names it, and what brought it is done after
-	// that. So who arrives is asked before the page is read, and at the end the
-	// page still has to be what was read.
-	arriving, err := s.filesArrive(id)
+	db, err := spacestore.Read(ctx, s.root)
 	if err != nil {
 		return nil, "unreadable"
 	}
+	defer db.Close()
+	reader := &page.Owner{Key: s.owner.Key, Store: db, Decoder: s.owner.Decoder}
+	policy := func(ctx context.Context, id string) (objectchannel.Policy, error) {
+		return deletedPolicy(ctx, reader, id)
+	}
+	return s.countStored(ctx, reader, row, func() (extobjects.Usage, error) { return client.Usage(ctx, row.Page, policy) })
+}
+
+func (s *Server) countStored(ctx context.Context, reader *page.Owner, row *FileCounts, usage func() (extobjects.Usage, error)) (*FileCount, string) {
+	id := row.Page
+	slots, err := s.slots()
+	if err != nil {
+		return nil, "unreadable"
+	}
+	attaching, err := slots.Watch(id)
+	if err != nil {
+		return nil, "unreadable"
+	}
+
+	defer attaching()
 	before, err := usage()
 	if err != nil {
 		return nil, "remote-away"
 	}
-	v, err := s.owner.Stored(ctx, id)
+	v, err := reader.Stored(ctx, id)
 	if err != nil {
 		return nil, "unreadable"
 	}
@@ -79,7 +90,7 @@ func (s *Server) countStored(ctx context.Context, row *FileCounts, usage func() 
 	if v.OpenToReaders() {
 		return nil, "public"
 	}
-	named, err := s.owner.NamedFiles(ctx, id, v)
+	named, err := reader.NamedFiles(ctx, id, v)
 	if err != nil {
 		return nil, "unreadable"
 	}
@@ -87,11 +98,13 @@ func (s *Server) countStored(ctx context.Context, row *FileCounts, usage func() 
 	if err != nil {
 		return nil, "remote-away"
 	}
-	now, err := s.owner.Store.Snapshot(ctx, s.owner.Key, id)
+	// An attach of this computer is known for the whole time. The rest is for
+	// other changes of the page, such as a message that a browser sends.
+	now, err := reader.Store.Snapshot(ctx, reader.Key, id)
 	if err != nil {
 		return nil, "unreadable"
 	}
-	if arriving || after != before || after.ActiveUploads > 0 || now.Revision != v.Revision {
+	if attaching() || after != before || after.ActiveUploads > 0 || now.Revision != v.Revision {
 		return nil, "changing"
 	}
 	c := &FileCount{Stored: uint64(after.Entries), StoredBytes: after.ChargedBytes, InUse: uint64(len(named.InUse))}
@@ -104,16 +117,6 @@ func (s *Server) countStored(ctx context.Context, row *FileCounts, usage func() 
 	c.TakenOff = min(uint64(named.TakenOff), c.Stored-c.InUse)
 	c.Unused = c.Stored - c.InUse - c.TakenOff
 	return c, ""
-}
-
-// filesArrive reports a file that this computer is attaching to the page.
-func (s *Server) filesArrive(id string) (bool, error) {
-	slots, err := s.slots()
-	if err != nil {
-		return false, err
-	}
-	pending, err := slots.Pending()
-	return slices.ContainsFunc(pending, func(p objectchannel.Pending) bool { return p.Page == id }), err
 }
 
 func (s *Server) storedFiles(ctx context.Context, body []byte) (any, error) {

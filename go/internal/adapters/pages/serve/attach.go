@@ -33,9 +33,10 @@ type attachSlots struct {
 	err   error
 }
 
+// slots creates nothing: the serve's folder is there while it runs.
 func (s *Server) slots() (*objectchannel.Slots, error) {
 	s.attach.once.Do(func() {
-		layout, err := extstate.OpenLayout(s.root, "colab", []string{"settings.json"})
+		layout, err := extstate.ExistingLayout(s.root, "colab", []string{"settings.json"})
 		if err != nil {
 			s.attach.err = err
 			return

@@ -9307,8 +9307,8 @@ not update it. Legacy and unrecorded results are null.
 
 #### Count of stored files (#9652)
 
-`tmt page storage files [--json]` counts each page's stored files. It writes and removes nothing: text
-that is not written back yet stays so. It needs the
+`tmt page storage files [--json]` counts each page's stored files. It writes and removes nothing, and
+reads through a read-only connection: text that is not written back yet stays so. It needs the
 running serve, which asks Remote for the page's usage (`POST /.tmt/colab/local/storage/files` with
 `{version:1,page}`, local only). The answer is `{version,space,pages}`; a page has `pageId`, `title`
 (null where neither the page nor the list of pages gives one), `files` and `notChecked`, and exactly one of the last two is null. `files` has:
@@ -9318,7 +9318,8 @@ running serve, which asks Remote for the page's usage (`POST /.tmt/colab/local/s
 - `inUse` and `inUseBytes`: stored objects, by object ID, that the page's current list names, or any
   revision of a message under the newest or an earlier key.
 - `takenOff`: files that left the page's list since its newest key, from their publication records.
-  An earlier version of the page can still name them.
+  An earlier version of the page can still name them. A file that a browser is adding to the list is
+  here between its record and the list.
 - `unused`: the rest. A file's copy under an earlier key is here once it has a new one. A file that is
   named and missing makes this number too small. A file that a browser stored for a message it has
   not sent yet is here until then.

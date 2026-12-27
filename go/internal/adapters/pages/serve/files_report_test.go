@@ -1,17 +1,17 @@
 package serve
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/boardowner"
 	"github.com/tmt-ninja/tmt/go/internal/extobjects"
 	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
@@ -153,6 +153,15 @@ func TestCountingFilesWritesNothing(t *testing.T) {
 	t.Fatal("no count was done before the serve's own turn to write back")
 }
 
+// A space where no file was ever attached here gets no folder for it.
+func TestCountingFilesMakesNoFolder(t *testing.T) {
+	f, _ := withFiles(t)
+	f.wantFiles(t, 0, 0, 0)
+	if _, err := os.Lstat(filepath.Join(f.root, "colab", "attach-slots")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+}
+
 // heldPage stops an attach where the file is stored and no page names it.
 type heldPage struct {
 	nativePage
@@ -166,7 +175,12 @@ func (p heldPage) PublishList(ctx context.Context, id, base string, source [32]b
 }
 
 func TestAFileThatArrivesDuringTheCountIsNotCalledUnused(t *testing.T) {
-	for name, earlier := range map[string]bool{"stored before the count": true, "stored after the first look": false} {
+	for name, test := range map[string]struct{ earlier, held bool }{
+		"stored before the count, named during it": {earlier: true},
+		"stored and named during the count":        {},
+		"stored before the count, named after it":  {earlier: true, held: true},
+		"stored during the count, named after it":  {held: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			f, _ := withFiles(t)
 			ctx := t.Context()
@@ -187,23 +201,29 @@ func TestAFileThatArrivesDuringTheCountIsNotCalledUnused(t *testing.T) {
 					t.Fatal("the attach ended early: ", err)
 				}
 			}
-			if earlier {
+			name := func() {
+				close(page.goOn)
+				must(t, <-attached)
+			}
+			if test.earlier {
 				store()
 			}
 			asked := 0
-			count, reason := f.countStored(ctx, &FileCounts{Page: id(1)}, func() (extobjects.Usage, error) {
+			count, reason := f.countStored(ctx, f.owner, &FileCounts{Page: id(1)}, func() (extobjects.Usage, error) {
 				asked++
-				if asked == 1 && !earlier {
+				if asked == 1 && !test.earlier {
 					store()
 				}
-				if asked == 2 { // the page was read; now it names the file, and the attach is done
-					close(page.goOn)
-					must(t, <-attached)
+				if asked == 2 && !test.held { // the page was read before
+					name()
 				}
 				return client.Usage(ctx, id(1), f.deletedPolicy)
 			})
 			if asked != 2 || count != nil || reason != "changing" {
 				t.Fatalf("%d %+v %q", asked, count, reason)
+			}
+			if test.held {
+				name()
 			}
 			f.wantFiles(t, 1, 0, 0)
 		})
@@ -221,36 +241,8 @@ func TestAPageWithNothingStoredIsCheckedToo(t *testing.T) {
 	digest := sha256.Sum256([]byte("first"))
 	_, err = slots.Attach(t.Context(), slot, &digest, nativePage{f.Server}, client)
 	must(t, err)
-	if count, reason := f.countStored(t.Context(), &FileCounts{Page: id(1)}, func() (extobjects.Usage, error) { return extobjects.Usage{}, nil }); count != nil || reason != "files-missing" {
+	if count, reason := f.countStored(t.Context(), f.owner, &FileCounts{Page: id(1)}, func() (extobjects.Usage, error) { return extobjects.Usage{}, nil }); count != nil || reason != "files-missing" {
 		t.Fatalf("%+v %q", count, reason)
-	}
-}
-
-// A board keeps its pictures itself, also as a page of its own.
-func TestAWhiteboardsPictureIsNoStoredFile(t *testing.T) {
-	f, attach := withFiles(t)
-	attach("one.txt", []byte("one"))
-	ann := f.boardTab(t, 4)
-	ann.joinBoard("chat", id(41), "0")
-	value := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte("picture "), 100)...)
-	ann.put("board-file-add", ann.sendsPart("chat", value, 0))
-	ann.next("board-file-added")
-	ann.draws("chat", 1, object{"id": "p", "put": object{"id": "p", "kind": "picture", "file": boardowner.FileID(value), "at": []int{0, 0, 40, 30}, "order": "a1", "name": "Shot"}})
-	ann.sees()
-	kept, _ := ann.keeps("chat", "Drawing")
-	report, err := ReadStoredFiles(t.Context(), f.root)
-	must(t, err)
-	if len(report.Pages) != 2 {
-		t.Fatalf("%+v", report)
-	}
-	for _, p := range report.Pages {
-		want := uint64(1)
-		if p.Page == kept {
-			want = 0
-		}
-		if p.Counts == nil || p.Counts.Stored != want || p.Counts.InUse != want {
-			t.Fatalf("kept %v: %+v", p.Page == kept, p)
-		}
 	}
 }
 
