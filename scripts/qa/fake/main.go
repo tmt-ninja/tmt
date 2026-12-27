@@ -28,6 +28,8 @@
 // With "ask:play" it sends the rows of $HOME/play.json: each has a method with params, an id when it is a request,
 // or the end of the turn as "end" with "words" or "error". Its turn also ends when every request is answered.
 // The file $HOME/oldserver holds the version that it says instead of 0.180.0.
+// "ask:reviewed" waits while Codex reviews an action itself, "ask:denied" goes on after it refused one, and
+// "ask:silent" ends without a word after that. The file $HOME/automatic sets that reviewer in its configuration.
 // The file $HOME/noserver makes it refuse every conversation, and $HOME/untrusted trust no folder.
 // The file $HOME/flood makes it print numbered lines without a pause.
 package main
@@ -497,8 +499,8 @@ func (a *agent) serve() {
 			ID     json.RawMessage
 			Method string
 			Params struct {
-				Cwd, ThreadID string
-				Input         []struct{ Text string }
+				Cwd, ThreadID, ApprovalsReviewer string
+				Input                            []struct{ Text string }
 			}
 			Result, Error json.RawMessage
 		}
@@ -522,6 +524,9 @@ func (a *agent) serve() {
 				projects = nil
 			}
 			config := map[string]any{"projects": projects, "sandbox_mode": "read-only", "approval_policy": "on-request"}
+			if is("automatic") {
+				config["approvals_reviewer"] = "auto_review"
+			}
 			reply(map[string]any{"config": config, "layers": []any{map[string]any{"name": map[string]any{"type": "user"}, "config": config}}})
 		case "thread/start", "thread/resume":
 			if is("noserver") {
@@ -534,7 +539,7 @@ func (a *agent) serve() {
 			}
 			record, _ := json.Marshal(map[string]any{"provider": a.name, "session": a.session, "source": source, "args": os.Args[1:], "server": true})
 			os.WriteFile(filepath.Join(a.home, "agents", strconv.Itoa(os.Getpid())), record, 0o600)
-			reply(map[string]any{"thread": map[string]any{"id": a.session}})
+			reply(map[string]any{"thread": map[string]any{"id": a.session}, "approvalsReviewer": message.Params.ApprovalsReviewer})
 			begun = true
 			a.hook("SessionStart", map[string]any{"source": source})
 		case "turn/start", "turn/steer":
@@ -597,6 +602,21 @@ func (a *agent) serve() {
 				})
 			case strings.Contains(text, "ask:crash"):
 				syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			case strings.Contains(text, "ask:reviewed"), strings.Contains(text, "ask:denied"), strings.Contains(text, "ask:silent"):
+				review := func(event, status string) {
+					note("item/autoApprovalReview/"+event, map[string]any{"reviewId": "review-" + turn, "review": map[string]any{"status": status, "rationale": "It pushes to a shared branch."}})
+				}
+				review("started", "inProgress")
+				if strings.Contains(text, "ask:reviewed") {
+					continue
+				}
+				review("completed", "denied")
+				if strings.Contains(text, "ask:denied") {
+					end("completed", "I left the branch alone.")
+					continue
+				}
+				note("turn/completed", map[string]any{"turn": map[string]any{"id": turn, "status": "completed"}})
+				turn = ""
 			case strings.Contains(text, "ask:work"):
 			default:
 				end("completed", a.lastWords(text))

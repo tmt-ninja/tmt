@@ -24,6 +24,7 @@ type placeEdit struct {
 	// checked: Core said whether this member can run without a terminal.
 	checking, checked bool
 	refused           []string
+	reviewer          string // who reviews its approvals there
 	// asks: the member waited for an answer when Edit opened.
 	asks bool
 }
@@ -105,6 +106,26 @@ func (e *memberEdit) move(draft *memberDraft) (*restartRequest, string) {
 	return &restartRequest{identity: e.target.id, host: e.goal}, ""
 }
 
+// reviewerWord names in few words who reviews the approvals of a member.
+func reviewerWord(reviewer string) string {
+	if reviewer == "user" {
+		return "you approve"
+	}
+	return "Codex reviews"
+}
+
+// approvalsThere says who approves in the chat. With an automatic review the
+// provider alone decides what it still asks, so nothing is promised.
+func approvalsThere(reviewer string) string {
+	switch reviewer {
+	case "":
+		return "Its questions come here, into the chat, and so does each approval that it asks you for."
+	case "user":
+		return "You approve: its questions and approvals come here, into the chat. An approval counts once."
+	}
+	return "Codex reviews its approvals itself, and may still ask you. What it asks comes here, into the chat."
+}
+
 // nextMove says what the move does and what will be missing.
 func (e *memberEdit) nextMove(steps []string, goal string) []string {
 	row, tool := e.target.observation, e.initial[slotTool]
@@ -123,7 +144,7 @@ func (e *memberEdit) nextMove(steps []string, goal string) []string {
 	steps = append(steps, tool+" ends in its terminal and goes on in this chat, with this conversation")
 	lines := append(numbered(steps),
 		"You will miss: its live screen, and its own commands such as /model, /fast and /mcp.",
-		"Its questions and approvals come here, into the chat. An approval counts once.",
+		approvalsThere(e.reviewer),
 		"If the start fails, it starts again where it was. A workspace restore keeps it chat only.")
 	back := "The way back is this field: it then starts in TMT's own terminal"
 	if host != "" && host != builtInHost {
@@ -147,7 +168,9 @@ func (a *boardApp) checkPlace(owner *newMemberForm) {
 			switch {
 			case err != nil:
 				e.refused = []string{"Chat only could not be checked: " + singleLine(err.Message)}
-			case Path(value, "possible") != true:
+			case Path(value, "possible") == true:
+				e.reviewer, _ = Str(Path(value, "approvalsReviewer"))
+			default:
 				reason, _ := Str(Path(value, "refusal", "reason"))
 				next, _ := Str(Path(value, "refusal", "nextStep"))
 				e.refused = []string{"Chat only is not possible: " + singleLine(reason)}

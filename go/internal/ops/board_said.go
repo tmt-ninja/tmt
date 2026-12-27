@@ -35,6 +35,8 @@ type saidTurn struct {
 	heard []string
 	tool  *workingTool
 	work  string
+	// reviews are the automatic reviews that did not let an action pass.
+	reviews []timelineEntry
 }
 
 // text is every paragraph that is written to its end.
@@ -78,6 +80,7 @@ type memberSaid struct {
 	cursor   uint64
 	turns    []*saidTurn
 	revision uint64
+	reviewer string // who reviews its approvals; empty when Core does not say
 }
 
 // saidReads are the streams that this board has read, in its memory.
@@ -108,7 +111,9 @@ func (m *memberSaid) take(document any) bool {
 		}
 		m.run, m.cursor = run, 0
 	}
-	fresh := false
+	reviewer, _ := Str(Path(document, "approvalsReviewer"))
+	fresh := m.reviewer != reviewer
+	m.reviewer = reviewer
 	for _, event := range events {
 		at, ok := U64(Path(event, "cursor"))
 		if !ok || at <= m.cursor {
@@ -150,6 +155,11 @@ func (m *memberSaid) event(event any) {
 	switch kind {
 	case "turnEnded":
 		turn.endedMS, turn.tool = max(at, 1), nil
+	case "notice":
+		state, _ := Str(Path(event, "state"))
+		if strings.HasPrefix(id, "review/") && text != "" && (state == "denied" || state == "timedOut" || state == "aborted") {
+			turn.reviews = append(turn.reviews, timelineEntry{kind: timelineReview, id: saidPrefix + turn.id + "/" + id, review: singleLine(text), atMS: &at})
+		}
 	case "message":
 		turn.heard = append(turn.heard, text)
 	case "plan":
@@ -185,9 +195,9 @@ func (a *boardApp) saidJob(now time.Time) (LaneJob, bool) {
 	if !ok || !a.chatOnly(id) || r.reading || now.Before(r.next) {
 		return LaneJob{}, false
 	}
-	input, run := Obj("identityId", id), ""
+	input, run, reviewer := Obj("identityId", id), "", ""
 	if held := r.members[id]; held != nil && held.run != "" {
-		run = held.run
+		run, reviewer = held.run, held.reviewer
 		input.Set("after", Num(held.cursor))
 	}
 	r.reading = true
@@ -199,7 +209,9 @@ func (a *boardApp) saidJob(now time.Time) (LaneJob, bool) {
 			value, err = core.APIWithin("member.stream", input, 2*time.Second)
 		}
 		events, _ := Arr(Path(value, "events"))
-		return BoardEvent{unchanged: err != nil || len(events) == 0, apply: func(a *boardApp) {
+		// Who reviews can come before anything has happened.
+		now, _ := Str(Path(value, "approvalsReviewer"))
+		return BoardEvent{unchanged: err != nil || len(events) == 0 && now == reviewer, apply: func(a *boardApp) {
 			r := &a.said
 			r.reading, r.next = false, time.Now().Add(saidReadEvery)
 			if err != nil {
@@ -284,19 +296,33 @@ func (s *convSession) withSaid(core *timelinePage) *timelinePage {
 	from := 0
 	for _, turn := range s.said.turns {
 		text, last := turn.text(), turn.last()
-		if turn.endedMS == 0 || text == "" {
-			continue
-		}
-		if at := page.recorded(turn, last, used); at >= 0 {
-			from = max(from, at+1)
-			if plan := turn.plan(); plan != "" {
-				item := page.responses[page.entries[at].responseID]
-				item.text, item.originalBytes = plan+"\n\n"+item.text, item.originalBytes+uint64(len(plan)+2)
-				page.responses[page.entries[at].responseID] = item
+		if turn.endedMS == 0 {
+			for _, review := range turn.reviews {
+				page.entries = slices.Insert(page.entries, s.placeAt(&page, *review.atMS, from), review)
 			}
 			continue
 		}
+		if text == "" && len(turn.reviews) == 0 {
+			continue
+		}
+		if at := page.recorded(turn, last, used); text != "" && at >= 0 {
+			if plan := turn.plan(); plan != "" {
+				item := page.responses[page.entries[at].responseID]
+				item.planned = len(plan) + 2
+				item.text, item.originalBytes = plan+"\n\n"+item.text, item.originalBytes+uint64(item.planned)
+				page.responses[page.entries[at].responseID] = item
+			}
+			page.entries = slices.Insert(page.entries, at, turn.reviews...)
+			from = max(from, at+len(turn.reviews)+1)
+			continue
+		}
 		asked, at := s.placeOf(&page, turn, from)
+		page.entries = slices.Insert(page.entries, at, turn.reviews...)
+		at += len(turn.reviews)
+		if text == "" {
+			from = at
+			continue
+		}
 		batch := "said " + turn.id
 		for _, index := range asked {
 			if held := page.entries[index].batch; held != nil {
@@ -332,6 +358,27 @@ func (p *timelinePage) recorded(turn *saidTurn, last string, used map[string]boo
 		used[entry.responseID] = text == last || item.truncated && strings.HasPrefix(last, text)
 		return used[entry.responseID]
 	})
+}
+
+// placeAt is below everything that was there at a time, from an index on.
+func (s *convSession) placeAt(page *timelinePage, at uint64, from int) int {
+	place := from
+	for index := from; index < len(page.entries); index++ {
+		entry := page.entries[index]
+		var when *uint64
+		switch item, ok := page.responses[entry.responseID]; {
+		case entry.kind == timelineInputKind && !entry.waits():
+			when = s.inputTime(entry.input)
+		case entry.kind == timelineFinal && ok:
+			when = &item.endedMS
+		case entry.kind != timelineInputKind:
+			when = entry.atMS
+		}
+		if when != nil && *when <= at {
+			place = index + 1
+		}
+	}
+	return place
 }
 
 // placeOf is the messages that this turn answers, from an index on, and the
