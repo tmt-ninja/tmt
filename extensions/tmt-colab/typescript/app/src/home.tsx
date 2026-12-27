@@ -45,6 +45,8 @@ import {
   ManageProjectsDialog,
   NewProjectDialog,
   ShortcutDialog,
+  ArchivedTopicsList,
+  PageOperationDialog,
 } from './late-dialogs.js';
 import { pinFailureText } from './pins.js';
 import {
@@ -76,7 +78,9 @@ import { ShortcutMenuRequestSlot } from './shortcut-menu-request.js';
 import { inProjects } from './project-scope.js';
 import { RetentionHint } from './retention-hint.js';
 import { CopyCommand } from './copy-command.js';
-import { PageOperationDialog } from './page-operation-dialog.js';
+import './page-operation-dialog.css';
+import './archived-topics-list.css';
+import { useArchivedTopics } from './archived-topics.js';
 import { runPageOperations, type PageOperation } from './page-operations.js';
 import { operationStatus } from './page-operation-status.js';
 import { usePageListKeys } from './page-list-keys.js';
@@ -241,6 +245,9 @@ export function Home() {
     () => rereadInPlace(() => router.invalidate()),
   );
   const archived = !!port && search.archived === true;
+  const [operation, setOperation] = useState<{ kind: PageOperation; pages: PageSummary[] }>();
+  // Read again when the Archived view opens and around a delete, which keeps them (#9479).
+  const topics = useArchivedTopics(port, `${archived} ${operation?.kind === 'page.delete'}`);
   // Only the owner app has tabs; a list without them is every active page, as All is.
   const view: HomeView = archived
     ? 'archived'
@@ -273,6 +280,14 @@ export function Home() {
     homePages.filter((p) => p.archived),
     filter.projects,
   ).length;
+  const topicsInScope = topics.list?.topics.filter(
+    (topic) =>
+      !filter.projects.length ||
+      inProjects(
+        homePages.filter((page) => page.id === topic.pageId),
+        filter.projects,
+      ).length > 0,
+  );
   const activeInScope = inProjects(
     homePages.filter((p) => !p.archived),
     filter.projects,
@@ -300,7 +315,7 @@ export function Home() {
     tab('discussion', t.tabDiscussion, stages.discussion),
     tab('in-progress', t.tabInProgress, stages['in-progress']),
     tab('done', t.tabDone, stages.done),
-    tab('archived', t.tabArchived, archivedInScope),
+    tab('archived', t.tabArchived, archivedInScope + (topicsInScope?.length ?? 0)),
   ];
   const [sortDirection, setSortDirection] = useState<'ascending' | 'descending'>('ascending');
   const filteredPages = filterPages(scoped, filter, sort);
@@ -619,7 +634,6 @@ export function Home() {
   const [dialog, setDialog] = useState<
     { kind: 'new'; initial: string[] } | { kind: 'manage' } | undefined
   >();
-  const [operation, setOperation] = useState<{ kind: PageOperation; pages: PageSummary[] }>();
   const [operating, setOperating] = useState(false);
   const operationReturn = useRef<HTMLElement | null>(null);
   function openRowOperation(kind: PageOperation, page: PageSummary) {
@@ -1270,6 +1284,24 @@ export function Home() {
           </Empty>
         </UiTheme>
       )}
+      {archived && port?.topicArchive && (topics.list || topics.failed) && (
+        <UiTheme theme={theme}>
+          <ArchivedTopicsList
+            unread={topics.list?.unread ?? 0}
+            failed={topics.failed}
+            topics={(topicsInScope ?? []).filter((topic) =>
+              `${topic.title} ${topic.code}`
+                .toLowerCase()
+                .includes(filter.text.trim().toLowerCase()),
+            )}
+            bringBack={(topic) => port.topicArchive!.unarchive(topic.pageId, topic.topicId)}
+            reload={() => {
+              void topics.read();
+              void router.invalidate();
+            }}
+          />
+        </UiTheme>
+      )}
     </>
   );
   return (
@@ -1376,6 +1408,8 @@ export function Home() {
           <PageOperationDialog
             operation={operation?.kind}
             titles={operation ? operation.pages.map(pageTitle) : []}
+            pages={operation?.pages.map((page) => page.id)}
+            management={port}
             busy={operating}
             onConfirm={() => void confirmOperation()}
             onCancel={cancelOperation}

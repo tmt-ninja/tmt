@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -314,6 +315,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.deviceEvent(ctx, w, body)
 		return
 	}
+	if name == browserTopicsPath && r.Method == "GET" {
+		if !device.Owner {
+			deny(w, 403)
+			return
+		}
+		data, err := ArchivedTopics(ctx, s.owner, "")
+		result(w, data, err)
+		return
+	}
 	if name == "/api/templates" && r.Method == "GET" {
 		select {
 		case s.templateSlot <- struct{}{}:
@@ -450,14 +460,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data, err := s.sharingCommand(ctx, body)
 		result(w, data, err)
 	case "POST " + TopicsPath:
-		data, err := s.topicRequest(ctx, body)
+		data, err := s.topicRequest(ctx, body, "")
 		result(w, data, err)
 	case "POST " + browserTopicsPath:
 		if !device.Owner {
 			deny(w, 403)
 			return
 		}
-		data, err := s.topicRequest(ctx, body)
+		data, err := s.topicRequest(ctx, body, cmp.Or(device.Name, "the owner"))
 		result(w, data, err)
 	case "POST " + local + "page-publish":
 		data, err := s.publish(ctx, body)

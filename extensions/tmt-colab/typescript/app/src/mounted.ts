@@ -35,6 +35,7 @@ import { LocalDraftStore } from './draft-store.js';
 import { blockDraftStore } from './block-drafts.js';
 import { loadDialogs } from './late-dialogs.js';
 import type { SharePort } from './share-port.js';
+import type { TopicAnswer, TopicArchive } from './topic-archive.js';
 import { buildWatch } from './app-build.js';
 import { TitleCache } from './title-cache.js';
 import { Admission } from './admission.js';
@@ -329,6 +330,16 @@ export async function mountedTransport(
     end: (id, address) => sharing((port) => port.end(id, address)),
     stop: (id) => sharing((port) => port.stop(id)),
   };
+  /** Archived topics (#9479); what asks for them is in the late chunk too. */
+  const topics = async (
+    ask: (port: TopicArchive) => Promise<TopicAnswer>,
+  ): Promise<TopicAnswer> => {
+    try {
+      return await ask((await loadDialogs()).topicArchive(mount));
+    } catch {
+      return { refused: '' };
+    }
+  };
   const management: ManagementPort = {
     /** Only where this Colab was built to share (#8980). */
     get shares() {
@@ -403,6 +414,15 @@ export async function mountedTransport(
     readTemplates(signal) {
       const client = managementClient;
       return managed(client, () => client.readTemplates(scopedSignal(signal)));
+    },
+    archivedTopics: (signal) =>
+      managed(managementClient, async () =>
+        (await loadDialogs()).readArchivedTopics(mount, scopedSignal(signal)),
+      ),
+    topicArchive: {
+      check: (...of) => topics((port) => port.check(...of)),
+      archive: (...of) => topics((port) => port.archive(...of)),
+      unarchive: (...of) => topics((port) => port.unarchive(...of)),
     },
     async agents() {
       const remote = current.remote;

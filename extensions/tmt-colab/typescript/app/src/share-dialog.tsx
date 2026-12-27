@@ -535,7 +535,7 @@ export function ShareDialog({
                   review(
                     { operation: 'page.delete', value: { pageId } },
                     'Delete page',
-                    `Stop access and remove stored page data for ${pageId}. Copies already made cannot be taken back, and this page cannot be restored.`,
+                    `Stop access and remove stored page data for ${pageId}. Copies already made cannot be taken back, and this page cannot be restored. ${text.pageList.topicsStay(undefined)}`,
                   )
                 }
               >
