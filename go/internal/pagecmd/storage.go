@@ -119,7 +119,7 @@ var notChecked = map[string]string{
 
 // storedFiles counts the stored files of each page. It removes nothing.
 func (c *command) storedFiles(ctx context.Context) error {
-	report, err := serve.ReadStoredFiles(ctx, c.root, c.exe)
+	report, err := serve.ReadStoredFiles(ctx, c.root)
 	if err != nil {
 		return err
 	}

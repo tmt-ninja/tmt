@@ -25,13 +25,21 @@ type NamedFiles struct {
 	TakenOff int
 }
 
-// NamedFiles reads the page and its messages under every earlier key. It
-// answers in full or with an error: a part would make a file look unused.
-func (o *Owner) NamedFiles(ctx context.Context, page string) (*NamedFiles, error) {
-	v, err := o.Read(ctx, page)
+// Stored is the page as space.db holds it, read without writing anything: text
+// that so far only the page store has stays there. A page's file list and its
+// messages are changed in space.db alone.
+func (o *Owner) Stored(ctx context.Context, page string) (*View, error) {
+	p, err := o.Store.Snapshot(ctx, o.Key, page)
 	if err != nil {
 		return nil, err
 	}
+	return o.foldSnapshot(ctx, p)
+}
+
+// NamedFiles reads v, which Stored gave, and the page's messages under every
+// earlier key. It answers in full or with an error: a part would make a file
+// look unused.
+func (o *Owner) NamedFiles(ctx context.Context, page string, v *View) (*NamedFiles, error) {
 	epoch := v.snapshot.Authority.Policy.Epoch
 	if epoch > filesEpochs {
 		return nil, ErrFilesUnknown
@@ -49,7 +57,7 @@ func (o *Owner) NamedFiles(ctx context.Context, page string) (*NamedFiles, error
 			}
 		}
 	}
-	if err = files.messages(v, listed); err != nil {
+	if err := files.messages(v, listed); err != nil {
 		return nil, err
 	}
 	// The list of an earlier key is no reference: a file on it that is still in

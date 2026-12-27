@@ -9,6 +9,8 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
+	"github.com/tmt-ninja/tmt/go/internal/extobjects"
 	"github.com/tmt-ninja/tmt/go/internal/pagemodel"
 )
 
@@ -39,8 +41,9 @@ type FileCount struct {
 }
 
 // countFiles compares what Remote stores for a page with what names a file
-// there. It changes nothing.
-func (s *Server) countFiles(ctx context.Context, id string) (*FileCount, string) {
+// there, and names row, which says the page. It writes nothing.
+func (s *Server) countFiles(ctx context.Context, row *FileCounts) (*FileCount, string) {
+	id := row.Page
 	ctx, cancel := context.WithTimeout(ctx, storedFilesWithin)
 	defer cancel()
 	client, _ := s.objects.Current()
@@ -50,38 +53,45 @@ func (s *Server) countFiles(ctx context.Context, id string) (*FileCount, string)
 	if s.owner.Away.Has(id) {
 		return nil, "shared-online"
 	}
-	v, err := s.owner.Read(ctx, id)
+	return s.countStored(ctx, row, func() (extobjects.Usage, error) { return client.Usage(ctx, id, s.deletedPolicy) })
+}
+
+func (s *Server) countStored(ctx context.Context, row *FileCounts, usage func() (extobjects.Usage, error)) (*FileCount, string) {
+	id := row.Page
+	// A file is stored before the page names it, and what brought it is done after
+	// that. So who arrives is asked before the page is read, and at the end the
+	// page still has to be what was read.
+	arriving, err := s.filesArrive(id)
 	if err != nil {
 		return nil, "unreadable"
+	}
+	before, err := usage()
+	if err != nil {
+		return nil, "remote-away"
+	}
+	v, err := s.owner.Stored(ctx, id)
+	if err != nil {
+		return nil, "unreadable"
+	}
+	if title, _ := object(v.Content)["meta"].(object)["title"].(string); title != "" {
+		row.Title = &title
 	}
 	if v.OpenToReaders() {
 		return nil, "public"
 	}
-	before, err := client.Usage(ctx, id, s.deletedPolicy)
+	named, err := s.owner.NamedFiles(ctx, id, v)
+	if err != nil {
+		return nil, "unreadable"
+	}
+	after, err := usage()
 	if err != nil {
 		return nil, "remote-away"
 	}
-	if before.Entries == 0 {
-		return &FileCount{StoredBytes: before.ChargedBytes}, ""
-	}
-	named, err := s.owner.NamedFiles(ctx, id)
+	now, err := s.owner.Store.Snapshot(ctx, s.owner.Key, id)
 	if err != nil {
 		return nil, "unreadable"
 	}
-	// A file that arrives is stored before anything names it.
-	slots, err := s.slots()
-	if err != nil {
-		return nil, "unreadable"
-	}
-	pending, err := slots.Pending()
-	if err != nil {
-		return nil, "unreadable"
-	}
-	after, err := client.Usage(ctx, id, s.deletedPolicy)
-	if err != nil {
-		return nil, "remote-away"
-	}
-	if after != before || after.ActiveUploads > 0 || slices.ContainsFunc(pending, func(p objectchannel.Pending) bool { return p.Page == id }) {
+	if arriving || after != before || after.ActiveUploads > 0 || now.Revision != v.Revision {
 		return nil, "changing"
 	}
 	c := &FileCount{Stored: uint64(after.Entries), StoredBytes: after.ChargedBytes, InUse: uint64(len(named.InUse))}
@@ -96,6 +106,16 @@ func (s *Server) countFiles(ctx context.Context, id string) (*FileCount, string)
 	return c, ""
 }
 
+// filesArrive reports a file that this computer is attaching to the page.
+func (s *Server) filesArrive(id string) (bool, error) {
+	slots, err := s.slots()
+	if err != nil {
+		return false, err
+	}
+	pending, err := slots.Pending()
+	return slices.ContainsFunc(pending, func(p objectchannel.Pending) bool { return p.Page == id }), err
+}
+
 func (s *Server) storedFiles(ctx context.Context, body []byte) (any, error) {
 	var req struct {
 		Version int    `json:"version"`
@@ -104,9 +124,9 @@ func (s *Server) storedFiles(ctx context.Context, body []byte) (any, error) {
 	if strict(body, &req) != nil || req.Version != 1 || !pagemodel.ValidGeneratedID(req.Page) {
 		return nil, page.ErrInvalid
 	}
-	count, reason := s.countFiles(ctx, req.Page)
-	out := FileCounts{Page: req.Page, Counts: count}
-	if count == nil {
+	out := FileCounts{Page: req.Page}
+	var reason string
+	if out.Counts, reason = s.countFiles(ctx, &out); out.Counts == nil {
 		out.NotChecked = &reason
 	}
 	return out, nil
@@ -120,22 +140,34 @@ type StoredFilesReport struct {
 }
 
 // ReadStoredFiles asks the running serve about each page in turn. It needs the
-// serve, which alone reaches the stored files.
-func ReadStoredFiles(ctx context.Context, root, exe string) (StoredFilesReport, error) {
-	report := StoredFilesReport{Version: 1, Pages: []FileCounts{}}
-	err := ReadLocal(ctx, root, exe, func(o *page.Owner) error {
-		space, pages, err := storagePages(ctx, o)
-		if err != nil {
-			return err
-		}
-		report.Space = space
-		for _, u := range pages {
-			report.Pages = append(report.Pages, FileCounts{Page: u.Page, Title: u.Title})
-		}
-		return nil
-	})
+// serve, which alone reaches the stored files. The list of pages is read without
+// decoding one, so a page that cannot be read costs only its own count, and
+// without writing back newest text, as other local reads do.
+func ReadStoredFiles(ctx context.Context, root string) (StoredFilesReport, error) {
+	key, err := spacestore.ReadKeyring(root)
 	if err != nil {
 		return StoredFilesReport{}, err
+	}
+	defer key.Close()
+	db, err := spacestore.Read(ctx, root)
+	if err != nil {
+		return StoredFilesReport{}, err
+	}
+	defer db.Close()
+	if err = db.RequireCurrentSchema(ctx); err != nil {
+		return StoredFilesReport{}, err
+	}
+	catalog, err := db.Catalog(ctx, key)
+	if err != nil {
+		return StoredFilesReport{}, err
+	}
+	report := StoredFilesReport{Version: 1, Space: catalog.Space, Pages: []FileCounts{}}
+	for _, p := range catalog.Pages {
+		row := FileCounts{Page: p.ID}
+		if p.Title != "" {
+			row.Title = &p.Title
+		}
+		report.Pages = append(report.Pages, row)
 	}
 	for i := range report.Pages {
 		row := &report.Pages[i]
@@ -151,7 +183,10 @@ func ReadStoredFiles(ctx context.Context, root, exe string) (StoredFilesReport, 
 		if code != 200 || strict(raw, &got) != nil || got.Page != row.Page || (got.Counts == nil) == (got.NotChecked == nil) {
 			return StoredFilesReport{}, errors.New("The running page service gave no count. Restart it with `tmt page stop` and `tmt page serve --background`.")
 		}
-		row.Counts, row.NotChecked = got.Counts, got.NotChecked
+		if got.Title == nil {
+			got.Title = row.Title
+		}
+		*row = got
 	}
 	return report, nil
 }
