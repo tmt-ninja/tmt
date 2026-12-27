@@ -10,6 +10,7 @@ export { ManageProjectsDialog, NewProjectDialog } from './project-dialogs.js';
 export { ShortcutDialog } from './shortcut-dialogs.js';
 export { QuestionsDialog, TeamWorkDialog } from './metadata-dialogs.js';
 export { ColabSettings } from './colab-settings.js';
+export { ShortPageChoice } from './short-page-choice.js';
 export { shareClient } from './share-port.js';
 export { PageOperationDialog } from './page-operation-dialog.js';
 export {

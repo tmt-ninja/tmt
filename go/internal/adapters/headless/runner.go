@@ -277,6 +277,7 @@ func (t *turnReport) observe(e Event) (Event, bool) {
 // notes the commands below the agent.
 func (r *runner) watch(ctx context.Context, look <-chan time.Time) {
 	var report turnReport
+	var before []Command
 	stop := ctx.Done()
 	for {
 		select {
@@ -288,6 +289,14 @@ func (r *runner) watch(ctx context.Context, look <-chan time.Time) {
 				if err := r.ObserveTurn(observation); err != nil {
 					r.take(Event{Kind: EventNotice, AtMs: event.AtMs, Text: err.Error()})
 				}
+			}
+			if event.Kind == EventTurnStarted {
+				before = slices.Clone(r.commands.known)
+			}
+			if event.Kind == EventTurnEnded && event.State == "interrupted" {
+				r.noteCommands(ctx)
+				r.commands.interrupted(before)
+				r.reportSurvivors()
 			}
 			r.take(event)
 			if event.Kind == EventTurnEnded && r.TurnEnded != nil {
@@ -319,6 +328,26 @@ func (r *runner) noteCommands(ctx context.Context) {
 	if failed := r.commands.look(ctx); failed != "" {
 		r.take(Event{Kind: EventNotice, AtMs: uint64(time.Now().UnixMilli()), Text: failed})
 	}
+	r.reportSurvivors()
+}
+
+// Only watch changes the command log. Publish a change through the normal
+// event path so a waiting reader also learns when the last command exits.
+func (r *runner) reportSurvivors() {
+	left := r.commands.survivors
+	if len(left) == r.commands.reported {
+		return
+	}
+	r.commands.reported = len(left)
+	e := Event{Kind: EventNotice, ID: "after-interrupt", cause: "resolved", AtMs: uint64(time.Now().UnixMilli())}
+	if len(left) != 0 {
+		e.cause = "command"
+		e.Text = fmt.Sprintf("The turn stopped. %s (PID %d) is still running.", plain(left[0].Name), left[0].PID)
+		if len(left) > 1 {
+			e.Text = fmt.Sprintf("The turn stopped. %d processes are still running, including %s (PID %d).", len(left), plain(left[0].Name), left[0].PID)
+		}
+	}
+	r.take(e)
 }
 
 func (r *runner) take(event Event) {

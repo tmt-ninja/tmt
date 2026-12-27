@@ -172,3 +172,80 @@ func SetServiceDuty(root home.Root, name string, active bool) error {
 	})
 	return err
 }
+
+// ReplaceOlder hands a running background lease to the upgraded launcher.
+// Neither a foreground clock nor a person's stop is an invitation to start.
+// The token fences both the request to drain and the subsequent start.
+func (s Starter) ReplaceOlder(root home.Root, build string) error {
+	status, err := Status(root, Now().WallMs)
+	old := status.Holder
+	if err != nil || old == nil || old.Build == build || status.State != "running" {
+		return err
+	}
+	record, err := ChangeService(root, func(r *ServiceRecord) bool {
+		if r.StoppedAtMs != nil || r.Background != old.Token || r.EndToken == old.Token {
+			return false
+		}
+		r.EndToken = old.Token
+		return true
+	})
+	if err != nil || record.Background != old.Token || record.StoppedAtMs != nil {
+		return err
+	}
+	if s.Executable == "" || s.Spawn == nil {
+		return errors.New("the installed launcher is unavailable")
+	}
+	// Wait for the lease to be released before admitting a new clock.
+	for until := time.Now().Add(startTurn); time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
+		now := Now().WallMs
+		current, err := Status(root, now)
+		if err != nil {
+			return err
+		}
+		if current.Holder != nil && current.Holder.Token != old.Token {
+			return nil
+		}
+		if current.State != "stopped" && current.State != "stale" {
+			continue
+		}
+		begun, err := beginStart(root, current, now, ChangeService, func(r *ServiceRecord, _ *Holder) (bool, bool) {
+			if r.LastError != nil && r.LastError.Code == componentUnconfirmed && r.tooSoon(now) {
+				return false, false
+			}
+			if r.StoppedAtMs != nil || r.Background != old.Token || r.EndToken != old.Token {
+				return false, false
+			}
+			return true, true
+		})
+		if err != nil || !begun {
+			return err
+		}
+		if err := s.spawn(root, now); err != nil {
+			return err
+		}
+		return waitForReplacement(root, build)
+	}
+	return errors.New("the old clock has not released its lease")
+}
+
+func waitForReplacement(root home.Root, build string) error {
+	for until := time.Now().Add(5 * time.Second); time.Now().Before(until); time.Sleep(25 * time.Millisecond) {
+		r, err := ReadService(root)
+		if err != nil || r.StoppedAtMs != nil {
+			return err
+		}
+		if r.LastError != nil {
+			return errors.New(r.LastError.Message)
+		}
+		if r.Background != "" {
+			status, err := Status(root, Now().WallMs)
+			if err != nil {
+				return err
+			}
+			if status.State == "running" && status.Holder != nil && status.Holder.Token == r.Background && status.Holder.Build == build {
+				return nil
+			}
+		}
+	}
+	return errors.New("the new clock has not confirmed its start")
+}

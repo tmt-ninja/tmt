@@ -239,6 +239,7 @@ export type BlockMenuAction =
   | 'topic-archive'
   | 'edit-question'
   | 'copy-link'
+  | 'open-topic'
   | 'comment'
   | 'turn-into'
   | 'earlier-text'
@@ -260,6 +261,8 @@ export function blockMenuActions(
   guest?: GuestMay,
   /** Whether a heading here can become a topic (`mayBeTopic`). */
   canTopic = true,
+  /** Whether a topic here can be opened on its own. */
+  canOpen = false,
   /** Whether a topic here can be archived: by the page's owner, where the serve can do it. */
   canArchive = false,
 ): readonly BlockMenuAction[] {
@@ -293,9 +296,13 @@ export function blockMenuActions(
             : BLOCK_MENU_ACTIONS;
   const comment: readonly BlockMenuAction[] = canComment ? ['comment'] : [];
   const link: readonly BlockMenuAction[] = canCopy ? ['copy-link'] : [];
-  // A topic is a ticket: its link comes first.
+  const open: readonly BlockMenuAction[] =
+    canOpen && block?.type === 'topic' && !isArchived(block) ? ['open-topic'] : [];
+  // A topic is a ticket: it opens, and its link comes next.
   const actions =
-    block?.type === 'topic' ? [...link, ...comment, ...own] : [...comment, ...link, ...own];
+    block?.type === 'topic'
+      ? [...open, ...link, ...comment, ...own]
+      : [...comment, ...link, ...own];
   if (block?.type === 'topic' && newTopics.allowed && !guest && !isArchived(block))
     // Its blocks stay, so it is no kind of Delete, which is last.
     return [
@@ -317,8 +324,9 @@ export function blockMenuActions(
   return [...actions, ...topic, ...HEADING_MENU_ACTIONS.filter((action) => action !== current)];
 }
 
-/** A topic holds no topic (#9479), also not in a card that is in it. */
-export function mayBeTopic(tree: BlockTree, id: string): boolean {
+/** A topic holds no topic (#9479): not on its own page (`inTopic`), and not under it on the page. */
+export function mayBeTopic(tree: BlockTree, id: string, inTopic = false): boolean {
+  if (inTopic) return false;
   for (let at = tree.parentOf(id); at !== undefined && at !== PAGE_PARENT; at = tree.parentOf(at))
     if (tree.get(at)?.type === 'topic') return false;
   return true;
@@ -710,8 +718,12 @@ function askBeforeLeaving(landed: Promise<unknown>) {
 }
 
 /** What a cut or a paste over blocks says of those that stay, and of what does not come back. */
-const keptNotice = (stay: number, lost: readonly LostKind[]) =>
-  [stay && strings.blockDelete.kept(stay), lost.length && strings.blockDelete.lost(lost)]
+const keptNotice = (stay: number, lost: readonly LostKind[], removable = true) =>
+  [
+    stay && strings.blockDelete.kept(stay),
+    stay && removable && strings.blockDelete.remove(stay),
+    lost.length && strings.blockDelete.lost(lost),
+  ]
     .filter(Boolean)
     .join(' ') || undefined;
 
@@ -766,6 +778,10 @@ export function useBlockEditing(
   hasEarlier = false,
   /** This page is someone else's, shared with this person (#8764). */
   guest = false,
+  /** These are the blocks of one topic, opened on its own (#9479). */
+  inTopic = false,
+  /** Opens a topic of the page on its own. */
+  openTopic?: (id: string) => void,
   /** Asks whether to archive a topic (#9479); none where that cannot be done. */
   archiveTopic?: (id: string) => void,
 ) {
@@ -2670,13 +2686,17 @@ export function useBlockEditing(
         return true;
       }
       if (!result) return false;
-      if (result.blocks.some(({ topic }) => topic) && pasteTopics(current, text, result.blocks))
+      if (
+        !inTopic &&
+        result.blocks.some(({ topic }) => topic) &&
+        pasteTopics(current, text, result.blocks)
+      )
         return true;
       current.typed(text);
       void pasteInto(current, range, pastable(result.blocks.map(flat)), plain);
       return true;
     },
-    [pasteInto, pasteTopics, pastable],
+    [pasteInto, pasteTopics, pastable, inTopic],
   );
 
   /** The insert menu's choice: the slash paragraph turns into another text type in place, and a
@@ -3378,6 +3398,9 @@ export function useBlockEditing(
       });
       void out(undefined, sent, undefined, true, false, listing).then((landed) => {
         if (landed) return;
+        // The step's text for a block that is not here any more is nobody's unsent typing.
+        for (const { id, cell } of sentTexts(sent))
+          if (!pageRef.current.get(cell?.table ?? id)) void recovery?.forget(id, cell);
         // Refused: the step is not taken, and what was typed since stays.
         for (const { text, was, now } of steps) {
           const from = text.text;
@@ -3387,7 +3410,7 @@ export function useBlockEditing(
         }
       });
     },
-    [edit, out, over, open, questionRefused, drawRest, dropLine],
+    [edit, out, over, open, questionRefused, drawRest, dropLine, recovery],
   );
   replayRef.current = replay;
   const undo = useCallback(() => replay('undo'), [replay]);
@@ -3591,6 +3614,10 @@ export function useBlockEditing(
         if (canCopyBlockLink(id)) copyBlockLink?.(id);
         return;
       }
+      if (action === 'open-topic') {
+        openTopic?.(id);
+        return;
+      }
       // A question needs its description and choices first: its editor opens in the block's place.
       if (action === 'turn-question') {
         setTurning(id);
@@ -3637,7 +3664,7 @@ export function useBlockEditing(
       const copy = gesture(ops) && ops[0]?.op === 'insert' ? ops[0].id : undefined;
       if (copy) setSelection(selectBlock(copy));
     },
-    [archiveTopic, canCopyBlockLink, copyBlockLink, deleteIds, gesture, undoLine],
+    [archiveTopic, canCopyBlockLink, copyBlockLink, deleteIds, gesture, openTopic, undoLine],
   );
 
   /** A drop from the handle: `id` goes to `index` among `parent`'s children. */
@@ -3717,7 +3744,9 @@ export function useBlockEditing(
         const make = (blocks: readonly PastedBlock[]) => {
           // A paste goes in after one block, also after a topic.
           const at = selection && selection.anchor === selection.focus ? [selection.focus] : ids;
-          const made = pasteOver(tree, at, blocks, () => crypto.randomUUID());
+          const made = pasteOver(tree, at, inTopic ? blocks.map(flat) : blocks, () =>
+            crypto.randomUUID(),
+          );
           return { ...made, tooBig: over?.(made.ops) };
         };
         let made = make(pastable(blocks));
@@ -3738,7 +3767,11 @@ export function useBlockEditing(
           setSelection(selectBlock(made.last));
           // The same blocks over themselves: the table among them, say, is only its text now.
           const same = plain === copiedBlocks(tree, ids).text;
-          const kept = keptNotice(made.stay.length, same ? lostBlocks(tree, made.take) : []);
+          const kept = keptNotice(
+            made.stay.length,
+            same ? lostBlocks(tree, made.take) : [],
+            !guest || made.stay.every(({ id }) => guestMay(tree, id) === 'edit'),
+          );
           const left = made.left ? strings.blockDelete.left(made.left) : undefined;
           const said = [asText, kept, left].filter(Boolean).join(' ');
           if (said) noticeRef.current(said);
@@ -3763,7 +3796,18 @@ export function useBlockEditing(
       }
       return true;
     },
-    [chosen, selection, gesture, deleteIds, guestRefused, pastable, pasteRefused, over],
+    [
+      chosen,
+      selection,
+      gesture,
+      deleteIds,
+      guest,
+      guestRefused,
+      pastable,
+      pasteRefused,
+      over,
+      inTopic,
+    ],
   );
   const openBlockMenu = useCallback(
     (id: string) => {
@@ -3902,7 +3946,8 @@ export function useBlockEditing(
                 canCopyBlockLink(menuOn.id),
                 hasEarlier,
                 guest ? guestMay(treeRef.current, menuOn.id) : undefined,
-                mayBeTopic(treeRef.current, menuOn.id),
+                mayBeTopic(treeRef.current, menuOn.id, inTopic),
+                !!openTopic,
                 !!archiveTopic,
               ),
               menuOn.active,
@@ -4045,6 +4090,8 @@ export function useBlockEditing(
       return false;
     },
     [
+      inTopic,
+      openTopic,
       archiveTopic,
       blockMenu,
       selection,

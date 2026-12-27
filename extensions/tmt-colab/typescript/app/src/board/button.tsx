@@ -8,22 +8,26 @@ import { anchorQuote, type ThreadView } from '../thread-records.js';
 import { chatOf, openBoard, registerBox, useDrawnByAgent } from './boards.js';
 
 /** The page's Chat has one board, and so has each thread that is replied to. A comment that is not
- * sent yet has none. */
+ * sent yet has none. A topic's Chat is such a thread, so its board comes with its first message. */
 export function BoardButton({
   chat,
+  inTopic,
   thread,
   page = 'page',
   draft,
   disabled,
 }: {
   chat: boolean | undefined;
+  /** The page is one topic of it, opened on its own (#9479). */
+  inTopic: boolean | undefined;
   thread: ThreadView | undefined;
   page: string | undefined;
   draft: AttachmentDraft;
   disabled: boolean;
 }) {
   const passage = chat ? undefined : anchorQuote(thread?.anchor)?.exact;
-  const key = chat ? chatOf(page).key : thread && `thread:${thread.ref.writer}:${thread.ref.id}`;
+  const key =
+    chat && !inTopic ? chatOf(page).key : thread && `thread:${thread.ref.writer}:${thread.ref.id}`;
   const conversation = useMemo(
     () => key && { key, label: chat ? 'Chat' : 'Comment', ...(passage && { passage }) },
     [key, chat, passage],

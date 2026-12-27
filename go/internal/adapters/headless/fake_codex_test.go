@@ -61,6 +61,7 @@ func fakeCodex(dir string) {
 		asked = fmt.Sprint(id)
 		say(map[string]any{"id": id, "method": method, "params": params})
 	}
+	var sleeping *exec.Cmd
 	begin := func(text string) string {
 		turns++
 		turn = fmt.Sprint("turn-", turns)
@@ -154,11 +155,19 @@ func fakeCodex(dir string) {
 			time.Sleep(time.Hour)
 		case "odd":
 			ask(11, "account/chatgptAuthTokens/refresh", map[string]any{})
+		case "finish-sleep":
+			if sleeping != nil {
+				_ = sleeping.Process.Kill()
+				_ = sleeping.Wait()
+				sleeping = nil
+			}
+			end("completed")
 		case "run":
 			// As Codex does: a group of its own, so it outlives this process.
 			child := exec.Command("/bin/sleep", "300")
 			sys.OwnProcessGroup(child)
 			_ = child.Start()
+			sleeping = child
 			_ = os.WriteFile(dir+"/pid.new", fmt.Append(nil, child.Process.Pid), 0600)
 			_ = os.Rename(dir+"/pid.new", dir+"/pid")
 			item("item/started", command)

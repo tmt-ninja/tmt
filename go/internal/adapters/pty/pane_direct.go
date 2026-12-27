@@ -105,7 +105,7 @@ func DeliverPane(ctx context.Context, root home.Root, pane PaneEvidence, text st
 }
 
 // paneInput is native host/pty.rs connection then one control: a connection
-// failure is unsent, and a sent control without Applied(true) is uncertain.
+// failure is unsent. Only a whole-paste refusal proves the same after submission.
 // A headless member gets pasted text as a message, which is then delivered.
 func paneInput(ctx context.Context, root home.Root, pane string, control ptyprotocol.Control) (ports.DeliveryOutcome, error) {
 	path, whole := filepath.Join(root.Dir, "pty", pane+".sock"), ctx
@@ -125,6 +125,7 @@ func paneInput(ctx context.Context, root home.Root, pane string, control ptyprot
 		} else if headless {
 			return messageHeadless(whole, root, pane, string(control.Data))
 		}
+		return sendPaste(ctx, client, control)
 	}
 	return ports.DeliveryUncertain, sendMemberInput(ctx, client, control)
 }

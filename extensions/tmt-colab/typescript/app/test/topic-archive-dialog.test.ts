@@ -5,7 +5,7 @@ import { blockMenuActions } from '../src/use-block-editing.js';
 
 const topic = { type: 'topic', props: {} };
 const menu = (block: typeof topic, guest?: 'edit') =>
-  blockMenuActions(block, undefined, false, false, false, guest, true, true);
+  blockMenuActions(block, undefined, false, false, false, guest, true, false, true);
 
 it('a topic can be archived from its menu, before Delete, where that can be done (#9479)', () => {
   expect(menu(topic).slice(-3)).toEqual(['topic-off', 'topic-archive', 'delete']);
