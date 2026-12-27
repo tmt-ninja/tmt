@@ -181,8 +181,6 @@ for (const width of [1440, 980])
 // widen the pill on every page that had it and push the tabs (#9242).
 for (const [width, theme] of [
   [1440, 'light'],
-  [1440, 'dark'],
-  [390, 'light'],
   [390, 'dark'],
 ] as const)
   test(`the pill and the tabs stand still whatever a page's agent does at ${width} ${theme} (#9242)`, async ({

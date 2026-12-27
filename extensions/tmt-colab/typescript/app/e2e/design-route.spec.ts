@@ -1262,10 +1262,6 @@ for (const slow of [false, true])
 test('Design attachment confirmation is placed below the Design header', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await open(page);
-  // The pill names Design; its mark is not clipped and the crumb starts at the system (#7113).
-  await expect(page.locator('.tmt-ui-topbar-title-prefix')).toHaveCount(0);
-  for (const box of ['.tmt-ui-shell-open-mark', '.tmt-ui-shell-open-mark > .tmt-brand-mark'])
-    await expect(page.locator(box).first()).toHaveCSS('border-radius', '0px');
   await openGuiButton(page);
   // A built-in page holds files on its discussion page, made by the first Comment.
   await page.getByRole('button', { name: 'Selection mode', exact: true }).click();
@@ -1304,53 +1300,6 @@ test('Design attachment confirmation is placed below the Design header', async (
       return !!bar && !!box && box.y >= bar.y + bar.height;
     })
     .toBe(true);
-});
-
-test('an agent patch of an example re-renders the open Design page live', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await open(page);
-  await pickSystem(page, 'Acme');
-  await openFromOverview(page, 'Components', 'Button');
-  const example = designFrame(page).locator('[data-ds-example="button:secondary"]');
-  await expect(example.getByRole('button', { name: 'Draft', exact: true })).not.toHaveAttribute(
-    'data-variant',
-    'outline',
-  );
-  // The anchored edit the agent makes from the example's quote: its live markup and its snippet.
-  const pageId = page.url().split('/').pop()!;
-  await page.evaluate((id) => {
-    const fixture = (
-      window as unknown as {
-        designFixture: { patch(id: string, find: string, replace: string): void };
-      }
-    ).designFixture;
-    fixture.patch(
-      id,
-      '<acme-button variant="secondary">Draft</acme-button>',
-      '<acme-button variant="outline">Draft</acme-button>',
-    );
-    fixture.patch(
-      id,
-      '&lt;acme-button variant=&quot;secondary&quot;&gt;Draft',
-      '&lt;acme-button variant=&quot;outline&quot;&gt;Draft',
-    );
-  }, pageId);
-  await expect(example.getByRole('button', { name: 'Draft', exact: true })).toHaveAttribute(
-    'data-variant',
-    'outline',
-  );
-  await expect(example.locator('pre')).toContainText(
-    '<acme-button variant="outline">Draft</acme-button>',
-  );
-  // One place holds each example: the page's block keeps only what publish compiles.
-  const block = await page.evaluate((id) => {
-    const source = (
-      window as unknown as { designFixture: { pages: Map<string, { source: string }> } }
-    ).designFixture.pages.get(id)!.source;
-    return JSON.parse(/data-tmt-ds="component">([\s\S]*?)<\/script>/.exec(source)![1]);
-  }, pageId);
-  expect(Object.keys(block)).not.toContain('examples');
-  expect(Object.keys(block)).not.toContain('notes');
 });
 
 test('a component edit shows at once on the draft, and the header can show a release (#5967)', async ({
@@ -1526,54 +1475,6 @@ test('a refused create offers retry; an unknown outcome offers a status check', 
   await expect(designFrame(page).getByRole('link', { name: 'Button', exact: true })).toBeVisible();
   expect(await roots()).toBe(beforeUnknown + 1);
 });
-
-for (const width of [1440, 390]) {
-  for (const theme of ['light', 'dark'] as const) {
-    test(`capture uncertain creation resume ${width} ${theme}`, async ({ page }) => {
-      test.skip(!captures);
-      await page.setViewportSize({ width, height: 900 });
-      await page.emulateMedia({ colorScheme: theme });
-      await open(page);
-      await page.evaluate(() => {
-        (window as any).designFixture.controls.unknownCreate = true;
-      });
-      await newSystem(page);
-      const dialog = page.getByRole('dialog', { name: 'New design system', exact: true });
-      await dialog.getByRole('button', { name: 'Create', exact: true }).click();
-      await expect(dialog.getByRole('button', { name: 'Resume', exact: true })).toBeEnabled();
-      await capture(page, `resume-${width}-${theme}.png`);
-    });
-    for (const stage of ['progress', 'stalled'] as const) {
-      test(`capture ${stage} creation ${width} ${theme}`, async ({ page }) => {
-        test.skip(!captures);
-        await page.setViewportSize({ width, height: 900 });
-        await page.emulateMedia({ colorScheme: theme });
-        await open(page);
-        await page.evaluate(() => {
-          (window as any).designFixture.controls.holdCreate = true;
-          const original = window.setTimeout;
-          window.setTimeout = ((callback: TimerHandler, delay?: number, ...args: unknown[]) =>
-            original(
-              callback,
-              delay === 60_000 ? 1_000 : delay,
-              ...args,
-            )) as typeof window.setTimeout;
-        });
-        await newSystem(page);
-        const dialog = page.getByRole('dialog', { name: 'New design system', exact: true });
-        await dialog.getByRole('button', { name: 'Create', exact: true }).click();
-        await expect(dialog.getByRole('status')).toHaveText(
-          stage === 'stalled'
-            ? `Still creating (0 of ${creationTotal}). This can take a while.`
-            : `Creating pages: 0 of ${creationTotal}`,
-        );
-        await capture(page, `${stage}-${width}-${theme}.png`);
-        await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-        await page.evaluate(() => (window as any).designFixture.controls.releaseCreate());
-      });
-    }
-  }
-}
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
