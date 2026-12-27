@@ -351,6 +351,10 @@ the move is a bootstrap reinstall.
 - Remote and Page use the same manifest and receipt under independent `lib/tmt-remote` and
   `lib/tmt-page` namespaces; installation/removal never run `serve` or open private data roots.
   Remote’s separate post-upgrade lifecycle command owns any replacement serve.
+- While Page is absent, `extension ls` shows the verified Colab command in its slot.
+  Before the first Page release on that channel, `ls --check`, upgrade and guided setup report
+  [`unpublished`](../../../../contracts/native-install-handoff-v1.md#whole-upgrade-plan-v2) and leave Colab in place. With no predecessor, selecting Page reports
+  the same availability without claiming an installation. Setup leaves replacement to upgrade.
 - With consent, root upgrade replaces a verified unpinned Colab installation with Page on
   its existing channel. It verifies Page under its lock before moving recorded managed skills
   and deactivating Colab. A retry with both installed reuses Page. Edited skills, foreign

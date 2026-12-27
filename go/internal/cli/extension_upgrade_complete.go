@@ -94,7 +94,9 @@ func prepareCompleteExtensionProducts(ctx context.Context, root home.Root, prefi
 		default:
 			continue
 		}
-		if err != nil {
+		if product == "page" && entry.installed.Missing && errors.Is(err, release.ErrNativePointerMissing) {
+			row = unpublishedPageOffer("", release.NativeAlpha)
+		} else if err != nil {
 			delete(row, "version")
 			delete(row, "channel")
 			row["action"], row["status"], row["selected"], row["message"] = "install", "failed", false, err.Error()
@@ -104,6 +106,17 @@ func prepareCompleteExtensionProducts(ctx context.Context, root home.Root, prefi
 		result.missing = append(result.missing, row)
 	}
 	return result
+}
+
+const pagesUnpublished = "Pages is not available yet. Run tmt upgrade after release."
+const colabContinues = "Pages is not available yet. Colab stays until you upgrade after release."
+
+func unpublishedPageOffer(previous string, channel release.NativeChannel) map[string]any {
+	row := map[string]any{"product": "page", "action": "install", "channel": string(channel), "status": "unpublished", "selected": false, "message": pagesUnpublished, "hint": "tmt upgrade"}
+	if previous != "" {
+		row["action"], row["previous"], row["message"] = "replace", previous, colabContinues
+	}
+	return row
 }
 
 func failedPageReplacement(message string) map[string]any {
@@ -118,6 +131,9 @@ func pageReplacementOffer(ctx context.Context, old, page install.ExtensionInstal
 	row := map[string]any{"product": "page", "previous": *old.Version, "channel": string(channel), "status": "pending", "selected": true, "hint": "tmt upgrade"}
 	if page.Missing {
 		version, err := latest(ctx, "page", channel)
+		if errors.Is(err, release.ErrNativePointerMissing) {
+			return unpublishedPageOffer(*old.Version, channel)
+		}
 		if err != nil {
 			return failedPageReplacement(err.Error())
 		}
@@ -133,6 +149,9 @@ func pageReplacementOffer(ctx context.Context, old, page install.ExtensionInstal
 
 func (p *completeExtensionUpgradePlan) frozenMissingVersion(_ context.Context, product string, _ release.NativeChannel) (string, error) {
 	for _, row := range p.missing {
+		if product == "page" && row["product"] == product && row["status"] == "unpublished" {
+			return "", release.ErrNativePointerMissing
+		}
 		if row["product"] == product && (row["action"] == "install" || row["action"] == "replace") && row["status"] == "pending" {
 			return row["version"].(string), nil
 		}
@@ -314,6 +333,14 @@ func validCompleteMissingRow(row map[string]any) bool {
 		}
 	}
 	product, _ := row["product"].(string)
+	if row["status"] == "unpublished" {
+		previous, _ := row["previous"].(string)
+		channel, _ := row["channel"].(string)
+		if previous == "" && channel != "alpha" || previous != "" && (!validExtensionProtocolVersion(previous) || channel != "alpha" && channel != "stable") {
+			return false
+		}
+		return maps.Equal(row, unpublishedPageOffer(previous, release.NativeChannel(channel)))
+	}
 	if row["action"] == "replace" || row["action"] == "resume" {
 		previous, _ := row["previous"].(string)
 		version, _ := row["version"].(string)

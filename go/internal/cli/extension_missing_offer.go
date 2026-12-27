@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -59,6 +60,11 @@ func (ui missingExtensionOfferUI) prepareMissingExtensionOffer(
 		if metadata, err := preview(ctx, product, target); err == nil {
 			version = metadata.Version
 			size = clistyle.FormatBytes(metadata.ArchiveBytes)
+		} else if product == "page" && errors.Is(err, release.ErrNativePointerMissing) {
+			if err := clistyle.WriteHint(ui.stdout, ui.terminal, pagesUnpublished); err != nil {
+				return missingExtensionOffer{}, missingExtensionIOFailure()
+			}
+			return missingExtensionOffer{}, nil
 		}
 	}
 	prefix, err := resolvePrefix()

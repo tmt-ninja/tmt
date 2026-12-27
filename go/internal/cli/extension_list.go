@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -186,10 +187,18 @@ func readExtensionListing(ctx context.Context, prefix, prefixArg, searchPath, ag
 	var recovery []extensionAction
 	for _, product := range officialExtensions {
 		installation := install.ReadExtensionInstallation(prefix, product.name, Version)
-		command := "tmt-" + product.name
+		name := product.name
+		if name == "page" && installation.Missing {
+			if old, err := install.PreviousPageExtension(prefix); err == nil && !old.Missing {
+				if _, err := os.Stat(filepath.Join(prefix, "bin", "tmt-colab")); err == nil {
+					name, installation = "colab", old
+				}
+			}
+		}
+		command := "tmt-" + name
 		path := filepath.Join(prefix, "bin", command)
 		row := extensionListRow{
-			Name: product.name, Official: true, Installed: installation.Version != nil,
+			Name: name, Official: true, Installed: installation.Version != nil,
 			Missing: installation.Missing, Version: installation.Version, Channel: installation.Channel, Pinned: installation.Pinned,
 			Dependencies: append([]string{}, product.dependencies...), Commands: []string{command},
 			ShadowedBy: extensionShadows(command, path, searchPath), Status: installation.Status, Detail: installation.Detail, CLI: installation.CLI,
@@ -235,8 +244,12 @@ func readExtensionListing(ctx context.Context, prefix, prefixArg, searchPath, ag
 			}
 			version, err := latest(ctx, product.name, channel)
 			switch {
+			case product.name == "page" && (row.Missing || name == "colab") && errors.Is(err, release.ErrNativePointerMissing):
+				row.Update = "unpublished"
 			case err != nil:
 				row.Update = "unknown"
+			case name == "colab":
+				row.Update = "available"
 			case row.Version == nil || install.ExtensionVersionNewer(version, *row.Version):
 				row.Update = "available"
 			default:
@@ -259,6 +272,10 @@ func readExtensionListing(ctx context.Context, prefix, prefixArg, searchPath, ag
 	return report
 }
 
+func withoutPageInstall(actions []extensionAction) []extensionAction {
+	return slices.DeleteFunc(actions, func(action extensionAction) bool { return action.ID == "install-page" })
+}
+
 func extensionListActions(rows []extensionListRow, recovery []extensionAction, prefixArg, agent string) []extensionAction {
 	var uses, installs []extensionAction
 	if agent != "" {
@@ -275,6 +292,13 @@ func extensionListActions(rows []extensionListRow, recovery []extensionAction, p
 		slices.ContainsFunc(rows, func(row extensionListRow) bool { return row.Name == "remote" && ready(row) })
 	for i, row := range rows {
 		product := officialExtensions[i]
+		if row.Name == "colab" {
+			uses = appendExtensionAction(uses, extensionAction{"upgrade", "use", []string{flavor.Binary, "upgrade"}, "Review available updates"})
+			continue
+		}
+		if row.Update == "unpublished" {
+			continue
+		}
 		if row.Missing && len(row.ShadowedBy) == 0 {
 			args := []string{flavor.Binary, "extension", "install", product.name, "--yes"}
 			if prefixArg != "" {

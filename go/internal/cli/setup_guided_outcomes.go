@@ -18,6 +18,7 @@ type guidedSetupAgentOutcome struct {
 // A successful producer supplies its native-ordered payload, including an
 // ordered skills object. A failure carries its original diagnostic and status.
 type guidedSetupProductOutcome struct {
+	notice  *guidedSetupAppliedExtensionNotice
 	payload orderedDocument
 	failure *output.Failure
 }
@@ -28,6 +29,7 @@ type guidedSetupAppliedReport struct {
 	Error       *guidedSetupError  `json:"error,omitempty"`
 	confirmed   map[string]string
 	ready       int
+	deferPage   bool
 }
 
 type guidedSetupAppliedExtensionNotice struct {
@@ -63,6 +65,9 @@ func (p guidedSetupExtensionProgress) withheld(row guidedExtensionRow) (guidedSe
 }
 
 func (p *guidedSetupExtensionProgress) settle(row guidedExtensionRow, outcome guidedSetupProductOutcome) (any, string, error) {
+	if outcome.notice != nil {
+		return *outcome.notice, outcome.notice.Status, nil
+	}
 	if failure := outcome.failure; failure != nil {
 		status := "failed"
 		if failure.Status == 130 {
@@ -143,11 +148,17 @@ func collectGuidedSetupApplied(plan install.GuidedSetupHooks, extensions guidedE
 		}
 		report.Extensions = append(report.Extensions, projected)
 		if write != nil {
-			if err := write(row.product, status, "", outcome); err != nil {
+			reason := ""
+			if outcome.notice != nil {
+				reason = outcome.notice.Reason
+			}
+			if err := write(row.product, status, reason, outcome); err != nil {
 				return guidedSetupAppliedReport{}, 0, err
 			}
 		}
 		switch status {
+		case "unpublished", "deferred":
+			report.deferPage = true
 		case "installed", "current":
 			report.ready++
 			if version, ok := outcome.payload.get("version").(string); status == "installed" && ok {

@@ -175,6 +175,13 @@ The version-2 plan has exactly `version: 2`, `installed` (the legacy plan), `mis
 `channel: "alpha"`. For `page` only, `replace` binds the verified `colab` version in `previous`
 and its `alpha` or `stable` channel. After publication, `resume` binds the same fields
 and the installed Page version. Both actions require the same approval as installation.
+Before the first Page release on the requested channel, a missing channel pointer gives
+`page` a nonselectable `unpublished` row with a message and no target version. It retains
+the requested action, channel and any predecessor version through approval and apply.
+It needs no consent or retry during this invocation and is reported once with no failure.
+The next upgrade checks the channel again. Network errors, an unreadable index, a missing
+record or signature and a previously verified channel disappearing remain failures.
+
 Failed previews carry `message`. Provider rows identify `provider`, `status`,
 Boolean `selected` and exact supported `hint`; pending rows include skill names/paths and hook
 paths, stable launcher, input/output hashes, event scope and usage choice. Settings bodies are

@@ -148,6 +148,17 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 		result, err = install.InstallPublishedExtension(ctx, name, prefix, selected, channel, Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
 	}
 	if err != nil {
+		if name == "page" && !repair && !local && !inv.has("to") && errors.Is(err, release.ErrNativePointerMissing) && install.ReadExtensionInstallation(prefix, name, Version).Missing {
+			if inv.json {
+				err = output.EncodeJSON(stdout, orderedDocument{{"extension", "page"}, {"installed", false}, {"changed", false}, {"status", "unpublished"}, {"message", pagesUnpublished}}, "")
+			} else {
+				err = clistyle.WriteHint(stdout, outputTerminal(stdout), pagesUnpublished)
+			}
+			if err != nil {
+				return fail("EXTENSION_INSTALL_FAILED", err.Error(), 1)
+			}
+			return 0
+		}
 		return publish(stdout, stderr, extensionInstallFailure(code, result, err, repair), inv.json)
 	}
 	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version,

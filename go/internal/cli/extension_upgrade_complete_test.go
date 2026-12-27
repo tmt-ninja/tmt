@@ -111,6 +111,22 @@ func TestPageReplacementScope(t *testing.T) {
 	if !validCompleteMissingRow(offer) || offer["channel"] != "stable" || offer["version"] != "2.0.0" {
 		t.Fatalf("stable offer %+v", offer)
 	}
+	for _, cause := range []error{context.DeadlineExceeded, errors.New(release.ErrNativePointerMissing.Error())} {
+		failed := pageReplacementOffer(t.Context(), old, install.ExtensionInstallation{Missing: true}, func(context.Context, string, release.NativeChannel) (string, error) { return "", cause })
+		if failed["status"] != "failed" || failed["message"] != cause.Error() {
+			t.Errorf("masked lookup failure: %v", failed)
+		}
+	}
+	waiting := pageReplacementOffer(t.Context(), old, install.ExtensionInstallation{Missing: true}, func(context.Context, string, release.NativeChannel) (string, error) {
+		return "", release.ErrNativePointerMissing
+	})
+	if waiting["channel"] != "stable" || !validCompleteMissingRow(waiting) {
+		t.Fatalf("stable channel lost: %v", waiting)
+	}
+	waiting["selected"] = true
+	if validCompleteMissingRow(waiting) {
+		t.Fatal("unpublished release selected")
+	}
 	p := &completeExtensionUpgradePlan{installed: &extensionUpgradePlan{}, missing: []map[string]any{offer}}
 	for key, value := range map[string]string{"previous": "1.0.1", "channel": "alpha", "action": "resume"} {
 		changed := p.withDefaults(true)
@@ -224,6 +240,18 @@ func TestPageReplacement(t *testing.T) {
 			if scenario == "pinned" {
 				plan("pinned")
 				return
+			}
+			if scenario == "ordinary" {
+				saved := snapshotInstallFixture(t, world)
+				waiting := prepareCompleteExtensionProducts(t.Context(), root, prefix, false, nil, func(_ context.Context, product string, _ release.NativeChannel) (string, error) {
+					if product == "page" {
+						return "", release.ErrNativePointerMissing
+					}
+					return next, nil
+				})
+				if waiting.missing[0]["status"] != "unpublished" || !reflect.DeepEqual(snapshotInstallFixture(t, world), saved) {
+					t.Fatal("publication gap changed the predecessor or skills")
+				}
 			}
 			p := plan("replace")
 			calls := 0
@@ -1388,5 +1416,126 @@ func (b *downloadBarrier) arrive() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		b.t.Errorf("only %d of %d downloads started", b.arrived, b.want)
+	}
+}
+
+func TestPagePublicationGap(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("requires ordinary installation")
+	}
+	for _, predecessor := range []bool{true, false} {
+		t.Run(fmt.Sprintf("colab=%t", predecessor), func(t *testing.T) {
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := installProviderFixture(t, world)
+			env["TMT_HOME"] = filepath.Join(env["HOME"], "core")
+			env["TMT_GO_HOME"] = env["TMT_HOME"]
+			for k, v := range env {
+				t.Setenv(k, v)
+			}
+			root, prefix := home.Root{Dir: env["TMT_HOME"]}, env["PREFIX"]
+			const current = "1.2.3-alpha.4"
+			for _, product := range []string{"remote", "ops", "digest"} {
+				writeExtensionPlanRelease(t, prefix, product, "tmt-"+product, current, []byte(product))
+			}
+			if predecessor {
+				writeExtensionPlanRelease(t, prefix, "colab", "tmt-colab", "", []byte("old"))
+			}
+			before := snapshotInstallFixture(t, prefix)
+			missing := func(context.Context, string, release.NativeChannel) (string, error) {
+				return "", fmt.Errorf("lookup: %w", release.ErrNativePointerMissing)
+			}
+			check := func(text string) bool {
+				return strings.Count(text, "Pages is not available yet") == 1 && strings.Contains(text, "Colab stays") == predecessor
+			}
+			checked := readExtensionListing(t.Context(), prefix, "", filepath.Join(prefix, "bin"), "", func(ctx context.Context, product string, ch release.NativeChannel) (string, error) {
+				if product == "page" {
+					return missing(ctx, product, ch)
+				}
+				return current, nil
+			}, nil)
+			if !slices.ContainsFunc(checked.Extensions, func(row extensionListRow) bool {
+				return row.Update == "unpublished" && (row.Name == "colab" && predecessor || row.Name == "page" && !predecessor)
+			}) {
+				t.Errorf("checked listing: %+v", checked.Extensions)
+			}
+			if predecessor {
+				list := readExtensionListing(t.Context(), prefix, "", filepath.Join(prefix, "bin"), "", nil, nil)
+				var out bytes.Buffer
+				if err := list.Human(&out); err != nil || !strings.Contains(out.String(), "colab") || !slices.ContainsFunc(list.Extensions, func(row extensionListRow) bool {
+					return row.Name == "colab" && row.Installed && row.Status == "" && row.onPath && *row.Version == current
+				}) {
+					t.Errorf("listing: %v %s", err, out.String())
+				}
+			}
+			t.Run("upgrade", func(t *testing.T) {
+				p := prepareCompleteExtensionProducts(t.Context(), root, prefix, false, nil, missing)
+				wire, err := encodeCompleteExtensionUpgradePlan(p)
+				approved := decodeCompleteExtensionUpgradePlan(wire)
+				if err != nil || approved == nil || !approved.sameScope(prepareCompleteExtensionProducts(t.Context(), root, prefix, false, approved, nil)) || completeUpgradeHasActions(approved.withDefaults(true)) {
+					t.Fatalf("invalid wait plan %s %v", wire, err)
+				}
+				var out bytes.Buffer
+				if ok, err := reviewUpgradeOffers(upgradeTerminal{}, &out, approved, true); !ok || err != nil || out.Len() != 0 {
+					t.Errorf("offered unavailable page: %q", out.String())
+				}
+				r := upgradeReport{launcher: "tmt"}
+				r.recordCompleteUpgrade(completeUpgradeWithoutConsent(approved))
+				r.readGuidance(t.Context(), prefix)
+				for _, asJSON := range []bool{false, true} {
+					out.Reset()
+					if code := r.publish(&out, &out, asJSON); code != 0 || !check(out.String()) || strings.Contains(out.String(), "install-page") || strings.Contains(out.String(), "failed") || asJSON && !json.Valid(out.Bytes()) {
+						t.Errorf("upgrade exit %d: %s", code, out.String())
+					}
+				}
+				applied, err := (application{}).applyCompleteExtensionUpgradePlan(t.Context(), root, env["HOME"], prefix, approved, nil)
+				data, _ := json.Marshal(applied)
+				if _, ok := parseCompleteExtensionChildResult(data, 0, approved); err != nil || !ok || applied.exitStatus() != 0 || !check(string(data)) {
+					t.Errorf("apply %s %v", data, err)
+				}
+			})
+			t.Run("setup", func(t *testing.T) {
+				app := application{extensionLatest: missing, extensionAcquire: func(context.Context, string, release.NativeChannel, string, string, func(release.NativeProgress), release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+					return release.NativeReleaseEvidence{}, release.ErrNativePointerMissing
+				}}
+				if !predecessor {
+					var output bytes.Buffer
+					ui := missingExtensionOfferUI{stdout: &output}
+					offer, failure := ui.prepareMissingExtensionOffer(t.Context(), "page", []string{"page"}, "fixture", func(context.Context, string, string) (release.NativeExtensionPreview, error) {
+						return release.NativeExtensionPreview{}, release.ErrNativePointerMissing
+					}, nil)
+					if failure != nil || offer.accepted || !check(output.String()) {
+						t.Errorf("missing command %v %s", failure, output.String())
+					}
+					for _, asJSON := range []bool{false, true} {
+						var direct bytes.Buffer
+						inv := invocation{operands: []string{"page"}, options: map[string]string{"prefix": prefix, "yes": ""}, json: asJSON}
+						if code := app.runExtensionInstall(t.Context(), inv, &direct, &direct); code != 0 || !check(direct.String()) || asJSON && !json.Valid(direct.Bytes()) {
+							t.Errorf("direct install %d: %s", code, direct.String())
+						}
+					}
+				}
+				outcome := app.applyGuidedExtensionProduct(t.Context(), root, env["HOME"], prefix, "page", nil)
+				plan := guidedExtensionPlan{{product: "remote", selected: true}, {product: "page", selected: true}}
+				var out bytes.Buffer
+				report, code, err := collectGuidedSetupApplied(install.GuidedSetupHooks{}, plan, guidedSetupAgentOutcome{}, nil, func(product string) guidedSetupProductOutcome {
+					if product == "remote" {
+						return guidedSetupProductOutcome{payload: guidedSetupOutcomePayload(product, false, "current")}
+					}
+					return outcome
+				}, func(product, status, reason string, o guidedSetupProductOutcome) error {
+					return writeGuidedProductResult(&out, outputTerminal(&out), product, status, reason, o)
+				})
+				data, _ := json.Marshal(report)
+				if err != nil || code != 0 || report.Error != nil || report.ready != 1 || !check(string(data)) || !check(out.String()) {
+					t.Errorf("setup %d %s %s %v", code, out.String(), data, err)
+				}
+			})
+			if after := snapshotInstallFixture(t, prefix); !reflect.DeepEqual(before, after) {
+				t.Error("installation changed before publication")
+			}
+		})
 	}
 }

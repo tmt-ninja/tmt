@@ -196,6 +196,11 @@ func addUpgradePreviewRow(table *clistyle.Table, product string, target extensio
 }
 
 func reviewUpgradeOffers(screen upgradeTerminal, out io.Writer, plan *completeExtensionUpgradePlan, yes bool) (bool, error) {
+	// Keep non-actionable notices out of the picker. The row maps stay shared
+	// so selection changes still reach the approved plan.
+	visible := *plan
+	visible.missing = slices.DeleteFunc(slices.Clone(plan.missing), func(row map[string]any) bool { return row["status"] == "unpublished" })
+	plan = &visible
 	labels := make([]string, 0, len(plan.missing)+len(plan.providers))
 	for _, row := range plan.missing {
 		label := fmt.Sprintf("%s: %s %s (bundled skills included)", row["product"], row["action"], upgradeScopeText(row, "version", "unknown"))
