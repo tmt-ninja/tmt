@@ -41,7 +41,8 @@ timeout. The holder runs the host-health gate, keeping its place and asking agai
 while the host is busy, looks for other browsers right before the command, and
 keeps the slot closed while anything its run started is still alive. For such a
 browser or leftover it waits up to 5 minutes in its place before it is refused, so
-a short browser run outside the line does not empty the line.
+a short browser run outside the line does not empty the line. A live window, whose
+profile is below ~/.tmt-live-ui, stands open for hours and does not count.
 While it waits at that gate no heavy place is given out, only the quick one: the
 running jobs end, the host calms down, the browser runs, and the line goes on in its
 order.
@@ -99,6 +100,8 @@ BROWSER = re.compile(
     r"|--user-data-dir=\S*playwright_\w*dev_profile"
     r"|^(\S*/)?(chrome-headless-shell|headless_shell)( |$)"
 )
+# The profiles of the live windows that people keep open (extensions/tmt-colab/scripts/live-ui.mjs, #9611).
+LIVE_PROFILES = os.path.expanduser("~/.tmt-live-ui")
 RUNNER = re.compile(r"((playwright(-core)?|@playwright/test)/cli\.js|(^|/)playwright) test( |$)")
 DOORS = ("tmt-remote", "tmt-page")
 BENCHMARK = re.compile(r"/bb\d+-")
@@ -327,6 +330,21 @@ def own_line(rows):
     return line
 
 
+def live_window(command):
+    """Whether every profile that the command names is a folder below LIVE_PROFILES, written plainly."""
+    flag = "--user-data-dir="
+    profiles = [word[len(flag):] for word in command.split() if word.startswith(flag)]
+    return bool(profiles) and all(
+        path.startswith(LIVE_PROFILES + "/") and path == os.path.normpath(path) for path in profiles
+    )
+
+
+def live_windows(rows):
+    """The live windows and their helpers, which name no profile: Chromium starts them itself, with --type."""
+    windows = {pid for pid, _, _, command in rows if live_window(command)}
+    return windows | {pid for pid, ppid, _, command in rows if ppid in windows and " --type=" in command}
+
+
 def is_browser(command):
     program = os.path.basename(command.split(" ", 1)[0])
     if NOT_BROWSERS.match(program):
@@ -400,6 +418,7 @@ def leftovers(run):
     skip = own_line(rows)
     inherited = marked(run["token"])
     before = run.get("before", {})
+    live = live_windows(rows)
     found = {}
     for pid, _, group, command in rows:
         if pid in skip:
@@ -411,7 +430,7 @@ def leftovers(run):
             and before.get(str(pid)) != born(pid)
         )
         # macOS hides a system binary's environment, so its process group is checked too.
-        if door or is_browser(command) or pid in inherited or group == run.get("group"):
+        if door or (is_browser(command) and pid not in live) or pid in inherited or group == run.get("group"):
             found[pid] = command
     return found
 
@@ -588,7 +607,7 @@ def clear_previous(root):
 def no_other_browser():
     """The processes right before a run, none of them a browser."""
     rows = processes()
-    mine = own_line(rows)
+    mine = own_line(rows) | live_windows(rows)
     others = {pid: cmd for pid, _, _, cmd in rows if pid not in mine and is_browser(cmd)}
     if others:
         raise StillRunning(f"another browser is running:\n{describe(others)}")
