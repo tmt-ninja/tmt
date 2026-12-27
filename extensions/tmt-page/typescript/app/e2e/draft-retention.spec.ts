@@ -97,21 +97,52 @@ test('a confirmed annotation waits for its admitted projection before opening th
   await select(page);
   const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
   const input = annotation.getByRole('combobox', { name: 'Message', exact: true });
-  await input.fill('Recorded before the live view arrives.');
+  const body = 'Recorded before the live view arrives.';
+  await input.fill(body);
+  // The words are on the screen in every frame from the send to the thread (#9713).
+  await page.evaluate((body) => {
+    const seen = { shown: 0, gone: 0, stop: false };
+    Object.assign(window, { sentWords: seen });
+    const look = () => {
+      const drawn = [...document.querySelectorAll<HTMLElement>('.comment-body')].some(
+        (node) => node.textContent?.includes(body) && node.checkVisibility(),
+      );
+      if (drawn) seen.shown++;
+      else if (seen.shown) seen.gone++;
+      if (!seen.stop) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  }, body);
   await input.press('Enter');
-  await expect(annotation).toHaveCount(0);
+  await expect.poll(async () => (await call(page, 'discussionProof')).length).toBe(1);
+  await expect(annotation.locator('.comment-body')).toHaveText(body);
+  // The sent comment stands where its thread will, so no line says that the discussion loads.
   await expect(
     commentsRegion(page).getByRole('status').filter({ hasText: text.discussionPending }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(discussionThread(page)).toHaveCount(0);
   const [record] = await call(page, 'discussionProof');
+  // What is typed meanwhile is the discussion's next message; Enter does not send it from here.
+  await input.fill('And one more thing.');
+  await input.press('Enter');
   await call(page, 'releaseQuestionView');
   const thread = discussionThread(page);
   await expect(thread.getByTestId('comment-entry')).toHaveCount(1);
-  await expect(thread.getByTestId('comment-entry')).toContainText(
-    'Recorded before the live view arrives.',
-  );
+  await expect(thread.getByTestId('comment-entry')).toContainText(body);
+  await expect(annotation).toHaveCount(0);
   await expect(thread).toHaveAttribute('data-thread-id', record.threadId);
+  await expect(thread.getByRole('combobox', { name: 'Message', exact: true })).toHaveText(
+    'And one more thing.',
+    { useInnerText: true },
+  );
+  expect((await call(page, 'discussionProof'))[0].comments).toHaveLength(1);
+  const words = await page.evaluate(() => {
+    const seen = (window as any).sentWords as { shown: number; gone: number; stop: boolean };
+    seen.stop = true;
+    return seen;
+  });
+  expect(words.shown).toBeGreaterThan(0);
+  expect(words.gone).toBe(0);
 });
 
 for (const colorScheme of ['light', 'dark'] as const) {

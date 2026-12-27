@@ -474,9 +474,12 @@ test('a verified answer before Ask completion releases its recorded draft, with 
       await expect(line).toHaveAttribute('aria-expanded', 'false');
       await expect(page.getByText('Sending…', { exact: true })).toHaveCount(0);
       await expect(page.getByText(/waiting for the verified view/)).toHaveCount(0);
+      // The line shows the answer before its comment is recorded.
+      await expect
+        .poll(async () => (await run(page, 'discussionProof'))[0]?.comments.length)
+        .toBe(change ? 2 : 1);
       const recorded = await run(page, 'discussionProof');
       expect(recorded).toHaveLength(1);
-      expect(recorded[0].comments).toHaveLength(change ? 2 : 1);
       expect((await run(page, 'proof')).sends).toHaveLength(change ? 1 : 0);
       await run(page, 'resumePrepare');
       await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(change ? 2 : 1);

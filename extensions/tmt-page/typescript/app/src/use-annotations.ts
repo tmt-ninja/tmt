@@ -91,6 +91,8 @@ export function useAnnotations({
   const recorded = useRef(new Set<string>());
   const annotationDiscussion = useRef<string>(undefined);
   const [annotationHandoff, setAnnotationHandoff] = useState<string>();
+  // The window whose comment is stored. It stays on the screen until its discussion can be drawn.
+  const [leaving, setLeaving] = useState<Annotation>();
   const annotationRef = useRef(annotation);
   annotationRef.current = annotation;
   const popover = useRef<HTMLElement>(null);
@@ -407,6 +409,7 @@ export function useAnnotations({
     const id = `${ref.writer}:${ref.id}`;
     annotationDiscussion.current = id;
     setAnnotationHandoff(id);
+    setLeaving(value);
     selectThread(ref, false, false);
   }
   /** A plain content press closes a discussion opened by a new annotation, while a drag keeps it. */
@@ -475,6 +478,7 @@ export function useAnnotations({
     continueAnnotation,
     annotationHandoff,
     setAnnotationHandoff,
+    leaving: annotationHandoff === undefined ? undefined : leaving,
   };
 }
 
