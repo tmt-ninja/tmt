@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"math"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
@@ -16,8 +15,13 @@ const (
 	limit       = sharepage.HostedLimit
 	keptChanges = 200
 	// mostGone is how many old versions one step removes at most. The next steps
-	// and the daily expiry remove the rest, so that every step stays affordable.
+	// and Clean remove the rest, so that every step stays affordable.
 	mostGone = 64
+	// mostHeld is the most that the earlier versions take until Clean has run. A
+	// version that has no room below it is not kept.
+	mostHeld = 2 * colabpage.VersionBytes
+	// cleaned is how many rows one step of the cleanup removes at most.
+	cleaned = 512
 )
 
 var ErrCapacity = errors.New("COLAB_CAPACITY")
@@ -63,7 +67,7 @@ func (s *Store) Know(ctx context.Context, p *colabpage.Page, writer, device, gue
 }
 
 func (s *Store) Save(ctx context.Context, p *colabpage.Page, steps []*colabpage.Step) error {
-	rev, left := p.Revision, p.Left
+	rev, left, over := p.Revision, p.Left, false
 	err := s.run(ctx, p, func(t *tx) error {
 		for _, step := range steps {
 			if step.Change.Revision != rev+1 {
@@ -86,7 +90,7 @@ func (s *Store) Save(ctx context.Context, p *colabpage.Page, steps []*colabpage.
 				}
 			}
 			t.rows(step)
-			t.keepVersions(step)
+			over = t.keepVersions(step) || over
 			if err := t.measure(); err != nil {
 				return err
 			}
@@ -101,7 +105,7 @@ func (s *Store) Save(ctx context.Context, p *colabpage.Page, steps []*colabpage.
 		return nil
 	})
 	if err == nil {
-		p.Revision, p.Left = rev, left
+		p.Revision, p.Left, s.over = rev, left, over
 	}
 	return err
 }
@@ -130,10 +134,11 @@ func (t *tx) rows(step *colabpage.Step) {
 }
 
 // keepVersions stores a step's versions and removes the oldest that are too many.
-// The page has the sum of their sizes, so that no edit reads them all.
-func (t *tx) keepVersions(step *colabpage.Step) {
+// The page has the sum of their sizes, so that no edit reads them all. over tells
+// that too many are left.
+func (t *tx) keepVersions(step *colabpage.Step) (over bool) {
 	if len(step.Versions) == 0 {
-		return
+		return false
 	}
 	bytes, before := 0, 0
 	for _, r := range t.query("SELECT version_bytes FROM page") {
@@ -142,6 +147,9 @@ func (t *tx) keepVersions(step *colabpage.Step) {
 	before = bytes
 	c := step.Change
 	for _, v := range step.Versions {
+		if bytes+len(v.Value) > mostHeld {
+			continue
+		}
 		v.Revision, v.At = c.Revision, c.At
 		bytes += len(v.Value) * len(t.query("INSERT INTO versions SELECT ?1,?2,?3,?4,?5,?6 WHERE ?4='' OR NOT EXISTS(SELECT 1 FROM versions WHERE id=?1 AND person=?4 AND at>?3-?7) RETURNING 1", v.ID, v.Revision, v.At, v.Person, len(v.Value), t.encode(v), colabpage.TypingVersion))
 	}
@@ -149,6 +157,7 @@ func (t *tx) keepVersions(step *colabpage.Step) {
 	if bytes != before {
 		t.query("UPDATE page SET version_bytes=?", bytes)
 	}
+	return bytes > colabpage.VersionBytes
 }
 
 // fit removes the oldest versions, but only so many, and returns what is left.
@@ -246,19 +255,46 @@ func (s *Store) versions(ctx context.Context, p *colabpage.Page, now uint64, suf
 	return
 }
 
+// Expire removes all that is due.
 func (s *Store) Expire(ctx context.Context, now uint64) error {
-	return s.owner(ctx, nil, func(t *tx) error {
+	for {
+		if more, err := s.Clean(ctx, now); err != nil || !more {
+			return err
+		}
+	}
+}
+
+// Clean is one bounded step of Expire. more tells that there may be more to do.
+func (s *Store) Clean(ctx context.Context, now uint64) (more bool, err error) {
+	err = s.owner(ctx, nil, func(t *tx) error {
 		if !t.exists() {
 			return nil
 		}
-		t.query("DELETE FROM trash WHERE until>0 AND until<?", now)
-		t.query("UPDATE page SET version_bytes=version_bytes-(SELECT coalesce(sum(size),0) FROM versions WHERE at<?)", int64(now)-colabpage.KeptFor)
-		t.query("DELETE FROM versions WHERE at<?", int64(now)-colabpage.KeptFor)
-		for _, r := range t.query("SELECT version_bytes FROM page") {
-			t.query("UPDATE page SET version_bytes=?", t.fit(int(t.number(r[0])), math.MaxInt))
+		left, old := cleaned, int64(now)-colabpage.KeptFor
+		gone := func(q string, before int64) (bytes int) {
+			for _, r := range t.query(q, before, left) {
+				left--
+				bytes += int(t.number(r[0]))
+			}
+			return
 		}
-		t.query("DELETE FROM changes WHERE at<?", int64(now)-colabpage.KeptFor)
-		t.query("DELETE FROM writers WHERE at<?", int64(now)-colabpage.WriterKeptFor)
+		gone("DELETE FROM trash WHERE id IN (SELECT id FROM trash WHERE until>0 AND until<? LIMIT ?) RETURNING 0", int64(now))
+		gone("DELETE FROM changes WHERE revision IN (SELECT revision FROM changes WHERE at<? LIMIT ?) RETURNING 0", old)
+		gone("DELETE FROM writers WHERE id IN (SELECT id FROM writers WHERE at<? LIMIT ?) RETURNING 0", int64(now)-colabpage.WriterKeptFor)
+		bytes := gone("DELETE FROM versions WHERE (id,revision) IN (SELECT id,revision FROM versions WHERE at<? ORDER BY at LIMIT ?) RETURNING size", old)
+		for _, r := range t.query("SELECT version_bytes FROM page") {
+			before := int(t.number(r[0]))
+			after := t.fit(before-bytes, left)
+			if after != before {
+				t.query("UPDATE page SET version_bytes=?", after)
+			}
+			more = left == 0 || after > colabpage.VersionBytes
+		}
 		return nil
 	})
+	return more && err == nil, err
 }
+
+// Over tells that a step left more earlier versions than a page aims to keep, so
+// that Clean should run soon.
+func (s *Store) Over() bool { return s.over }

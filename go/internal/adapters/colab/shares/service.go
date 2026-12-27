@@ -447,3 +447,9 @@ func (w Workspace) Freeze(ctx context.Context, p Page) (uint64, error) {
 func (w Workspace) Drop(ctx context.Context, p Page) error {
 	return notNow(w.tell(ctx, http.MethodDelete, "pages/"+p.Remote, nil))
 }
+
+// Retire sees to it that a page which is not in the service never comes there.
+// The service refuses that for one that came, whether it is frozen or not.
+func (w Workspace) Retire(ctx context.Context, p Page) error {
+	return notNow(w.tell(ctx, http.MethodDelete, "pages/"+p.Remote+"/stage", nil))
+}

@@ -12,7 +12,7 @@ import { access, key, local, person, sha, signedIn, stage } from './local.mjs';
 const dir = mkdtempSync(join(tmpdir(), 'colab-rows-'));
 const owner = key(),
   admin = access(owner);
-const server = await local(dir, process.argv[2], owner);
+let server = await local(dir, process.argv[2], owner);
 const blocks = 600,
   edits = 120;
 
@@ -86,12 +86,37 @@ async function large() {
   await edit(ids.slice(0, 256).map((id) => typed(id, 10)));
   const now = await count();
   tab.socket.close();
-  assert.equal(now.held, before.held + 256 - 64);
+  assert.ok(now.held <= before.held + 256 - 64);
   assert.equal(now.bytes, now.sum);
   const written = now.writes - before.writes;
   console.log(JSON.stringify({ large: 256, read: now.reads - before.reads, written }));
   // What a change is granted at the least, see limits.mjs.
   assert.ok(written <= 1280, 'the largest change writes ' + written + ' rows');
+}
+
+// Far too many versions: one edit starts the cleanup, which goes on by itself
+// after a failure and a restart.
+async function cleanup() {
+  const { path, ids, tab, edit } = await publish();
+  await edit([typed(ids[0])]);
+  const fill = { ...admin, 'X-Trial-Fill': '120000', 'X-Trial-Size': '101' };
+  await ask(path, 'GET', { ...fill, 'X-Trial-Block': ids[0] });
+  await server.ask(path, 'GET', { ...admin, 'X-Trial-Fill': 'cut' });
+  await edit([typed(ids[1])]);
+  tab.socket.close();
+  const count = () => ask(path, 'GET', { ...admin, 'X-Trial-Fill': '0' });
+  assert.ok((await count()).bytes > 8 << 20);
+  await server.stop();
+  server = await local(dir, process.argv[2], owner);
+  const until = Date.now() + 30000;
+  let now = await count();
+  while (now.bytes > 8 << 20) {
+    assert.ok(Date.now() < until, 'the cleanup stopped at ' + now.bytes);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    now = await count();
+  }
+  assert.equal(now.bytes, now.sum);
+  assert.ok(now.bytes > (8 << 20) - 512 * 101, 'too much was removed');
 }
 
 // A page of the layout before this one, with a comment and a file.
@@ -173,6 +198,7 @@ try {
   assert.ok(long <= short + 20, 'a block with a history reads ' + long + ' rows');
   await large();
   await earlier();
+  await cleanup();
 } finally {
   await server.stop();
   rmSync(dir, { recursive: true, force: true });

@@ -132,6 +132,7 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /owner/pages`                             | `{version:1, pages:[{page, title, addresses:[{id, edit, kind, name, made}]}]}`, the open addresses only. A page without any is there too |
 | `POST /owner/pages/<page ID>/stage`            | `{receipt}` notes a page that will come, and answers as `state` does. Again it changes nothing                                           |
+| `DELETE /owner/pages/<page ID>/stage`          | Retires an ID that was never published. 409 `SHARE_OPEN` once the page came, also when it is frozen. Again it changes nothing            |
 | `POST /owner/pages/<page ID>`                  | Publishes a page of blocks, below                                                                                                        |
 | `GET /owner/pages/<page ID>`                   | `{meta, blocks, threads, replies, revision, files:[{id, name, bytes, sha256}]}`                                                          |
 | `GET /owner/pages/<page ID>/state`             | `{state, receipt, revision}`, also of a page that is not there                                                                           |
@@ -201,7 +202,7 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
   person asks again.
 - After a 503 `COLAB_SHARE_UNREACHABLE` it is not known what the service did, and `share.read` tells what is so here. Every request can be made again,
   and a `share.start` that was cut off goes on with the same page there, or begins anew if that one was taken back. `share.stop` undoes it. A page that came through after all is shared: people may have written in it, so it is only
-  deleted after it came home. An ID is taken back while no page is there, which the service checks in the same step. Any other start makes a new page ID and a new address.
+  deleted after it came home. An ID is only retired while its page never came, which the service checks in the same step. Any other start makes a new page ID and a new address.
 
 ## A hosted service
 

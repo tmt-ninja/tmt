@@ -416,40 +416,55 @@ func stillStarting(t *testing.T, service *ownerline.Carrier, asked []string) {
 }
 
 // The page arrives after the service said that it is not there, and before it is
-// told never to take it.
+// told never to take it. It may be on its way home by then.
 func TestAPageThatArrivesLateIsNotDeletedUnread(t *testing.T) {
 	for name, fresh := range map[string]func(*testing.T) *ownerline.Carrier{"Native": native, "Hosted": ownerline.Hosted} {
-		t.Run(name, func(t *testing.T) {
-			service := fresh(t)
-			f, _ := withFiles(t)
-			line := &cutLine{t: t, service: service}
-			between := httptest.NewServer(line)
-			t.Cleanup(between.Close)
-			_, err := shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error {
-				err := w.Add(shares.Workspace{Name: "home", Address: between.URL, Key: service.Key})
-				w.List[0].Hosted, w.List[0].Access, w.List[0].Registration = service.Hosted, service.Access, service.Registration
-				return err
-			})
+		for _, frozen := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/frozen=%t", name, frozen), func(t *testing.T) { arrivesLate(t, fresh(t), frozen) })
+		}
+	}
+}
+
+func arrivesLate(t *testing.T, service *ownerline.Carrier, frozen bool) {
+	f, _ := withFiles(t)
+	line := &cutLine{t: t, service: service}
+	between := httptest.NewServer(line)
+	t.Cleanup(between.Close)
+	_, err := shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error {
+		err := w.Add(shares.Workspace{Name: "home", Address: between.URL, Key: service.Key})
+		w.List[0].Hosted, w.List[0].Access, w.List[0].Registration = service.Hosted, service.Access, service.Registration
+		return err
+	})
+	must(t, err)
+	first, err := service.FirstAddress()
+	must(t, err)
+	p := shares.Page{ID: id(1), Workspace: "home", Remote: colabmodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{first}, By: first.Name}
+	must(t, f.keep(t.Context(), p))
+	f.owner.Away.Set(id(1), true)
+	sent := shares.Text{Title: "Plan", Blocks: f.blocks(t)}
+	line.after, line.heard = 1, func() {
+		must(t, service.Publish(t.Context(), p, sent, nil))
+		agent := ownerline.OpenAgent(t, service.Workspace, p)
+		edit := object{"ops": []any{object{"op": "insert", "id": id(2000), "type": "paragraph", "text": "Written there."}}}
+		if ok, raw := ownerline.Tool(t, service.Workspace, p, agent, "edit_blocks", edit); !ok {
+			t.Error(raw)
+		}
+		if ok, raw := ownerline.Tool(t, service.Workspace, p, agent, "comment", object{"block": id(typedBlock), "body": "Said there."}); !ok {
+			t.Error(raw)
+		}
+		if frozen {
+			_, err := service.Freeze(t.Context(), p)
 			must(t, err)
-			first, err := service.FirstAddress()
-			must(t, err)
-			p := shares.Page{ID: id(1), Workspace: "home", Remote: colabmodel.NewGeneratedID(), State: shares.Starting, Addresses: []shares.Address{first}, By: first.Name}
-			must(t, f.keep(t.Context(), p))
-			f.owner.Away.Set(id(1), true)
-			sent := shares.Text{Title: "Plan", Blocks: f.blocks(t)}
-			line.after, line.heard = 1, func() {
-				must(t, service.Publish(t.Context(), p, sent, nil))
-				edit := object{"ops": []any{object{"op": "insert", "id": id(2000), "type": "paragraph", "text": "Written there."}}}
-				if ok, raw := ownerline.Tool(t, service.Workspace, p, ownerline.OpenAgent(t, service.Workspace, p), "edit_blocks", edit); !ok {
-					t.Error(raw)
-				}
-			}
-			if _, err := f.applySharing(t.Context(), "share.stop", id(1), []byte(`{}`)); err != nil {
-				t.Fatal(err)
-			}
-			if b := f.blocks(t)[id(2000)]; b == nil || text(b) != "Written there." {
-				t.Fatal("it did not come home")
-			}
-		})
+		}
+	}
+	if _, err := f.applySharing(t.Context(), "share.stop", id(1), []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	texts := []string{}
+	for _, b := range f.blocks(t) {
+		texts = append(texts, text(b))
+	}
+	if !slices.Contains(texts, "Written there.") || !slices.ContainsFunc(texts, func(s string) bool { return strings.HasSuffix(s, ": Said there.") }) {
+		t.Fatalf("not all came home: %q", texts)
 	}
 }

@@ -503,13 +503,13 @@ func takenBack(ctx context.Context, w shares.Workspace, p shares.Page) (there bo
 	if err != nil || at.State == "live" || at.State == "frozen" {
 		return err == nil, err
 	}
-	if err = w.Drop(ctx, p); stillOpen(err) {
+	if err = w.Retire(ctx, p); stillOpen(err) {
 		return true, nil
 	}
 	return false, err
 }
 
-// stillOpen reports that a service did not delete a page that people can change.
+// stillOpen reports that a service did not delete a page because it is there.
 func stillOpen(err error) bool {
 	var refused *shares.Refused
 	return errors.As(err, &refused) && refused.Code == "SHARE_OPEN"
@@ -731,7 +731,7 @@ func (s *Server) giveUpShared(ctx context.Context, id string, confirmed bool) (e
 	}
 	// Taken out, it cannot come there later either.
 	if err == nil {
-		if gone := w.Drop(ctx, p); gone == nil {
+		if gone := w.Retire(ctx, p); gone == nil {
 			return true, s.back(ctx, id)
 		} else if stillOpen(gone) {
 			return false, errStillThere // it came there just now

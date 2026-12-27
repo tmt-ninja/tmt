@@ -136,7 +136,7 @@ export class Bridge {
   perform(page, op, input) {
     const call = program();
     const conflict = { status: 409, body: '{"code":"SHARE_EXISTS"}' };
-    if (op === 'remove') {
+    if (op === 'remove' || op === 'retire') {
       const result = call(this, page, op, input);
       if (result.status !== 204) return result;
       this.storage.kv.delete('sharedBy');

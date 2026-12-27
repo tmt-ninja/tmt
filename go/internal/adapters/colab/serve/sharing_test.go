@@ -106,6 +106,9 @@ func (h *fakeShare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case h.pages[parts[1]] == nil:
 		w.WriteHeader(404)
 		answer(object{"code": "NOT_FOUND"})
+	case what == "DELETE pages" && len(parts) == 3 && parts[2] == "stage":
+		w.WriteHeader(409)
+		answer(object{"code": "SHARE_OPEN"})
 	case what == "DELETE pages" && len(parts) == 3:
 		delete(h.open, parts[1])
 		w.WriteHeader(204)

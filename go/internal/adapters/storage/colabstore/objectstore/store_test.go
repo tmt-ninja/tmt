@@ -278,6 +278,73 @@ func TestOneChangeRemovesOnlySoManyVersions(t *testing.T) {
 	}
 }
 
+// Large changes one after the other stay below the most, and the cleanup comes to
+// its end in bounded steps, wherever one is cut.
+func TestTheCleanupGoesOnUntilItIsDone(t *testing.T) {
+	ctx, f := t.Context(), fixture(t)
+	s := f.Store.(*Store)
+	if err := s.Create(ctx, s.id, 1, map[string][]byte{"meta": []byte("{}")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	l := s.db.(*local)
+	if _, err := l.db.Exec("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<80000) INSERT INTO versions SELECT 'block-'||(i%60),i,i,'',104,'{}' FROM c; UPDATE page SET version_bytes=80000*104"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Load(ctx, s.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := func() (n, bytes int) {
+		t.Helper()
+		var sum int
+		if err := l.db.QueryRow("SELECT count(*),sum(size),(SELECT version_bytes FROM page) FROM versions").Scan(&n, &sum, &bytes); err != nil || sum != bytes {
+			t.Fatal(sum, bytes, err)
+		}
+		return
+	}
+	most := 0
+	for n := range 20 {
+		step := &colabpage.Step{Change: colabpage.Change{Revision: p.Revision + 1, At: uint64(100000 + n)}}
+		for i := range 10 {
+			step.Versions = append(step.Versions, colabpage.Version{ID: fmt.Sprint("large-", i), Value: make([]byte, 100000)})
+		}
+		if err := s.Save(ctx, p, []*colabpage.Step{step}); err != nil || !s.Over() {
+			t.Fatal(n, err)
+		}
+		_, bytes := count()
+		most = max(most, bytes)
+	}
+	if most > mostHeld || most < mostHeld-200000 {
+		t.Fatal("the versions took", most)
+	}
+	steps := 0
+	for more := true; more; steps++ {
+		before, _ := count()
+		l.fail = 7 // between two removals
+		if _, err := s.Clean(ctx, 1); err == nil {
+			t.Fatal("the step was not cut")
+		}
+		if n, _ := count(); n != before {
+			t.Fatal("a cut step left something")
+		}
+		s = New(l, s.id)
+		if more, err = s.Clean(ctx, 1); err != nil {
+			t.Fatal(err)
+		}
+		if n, _ := count(); before-n > cleaned {
+			t.Fatal("one step removed", before-n)
+		}
+		if n, bytes := count(); !more && (bytes > colabpage.VersionBytes || bytes+100000 < colabpage.VersionBytes) {
+			t.Fatal(n, bytes)
+		} else if steps == 1000 {
+			t.Fatal("no end of the steps")
+		}
+	}
+	if steps < 100 {
+		t.Fatal("steps:", steps)
+	}
+}
+
 // Every turn reads the kept changes, so many small ones may not pile up.
 func TestSmallChangesDoNotPileUp(t *testing.T) {
 	ctx, f := t.Context(), fixture(t)

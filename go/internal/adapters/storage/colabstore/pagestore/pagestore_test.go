@@ -562,14 +562,14 @@ func TestSavesTogetherStandAlone(t *testing.T) {
 
 // Other tables need another version, and a way there once a store is in use.
 func TestAVersionMeansItsTables(t *testing.T) {
-	if got := fmt.Sprintf("%d %x", schemaVersion, sha256.Sum256([]byte(schema))); got != "3 6e189cdf12eb87441bd30160646905123ef08cb92e37bfdbc71745451790fdfc" {
+	if got := fmt.Sprintf("%d %x", schemaVersion, sha256.Sum256([]byte(schema))); got != "2 4364322949b1a047efa225cc878a3ed4a366e8177f3f734ca2ebf6db2606a6ff" {
 		t.Fatal("the tables changed without a new version, or this line was not updated with it:", got)
 	}
 }
 
 // The table of pictures belongs to the same version, and only boards.db has it.
 func TestOnlyTheBoardsHaveFiles(t *testing.T) {
-	if got := fmt.Sprintf("%d %x", schemaVersion, sha256.Sum256([]byte(filesSchema))); got != "3 fce04eacc1e38b4cdfc94a2eed37db9017d83d2e1ebf15392f63606b6789bcb9" {
+	if got := fmt.Sprintf("%d %x", schemaVersion, sha256.Sum256([]byte(filesSchema))); got != "2 fce04eacc1e38b4cdfc94a2eed37db9017d83d2e1ebf15392f63606b6789bcb9" {
 		t.Fatal("the table changed without a new version, or this line was not updated with it:", got)
 	}
 	root := newRoot(t)
@@ -599,7 +599,7 @@ func TestAStoreFromBeforeTheNamesGoesOn(t *testing.T) {
 		return sql
 	}
 	want := tables()
-	_, err := s.db.ExecContext(t.Context(), "DROP INDEX versions_person;ALTER TABLE trash DROP COLUMN who;ALTER TABLE versions DROP COLUMN who;PRAGMA user_version=1")
+	_, err := s.db.ExecContext(t.Context(), "ALTER TABLE trash DROP COLUMN who;ALTER TABLE versions DROP COLUMN who;PRAGMA user_version=1")
 	must(t, err)
 	must(t, s.Close())
 	s = openAt(t, root)

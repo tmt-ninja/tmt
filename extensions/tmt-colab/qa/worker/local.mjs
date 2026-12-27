@@ -105,13 +105,14 @@ export class Index extends LiveIndex{
  return super.fetch(req);
  }
 }
-let memory,boots=0,maxPiece=0,reads=0,writes=0,cutUpgrade=false;
+let memory,boots=0,maxPiece=0,reads=0,writes=0,cutUpgrade=false,cutCleanup=false;
 globalThis.Go=class extends globalThis.Go {
  run(instance){
  memory=instance.exports.mem;boots++;
  const ready=super.run(instance);
  const call=globalThis.colabTurn;
  globalThis.colabTurn=(db,page,op,input)=>{
+ if(op==="expire" && cutCleanup){cutCleanup=false;throw Error("cut")}
  if(op==="upgrade" && cutUpgrade){
  cutUpgrade=false;
  const query=db.query;
@@ -130,8 +131,8 @@ export class Page extends LivePage {
  super(ctx,env);
  if(env.FULL==="true")ctx.storage.kv.delete("balance");
  }
- async alarm(){
- await super.alarm();
+ async alarm(info){
+ await super.alarm(info);
  this.cleaned?.();
  }
  charge(db){reads+=db.read;writes+=db.written;super.charge(db)}
@@ -196,6 +197,11 @@ export class Page extends LivePage {
  sql.exec("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<5000) INSERT INTO changes SELECT revision+i,at,value FROM c,(SELECT * FROM changes ORDER BY revision DESC LIMIT 1); UPDATE page SET revision=revision+5000");
  // The storage fails once while the tables change.
  cutUpgrade=true;
+ return new Response(null,{status:204});
+ }
+ // The storage fails once while the cleanup runs.
+ if(fill==="cut"){
+ cutCleanup=true;
  return new Response(null,{status:204});
  }
  // So many earlier versions of one block, by whoever changed it last. None is new.

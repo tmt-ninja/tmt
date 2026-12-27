@@ -232,6 +232,7 @@ func TestARefusalSaysWhenToAskAgain(t *testing.T) {
 		"fetch":    func() error { _, err := w.Fetch(t.Context(), p); return err },
 		"download": func() error { _, err := w.Download(t.Context(), p, File{ID: remotePage}); return err },
 		"drop":     func() error { return w.Drop(t.Context(), p) },
+		"retire":   func() error { return w.Retire(t.Context(), p) },
 	} {
 		if err := ask(); !errors.Is(err, ErrUnreachable) || errors.Is(err, ErrDaily) {
 			t.Errorf("%s: %v", name, err)

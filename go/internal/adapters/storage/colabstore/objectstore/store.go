@@ -34,6 +34,7 @@ type Store struct {
 	current *handle
 	closed  bool
 	guest   string
+	over    bool
 }
 
 var _ pageowner.Store = (*Store)(nil)

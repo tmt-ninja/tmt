@@ -32,7 +32,7 @@ for name in TestOwnerLine/Hosted/Freeze \
   TestAStartThatFailsAgainKeepsThePageOnTheList/Hosted/cancelled \
   TestAPageThatWasStillBeingSharedComesHomeWithItsChanges/Hosted/retry \
   TestAPageThatWasStillBeingSharedComesHomeWithItsChanges/Hosted/stop \
-  TestAPageThatArrivesLateIsNotDeletedUnread/Hosted; do
+  TestAPageThatArrivesLateIsNotDeletedUnread/Hosted/frozen=true; do
   grep -q -- "--- PASS: $name " "$work/log" || {
     echo "colab-worker-suite: $name did not run." >&2
     exit 1

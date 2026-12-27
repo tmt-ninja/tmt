@@ -85,7 +85,9 @@ func (t *turn) owner(op string) error {
 	case "upgrade":
 		return t.store.Upgrade(t)
 	case "expire":
-		return t.store.Expire(t, uint64(time.Now().UnixMilli()))
+		more, err := t.store.Clean(t, uint64(time.Now().UnixMilli()))
+		t.out["more"] = more
+		return err
 	case "room", "stage":
 		var sizes []uint64
 		if json.Unmarshal([]byte(t.text("sizes")), &sizes) != nil {
@@ -146,6 +148,8 @@ func (t *turn) owner(op string) error {
 		t.answer(object{"revision": revision})
 	case "remove":
 		return t.service.Remove(t, t.id)
+	case "retire":
+		return t.service.Retire(t, t.id)
 	case "list":
 		list, err := t.service.List(t)
 		if err != nil {
