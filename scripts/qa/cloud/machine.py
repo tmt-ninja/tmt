@@ -34,6 +34,12 @@ def fresh():
             and os.path.realpath(shutil.which('claude') or '/').startswith(inside))
 
 
+def screens():
+    """What stands in each window at the end: a new Claude may wait there for a person."""
+    for pane in ask('tmux', 'list-panes', '-a', '-F', '#{pane_id} #{window_name}')[1].splitlines():
+        print('== ' + pane + '\n' + ask('tmux', 'capture-pane', '-p', '-t', pane.split()[0])[1].strip()[-1500:])
+
+
 def ask(*argv, env=None):
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=60, env=env, stdin=subprocess.DEVNULL)
@@ -163,12 +169,12 @@ def one(run, options):
     if not run['shared']:
         lines += ['export TMT_HOME=' + shlex.quote(folder + '/tmt'), 'export PATH="$HOME/.local/bin:$PATH"']
     lines.append(HELPERS.replace('AGAIN', again))
-    lines += ['set -e'] + [f'{{ {line}; }} >>../prepare.txt 2>&1' for line in run['prepare']] + ['set +e', 'touch ../prepared']
+    lines += ["ended() { [ -e ../screens.txt ] || " + again + " screens >../screens.txt; touch ../done; }", 'trap ended EXIT', 'set -e'] + [f'{{ {line}; }} >>../prepare.txt 2>&1' for line in run['prepare']] + ['set +e', 'touch ../prepared']
     lines += [f'{again} snapshot ../before.json 2>>../prepare.txt', f'claude -p "$(cat ../need.txt)" --model {shlex.quote(options.model)} --output-format stream-json --verbose '
               '--allowedTools Bash Read Write Edit Glob Grep Skill </dev/null >../claude.jsonl 2>../claude.err; echo $? >../exit',
-              f'{again} snapshot ../after.json 2>>../claude.err', 'find . -type f -size -200k | head -40 >../files.txt', 'tmt page stop >/dev/null 2>&1', 'for name in Tobi Ada; do tmt stop $name --close; done >/dev/null 2>&1']
+              f'{again} snapshot ../after.json 2>>../claude.err', f'{again} screens >../screens.txt', 'find . -type f -size -200k | head -40 >../files.txt', 'tmt page stop >/dev/null 2>&1', 'for name in Tobi Ada; do tmt stop $name --close; done >/dev/null 2>&1']
     with open(folder + '/run.sh', 'w') as file:
-        file.write('\n'.join(lines) + '\ntouch ../done\n')
+        file.write('\n'.join(lines) + '\n')
     tmux = ['sh', OUT + '/private-tmux.sh', folder + '/t']  # A server of its own for each need.
     began = time.time()
     code, _, said = ask(*tmux, 'new-session', '-d', '-x', '180', '-y', '50', 'sh ' + shlex.quote(folder + '/run.sh'))
@@ -190,7 +196,7 @@ def keep(run, seconds, said=''):
                 result[name] = json.load(file)
         except (OSError, ValueError):
             result[name] = None
-    for name, most in (('prepare.txt', 600), ('claude.err', 400), ('files.txt', 1500), ('exit', 9)):
+    for name, most in (('prepare.txt', 600), ('claude.err', 400), ('files.txt', 1500), ('screens.txt', 6000), ('exit', 9)):
         try:
             with open(f'{folder}/{name}', errors='replace') as file:
                 result[name.split('.')[0]] = file.read()[-most:]
@@ -229,6 +235,7 @@ def main():
     commands = options.add_subparsers(dest='command', required=True)
     commands.add_parser('snapshot').add_argument('path')
     commands.add_parser('colleague').add_argument('answer')
+    commands.add_parser('screens')
     commands.add_parser('collect').add_argument('number', type=int)
     runs = commands.add_parser('run')
     runs.add_argument('--jobs', type=int, default=3)
@@ -239,6 +246,8 @@ def main():
         return snapshot(args.path)
     if args.command == 'colleague':
         return colleague(args.answer)
+    if args.command == 'screens':
+        return screens()
     if args.command == 'collect':
         return collect(args.number)
     for run in needs():  # A start that ended early left these; what they have is kept.
@@ -251,9 +260,7 @@ def main():
     for run in [run for run in left if run['shared']]:
         one(run, args)
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        list(pool.map(lambda run: one(run, args), [run for run in left if not run['shared'] and not run['last']]))
-    for run in [run for run in left if run['last']]:  # It changes the installation that the others use.
-        one(run, args)
+        list(pool.map(lambda run: one(run, args), [run for run in left if not run['shared']]))
     print('All needs have ended.')
 
 

@@ -282,7 +282,9 @@ def task(args):
         sys.exit(f'No case for {", ".join(sorted(unknown)) or "this choice"}.')
     if any(faults(case) for case in chosen):
         sys.exit('A chosen case has faults; run cloud.py check.')
-    runs = [{'key': f'{case["id"]}-{"abcdefgh"[at]}', 'need': need, 'shared': case['group'] == 'install', 'last': case['group'] == 'upgrade', 'prepare': case.get('prepare', [])}
+    if any(case['group'] == 'upgrade' for case in chosen) and (len(chosen) > 1 or args.wordings > 1):
+        sys.exit('The upgrade starts from an old installation, and the installer refuses to go back: give it a new machine of its own, with --wordings 1.')
+    runs = [{'key': f'{case["id"]}-{"abcdefgh"[at]}', 'need': need, 'shared': case['group'] == 'install', 'prepare': case.get('prepare', [])}
             for case in chosen for at, need in enumerate(case['need'][:args.wordings]) if case['group'] != 'install' or at == args.install_wording]
     os.makedirs(args.output, exist_ok=True)
     with zipfile.ZipFile(args.output + '/run.pyz', 'w', zipfile.ZIP_DEFLATED) as pack:
@@ -327,8 +329,14 @@ def read(paths):
     return json.loads(gzip.decompress(base64.b64decode(packed)))
 
 
+# What a new Claude shows until a person has answered it once.
+FIRST = re.compile(r'(?i)choose the text style|security notes:|trust this folder|trust the files in')
+
+
 def verdict(case, run):
     """pass, fail, look or not tested, and why."""
+    if not run['prepared'] and FIRST.search(run.get('screens', '')):
+        return 'not tested', ['a new Claude waits for a person at its first questions']
     if not run['prepared']:
         return 'not tested', ['the prepared state failed: ' + run['prepare'][-200:]]
     if not run['before'] or not run['after']:
@@ -339,6 +347,8 @@ def verdict(case, run):
         return 'not tested', [f'the agent did not work: {run["answer"] or run["claude"]}'[:300]]
     wrong = ['missing: ' + json.dumps(question, ensure_ascii=False) for question in case['judge']['must'] if not ask(run, question)]
     wrong += ['rejected: ' + json.dumps(question, ensure_ascii=False) for question in case['judge'].get('reject', []) if ask(run, question)]
+    if wrong and FIRST.search(run.get('screens', '')):
+        return 'not tested', ['a new Claude waits for a person at its first questions'] + wrong
     if wrong:
         return 'fail', wrong + (['the time was over'] if run['late'] else [])
     return ('look', case['judge']['look']) if case['judge'].get('look') else ('pass', [])

@@ -26,7 +26,7 @@ The fields of the [critical cases](../README.md#a-case), without `steps`, `contr
 
 | Field | Meaning |
 | --- | --- |
-| `group` | What it is about. Each group can run alone; `install` always runs first on a new machine |
+| `group` | What it is about. Each group can run alone; `install` always runs first on a new machine, and `upgrade` needs a machine of its own with `--wordings 1` |
 | `need` | One to three wordings, as a person says it: no command and no format is named |
 | `prepare` | Shell lines that make the state before the need, with `colleague NAME ANSWER [DIGEST]` for somebody who is there and answers, and `gone NAME` for a closed window. The agent does not see them |
 | `why` | The sentences of our guidance that lead to the expected choice, with the file |
@@ -41,6 +41,10 @@ commands with their messages. A failure is a finding about our words, not about 
 case only when the case itself is wrong, never to fit an answer.
 
 ## What it cannot test
+
+A second real Claude: on a new machine it first asks for its text style, shows its security notes and may
+ask whether to trust the folder. That is for a person, so nothing here answers it, and a need that ends
+there is "not tested".
 
 An agent without a terminal that TMT knows (some commands behave differently there), macOS, a Codex member, screens of a terminal program, comments (only a person in a browser writes them),
 and anything that needs a sign-in. One run of a
