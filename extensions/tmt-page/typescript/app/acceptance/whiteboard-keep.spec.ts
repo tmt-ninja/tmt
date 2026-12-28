@@ -267,3 +267,52 @@ test('a serve that is killed while a board is kept leaves one board and at most 
     );
   });
 });
+for (const phone of [true]) test('QA416 keep '+(phone?'empty then phone':'offline then close'), async()=>{
+ await withWorld(async world=>{
+  const door=await startDoor(world,await freePort());
+  const link=boardPage(world,door.address);
+  const {context}=await pairBrowser(world,'case',{talk:true});
+  const p=await context.newPage();
+  await p.setViewportSize({width:phone?390:1440,height:900});
+  await p.goto(link);
+  await p.getByRole('button',{name:/^Chat/}).first().click();
+  await button(p,'Whiteboard').click();
+  await isOpen(p);
+  const title=phone?'Pocket board':'Offline board';
+  const name=p.getByRole('textbox',{name:'Name of the page'});
+  if(phone){
+    await areas(p).click();
+    await name.fill(title);
+    await name.press('Enter');
+    await expect(p.getByText(/Draw something first/)).toBeVisible();
+    await expect(name).toHaveValue(title);
+    await areas(p).click();
+  }
+  const keep=async()=>{
+    await box(p,130,190);
+    await areas(p).click();
+    await name.fill(title);
+    await name.press('Enter');
+    if(!phone) await button(p,'Close the whiteboard').click();
+  };
+  if(phone) await keep(); else await restartColab(world,door,keep);
+  const made=()=>pagesOf(world).filter(row=>row.title===title);
+  await expect.poll(()=>made().length,{timeout:45000}).toBe(1);
+  const row=made()[0]!;
+  expect(row.workNumber).toMatch(/^[A-Z]+-\d+$/);
+  if(phone){
+    await expect(p.locator('.board-keep').getByText('Kept as '+row.workNumber)).toBeVisible();
+    await p.getByRole('link',{name:'Open the page'}).click();
+  } else await p.goto(new URL(pageAddress(row),link).href);
+  await isOpen(p);
+  await expect(p.getByRole('heading',{name:title}).first()).toBeVisible();
+  await expect.poll(()=>kinds(p)).toEqual(['box']);
+  await p.screenshot({path:capturePath(title+'.png')});
+  if(phone){
+    const exposed=()=>p.evaluate(()=>!!document.elementFromPoint(innerWidth/2,innerHeight/2)?.closest('.board-surface'));
+    try {await expect.poll(exposed,{timeout:10000,intervals:[250,500,1000]}).toBe(true);}
+    finally {await p.screenshot({path:capturePath('phone-settled.png')});}
+  }
+  expect(made()).toHaveLength(1);
+ });
+});

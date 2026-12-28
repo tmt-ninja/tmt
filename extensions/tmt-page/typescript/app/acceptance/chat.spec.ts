@@ -697,3 +697,80 @@ colab://page/${missingPage}
     expect(replies().map((entry) => entry.body)).toEqual([body, body]);
   });
 });
+
+for(const width of [390,1440]) for(const scene of ['chat','comments']) test('QA416 '+scene+' links '+width,async()=>{
+ await withWorld(async world=>{
+  const door=await startDoor(world,await freePort());
+  const agent=await world.startAgent('citer',{gated:true});
+  const browser=await pairBrowser(world,'qa416',{talk:true});
+  world.linkExtensions();
+  const cli=(args:string[],pane?:string)=>JSON.parse(run(world,world.binaries.colab,[...args,'--json'],undefined,pane));
+  const main=cli(['create','--title','Board home','--no-open'],agent.pane);
+  const other=cli(['create','--title','Destination','--no-open']);
+  const add=(id:string,type:string,text:string)=>cli(['block','insert',id,'--type',type,'--text',text]).blockIds[0];
+  const paragraph=add(main.pageId,'paragraph','Follow this link.');
+  const topic=add(main.pageId,'heading','Billing');
+  add(main.pageId,'paragraph','Invoice details');
+  cli(['block','topic',main.pageId,topic]);
+  const next=add(other.pageId,'paragraph','Destination reached');
+  const page=await openPage(door,browser,main);
+  const shot=(stage:string)=>page.screenshot({path:path.join(process.env.COLAB_CAPTURE_DIR!,scene+'-'+width+'-'+stage+'.png'),animations:'disabled'});
+  const side=page.locator('.tmt-side-panel:visible');
+  const chat=scene==='chat';
+  await page.setViewportSize({width,height:900});
+  if(chat) await sendChat(page,await composeChat(page,agent,'Which page?'));
+  else{
+    const node=page.locator('[data-block-id="'+paragraph+'"]');
+    if(width===390){
+      await node.click();
+      await node.getByRole('button',{name:'Block actions',exact:true}).click({timeout:7000});
+      await page.getByRole('menuitem',{name:'Comment',exact:true}).click();
+    }else{
+      await node.hover();
+      await node.getByRole('button',{name:'Comment on block',exact:true}).click();
+    }
+    const compose=page.getByRole('dialog',{name:'Annotate selection'});
+    await (await annotationInput(compose,agent.name)).fill('@citer Which page?');
+    await compose.getByRole('button',{name:/^(?:Send(?: · to .+)?|Comment)$/}).click();
+  }
+  await until(()=>agent.received().length===1,'request');
+  const file=path.join(agent.gate,agent.received()[0].requestId+'.release');
+  fs.writeFileSync(file+'.pending','See colab://block/'+main.pageId+'/'+topic+' and colab://page/'+other.pageId+'.');
+  fs.renameSync(file+'.pending',file);
+  const panel=chat?page.getByTestId('chat-panel'):discussionThread(page);
+  const link=panel.locator('[data-page-reference="'+other.pageId+'"]').first();
+  await expect(link).toBeEnabled({timeout:15000});
+  await shot('reply');
+  if(chat){
+    await page.reload();
+    await expect(link).toBeVisible({timeout:15000});
+    await panel.locator('[data-block-reference="'+topic+'"]').first().click();
+    const target=page.locator('.structured-page-stage [data-block-id="'+topic+'"]').first();
+    await expect(target).toHaveAttribute('data-arrived','');
+    await expect(target).toBeInViewport();
+    await expect(side).toHaveCount(width===390?0:1);
+    await shot('topic');
+    if(width===390) await openChat(page);
+  } else {
+    const quote=page.getByRole('button',{name:/^Show in the page:/}).first();
+    await expect(quote).toBeVisible();
+    await quote.click();
+    await expect(panel).toBeVisible();
+    await shot('quote');
+  }
+  await link.click();
+  const destination=page.locator('[data-block-id="'+next+'"]').first();
+  await expect(destination).toBeInViewport();
+  await expect(side).toHaveCount(width===390 || !chat?0:1);
+  await shot('page');
+  if(chat && width===390){
+    await openChat(page);
+    await page.goBack();
+    await expect(page.locator('[data-block-id="'+paragraph+'"]').first()).toBeAttached();
+    await expect(side).toHaveCount(1);
+    await page.goForward();
+    await expect(destination).toBeAttached();
+    await expect(side).toHaveCount(1);
+  }
+ });
+});
