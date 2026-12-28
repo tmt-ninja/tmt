@@ -24,7 +24,7 @@ func (app application) runClaudeActivity(ctx context.Context, root home.Root, ac
 			_ core.EndpointProbe, incarnation core.ProcessIncarnation, _ func() (*core.ResumeSnapshot, error),
 		) output.Report {
 			if current.PriorBinding != nil {
-				recordClaudeActivity(ctx, store, activity, ports.ClaudeActivityObservation{
+				app.recordClaudeActivity(ctx, root, store, activity, ports.ClaudeActivityObservation{
 					Expected: *current.PriorBinding, Runtime: incarnation, ProviderSession: activity.Session,
 					Kind: activity.Kind, ObservedAtMs: hookNowMs(),
 				})
@@ -57,7 +57,7 @@ func (app application) runClaudeActivity(ctx context.Context, root home.Root, ac
 	if err != nil || main.PID == 0 {
 		return hookReport{}
 	}
-	recordClaudeActivity(ctx, store, activity, ports.ClaudeActivityObservation{
+	app.recordClaudeActivity(ctx, root, store, activity, ports.ClaudeActivityObservation{
 		Expected: capture.Binding, Owner: capture.Owner, Runtime: main, ProviderSession: activity.Session,
 		Kind: activity.Kind, ObservedAtMs: capture.ObservedAtMs,
 	})
@@ -67,7 +67,14 @@ func (app application) runClaudeActivity(ctx context.Context, root home.Root, ac
 // recordClaudeActivity commits the activity and then, best-effort, keeps the
 // form an approval prompt shows for the waiting period it shows in (native
 // :2917-2980): a failure leaves waiting reported without its form.
-func recordClaudeActivity(ctx context.Context, store ports.Store, activity claude.Activity, event ports.ClaudeActivityObservation) {
+func (app application) recordClaudeActivity(ctx context.Context, root home.Root, store ports.Store, activity claude.Activity, event ports.ClaudeActivityObservation) {
+	if event.Kind == ports.ClaudeIdlePrompt {
+		// An idle notification is only a reason to read the current input line.
+		screen, err := app.memberScreen(ctx, root, event.Expected)
+		if err != nil || (claude.Driver{}).Classify(ports.Screen{Text: screen}) != ports.DriverIdle {
+			return
+		}
+	}
 	var waitingSince *uint64
 	var observed bool
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {

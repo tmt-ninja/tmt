@@ -17,7 +17,8 @@ import (
 // this owner (none for an independent caller), runtime and provider session,
 // and its saved preferences. Behind it the activity is written only for an
 // admitted transition: an approval prompt takes Working to Waiting, a tool
-// finish takes Waiting to Working, both timestamps set to now. No previous
+// finish takes Waiting to Working, and a verified empty input line after an
+// idle notification takes Waiting to Idle. Both timestamps are set to now. No previous
 // activity, an idle one, another session or process, a clock behind the last
 // activity or a stored turn (Claude names none for these events) admits
 // nothing, and a repeated signal leaves the document alone.
@@ -28,7 +29,7 @@ import (
 // transition decline. A tool finish returns none.
 func (r bindingRows) ObserveClaudeActivity(event ports.ClaudeActivityObservation) (*uint64, bool, error) {
 	independent := event.Owner == (core.ProcessIncarnation{})
-	if event.Kind != ports.ClaudeApprovalPrompt && event.Kind != ports.ClaudeToolFinished ||
+	if event.Kind != ports.ClaudeApprovalPrompt && event.Kind != ports.ClaudeToolFinished && event.Kind != ports.ClaudeIdlePrompt ||
 		!safeTime(event.ObservedAtMs) || !independent && (!safeTime(event.Owner.PID) || !validStart(event.Owner.StartIdentity)) ||
 		!safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) || !validStart(event.ProviderSession) {
 		return nil, false, nil
@@ -78,6 +79,13 @@ func (r bindingRows) ObserveClaudeActivity(event ports.ClaudeActivityObservation
 		from, to = "working", "waiting"
 	}
 	now := event.ObservedAtMs
+	if event.Kind == ports.ClaudeIdlePrompt {
+		// The observation must follow the question it would close.
+		if now <= previous.LastActivityMs {
+			return nil, true, nil
+		}
+		to = "idle"
+	}
 	if previous.State != from || previous.Turn != nil || previous.Session != event.ProviderSession ||
 		previous.PID != event.Runtime.PID || previous.Start != event.Runtime.StartIdentity || now < previous.LastActivityMs {
 		return fallback, true, nil

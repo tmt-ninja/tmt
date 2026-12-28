@@ -370,12 +370,14 @@ type ClaudeActivityKind string
 const (
 	ClaudeApprovalPrompt ClaudeActivityKind = "approvalPrompt"
 	ClaudeToolFinished   ClaudeActivityKind = "toolFinished"
+	ClaudeIdlePrompt     ClaudeActivityKind = "idlePrompt"
 )
 
 // ClaudeActivityObservation is a verified main-session Claude activity
 // event that is neither a turn start nor a turn end (native hook_protocol.rs
 // :152-175): a form or permission prompt the session now waits on, or a
-// finished tool. A zero Owner is an independent caller, as in
+// finished tool or an idle notification with a verified empty input line.
+// A zero Owner is an independent caller, as in
 // DigestPromptObservation. Claude names no turn and no model for them.
 type ClaudeActivityObservation struct {
 	Expected        core.Binding

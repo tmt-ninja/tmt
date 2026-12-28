@@ -205,9 +205,8 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 		}
 	}
 	if report == nil && err == nil && provider == "claude" {
-		// Native :2484-2507 drops an irrelevant tool completion before
-		// any caller proof, including session learning.
-		if activity, decoded := claude.DecodeActivity(body); decoded && activity.Kind == ports.ClaudeToolFinished && !storage.HasWaitingClaudeToolSession(ctx, root, activity.Session) {
+		// Only a waiting session needs a tool completion or idle notification.
+		if activity, decoded := claude.DecodeActivity(body); decoded && (activity.Kind == ports.ClaudeToolFinished || activity.Kind == ports.ClaudeIdlePrompt) && !storage.HasWaitingClaudeToolSession(ctx, root, activity.Session) {
 			report = hookReport{}
 		}
 	}

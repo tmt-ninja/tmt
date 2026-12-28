@@ -2909,8 +2909,10 @@ waiting: `PreToolUse` for `AskUserQuestion` or `ExitPlanMode`, and `PermissionRe
 for any other tool.
 They record the form (see [Provider forms](#provider-forms)) and decide nothing.
 `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit` and `Stop` clear waiting
-through the existing admitted-event transition. Manual denial emits no installed
-clear event: waiting remains until the next admitted event, without a timer.
+through the existing admitted-event transition. A refused question ends the wait when
+Claude reports `idle_prompt` and a fresh screen of that same session shows an
+empty input line. An earlier observation, a draft, an open question or an
+unrecognised screen cannot clear waiting. No timer ends the wait.
 A tool completion cannot reopen an idle turn. A Stop that a Digest checklist blocked ends its
 turn here, and the provider's continuation shows no activity of its own: the Digest idle
 opportunity treats the seat as working until that continuation's own Stop, the next prompt or the

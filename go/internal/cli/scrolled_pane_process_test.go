@@ -216,3 +216,60 @@ func TestPersonCanAnswerAMemberQuestion(t *testing.T) {
 		}
 	})
 }
+
+func TestARefusedQuestionEndsTheWait(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("managed launches unavailable in trial")
+	}
+	claudeCase(t, func(c *claudeWorld) {
+		t := c.t
+		const name = "AnswerMember"
+		s := c.turn(name, false, true, true)
+		defer c.clean()
+		defer s.quit()
+		show := func(screen string) {
+			t.Helper()
+			writeFixture(t, s.log+".tmp", screen)
+			if err := os.Rename(s.log+".tmp", s.log+".screen"); err != nil {
+				t.Fatal(err)
+			}
+			waitWithin(t, 5*time.Second, "current screen", func() bool { return strings.TrimSpace(c.server.Run("capture-pane", "-p", "-t", s.pane)) == screen })
+		}
+		notify := func(kind string) {
+			s.hook(map[string]any{"session_id": s.session, "hook_event_name": "Notification", "notification_type": kind, "transcript_path": s.transcript})
+		}
+		show("❯")
+		notify("idle_prompt")
+		show("Do you want to proceed?\n❯ 1. Yes")
+		notify("permission_prompt")
+		notify("idle_prompt")
+		for _, args := range [][]string{{"first item", "--detach"}, {"second item", "--urgent", "--detach"}} {
+			got := c.jsonCommand(append([]string{"talk", name}, args...)...)
+			requireSubset(t, got, map[string]any{"status": "queued", "waitingFor": "member_question"})
+		}
+		c.jsonCommand("check", name)
+		s.none("paste")
+		show("❯ draft")
+		notify("idle_prompt")
+		c.jsonCommand("check", name)
+		s.none("paste")
+		show("❯")
+		notify("idle_prompt")
+		c.jsonCommand("check", name)
+		var lines []string
+		waitWithin(t, 5*time.Second, "one wake", func() bool { lines = s.texts("paste", "line"); return len(lines) >= 2 })
+		if len(lines) != 2 || lines[1] != "" {
+			t.Fatal(lines)
+		}
+		context := field(jsonObject(t, s.emit("UserPromptSubmit", lines[0])), "hookSpecificOutput.additionalContext").(string)
+		for _, word := range []string{"first item", "second item"} {
+			if strings.Count(context, word) != 1 {
+				t.Fatal(context)
+			}
+		}
+		c.jsonCommand("check", name)
+		if got := s.texts("paste", "line"); len(got) != 2 {
+			t.Fatal(got)
+		}
+	})
+}
