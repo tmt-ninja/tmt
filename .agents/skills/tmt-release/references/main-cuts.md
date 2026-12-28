@@ -381,12 +381,9 @@ state migration under #575; only a new product without a predecessor has no upgr
 Both browser decisions require attempt one or two. A green cut needs every
 [required job](ci-selection.md#advisory-browser-selection) present once and successful.
 Only failed acceptance shards with complete, named cases can narrow a hold. Require
-Playwright status `failed` and one error located in the case's own file. For a harness
-helper the worker requires the stack to match the throw site, name only that spec
-and show its caller inside the world scenario. It records the first spec frame.
-A locator wait may print a timeout. A `timedOut` test, interrupted run, setup or cleanup
-failure, or ambiguous helper stack holds every product. The decision gives the first
-reason it refused an exemption in fixed words. Raw errors and stacks stay private.
+Playwright status `failed` and one error, thrown in the case's own file or in a
+harness helper that its scenario called. A locator wait may print a timeout.
+A `timedOut` test, interrupted run, setup or cleanup failure holds every product.
 [The file map](../../../../typescript/scripts/publication-colab.mjs) assigns the whole spec
 to Pages and normally Remote. Add CLI only where the file uniquely proves a contract
 across programs. Review every case when changing an entry. All failed cases count.
