@@ -4,7 +4,6 @@ import {
   BlockDraftSession,
   heldByPage,
   recoveryBase,
-  restorable,
   type BlockDraftStore,
   type BlockDraft,
   type DraftRecoveryIssue,
@@ -257,7 +256,7 @@ export function LiveStructuredPage({
         .then(
           (result) => {
             if (!result || !stillCurrent()) return;
-            const offered = restorable(recovery.page, result.drafts);
+            const offered = recovery.offers(result.drafts);
             setOfferScope((previous) => {
               // With nothing to offer there is no offer, and nothing to draw.
               if (!previous || !sameDraftOffer(previous, recovery, ownerRoot))
@@ -616,7 +615,7 @@ export function LiveStructuredPage({
         currentOffer
           ? restored.filter((d) => {
               // The editor already offers it in its deleted block's place, or it has landed since.
-              if (drafts.has(d.id) || (pageId && !restorable(pageId, [d]).length)) return false;
+              if (drafts.has(d.id) || !recovery?.offers([d]).length) return false;
               const shown = present(d);
               return clearFailed.has(d.target) || shown === undefined || !heldByPage(d, shown);
             })

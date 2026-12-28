@@ -533,6 +533,19 @@ export class BlockDraftSession {
     const target = this.targets.get(JSON.stringify([id, cell?.table, cell?.column]));
     return target === undefined ? undefined : this.latest.get(target);
   }
+  /** The stored drafts to offer. One that this tab made is offered only while its text did not land and
+   * no newer one of its place is kept: that one has what was typed since (#9757). */
+  offers(drafts: readonly BlockDraft[]): BlockDraft[] {
+    const own = new Set(this.targets.values());
+    return restorable(this.page, drafts).filter(({ target, generation }) => {
+      if (!own.has(target)) return true;
+      const latest = this.latest.get(target);
+      if (!latest || this.landed.has(latest)) return false;
+      if (latest.generation === generation) return true;
+      // The newer one could not be kept, so this is all that the device has.
+      return !this.durable.has(target) && !this.writes.has(target);
+    });
+  }
   matching(id: string, cell: TableCell | undefined, value: string) {
     const draft = this.kept(id, cell);
     return draft && draft.value === value ? draft : undefined;

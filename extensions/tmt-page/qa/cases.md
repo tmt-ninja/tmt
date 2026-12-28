@@ -1572,6 +1572,21 @@ IDs are never reused. A removed case leaves a gap.
   the page reconnects is refused at once with a notice, and the caret stays where the person types.
   The reconnecting message tells people that their typing is kept, including on a phone.
 
+### QA-429 Saved text is not offered as unsaved
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page through a slow connection and type in a paragraph at once, while the page still loads. Go to
+     the start of the line and type at least 300 letters there without a pause.
+  2. Stop `tmt page serve` for some seconds and start it again. Type in the same paragraph all the time, now at
+     its start and now at its end.
+  3. Wait until all is saved and reload.
+- **Expected:** "Your unsaved text was restored" never stands below the paragraph. Every letter is there once,
+  before and after the reload.
+- **Automated by:** `acceptance/page-store.spec.ts` and `test/draft-store.test.ts`.
+- **Origin:** #9757
+
 ### QA-044 Open a page from before November 2026
 
 - **Kind:** functional

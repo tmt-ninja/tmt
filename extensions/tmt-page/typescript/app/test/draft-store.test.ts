@@ -979,6 +979,36 @@ it('reopens a durable block draft until its own save is admitted', async () => {
   await expect.poll(() => reopened.load('page')).toEqual([]);
 });
 
+it('offers its own block draft until a newer one is kept or it landed (#9757)', async () => {
+  const { blockDraftStore, BlockDraftSession } = await import('../src/block-drafts.js');
+  const store = blockDraftStore('space', 'device');
+  let full = false;
+  const session = new BlockDraftSession(
+    { ...store, save: async (page, draft) => !full && store.save(page, draft) },
+    'page',
+  );
+  const type = async (value: string) => {
+    session.remember('block-1', undefined, 'Plan', value);
+    await session.waitForStorage();
+    return session.matching('block-1', undefined, value)!;
+  };
+  const first = await type('Plan F');
+  expect(session.offers([first])).toEqual([first]);
+  // More saves than the tab's short list of landed drafts knows.
+  let last = first;
+  for (let n = 1; n <= 20; n++) last = await type(`Plan F${'r'.repeat(n)}`);
+  expect(session.offers([first])).toEqual([]);
+  expect(session.offers([last])).toEqual([last]);
+  full = true;
+  const unkept = await type('Plan Friday');
+  expect(session.offers([last])).toEqual([last]);
+  await session.admitted(unkept);
+  expect(session.offers([first, last])).toEqual([]);
+  // Another tab's, or one from before a reload, is offered.
+  const other = { ...first, target: 'other', generation: 'other' };
+  expect(session.offers([other])).toEqual([other]);
+});
+
 it('does not recover a resolved block draft when its local write was in flight', async () => {
   const { blockDraftStore, BlockDraftSession } = await import('../src/block-drafts.js');
   const store = blockDraftStore('space', 'device');
