@@ -146,6 +146,11 @@ func TestClaudeMemberQuestion(t *testing.T) {
 	}{
 		{"\x1b[1m" + question + "\x1b[0m\n\n  /example\n\n" + choices, ports.DriverPrompt},
 		{question + "\nYes, I trust this folder\n❯ No, exit\n\nEnter to confirm · Esc to cancel", ports.DriverPrompt},
+		{question + strings.Repeat("\n/example", 12) + "\n" + choices, ports.DriverPrompt},
+		{"Yes, I trust this folder\n❯ No, exit", ports.DriverPrompt},
+		{choices + idle, ports.DriverIdle},
+		{"Yes, I trust this folder\nNo, exit", ports.DriverUnknown},
+		{question + "\nYes, I trust this folder\nNo, exit", ports.DriverPrompt},
 		{question + idle, ports.DriverIdle},
 		{question + "\n❯ draft", ports.DriverUnknown},
 		{question + "\n" + choices + "\n❯ [Pasted text #1 +2 lines]", ports.DriverUnknown},
