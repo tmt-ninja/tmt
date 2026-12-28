@@ -1865,10 +1865,7 @@ func TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleC
 			records[name] = created.Identity.ID
 		}
 		const session = "33333333-3333-4333-8333-333333333333"
-		db, err := sql.Open("sqlite", w.database())
-		if err != nil {
-			t.Fatal(err)
-		}
+		db := w.openStore()
 		// workspace-snapshot.e2e.test.ts:1258-1266, verbatim.
 		// "Renamed Agent" and "No Session" have no conversation, so only one agent starts.
 		for _, name := range labels[:4] {
@@ -2176,13 +2173,22 @@ func (w *restoreWorld) tableRows(query string, args ...any) []map[string]any {
 	return out
 }
 
-func (w *restoreWorld) exec(statement string, args ...any) {
+// openStore opens the state database for a test's own writes. Programs of the
+// test may be writing too, so it waits for its turn as long as the product does;
+// without the pragma one overlap fails the write at once (#9700).
+func (w *restoreWorld) openStore() *sql.DB {
 	w.t.Helper()
-	db, err := sql.Open("sqlite", w.database())
+	db, err := sql.Open("sqlite", "file:"+w.database()+"?mode=rw&_pragma=busy_timeout(5000)")
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	_, err = db.ExecContext(w.ctx, statement, args...)
+	return db
+}
+
+func (w *restoreWorld) exec(statement string, args ...any) {
+	w.t.Helper()
+	db := w.openStore()
+	_, err := db.ExecContext(w.ctx, statement, args...)
 	if err := errors.Join(err, db.Close()); err != nil {
 		w.t.Fatal(err)
 	}

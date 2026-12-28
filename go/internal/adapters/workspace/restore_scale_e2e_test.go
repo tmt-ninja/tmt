@@ -116,15 +116,16 @@ var scaleSessions = []struct {
 
 const scaleMembers, scalePanes = 22, 37
 
+const scaleOpsPackage = "github.com/tmt-ninja/tmt/go/cmd/tmt-ops"
+
 func newScaleTeam(t *testing.T, w *restoreWorld) *scaleTeam {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(w.root, "home", ".bashrc"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	w.install(w.restoreProgram("claude", restoreScaleClaudeSource), "claude", w.rt.executable)
-	ops := filepath.Join(w.wrapperDir, "tmt-ops")
-	if body, err := clitest.FixtureBuild(w.ctx, "-o", ops, "github.com/tmt-ninja/tmt/go/cmd/tmt-ops").CombinedOutput(); err != nil {
-		t.Fatalf("build tmt-ops: %v\n%s", err, body)
+	if err := clitest.CopyBuild(w.ctx, filepath.Join(w.wrapperDir, "tmt-ops"), scaleOpsPackage); err != nil {
+		t.Fatal(err)
 	}
 	w.install(w.restoreProgram("tmt-workspace-board", restoreScaleBoardSource), "tmt-workspace-board", nil)
 	for name, value := range map[string]string{"HOME": filepath.Join(w.root, "home"), w.rt.homeKey: w.globalDir,
@@ -494,6 +495,11 @@ func withScaleTeam(t *testing.T, test func(t *testing.T, w *restoreWorld, team *
 
 func withScaleTeamIn(t *testing.T, directory func(*testing.T) string, test func(t *testing.T, w *restoreWorld, team *scaleTeam)) {
 	t.Helper()
+	// Built before the world's deadline starts: on a busy runner a first build
+	// can take much of it (#9700).
+	if _, err := clitest.CachedBuild(t.Context(), scaleOpsPackage); err != nil {
+		t.Fatal(err)
+	}
 	withRestoreWorldIn(t, directory, func(t *testing.T, w *restoreWorld) {
 		team := newScaleTeam(t, w)
 		team.settleSnapshot()
