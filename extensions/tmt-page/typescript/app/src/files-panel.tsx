@@ -395,6 +395,11 @@ function FilesUpload({
   const staged = useSyncExternalStore(draft.subscribe, draft.getSnapshot);
   /** What became of the last Add. */
   const [error, setError] = useState<string>();
+  /** A save that began while the files were read is in flight now. */
+  const latest = useRef(afterSave);
+  useEffect(() => {
+    latest.current = afterSave;
+  }, [afterSave]);
   /** The last Add ended without a connection, so the next one asks for its unconfirmed file first. */
   const cutOff = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -430,14 +435,15 @@ function FilesUpload({
     }
     setAdding(true);
     try {
-      // The files of this press, all or none: one that is lost here is not missed later, when the
-      // save or the connection is there.
+      // The save and the files of this press. Either can be over before the other: a save that
+      // failed is then no longer in flight, and a file that was lost is no longer missed.
+      const saved = afterSave();
       if (!(await draft.whole())) {
         setError(text.filesBlocked.unread);
         return;
       }
       // A save in flight lands first; if it fails, nothing is added and the chips stay staged.
-      if (!(await afterSave())) {
+      if (!(await saved) || !(await latest.current())) {
         setError(text.filesBlocked.source);
         return;
       }

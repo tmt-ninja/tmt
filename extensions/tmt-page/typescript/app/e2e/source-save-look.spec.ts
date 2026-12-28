@@ -143,6 +143,26 @@ for (const lost of ['taken away', 'unreadable'] as const)
     await add.click();
     await expect.poll(sent).toEqual([...before, 'attach:upload:ready.txt', 'files:add:ready.txt']);
   });
+test('an Add writes nothing when the Source save fails before its file is read', async ({
+  page,
+}) => {
+  const panel = await savingWithAFile(page);
+  await holdRead(page, 'second.txt');
+  await attachSecond(page, panel);
+  const add = panel.getByRole('button', { name: text.filesAdd, exact: true });
+  const sent = async () =>
+    (await actions(page)).filter((value) => /^(attach:upload|files:)/.test(value));
+  const before = await sent();
+  await add.click();
+  await expect(add).toHaveAttribute('aria-busy', 'true');
+  await run(page, 'releaseEdit', { fail: true });
+  // The save is over: its button is there for the next try.
+  await expect(page.locator('#ask-page-fixture [aria-busy="true"]')).toHaveCount(1);
+  await finishRead(page);
+  await expect(panel.getByText(text.filesBlocked.source)).toBeVisible();
+  expect(await sent()).toEqual(before);
+  await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
+});
 async function attachSecond(page: Page, panel: Locator) {
   const chooser = page.waitForEvent('filechooser');
   await panel.getByLabel(text.filesChoose, { exact: true }).click();
