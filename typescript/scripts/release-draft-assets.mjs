@@ -409,7 +409,6 @@ function listingBoundary({ rows, links }) {
 function listReleases(gh, repository, sleep) {
   const started = performance.now();
   const remaining = () => Math.floor(150_000 - (performance.now() - started));
-  let bytes = 0;
   const get = (page, size) => {
     const label = size === 1 ? 'Release listing page 1 (count)' : `Release listing page ${page}`;
     const route = `repos/${repository}/releases?per_page=${size}&page=${page}`;
@@ -442,36 +441,62 @@ function listReleases(gh, repository, sleep) {
       throw new Error(`${label}: ${failure.message}`, { cause: failure });
     }
   };
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const releases = readListing(get);
+    if (remaining() <= 0) throw new Error('Release listing deadline exceeded.');
+    if (releases) {
+      const seconds = ((performance.now() - started) / 1000).toFixed(1);
+      process.stderr.write(`Release listing took ${seconds} s.\n`);
+      return releases;
+    }
+    if (attempt < 3)
+      process.stderr.write(`Release listing changed during read ${attempt}/3. Reading afresh.\n`);
+  }
+  throw new Error('Release listing kept changing during all three reads.');
+}
+
+// Only a change of count or first ID warrants a fresh read. A short page or an ID
+// repeated across pages can also mean an incomplete response, so check the boundary
+// before discarding this traversal. Malformed responses and read failures still throw.
+function readListing(get) {
   const { count, first } = listingBoundary(get(1, 1));
   if (count > 10_000) throw new Error('Release listing exceeds 100 pages.');
+  const changed = () => {
+    const end = listingBoundary(get(1, 1));
+    return end.count !== count || end.first !== first;
+  };
   const releases = [];
   const ids = new Set();
-  for (let page = 1; releases.length < count; page++) {
+  let bytes = 0;
+  const last = Math.ceil(count / 100);
+  for (let page = 1; page <= last; page++) {
     const result = get(page, 100);
     bytes += result.bytes;
     if (bytes > 64 * 1024 * 1024) throw new Error('Release listing exceeds 64 MiB.');
-    const last = Math.ceil(count / 100);
+    const next = result.links.get('next');
+    if (next !== undefined && (next !== page + 1 || result.rows.length !== 100))
+      throw new Error(`Invalid release listing pagination on page ${page}.`);
+    const pageIds = new Set(result.rows.map((row) => row.id));
+    if (pageIds.size !== result.rows.length) throw new Error(`Duplicate release on page ${page}.`);
     if (
-      result.links.get('next') !== (page < last ? page + 1 : undefined) ||
+      next !== (page < last ? page + 1 : undefined) ||
       (result.links.has('last') && result.links.get('last') !== last) ||
       result.rows.length !== Math.min(100, count - releases.length)
-    )
+    ) {
+      if (changed()) return null;
       throw new Error(`Release listing page ${page} has changed or is incomplete.`);
+    }
+    if (page === 1 && result.rows[0].id !== first) return null;
     for (const row of result.rows) {
-      if (ids.has(row.id)) throw new Error(`Duplicate release on page ${page}.`);
+      if (ids.has(row.id)) {
+        if (changed()) return null;
+        throw new Error(`Duplicate release on page ${page}.`);
+      }
       ids.add(row.id);
       releases.push(row);
     }
   }
-  if (releases[0]?.id !== first) throw new Error('Release listing changed at page 1.');
-  if (count > 100) {
-    const end = listingBoundary(get(1, 1));
-    if (end.count !== count || end.first !== first)
-      throw new Error('Release listing changed during pagination.');
-  }
-  const seconds = ((performance.now() - started) / 1000).toFixed(1);
-  process.stderr.write(`Release listing took ${seconds} s.\n`);
-  return releases;
+  return last > 1 && changed() ? null : releases;
 }
 
 /**

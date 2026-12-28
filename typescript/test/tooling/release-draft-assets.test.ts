@@ -926,53 +926,118 @@ describe('ghApi', () => {
     expect(calls).toBe(3);
   });
 
+  const responses = (...outputs: string[]) => {
+    const spawn = vi.fn();
+    for (const output of outputs) spawn.mockReturnValueOnce(answer(output));
+    return spawn;
+  };
+
   it.each([
     ['insertion', probe(151, 151)],
     ['removal without a duplicate', probe(149)],
     ['replacement at the head', probe(150, 151)],
-  ])('refuses %s even when the page lengths look complete', (_change, end) => {
+  ])('discards complete-looking pages after %s and returns only the fresh list', (_change, end) => {
     const rows = records(150);
-    const spawn = vi
-      .fn()
-      .mockReturnValueOnce(answer(probe(150)))
-      .mockReturnValueOnce(answer(middle(rows.slice(0, 100))))
-      .mockReturnValueOnce(answer(printed(rows.slice(100))))
-      .mockReturnValueOnce(answer(end));
-    const sleep = vi.fn();
-    expect(() => ghApi({ repository: 'wkh237/tmt', spawn, sleep }).listReleases()).toThrow(
-      'changed during pagination'
+    const fresh = records(151).slice(1).reverse();
+    const spawn = responses(
+      probe(150),
+      middle(rows.slice(0, 100)),
+      printed(rows.slice(100)),
+      end,
+      probe(150, 151),
+      middle(fresh.slice(0, 100)),
+      printed(fresh.slice(100)),
+      probe(150, 151)
     );
+    const sleep = vi.fn();
+    expect(ghApi({ repository: 'wkh237/tmt', spawn, sleep }).listReleases()).toEqual(fresh);
+    const traversal = [listing(1, 1), listing(1), listing(2), listing(1, 1)];
+    expect(spawn.mock.calls.map(([, args]) => args)).toEqual([...traversal, ...traversal]);
     expect(sleep).not.toHaveBeenCalled();
-    expect(spawn).toHaveBeenCalledTimes(4);
   });
 
   it.each([
     ['a shifted duplicate', [{ id: 100 }], 'Duplicate release on page 2'],
     ['a missing release', [], 'page 2 has changed or is incomplete'],
     ['an extra release', [{ id: 101 }, { id: 102 }], 'page 2 has changed or is incomplete'],
-    ['a missing identity', [{}], 'Invalid release listing records'],
-  ] as const)('refuses %s without retrying validation', (_case, last, reason) => {
+  ] as const)('restarts on %s only if the boundary changed', (_case, last, reason) => {
+    const pages = [probe(101), middle(records(100)), printed(last)];
+    const sleep = vi.fn();
+    const spawn = responses(...pages, probe(101));
+    expect(() => ghApi({ repository: 'wkh237/tmt', spawn, sleep }).listReleases()).toThrow(reason);
+    expect(spawn).toHaveBeenCalledTimes(4);
+
+    const fresh = records(100);
+    const shifted = responses(...pages, probe(100), probe(100), printed(fresh));
+    expect(ghApi({ repository: 'wkh237/tmt', spawn: shifted, sleep }).listReleases()).toEqual(
+      fresh
+    );
+    expect(shifted).toHaveBeenCalledTimes(6);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('accepts a quiet third read but refuses three consecutive changes', () => {
+    const moved = [probe(2), printed(records(2).reverse())];
+    const fresh = records(2);
+    const stable = responses(...moved, ...moved, probe(2), printed(fresh));
+    expect(ghApi({ repository: 'wkh237/tmt', spawn: stable }).listReleases()).toEqual(fresh);
+    expect(stable).toHaveBeenCalledTimes(6);
+
+    const spawn = responses(...moved, ...moved, ...moved, probe(2), printed(fresh));
+    expect(() => ghApi({ repository: 'wkh237/tmt', spawn }).listReleases()).toThrow(
+      'Release listing kept changing during all three reads.'
+    );
+    expect(spawn).toHaveBeenCalledTimes(6);
+  });
+
+  it('limits a fresh read to the time left and refuses a late result', () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(0);
     const spawn = vi
       .fn()
-      .mockReturnValueOnce(answer(probe(101)))
-      .mockReturnValueOnce(answer(middle(records(100))))
-      .mockReturnValueOnce(answer(printed(last)));
+      .mockReturnValueOnce(answer(probe(2)))
+      .mockImplementationOnce(() => {
+        now.mockReturnValue(149_000);
+        return answer(printed(records(2).reverse()));
+      })
+      .mockReturnValueOnce(answer(probe(2)))
+      .mockImplementationOnce(() => {
+        now.mockReturnValue(150_000);
+        return answer(printed(records(2)));
+      });
+    try {
+      expect(() => ghApi({ repository: 'wkh237/tmt', spawn }).listReleases()).toThrow(
+        'Release listing deadline exceeded.'
+      );
+      expect(spawn.mock.calls.map(([, , options]) => options.timeout)).toEqual([
+        10_000, 10_000, 1000, 1000,
+      ]);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it.each([
+    [printed([{}]), 'Invalid release listing records'],
+    [printed([{ id: 1 }, { id: 1 }]), 'Duplicate release on page 1'],
+    [middle(records(100), 3), 'Invalid release listing pagination on page 1'],
+    [middle(records(99)), 'Invalid release listing pagination on page 1'],
+  ])('refuses malformed data without probing or restarting (%#)', (first, reason) => {
+    const spawn = responses(probe(101), first);
     const sleep = vi.fn();
     expect(() => ghApi({ repository: 'wkh237/tmt', spawn, sleep }).listReleases()).toThrow(reason);
     expect(sleep).not.toHaveBeenCalled();
-    expect(spawn).toHaveBeenCalledTimes(3);
+    expect(spawn).toHaveBeenCalledTimes(2);
   });
 
   it.each([
     [probe(101), printed(records(100))],
     [probe(100), middle(records(100))],
-    [probe(101), middle(records(100), 3)],
-  ])('rejects a next link inconsistent with the count', (start, first) => {
-    const spawn = vi.fn().mockReturnValueOnce(answer(start)).mockReturnValueOnce(answer(first));
+  ])('rejects a next link inconsistent with an unchanged count', (start, first) => {
+    const spawn = responses(start, first, start);
     expect(() =>
       ghApi({ repository: 'wkh237/tmt', spawn, sleep: () => {} }).listReleases()
     ).toThrow('page 1 has changed or is incomplete');
-    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(spawn).toHaveBeenCalledTimes(3);
   });
 
   it.each([
