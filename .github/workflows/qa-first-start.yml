@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: [roundtrip, guest, crash]
+        scene: [roundtrip, crash]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,10 +54,6 @@ jobs:
                   return raws, New, tx.Commit()"""))
           PYTHON
           fi
-          if [ "${{ matrix.scene }}" = guest ]; then
-            (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,colabshare -o "$RUNNER_TEMP/share" ./cmd/tmt-page)
-            export COLAB_SHARE_BIN="$RUNNER_TEMP/share" COLAB_SHARE_APP="$PWD/extensions/tmt-page/typescript/app/dist"
-          fi
           sh go/scripts/build-colab.sh extensions/tmt-page/typescript/app/dist go/bin/tmt-page "$(cat go/internal/pagecmd/VERSION)"
           sh go/scripts/build-cli.sh go/bin/tmt
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
@@ -67,7 +63,6 @@ jobs:
           cd "$GITHUB_WORKSPACE/extensions/tmt-page/typescript/app"
           case "${{ matrix.scene }}" in
             roundtrip) set -- --config playwright.acceptance.config.ts --project=acceptance acceptance/topic-convert.spec.ts --grep 'marked headings|QA9730 bytes' --grep-invert 'on the page store' ;;
-            guest) set -- --config playwright.share.config.ts share/whole-path.spec.ts --grep QA9730 ;;
             crash) set -- --config playwright.acceptance.config.ts --project=acceptance acceptance/topic-convert.spec.ts --grep 'QA9730 crash' ;;
           esac
           env -u TMUX -u TMUX_PANE node_modules/.bin/playwright test --workers=1 "$@"

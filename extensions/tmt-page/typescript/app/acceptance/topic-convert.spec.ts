@@ -146,7 +146,7 @@ for (const mode of ['bytes','crash']) test('QA9730 '+mode,async()=>{
   const aid=cli('attachment','attach',id,file).attachment.attachmentId;
   const linked=add('image','--props',JSON.stringify({variant:'file',files:[{name:'notes.txt',href:'colab-attachment:'+aid}]}));
   const rows=()=>cli('block','ls',id,'--all').blocks;
-  const outside=()=>JSON.stringify(rows().filter((r:any)=>[intro,end,card,nested,linked].includes(r.id)));
+  const outside=()=>JSON.stringify(rows().filter((r:any)=>![first,q,second,words].includes(r.id)));
   const topic=(op:string,...a:string[])=>cli('topic',op,id,...a);
   const page=await context.newPage();
   await page.goto(new URL(made.path,door.address+'/').href);
@@ -156,6 +156,7 @@ for (const mode of ['bytes','crash']) test('QA9730 '+mode,async()=>{
   const answered=node(q).getByRole('button',{name:'Change answer'});
   await expect(answered).toBeVisible();
   await expect.poll(()=>topic('convert','--check').threads).toBe(1);
+  await expect.poll(()=>rows().filter((r:any)=>r.type==='todo' && r.text.s.includes('Answer to')).length,{timeout:20000}).toBe(1);
   await node(words).hover();
   await node(words).getByRole('button',{name:'Comment on block',exact:true}).click();
   const compose=page.getByRole('dialog',{name:'Annotate selection'});
@@ -163,8 +164,9 @@ for (const mode of ['bytes','crash']) test('QA9730 '+mode,async()=>{
   await compose.getByRole('button',{name:/^(Send|Comment)$/}).click();
   await expect(discussionThread(page)).toContainText('A saved comment');
   await expect.poll(()=>topic('convert','--check').threads).toBe(2);
+  await expect.poll(()=>read(page)).toEqual(rows().map((r:any)=>r.id));
   const saved=JSON.stringify(rows()), out=outside(), order=await read(page);
-  expect(JSON.parse(out)).toHaveLength(5);
+  expect(JSON.parse(out)).toHaveLength(6);
   const pre=topic('convert','--check');
   expect(pre).toMatchObject({topics:2,questions:1,threads:2,files:1});
   expect(pre.inCards).toHaveLength(1);
