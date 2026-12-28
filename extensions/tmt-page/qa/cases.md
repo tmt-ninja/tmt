@@ -830,7 +830,8 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** Each change is saved, and the command line shows the same projects and page counts. A
   rename takes the pages along, and one to an existing name joins the two. A delete leaves every page.
   After the first work number the prefix is read-only and the dialog says why. The moved page keeps
-  its place after the reload. `#123` is a link to that number in the project's repository.
+  its place after the reload. A page that is not read yet after a cold start comes into the order by
+  itself. `#123` is a link to that number in the project's repository.
 - **Reproduce:** Without the mend of #9686 step 1 fails: the dialog stays open and says that the
   projects were not saved. Without its list fields the dialog has no prefix in step 5, Work has no
   **Project order** in step 6, and `#123` is plain text in step 7.

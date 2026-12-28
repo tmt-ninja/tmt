@@ -5,6 +5,8 @@
   gap: 16px;
   align-items: flex-end;
   justify-content: space-between;
+  /* As much as the view under it leaves. */
+  margin-block-start: var(--tmt-ui-space-l);
 }
 .work-landing-actions {
   display: flex;
@@ -816,6 +818,7 @@
 .work-order-view {
   display: grid;
   gap: 1rem;
+  margin-block-start: var(--tmt-ui-space-l);
 }
 .work-order-row {
   display: flex;
@@ -845,9 +848,6 @@
   margin: 0;
   gap: 0;
 }
-.work-order-view .work-home-section-head {
-  padding-bottom: 12px;
-}
 .work-order-actions button {
   border: 1px solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius-field);
@@ -863,13 +863,15 @@
 .work-order-row .work-home-row {
   border: 0;
 }
+/* The measures of a project's card in All pages (.work-home-page-group). */
 .work-order-view .work-home-project-section {
-  border: 0;
-  border-radius: 0;
-  padding: 0;
+  padding: var(--tmt-ui-space-m);
+}
+.work-order-view .work-home-project-section > p {
+  margin: 0;
 }
 .work-order-view .work-home-section-head {
-  padding: 8px 0;
+  padding-block-end: var(--tmt-ui-space-s);
 }
 .work-order-notify {
   position: relative;
@@ -944,6 +946,13 @@
         0,
         1fr
       ) max-content max-content;
+  }
+  /* Without an owner the time follows the number, with one separator. */
+  .work-home-row > .tmt-ui-work-owner:empty {
+    display: none;
+  }
+  .work-home-row > .tmt-ui-work-owner:empty + .tmt-ui-work-time {
+    grid-column: owner-start / time-end;
   }
   .work-order-row {
     padding-block: 8px;

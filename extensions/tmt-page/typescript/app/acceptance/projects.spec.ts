@@ -112,6 +112,54 @@ test("a project's prefix, order of work and repository reach the browser", async
     await expect.poll(order).toEqual([report, plan]);
     expect(cli('work', 'order', 'show', 'research').items).toEqual([report, plan]);
 
+    // On a phone the blocks look as the cards of All pages, and a row without an owner has one
+    // separator between its number and its time.
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: 390, height: 844 });
+    const look = await next.evaluate((card) => {
+      const at = (node: Element) => node.getBoundingClientRect();
+      const pills = at(document.querySelector('.work-home-projects')!);
+      const above = pills.top - at(document.querySelector('.work-frame-tabs')!).bottom;
+      const below = at(document.querySelector('.work-order-view')!).top - pills.bottom;
+      const row = card.querySelector('[data-order-key]')!;
+      const number = at(row.querySelector('.tmt-ui-work-number')!);
+      const time = at(row.querySelector('.tmt-ui-work-time')!);
+      const owner = getComputedStyle(row.querySelector('.tmt-ui-work-owner')!);
+      return {
+        spaces: [above, below].map(Math.round),
+        edge: getComputedStyle(card).padding,
+        radius: getComputedStyle(card).borderRadius !== '0px',
+        owner: owner.display,
+        together: time.left - number.right <= 8 && Math.abs(time.top - number.top) <= 2,
+      };
+    });
+    expect(look).toEqual({
+      spaces: [16, 16],
+      edge: '12px',
+      radius: true,
+      owner: 'none',
+      together: true,
+    });
+    await page.setViewportSize(size);
+
+    // After a cold start the owner may not have read a page yet: its row comes by itself.
+    let cold = 2;
+    await page.route('**/api/pages', async (route) => {
+      const response = await route.fetch();
+      const list = await response.json();
+      if (cold-- > 0) {
+        const row = list.pages.find((entry: { pageId: string }) => entry.pageId === plan);
+        delete row.summary;
+        Object.assign(row, { state: null, stateError: 'page-unavailable' });
+        list.projectOrders.research.items = [report];
+      }
+      await route.fulfill({ response, json: list });
+    });
+    await page.reload();
+    await expect.poll(order).toEqual([report]);
+    await expect.poll(order, { timeout: 15_000 }).toEqual([report, plan]);
+    await page.unroute('**/api/pages');
+
     // A ticket number in a page of the project is a link to the project's repository.
     cli('project', 'set', 'research', '--repo', 'example/field-notes');
     cli('block', 'insert', plan, '--type', 'paragraph', '--text', 'The cause is in #123.');

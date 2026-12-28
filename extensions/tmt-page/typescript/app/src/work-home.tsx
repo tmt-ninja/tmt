@@ -39,6 +39,7 @@ import {
 import { useOwnerActivity } from './use-owner-activity.js';
 import { useTabLink } from './document-tabs.js';
 import { HomePinnedPages, HomeTitleLink, type HomeTitleHints } from './home-titles.js';
+import { rereadInPlace, useSummaryFill } from './home-fill.js';
 import { WORK_HOME_PATH, WORK_LIST_PATH } from './list-history.js';
 import { useHomeSpace } from './home-space.js';
 import { workFrameRoute, useWorkFrame } from './work-frame.js';
@@ -571,6 +572,11 @@ export function WorkHome() {
   ).length;
   const reread = useMemo(() => () => void router.invalidate(), [router]);
   useOwnerActivity(transport, all, space.pages, reread);
+  // A page that the owner could not read yet is in no view here, nor in a project's order: the list
+  // reads again until it is, as the page list does.
+  useSummaryFill(pages.filter((page) => !page.archived && page.stateError).length, () =>
+    rereadInPlace(() => router.invalidate()),
+  );
   const projectNames = useMemo(() => {
     const names = [...(space.projects ?? [])];
     for (const item of all)
