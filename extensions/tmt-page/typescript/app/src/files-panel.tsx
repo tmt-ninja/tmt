@@ -28,7 +28,10 @@ const PAGE_FILES = 128;
 /** How long one Add waits for a lost connection to come back, over all its files. */
 const ADD_RECONNECT_MS = 30_000;
 const DOCUMENT = { kind: 'document' } as const;
-const settled = () => Promise.resolve(true);
+/** Called when something starts. What it returns waits for a Source save in flight, and says whether
+ * every Source save since then has landed. */
+type Saves = () => () => Promise<boolean>;
+const noSaves: Saves = () => () => Promise.resolve(true);
 type FileOverlay = {
   kind: 'preview' | 'remove';
   lifetime?: object;
@@ -65,7 +68,7 @@ export function FilesSurface({
   page,
   disabled = false,
   readOnly = false,
-  afterSave = settled,
+  saves = noSaves,
 }: Pick<BrowserDrawerProps, 'open' | 'onDismiss' | 'focusFallback' | 'notice'> & {
   descriptors: readonly attachment.AttachmentDescriptor[];
   binding?: AttachmentBinding;
@@ -73,7 +76,7 @@ export function FilesSurface({
   page?: BlockPage;
   disabled?: boolean;
   readOnly?: boolean;
-  afterSave?(): Promise<boolean>;
+  saves?: Saves;
 }) {
   const opener = useAttachmentOpener(files?.attachments ?? binding, DOCUMENT, descriptors);
   const [overlay, setOverlay] = useState<FileOverlay>();
@@ -82,8 +85,8 @@ export function FilesSurface({
   const removingNow = useRef(false);
   const [removeFailed, setRemoveFailed] = useState<Set<string>>(new Set());
   const returnTo = useRef<HTMLElement | null>(null);
-  const current = useRef({ files, page, disabled, readOnly, descriptors, afterSave });
-  current.current = { files, page, disabled, readOnly, descriptors, afterSave };
+  const current = useRef({ files, page, disabled, readOnly, descriptors, saves });
+  current.current = { files, page, disabled, readOnly, descriptors, saves };
   const nameCounts = new Map<string, number>();
   for (const { filename } of descriptors)
     nameCounts.set(filename, (nameCounts.get(filename) ?? 0) + 1);
@@ -133,7 +136,7 @@ export function FilesSurface({
       return next;
     });
     try {
-      if (await current.current.afterSave()) {
+      if (await current.current.saves()()) {
         if (!admitted()) throw new Error('File removal is no longer admitted');
         const { files, page, descriptors } = current.current;
         if (page) await page.files!.remove(descriptors.find((d) => d.attachmentId === id)!);
@@ -270,7 +273,7 @@ export function FilesSurface({
               files={files}
               page={page}
               disabled={disabled}
-              afterSave={afterSave}
+              saves={saves}
               readOnly={readOnly}
               adding={adding}
               setAdding={setAdding}
@@ -355,7 +358,7 @@ function FilesUpload({
   files,
   page,
   disabled,
-  afterSave,
+  saves,
   readOnly = false,
   adding,
   setAdding,
@@ -366,8 +369,7 @@ function FilesUpload({
   files: DocumentFiles;
   page?: BlockPage;
   disabled: boolean;
-  /** Settles once a Source save in flight has landed: true if it did, false if it failed. */
-  afterSave(): Promise<boolean>;
+  saves: Saves;
   readOnly?: boolean;
 }) {
   // A same-page reopen may replace the files owner; the draft keeps its picked bytes and reads
@@ -395,11 +397,6 @@ function FilesUpload({
   const staged = useSyncExternalStore(draft.subscribe, draft.getSnapshot);
   /** What became of the last Add. */
   const [error, setError] = useState<string>();
-  /** A save that began while the files were read is in flight now. */
-  const latest = useRef(afterSave);
-  useEffect(() => {
-    latest.current = afterSave;
-  }, [afterSave]);
   /** The last Add ended without a connection, so the next one asks for its unconfirmed file first. */
   const cutOff = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -435,16 +432,10 @@ function FilesUpload({
     }
     setAdding(true);
     try {
-      // The save and the files of this press. Either can be over before the other: a save that
-      // failed is then no longer in flight, and a file that was lost is no longer missed.
-      const saved = afterSave();
+      // From this press on: a save that fails and a file that is lost end it, whichever is first.
+      const saved = saves();
       if (!(await draft.whole())) {
         setError(text.filesBlocked.unread);
-        return;
-      }
-      // A save in flight lands first; if it fails, nothing is added and the chips stay staged.
-      if (!(await saved) || !(await latest.current())) {
-        setError(text.filesBlocked.source);
         return;
       }
       // A connection lost on the way is no answer about a file: the same Add goes on over the next
@@ -456,6 +447,11 @@ function FilesUpload({
           return;
         }
         cutOff.current = false;
+        // A save in flight lands first; if one failed, nothing is added and the chips stay staged.
+        if (!(await saved())) {
+          setError(text.filesBlocked.source);
+          return;
+        }
         const line = owner.current.attachments.line?.();
         const problem = await addOnce();
         if (!problem) break;

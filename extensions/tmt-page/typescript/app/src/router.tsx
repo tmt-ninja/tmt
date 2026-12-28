@@ -5167,7 +5167,7 @@ function OpenPage({
           }
           readOnly={archived}
           disabled={!!liveError || (blockPage && !blockFiles)}
-          afterSave={() => sourceDraft.saveSettled ?? Promise.resolve(true)}
+          saves={sourceDraft.saves}
         />
       )}
       <PageSource
