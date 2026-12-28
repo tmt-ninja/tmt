@@ -155,6 +155,9 @@ nativecompat coverage for standalone skips and tag-only tests. To reproduce the
 nightly race matrix from a pushed fix branch, run
 `gh workflow run go.yml --ref "$(git branch --show-current)" -f race=full`.
 This keeps ordinary dispatch checks and never files a scheduled failure report.
+A dispatch also runs the opt-in
+[performance baseline](../../tmt-e2e/references/performance-probes.md) in one Docker job. It runs no
+other native, Docker E2E or Pages acceptance file; `ci.yml` and `page-browser.yml` own those.
 At 02:37 UTC on main, the full race matrix includes the workspace budget pass
 and two shards each for the page and pagecmd packages, three for serve. Each selected Pages
 test in these packages runs with the page store both off and on. The collector

@@ -29,6 +29,10 @@ docker run --rm --init --network none -e TMT_PERFORMANCE_BASELINE=1 "tmt-perform
 docker image rm "tmt-performance:$worktree"
 ```
 
+An ordinary manual dispatch of [`go.yml`](../../../../.github/workflows/go.yml) runs the same command in
+its `performance-baseline` job. `typescript/scripts/performance-baseline-evidence.mjs` then requires the one
+named case, passed, and its one report. The `performance-baseline` artifact keeps the raw samples.
+
 Repeat before removing the image; add `-e TMT_PERFORMANCE_SLOW_REPLY=1` for a 1,500 ms
 mock reply delay. The scenario emits a `TMT_PERFORMANCE_BASELINE` JSON report and is
 otherwise skipped; assertions gate causal behavior, subprocess bounds and cleanup,
