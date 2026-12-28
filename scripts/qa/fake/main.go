@@ -32,6 +32,8 @@
 // "ask:silent" ends without a word after that. The file $HOME/automatic sets that reviewer in its configuration.
 // The file $HOME/noserver makes it refuse every conversation, and $HOME/untrusted trust no folder.
 // The file $HOME/answer holds the last words of its turns; empty, a turn ends without an answer.
+// While the file $HOME/loading exists it has started but does not read its terminal yet, as a provider that still
+// loads. With "drop" in it, it then drops what was typed before, as Codex does.
 // The file $HOME/flood makes it print numbered lines without a pause.
 package main
 
@@ -216,6 +218,20 @@ func main() {
 		return
 	}
 	saved := stty("-g")
+	drop := false
+	for {
+		text, err := os.ReadFile(filepath.Join(a.home, "loading"))
+		if err != nil {
+			break
+		}
+		drop = strings.TrimSpace(string(text)) == "drop"
+		time.Sleep(20 * time.Millisecond)
+	}
+	if drop {
+		c := exec.Command("python3", "-c", "import termios; termios.tcflush(0, termios.TCIFLUSH)")
+		c.Stdin = os.Stdin
+		c.Run()
+	}
 	stty("raw", "-echo")
 	leave := func(code int) {
 		if text, err := os.ReadFile(filepath.Join(a.home, "slowend")); err == nil { // Before its report: TMT cannot know yet that it ends.

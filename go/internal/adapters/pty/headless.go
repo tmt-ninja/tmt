@@ -44,13 +44,22 @@ func Headless(ctx context.Context, root home.Root, identity core.Identity, bindi
 
 // headless asks the supervisor itself. One that is too old to know the
 // question keeps no headless agent.
-func (c *TerminalConnection) headless(ctx context.Context) (answer bool, err error) {
+func (c *TerminalConnection) headless(ctx context.Context) (bool, error) {
+	features, err := c.features(ctx)
+	return features&ptyprotocol.FeatureHeadless != 0, err
+}
+
+// features is what the supervisor says of itself and of its program now. An
+// older one leaves out what it does not know.
+func (c *TerminalConnection) features(ctx context.Context) (features uint32, err error) {
 	err = c.withDeadline(ctx, func() error {
 		reply, err := c.control(ptyprotocol.Control{Tag: ptyprotocol.ControlFeatures})
-		answer = err == nil && reply.Tag == ptyprotocol.ReplyFeatures && reply.Features&ptyprotocol.FeatureHeadless != 0
+		if err == nil && reply.Tag == ptyprotocol.ReplyFeatures {
+			features = reply.Features
+		}
 		return err
 	})
-	return answer, err
+	return features, err
 }
 
 // messageHeadless hands a delivery to the member's runner in the place of a

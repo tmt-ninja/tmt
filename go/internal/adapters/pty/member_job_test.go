@@ -148,6 +148,12 @@ func waitMemberOutput(t *testing.T, client *TerminalConnection, want string) {
 
 func jobFixture(t *testing.T, spec ports.ProcessSpec, admission time.Duration) *net.UnixAddr {
 	t.Helper()
+	return agedJobFixture(t, spec, admission, 0)
+}
+
+// agedJobFixture is a program that started that long ago.
+func agedJobFixture(t *testing.T, spec ports.ProcessSpec, admission, age time.Duration) *net.UnixAddr {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	t.Cleanup(cancel)
 	size := ptyprotocol.Size{Cols: 80, Rows: 24}
@@ -155,6 +161,7 @@ func jobFixture(t *testing.T, spec ports.ProcessSpec, admission time.Duration) *
 	if err != nil {
 		t.Fatal(err)
 	}
+	member.child.started = member.child.started.Add(-age)
 	address := member.socket.listener.Addr().(*net.UnixAddr)
 	done := make(chan error, 1)
 	go func() { done <- member.serveWithAdmission(ctx, size, admission) }()

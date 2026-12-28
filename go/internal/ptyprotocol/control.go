@@ -77,6 +77,10 @@ const (
 	// FeatureKeepsHeadless is bit 3: this supervisor can keep a headless agent,
 	// for it knows to refuse that input. An older one would let it through.
 	FeatureKeepsHeadless uint32 = 0x8
+	// FeatureStarting is bit 4: the program was started moments ago and its
+	// terminal still takes whole lines, as before an agent takes over the
+	// keyboard (#9747).
+	FeatureStarting uint32 = 0x10
 	// StopCommandLimit is the longest driver quit command StopKey types.
 	StopCommandLimit = 16
 
