@@ -8315,6 +8315,12 @@ CLI's `ls`/`show`. A client treats it as untrusted text.
     the names whose complete orders did not fit. Project membership arrays remain strings.
     An item whose page the list could not read is hidden from the order and keeps its stored
     position. A stored order that cannot be decoded is left out of both fields.
+    Work home reads an omitted selected project directly. The CLI direct read
+    `tmt page work order show PROJECT --json` returns its complete visible order: the ranked IDs in `items` and matching `itemDetails` rows with `id`, `number`, and `title` (to-do text for a block).
+    Each project holds up to 256 ranked page IDs or `pageId:blockId` keys. The owner preserves
+    a rank while an item appears in Now. It omits completed, deleted and moved-away items and
+    prunes their stored positions on the next successful move. An unavailable fold cannot
+    establish deletion. A stale CLI move returns `COLAB_ORDER_CONFLICT` with `error.current: {revision, items}`. A move to the same position succeeds with `changed: false` and keeps its revision.
   - `projectPrefixes` maps each project to `{prefix, issued}`. `issued` is true once a work number
     with that prefix was given out, by the rule that refuses to change it.
   - A page that is neither archived nor a shell and has no summary, because the list could not read
@@ -8325,12 +8331,6 @@ CLI's `ls`/`show`. A client treats it as untrusted text.
     and `stateError` marks. These fields never cause a refusal.
   - Only the owner's browsers, a remote owner's included, get prefixes, orders, repositories and
     `stateError`. Guests, share readers and exports get none of them.
-    Work home reads an omitted selected project directly. The CLI direct read
-    `tmt page work order show PROJECT --json` returns its complete visible order: the ranked IDs in `items` and matching `itemDetails` rows with `id`, `number`, and `title` (to-do text for a block).
-    Each project holds up to 256 ranked page IDs or `pageId:blockId` keys. The owner preserves
-    a rank while an item appears in Now. It omits completed, deleted and moved-away items and
-    prunes their stored positions on the next successful move. An unavailable fold cannot
-    establish deletion. A stale CLI move returns `COLAB_ORDER_CONFLICT` with `error.current: {revision, items}`. A move to the same position succeeds with `changed: false` and keeps its revision.
 
 The owner's static-source projection uses the same admitted markup, normalized quote context,
 unique-match and containment rules, canonical thread order and verified device provenance as the
