@@ -160,7 +160,10 @@ export function workItems(
             : {}),
         ...(fields?.owner ? { owner: { id: fields.owner.id, name: fields.owner.name } } : {}),
         ...(lastMs === undefined ? {} : { lastMs }),
-        ...(summary.doneAtMs === undefined ? {} : { doneAtMs: summary.doneAtMs }),
+        // The list keeps the time while it cannot decide the status. Only a done page counts by it.
+        ...(status !== 'done' || summary.doneAtMs === undefined
+          ? {}
+          : { doneAtMs: summary.doneAtMs }),
         ...(summary.release ? { release: summary.release } : {}),
         projects,
         ...(summary.sections?.length ? { sections: summary.sections } : {}),

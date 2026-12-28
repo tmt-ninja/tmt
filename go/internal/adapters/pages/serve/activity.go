@@ -64,7 +64,7 @@ func (s *Server) workActivity(ctx context.Context, device spacestore.DeviceConte
 	ids := slices.DeleteFunc(req.Owners, func(id string) bool { return !named[id] })
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
-	if len(ids) > 0 && s.waitForActivity(ids) {
+	if len(ids) > 0 && s.waitForActivity(ctx, ids) {
 		s.refreshActivity(ctx, ids)
 		s.activity.refresh.Unlock()
 	}
@@ -109,18 +109,30 @@ func callCore(ctx context.Context, core, operation string, input object, target 
 // waitForActivity takes the refresh lock. While another caller has it, this one
 // uses what is retained, and waits only for an owner that nobody has observed:
 // a caller that went away, as a tab that reads its list again does, retains nothing.
-func (s *Server) waitForActivity(ids []string) bool {
+func (s *Server) waitForActivity(ctx context.Context, ids []string) bool {
 	if s.activity.refresh.TryLock() {
 		return true
 	}
-	s.activity.mu.Lock()
-	observed := !slices.ContainsFunc(ids, func(id string) bool { _, ok := s.activity.rows[id]; return !ok })
-	s.activity.mu.Unlock()
-	if observed {
-		return false
+	observed := func() bool {
+		s.activity.mu.Lock()
+		defer s.activity.mu.Unlock()
+		return !slices.ContainsFunc(ids, func(id string) bool { _, ok := s.activity.rows[id]; return !ok })
 	}
-	s.activity.refresh.Lock()
-	return true
+	for !observed() {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(20 * time.Millisecond):
+		}
+		if s.activity.refresh.TryLock() {
+			if !observed() {
+				return true
+			}
+			// The caller before this one has just observed them all.
+			s.activity.refresh.Unlock()
+		}
+	}
+	return false
 }
 
 // Never change the observation time on cursor hits or failed reads. An

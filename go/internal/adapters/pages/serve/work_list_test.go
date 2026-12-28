@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -259,6 +260,50 @@ esac
 	f.request(t, "POST", "/api/work-activity", wire(t, object{"owners": []string{id(81)}}), device(t, 4), 200)
 	if got := f.ownerList(t, device(t, 4)).work(t, id(1)).Status; got != "working" {
 		t.Fatal(got)
+	}
+}
+
+// Tabs that open together ask Core once, and one that goes away waits no longer.
+func TestOverlappingFirstReadsOfAnAgentAskCoreOnce(t *testing.T) {
+	core, asked := filepath.Join(t.TempDir(), "core"), filepath.Join(t.TempDir(), "asked")
+	must(t, os.WriteFile(core, fmt.Appendf(nil, `#!/bin/sh
+case "$(cat)" in
+*changes.cursor*) echo asked >>'%s'; echo '{"cursor":1}' ;;
+*) echo '{"identities":[{"id":"%s","found":true,"session":{"activity":{"state":"working","lastActivityMs":null}}}]}' ;;
+esac
+`, asked, id(81)), 0700))
+	f := startWithCore(t, core)
+	f.register(t, 4)
+	f.htmlPage(t, id(1), "plan", object{"owner": object{"name": "Agent", "id": id(81)}})
+	f.wholeList(t, id(1))
+	f.activity.refresh.Lock()
+	gone, leave := context.WithCancel(t.Context())
+	left := make(chan bool)
+	go func() { left <- f.waitForActivity(gone, []string{id(81)}) }()
+	leave()
+	select {
+	case took := <-left:
+		if took {
+			t.Fatal("took a lock that another caller has")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a caller that went away still waits")
+	}
+	var tabs sync.WaitGroup
+	for range 6 {
+		tabs.Go(func() {
+			if f.waitForActivity(t.Context(), []string{id(81)}) {
+				f.refreshActivity(t.Context(), []string{id(81)})
+				f.activity.refresh.Unlock()
+			}
+		})
+	}
+	time.AfterFunc(100*time.Millisecond, f.activity.refresh.Unlock)
+	tabs.Wait()
+	lines, err := os.ReadFile(asked)
+	must(t, err)
+	if n := strings.Count(string(lines), "asked"); n != 1 || f.activity.rows[id(81)].State != "working" {
+		t.Fatalf("Core was asked %d times: %+v", n, f.activity.rows)
 	}
 }
 

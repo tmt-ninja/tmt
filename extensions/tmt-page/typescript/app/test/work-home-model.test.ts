@@ -349,6 +349,20 @@ it('counts done work per day against the period before, and lists the newest fir
   expect(recentlyDone(items, 10, today)).toHaveLength(1);
 });
 
+it('a page that is not known as done counts as done in no number, though its time is kept', () => {
+  for (const status of ['unchecked', 'unknown', 'waiting-ci']) {
+    const items = workItems([
+      page(status, { summary: { doneAtMs: now - 30_000 } }),
+      page(status, { summary: { doneAtMs: now - 8 * DAY } }),
+    ]);
+    const week = doneChart(items, 'week', now);
+    expect([week.total, week.previous, week.cells.at(-1)!.count], status).toEqual([0, 0, 0]);
+    expect(doneChart(items, 'today', now).total).toBe(0);
+    expect(recentlyDone(items, 10)).toEqual([]);
+    expect(overview(items).open).toBe(2);
+  }
+});
+
 it('an open structured page counts its sections from the blocks it holds (#6687)', () => {
   const block = (id: string, type: string, props: Record<string, unknown> = {}, text?: string) => ({
     id,

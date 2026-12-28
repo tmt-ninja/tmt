@@ -8332,7 +8332,7 @@ CLI's `ls`/`show`. A client treats it as untrusted text.
     a time, and starts one only when it is `done` at the page's current fingerprint: an edit since
     then would give the finished page the time of that edit. A read during a write, or
     one that the store refuses to write for, is answered all the same and leaves the times to the
-    next one. A stamp does not move `listToken`.
+    next one. Work counts a page as done by its `doneAtMs` only while its status is `done`. A stamp does not move `listToken`.
   - `release` is the release tag a retained owner fact proved for one of the page's PRs (the last
     such PR); absent when none is retained or the tag is longer than 128 bytes. It holds for as long as
     the page keeps the fingerprint of that fact, also when the status beside it is too old. The

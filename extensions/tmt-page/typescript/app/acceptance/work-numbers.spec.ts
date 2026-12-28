@@ -96,10 +96,9 @@ test('Work counts the pages in progress, blocked and done, and follows a page th
     const line = page.locator('.work-home-view-bar');
     await expect(line).toHaveText('Sorted by attention');
     const pull = create('Check the parts', false);
-    const [link] = cli(
-      ...['block', 'insert', pull.id, '--type', 'paragraph'],
-      ...['--text', 'https://github.com/example/project/pull/42'],
-    ).blockIds as string[];
+    const address = 'https://github.com/example/project/pull/42';
+    const [link] = cli('block', 'insert', pull.id, '--type', 'paragraph', '--text', address)
+      .blockIds as string[];
     await page.reload();
     await expect(mark('Check the parts')).toHaveAttribute('data-state', 'unchecked');
     await expect(line).toHaveText('Sorted by attention1 page not checked yet');
