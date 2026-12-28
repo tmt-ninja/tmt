@@ -1,0 +1,65 @@
+{
+  "id": "QA-184",
+  "title": "A restart that is refused on the board says what to run next",
+  "area": "board",
+  "severity": "medium",
+  "origin": [
+    9078,
+    8858
+  ],
+  "start": [
+    "A person started one or two members with an option whose value TMT does not keep (`--settings`), so a restart needs a person's word.",
+    "Fake providers; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "On the board, open Edit agent (`e`) and choose Restart.",
+    "Or select the squad, open Actions, choose Restart agents… and restart two members."
+  ],
+  "expect": [
+    "The board says that the members were not restarted, and shows for each one, once, the whole command that `tmt restart` itself names.",
+    "The same agents still run."
+  ],
+  "symptom": [
+    "The board shows only why the restart was refused, and the person does not learn what to do next."
+  ],
+  "control": "`tmt restart` in a shell refuses the same member and names the command.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.956 (d00a0dcfbc) with Ops alpha.475",
+      "5.0.0-alpha.964 (3e9f3a4925) with the older Ops alpha.475"
+    ],
+    "passes_on": [
+      "5.0.0-alpha.959 (2ab3b22587) with Ops alpha.478",
+      "5.0.0-alpha.964 (3e9f3a4925) with Ops alpha.481"
+    ],
+    "by": "qa-claude, 3 runs of each"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "refused_restart.py",
+  "variants": [
+    {
+      "name": "edit",
+      "runs": 3,
+      "what": "one member, from Edit agent"
+    },
+    {
+      "name": "batch",
+      "runs": 3,
+      "what": "two members, from the Actions of the squad"
+    }
+  ],
+  "automated_by": "Go tests draw the result with answers that they make up; this asks the real Core. Not covered here: a refusal that arrives while another dialog is open, and a real Claude or Codex"
+}

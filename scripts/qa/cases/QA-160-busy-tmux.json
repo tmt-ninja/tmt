@@ -1,0 +1,57 @@
+{
+  "id": "QA-160",
+  "title": "Members stay online while tmux answers late",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    9319
+  ],
+  "start": [
+    "A private tmux server with 40 members, each in its own pane, all online."
+  ],
+  "steps": [
+    "Hold the server up for 0.13 s, again and again, for 35 s (SIGSTOP and SIGCONT). Run `tmt ls` all the time.",
+    "Close the pane of one member."
+  ],
+  "expect": [
+    "All 40 members are still online after the 35 s.",
+    "Only the member whose pane closed is offline."
+  ],
+  "symptom": [
+    "`tmt ls` shows a member as offline while it runs in its pane."
+  ],
+  "control": "The process that is held up is the tmux server of the case; the same panes live before and after; at least 50 stops and 5 lists.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.959 (2ab3b22587): 7, 6 and 13 of 40 members offline while their panes live, 3 of 3 runs"
+    ],
+    "passes_on": [
+      "a build of #9320 by its author, 3 of 3 runs",
+      "5.0.0-alpha.966 (57178f81b8), 3 runs"
+    ],
+    "by": "qa-claude, macOS"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 180,
+  "run": "busy_tmux.py",
+  "variants": [
+    {
+      "name": "held-up",
+      "what": "40 members, the server stopped for 0.13 s again and again",
+      "runs": 3
+    }
+  ],
+  "automated_by": "No test in CI holds up a real tmux server"
+}

@@ -79,6 +79,9 @@ def start(place):
     """`tmt run NEW claude`."""
     def case(w):
         view = terminal(w, place)
+        if place != 'after':
+            view.send('tmt whoami\r', 1)
+            w.check(shows(view, 'belongs to no member', 10), 'the terminal is no member\'s', view.text()[:1500])
         view.send('tmt run fresh claude\r', 2)
         works(w, view, 'fresh')
         if place == 'extra':
@@ -127,7 +130,21 @@ def stays_out(w):
     w.check(not in_qa(w, 'fresh'), 'no board puts it back', squad(w, 'qa'))
 
 
+def two_squads(w):
+    """The one whose terminal it is belongs to two squads: TMT does not choose, and the board names the command."""
+    view = terminal(w, 'extra')
+    w.must('ops', 'squad', 'init', 'other-squad')
+    w.must('ops', 'squad', 'add', 'worker', '--squad', 'other-squad')
+    time.sleep(3)  # The board looks every two seconds.
+    view.send('tmt run fresh claude\r', 2)
+    w.check(shows(view, 'tmt ops squad add', 20), 'the board names the command for the squad', view.text()[-600:])
+    works(w, view, 'fresh')
+    time.sleep(5)  # The boards look every two seconds; what is tested is that nothing comes.
+    joined = [name for name in ('qa', 'other-squad') if 'fresh' in (squad(w, name) or (None, []))[1]]
+    w.check(not joined, 'it is put in neither squad', joined)
+
+
 if __name__ == '__main__':
     main({'run-extra': start('extra'), 'run-saved': start('saved'), 'run-after': start('after'),
           'this-extra': go_on('extra'), 'this-saved': go_on('saved'),
-          'by-hand': by_hand, 'stays-out': stays_out}, __doc__)
+          'by-hand': by_hand, 'stays-out': stays_out, 'two-squads': two_squads}, __doc__)

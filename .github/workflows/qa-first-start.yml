@@ -1,7 +1,8 @@
 # QA-112 (#8858): a new user installs the newest public release as the website says, sets TMT up and
 # reaches a first agent. QA-109 (#8905): there, a clock that dies or hangs comes back by itself. QA-192 (#9215):
 # an exact version brings the extensions that were released with it, read from the release tags. QA-198
-# (#9535): an installed colab becomes page. The cases
+# (#9535): an installed colab becomes page. QA-116 live and away, QA-185 usage and the agy cells of QA-199
+# run `tmt setup`. The cases
 # change the account they run in, so their scripts refuse every computer except a hosted runner. Started by
 # hand; the result gates nothing.
 name: QA first start
@@ -10,7 +11,7 @@ on:
     inputs:
       cases:
         description: The cases to run, as a JSON list
-        default: '["first-start", "comes-back", "comes-back-after-a-hang", "exact", "down", "follows", "pinned", "own-skill", "interrupted"]'
+        default: '["first-start", "comes-back", "comes-back-after-a-hang", "exact", "down", "follows", "pinned", "own-skill", "interrupted", "live", "away", "usage", "agy-tmux", "agy-built-in"]'
 
 concurrency:
   group: qa-first-start-${{ github.ref }}
@@ -75,6 +76,9 @@ jobs:
             first-start) script=first_start.py ;;
             exact|down) script=exact_version.py ;;
             follows|pinned|own-skill|interrupted) script=page_upgrade.py ;;
+            live|away) script=talk_status.py ;;
+            usage) script=board_activity.py ;;
+            agy-*) script=hosts_providers.py ;;
             *) script=jobs.py ;;
           esac
           mkdir -p "$RUNNER_TEMP/qa"

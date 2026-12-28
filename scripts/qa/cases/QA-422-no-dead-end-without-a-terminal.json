@@ -50,18 +50,12 @@
     {
       "name": "plan",
       "runs": 3,
-      "what": "a plan ends the turn and can be read",
-      "open": [
-        9458
-      ]
+      "what": "a plan ends the turn and can be read"
     },
     {
       "name": "mcp-sign-in",
       "runs": 3,
-      "what": "an MCP server asks for a sign-in in the browser",
-      "open": [
-        9458
-      ]
+      "what": "an MCP server asks for a sign-in in the browser"
     },
     {
       "name": "mcp-failed",

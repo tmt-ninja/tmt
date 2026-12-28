@@ -90,10 +90,10 @@ def lose(w, uses_rex):
         w.start_rex()
 
 
-def restore(w, host, asked_for=False):
+def restore(w, host, asked_for=False, refuse=False):
     """The person types the command once in a terminal of the new host, and answers yes where it asks.
 
-    With asked_for they do not name the host, but choose "everybody in HOST" at the question."""
+    With asked_for they do not name the host, but choose "everybody in HOST" at the question. With refuse they answer q to it."""
     place = Place(w, 'tmux' if host == 'pty' else host)
     done = f'{w.root}/restored-{len(os.listdir(w.root))}'
     place.type(f'tmt workspace restore{"" if asked_for else " --host " + host}; echo $? >{done}')
@@ -110,6 +110,10 @@ def restore(w, host, asked_for=False):
                 raise Failed(f'the question does not offer everybody in {label}:\n{shown[-1500:]}')
             place.type(number[1])
             chosen = True
+            time.sleep(1)
+        elif not asked_for and not asked and shown.rstrip().endswith('Enter = yes, q = stop]'):
+            asked += 1  # The list of what opens, with one question: Enter opens it, q opens nothing.
+            place.type('q' if refuse else '')
             time.sleep(1)
         elif re.search(r'(\[[Yy]/[Nn]\]|\?):?\s*$', shown) and asked < 3:
             asked += 1
@@ -149,8 +153,15 @@ def there(w, first, host, said):
         w.must('talk', name, text, '--detach', '--no-reply', '--urgent')
         try:
             until('the message', lambda: w.deliveries(text), 15, Failed)
-        except Failed:
-            pass
+        except Failed:  # Late or lost: that decides what is wrong.
+            print('     no message after 15 s:', w.tmt('ls', '--', name)[1], w.tmt('x', '--identity', 'qa-person', '--json')[1][:1500])
+            for more in range(60):
+                if w.deliveries(text):
+                    break
+                time.sleep(1)
+            print(f'     it came {more} s later' if w.deliveries(text) else '     it did not come in 75 s either')
+            w.check(False, f'{where}: a message reaches {name} in 15 s')
+            continue
         time.sleep(1)
         got = [row['session'] for row in w.rows('turns') + w.rows('hooks') if text in row.get('text', '') + row.get('output', '').split('Still waiting for your reply')[0]]
         w.check(len(w.deliveries(text)) == 1 and got[:1] == [one['session']], f'{where}: a message reaches {name}, once', (w.deliveries(text), got, one['session']))
@@ -171,7 +182,7 @@ def trip(*hosts, asked_for=False):
 
 
 def halfway(old, new):
-    """One provider does not start at the restore; after its repair the command that TMT names brings the member back."""
+    """One provider does not start at the restore; after its repair the same command brings the rest, once."""
     def case(w):
         first = begin(w, old)
         lose(w, False)
@@ -181,13 +192,13 @@ def halfway(old, new):
         w.check(len(running(w, first['worker'])) == 1, 'the other one runs')
         w.check(w.exit, 'and the exit code says that somebody is missing', w.exit)
         repair()
-        said = restore(w, new)  # The same command starts nobody again whose start failed: contracts/workspace-v1.md.
-        named = re.search(r'tmt resume (?:--host \w+ )?(?:-- )?second\b', said.replace('\n', ' '))
-        if not w.check(named and w.exit, 'it names the command that brings the member back, with an exit code', (w.exit, said[-900:])):
-            return
-        place = Place(w, 'tmux')
-        place.type(f'cd {w.work} && {named[0]}')
+        said = restore(w, new)
+        w.check(w.exit == 0, 'after the repair the same command ends well', (w.exit, said[-900:]))
         there(w, first, new, said)
+        again = {a['pid'] for a in w.agents()}
+        restore(w, new)
+        time.sleep(4)
+        w.check({a['pid'] for a in w.agents()} == again, 'and once more starts nobody', w.agents())
     return case
 
 
@@ -239,4 +250,5 @@ if __name__ == '__main__':
         ways[way] = ready((old, new), trip(old, new, old, asked_for=way.startswith('asked-')))
     W.World = RexWorld if any('rex' in word for word in sys.argv[1:2]) else W.World
     W.main({**ways, 'halfway-built-in': halfway('tmux', 'pty'), 'halfway-tmux': halfway('pty', 'tmux'),
+            'halfway-same-built-in': halfway('pty', 'pty'), 'halfway-same-tmux': halfway('tmux', 'tmux'),
             'elder-built-in': elder('tmux', 'pty'), 'elder-tmux': elder('pty', 'tmux')}, __doc__)

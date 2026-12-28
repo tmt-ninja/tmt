@@ -26,7 +26,8 @@
       "5.0.0-alpha.940 (e473817152) for board-spinner"
     ],
     "passes_on": [
-      "the same for the others"
+      "the same for the others",
+      "5.0.0-alpha.964 (3e9f3a4925) with Ops alpha.481 for board-spinner"
     ],
     "by": "qa-claude, 3 runs of each"
   },
@@ -59,10 +60,7 @@
     {
       "name": "board-spinner",
       "runs": 3,
-      "what": "the program draws somewhere else ten times a second",
-      "open": [
-        9080
-      ]
+      "what": "the program draws somewhere else ten times a second"
     },
     {
       "name": "attach",

@@ -127,6 +127,7 @@ def begun(w, state, shell='sh'):
         time.sleep(1)
         w.type(pane, 'sh:tmt this --save worker')
         until('the binding', lambda: 'worker' in w.must('ls'))  # A read of the store itself needs a program that has it open.
+        until('its answer', lambda: 'Bound' in w.screen(pane))  # The name is listed a moment before a message can reach it.
         return pane, w.agents()[0]  # Its hooks are not set up, so TMT knows the pane and not the session.
     return pane, until('the member', lambda: w.agent('worker'))
 

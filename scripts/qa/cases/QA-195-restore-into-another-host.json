@@ -13,13 +13,13 @@
   "steps": [
     "`tmt workspace restore --host HOST` with a host that is not the one before; and once more without `--host`, with \"everybody in HOST\" chosen at the question.",
     "Everything ends again: the same command with the host of the start, then once more.",
-    "Or: one provider does not start at the restore; repair it, type the same command again, then the command that it names.",
+    "Or: one provider does not start at the restore; repair it and type the same command again, then once more.",
     "Do it once more where the new host has a workspace of its own from before, with another member in it."
   ],
   "expect": [
     "Each member runs once, in the chosen host, with its conversation, start options, folder, notes, squad, job, Digest setting and open request. A message arrives once.",
     "The way back does the same, and a second restore starts nobody twice.",
-    "A member whose start failed is named with an exit code other than 0 and the exact command, and that command brings it back with its conversation.",
+    "A member whose start failed is named, with an exit code other than 0. After the repair the same command brings it back, once, and a further one starts nobody.",
     "The older workspace of the new host hides nobody: everybody comes, or each one who does not is named, with an exit code other than 0."
   ],
   "symptom": [
@@ -31,7 +31,8 @@
       "5.0.0-alpha.954 (b94dec14c6) for all but tmux-to-rex"
     ],
     "passes_on": [
-      "5.0.0-alpha.954 (b94dec14c6) for tmux-to-rex"
+      "5.0.0-alpha.954 (b94dec14c6) for tmux-to-rex",
+      "5.0.0-alpha.1002 (6259bd908a) for all"
     ],
     "by": "qa-claude, 1 to 3 runs of each, macOS"
   },
@@ -54,10 +55,7 @@
     {
       "name": "tmux-to-built-in",
       "runs": 3,
-      "what": "tmux, a restore into the built-in host, and back",
-      "open": [
-        8731
-      ]
+      "what": "tmux, a restore into the built-in host, and back"
     },
     {
       "name": "tmux-to-rex",
@@ -67,114 +65,82 @@
     {
       "name": "built-in-to-tmux",
       "runs": 3,
-      "what": "the built-in host, a restore into tmux, and back",
-      "open": [
-        8731
-      ]
+      "what": "the built-in host, a restore into tmux, and back"
     },
     {
       "name": "built-in-to-rex",
       "runs": 3,
-      "what": "the built-in host, a restore into Rex, and back",
-      "open": [
-        8731
-      ]
+      "what": "the built-in host, a restore into Rex, and back"
     },
     {
       "name": "rex-to-tmux",
       "runs": 3,
-      "what": "Rex, a restore into tmux, and back",
-      "open": [
-        8731
-      ]
+      "what": "Rex, a restore into tmux, and back"
     },
     {
       "name": "rex-to-built-in",
       "runs": 3,
-      "what": "Rex, a restore into the built-in host, and back",
-      "open": [
-        8731
-      ]
+      "what": "Rex, a restore into the built-in host, and back"
     },
     {
       "name": "halfway-built-in",
       "runs": 3,
-      "what": "into the built-in host while one provider does not start, and the same command after its repair",
-      "open": [
-        8731
-      ]
+      "what": "into the built-in host while one provider does not start, and the same command after its repair"
     },
     {
       "name": "halfway-tmux",
       "runs": 3,
-      "what": "the same into tmux",
-      "open": [
-        8731
-      ]
+      "what": "the same into tmux"
+    },
+    {
+      "name": "halfway-same-built-in",
+      "runs": 3,
+      "what": "one provider does not start at the restore into the same host, built-in terminal"
+    },
+    {
+      "name": "halfway-same-tmux",
+      "runs": 3,
+      "what": "one provider does not start at the restore into the same host, tmux"
     },
     {
       "name": "elder-built-in",
       "runs": 3,
-      "what": "from tmux to the built-in host, which has an older workspace of its own",
-      "open": [
-        8731
-      ]
+      "what": "from tmux to the built-in host, which has an older workspace of its own"
     },
     {
       "name": "elder-tmux",
       "runs": 3,
-      "what": "from the built-in host to tmux, which has an older workspace of its own",
-      "open": [
-        8731
-      ]
+      "what": "from the built-in host to tmux, which has an older workspace of its own"
     },
     {
       "name": "asked-tmux-to-built-in",
       "runs": 3,
-      "what": "from tmux to built-in and back, the host chosen at the question",
-      "open": [
-        8731
-      ]
+      "what": "from tmux to built-in and back, the host chosen at the question"
     },
     {
       "name": "asked-tmux-to-rex",
       "runs": 3,
-      "what": "from tmux to rex and back, the host chosen at the question",
-      "open": [
-        8731
-      ]
+      "what": "from tmux to rex and back, the host chosen at the question"
     },
     {
       "name": "asked-built-in-to-tmux",
       "runs": 3,
-      "what": "from built-in to tmux and back, the host chosen at the question",
-      "open": [
-        8731
-      ]
+      "what": "from built-in to tmux and back, the host chosen at the question"
     },
     {
       "name": "asked-built-in-to-rex",
       "runs": 3,
-      "what": "from built-in to rex and back, the host chosen at the question",
-      "open": [
-        8731
-      ]
+      "what": "from built-in to rex and back, the host chosen at the question"
     },
     {
       "name": "asked-rex-to-tmux",
       "runs": 3,
-      "what": "from rex to tmux and back, the host chosen at the question",
-      "open": [
-        8731
-      ]
+      "what": "from rex to tmux and back, the host chosen at the question"
     },
     {
       "name": "asked-rex-to-built-in",
       "runs": 3,
-      "what": "from rex to built-in and back, the host chosen at the question",
-      "open": [
-        8731
-      ]
+      "what": "from rex to built-in and back, the host chosen at the question"
     }
   ],
   "automated_by": "Nothing yet. Not covered here: Herdr, layouts, nested squads, agy, pi, and a real Claude or Codex"

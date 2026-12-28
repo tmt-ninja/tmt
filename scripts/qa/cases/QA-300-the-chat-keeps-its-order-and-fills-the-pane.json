@@ -1,0 +1,133 @@
+{
+  "id": "QA-300",
+  "title": "The chat on the board shows every message in order, filters at once and fills the pane",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    9349,
+    8858
+  ],
+  "start": [
+    "A member and, for the filter, about 500 invented messages, most of them between agents. Fake providers; own HOME, store and tmux server.",
+    "The stand-in reports a pasted text between marks, as Claude Code 2.1.358 does."
+  ],
+  "steps": [
+    "Send a message of several lines from the board and wait for the answer; change the filter, and open a new board.",
+    "Turn \"You + agent\" on and off while Core changes all the time, also while Core is late with an answer.",
+    "With one message of a hundred with the viewer, turn the filter on and press nothing else.",
+    "Send 12 messages without a pause from another agent while the board is open; compare with a new board.",
+    "Scroll from the end to the first of 200 messages."
+  ],
+  "expect": [
+    "The message stands above its answer, every time.",
+    "The rows change with the button, within a second, and the same messages come back in the same order.",
+    "The pane reads older messages until it is full or has them all, says so meanwhile, and then no longer.",
+    "An open board shows what a new board shows.",
+    "Each message is on the screen on the way up."
+  ],
+  "symptom": [
+    "An answer stands above the message that it answers.",
+    "One message and a large empty area below it."
+  ],
+  "control": "The stand-in got the message without the marks; they are only in its report.",
+  "proof": {
+    "fails_on": [
+      "main e4ecf22b3b for order, filter-late, fills and fills-offline",
+      ".966 and .969 for burst, scroll-page and scroll-wheel (#9365)"
+    ],
+    "passes_on": [
+      "Ops .484 with Core .969, published, for order, filter, filter-late and fills",
+      "2ca2f2f598 (#9352) for order, filter-late and fills",
+      "both for filter, a computer with nothing late"
+    ],
+    "by": "qa-claude, 3 runs of order, fills and fills-offline, 1 of filter"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 240,
+  "run": "chat_rows.py",
+  "variants": [
+    {
+      "name": "order",
+      "runs": 3,
+      "what": "a pasted message of several lines and its answer"
+    },
+    {
+      "name": "filter",
+      "runs": 3,
+      "what": "500 messages, the filter on and off eight times while Core changes"
+    },
+    {
+      "name": "filter-late",
+      "runs": 3,
+      "what": "the filter while Core is two seconds late with the messages that the viewer sent"
+    },
+    {
+      "name": "fills",
+      "runs": 3,
+      "what": "a working member, 5 of 500 messages are the viewer's"
+    },
+    {
+      "name": "fills-offline",
+      "runs": 3,
+      "what": "the same with a member that has no agent"
+    },
+    {
+      "name": "burst",
+      "runs": 3,
+      "what": "three times 12 messages of another agent without a pause, on an open board"
+    },
+    {
+      "name": "scroll-page",
+      "runs": 3,
+      "what": "200 messages, Page Up to the first one"
+    },
+    {
+      "name": "scroll-wheel",
+      "runs": 3,
+      "what": "the same with the wheel"
+    },
+    {
+      "name": "place-filter",
+      "runs": 3,
+      "what": "reading further up, the filter on and off"
+    },
+    {
+      "name": "place-reload",
+      "runs": 3,
+      "what": "reading further up while the board reloads after an update"
+    },
+    {
+      "name": "page-keys",
+      "runs": 3,
+      "what": "Page Up and Page Down from the list and from the message box"
+    },
+    {
+      "name": "narrow",
+      "runs": 3,
+      "what": "44 columns and a longer name"
+    },
+    {
+      "name": "marks",
+      "runs": 3,
+      "what": "Chinese text with code and bold at 40 widths"
+    },
+    {
+      "name": "place-waiting",
+      "runs": 3,
+      "what": "as place-filter, and with the filter on the next message of the viewer is near the top, in a chat whose messages wait"
+    }
+  ],
+  "automated_by": "Go tests draw single frames. Not covered here: the empty rows after a turn without an answer, which need the consent of `tmt setup` for the transcript, and a real Claude"
+}
