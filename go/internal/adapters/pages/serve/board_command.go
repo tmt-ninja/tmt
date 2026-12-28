@@ -32,6 +32,8 @@ type BoardCommand struct {
 	Agent string              `json:"agent,omitempty"`
 	Name  string              `json:"name,omitempty"`
 	Draw  []boardowner.DrawOp `json:"draw,omitempty"`
+	// Picture asks for the board as people see it, beside the words.
+	Picture bool `json:"picture,omitempty"`
 }
 
 // BoardShown is a board in words.
@@ -41,6 +43,10 @@ type BoardShown struct {
 	// VisitorItems are those that a visitor drew or changed.
 	VisitorItems []map[string]any `json:"visitorItems"`
 	Removed      []string         `json:"removed"`
+	// Picture is a PNG of these things. When it was asked for and there is none,
+	// NoPicture says why.
+	Picture   []byte `json:"picture,omitempty"`
+	NoPicture string `json:"noPicture,omitempty"`
 }
 
 var errNotAsked = &pageschema.BlockRefused{Code: "COLAB_NOT_ASKED", Reason: "no message of this conversation went to you, so its board is not yours to use; a person asks you there first"}
@@ -68,6 +74,14 @@ func AskBoard(ctx context.Context, root string, command BoardCommand) (*BoardSho
 		return nil, err
 	case code == http.StatusNotFound:
 		return nil, errors.New("the running page server has no whiteboards; restart it with tmt page stop and tmt page serve")
+	case code == http.StatusBadRequest && command.Picture:
+		// A serve from before the picture takes no command that names it.
+		command.Picture = false
+		shown, err := AskBoard(ctx, root, command)
+		if err == nil {
+			shown.NoPicture = "The running page server is older and draws no pictures. Restart it with tmt page stop and tmt page serve."
+		}
+		return shown, err
 	case code != http.StatusOK:
 		return nil, spacestore.ErrInvalid
 	}
@@ -95,7 +109,7 @@ func (s *Server) boardCommand(ctx context.Context, raw []byte) (any, error) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	d.UseNumber()
-	if d.Decode(&c) != nil || c.Version != 1 || !pagemodel.ValidGeneratedID(c.Page) || c.Board != boardowner.Chat && !pagemodel.ValidGeneratedID(c.Board) || c.Name != "" && !pageschema.ValidMetaValue("publisherAgent", c.Name) || (c.Agent == "") != (c.Name == "") {
+	if d.Decode(&c) != nil || c.Version != 1 || !pagemodel.ValidGeneratedID(c.Page) || c.Board != boardowner.Chat && !pagemodel.ValidGeneratedID(c.Board) || c.Name != "" && !pageschema.ValidMetaValue("publisherAgent", c.Name) || (c.Agent == "") != (c.Name == "") || c.Picture && len(c.Draw) > 0 {
 		return nil, spacestore.ErrInvalid
 	}
 	shown, err := s.useBoard(ctx, c)
@@ -147,6 +161,15 @@ func (s *Server) useBoard(ctx context.Context, c BoardCommand) (*BoardShown, err
 		}
 		out := inWords(boardowner.Words(board))
 		out.Revision = revision
+		if c.Picture {
+			pages := []string{c.Page}
+			if place.page != c.Page {
+				pages = append(pages, place.page)
+			} else if keeper, err := set.Keeper(ctx, place.page, place.conversation); err == nil && keeper != "" {
+				pages = append(pages, keeper)
+			}
+			out.Picture, out.NoPicture = s.drawPicture(ctx, pages, place, board)
+		}
 		return out, nil
 	}
 	if err = s.mayDraw(ctx, set, c.Page, c.Board); err != nil {

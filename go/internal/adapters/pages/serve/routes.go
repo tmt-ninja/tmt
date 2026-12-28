@@ -391,6 +391,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result(w, data, err)
 		return
 	}
+	if what, ok := strings.CutPrefix(name, boardPictureRead); ok && r.Method == "GET" {
+		if !device.Owner {
+			deny(w, 403)
+			return
+		}
+		data, err := s.readPicture(ctx, device.ID, what)
+		result(w, data, err)
+		return
+	}
 	if selector, ok := strings.CutPrefix(name, namedTopicsPath); ok && r.Method == "GET" {
 		data, err := s.namedTopics(ctx, selector)
 		result(w, data, err)
@@ -490,6 +499,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		data, err := s.topicRequest(ctx, body, cmp.Or(device.Name, "the owner"))
+		result(w, data, err)
+	case "POST " + boardPicturePath:
+		if !device.Owner {
+			deny(w, 403)
+			return
+		}
+		data, err := s.takePicture(device.ID, body)
 		result(w, data, err)
 	case "POST " + local + "page-publish":
 		data, err := s.publish(ctx, body)

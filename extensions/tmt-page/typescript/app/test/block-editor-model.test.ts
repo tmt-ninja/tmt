@@ -39,7 +39,7 @@ import { pasted } from '../src/block-paste.js';
 import { dropTarget } from '../src/block-drop.js';
 import { BlockHistory, RUN_SCALARS, UNDO_DEPTH } from '../src/block-history.js';
 import { insertGroups } from '@tmt/browser-ui/blocks';
-import { filterInsert, insertType, opensInsert } from '../src/block-insert.js';
+import { filterInsert, insertType, opensInsert, WHITEBOARD } from '../src/block-insert.js';
 import { blockTree } from '../src/block-projection.js';
 import { posBetween, posRun, validPos } from '../src/block-pos.js';
 import {
@@ -962,6 +962,18 @@ describe('the insert menu', () => {
     expect(makeable.length).toBeGreaterThan(5);
     for (const entry of makeable)
       expect(filterInsert(real, `/${entry.label}`)[0]?.id).toBe(entry.id);
+  });
+  it('finds the page’s own Whiteboard row, which the shared catalog does not have (#9466)', () => {
+    const real = [
+      ...insertGroups.flatMap(({ items }) =>
+        items.map(({ id, label, shortcut }) => ({ id, label, shortcut })),
+      ),
+      WHITEBOARD,
+    ];
+    for (const typed of ['/board', '/white', 'whiteboard'])
+      expect(filterInsert(real, typed)[0]?.id).toBe('whiteboard');
+    expect(real.filter(({ id }) => id === 'whiteboard')).toHaveLength(1);
+    expect(insertGroups.at(-1)!.name).toBe(WHITEBOARD.group);
   });
   it('maps each entry to the block it makes, and opens on / in an empty paragraph only', () => {
     expect(insertType('text')).toBe('paragraph');

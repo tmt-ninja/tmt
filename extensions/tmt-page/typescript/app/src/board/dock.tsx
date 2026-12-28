@@ -33,6 +33,8 @@ import { addLate, closeSession, openSession, type Session } from './session.js';
 import { withUnknown, type Area, type BoardItem } from './structure.js';
 import type { BoardChannel, BoardWatcher } from './sync.js';
 
+export { drawForAgent } from './agent-picture.js';
+
 /** Why the board does not take a change, for the person who drew it. */
 const WHY: Record<string, string> = {
   COLAB_THREAD_RESOLVED: 'This comment is resolved. Reopen it to draw on its board.',
