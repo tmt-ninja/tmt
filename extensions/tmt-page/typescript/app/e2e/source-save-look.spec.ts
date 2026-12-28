@@ -162,3 +162,35 @@ for (const operation of ['add', 'remove'] as const) {
     });
   }
 }
+
+import {holdRead,finishRead} from '../test/attachment-page.js';
+for(const end of ['check-remove','fail'])test('QA430 Source save and slow read '+end,async({page})=>{
+  const panel=await savingWithAFile(page);
+  await holdRead(page,'late.txt');
+  const chooser=page.waitForEvent('filechooser');
+  await panel.getByLabel(text.filesChoose,{exact:true}).click();
+  await (await chooser).setFiles([note('ready.txt'),note('late.txt')]);
+  const add=panel.getByRole('button',{name:text.filesAdd,exact:true});
+  await expect(page.locator('html')).toHaveAttribute('data-read-held','late.txt');
+  await expect(panel.getByTestId('attachment-chip')).toContainText('ready.txt');
+  await expect(panel.getByText('Reading…')).toHaveCount(0);
+  await expect(panel.getByRole('button',{name:'Remove staged file late.txt'})).toHaveCount(0);
+  await add.click();
+  await expect(add).toHaveAttribute('aria-busy','true');
+  if(end==='check-remove') {
+    await page.screenshot({path:process.env.RUNNER_TEMP+'/qa430-main-no-remove.png'});
+    await run(page,'releaseEdit',{fail:true});
+    await finishRead(page,true);
+    return;
+  }
+  await finishRead(page,false);
+  await expect(panel.getByTestId('attachment-notice')).toHaveCount(1);
+  await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
+  expect(await files(page)).toEqual(['files:add:first.txt']);
+  await run(page,'releaseEdit',{fail:false});
+  await expect(add).not.toHaveAttribute('aria-busy','true');
+  await page.screenshot({path:process.env.RUNNER_TEMP+'/qa430-source-'+end+'.png'});
+  console.log('Source save and '+end, await actions(page));
+  expect(await files(page)).toEqual(['files:add:first.txt']);
+  await expect(panel.getByTestId('attachment-chip')).toContainText('ready.txt');
+});

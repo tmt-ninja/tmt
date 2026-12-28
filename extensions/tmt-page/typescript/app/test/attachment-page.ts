@@ -38,6 +38,28 @@ export async function attach(
   await page.getByRole('button', { name: text.messageAttach }).click();
   await (await chooser).setFiles(files);
 }
+/** Holds every read of the picked file with this name until `finishRead`. */
+export const holdRead = (page: Page, name: string) =>
+  page.evaluate((name) => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = async function (this: File) {
+      if (this.name === name) document.documentElement.dataset.readHeld = name;
+      if (this.name === name)
+        await new Promise<void>((resolve, reject) =>
+          addEventListener(
+            'test-read',
+            (event) =>
+              (event as CustomEvent<boolean>).detail
+                ? resolve()
+                : reject(new DOMException('gone', 'NotReadableError')),
+            { once: true },
+          ),
+        );
+      return read.call(this);
+    };
+  }, name);
+export const finishRead = (page: Page, readable = true) =>
+  page.evaluate((detail) => void dispatchEvent(new CustomEvent('test-read', { detail })), readable);
 /** Send, or Comment on a new thread's card (m3, #7089). */
 export const send = (page: Page) =>
   page
