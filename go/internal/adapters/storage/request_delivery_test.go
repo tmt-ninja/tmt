@@ -65,8 +65,8 @@ func TestDeliveryMergesHeldCountdownAndApprovalAcrossInboxAndX(t *testing.T) {
 	}
 	check(18_500, false)
 	_, err := service.ReleaseSendNow(ctx, core.RequestRef(first), bindingOtherID)
-	failure := requireRequestFailure(t, err, "SEND_NOW_NOT_AVAILABLE", 1)
-	if failure.Message != "Could not send now: batched to save usage, sends when the agent finishes this turn" {
+	failure := requireRequestFailure(t, err, "DELIVERY_AWAITING_APPROVAL", 1)
+	if failure.Message != "Could not send now: the member is waiting for a person to answer a question" {
 		t.Fatal(failure.Message)
 	}
 	if _, err := store.SyncReceiving(ctx, core.DigestReceivingWrite{Enabled: true,

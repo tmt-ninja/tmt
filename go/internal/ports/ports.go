@@ -18,9 +18,15 @@ type Clock interface {
 
 // ---------- storage (go-1) ----------
 
+// MemberQuestions reads the current member turn immediately before input.
+type MemberQuestions interface {
+	MemberQuestion(context.Context, core.IdentityID) (bool, core.DriverName, error)
+}
+
 // Store owns the single SQLite connection. Every write is one IMMEDIATE
 // transaction; repositories are valid only inside the callback.
 type Store interface {
+	MemberQuestions
 	DigestPromptHandoffStore
 	Read(ctx context.Context, fn func(StoreTx) error) error
 	Write(ctx context.Context, fn func(StoreTx) error) error

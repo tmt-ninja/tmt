@@ -332,7 +332,7 @@ func warnCommandsLeft(stderr io.Writer, left []headless.Command) {
 	_ = clistyle.WriteHint(stderr, outputTerminal(stderr), "look at each, then end it with: kill PROCESS")
 }
 
-const questionMark = "member.headless-question"
+const questionMark = core.MemberQuestionKey
 
 // Only the current runner can change the marker for its member.
 func recordWaitingQuestion(ctx context.Context, root home.Root, pane string, waiting bool) error {

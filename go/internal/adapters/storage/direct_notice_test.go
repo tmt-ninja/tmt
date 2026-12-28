@@ -163,3 +163,186 @@ func TestNoReplyMessageIsHeldOrTypedOnce(t *testing.T) {
 		})
 	}
 }
+
+func TestQuestionFollowsOneTurn(t *testing.T) {
+	f, service, notice := directNoticeFixture(t, "normal", core.HintReply)
+	f.prompt(t, "turn-a", "private", 13100)
+	if _, err := f.store.db.ExecContext(t.Context(), `UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state','waiting') WHERE identity_id=?`, bindingOwnerID); err != nil {
+		t.Fatal(err)
+	}
+	assertWaiting := func(want bool) {
+		t.Helper()
+		got, _, err := f.store.MemberQuestion(t.Context(), bindingOwnerID)
+		if err != nil || got != want {
+			t.Fatalf("waiting=%v err=%v", got, err)
+		}
+	}
+	assertWaiting(true)
+	held, err := service.HoldDirectNotice(t.Context(), notice)
+	if !held || err != nil {
+		t.Fatal(held, err)
+	}
+	if n := claimDirect(t, f.store, core.DigestOpportunityIdle, 13500); n != 0 {
+		t.Fatal(n)
+	}
+	f.stop(t, "turn-a", "final", 13600)
+	assertWaiting(false)
+	if n := claimDirect(t, f.store, core.DigestOpportunityIdle, 13700); n != 1 {
+		t.Fatal(n)
+	}
+}
+
+func TestMemberQuestionBeforePasteKeepsTheClaimOnce(t *testing.T) {
+	f := newCodexHandoffFixture(t)
+	ctx := t.Context()
+	if _, err := f.store.db.ExecContext(ctx, "DELETE FROM focus_items"); err != nil {
+		t.Fatal(err)
+	}
+	f.prompt(t, "turn-a", "private", 12100)
+	s := NewRequestService(f.store, &requestClock{ms: 13000})
+	in := optIntoRequestHold(holdRequest())
+	in.Wait, in.ExpiresAtMs = false, 900000
+	in.DeliveryPolicy.Priority = "normal"
+	if _, err := s.Enqueue(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	proof := requireClaim(t, s, core.ReleasedWakeQuery{RequestID: in.RequestID, RecipientID: bindingOwnerID})
+	// A question seen just before paste may have ended by settlement.
+	f.stop(t, "turn-a", "final", 12900)
+	settlement := core.ReleasedWakeSettlement{Proof: proof, Outcome: core.WakeQuestion}
+	if err := s.SettleReleasedWake(ctx, settlement); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettleReleasedWake(ctx, settlement); err == nil {
+		t.Fatal("spent claim reused")
+	}
+	if n := claimDirect(t, f.store, core.DigestOpportunityIdle, 13500); n != 1 {
+		t.Fatal(n)
+	}
+}
+
+func TestMemberQuestionBelongsToTheCurrentSession(t *testing.T) {
+	store := bindingFixture(t)
+	seedAdvisoryWakeActivity(t, store, "waiting")
+	check := func(want bool) {
+		t.Helper()
+		waiting, _, err := store.MemberQuestion(t.Context(), bindingOwnerID)
+		if err != nil || waiting != want {
+			t.Fatal(waiting, err)
+		}
+	}
+	check(true)
+	editResumeFixture(t, store, "UPDATE bindings SET runtime_start_identity='replacement' WHERE id=?", bindingID1)
+	check(false)
+	editResumeFixture(t, store, "UPDATE bindings SET runtime_start_identity='runtime-start',observed_provider_session_id='next-session' WHERE id=?", bindingID1)
+	check(false)
+}
+
+func TestQuestionAfterPreparationPreventsWake(t *testing.T) {
+	store := bindingFixture(t)
+	seedAdvisoryWakeActivity(t, store, "working")
+	service := NewRequestService(store, &requestClock{ms: 10000})
+	in := optIntoRequestHold(holdRequest())
+	in.Wait, in.ExpiresAtMs = false, 900000
+	prepared, err := service.Enqueue(t.Context(), in)
+	if err != nil || prepared.MemberQuestion {
+		t.Fatal(prepared, err)
+	}
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state','waiting') WHERE identity_id=?`, bindingOwnerID)
+	claim, err := service.ClaimReleasedWake(t.Context(), core.ReleasedWakeQuery{RequestID: in.RequestID, RecipientID: bindingOwnerID})
+	if err != nil || !claim.MemberQuestion || claim.Claimed {
+		t.Fatal(claim, err)
+	}
+	assertAdvisoryWakeState(t, store, in.RequestID, core.WakeNotAttempted, new("pending"))
+	if n := claimDirect(t, store, core.DigestOpportunityIdle, 10500); n != 0 {
+		t.Fatal(n)
+	}
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state','idle') WHERE identity_id=?`, bindingOwnerID)
+	if n := claimDirect(t, store, core.DigestOpportunityIdle, 11000); n != 1 {
+		t.Fatal(n)
+	}
+}
+
+func TestMemberQuestionKeepsAnUnsentNotice(t *testing.T) {
+	f, service, notice := directNoticeFixture(t, "normal", core.HintReply)
+	f.prompt(t, "turn-a", "private", 13100)
+	if err := service.SettleHint(t.Context(), *notice.Hint, core.WakeQuestion); err != nil {
+		t.Fatal(err)
+	}
+	checkReplyNotice(t, service, notice.RequestID, core.WakeUnavailable)
+	f.stop(t, "turn-a", "final", 13200)
+	if n := claimDirect(t, f.store, core.DigestOpportunityIdle, 13500); n != 1 {
+		t.Fatal(n)
+	}
+}
+
+func TestMemberQuestionKeepsAnUnsentBatch(t *testing.T) {
+	t.Run("registered", func(t *testing.T) { heldReplyBatch(t, true) })
+	t.Run("joined", func(t *testing.T) { heldReplyBatch(t, false) })
+}
+func heldReplyBatch(t *testing.T, registered bool) {
+	store := bindingFixture(t)
+	seedAdvisoryWakeActivity(t, store, "working")
+	ctx := t.Context()
+	service := NewRequestService(store, &requestClock{ms: 10000})
+	_, batch := queueTestReply(t, service, "one", bindingOwnerID, bindingOtherID, 50)
+	_, second := queueTestReply(t, service, "two", bindingOwnerID, bindingOtherID, 50)
+	if batch.ID != second.ID {
+		t.Fatal("split batch")
+	}
+	worker := core.ProcessIncarnation{PID: 500, StartIdentity: "worker"}
+	electTestReplyWorker(t, service, batch, worker)
+	if claim, err := service.ClaimReplyNoticeSend(ctx, batch.ID, worker); err != nil || claim.Kind != core.ReplyNoticeReady {
+		t.Fatal(claim, err)
+	}
+	if registered {
+		for _, id := range []core.RequestID{"one", "two"} {
+			if admission, err := service.AdmitReplyNoticeFrame(ctx, batch.ID, worker, id); err != nil || admission != core.ReplyNoticeAdmitted {
+				t.Fatal(admission, err)
+			}
+			if err := service.SettleReplyNoticeFrame(ctx, batch.ID, worker, id, core.WakeQuestion); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := service.FinishReplyNoticeBatch(ctx, batch.ID, worker); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		if admission, err := service.AdmitReplyNoticeFallback(ctx, batch.ID, worker); err != nil || admission != core.ReplyNoticeAdmitted {
+			t.Fatal(admission, err)
+		}
+		if err := service.SettleReplyNoticeBatch(ctx, batch.ID, worker, core.WakeQuestion); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []core.RequestID{"one", "two"} {
+		checkReplyNotice(t, service, id, core.WakeUnavailable)
+	}
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state','idle') WHERE identity_id=?`, bindingOwnerID)
+	if n := claimDirect(t, store, core.DigestOpportunityIdle, 13500); n != 2 {
+		t.Fatal(n)
+	}
+}
+
+func TestMemberQuestionOfHeadlessRunner(t *testing.T) {
+	store := bindingFixture(t)
+	builtin := reservationFixture(bindingID1, bindingOwnerID, "member-1")
+	builtin.Target.Server.Host = core.BuiltinHost
+	b := publishBindingFixture(t, store, builtin)
+	editResumeFixture(t, store, `UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=120,runtime_start_identity='runtime-start',launch_owner_pid=119,launch_owner_start_identity='owner-start' WHERE id=?`, b.ID)
+	editResumeFixture(t, store, `INSERT INTO identity_metadata(identity_id,key,value) VALUES (?1,?2,'true'),(?1,?3,'waiting')`, bindingOwnerID, core.MemberHeadlessKey, core.MemberQuestionKey)
+	s := NewRequestService(store, &requestClock{ms: 10000})
+	in := optIntoRequestHold(holdRequest())
+	in.Wait, in.ExpiresAtMs = false, 900000
+	prepared, err := s.Enqueue(t.Context(), in)
+	if err != nil || !prepared.MemberQuestion {
+		t.Fatal(prepared, err)
+	}
+	if n := claimDirect(t, store, core.DigestOpportunityIdle, 11000); n != 0 {
+		t.Fatal(n)
+	}
+	editResumeFixture(t, store, "UPDATE identity_metadata SET value='lost' WHERE identity_id=? AND key=?", bindingOwnerID, core.MemberQuestionKey)
+	if n := claimDirect(t, store, core.DigestOpportunityIdle, 12000); n != 1 {
+		t.Fatal(n)
+	}
+}

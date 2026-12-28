@@ -208,6 +208,9 @@ func (s *requestSession) checkDispatchDelivery(ctx context.Context, in core.Disp
 		return nil
 	}
 
+	if s.isPerson == nil || !s.isPerson(ctx) {
+		return &Fault{Code: "PASSTHROUGH_NOT_ALLOWED", Message: "Only a person can type a message directly. Nothing was sent."}
+	}
 	var fault *Fault
 	err := s.store.Read(ctx, func(tx ports.StoreTx) error {
 		if id := in.Originator.IdentityID; id != nil {

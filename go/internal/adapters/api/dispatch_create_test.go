@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"slices"
 	"testing"
@@ -66,5 +67,16 @@ func TestDoorDispatchBindsOriginatorAndInput(t *testing.T) {
 	changed.Input = jsontext.Value(`{"remoteDevice":"Other","message":"text"}`)
 	if matchesDoorDispatch(changed, frozen) {
 		t.Fatal("changed metadata accepted")
+	}
+}
+
+func TestPassthroughNeedsAPerson(t *testing.T) {
+	for _, check := range []func(context.Context) bool{nil, func(context.Context) bool { return false }} {
+		s := requestSession{isPerson: check}
+		in := core.DispatchInput{Mode: core.RequestDeliveryPassthrough}
+		in.Originator.IdentityID = new(core.IdentityID("person"))
+		if fault := s.checkDispatchDelivery(t.Context(), in, DispatchSettings{}); fault == nil || fault.Code != "PASSTHROUGH_NOT_ALLOWED" {
+			t.Fatal(fault)
+		}
 	}
 }

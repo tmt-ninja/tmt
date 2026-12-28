@@ -32,16 +32,18 @@ func waitShellInFront(t *testing.T, pid uint64) {
 }
 
 func TestDeliverMemberChecksChannelAndDoesNotSubmitAfterCancel(t *testing.T) {
-	for _, mode := range []string{"submitted", "guarded", "canceled after paste", "shell", "shell after paste"} {
+	for _, mode := range []string{"submitted", "question", "question after paste", "guarded", "canceled after paste", "shell", "shell after paste"} {
 		t.Run(mode, func(t *testing.T) {
-			program := "IFS= read -r input; printf 'got <%s>\\n' \"$input\""
+			// Run a one-line reader directly. Its output distinguishes untouched
+			// input from a paste that never got its Enter.
+			spec := ports.ProcessSpec{Path: "/usr/bin/awk", Args: []string{`{print "got <" $0 ">";exit}`}}
 			switch mode {
 			case "shell":
-				program = "exec /bin/sh -i"
+				spec = ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-i"}}
 			case "shell after paste":
-				program = "stty raw -echo; head -c 15 >/dev/null; stty sane; exec /bin/sh -i"
+				spec = ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", "stty raw -echo; head -c 15 >/dev/null; stty sane; exec /bin/sh -i"}}
 			}
-			address := jobFixture(t, ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", program}}, 90*time.Second)
+			address := jobFixture(t, spec, 90*time.Second)
 			root := home.Root{Dir: filepath.Dir(filepath.Dir(address.Name))}
 			client := connectMemberService(t, address)
 			state := memberControl(t, client, ptyprotocol.Control{Tag: ptyprotocol.ControlInspect})
@@ -65,6 +67,26 @@ func TestDeliverMemberChecksChannelAndDoesNotSubmitAfterCancel(t *testing.T) {
 				t.Fatalf("fixture binding refused: %+v", reply)
 			}
 			switch mode {
+			case "question", "question after paste":
+				q := &memberTurn{open: 1}
+				want := ports.DeliveryNotStarted
+				if mode == "question after paste" {
+					q.open = 2
+					want = ports.DeliveryUncertain
+				}
+				ctx := delivery.ForMember(t.Context(), q, id.ID)
+				got, err := DeliverMember(ctx, root, id, binding, "literal payload", 0, false)
+				if !errors.Is(err, delivery.ErrMemberQuestion) || got != want || q.reads != q.open {
+					t.Fatal(got, err, q.reads)
+				}
+				line := "end"
+				if q.open == 2 {
+					line = "literal payloadend"
+				}
+				if out, err := DeliverMember(t.Context(), root, id, binding, "end", 0, false); err != nil || out != ports.DeliveryDelivered {
+					t.Fatal(out, err)
+				}
+				waitMemberOutput(t, client, "got <"+line+">")
 			case "submitted":
 				got, err := DeliverMember(t.Context(), root, id, binding, "literal payload", 0, false)
 				if err != nil || got != ports.DeliveryDelivered {
@@ -119,4 +141,11 @@ func TestDeliverMemberChecksChannelAndDoesNotSubmitAfterCancel(t *testing.T) {
 			}
 		})
 	}
+}
+
+type memberTurn struct{ reads, open int }
+
+func (m *memberTurn) MemberQuestion(context.Context, core.IdentityID) (bool, core.DriverName, error) {
+	m.reads++
+	return m.reads >= m.open, "", nil
 }

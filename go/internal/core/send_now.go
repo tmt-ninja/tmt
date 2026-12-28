@@ -12,6 +12,10 @@ const (
 
 type WakeState string
 
+// WakeQuestion is transport evidence only. The settlement writer exchanges
+// it for a due item and WakeUnavailable together. It is never stored.
+const WakeQuestion WakeState = "member_question"
+
 const (
 	WakeNotAttempted WakeState = "not_attempted"
 	WakeClaimed      WakeState = "claimed"
@@ -68,10 +72,11 @@ func (q ReleasedWakeQuery) Kind() RequestKind {
 }
 
 type ReleasedWakeClaim struct {
-	Claimed       bool
-	State         WakeState
-	DigestUntilMs *uint64
-	Generation    *WakeClaimGeneration
+	MemberQuestion bool
+	Claimed        bool
+	State          WakeState
+	DigestUntilMs  *uint64
+	Generation     *WakeClaimGeneration
 }
 
 type ReleasedWakeProof struct {

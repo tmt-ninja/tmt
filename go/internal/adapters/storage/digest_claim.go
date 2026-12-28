@@ -24,6 +24,12 @@ func (s *Storage) Claim(ctx context.Context, q core.DigestClaim) (*core.DigestCh
 		if err != nil {
 			return err
 		}
+		if q.Opportunity == core.DigestOpportunityIdle {
+			d, err := digestRecipientEvidence(r, q.IdentityID)
+			if err != nil || d.memberQuestion() {
+				return err
+			}
+		}
 		if q.Launch != nil {
 			if q.Opportunity == core.DigestOpportunityIdle && q.Launch.Expected.Server.Host != "" &&
 				(q.Launch.BeforeFirstTurn || q.Launch.Expected.Server.Host != "tmux" || q.Launch.Expected.Session.LaunchOwner == nil) {

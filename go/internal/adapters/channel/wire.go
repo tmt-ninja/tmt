@@ -48,6 +48,7 @@ const (
 	SendUncertain
 	SendUnacknowledged
 	SendQueued
+	SendQuestion
 )
 
 func classifyReply(line []byte) SendOutcome {

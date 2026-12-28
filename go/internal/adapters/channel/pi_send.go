@@ -161,6 +161,9 @@ func SendPi(ctx context.Context, runner ports.Process, in PiDelivery) PiSendResu
 	if conn.SetWriteDeadline(limit) != nil {
 		return piUnacknowledged()
 	}
+	if refused, ok := checkSend(ctx); !ok {
+		return PiSendResult{SendResult: refused}
+	}
 	if _, err := conn.Write(frame); err != nil {
 		return piUnacknowledged()
 	}

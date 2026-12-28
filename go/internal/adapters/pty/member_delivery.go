@@ -38,12 +38,15 @@ func DeliverMember(ctx context.Context, root home.Root, identity core.Identity, 
 	// the binding on the connection that will carry the one Enter.
 	submit, cancel := context.WithTimeout(ctx, terminalBudget)
 	defer cancel()
-	client, err := openMemberInput(submit, root, identity, binding, asWritten)
+	client, err := openMemberInput(submit, root, identity, binding)
 	if err != nil {
 		return pasted, err
 	}
 	defer client.Close()
 	if err := submit.Err(); err != nil {
+		return pasted, err
+	}
+	if err := client.checkInput(submit, binding, asWritten, false); err != nil {
 		return pasted, err
 	}
 	if err := sendMemberInput(submit, client, ptyprotocol.Control{Tag: ptyprotocol.ControlEnter}); err != nil {
@@ -61,7 +64,7 @@ func pasteMember(ctx context.Context, root home.Root, identity core.Identity, bi
 	whole := ctx
 	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
 	defer cancel()
-	client, err := openMemberInput(ctx, root, identity, binding, asWritten)
+	client, err := openMemberInput(ctx, root, identity, binding)
 	if err != nil {
 		return ports.DeliveryNotStarted, err
 	}
@@ -69,9 +72,14 @@ func pasteMember(ctx context.Context, root home.Root, identity core.Identity, bi
 	if err := ctx.Err(); err != nil {
 		return ports.DeliveryNotStarted, err
 	}
-	if headless, err := client.headless(ctx); err != nil {
+	headless, err := client.headless(ctx)
+	if err != nil {
 		return ports.DeliveryNotStarted, err
-	} else if headless {
+	}
+	if err := client.checkInput(ctx, binding, asWritten, headless); err != nil {
+		return ports.DeliveryNotStarted, err
+	}
+	if headless {
 		return messageHeadless(whole, root, binding.PaneID, text)
 	}
 	return sendPaste(ctx, client, ptyprotocol.Control{Tag: ptyprotocol.ControlPaste, Data: []byte(text)})
@@ -87,7 +95,7 @@ func sendPaste(ctx context.Context, client *TerminalConnection, paste ptyprotoco
 	return ports.DeliveryUncertain, err
 }
 
-func openMemberInput(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, asWritten bool) (*TerminalConnection, error) {
+func openMemberInput(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) (*TerminalConnection, error) {
 	client, err := openTerminal(ctx, root, identity, binding, true)
 	if err != nil {
 		return nil, err
@@ -97,12 +105,6 @@ func openMemberInput(ctx context.Context, root home.Root, identity core.Identity
 	}, binding.ID); err != nil {
 		_ = client.Close()
 		return nil, err
-	}
-	if !asWritten {
-		if err := runtime.RefuseShell(ctx, binding.PanePID); err != nil {
-			_ = client.Close()
-			return nil, err
-		}
 	}
 	return client, nil
 }
@@ -121,4 +123,19 @@ func sendMemberInput(ctx context.Context, client *TerminalConnection, control pt
 		}
 		return nil
 	})
+}
+
+func (client *TerminalConnection) checkInput(ctx context.Context, binding core.Binding, asWritten, headless bool) error {
+	if err := channel.CheckMember(ctx, func() (string, error) {
+		if headless {
+			return "", nil
+		}
+		return client.captureScreen(ctx)
+	}); err != nil {
+		return err
+	}
+	if !asWritten {
+		return runtime.RefuseShell(ctx, binding.PanePID)
+	}
+	return nil
 }

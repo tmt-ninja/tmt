@@ -267,10 +267,14 @@ func updateHintState(r records, id core.RequestID, kind core.HintKind, old, next
 }
 
 func (s *RequestService) SettleHint(ctx context.Context, hint core.OriginatorHint, outcome core.WakeState) error {
+	held := outcome == core.WakeQuestion
+	if held {
+		outcome = core.WakeUnavailable
+	}
 	if hint.RequestID == "" || !hint.Kind.Valid() || !outcome.IsSettlement() {
 		return requestState()
 	}
-	return s.transact(ctx, false, func(r records, _ uint64) error {
+	return s.transact(ctx, false, func(r records, now uint64) error {
 		attempt, err := r.Requests().FindByID(hint.RequestID)
 		if err != nil {
 			return err
@@ -288,6 +292,15 @@ func (s *RequestService) SettleHint(ctx context.Context, hint core.OriginatorHin
 		}
 		if notice == nil || notice.Policy.TimeoutMs != hint.TimeoutMs {
 			return requestState()
+		}
+		if held {
+			kind, source := core.DigestKindResult, core.DigestSourceResult
+			if hint.Kind == core.HintTimeout {
+				kind, source = core.DigestKindFyi, core.DigestSourceTimeout
+			}
+			if err := queueQuestion(r, hint.OriginatorID, hint.RequestID, kind, source, now); err != nil {
+				return err
+			}
 		}
 		return updateHintState(r, hint.RequestID, hint.Kind, core.WakeClaimed, outcome)
 	})

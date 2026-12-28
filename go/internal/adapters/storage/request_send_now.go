@@ -59,6 +59,13 @@ func (s *RequestService) ReleaseSendNow(ctx context.Context, ref core.RequestRef
 		case "unconfirmed":
 			return sendNowUnconfirmed(id)
 		}
+		d, err := digestRecipientEvidence(r, recipient)
+		if err != nil {
+			return err
+		}
+		if d.memberQuestion() {
+			return sendNowRefusal("DELIVERY_AWAITING_APPROVAL", "the member is waiting for a person to answer a question")
+		}
 		if !view.CanSendNow {
 			return sendNowRefusal("SEND_NOW_NOT_AVAILABLE", view.ReasonText)
 		}

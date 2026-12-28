@@ -154,13 +154,26 @@ func (s *RequestService) AdmitReplyNoticeFallback(ctx context.Context, id core.R
 }
 
 func (s *RequestService) SettleReplyNoticeFrame(ctx context.Context, id core.ReplyNoticeBatchID, worker core.ProcessIncarnation, request core.RequestID, outcome core.WakeState) error {
+	held := outcome == core.WakeQuestion
+	if held {
+		outcome = core.WakeUnavailable
+	}
 	if request == "" || !outcome.IsSettlement() {
 		return requestState()
 	}
-	return s.store.transact(ctx, false, func(r records) error {
+	return s.transact(ctx, false, func(r records, now uint64) error {
 		batch, err := sendingReplyNoticeBatch(r, id, worker)
 		if err != nil || batch == nil {
 			return err
+		}
+		if held {
+			var attempted bool
+			if err := r.one("SELECT EXISTS(SELECT 1 FROM reply_notices WHERE batch_id=? AND request_id=? AND attempted=1)", id, request).Scan(&attempted); err != nil || !attempted {
+				return err
+			}
+			if err := queueQuestion(r, batch.OriginatorID, request, core.DigestKindResult, core.DigestSourceResult, now); err != nil {
+				return err
+			}
 		}
 		if _, err := r.exec(`UPDATE request_notifications SET reply_state=? WHERE request_id=? AND reply_state='claimed'
 			AND EXISTS(SELECT 1 FROM reply_notices WHERE batch_id=? AND request_id=? AND attempted=1)`, outcome, request, id, request); err != nil {
@@ -172,13 +185,32 @@ func (s *RequestService) SettleReplyNoticeFrame(ctx context.Context, id core.Rep
 }
 
 func (s *RequestService) SettleReplyNoticeBatch(ctx context.Context, id core.ReplyNoticeBatchID, worker core.ProcessIncarnation, outcome core.WakeState) error {
+	held := outcome == core.WakeQuestion
+	if held {
+		outcome = core.WakeUnavailable
+	}
 	if !outcome.IsSettlement() {
 		return requestState()
 	}
-	return s.store.transact(ctx, false, func(r records) error {
+	return s.transact(ctx, false, func(r records, now uint64) error {
 		batch, err := sendingReplyNoticeBatch(r, id, worker)
 		if err != nil || batch == nil {
 			return err
+		}
+		if held {
+			ids, err := scanRows(r, "SELECT request_id FROM reply_notices WHERE batch_id=? AND attempted=1", func(row scanner) (core.RequestID, error) {
+				var req core.RequestID
+				err := row.Scan(&req)
+				return req, err
+			}, id)
+			if err != nil {
+				return err
+			}
+			for _, req := range ids {
+				if err := queueQuestion(r, batch.OriginatorID, req, core.DigestKindResult, core.DigestSourceResult, now); err != nil {
+					return err
+				}
+			}
 		}
 		if _, err := r.exec(`UPDATE request_notifications SET reply_state=? WHERE reply_state='claimed'
 			AND request_id IN (SELECT request_id FROM reply_notices WHERE batch_id=? AND attempted=1)`, outcome, id); err != nil {

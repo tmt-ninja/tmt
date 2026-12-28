@@ -4,6 +4,7 @@ package channel
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -191,5 +192,20 @@ func TestSendPiRefusesBeforeDisclosingTheMessage(t *testing.T) {
 	f = newPiFixture(t, nil, "")
 	if got := f.send(t, 5_000, true); got.Outcome != SendDenied || got.Fault != ChannelUnreachable {
 		t.Fatalf("no socket = %+v", got)
+	}
+}
+
+func TestMemberQuestionBeforeChannelWrite(t *testing.T) {
+	f := newPiFixture(t, func(piFrame) string { return "" }, "")
+	ctx := WithInputCheck(t.Context(), func(context.Context, func() (string, error)) error { return ErrMemberQuestion })
+	deadline := uint64(1005000)
+	got := SendPi(ctx, process.Runner{}, PiDelivery{Root: f.root, Identity: f.identity, Binding: &f.binding, Content: "hello", Request: &PiRequest{Attempt: "attempt-1", DeadlineMs: &deadline}, NowMs: func() uint64 { return 1000000 }})
+	if got.Outcome != SendQuestion || got.Started {
+		t.Fatal(got)
+	}
+	select {
+	case <-f.frames:
+		t.Fatal("unexpected message")
+	default:
 	}
 }

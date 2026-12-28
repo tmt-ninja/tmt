@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -123,7 +124,7 @@ func deliverWake(ctx, scan context.Context, store WakeStore, send SendIdle, now 
 		if scan.Err() == nil {
 			line := summaryText(*counts)
 			// The transport outcome also covers failed attempts and controls replay.
-			outcome, started, _ := send(scan, line)
+			outcome, started, _ := send(delivery.ForMember(scan, store, batch.IdentityID), line)
 			switch outcome {
 			case ports.DeliveryNotStarted:
 			case ports.DeliveryDelivered:

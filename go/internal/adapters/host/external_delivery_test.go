@@ -164,6 +164,13 @@ func TestStagedInputStopsWhereAShellIsInFront(t *testing.T) {
 		if err != nil || driver == nil {
 			t.Fatal(err)
 		}
+		q := &memberTurn{open: tc.refusedAt}
+		ctx := delivery.ForMember(t.Context(), q, "member")
+		outcome, problem := driver.inputStaged(ctx, discoverySocket, "fixture_1", "literal payload", 0, func() error { return nil }, nil)
+		if outcome != tc.want || !slices.Equal(inputs, tc.inputs) || errors.Is(problem, delivery.ErrMemberQuestion) != (tc.refusedAt < 3) {
+			t.Fatalf("question at %d: %v, inputs %v, %v", tc.refusedAt, outcome, inputs, problem)
+		}
+		inputs = nil
 		looks := 0
 		got, err := driver.inputStaged(t.Context(), discoverySocket, "fixture_1", "literal payload", 0, func() error {
 			if looks++; looks == tc.refusedAt {
@@ -175,4 +182,11 @@ func TestStagedInputStopsWhereAShellIsInFront(t *testing.T) {
 			t.Fatalf("refused at %d: %v, inputs %v, %v", tc.refusedAt, got, inputs, err)
 		}
 	}
+}
+
+type memberTurn struct{ reads, open int }
+
+func (m *memberTurn) MemberQuestion(context.Context, core.IdentityID) (bool, core.DriverName, error) {
+	m.reads++
+	return m.reads >= m.open, "", nil
 }

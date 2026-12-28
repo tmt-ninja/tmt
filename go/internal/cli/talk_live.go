@@ -224,6 +224,8 @@ func (host liveTalkHost) tryCodexChannel(ctx context.Context, root home.Root, ta
 	}
 	result := host.codexSend(ctx, root, target, text)
 	switch result.Outcome {
+	case channel.SendQuestion:
+		return ports.DeliveryNotStarted, true, delivery.ErrMemberQuestion
 	case channel.SendQueued:
 		return ports.DeliveryDelivered, true, nil
 	case channel.SendUnsupported:
@@ -522,6 +524,9 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 	if err != nil {
 		return report.requestFailure(plan.root, err, false)
 	}
+	if claim.MemberQuestion {
+		return report.heldByQuestion(query.RecipientID)
+	}
 	if claim.DigestUntilMs != nil {
 		return report.heldByDigest(*claim.DigestUntilMs, query.RecipientID, uint64(wallClock{}.NowMs()))
 	}
@@ -566,9 +571,15 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
+	if report.WaitingFor == "member_question" && outcome == ports.DeliveryNotStarted {
+		settlement = core.WakeQuestion
+	}
 	if err := app.requests.SettleReleasedWake(cleanup, core.ReleasedWakeSettlement{Proof: proof, Outcome: settlement}); err != nil {
 		// Native settle_delivery (:82-97).
 		return report.stateFailure(plan.root, err, settlement != core.WakeUnavailable)
+	}
+	if settlement == core.WakeQuestion {
+		return report.heldByQuestion(proof.RecipientID)
 	}
 	if report.boundOffline {
 		return report
@@ -648,6 +659,12 @@ func (app application) sendClaimedTalk(ctx context.Context, plan talkPlan, targe
 func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target delivery.PasteTarget,
 	report *talkReport, frame string, deadline time.Time,
 ) (ports.DeliveryOutcome, *output.Failure) {
+	if target.Binding != nil && !plan.passthrough {
+		ctx = delivery.ForMember(ctx, app.store, target.Identity.ID)
+		if err := channel.CheckMember(ctx, nil); err != nil {
+			return questionFailure(report, ports.DeliveryNotStarted, err)
+		}
+	}
 	if target.Binding != nil && target.Binding.Server.Host != "tmux" {
 		return app.sendHostTalkFrame(ctx, plan, target, report, frame, deadline)
 	}
@@ -665,6 +682,8 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 			Binding: target.Binding, Content: frame, Request: plan.piRequest, NowMs: func() uint64 { return uint64(wallClock{}.NowMs()) }})
 		stop()
 		switch result.Outcome {
+		case channel.SendQuestion:
+			return questionFailure(report, ports.DeliveryNotStarted, delivery.ErrMemberQuestion)
 		case channel.SendQueued:
 			return ports.DeliveryDelivered, nil
 		case channel.SendUnacknowledged:
@@ -681,6 +700,8 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 		result := app.live.claudeSend(sendCtx, plan.root, target, frame)
 		switch result.Outcome {
 		case channel.SendUnsupported:
+		case channel.SendQuestion:
+			delivered, handled, err = ports.DeliveryNotStarted, true, delivery.ErrMemberQuestion
 		case channel.SendQueued:
 			delivered, handled = ports.DeliveryDelivered, true
 		case channel.SendUnacknowledged:
@@ -731,6 +752,9 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 		for _, record := range pasted.Unattributed {
 			warnUnattributedRecord(record)
 		}
+	}
+	if errors.Is(err, delivery.ErrMemberQuestion) {
+		return questionFailure(report, delivered, err)
 	}
 	if delivered == ports.DeliveryDelivered && err != nil {
 		delivered = ports.DeliveryUncertain
@@ -900,6 +924,9 @@ func (app application) sendHostTalkFrame(ctx context.Context, plan talkPlan, tar
 	if delivered == ports.DeliveryDelivered && err != nil {
 		delivered = ports.DeliveryUncertain
 	}
+	if errors.Is(err, delivery.ErrMemberQuestion) {
+		return questionFailure(report, delivered, err)
+	}
 	if errors.Is(err, runtime.ErrShellInFront) && delivered == ports.DeliveryNotStarted {
 		return delivered, shellTalkRefusal(ctx, report, target.Binding)
 	}
@@ -1050,4 +1077,15 @@ func (app application) sendPTYPaneFrame(ctx context.Context, plan talkPlan, targ
 		return delivered, shellTalkRefusal(ctx, report, nil)
 	}
 	return delivered, paneRouteFailure(report, delivered, err)
+}
+
+func questionFailure(report *talkReport, outcome ports.DeliveryOutcome, err error) (ports.DeliveryOutcome, *output.Failure) {
+	if !errors.Is(err, delivery.ErrMemberQuestion) {
+		return outcome, paneRouteFailure(report, outcome, err)
+	}
+	report.WaitingFor = "member_question"
+	if outcome == ports.DeliveryNotStarted {
+		return outcome, nil
+	}
+	return outcome, bindingFailure("DELIVERY_UNCERTAIN", "The member is waiting for a person. Text may already be in the input line. Check it before continuing. Do not resend.", 1)
 }

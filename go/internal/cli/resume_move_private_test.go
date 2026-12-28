@@ -90,10 +90,9 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 		// A same-pane switch (move_session.rs:127-140): check_process, then
 		// the ordinary bind with the handoff; nothing is stopped.
 		"move-driver-same": {"move=0 ", "pane=A", "codex=launched"},
-		// Native host send reads no screen: a talk reaches a fake Claude whose
-		// screen is blank or shows an approval prompt, which answers it.
+		// A message waits while its member has an open question.
 		"talk-blank":    {"move=0 ", "pane=A", "replied=true", "codex=none"},
-		"talk-approval": {"move=0 ", "pane=A", "replied=true", "codex=none"},
+		"talk-approval": {"move=0 ", "pane=A", "replied=false", "codex=none"},
 		// The old attachment changed while the handoff waited: no stop.
 		"handoff-changed": {"move=5 ", "The old attachment changed during handoff; no stop was requested. No new agent was launched",
 			"pane=A", "markerA=owned", "replied=true", "codex=none"},
@@ -270,7 +269,7 @@ pty-refused-switch) mode="--host pty --driver codex" ;;
 esac
 # $mode is split on purpose: --move, or --driver codex.
 case "$6" in
-talk-*) "$1" talk Worker "Reply when you read this." --timeout 20 > /dev/null 2> "$4.move.err" ;;
+talk-*) "$1" talk Worker "Reply when you read this." --timeout 20 --json > "$4.talk" 2> "$4.move.err" ;;
 *) "$1" resume $mode -- Worker 2> "$4.move.err" ;;
 esac
 printf '%s\n' "$?" > "$4.move.tmp" && /bin/mv "$4.move.tmp" "$4.move"
@@ -444,6 +443,13 @@ IFS= read -r keep
 		}
 	}
 	poll("move exit", exists(movedFile))
+	if mode == "talk-approval" {
+		data, err := os.ReadFile(steps + ".talk")
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireSubset(t, jsonObject(t, string(data)), map[string]any{"status": "queued", "notification": "held", "waitingFor": "member_question"})
+	}
 	paneAState := "alive"
 	if strings.TrimSpace(server.Run("display-message", "-p", "-t", paneA.PaneID, "#{pane_dead}")) != "0" {
 		paneAState = "dead"

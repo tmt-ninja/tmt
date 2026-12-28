@@ -31,7 +31,10 @@ func TestTalkPassthroughTypesOnlyThePersonsMessage(t *testing.T) {
 	run := func(status int, args ...string) []byte {
 		t.Helper()
 		var stdout, stderr bytes.Buffer
-		if got := systemApplication().run(ctx, args, &stdout, &stderr); got != status {
+		app := systemApplication()
+		app.caller.lookup = callerKindLookup(map[string]string{"TMUX": os.Getenv("TMUX"), "TMUX_PANE": os.Getenv("TMUX_PANE")})
+		app.caller.ancestry = callerKindPS(callerShellChain, nil, nil)
+		if got := app.run(ctx, args, &stdout, &stderr); got != status {
 			t.Fatalf("%v: exit=%d, want %d, stdout=%q stderr=%q", args, got, status, &stdout, &stderr)
 		}
 		if stdout.Len() == 0 {

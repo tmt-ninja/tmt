@@ -6,6 +6,9 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/gemini"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -111,4 +114,46 @@ func CheckChannelEvidence(ctx context.Context, runner ports.Process, root home.R
 		return evidence.Skipped, errors.Join(ErrChannelEvidence, &channel.EvidenceError{Fault: channel.ChannelInactive})
 	}
 	return evidence.Skipped, nil
+}
+
+// The delivery context follows the selected member through channel fallback
+// and staged host input. A check is a fresh read, never a cached clearance.
+var ErrMemberQuestion = channel.ErrMemberQuestion
+
+func ForMember(ctx context.Context, reader ports.MemberQuestions, id core.IdentityID) context.Context {
+	if reader == nil || id == "" {
+		return ctx
+	}
+	return channel.WithInputCheck(ctx, func(c context.Context, capture func() (string, error)) error {
+		var screen ports.Screen
+		if capture != nil {
+			// A host may have no screen. Only a recognised question holds input.
+			screen.Text, _ = capture()
+		}
+		waiting, name, err := reader.MemberQuestion(c, id)
+		if err != nil {
+			return err
+		}
+		if waiting {
+			return ErrMemberQuestion
+		}
+		if screen.Text == "" {
+			return c.Err()
+		}
+		var driver ports.Driver
+		switch name {
+		case core.DriverClaude:
+			driver = claude.Driver{}
+		case core.DriverCodex:
+			driver = codex.Driver{}
+		case core.DriverGemini:
+			driver = gemini.Driver{}
+		default:
+			return c.Err()
+		}
+		if driver.Classify(screen) == ports.DriverPrompt {
+			return ErrMemberQuestion
+		}
+		return c.Err()
+	})
 }

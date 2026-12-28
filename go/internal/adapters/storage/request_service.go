@@ -259,6 +259,7 @@ func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestA
 		if err := recordIncomingDigestHold(r, in, *hold, now); err != nil {
 			return core.PreparedRequest{}, false, err
 		}
+		prepared.MemberQuestion = hold.question
 		prepared.DigestUntilMs = &hold.until
 	}
 	if in.Kind == core.RequestKindRequest &&

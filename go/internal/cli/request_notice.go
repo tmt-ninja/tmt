@@ -193,6 +193,9 @@ func settleNoticeHint(ctx context.Context, notices ports.RequestNoticeService, h
 	if err := notices.SettleHint(finish, hint, state); err != nil {
 		return string(core.WakeUncertain)
 	}
+	if state == core.WakeQuestion {
+		return "queued"
+	}
 	return string(state)
 }
 
@@ -247,6 +250,7 @@ func (app application) noticeChannelOrUnknown(ctx context.Context, root home.Roo
 }
 
 func (app application) sendRegisteredNotice(ctx context.Context, root home.Root, target delivery.PasteTarget, text string) channel.SendOutcome {
+	ctx = delivery.ForMember(ctx, app.store, target.Identity.ID)
 	if !app.noticeTargetMatches(ctx, target) {
 		return channel.SendDenied
 	}
@@ -277,7 +281,10 @@ func (app application) sendPTYRegisteredNotice(ctx context.Context, root home.Ro
 	if len(enrollments) > 1 || enrollments[0].Driver != "claude" && enrollments[0].Driver != "codex" {
 		return channel.SendDenied
 	}
-	outcome, handled, _ := app.sendNowChannel(ctx, root, runner, target, text, nil)
+	outcome, handled, problem := app.sendNowChannel(ctx, root, runner, target, text, nil)
+	if errors.Is(problem, delivery.ErrMemberQuestion) {
+		return channel.SendQuestion
+	}
 	if !handled {
 		return channel.SendUnsupported
 	}
@@ -293,6 +300,8 @@ func (app application) sendPTYRegisteredNotice(ctx context.Context, root home.Ro
 
 func channelNoticeState(outcome channel.SendOutcome) core.WakeState {
 	switch outcome {
+	case channel.SendQuestion:
+		return core.WakeQuestion
 	case channel.SendQueued:
 		return core.WakeSent
 	case channel.SendUncertain, channel.SendUnacknowledged:
@@ -379,6 +388,7 @@ func (app application) pasteNoticeVia(ctx context.Context, root home.Root, targe
 		}
 		submit = plan
 	}
+	ctx = delivery.ForMember(ctx, app.store, target.Identity.ID)
 	sending, cancel := context.WithTimeout(ctx, 8500*time.Millisecond)
 	defer cancel()
 	outcome, err := deliver(sending, root, target, ports.DeliveryInput{
@@ -387,6 +397,8 @@ func (app application) pasteNoticeVia(ctx context.Context, root home.Root, targe
 	switch {
 	case outcome == ports.DeliveryDelivered && err == nil:
 		return core.WakeSent
+	case outcome == ports.DeliveryNotStarted && errors.Is(err, delivery.ErrMemberQuestion):
+		return core.WakeQuestion
 	case outcome == ports.DeliveryNotStarted:
 		return core.WakeUnavailable
 	default:

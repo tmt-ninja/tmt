@@ -195,6 +195,9 @@ func SendClaude(ctx context.Context, runner ports.Process, in ClaudeDelivery) Se
 		return denied(ChannelRefused)
 	}
 	defer conn.Close()
+	if refused, ok := checkSend(ctx); !ok {
+		return refused
+	}
 	outcome := exchangeClaude(ctx, conn, record.Generation, in.Content)
 	if outcome == SendDenied {
 		return denied(ChannelRefused)
@@ -287,4 +290,30 @@ func checkDirectoryPath(dir *channelDir, path string, forbiddenMode fs.FileMode)
 		return errors.New("channel directory changed")
 	}
 	return nil
+}
+
+type inputCheckKey struct{}
+
+var ErrMemberQuestion = errors.New("the member is waiting for a person to answer a question")
+
+func WithInputCheck(ctx context.Context, check func(context.Context, func() (string, error)) error) context.Context {
+	return context.WithValue(ctx, inputCheckKey{}, check)
+}
+
+func CheckMember(ctx context.Context, capture func() (string, error)) error {
+	if check, ok := ctx.Value(inputCheckKey{}).(func(context.Context, func() (string, error)) error); ok {
+		return check(ctx, capture)
+	}
+	return nil
+}
+
+func checkSend(ctx context.Context) (SendResult, bool) {
+	err := CheckMember(ctx, nil)
+	if errors.Is(err, ErrMemberQuestion) {
+		return SendResult{Outcome: SendQuestion}, false
+	}
+	if err != nil {
+		return denied(ChannelUnverifiable), false
+	}
+	return SendResult{}, true
 }

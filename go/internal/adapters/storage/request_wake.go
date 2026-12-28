@@ -118,6 +118,19 @@ func claimReleasedWake(r records, q releasedWakeIntent, cal digestCalendar, now 
 	if q.ReceiptDeadlineMs != nil && now >= *q.ReceiptDeadlineMs {
 		return claim, requestState()
 	}
+	if q.mode != core.RequestDeliveryPassthrough {
+		d, err := digestRecipientEvidence(r, q.RecipientID)
+		if err != nil {
+			return claim, err
+		}
+		if d.memberQuestion() {
+			claim.MemberQuestion, err = holdDueItem(r, q.RecipientID, q.RequestID, core.DigestKind(policy.kind), core.DigestSourceIncoming, policy.urgent, cal, now)
+			if err == nil && !claim.MemberQuestion {
+				err = requestState()
+			}
+			return claim, err
+		}
+	}
 	claim.DigestUntilMs, err = holdReleasedWake(r, *attempt, policy, cal, now)
 	if err != nil || claim.DigestUntilMs != nil {
 		return claim, err
@@ -390,6 +403,10 @@ func requestSenderPreview(name string) string {
 }
 
 func (s *RequestService) SettleReleasedWake(ctx context.Context, in core.ReleasedWakeSettlement) error {
+	held := in.Outcome == core.WakeQuestion
+	if held {
+		in.Outcome = core.WakeUnavailable
+	}
 	if !in.Outcome.IsSettlement() {
 		return requestState()
 	}
@@ -403,7 +420,17 @@ func (s *RequestService) SettleReleasedWake(ctx context.Context, in core.Release
 	// outcome is unknown. Only a committed unavailable state can reopen.
 	delete(s.wakes, in.Proof.Generation)
 	return s.transact(ctx, false, func(r records, now uint64) error {
-		return settleReleasedWakeRows(r, q, in.Outcome, now)
+		if err := settleReleasedWakeRows(r, q, in.Outcome, now); err != nil {
+			return err
+		}
+		if held && q.mode == core.RequestDeliveryRequest {
+			policy, err := deliveryPolicy(r, q.RequestID)
+			if err != nil {
+				return err
+			}
+			return queueQuestion(r, q.RecipientID, q.RequestID, core.DigestKind(policy.kind), core.DigestSourceIncoming, now)
+		}
+		return nil
 	})
 }
 

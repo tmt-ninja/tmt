@@ -10,7 +10,7 @@ import (
 // HoldDirectNotice makes a checklist item, due now, of a result, a timeout or a
 // no-reply message that would otherwise be typed into the recipient's pane, and
 // of any message while somebody scrolls there. It
-// holds only for a Claude or Codex seat whose hooks have reported in this run.
+// holds for a current question or a Claude or Codex seat with working hooks.
 // False changes nothing: the caller types the text.
 func (s *RequestService) HoldDirectNotice(ctx context.Context, notice core.DirectNotice) (bool, error) {
 	return s.holdDue(ctx, func(r records, now uint64, cal digestCalendar) (bool, error) {
@@ -123,14 +123,14 @@ func holdDueItem(r records, id core.IdentityID, request core.RequestID, kind cor
 		return false, err
 	}
 	recipient, err := digestRecipientEvidence(r, id)
-	if err != nil || !recipient.hooksReported() {
+	if err != nil || (!recipient.hooksReported() && !recipient.memberQuestion()) {
 		return false, err
 	}
 	policy, err := digestPolicy(r, id)
 	if err != nil {
 		return false, err
 	}
-	if policy != nil && policy.UntilMs > now {
+	if !recipient.memberQuestion() && policy != nil && policy.UntilMs > now {
 		// These modes would keep the item waiting, but its sender is exempt
 		// from the Digest hold.
 		resolved, err := resolveDigestReceiving(r, identity, cal, now)
@@ -141,11 +141,16 @@ func holdDueItem(r records, id core.IdentityID, request core.RequestID, kind cor
 	if err := insertDigestItem(r, id, request, kind, source, digestArrival(recipient, now), now); err != nil {
 		return false, err
 	}
-	_, err = r.exec(`INSERT INTO digest_counters(identity_id,due_through_sequence)
+	err = markDigestDue(r, id, request, source)
+	return err == nil, err
+}
+
+func markDigestDue(r records, id core.IdentityID, request core.RequestID, source core.DigestSource) error {
+	_, err := r.exec(`INSERT INTO digest_counters(identity_id,due_through_sequence)
 		SELECT identity_id,sequence FROM focus_items WHERE identity_id=?1 AND request_id=?2 AND source=?3
 		ON CONFLICT(identity_id) DO UPDATE SET due_through_sequence=MAX(due_through_sequence,excluded.due_through_sequence)`,
 		id, request, source)
-	return err == nil, err
+	return err
 }
 
 // hooksReported is the evidence that this run's hooks work: only they report
@@ -153,4 +158,43 @@ func holdDueItem(r records, id core.IdentityID, request core.RequestID, kind cor
 func (d digestRecipient) hooksReported() bool {
 	return d.driver != nil && (*d.driver == core.DriverClaude || *d.driver == core.DriverCodex) &&
 		d.binding != nil && d.binding.Session.PlainProgram == nil && d.activity() != nil
+}
+
+// Use the same activity evidence as idle delivery. A later hook or a
+// different session or process ends the hold. Age alone cannot answer it.
+func (d digestRecipient) memberQuestion() bool {
+	if d.binding == nil || d.binding.Session.RuntimeState != "running" || d.binding.Session.PlainProgram != nil {
+		return false
+	}
+	a := d.activity()
+	return d.runnerWaiting || a != nil && core.DigestPhase(a.State) == core.DigestPhaseWaiting
+}
+
+func (s *Storage) MemberQuestion(ctx context.Context, id core.IdentityID) (bool, core.DriverName, error) {
+	var driver core.DriverName
+	var waiting bool
+	err := s.transact(ctx, true, func(r records) error {
+		d, err := digestRecipientEvidence(r, id)
+		waiting = d.memberQuestion()
+		if d.driver != nil {
+			driver = *d.driver
+		}
+		return err
+	})
+	return waiting, driver, err
+}
+
+func queueQuestion(r records, id core.IdentityID, request core.RequestID, kind core.DigestKind, source core.DigestSource, now uint64) error {
+	recipient, err := digestRecipientEvidence(r, id)
+	if err != nil {
+		return err
+	}
+	var exists bool
+	if err := r.one("SELECT EXISTS(SELECT 1 FROM focus_items WHERE identity_id=? AND request_id=? AND source=?)", id, request, source).Scan(&exists); err != nil || exists {
+		return err
+	}
+	if err := insertDigestItem(r, id, request, kind, source, digestArrival(recipient, now), now); err != nil {
+		return err
+	}
+	return markDigestDue(r, id, request, source)
 }
