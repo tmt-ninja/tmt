@@ -846,6 +846,35 @@ test('hosted routes start below the pill and scroll behind it without clipping o
   });
 });
 
+/** What a page asked for since its last `clear`, and what it got: a failed run keeps no trace (#9741). */
+function watchAnswers(page: Page) {
+  const seen: string[] = [];
+  let since = Date.now();
+  const note = (what: string, url: string) =>
+    // The end of the path names the operation; what is before it is the address of this pairing.
+    seen.push(`${Date.now() - since} ms ${what} ${new URL(url).pathname.split('/').at(-1)}`);
+  page.on('request', (request) => {
+    if (request.method() === 'POST') note('asks', request.url());
+  });
+  page.on('response', async (response) => {
+    const failed = response.status() >= 400;
+    if (!failed && response.request().method() !== 'POST') return;
+    note(String(response.status()), response.url());
+    if (failed) seen.push((await response.text().catch(() => '')).slice(0, 200));
+  });
+  page.on('requestfailed', (request) =>
+    note(`failed (${request.failure()?.errorText})`, request.url()),
+  );
+  page.on('pageerror', (error) => seen.push(error.message.slice(0, 200)));
+  return {
+    clear: () => {
+      seen.length = 0;
+      since = Date.now();
+    },
+    seen,
+  };
+}
+
 test('Work tabs scroll from the keyboard and restore their exact position on browser Back', async () => {
   test.setTimeout(180_000);
   await withWorld(async (world) => {
@@ -853,6 +882,7 @@ test('Work tabs scroll from the keyboard and restore their exact position on bro
     const owner = await pairBrowser(world, 'work-keyboard-scroll');
     seedWorkScrollCatalog(world);
     const page = await owner.context.newPage();
+    const answers = watchAnswers(page);
     const shellMain = page.locator('.tmt-ui-shell-main');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const frame = shellMain.locator('.work-frame');
@@ -867,8 +897,21 @@ test('Work tabs scroll from the keyboard and restore their exact position on bro
       for (const tab of workTabs) {
         const url = new URL(tab.path, door.origin).href;
         const openView = async () => {
+          answers.clear();
           await page.goto(url);
-          await expect(frame.getByRole('heading', { name: 'Work', exact: true })).toBeVisible();
+          await expect(frame.getByRole('heading', { name: 'Work', exact: true }))
+            .toBeVisible()
+            .catch(async (error: unknown) => {
+              const shows = await page
+                .locator('body')
+                .innerText()
+                .catch(() => null);
+              console.log(
+                '#9741 no Work heading',
+                JSON.stringify({ path: tab.path, width, shows, answers: answers.seen }),
+              );
+              throw error;
+            });
           // While the list loads, a frame of its own stands here and scrolls too. The list's frame
           // takes its place and starts at the top (#8938).
           await expect(frame.locator('.work-frame-tabs')).not.toHaveAttribute('inert');
