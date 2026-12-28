@@ -25,6 +25,7 @@ type MemberInput struct {
 	Run           string
 	Driver        core.DriverName
 	Question      bool
+	NamedPane     bool // Named by hand, without a reported driver.
 	RememberEmpty func(context.Context) error
 }
 

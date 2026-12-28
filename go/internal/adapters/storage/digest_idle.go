@@ -132,13 +132,15 @@ func readDigestFirstTurnBinding(r records, id core.IdentityID) (*core.DigestLaun
 			return nil, nil
 		}
 	}
+	// A fresh Codex session can report its ID before the first turn.
+	fresh := driver == core.DriverCodex && session.LastTransition != nil && *session.LastTransition == string(core.LaunchTransitionStarted)
 	var admitted, open bool
 	if err := r.one(`SELECT EXISTS(SELECT 1 FROM launch_observations l
 		JOIN identity_session_preferences p ON p.identity_id=?1
 		WHERE l.binding_id=?2 AND l.owner_pid=?3 AND l.owner_start=?4 AND l.driver=p.remembered_harness AND l.status='admitted'
-		AND p.stale_at_ms IS NULL AND l.created_at_ms>=p.resume_pending_at_ms),
+		AND p.stale_at_ms IS NULL AND (l.created_at_ms>=p.resume_pending_at_ms OR (?5 AND p.resume_pending_at_ms IS NULL))),
 		EXISTS(SELECT 1 FROM focus_checklists WHERE `+openDigestContinuation+")",
-		id, recipient.binding.ID, session.LaunchOwner.PID, session.LaunchOwner.StartIdentity).Scan(&admitted, &open); err != nil || !admitted || open {
+		id, recipient.binding.ID, session.LaunchOwner.PID, session.LaunchOwner.StartIdentity, fresh).Scan(&admitted, &open); err != nil || !admitted || open {
 		return nil, err
 	}
 	return &core.DigestLaunchFence{Expected: *recipient.binding, Driver: driver,

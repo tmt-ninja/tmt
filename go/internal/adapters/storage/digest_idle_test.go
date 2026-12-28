@@ -284,6 +284,12 @@ func TestDigestFirstTurnBindingNeedsTheAdmittedStartAndNoTurn(t *testing.T) {
 		}
 	}
 	check("resumed", true)
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET resume_pending_at_ms=NULL")
+	check("resume without a pending start", false)
+	editResumeFixture(t, store, "UPDATE bindings SET last_transition='started'")
+	check("new session", true)
+	editResumeFixture(t, store, "UPDATE bindings SET last_transition='resumed'")
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET resume_pending_at_ms=9000")
 	for _, row := range []struct{ table, set, restore string }{
 		{"launch_observations", "status='intent'", "status='admitted'"},
 		{"launch_observations", "owner_start='reused'", "owner_start='owner-start'"},

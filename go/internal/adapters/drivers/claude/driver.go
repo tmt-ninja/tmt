@@ -39,7 +39,7 @@ func (d Driver) LaunchCommand(launch ports.AgentLaunch) (ports.ProcessSpec, erro
 var screenRules = drivers.ScreenRules{
 	Prompts:   []string{"❯"},
 	Busy:      regexp.MustCompile(`(?i)(?:^|[ (·•])esc to interrupt(?:[,·•].*)?\)?$`),
-	Questions: []string{"do you want to proceed?", "would you like to proceed?", "do you want to make this edit"},
+	Questions: []string{"do you want to proceed?", "would you like to proceed?", "do you want to make this edit", "do you trust the files in this folder?"},
 	Footer: func(line string) bool {
 		return line == "? for shortcuts" || strings.HasPrefix(line, "⏵⏵ ")
 	},

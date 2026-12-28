@@ -157,7 +157,7 @@ func ForMember(ctx context.Context, reader ports.MemberQuestions, id core.Identi
 			screen.Text = text
 		}
 		state := InputState(current.Driver, screen)
-		if state == ports.DriverPrompt {
+		if state == ports.DriverPrompt || current.NamedPane && namedPaneQuestion(screen) {
 			return ErrMemberQuestion
 		}
 		if current.RememberEmpty != nil {
@@ -168,6 +168,17 @@ func ForMember(ctx context.Context, reader ports.MemberQuestions, id core.Identi
 		}
 		return c.Err()
 	})
+}
+
+// A name alone gives no driver. Only a question matters here. An idle
+// reading for another driver cannot establish readiness or identity.
+func namedPaneQuestion(screen ports.Screen) bool {
+	for _, driver := range core.BuiltinDriverNames() {
+		if InputState(core.DriverName(driver), screen) == ports.DriverPrompt {
+			return true
+		}
+	}
+	return false
 }
 
 // InputState is the same screen reading at the clock tick and before input.
