@@ -853,6 +853,15 @@ test('Work tabs scroll from the keyboard and restore their exact position on bro
     const owner = await pairBrowser(world, 'work-keyboard-scroll');
     seedWorkScrollCatalog(world);
     const page = await owner.context.newPage();
+    let since = Date.now();
+    const seen: string[] = [];
+    const note = (what: string) => void seen.push(`${Date.now() - since} ${what}`);
+    const place = (url: string) => new URL(url).pathname.split('/').slice(-2).join('/');
+    page.on('request', (r) => r.method() === 'POST' && note('> ' + place(r.url())));
+    page.on('response', (r) => (r.request().method() === 'POST' || r.status() >= 400 || /api/.test(r.url())) && note(`${r.status()} ${place(r.url())}`));
+    page.on('requestfailed', (r) => note(`failed ${place(r.url())} ${r.failure()?.errorText}`));
+    page.on('console', (m) => m.type() !== 'log' && note('console ' + m.text().slice(0, 200)));
+    page.on('pageerror', (e) => note('error ' + e.message.slice(0, 200)));
     const shellMain = page.locator('.tmt-ui-shell-main');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const frame = shellMain.locator('.work-frame');
@@ -867,8 +876,19 @@ test('Work tabs scroll from the keyboard and restore their exact position on bro
       for (const tab of workTabs) {
         const url = new URL(tab.path, door.origin).href;
         const openView = async () => {
+          seen.length = 0;
+          since = Date.now();
           await page.goto(url);
-          await expect(frame.getByRole('heading', { name: 'Work', exact: true })).toBeVisible();
+          await expect(frame.getByRole('heading', { name: 'Work', exact: true }))
+            .toBeVisible()
+            .catch(async (error: unknown) => {
+              console.log('#9741 late', width, tab.path, JSON.stringify(seen));
+              console.log('#9741 shows', JSON.stringify((await page.locator('body').innerText()).slice(0, 600)));
+              await page.screenshot({ path: `${process.env.WORK_390_EVIDENCE}/late-${Date.now()}.png` });
+              await page.waitForTimeout(20_000);
+              console.log('#9741 20 s later', JSON.stringify(seen.slice(-20)), JSON.stringify((await page.locator('body').innerText()).slice(0, 300)));
+              throw error;
+            });
           // While the list loads, a frame of its own stands here and scrolls too. The list's frame
           // takes its place and starts at the top (#8938).
           await expect(frame.locator('.work-frame-tabs')).not.toHaveAttribute('inert');
