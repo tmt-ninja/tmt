@@ -1199,6 +1199,155 @@ it('a reload never offers text this tab saw land, though the store still holds a
   vi.unstubAllGlobals();
 });
 
+/** A browser's storage as each of its tabs has it: `localStorage` is one, `sessionStorage` its own. */
+function browserTabs() {
+  let full = false;
+  const storage = () =>
+    new Proxy({} as Record<string, unknown>, {
+      get: (kept, name) =>
+        name === 'getItem'
+          ? (key: string) => kept[key] ?? null
+          : name === 'setItem'
+            ? (key: string, value: string) => {
+                if (full) throw new DOMException('full', 'QuotaExceededError');
+                kept[key] = value;
+              }
+            : name === 'removeItem'
+              ? (key: string) => void delete kept[key]
+              : kept[name as string],
+    });
+  const shared = storage();
+  vi.stubGlobal('localStorage', shared);
+  const tab = () => vi.stubGlobal('sessionStorage', storage());
+  tab();
+  return { tab, shared, fill: () => void (full = true) };
+}
+/** A tab whose text landed, and that ends before the device store dropped its draft. */
+async function endedTab() {
+  const { BlockDraftSession } = await import('../src/block-drafts.js');
+  const store = blockDraftStore('space', 'device');
+  const session = new BlockDraftSession(
+    { ...store, settle: () => new Promise<boolean>(() => {}) },
+    'page',
+  );
+  session.remember('block-1', undefined, 'Plan', 'Plan Friday');
+  await session.waitForStorage();
+  const draft = session.matching('block-1', undefined, 'Plan Friday')!;
+  void session.admitted(draft);
+  return { store, draft };
+}
+
+it('a new tab does not offer what a tab that ended saw land, and drops it (#9757)', async () => {
+  const { BlockDraftSession, landedNotes, restorable, sweepLanded } =
+    await import('../src/block-drafts.js');
+  const { tab, shared } = browserTabs();
+  const { store, draft } = await endedTab();
+  tab();
+  const drafts = await store.load('page');
+  expect(drafts).toEqual([draft]);
+  expect(restorable('page', drafts)).toEqual([]);
+  expect(JSON.stringify(shared)).not.toContain('Friday');
+  // Another draft of that place that did not land is offered.
+  const later = { ...draft, generation: 'later' };
+  expect(restorable('page', [later])).toEqual([later]);
+  await sweepLanded(store, 'page', drafts, landedNotes('page'));
+  expect(await store.load('page')).toEqual([]);
+  expect(Object.keys(shared)).toEqual([]);
+  // A tab that goes on takes its own note back, and a note without a draft goes with the next look.
+  const next = new BlockDraftSession(store, 'page');
+  next.remember('block-1', undefined, 'Plan', 'Plan Monday');
+  await next.waitForStorage();
+  await next.admitted(next.matching('block-1', undefined, 'Plan Monday')!);
+  expect(Object.keys(shared)).toEqual([]);
+  shared['tmt-colab-block-landed-v1:page:gone'] = '["x"]';
+  shared['tmt-colab-block-landed-v1:other:gone'] = '["x"]';
+  await sweepLanded(store, 'page', [], landedNotes('page'));
+  expect(Object.keys(shared)).toEqual(['tmt-colab-block-landed-v1:other:gone']);
+  vi.unstubAllGlobals();
+});
+
+it('QA429 cleanup of a prior snapshot preserves another tab’s later save marker', async () => {
+  const { BlockDraftSession, landedNotes, restorable, sweepLanded } =
+    await import('../src/block-drafts.js');
+  const { tab } = browserTabs();
+  const { store } = await endedTab();
+  tab();
+  const notes = landedNotes('page');
+  const initial = await store.load('page');
+  expect(initial).toHaveLength(1);
+  let resume!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  let entered = false;
+  const clear = async (page: string, draft: BlockDraft) => {
+    entered = true;
+    await paused;
+    return store.clear(page, draft);
+  };
+  const sweep = sweepLanded({ clear }, 'page', initial, notes);
+  expect(entered).toBe(true);
+  tab();
+  const writer = new BlockDraftSession(
+    { ...store, settle: () => new Promise<boolean>(() => {}) },
+    'page',
+  );
+  writer.remember('block-1', undefined, 'Plan', 'Plan Saturday');
+  await writer.waitForStorage();
+  const draft = writer.matching('block-1', undefined, 'Plan Saturday')!;
+  void writer.admitted(draft);
+  tab();
+  expect(restorable('page', await store.load('page'))).toEqual([]);
+  resume();
+  await sweep;
+  expect(await store.load('page')).toEqual([draft]);
+  tab();
+  expect(restorable('page', await store.load('page'))).toEqual([]);
+  vi.unstubAllGlobals();
+});
+
+it('cleanup leaves what a tab noted of the same place after the drafts were read (#9757)', async () => {
+  const { landedNotes, sweepLanded } = await import('../src/block-drafts.js');
+  const { shared } = browserTabs();
+  const { store, draft } = await endedTab();
+  const key = Object.keys(shared)[0]!;
+  const notes = landedNotes('page');
+  const later = JSON.stringify([draft.generation, 'later']);
+  // The tab went on: it saved more, whether its draft of before was there to drop or not.
+  shared[key] = later;
+  await sweepLanded(store, 'page', [], notes);
+  expect(shared[key]).toBe(later);
+  await sweepLanded(store, 'page', [draft], notes);
+  expect(shared[key]).toBe('["later"]');
+  vi.unstubAllGlobals();
+});
+
+it('an open tab no longer offers what another tab saw land (#9757)', async () => {
+  const { heardLanded, restorable } = await import('../src/block-drafts.js');
+  const { tab, shared } = browserTabs();
+  const { draft } = await endedTab();
+  const key = Object.keys(shared)[0]!;
+  const event = { key, newValue: shared[key] } as StorageEvent;
+  tab();
+  delete shared[key];
+  expect(restorable('page', [draft])).toEqual([draft]);
+  expect(heardLanded('other', event)).toBe(false);
+  expect(heardLanded('page', { key, newValue: null } as StorageEvent)).toBe(false);
+  expect(heardLanded('page', event)).toBe(true);
+  expect(restorable('page', [draft])).toEqual([]);
+  vi.unstubAllGlobals();
+});
+
+it('offers a landed draft to a new tab when the browser has no room for the note (#9757)', async () => {
+  const { restorable } = await import('../src/block-drafts.js');
+  const { tab, fill } = browserTabs();
+  fill();
+  const { store, draft } = await endedTab();
+  tab();
+  expect(restorable('page', await store.load('page'))).toEqual([draft]);
+  vi.unstubAllGlobals();
+});
+
 it('does not finish discarding a draft until its stored copy is removed', async () => {
   const { blockDraftStore, BlockDraftSession } = await import('../src/block-drafts.js');
   const store = blockDraftStore('space', 'device');

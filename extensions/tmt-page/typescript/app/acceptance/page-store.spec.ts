@@ -545,6 +545,93 @@ test('a letter typed while the page looks for unsaved text is not offered once i
   );
 });
 
+// The tab ends after the page had its text, and before this device dropped the draft of it. Somebody
+// changes that text. The next tab knows that the draft is on the page (#9757).
+test('a new tab does not offer text that the tab before it saw saved', async () => {
+  test.setTimeout(120_000);
+  await withWorld(
+    async (world) => {
+      const door = await startDoor(world, await freePort());
+      tellPageStoreFailures(door);
+      const json = (args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
+      const { pageId, path } = json(['create', '--title', 'Next tab', '--no-open']) as {
+        pageId: string;
+        path: string;
+      };
+      const { blockIds } = json([
+        'block',
+        'insert',
+        pageId,
+        '--type',
+        'paragraph',
+        '--text',
+        'start',
+      ]) as { blockIds: string[] };
+      const id = blockIds[0]!;
+      const stored = () =>
+        (json(['block', 'get', pageId, id]) as { block: { base: string } }).block.base;
+      const { context } = await pairBrowser(world, 'next-tab');
+      type Seen = { seen: { kept: number; looks: number; offered: number; waits: number } };
+      const open = async (ends: boolean, shows: string) => {
+        const page = await context.newPage();
+        // Once a letter is kept, the tab that ends gets its drafts no more, to drop them.
+        await page.addInitScript((ends) => {
+          const request = navigator.locks.request.bind(navigator.locks) as (
+            ...args: unknown[]
+          ) => Promise<unknown>;
+          const seen = { kept: 0, looks: 0, offered: 0, waits: 0 };
+          Object.assign(window, { seen });
+          Object.assign(navigator.locks, {
+            request: async (name: string, ...rest: unknown[]) => {
+              if (ends && seen.kept && name.startsWith('owner-block-drafts:')) {
+                seen.waits++;
+                await new Promise(() => {});
+              }
+              return request(name, ...rest);
+            },
+          });
+          window.addEventListener('colab:block-draft-durable', () => seen.kept++);
+          window.addEventListener('colab:block-drafts-offered', (event) => {
+            seen.looks++;
+            seen.offered += (event as CustomEvent<{ count: number }>).detail.count;
+          });
+        }, ends);
+        const seen = (name: keyof Seen['seen']) =>
+          page.evaluate((key) => (window as unknown as Seen).seen[key], name);
+        await page.goto(new URL(path, `${door.address}/`).href);
+        const block = page.locator(`[data-block-id="${id}"]`);
+        await expect(block.getByText(shows, { exact: true })).toBeVisible();
+        await expect.poll(() => seen('looks')).toBe(1);
+        return { page, block, seen };
+      };
+      const first = await open(true, 'start');
+      await first.block.click();
+      await first.page.keyboard.press(textEnd);
+      await first.page.keyboard.type('x');
+      await expect.poll(stored).toBe('startx');
+      await expect.poll(() => first.seen('waits')).toBe(1);
+      await first.page.close();
+      json(['block', 'text', pageId, id, '--find', 'startx', '--replace', 'staQrtxa']);
+
+      const next = await open(false, 'staQrtxa');
+      expect(await next.seen('offered')).toBe(0);
+      await expect(next.page.getByText('Your unsaved text was restored')).toHaveCount(0);
+      expect(stored()).toBe('staQrtxa');
+      // Nothing of the note stays once the draft is dropped.
+      await expect
+        .poll(() =>
+          next.page.evaluate(
+            () => Object.keys(localStorage).filter((key) => key.includes('block-landed')).length,
+          ),
+        )
+        .toBe(0);
+    },
+    undefined,
+    { pageStore: true },
+  );
+});
+
 // What an agent took away comes back (#8101): the words it replaced, named after it, and a block it
 // deleted. Both are ordinary edits that this tab can undo, and a link reader is offered neither.
 test('a person brings back what an agent replaced and deleted', async () => {
