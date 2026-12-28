@@ -21,9 +21,11 @@ export class AnswerFiles {
     }
     return draft;
   }
-  /** A file of this question is mid-transfer, so its answer waits and no other answer does. */
-  uploading(question: string): boolean {
-    return this.#drafts.get(question)?.uploading ?? false;
+  /** A file of this question is being read or is mid-transfer, so its answer waits and no other
+   * answer does. */
+  underWay(question: string): boolean {
+    const draft = this.#drafts.get(question);
+    return !!draft && (draft.reading || draft.uploading);
   }
   subscribe = (listener: () => void) => {
     this.#listeners.add(listener);

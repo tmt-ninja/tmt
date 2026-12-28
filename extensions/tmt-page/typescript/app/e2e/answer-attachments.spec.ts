@@ -2,7 +2,7 @@ import { fixturePage, runAsk as run } from './ask-fixture.js';
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { text } from '../src/strings.js';
-import { PNG, actions } from '../test/attachment-page.js';
+import { PNG, actions, finishRead, holdRead } from '../test/attachment-page.js';
 
 /** Answers carry images through the shared attachment tray (#4024). */
 const picture = (name: string) => ({ name, mimeType: 'image/png', buffer: PNG });
@@ -130,6 +130,30 @@ test('a batch Send publishes each answer with its own files and the card shows t
   const firstAnswer = group.locator('.question-compact-controls:not([hidden]) .question-answer');
   await expect(firstAnswer.getByRole('button', { name: 'Preview intro.png' })).toBeVisible();
   await expect(firstAnswer.getByRole('img', { name: 'intro.png' })).toBeVisible();
+});
+
+test('an answer waits for its file that is still being read, which can be taken away', async ({
+  page,
+}) => {
+  const group = await mount(page);
+  const short = await open(group, SHORT);
+  await answerField(short).fill('Make the purpose clear.');
+  const send = group.getByRole('button', { name: /^Send/ });
+  await expect(send).toBeEnabled();
+  await holdRead(page, 'late.png');
+  await deliver(answerField(short), 'paste', ['intro.png', 'late.png']);
+  await expect(short.getByText('Reading…')).toBeVisible();
+  await expect(send).toBeDisabled();
+  await short.getByRole('button', { name: 'Remove late.png' }).click();
+  await expect(short.getByTestId('attachment-chip')).toHaveCount(1);
+  await expect(send).toBeEnabled();
+  await deliver(answerField(short), 'paste', ['late.png']);
+  await expect(send).toBeDisabled();
+  await finishRead(page);
+  await send.click();
+  await expect
+    .poll(() => published(page))
+    .toEqual(['attach:upload:intro.png', 'attach:upload:late.png', `message:${SHORT}:2`]);
 });
 
 test('a draft keeps its files while the disclosure moves, and a Send that sends nothing uploads nothing', async ({

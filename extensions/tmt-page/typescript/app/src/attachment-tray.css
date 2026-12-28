@@ -131,6 +131,20 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* Between the icon and the name, where nothing else is: no size or place changes when the file is
+   there. The words come only when a read takes time. */
+.attachment-pending-item[data-state='reading'] .attachment-pending-status {
+  inset-inline: 12px;
+  bottom: auto;
+  top: 32px;
+  padding: 0;
+  animation: attachment-reading 0s 0.3s both;
+}
+@keyframes attachment-reading {
+  from {
+    visibility: hidden;
+  }
+}
 .attachment-pending-item .attachment-label {
   flex-direction: column;
   align-items: flex-start;

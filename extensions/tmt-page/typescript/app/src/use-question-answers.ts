@@ -370,12 +370,12 @@ export function useQuestionAnswers({
       title,
       edit.value,
     );
-    // A file still uploading holds back this answer alone.
+    // A file still being read or uploading holds back this answer alone.
     const eligible =
       !!body &&
       (!answer || draft.changing || draft.failed) &&
       !draft.pending &&
-      !answerFiles.uploading(question.id);
+      !answerFiles.underWay(question.id);
     // From Send until the verified record arrives, the answer being sent stands on its line and
     // the card is folded: the page moves once, at Send, and the record and the Ask move nothing.
     // Display only: nothing here is a record, and a failure drops it, re-opening the card.

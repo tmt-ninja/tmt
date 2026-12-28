@@ -2,6 +2,7 @@ import { pageAction } from '../test/page-actions.js';
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { text } from '../src/strings.js';
+import { finishRead, holdRead } from '../test/attachment-page.js';
 
 const fixture = '/test/ask-page-browser.tsx';
 // A 1x1 PNG: a real raster the parent may preview.
@@ -593,3 +594,27 @@ for (const width of [390, 1440])
       await expect(menu.getByRole('menuitem', { name: 'Files 3', exact: true })).toBeVisible();
       await page.screenshot({ path: info.outputPath('reader-more.png') });
     });
+
+test('Add to page waits for a file that is still being read, which can be taken away', async ({
+  page,
+}) => {
+  await mount(page);
+  const panel = await openFiles(page);
+  await holdRead(page, 'late.txt');
+  const uploads = async () => (await actions(page)).filter((a) => a.startsWith('attach:upload'));
+  await attach(panel, page, [note('one.txt'), note('late.txt')]);
+  const chips = panel.getByTestId('attachment-chip');
+  await expect(chips).toHaveCount(2);
+  await add(panel).click();
+  await expect(chips.nth(1)).toContainText('Reading…');
+  expect(await uploads()).toEqual([]);
+  await panel.getByRole('button', { name: 'Remove staged file late.txt' }).click();
+  await expect(panel.getByText(text.filesBlocked.unread)).toBeVisible();
+  await expect(chips).toHaveCount(1);
+  expect(await uploads()).toEqual([]);
+  await attach(panel, page, [note('late.txt')]);
+  await add(panel).click();
+  await finishRead(page);
+  await expect.poll(uploads).toEqual(['attach:upload:one.txt', 'attach:upload:late.txt']);
+  await expect(chips).toHaveCount(0);
+});

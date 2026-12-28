@@ -534,7 +534,7 @@ it('waits for the files that are still being read, and is stopped by one that ca
   const gate = Promise.withResolvers<ArrayBuffer>();
   slow.arrayBuffer = () => gate.promise;
   const added = draft.add([file('quick.txt'), slow, file('last.txt')]);
-  await vi.waitFor(() => expect(states(draft)).toEqual(['ready']));
+  await vi.waitFor(() => expect(states(draft)).toEqual(['ready', 'reading', 'ready']));
   const prepared = draft.prepare();
   await new Promise((resolve) => setTimeout(resolve));
   expect(uploads).toEqual([]);
@@ -550,12 +550,26 @@ it('waits for the files that are still being read, and is stopped by one that ca
   const refused = draft.add([broken]);
   const stopped = draft.prepare();
   never.reject(new Error('gone'));
-  expect(await stopped).toEqual({ ok: false, why: 'refused' });
+  expect(await stopped).toEqual({ ok: false, why: 'unread' });
   await refused;
   expect(draft.getSnapshot().notices).toMatchObject([
     { filename: 'broken.txt', reason: 'unreadable' },
   ]);
   expect(uploads).toHaveLength(3);
+
+  // Taken away under the read: what waits for it ends at once, and the others stay.
+  const taken = file('taken.txt');
+  taken.arrayBuffer = () => new Promise(() => {});
+  const pair = [file('board.png'), file('board.json')];
+  pair[0]!.arrayBuffer = () => new Promise(() => {});
+  const waits = [draft.add([taken]), draft.addTogether(pair)];
+  const ended = draft.whole();
+  for (const name of ['taken.txt', 'board.png'])
+    draft.remove(draft.getSnapshot().chips.find(({ filename }) => filename === name)!.id);
+  expect(await ended).toBe(false);
+  await Promise.all(waits);
+  expect(states(draft)).toEqual(['stored', 'stored', 'stored']);
+  expect(draft.getSnapshot().notices).toHaveLength(1);
 
   // A composer that goes away under the read sends nothing in its place.
   const left = file('left.txt');

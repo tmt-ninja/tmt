@@ -1,6 +1,7 @@
 import type { FrozenAttachmentUpload } from './attachment-channel.js';
 import {
   attachmentFilename,
+  GENERIC_MEDIA_TYPE,
   refuseFile,
   storedMediaType,
   type FileRefusal,
@@ -16,6 +17,8 @@ import type { MessageAttachments } from './thread-store.js';
 import { rasterDataUrl } from './attachment-raster.js';
 
 export type ChipState =
+  /** Its bytes are not here yet; a file that has to be fetched first can take long. */
+  | { kind: 'reading'; end(): void }
   | { kind: 'ready' }
   | { kind: 'uploading'; sent: number; total: number }
   | { kind: 'stored'; stored: StoredAttachment }
@@ -50,7 +53,7 @@ export interface DraftSnapshot {
 }
 export type PrepareResult =
   | { ok: true; attach: MessageAttachments | undefined }
-  | { ok: false; why: 'unknown' | 'refused' | 'failed' };
+  | { ok: false; why: 'unread' | 'unknown' | 'refused' | 'failed' };
 
 /** One composer's attachments. Picking, pasting and dropping only add local chips:
  * nothing is stored, sent or prepared until `prepare` runs inside an explicit Send, and
@@ -65,7 +68,7 @@ export class AttachmentDraft {
   #previews = new Map<string, Promise<string | undefined>>();
   /** How far each chip's upload came; what goes on after a cut goes on from there. */
   #reached = new Map<string, { sent: number; total: number }>();
-  /** Files that were given and are still being read: each says whether all of them became chips. */
+  /** Files that were given and are still being read: each says whether they are there to send. */
   #reading = new Set<Promise<boolean>>();
   /** The binding is read at each use: it may appear or be replaced while the composer lives. */
   constructor(
@@ -118,6 +121,9 @@ export class AttachmentDraft {
     }
     return all ? Math.min(99, Math.floor((100 * done) / all)) : 0;
   }
+  get reading() {
+    return this.#chips.some((c) => c.state.kind === 'reading');
+  }
   get uploading() {
     return this.#chips.some((c) => c.state.kind === 'uploading');
   }
@@ -125,7 +131,7 @@ export class AttachmentDraft {
    * The chip lifetime owns it: removal, publication or disposal invalidates late results. */
   preview(id: string): Promise<string | undefined> {
     const chip = this.#chips.find((value) => value.id === id);
-    if (!chip) return Promise.resolve(undefined);
+    if (!chip || chip.state.kind === 'reading') return Promise.resolve(undefined);
     const held = this.#previews.get(id);
     if (held) return held;
     const work = rasterDataUrl(chip.mediaType, chip.bytes)
@@ -135,78 +141,80 @@ export class AttachmentDraft {
     return work;
   }
   async add(files: readonly File[]) {
-    await this.#read(async () => {
-      const messageId = this.#messageId;
-      let all = true;
-      for (const file of files) {
-        all = (await this.#take([file])) && all;
-        if (this.#messageId !== messageId) return false;
-      }
-      return all;
-    });
+    await Promise.all(files.map((file) => this.#read(this.#take([file]))));
   }
   /** Files that mean nothing without each other: all of them become chips, or none. A refusal names
    * the first one. */
   async addTogether(files: readonly File[]) {
-    await this.#read(() => this.#take(files));
+    await this.#read(this.#take(files));
   }
-  async #read(work: () => Promise<boolean>) {
-    const reading = work();
+  async #read(reading: Promise<boolean>) {
     this.#reading.add(reading);
-    try {
-      await reading;
-    } finally {
-      this.#reading.delete(reading);
-    }
+    await reading;
+    this.#reading.delete(reading);
   }
   /** Waits for the files that are still being read, so what is sent has every file that was given
-   * before (#9494). False when one of them did not become a chip: its notice says why. */
+   * before (#9494). False as soon as one of them is not there to send: it was taken away, or its
+   * notice says why. */
   async whole(): Promise<boolean> {
-    if (!this.#reading.size) return true;
-    return (await Promise.all(this.#reading)).every(Boolean);
+    const missing = Promise.withResolvers<boolean>();
+    const all = [...this.#reading].map((reading) =>
+      reading.then((there) => there || missing.resolve(false)),
+    );
+    return Promise.race([missing.promise, Promise.all(all).then(() => true)]);
   }
+  /** The files are chips from the start, so a long read shows, keeps its place and can be ended. */
   async #take(files: readonly File[]): Promise<boolean> {
-    const messageId = this.#messageId;
-    const refused = (sizes: readonly number[]) => {
-      for (const [at, size] of sizes.entries()) {
-        const reason = refuseFile(size, this.#chips.length + at);
-        if (reason) return reason;
-      }
-      return undefined;
-    };
+    const first = this.#chips.length;
     const refuse = (reason: Notice['reason']) => {
       const filename = attachmentFilename(files[0]!.name);
       this.#notices.push({ id: crypto.randomUUID(), filename, reason });
       this.#emit();
       return false;
     };
+    const refused = (sizes: readonly number[]) =>
+      sizes.map((size, at) => refuseFile(size, first + at)).find((reason) => reason);
     const refusal = refused(files.map(({ size }) => size));
     if (refusal) return refuse(refusal);
-    let read: Uint8Array[];
-    try {
-      read = await Promise.all(files.map(async (file) => new Uint8Array(await file.arrayBuffer())));
-    } catch {
-      if (this.#messageId === messageId) refuse('unreadable');
-      return false;
-    }
-    if (this.#messageId !== messageId) return false;
-    // A file may have changed since it was picked, and others may have come meanwhile; the bytes
-    // read are the truth.
-    const again = refused(read.map(({ length }) => length));
-    if (again) return refuse(again);
     const together = files.length > 1 ? crypto.randomUUID() : undefined;
-    for (const [at, bytes] of read.entries())
-      this.#chips.push({
-        id: crypto.randomUUID(),
-        filename: attachmentFilename(files[at]!.name),
-        mediaType: storedMediaType(bytes),
-        size: bytes.length,
-        bytes,
-        state: { kind: 'ready' },
-        ...(together && { together }),
-      });
+    const ended = Promise.withResolvers<undefined>();
+    const chips = files.map((file): Chip & { bytes: Uint8Array } => ({
+      id: crypto.randomUUID(),
+      filename: attachmentFilename(file.name),
+      // The name's type, until the bytes tell the true one.
+      mediaType: file.type || GENERIC_MEDIA_TYPE,
+      size: file.size,
+      bytes: new Uint8Array(),
+      state: { kind: 'reading', end: () => ended.resolve(undefined) },
+      ...(together && { together }),
+    }));
+    this.#chips.push(...chips);
     this.#emit();
-    return true;
+    let reason: Notice['reason'] | undefined;
+    try {
+      const read = await Promise.race([
+        Promise.all(files.map(async (file) => new Uint8Array(await file.arrayBuffer()))),
+        ended.promise,
+      ]);
+      if (!read) return false;
+      // A file may have changed since it was picked; the bytes read are the truth.
+      reason = refused(read.map(({ length }) => length));
+      if (!reason) {
+        for (const [at, bytes] of read.entries())
+          Object.assign(chips[at]!, {
+            mediaType: storedMediaType(bytes),
+            size: bytes.length,
+            bytes,
+            state: { kind: 'ready' },
+          });
+        this.#emit();
+        return true;
+      }
+    } catch {
+      reason = 'unreadable';
+    }
+    this.#chips = this.#chips.filter((chip) => !chips.includes(chip));
+    return refuse(reason);
   }
   dismiss(id: string) {
     this.#notices = this.#notices.filter((n) => n.id !== id);
@@ -216,13 +224,19 @@ export class AttachmentDraft {
   remove(id: string) {
     const chip = this.#chips.find((c) => c.id === id);
     if (!chip || chip.state.kind === 'uploading') return;
-    this.#chips = this.#chips.filter((c) => c !== chip);
+    // Files that mean nothing without each other also go together while they are read.
+    const gone =
+      chip.state.kind === 'reading' && chip.together
+        ? this.#chips.filter(({ together }) => together === chip.together)
+        : [chip];
+    this.#chips = this.#chips.filter((c) => !gone.includes(c));
     this.#previews.delete(id);
     this.#reached.delete(id);
     this.#release(chip.state);
     this.#emit();
   }
   #release(state: ChipState) {
+    if (state.kind === 'reading') state.end();
     const original =
       state.kind === 'stored'
         ? state.stored.original
@@ -258,7 +272,7 @@ export class AttachmentDraft {
   /** Uploads what still needs it, in order, stopping at the first failure. */
   async prepare(): Promise<PrepareResult> {
     const messageId = this.#messageId;
-    if (this.#reading.size && !(await this.whole())) return { ok: false, why: 'refused' };
+    if (this.#reading.size && !(await this.whole())) return { ok: false, why: 'unread' };
     if (this.#chips.some((c) => c.state.kind === 'unknown')) return { ok: false, why: 'unknown' };
     if (this.#chips.some((c) => c.state.kind === 'refused')) return { ok: false, why: 'refused' };
     // Files can open on the first document before its attachment channel is verified.
@@ -342,6 +356,7 @@ export class AttachmentDraft {
   }
   /** The message and its references were published: the chips are done, not released. */
   committed() {
+    for (const { state } of this.#chips) if (state.kind === 'reading') state.end();
     this.#previews.clear();
     this.#chips = [];
     this.#notices = [];
@@ -355,6 +370,7 @@ export class AttachmentDraft {
     this.#reached.clear();
     for (const chip of this.#chips) this.#release(chip.state);
     this.#chips = [];
+    this.#snapshot = this.#view();
   }
 }
 
