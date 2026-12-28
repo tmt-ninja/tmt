@@ -85,15 +85,13 @@ CI scope, ownership, binary consumption and version inheritance are separate con
   `origin/main` and `merge_group.head_sha` through the queue head, covering every
   pending change; the event's `base_sha` is insufficient. Include deletions and
   both sides of renames.
-- Selector jobs and the PR title job check out one commit, then `ci-scope.mjs fetch-history` adds every
+- Selector jobs check out one commit, then `ci-scope.mjs fetch-history` adds every
   commit and tree of main and the selected commits, plus the older `ci.yml` and
   lockfile. Never replace it with a fixed depth: a cut graph can name an older merge
   base. A failed fetch is tried three times, as `actions/checkout` does, and then fails
   the job; a PR diff that cannot be read fails it too, and an unreadable merge-group
   diff selects everything. Selection runs with `GIT_NO_LAZY_FETCH` and counts a file
   it cannot read as changed.
-- Repeat runs compares a pull request's merge commit with that commit's first parent, so its
-  checkout holds two levels; a start by hand needs the merge base with main and the full history.
 - Ordered component-map rules select native work. Shared, unknown or unreadable
   inputs retain full verification; prose without build/runtime consumers selects
   only Code quality on PRs. Selection covers every path, recording owner, rule, selection
