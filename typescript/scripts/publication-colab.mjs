@@ -103,16 +103,23 @@ export const SPEC_HOLDS = {
 
 const positive = (n) => Number.isSafeInteger(n) && n > 0;
 
-function requireEvidence(condition) {
-  if (!condition) throw new Error('Incomplete Pages failure evidence.');
+// Only fixed phrases from this module may reach the public hold reason.
+class EvidenceError extends Error {}
+
+function requireEvidence(condition, reason) {
+  if (!condition) throw new EvidenceError(reason);
 }
 
 // A failed report step is expected: it propagates the failing suite's verdict.
 // A setup, cleanup, upload or unrelated job failure cannot be attributed to a case.
 function failedShards(run, jobs, required, shards) {
+  requireEvidence(Array.isArray(jobs), 'missing job list');
   const failed = [];
   for (const name of required)
-    requireEvidence(jobs.filter((job) => job.name === name).length === 1);
+    requireEvidence(
+      jobs.filter((job) => job.name === name).length === 1,
+      'missing or repeated required job'
+    );
   for (const job of jobs) {
     if (
       job.conclusion === 'success' ||
@@ -120,83 +127,93 @@ function failedShards(run, jobs, required, shards) {
     )
       continue;
     const shard = shards.indexOf(job.name) + 1;
+    requireEvidence(shard, 'failure outside acceptance shards');
     requireEvidence(
-      shard &&
-        job.status === 'completed' &&
+      job.status === 'completed' &&
         job.conclusion === 'failure' &&
         job.run_id === run.id &&
         job.run_attempt === run.run_attempt &&
-        job.head_sha === run.head_sha
+        job.head_sha === run.head_sha,
+      'failed job does not match the run and attempt'
     );
+    requireEvidence(Array.isArray(job.steps), 'missing job steps');
     const failures = job.steps.filter((step) => !['success', 'skipped'].includes(step.conclusion));
     requireEvidence(
       failures.length === 2 &&
         failures.every((step) => step.conclusion === 'failure') &&
         failures[0].name === 'Run this shard of the real-binary suite with one worker' &&
-        failures[1].name === 'Retain only test outcomes without credentials or trace payloads'
+        failures[1].name === 'Retain only test outcomes without credentials or trace payloads',
+      'unexpected failing steps'
     );
     for (const name of ['Verify checked out release cut', 'Upload public acceptance evidence'])
       requireEvidence(
-        job.steps.some((step) => step.name === name && step.conclusion === 'success')
+        job.steps.some((step) => step.name === name && step.conclusion === 'success'),
+        'missing successful cut verification or evidence upload'
       );
     failed.push(shard);
   }
-  requireEvidence(failed.length);
+  requireEvidence(failed.length, 'no failed acceptance shard');
   return failed;
 }
 
-function failuresOf({ binding, run, tests }, candidate, sha, shard) {
-  requireEvidence(
-    run.status === 'failed' &&
-      run.reason === 'complete' &&
-      binding.sha === sha &&
-      binding.runId === String(candidate.id) &&
-      binding.attempt === String(candidate.run_attempt) &&
-      binding.shard === shard &&
-      binding.flaky === 0 &&
-      Array.isArray(tests) &&
-      Array.isArray(binding.files)
-  );
+function failuresOf(report, candidate, sha, shard) {
+  const { binding, run, tests } = report ?? {};
+  requireEvidence(run?.status === 'failed' && run.reason === 'complete', 'incomplete failed run');
+  requireEvidence(binding, 'missing shard binding');
+  requireEvidence(binding.sha === sha, 'wrong release cut');
+  requireEvidence(binding.runId === String(candidate.id), 'wrong run');
+  requireEvidence(binding.attempt === String(candidate.run_attempt), 'wrong attempt');
+  requireEvidence(binding.shard === shard, 'wrong shard');
+  requireEvidence(binding.flaky === 0, 'missing or nonzero flaky count');
+  requireEvidence(Array.isArray(tests) && tests.length, 'missing cases');
+  requireEvidence(Array.isArray(binding.files), 'missing shard file list');
   const files = new Set();
   const failures = new Set();
   const counts = { expected: 0, skipped: 0, unexpected: 0 };
   for (const { file, title, outcome, expectedStatus, results } of tests) {
+    requireEvidence(typeof file === 'string' && Object.hasOwn(SPEC_HOLDS, file), 'unmapped spec');
     requireEvidence(
-      typeof file === 'string' &&
-        Object.hasOwn(SPEC_HOLDS, file) &&
-        typeof title === 'string' &&
-        title.trim() &&
-        Array.isArray(results) &&
-        results.length === 1
+      typeof title === 'string' && title.trim() && Array.isArray(results) && results.length === 1,
+      'missing case name or single result'
     );
     files.add(file);
     const [result] = results;
-    requireEvidence(Number.isFinite(result.duration) && result.duration >= 0);
+    requireEvidence(
+      Number.isFinite(result?.duration) && result.duration >= 0,
+      'invalid case duration'
+    );
     if (outcome === 'unexpected') {
       const location = result.failure;
       requireEvidence(
-        expectedStatus === 'passed' &&
-          result.status === 'failed' &&
-          location?.file === file &&
+        expectedStatus === 'passed' && result.status === 'failed',
+        'unexpected case status'
+      );
+      requireEvidence(
+        location?.file === file &&
           positive(location.line) &&
           positive(location.column) &&
           (location.timeoutMs === undefined ||
-            (positive(location.timeoutMs) && location.timeoutMs <= 1800000))
+            (positive(location.timeoutMs) && location.timeoutMs <= 1800000)),
+        'missing or invalid spec location'
       );
       failures.add(file);
     } else {
       requireEvidence(
         (outcome === 'expected' && expectedStatus === 'passed' && result.status === 'passed') ||
-          (outcome === 'skipped' && expectedStatus === 'skipped' && result.status === 'skipped')
+          (outcome === 'skipped' && expectedStatus === 'skipped' && result.status === 'skipped'),
+        'unexpected case status'
       );
     }
     counts[outcome]++;
   }
+  requireEvidence(failures.size, 'no named failure');
   requireEvidence(
-    failures.size &&
-      files.size === binding.files.length &&
-      [...files].every((file) => binding.files.includes(file)) &&
-      Object.entries(counts).every(([key, count]) => binding[key] === count)
+    files.size === binding.files.length && [...files].every((file) => binding.files.includes(file)),
+    'shard file list mismatch'
+  );
+  requireEvidence(
+    Object.entries(counts).every(([key, count]) => binding[key] === count),
+    'case totals mismatch'
   );
   return failures;
 }
@@ -211,23 +228,30 @@ export function unaffectedByFailure({
   readJobs,
   readOutcomes,
 }) {
-  if (!['cli', 'remote', 'ops', 'digest', 'driver-herdr'].includes(product)) return '';
+  if (!['cli', 'remote', 'ops', 'digest', 'driver-herdr'].includes(product))
+    return { reason: 'product requires a passing run' };
+  let unavailable = 'job evidence unavailable';
   try {
     const failed = failedShards(run, readJobs(run), required, shards);
+    unavailable = 'shard artifacts unavailable';
     const reports = readOutcomes(run, failed);
-    requireEvidence(reports.length === failed.length);
+    requireEvidence(
+      Array.isArray(reports) && reports.length === failed.length,
+      'missing or extra shard reports'
+    );
+    unavailable = 'malformed shard report';
     const files = new Set();
     for (const [index, shard] of failed.entries()) {
       for (const file of failuresOf(reports[index], run, sha, shard)) {
-        requireEvidence(!files.has(file));
-        if (SPEC_HOLDS[file].includes(product)) return '';
+        requireEvidence(!files.has(file), 'spec repeated across shards');
         files.add(file);
       }
     }
-    return [...files].sort().join(', ');
-  } catch {
-    // Expired evidence, missing tools, API errors and malformed data keep the original hold.
-    return '';
+    if ([...files].some((file) => SPEC_HOLDS[file].includes(product)))
+      return { reason: 'failed spec covers this product' };
+    return { files: [...files].sort().join(', ') };
+  } catch (error) {
+    return { reason: error instanceof EvidenceError ? error.message : unavailable };
   }
 }
 
@@ -258,31 +282,40 @@ export function readFailureReports(repository, run, sha, shards) {
       options
     );
   const page = JSON.parse(read('runs/' + run.id + '/artifacts?per_page=100'));
-  requireEvidence(Array.isArray(page.artifacts) && page.total_count === page.artifacts.length);
+  requireEvidence(
+    Array.isArray(page.artifacts) && page.total_count === page.artifacts.length,
+    'incomplete artifact list'
+  );
   return shards.map((shard) => {
     const rows = page.artifacts.filter((row) => row.name === 'colab-acceptance-results-' + shard);
     const [artifact] = rows;
+    requireEvidence(rows.length === 1, 'missing or repeated shard artifact');
     requireEvidence(
-      rows.length === 1 &&
-        positive(artifact.id) &&
+      positive(artifact.id) &&
         artifact.expired === false &&
-        artifact.workflow_run.id === run.id &&
+        artifact.workflow_run?.id === run.id &&
         artifact.workflow_run.head_sha === run.head_sha &&
         artifact.workflow_run.head_branch === 'main' &&
         positive(artifact.size_in_bytes) &&
-        artifact.size_in_bytes <= maxBuffer
+        artifact.size_in_bytes <= maxBuffer,
+      'invalid or expired shard artifact'
     );
     const zip = read('artifacts/' + artifact.id + '/zip');
     requireEvidence(
       zip.length === artifact.size_in_bytes &&
-        'sha256:' + createHash('sha256').update(zip).digest('hex') === artifact.digest
+        'sha256:' + createHash('sha256').update(zip).digest('hex') === artifact.digest,
+      'artifact size or digest mismatch'
     );
-    return JSON.parse(
-      execFileSync('python3', ['-I', '-c', readReport, sha], {
-        ...options,
-        input: zip,
-        env: { PATH: process.env.PATH },
-      })
-    );
+    try {
+      return JSON.parse(
+        execFileSync('python3', ['-I', '-c', readReport, sha], {
+          ...options,
+          input: zip,
+          env: { PATH: process.env.PATH },
+        })
+      );
+    } catch {
+      throw new EvidenceError('could not verify tested head and public outcomes');
+    }
   });
 }

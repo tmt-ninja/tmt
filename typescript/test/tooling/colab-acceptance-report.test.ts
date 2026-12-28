@@ -19,6 +19,8 @@ const secret = 'PRIVATE_CREDENTIAL_SENTINEL';
 
 interface FixtureResult {
   status: string;
+  errors?: unknown[];
+  specFile?: string;
   duration: number;
   errorLocation: { file: string; line: number | string; column: number };
   error: { message: string; stack: string };
@@ -74,6 +76,7 @@ function runReport(
       stderr: [secret],
     };
     change?.(result, root);
+    const { specFile, ...reported } = result;
     const report = {
       suites: [
         {
@@ -81,13 +84,13 @@ function runReport(
             {
               specs: [
                 {
-                  file: path.basename(result.errorLocation.file),
+                  file: specFile ?? path.basename(result.errorLocation.file),
                   title,
                   tests: [
                     {
                       status: result.status === 'passed' ? 'expected' : 'unexpected',
                       expectedStatus: 'passed',
-                      results: [result],
+                      results: [reported],
                     },
                   ],
                 },
@@ -423,6 +426,68 @@ describe('public Pages acceptance evidence', () => {
       if (kind === 'column') result.errorLocation.column = 0;
     });
     expect(report.tests[0].results).toEqual([{ status: 'failed', duration: 6078 }]);
+  });
+
+  it.each([
+    'scenario',
+    'setup',
+    'cleanup',
+    'other spec',
+    'external twin',
+    'no spec',
+    'message only',
+    'wrong origin',
+    'bad column',
+    'timeout',
+    'second error',
+    'missing stack',
+    'missing helper',
+    'missing world',
+    'unrecognized frame',
+    'wrong spec only',
+  ])('accepts only a single spec inside the scenario for a helper error (%s)', (kind) => {
+    const { report } = runReport((result) => {
+      const spec = result.errorLocation.file;
+      result.specFile = path.basename(spec);
+      const harness = path.join(path.dirname(spec), 'harness');
+      mkdirSync(harness);
+      const world = path.join(harness, 'with-world.ts');
+      writeFileSync(
+        world,
+        'await world.start();\nresult = await scenario(world);\nawait world.dispose();\n'
+      );
+      const helper = path.join(harness, 'ask.ts');
+      if (kind !== 'missing helper') writeFileSync(helper, '// helper');
+      if (kind === 'missing world') rmSync(world);
+      result.errorLocation = { file: helper, line: 40, column: 11 };
+      const first = `    at cli (${spec}:51:${kind === 'bad column' ? 0 : 18})`;
+      const message = kind === 'message only' ? `${secret}\n${first}` : secret;
+      const phase = kind === 'setup' ? 1 : kind === 'cleanup' ? 3 : 2;
+      const frames = [
+        `    at run (${helper}:40:${kind === 'wrong origin' ? 10 : 11})`,
+        ...(['no spec', 'message only'].includes(kind) ? [] : [first]),
+        `    at runWorld (${world}:${phase}:14)`,
+      ];
+      if (kind === 'unrecognized frame') frames.push('    at broken');
+      if (kind === 'wrong spec only') frames[1] = first.replace('page-size.spec.ts', 'ask.spec.ts');
+      if (kind === 'other spec') frames.push(`    at ${path.dirname(spec)}/ask.spec.ts:1:2`);
+      if (kind === 'external twin') frames.push('    at /external/page-size.spec.ts:1:2');
+      result.error = {
+        message,
+        stack: kind === 'missing stack' ? '' : [message, ...frames].join('\n'),
+      };
+      result.errors = kind === 'second error' ? [result.error, result.error] : [result.error];
+      if (kind === 'timeout') result.status = 'timedOut';
+    });
+    expect(report.run).toEqual({ status: 'failed', reason: 'complete' });
+    const result = report.tests[0].results[0];
+    if (kind === 'scenario')
+      expect(result.failure).toEqual({
+        file: 'acceptance/page-size.spec.ts',
+        line: 51,
+        column: 18,
+      });
+    else expect(result).not.toHaveProperty('failure');
   });
 
   it('bounds a timeout while retaining the source location', () => {
