@@ -41,6 +41,17 @@ export interface Exit {
   signal: NodeJS.Signals | null;
 }
 
+/** The last lines a program wrote, with nothing after the path of a link: a query or a fragment
+ * may hold a key. */
+function lastLines(text: string, count = 12): string {
+  const lines = text
+    .trimEnd()
+    .split('\n')
+    .slice(-count)
+    .map((line) => line.replace(/(\w+:\/\/[^\s"?#]*)[?#][^\s"]*/g, '$1').slice(0, 400));
+  return lines.join('\n') || '(nothing)';
+}
+
 /**
  * One owned child in its own process group. Stdout is read as JSON lines;
  * stderr goes to a file in the world root so a passing run never prints it.
@@ -52,6 +63,10 @@ export class OwnedProcess {
   readonly lines: string[] = [];
   readonly exited: Promise<Exit>;
   private waiters = new Set<() => void>();
+  private stderr = '';
+  private startError?: Error;
+  /** Set once the program has ended and what it wrote is read. */
+  private ended?: Exit;
 
   constructor(
     readonly label: string,
@@ -76,12 +91,25 @@ export class OwnedProcess {
       for (const wake of this.waiters) wake();
     });
     this.child.stderr.on('data', (chunk: Buffer) => {
+      this.stderr = (this.stderr + chunk.toString()).slice(-16_384);
       fs.appendFileSync(options.stderrPath, chunk);
     });
+    const end = (exit: Exit) => {
+      this.ended ??= exit;
+      for (const wake of this.waiters) wake();
+    };
+    // A program it left behind may hold its output open, so the end is not awaited for long.
+    this.child.once('exit', (code, signal) => {
+      setTimeout(() => end({ code, signal }), 1_000).unref();
+    });
     this.exited = new Promise((resolve) => {
-      this.child.once('error', () => resolve({ code: 1, signal: null }));
+      this.child.once('error', (error) => {
+        this.startError = error;
+        end({ code: 1, signal: null });
+        resolve({ code: 1, signal: null });
+      });
       this.child.once('close', (code, signal) => {
-        for (const wake of this.waiters) wake();
+        end({ code, signal });
         resolve({ code, signal });
       });
     });
@@ -104,8 +132,7 @@ export class OwnedProcess {
           }
           if (predicate(value)) return done(() => resolve(value));
         }
-        if (this.child.exitCode !== null || this.child.signalCode !== null)
-          done(() => reject(new Error(`${this.label} exited before the expected event`)));
+        if (this.ended) done(() => reject(new Error(this.earlyExit(this.ended!))));
       };
       const done = (finish: () => void) => {
         clearTimeout(timer);
@@ -119,6 +146,16 @@ export class OwnedProcess {
       this.waiters.add(check);
       check();
     });
+  }
+
+  private earlyExit({ code, signal }: Exit): string {
+    const how = this.startError
+      ? `did not start (${this.startError.message})`
+      : `exited with ${signal ? `signal ${signal}` : `code ${code}`}`;
+    return (
+      `${this.label} ${how} before the expected event\n` +
+      `stderr:\n${lastLines(this.stderr)}\nstdout:\n${lastLines(this.lines.join('\n'))}`
+    );
   }
 
   signal(signal: NodeJS.Signals): void {

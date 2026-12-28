@@ -504,17 +504,33 @@ export const askEntry = (page: Page, operationId: string): Locator =>
 export const askState = (page: Page, operationId: string): Locator =>
   askEntry(page, operationId).getByTestId('ask-state');
 
-/** A free loopback port, so Remote can restart on the same origin. */
+const givenPorts = new Set<number>();
+
+/**
+ * A free loopback port, so Remote can restart on the same origin. It is free when it is returned
+ * and its program takes it a moment later. So it is none of the ports that the system hands out by
+ * itself, to any connection of any program (from 32768 on Linux and 49152 on macOS), and each
+ * worker of a run has ports of its own.
+ */
 export async function freePort(): Promise<number> {
   const { createServer } = await import('node:net');
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => resolve(port));
+  const [first, count, workers] = [20_000, 10_000, 20];
+  const worker = Number(process.env.TEST_PARALLEL_INDEX ?? 0) % workers;
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const port = first + worker + workers * Math.floor(Math.random() * (count / workers));
+    if (givenPorts.has(port)) continue;
+    const free = await new Promise<boolean>((resolve, reject) => {
+      const server = createServer();
+      server.once('error', (error: NodeJS.ErrnoException) =>
+        error.code === 'EADDRINUSE' ? resolve(false) : reject(error),
+      );
+      server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
     });
-  });
+    if (!free) continue;
+    givenPorts.add(port);
+    return port;
+  }
+  throw new Error('No free loopback port');
 }
 
 /** Opt-in evidence only: ordinary acceptance remains independent of specialized manifests. */

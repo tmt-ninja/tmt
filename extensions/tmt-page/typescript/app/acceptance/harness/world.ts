@@ -10,6 +10,7 @@ import {
   type PrivateTmux,
 } from '../../../../../../typescript/test/support/private-tmux.js';
 import { readJsonLines } from './jsonl.js';
+import { leftovers } from './leftovers.js';
 import { alive, OwnedProcess, paneLeader, until } from './process.js';
 import { serveLockOwners, signalServeLockOwner } from './serve-lock.js';
 import { recordWorld } from './world-registry.js';
@@ -800,26 +801,9 @@ export class AcceptanceWorld {
     }
   }
 
-  /**
-   * Processes whose command line still names this world's root or tmux socket, each with who owns
-   * it: its parent, process group and age, and the parent's command while that is still running.
-   * The detail is for the report only; what counts as a survivor is the command line alone.
-   */
+  /** Programs of this world that still run, each with who owns it. */
   survivors(): string[] {
-    const listing = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,pgid=,etime=,command='], {
-      encoding: 'utf8',
-    });
-    const rows = listing
-      .split('\n')
-      .map((line) => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line))
-      .filter((row): row is RegExpExecArray => row !== null)
-      .map(([, pid, ppid, pgid, age, command]) => ({ pid, ppid, pgid, age, command: command! }));
-    return rows
-      .filter((row) => row.command.includes(this.root) && !row.command.includes('/bin/ps -axo'))
-      .map((row) => {
-        const parent = rows.find((candidate) => candidate.pid === row.ppid)?.command ?? 'gone';
-        return `${row.pid} ${row.command} (ppid ${row.ppid}, pgid ${row.pgid}, age ${row.age}, parent ${parent})`;
-      });
+    return leftovers(this.root);
   }
 
   /** Unix sockets left under the root. */
