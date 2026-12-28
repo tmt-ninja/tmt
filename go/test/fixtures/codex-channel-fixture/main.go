@@ -82,6 +82,7 @@ func foreground(args []string) error {
 		}
 		defer socket.CloseNow()
 	}
+	fmt.Print("\r\n› \r\n")
 	record(object{"event": "started", "pid": os.Getpid(), "args": args})
 	if _, enabled := os.LookupEnv("MOCK_DIGEST_HOOKS"); enabled && !slices.Contains(args, "--remote") {
 		session := newID()

@@ -15,10 +15,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -780,6 +784,20 @@ func TestDigestCapDeliversOnceToAdmittedResume(t *testing.T) {
 				}
 				flush(true, "not_idle")
 				edit("UPDATE launch_observations SET status='admitted' WHERE driver=?", driver)
+				if driver == "codex" {
+					// This run has shown its input line. At the cap the screen is busy
+					// and the stored activity still belongs to the previous run.
+					store, err := storage.Open(w.ctx, home.Root{Dir: w.root, Database: filepath.Join(w.root, w.rt.database), Config: filepath.Join(w.root, "config.json")})
+					if err != nil {
+						t.Fatal(err)
+					}
+					ctx := delivery.ForMember(w.ctx, store, core.IdentityID(w.memberID))
+					err = channel.CheckMember(ctx, func() (string, error) { return "›", nil })
+					store.Close()
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
 				flush(false, "not_idle")
 				edit("UPDATE identity_session_preferences SET stale_at_ms=? WHERE identity_id=?", now, w.memberID)
 				flush(true, "not_idle")

@@ -103,6 +103,7 @@ capture)
   case "$request" in
   *'"paneId":"fixture_3"'*) printf '%%s\n' '{"error":{"code":"failed","message":"fixture capture failed"}}' ;;
   *'"paneId":"fixture_4"'*) kill -TERM $$ ;;
+  *'"paneId":"fixture_1"'*'"lines":0'*|*'"lines":0'*'"paneId":"fixture_1"'*) printf '%%s\n' '{"ok":{"text":"❯"}}' ;;
   *'"paneId":"fixture_1"'*'"lines":7'*|*'"lines":7'*'"paneId":"fixture_1"'*) printf '%%s\n' '{"ok":{"text":"worker screen line"}}' ;;
   *'"paneId":"fixture_2"'*'"lines":7'*|*'"lines":7'*'"paneId":"fixture_2"'*) printf '%%s\n' '{"ok":{"text":"open pane line"}}' ;;
   *) printf '%%s\n' '{"error":{"code":"bad_request","message":"unexpected capture"}}' ;;
