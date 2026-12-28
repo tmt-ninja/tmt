@@ -26,9 +26,22 @@ type observation struct {
 	cursor   uint64
 }
 
+type failedRead struct {
+	revision string
+	at       time.Time
+}
+
+// retryAfter is how long the lists leave failed pages alone after a slow failure.
+const retryAfter = 30 * time.Second
+
 type activityCache struct {
 	// The list fold publishes an immutable snapshot under mu.
-	pages   map[string]pageDisplay
+	pages map[string]pageDisplay
+	// reading is held by the one list that reads pages. It keeps in failed the
+	// pages that could not be read, and tries none of them again before retry.
+	reading sync.Mutex
+	failed  map[string]failedRead
+	retry   time.Time
 	topics  map[string]pageTopics
 	refresh sync.Mutex
 	mu      sync.Mutex

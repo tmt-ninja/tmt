@@ -8313,6 +8313,13 @@ CLI's `ls`/`show`. A client treats it as untrusted text.
   - `tmt page ls --json --work` opts into the same `summary`: a running serve uses its owner-list
     read, including retained activity and observation stamps, while an offline read folds the
     local store, uses fold-only status, and reports retained times without stamping them.
+    A command that finds a running serve which does not give its list within 2 seconds, or answers
+    with an error, answers as offline and says `serveLate: true`: statuses and times can then say less than the serve knows.
+    The field is absent otherwise. Such a serve still keeps what it read, so a later list says more.
+    An owner-list read begins no page after 500 ms and always ends the one it began, so each list
+    gets at least one unread page further, however slow the computer is. Pages that could not be
+    read at their revision come after the others. When such a failure took longer than the 500 ms,
+    no list tries a failed page again for 30 seconds; a new revision is tried at once.
     Both paths include the bounded owner list’s `projectOrders` and `projectOrdersOmitted`
     with `--work`. Plain `ls --json` omits both fields.
   - `pages[].summary.sectionProgress` and `tmt page show PAGE --json`'s

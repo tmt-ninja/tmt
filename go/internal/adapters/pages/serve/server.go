@@ -79,6 +79,7 @@ type Server struct {
 	shareWork    shareWork
 	filesWithin  time.Duration // of one stop, see filesHome
 	shareAnswer  time.Duration // how long a request waits for shareWork
+	listWithin   time.Duration // how long a list begins to read pages
 	files        fileTending
 	rekeyDue     chan struct{}
 	endedDue     chan struct{}
@@ -106,7 +107,7 @@ func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...open
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{root: root, lock: lock, owner: &page.Owner{}, peers: map[*peer]bool{}, pending: map[string]pendingSave{}, closed: make(chan struct{}), door: "unavailable", edits: pageLocks{rank: pageRank}, sharing: pageLocks{rank: sharingRank}, filesWithin: 30 * time.Second, shareAnswer: 10 * time.Second}
+	s := &Server{root: root, lock: lock, owner: &page.Owner{}, peers: map[*peer]bool{}, pending: map[string]pendingSave{}, closed: make(chan struct{}), door: "unavailable", edits: pageLocks{rank: pageRank}, sharing: pageLocks{rank: sharingRank}, filesWithin: 30 * time.Second, shareAnswer: 10 * time.Second, listWithin: 500 * time.Millisecond}
 	ok := false
 	defer func() {
 		if !ok {

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pages/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/spacestore"
 	"github.com/tmt-ninja/tmt/go/internal/pageschema"
@@ -92,36 +93,12 @@ func (s *Server) listed(ctx context.Context, open string) (*pageList, error) {
 	slices.SortFunc(order, func(i, j int) int {
 		return cmp.Or(cmp.Compare(updated(j), updated(i)), cmp.Compare(c.Pages[i].ID, c.Pages[j].ID))
 	})
-	// Cached displays are immutable and available even during a write.
-	s.activity.mu.Lock()
-	previous := s.activity.pages
 	owners := make(map[string]pageDisplay, len(order))
-	for _, i := range order {
-		p := &c.Pages[i]
-		if known, ok := previous[p.ID]; ok && known.revision == p.Revision {
-			owners[p.ID] = known
-			p.Summary = known.summary
-			p.Title = known.title
-		}
-	}
-	s.activity.mu.Unlock()
+	s.knownDisplays(c, order, owners)
 	// A list that starts during a write answers at once with what is kept.
 	if s.writer.TryLock() {
 		s.writer.Unlock()
-		limited, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-		for _, i := range order {
-			p := &c.Pages[i]
-			if _, known := owners[p.ID]; known && p.Title != "" || p.Revision == "" {
-				continue
-			}
-			if limited.Err() != nil {
-				break
-			}
-			if row, ok := s.readDisplay(limited, p); ok {
-				owners[p.ID] = row
-			}
-		}
-		cancel()
+		s.readDisplays(ctx, c, order, owners)
 	}
 	s.activity.mu.Lock()
 	seen := maps.Clone(s.activity.rows)
@@ -167,7 +144,7 @@ func (s *Server) listed(ctx context.Context, open string) (*pageList, error) {
 		p.Summary = AddWork(p.Summary, fields)
 	}
 	saw.gone(owners)
-	s.stamp(ctx, c.Token, saw)
+	s.stamp(context.WithoutCancel(ctx), c.Token, saw)
 	orders := listedOrders(c, projects, owners, status)
 	for i := range c.Pages {
 		p := &c.Pages[i]
@@ -179,9 +156,87 @@ func (s *Server) listed(ctx context.Context, open string) (*pageList, error) {
 	return list, list.fit(order, orders)
 }
 
+// knownDisplays takes what is kept of the listed revisions. Kept displays are
+// immutable and there also during a write.
+func (s *Server) knownDisplays(c *spacestore.Catalog, order []int, owners map[string]pageDisplay) {
+	s.activity.mu.Lock()
+	defer s.activity.mu.Unlock()
+	for _, i := range order {
+		p := &c.Pages[i]
+		if known, ok := s.activity.pages[p.ID]; ok && known.revision == p.Revision {
+			owners[p.ID] = known
+			p.Summary = known.summary
+			p.Title = known.title
+		}
+	}
+}
+
+// readDisplays reads the pages that nobody has read at the listed revision. It
+// begins none after listWithin, but ends the one it began, also when the caller
+// is gone: on a slow computer one page can take longer than that, and a read
+// that is cut off keeps nothing, so the next list would start with it again.
+// So every list that reads gets at least one page further. Pages that failed
+// come last, the longest untried first, and after a slow failure none of them
+// is tried for a while: a page that nobody can read slows down few lists.
+func (s *Server) readDisplays(ctx context.Context, c *spacestore.Catalog, order []int, owners map[string]pageDisplay) {
+	unread := func() []int {
+		return slices.DeleteFunc(slices.Clone(order), func(i int) bool {
+			_, known := owners[c.Pages[i].ID]
+			return known || c.Pages[i].Revision == ""
+		})
+	}
+	if len(unread()) == 0 {
+		return
+	}
+	began := time.Now()
+	// One list reads. The others take what it keeps meanwhile.
+	for !s.activity.reading.TryLock() {
+		if time.Since(began) >= s.listWithin || ctx.Err() != nil {
+			s.knownDisplays(c, order, owners)
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	defer s.activity.reading.Unlock()
+	s.knownDisplays(c, order, owners)
+	missing := unread()
+	// Zero for a page that has not failed at this revision.
+	failed := func(i int) time.Time {
+		if last := s.activity.failed[c.Pages[i].ID]; last.revision == c.Pages[i].Revision {
+			return last.at
+		}
+		return time.Time{}
+	}
+	if began.Before(s.activity.retry) {
+		missing = slices.DeleteFunc(missing, func(i int) bool { return !failed(i).IsZero() })
+	}
+	slices.SortStableFunc(missing, func(i, j int) int { return failed(i).Compare(failed(j)) })
+	for n, i := range missing {
+		if n > 0 && (time.Since(began) >= s.listWithin || ctx.Err() != nil) {
+			return
+		}
+		p, start := &c.Pages[i], time.Now()
+		if row, ok := s.readDisplay(context.WithoutCancel(ctx), p); ok {
+			owners[p.ID] = row
+			delete(s.activity.failed, p.ID)
+		} else {
+			if s.activity.failed == nil {
+				s.activity.failed = map[string]failedRead{}
+			}
+			now := time.Now()
+			s.activity.failed[p.ID] = failedRead{p.Revision, now}
+			if now.Sub(start) >= s.listWithin {
+				s.activity.retry = now.Add(retryAfter)
+			}
+		}
+	}
+}
+
 // readDisplay reads one listed page and keeps its title and summary. It reads
 // without the write lock, so a write never waits for a list.
 func (s *Server) readDisplay(ctx context.Context, p *spacestore.CatalogPage) (pageDisplay, bool) {
+	ctx, cancel := context.WithTimeout(ctx, 2*pagedecoder.Deadline)
+	defer cancel()
 	v, err := s.owner.Read(ctx, p.ID)
 	if err != nil {
 		return pageDisplay{}, false
@@ -198,11 +253,9 @@ func (s *Server) recordDisplay(ctx context.Context, p *spacestore.CatalogPage, v
 	if v.Revision != p.Revision {
 		return none, false
 	}
-	for !s.writer.TryLock() {
-		select {
-		case <-ctx.Done():
+	for wait := time.Now(); !s.writer.TryLock(); time.Sleep(5 * time.Millisecond) {
+		if time.Since(wait) >= s.listWithin || ctx.Err() != nil {
 			return none, false
-		case <-time.After(5 * time.Millisecond):
 		}
 	}
 	defer s.writer.Unlock()
