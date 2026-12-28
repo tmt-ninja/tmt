@@ -21,6 +21,7 @@ permissions:
 
 jobs:
   first-start:
+    if: inputs.cases != '[]'
     name: ${{ matrix.case }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -108,7 +109,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: [work, topics, convert]
+        scene: [work, convert]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -123,6 +124,16 @@ jobs:
         run: |
           pnpm --filter @tmt/colab-app... install --frozen-lockfile --ignore-scripts
           pnpm --filter @tmt/colab-app exec playwright install chromium
+      - uses: ./.github/actions/setup-go-toolchain
+        if: matrix.scene == 'work'
+        with:
+          go-mod: go/go.mod
+      - name: Provide the gated test agent for QA-427
+        if: matrix.scene == 'work'
+        working-directory: go
+        run: |
+          mkdir -p "$RUNNER_TEMP/pub/examples"
+          CGO_ENABLED=0 go build -trimpath -tags nativecompat -o "$RUNNER_TEMP/pub/examples/provider-script-fixture" ./test/fixtures/provider-script-fixture
       - name: Verify public Linux packages and run isolated worlds
         working-directory: extensions/tmt-page/typescript/app
         env:

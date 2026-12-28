@@ -3,7 +3,7 @@ import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { discussionThread } from '../test/comments-region.js';
 import { annotationInput, freePort, run } from './harness/ask.js';
-import { pairBrowser, startDoor } from './harness/browser.js';
+import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 // #9479: a page's marked headings become topics and go back, while a person writes in the page.
@@ -32,13 +32,19 @@ for (const pageStore of [false, true])
     await withWorld(
       async (world) => {
         const door = await startDoor(world, await freePort());
-        const { context } = await pairBrowser(world, 'topic-convert', { talk: true });
         const cli = (...args: string[]) =>
           JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
         const made = cli('create', '--title', 'Plan', '--structured', '--no-open') as {
           pageId: string;
           path: string;
         };
+        if (pageStore) {
+          await restartColab(world, door, async () => {
+            expect(cli('settings', 'page-store', 'on')).toMatchObject({ pageStore: { state: 'on' } });
+          });
+          expect(cli('settings').pageStore.state).toBe('on');
+        }
+        const { context } = await pairBrowser(world, 'topic-convert', { talk: true });
         const add = (type: string, ...more: string[]): string =>
           cli('block', 'insert', made.pageId, '--type', type, ...more).blockIds[0];
         const marked = ['--props', '{"level":2,"topic":true}'];
@@ -114,7 +120,5 @@ for (const pageStore of [false, true])
         expect(topics('revert').changed).toBe(false);
         expect(errors).toEqual([]);
       },
-      undefined,
-      { pageStore },
     );
   });
