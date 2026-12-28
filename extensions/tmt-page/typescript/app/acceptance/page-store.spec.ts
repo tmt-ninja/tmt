@@ -747,3 +747,301 @@ test('a person brings back what an agent replaced and deleted', async () => {
     expect(stored()).toEqual(['Open it for all.']);
   });
 });
+
+test('QA429 published immediate 320 keys plus restart and reload',async()=>{
+  test.setTimeout(150000);
+  await withWorld(async world=>{
+    const door=await startDoor(world,await freePort());
+
+    const cli=(...args:string[])=>JSON.parse(run(world,world.binaries.colab,[...args,'--json']));
+    const {pageId,path}=cli('create','--title','Long','--structured','--no-open');
+    await restartColab(world,door,async()=>{
+      expect(cli('settings','page-store','on')).toMatchObject({pageStore:{state:'on'}});
+    });
+    expect(cli('settings').pageStore.state).toBe('on');
+    const {context}=await pairBrowser(world,'long-slow');
+    const [id]=cli('block','insert',pageId,'--type','paragraph','--text','BASE').blockIds;
+    const stored=()=>cli('block','ls',pageId).blocks.map((b:any)=>b.text.s);
+    const p=await context.newPage();
+    await slowLine(p,/\/sync/,500);
+    await p.addInitScript(()=>{
+      window.addEventListener('colab:block-drafts-offered',()=>document.documentElement.dataset.checked='yes');
+      new MutationObserver(()=>{if(document.body?.innerText.includes('Your unsaved text was restored'))document.documentElement.dataset.falseOffer='yes'}).observe(document,{subtree:true,childList:true,characterData:true});
+    });
+    await p.goto(new URL(path,door.address+'/').href,{waitUntil:'domcontentloaded'});
+    const b=p.locator('[data-block-id="'+id+'"]').first();
+    await b.click();
+    await p.keyboard.press(textEnd);
+    await p.keyboard.type('tail');
+    await p.keyboard.press('Control+Home');
+    const runText='abcdefghij'.repeat(32);
+    await p.keyboard.type(runText);
+    let value=runText+'BASEtail';
+    await expect(b.locator('[contenteditable=true]')).toHaveText(value);
+    await expect.poll(stored,{timeout:30000}).toEqual([value]);
+    await restartColab(world,door,async()=>{
+      await expectReconnecting(p);
+      for(let i=0;i<8;i++){
+        await p.keyboard.press('Control+Home');
+        await p.keyboard.type('L'+i);
+        await p.keyboard.press('Control+End');
+        await p.keyboard.type('R'+i);
+        value='L'+i+value+'R'+i;
+      }
+      await expect(b.locator('[contenteditable=true]')).toHaveText(value);
+    });
+    await expect.poll(stored,{timeout:40000}).toEqual([value]);
+    await p.keyboard.press('Control+End');
+    await p.keyboard.type('END');
+    value+='END';
+    await expect.poll(stored,{timeout:30000}).toEqual([value]);
+    await expect(p.locator('html')).not.toHaveAttribute('data-false-offer','yes');
+    await p.reload();
+    await expect(p.locator('html')).toHaveAttribute('data-checked','yes',{timeout:15000});
+    await expect(b).toHaveText(value);
+    await expect(p.locator('html')).not.toHaveAttribute('data-false-offer','yes');
+    await p.screenshot({path:process.env.COLAB_CAPTURE_DIR+'/qa9757-long.png'});
+    expect(stored()).toEqual([value]);
+  });
+});
+
+test('QA429 published a letter typed while the page looks for unsaved text is not offered once it is saved', async () => {
+  test.setTimeout(120_000);
+  await withWorld(
+    async (world) => {
+      const door = await startDoor(world, await freePort());
+      tellPageStoreFailures(door);
+      const json = (args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
+      const { pageId, path } = json(['create', '--title', 'Offer', '--no-open']) as {
+        pageId: string;
+        path: string;
+      };
+      await restartColab(world,door,async()=>{
+        expect(json(['settings','page-store','on'])).toMatchObject({pageStore:{state:'on'}});
+      });
+      tellPageStoreFailures(door);
+      json(['block', 'insert', pageId, '--type', 'paragraph', '--text', 'start']);
+      const stored = () =>
+        (json(['block', 'ls', pageId]) as { blocks: { text?: { s: string } }[] }).blocks.map(
+          (block) => block.text?.s,
+        );
+      const { context } = await pairBrowser(world, 'offer');
+      const page = await context.newPage();
+      // What this tab changes waits here, so nothing is saved until the test lets it go.
+      let held: (() => void)[] | undefined = [];
+      await page.routeWebSocket(/\/sync/, (ws) => {
+        const server = ws.connectToServer();
+        server.onMessage((message) => ws.send(message));
+        ws.onMessage((message) => {
+          const change =
+            typeof message === 'string' &&
+            (JSON.parse(message) as { type?: unknown }).type === 'page-change';
+          if (held && change) held.push(() => server.send(message));
+          else server.send(message);
+        });
+      });
+      type Seen = { seen: { kept: number; offered: number }; look(): void };
+      // The page's look at its kept drafts waits for `look`.
+      await page.addInitScript(() => {
+        const request = navigator.locks.request.bind(navigator.locks) as (
+          ...args: unknown[]
+        ) => Promise<unknown>;
+        const seen = { kept: 0, offered: 0 };
+        const looked = new Promise<void>((look) => Object.assign(window, { seen, look }));
+        Object.assign(navigator.locks, {
+          request: async (name: string, ...rest: unknown[]) => {
+            if (name.startsWith('owner-block-draft-migration:')) await looked;
+            return request(name, ...rest);
+          },
+        });
+        window.addEventListener('colab:block-draft-durable', () => seen.kept++);
+        window.addEventListener('colab:block-drafts-offered', (event) => {
+          seen.offered += (event as CustomEvent<{ count: number }>).detail.count;
+        });
+      });
+      const seen = (name: 'kept' | 'offered') =>
+        page.evaluate((key) => (window as unknown as Seen).seen[key], name);
+      await page.goto(new URL(path, `${door.address}/`).href);
+      await page.locator('[data-block-id]').filter({ hasText: 'start' }).click();
+      await page.keyboard.press(textEnd);
+      // `x` is on its way, and `a` is kept and waits for it, when the page looks.
+      await page.keyboard.type('x');
+      await expect.poll(() => held?.length).toBe(1);
+      await expect.poll(() => seen('kept')).toBe(1);
+      await page.keyboard.type('a');
+      await expect.poll(() => seen('kept')).toBe(2);
+      await page.evaluate(() => (window as unknown as Seen).look());
+      await expect.poll(() => seen('offered')).toBe(1);
+      // The next letters, each kept by itself, stand elsewhere and go out together with `a`.
+      await page.keyboard.press('Home');
+      const more = '-'.repeat(20);
+      for (let n = 1; n <= more.length; n++) {
+        await page.keyboard.type('-');
+        await expect.poll(() => seen('kept'), { intervals: [20] }).toBe(2 + n);
+      }
+      expect(stored()).toEqual(['start']);
+      const waiting = held;
+      held = undefined;
+      for (const send of waiting) send();
+      await expect.poll(stored, { timeout: 15_000 }).toEqual([`${more}startxa`]);
+      await page.keyboard.press(textEnd);
+      await page.keyboard.type('b');
+      await expect.poll(stored, { timeout: 15_000 }).toEqual([`${more}startxab`]);
+      await expect(page.getByText('Your unsaved text was restored')).toHaveCount(0);
+      await expect(page.locator('[data-block-id] [contenteditable="true"]')).toHaveText(
+        `${more}startxab`,
+      );
+    },
+  );
+});
+
+test('QA429 published a new tab does not offer text that the tab before it saw saved', async () => {
+  test.setTimeout(120_000);
+  await withWorld(
+    async (world) => {
+      const door = await startDoor(world, await freePort());
+      tellPageStoreFailures(door);
+      const json = (args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
+      const { pageId, path } = json(['create', '--title', 'Next tab', '--no-open']) as {
+        pageId: string;
+        path: string;
+      };
+      await restartColab(world,door,async()=>{
+        expect(json(['settings','page-store','on'])).toMatchObject({pageStore:{state:'on'}});
+      });
+      tellPageStoreFailures(door);
+      const { blockIds } = json([
+        'block',
+        'insert',
+        pageId,
+        '--type',
+        'paragraph',
+        '--text',
+        'start',
+      ]) as { blockIds: string[] };
+      const id = blockIds[0]!;
+      const stored = () =>
+        (json(['block', 'get', pageId, id]) as { block: { base: string } }).block.base;
+      const { context } = await pairBrowser(world, 'next-tab');
+      type Seen = { seen: { kept: number; looks: number; offered: number; waits: number } };
+      const open = async (ends: boolean, shows: string) => {
+        const page = await context.newPage();
+        // Once a letter is kept, the tab that ends gets its drafts no more, to drop them.
+        await page.addInitScript((ends) => {
+          const request = navigator.locks.request.bind(navigator.locks) as (
+            ...args: unknown[]
+          ) => Promise<unknown>;
+          const seen = { kept: 0, looks: 0, offered: 0, waits: 0 };
+          Object.assign(window, { seen });
+          Object.assign(navigator.locks, {
+            request: async (name: string, ...rest: unknown[]) => {
+              if (ends && seen.kept && name.startsWith('owner-block-drafts:')) {
+                seen.waits++;
+                await new Promise(() => {});
+              }
+              return request(name, ...rest);
+            },
+          });
+          window.addEventListener('colab:block-draft-durable', () => seen.kept++);
+          window.addEventListener('colab:block-drafts-offered', (event) => {
+            seen.looks++;
+            seen.offered += (event as CustomEvent<{ count: number }>).detail.count;
+          });
+        }, ends);
+        const seen = (name: keyof Seen['seen']) =>
+          page.evaluate((key) => (window as unknown as Seen).seen[key], name);
+        await page.goto(new URL(path, `${door.address}/`).href);
+        const block = page.locator(`[data-block-id="${id}"]`);
+        await expect(block.getByText(shows, { exact: true })).toBeVisible();
+        await expect.poll(() => seen('looks')).toBe(1);
+        return { page, block, seen };
+      };
+      const first = await open(true, 'start');
+      await first.block.click();
+      await first.page.keyboard.press(textEnd);
+      await first.page.keyboard.type('x');
+      await expect.poll(stored).toBe('startx');
+      await expect.poll(() => first.seen('waits')).toBe(1);
+      await first.page.close();
+      json(['block', 'text', pageId, id, '--find', 'startx', '--replace', 'staQrtxa']);
+
+      const next = await open(false, 'staQrtxa');
+      expect(await next.seen('offered')).toBe(0);
+      await expect(next.page.getByText('Your unsaved text was restored')).toHaveCount(0);
+      expect(stored()).toBe('staQrtxa');
+      // Nothing of the note stays once the draft is dropped.
+      await expect
+        .poll(() =>
+          next.page.evaluate(
+            () => Object.keys(localStorage).filter((key) => key.includes('block-landed')).length,
+          ),
+        )
+        .toBe(0);
+    },
+  );
+});
+
+for(const mode of ['normal','full','refused'])test('QA429 published two tabs on one block with one closed offline '+mode,async()=>{
+  test.setTimeout(90000);
+  await withWorld(async world=>{
+    const door=await startDoor(world,await freePort());
+
+    const cli=(...args:string[])=>JSON.parse(run(world,world.binaries.colab,[...args,'--json']));
+    const {pageId,path}=cli('create','--title','Overlap','--structured','--no-open');
+    await restartColab(world,door,async()=>{
+      expect(cli('settings','page-store','on')).toMatchObject({pageStore:{state:'on'}});
+    });
+    const {context}=await pairBrowser(world,'pair-'+mode);
+    const [id]=cli('block','insert',pageId,'--type','paragraph','--text','Plan').blockIds;
+    const url=new URL(path,door.address+'/').href;
+    const read=()=>cli('block','get',pageId,id).block.base;
+    const block=(p:Page)=>p.locator('[data-block-id="'+id+'"]').first();
+    await context.addInitScript((mode)=>{
+      const state={kept:0,look:0,failed:0};
+      Object.assign(window,{state});
+      addEventListener('colab:block-draft-durable',()=>state.kept++);
+      addEventListener('colab:block-drafts-offered',()=>state.look++);
+      for(const key of ['setItem','getItem','removeItem']){
+        const method=(Storage.prototype as any)[key];
+        (Storage.prototype as any)[key]=function(k:string,...args:any[]){
+          if(this===localStorage&&k.includes('block-landed')&&(mode==='refused'||(mode==='full'&&key==='setItem'))){
+            state.failed++;throw new DOMException('denied',mode==='full'?'QuotaExceededError':'SecurityError');
+          }
+          return method.call(this,k,...args);
+        };
+      }
+    },mode);
+    const open=async(p:Page)=>{
+      await p.goto(url);
+      await expect(block(p)).toContainText('Plan');
+      await p.waitForFunction(()=>(window as any).state.look>0);
+    };
+    const a=await context.newPage(),b=await context.newPage();
+    const line=await slowLine(a,/\/sync/,10);
+    await Promise.all([open(a),open(b)]);
+    await line.cut();
+    await expectReconnecting(a);
+    await block(a).click();await a.keyboard.press(textEnd);await a.keyboard.insertText('-OFF');
+    await a.waitForFunction(()=>(window as any).state.kept>0);
+    await block(b).click();await b.keyboard.press('Control+Home');await b.keyboard.insertText('ON-');
+    await expect.poll(read).toBe('ON-Plan');
+    await b.waitForFunction(()=>(window as any).state.kept>0);
+    if(mode!=='normal')await b.waitForFunction(()=>(window as any).state.failed>0);
+    await a.close();
+    await b.close();
+    const again=await context.newPage();await open(again);
+    const offers=again.getByRole('status').filter({hasText:'Your unsaved text was restored'});
+    await expect(offers).toHaveCount(1);
+    await expect(offers).toContainText('Plan-OFF');
+    expect(read()).toBe('ON-Plan');
+    await again.screenshot({path:process.env.COLAB_CAPTURE_DIR+'/qa429-owner-'+mode+'.png'});
+    await offers.getByRole('button',{name:'Keep and continue'}).click();
+    await expect.poll(read).toBe('ON-Plan-OFF');
+    await again.reload();await again.waitForFunction(()=>(window as any).state.look>0);
+    await expect(block(again)).toContainText('ON-Plan-OFF');
+    await expect(offers).toHaveCount(0);
+    expect(read()).toBe('ON-Plan-OFF');
+  });
+});
