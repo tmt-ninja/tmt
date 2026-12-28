@@ -306,3 +306,59 @@ test('what is typed while the page gets shared elsewhere stays in view', async (
     { colab: shareBuild.bin },
   );
 });
+
+test('QA9730 guest and owner during sharing', async ({
+  browser,
+}) => {
+  test.setTimeout(180_000);
+  await withWorld(
+    async (world) => {
+      const { colab } = world.binaries;
+      const json = (...args: string[]) => JSON.parse(run(world, colab, [...args, '--json']));
+      const door = await startDoor(world, await freePort(), [], ['--app-dir', shareBuild.app]);
+      await service.start();
+      addWorkspace(world, service.base);
+      const { pageId, path } = json('create', '--title', 'Plan', '--no-open');
+      const insert = (text: string): string =>
+        json('block', 'insert', pageId, '--type', 'paragraph', '--text', text).blockIds[0];
+      const [intro, second] = [insert('Start.'), insert('More.')];
+
+      const marked=json('block','insert',pageId,'--type','heading','--text','Billing','--props','{"level":2,"topic":true}').blockIds[0];
+      insert('Invoice');
+      const owner = await pairBrowser(world, 'owner');
+      const home = await owner.context.newPage();
+      await ownClipboard(home);
+      await home.goto(new URL(path, `${door.address}/`).href);
+      await expect(block(home, intro)).toContainText('Start.');
+      const { dialog, manage, copy } = sharing(home);
+
+      await manage();
+      await expect(dialog).toContainText('Goes out: 1 page, 0 B.');
+      await dialog.getByRole('button', { name: 'Share page' }).click();
+      await expect(dialog).toContainText('Shared in home.');
+      const link = await copy('Link to edit');
+
+      const sam=await visitor(browser,link);
+      await expect(block(sam,marked)).toContainText('Billing');
+      await home.keyboard.press('Escape');
+      const backup=join(world.root,'while-away');
+      expect(()=>json('topic','convert',pageId,'--backup',backup)).toThrow(/COLAB_SHARED/);
+      expect(()=>json('topic','revert',pageId)).toThrow(/COLAB_SHARED/);
+      await typeAtEnd(sam,intro,' From Sam.');
+      await expect(block(sam,intro)).toContainText('From Sam.');
+      await sam.screenshot({path:process.env.COLAB_CAPTURE_DIR+'/shared.png'});
+      await manage();
+      await dialog.getByRole('button', { name: 'Stop sharing…' }).click();
+      await dialog.getByRole('button', { name: 'Stop sharing', exact: true }).click();
+      await expect(dialog).toContainText('Sharing has stopped. The shared text is in this page');
+      await expect(sam.getByRole('heading',{name:'This link has ended'})).toBeVisible();
+      await home.keyboard.press('Escape');
+      await expect(block(home,intro)).toContainText('From Sam.');
+      const rows=()=>JSON.stringify(json('block','ls',pageId,'--all').blocks);
+      const before=rows();
+      expect(json('topic','convert',pageId,'--backup',join(world.root,'home')).topics).toBe(1);
+      await expect(block(home,intro)).toContainText('From Sam.');
+      expect(json('topic','revert',pageId).topics).toBe(1);
+      expect(rows()).toBe(before);
+    },undefined,{colab:shareBuild.bin});
+});

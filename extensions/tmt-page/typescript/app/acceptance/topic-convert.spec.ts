@@ -113,3 +113,92 @@ for (const pageStore of [false, true])
       { pageStore },
     );
   });
+
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { restartColab } from './harness/browser.js';
+
+for (const mode of ['bytes','crash']) test('QA9730 '+mode,async()=>{
+ test.setTimeout(160000);
+ await withWorld(async world=>{
+  const door=await startDoor(world,await freePort());
+  const agent=await world.startAgent('topic-owner');
+  const {context}=await pairBrowser(world,'topic-reader',{talk:true});
+  const bin=world.binaries.colab;
+  const cli=(...a:string[])=>JSON.parse(run(world,bin,[...a,'--json']));
+  const made=cli('create','--title','Roundtrip','--structured','--no-open');
+  const id=made.pageId;
+  run(world,bin,['set',id,'--owner',agent.name]);
+  const add=(kind:string,...a:string[])=>cli('block','insert',id,'--type',kind,...a).blockIds[0];
+  const mark=['--props','{"level":2,"topic":true}'];
+  const intro=add('paragraph','--text','Before λ 🦉');
+  const first=add('heading','--text','Billing',...mark);
+  const q=add('question','--text','Send it?','--props','{"kind":"single","choices":["Yes","No"],"description":"Why."}');
+  const second=add('heading','--text','Search',...mark);
+  const words=add('paragraph','--text','Query terms');
+  const end=add('heading','--text','After','--props','{"level":2}');
+  const card=add('card');
+  const nested=add('heading','--parent',card,'--text','Nested',...mark);
+  const data=Buffer.from('λ Unicode   🦉\r\n');
+  const file=path.join(world.root,'notes.txt');
+  writeFileSync(file,data);
+  const aid=cli('attachment','attach',id,file).attachment.attachmentId;
+  const linked=add('image','--props',JSON.stringify({variant:'file',files:[{name:'notes.txt',href:'colab-attachment:'+aid}]}));
+  const rows=()=>cli('block','ls',id,'--all').blocks;
+  const outside=()=>JSON.stringify(rows().filter((r:any)=>[intro,end,card,nested,linked].includes(r.id)));
+  const topic=(op:string,...a:string[])=>cli('topic',op,id,...a);
+  const page=await context.newPage();
+  await page.goto(new URL(made.path,door.address+'/').href);
+  const node=(key:string)=>page.locator('[data-block-id="'+key+'"]').first();
+  await node(q).getByLabel('Yes',{exact:true}).check();
+  await node(q).getByRole('button',{name:'Send',exact:true}).click();
+  const answered=node(q).getByRole('button',{name:'Change answer'});
+  await expect(answered).toBeVisible();
+  await node(words).hover();
+  await node(words).getByRole('button',{name:'Comment on block',exact:true}).click();
+  const compose=page.getByRole('dialog',{name:'Annotate selection'});
+  await (await annotationInput(compose)).fill('A saved comment');
+  await compose.getByRole('button',{name:/^(Send|Comment)$/}).click();
+  await expect(discussionThread(page)).toContainText('A saved comment');
+  await expect.poll(()=>topic('convert','--check').threads).toBe(1);
+  const saved=JSON.stringify(rows()), out=outside(), order=await read(page);
+  expect(JSON.parse(out)).toHaveLength(5);
+  const pre=topic('convert','--check');
+  expect(pre).toMatchObject({topics:2,questions:1,threads:1,files:1});
+  expect(pre.inCards).toHaveLength(1);
+  expect(JSON.stringify(rows())).toBe(saved);
+  const check=async(stage:string)=>{
+    expect(outside()).toBe(out);
+    expect(topic('convert','--check').list).toBe(pre.list);
+    const dest=path.join(world.root,stage);
+    mkdirSync(dest);
+    expect(readFileSync(cli('attachment','read',id,aid,'--output',dest).path)).toEqual(data);
+    await expect(answered).toBeVisible();
+    await expect(discussionThread(page)).toContainText('A saved comment');
+    expect(await read(page)).toEqual(order);
+    await page.screenshot({path:path.join(process.env.COLAB_CAPTURE_DIR!,stage+'.png')});
+  };
+  await check('initial');
+  if(mode==='crash'){
+    writeFileSync(bin+'.armed','QA');
+    const result=promisify(execFile)(bin,['topic','convert',id,'--backup',path.join(world.root,'interrupted'),'--json'],{env:world.env(),timeout:30000}).then(()=>true,()=>false);
+    await expect.poll(()=>existsSync(bin+'.held'),{timeout:18000}).toBe(true);
+    await door.colab.kill();
+    expect(await result).toBe(false);
+    await restartColab(world,door);
+    await world.recordColabServe();
+    expect(JSON.stringify(rows())).toBe(saved);
+    expect(topic('convert','--check')).toEqual(pre);
+    await check('recovered');
+  }
+  expect(topic('convert','--backup',path.join(world.root,'backup')).list).toBe(pre.list);
+  await expect.poll(()=>holder(page,q)).toBe(first);
+  await expect.poll(()=>holder(page,words)).toBe(second);
+  await check('converted');
+  expect(topic('revert').list).toBe(pre.list);
+  await expect.poll(()=>holder(page,words)).toBeUndefined();
+  await check('reverted');
+  expect(JSON.stringify(rows())).toBe(saved);
+ });
+});
