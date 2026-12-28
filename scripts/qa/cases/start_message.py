@@ -1,5 +1,5 @@
 """QA-428: a message to a built-in member whose agent still loads reaches it, once, or the sender hears that it did not (#9747)."""
-import os, sys, threading, time
+import os, re, sys, threading, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from world import Failed, NotTested, main, until
 
@@ -53,13 +53,24 @@ def loads(kind):
 
 def never(w):
     agent = restored(w, 'keep')
-    code, said = w.tmt('talk', 'worker', TEXT, '--detach', '--urgent')
+    w.must('identity', 'create', 'sender')
+    code, said = w.tmt('talk', 'worker', TEXT, '--detach', '--urgent', '--identity', 'sender')
     w.check(code == 1 and 'still starting' in said and 'Nothing was typed' in said, 'the sender hears that nothing was typed, and why', (code, said))
+    step = re.search(r"'tmt (send-now req_[0-9a-f-]+)'", said)
+    w.check(step and 'nothing types it later by itself' in said, 'and that it does not come by itself, with the next step', said)
     ready(w)
     w.must('talk', 'worker', 'the next one', '--detach', '--no-reply', '--urgent')
     until('the next message', lambda: w.deliveries('the next one'), 15, Failed)
-    w.check(not [turn for turn in w.turns(agent['session']) if TEXT in turn['text']], 'the refused one was not typed', w.received(agent['pid']))
-    w.check(TEXT in w.must('inbox', '--identity', 'worker'), 'and waits in the inbox')
+    time.sleep(20)  # The time in which nothing may come: the agent has started, reported and ended a turn.
+    w.check(not w.deliveries(TEXT), 'it did not come by itself', w.deliveries(TEXT))
+    w.check(TEXT in w.must('inbox', '--identity', 'worker'), 'it waits in the inbox')
+    if not step:
+        return
+    w.must(*step[1].split(), '--identity', 'sender')
+    until('the message', lambda: w.deliveries(TEXT), 15, Failed)
+    w.tmt(*step[1].split(), '--identity', 'sender')  # Once more changes nothing.
+    time.sleep(5)
+    w.check(len(w.deliveries(TEXT)) == 1, 'the next step brings exactly one copy', (w.deliveries(TEXT), w.received(agent['pid'])))
 
 
 if __name__ == '__main__':

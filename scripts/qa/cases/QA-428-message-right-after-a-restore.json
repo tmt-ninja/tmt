@@ -17,7 +17,8 @@
   ],
   "expect": [
     "The message arrives once, as it was sent, when the agent is ready.",
-    "If the agent does not get ready, the sender hears that nothing was typed and why, with exit code 1. The message waits in the inbox."
+    "If the agent does not get ready, the sender hears that nothing was typed and why, with exit code 1, and that the message waits in the inbox and does not come by itself.",
+    "The command that this answer names brings exactly one copy."
   ],
   "symptom": [
     "`tmt talk` says that the message was sent, and the member never gets it."

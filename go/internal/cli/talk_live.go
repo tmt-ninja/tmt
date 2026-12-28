@@ -22,6 +22,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -931,11 +932,7 @@ func (app application) sendHostTalkFrame(ctx context.Context, plan talkPlan, tar
 		return delivered, shellTalkRefusal(ctx, report, target.Binding)
 	}
 	if errors.Is(err, pty.ErrAgentStarting) {
-		failure := report.failure("DELIVERY_PREPARATION_FAILED",
-			string(target.Identity.Name)+" is still starting and does not read its terminal yet. Nothing was typed; the request stays queued.", 1)
-		failure.Request.DeliveryState = "not_delivered"
-		failure.Suggestion = "Retry when it is ready. " + report.inspection()
-		return delivered, failure
+		return delivered, startingTalkRefusal(report, string(target.Identity.Name))
 	}
 	if !handled && err != nil && delivered != ports.DeliveryDelivered &&
 		!errors.Is(err, host.ErrExternalAwaitingApproval) && !errors.Is(err, delivery.ErrChannelEvidence) {
@@ -968,6 +965,21 @@ func (app application) sendHostTalkFrame(ctx context.Context, plan talkPlan, tar
 func scrolledTalkRefusal(report *talkReport) *output.Failure {
 	failure := report.failure("PANE_IN_MODE", "Somebody is scrolling in the tmux pane of "+report.Target+", so nothing was typed.", 1)
 	failure.Suggestion = "Send it again after they leave copy mode (q). " + report.inspection()
+	return failure
+}
+
+// startingTalkRefusal is for an agent that does not read its terminal yet. No
+// later start or report wakes it for this message, so the next step sends the
+// same one: another talk would be a second copy.
+func startingTalkRefusal(report *talkReport, name string) *output.Failure {
+	failure := report.failure("DELIVERY_PREPARATION_FAILED", name+" is still starting and does not read its terminal yet. Nothing was typed.", 1)
+	failure.Request.DeliveryState = "not_delivered"
+	if report.Mode == "passthrough" {
+		failure.Suggestion = "This message is not kept. Send it again when " + name + " is ready."
+		return failure
+	}
+	failure.Suggestion = fmt.Sprintf("The message waits in the inbox of %s, and nothing types it later by itself. When %s is ready, its sender can send this same message with '%s send-now %s'. Another talk would be a second copy.",
+		name, name, flavor.Binary, report.RequestID)
 	return failure
 }
 

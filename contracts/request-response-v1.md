@@ -540,7 +540,8 @@ An agent in the built-in host that `tmt` has just started, for example at a rest
 terminal yet: text typed then is lost or loses its Enter. So Core types a message only when that agent
 has taken over the keyboard, and looks again for up to 5 seconds. After that nothing is typed: `talk`
 returns `DELIVERY_PREPARATION_FAILED` and says that the agent is still starting, `send-now` returns
-`SEND_NOW_UNREACHABLE`, and the request stays queued. An agent counts as starting until it takes over the
+`SEND_NOW_UNREACHABLE`, and the message waits in the inbox. Nothing types it later by itself: its sender sends
+the same message with `tmt send-now`, as a second `talk` would be a second copy. Passthrough text is not kept. An agent counts as starting until it takes over the
 keyboard or reports its conversation, and for 30 seconds after its start at most. From then on a message is
 typed at once, also into an agent that reads whole lines. A program that a person bound by hand and
 passthrough text never wait. A built-in terminal that an older version started cannot tell, and gets its

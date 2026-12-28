@@ -32,6 +32,8 @@ const (
 	// agentStartingBudget is how long one message waits for such an agent.
 	agentStartingBudget = 5 * time.Second
 	agentStartingPoll   = 50 * time.Millisecond
+	// agentReportPoll is how often it reads the store, which costs more.
+	agentReportPoll = 500 * time.Millisecond
 )
 
 // DeliverMember submits one literal message on the exact live built-in
@@ -74,11 +76,16 @@ func DeliverMember(ctx context.Context, root home.Root, identity core.Identity, 
 // itself, or no longer counts as starting. Every look is a connection of its
 // own, which checks the binding again.
 func pasteStarted(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, text string, asWritten bool) (ports.DeliveryOutcome, error) {
-	limit := time.Now().Add(agentStartingBudget)
-	for started := asWritten; ; started = started || agentReported(ctx, root, binding) {
+	begun := time.Now()
+	limit, nextReport := begun.Add(agentStartingBudget), begun
+	for started := asWritten; ; {
 		pasted, err := pasteMember(ctx, root, identity, binding, text, asWritten, started)
 		if !errors.Is(err, ErrAgentStarting) || time.Now().After(limit) || delivery.WaitBeforeSubmit(ctx, agentStartingPoll) != nil {
 			return pasted, err
+		}
+		if now := time.Now(); !now.Before(nextReport) {
+			started = agentReported(ctx, root, binding)
+			nextReport = now.Add(agentReportPoll)
 		}
 	}
 }
