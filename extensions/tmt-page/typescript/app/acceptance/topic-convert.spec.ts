@@ -65,7 +65,10 @@ for (const pageStore of [false, true])
         await expect(discussionThread(page)).toContainText('Which words?');
         await expect.poll(() => topics('convert', '--check').threads).toBe(1);
 
+        const width = (id: string) =>
+          block(id).evaluate((node) => node.getBoundingClientRect().width);
         const order = await read(page);
+        const wide = await width(words);
         const start = blocks();
         const would = topics('convert', '--check');
         expect(would).toMatchObject({ changed: true, topics: 2, checkOnly: true });
@@ -84,6 +87,8 @@ for (const pageStore of [false, true])
         await expect.poll(() => holder(page, words)).toBe(billing);
         await expect.poll(() => holder(page, last)).toBe(search);
         expect(await holder(page, inCard)).toBe(card);
+        // A topic's blocks are as wide as the page's own.
+        expect(await width(words)).toBe(wide);
         await expect(block(words)).toContainText('Invoices go out every month');
         await expect
           .poll(() => cli('block', 'get', made.pageId, words).block.text.s)
