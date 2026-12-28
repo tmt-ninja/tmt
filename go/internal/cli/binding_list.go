@@ -5,6 +5,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -530,6 +531,29 @@ type bindingCallerSession struct {
 	Unbound any `json:"unbound"`
 }
 
+// Discovery and the later snapshot both need the caller's pane. Share
+// one required-caller budget across the snapshot's reads.
+func (b bindingCLI) whoamiSnapshot(ctx context.Context, claim callerClaim) (core.EndpointProbe, *output.Failure) {
+	if client, ok := b.host.(tmux.Client); ok {
+		client.Budget = tmux.RequiredCallerTimeout
+		b.host = client
+	}
+	read, cancel := context.WithTimeout(ctx, tmux.RequiredCallerTimeout)
+	defer cancel()
+	probe, err := b.host.SnapshotPane(read, claim.pane)
+	if err == nil && probe.State == core.EndpointProbeLive && claim.matchesProbe(probe) && bindingPane(probe, claim.pane) != nil {
+		return probe, nil
+	}
+	if err == nil && probe.State != core.EndpointProbeLive && b.callerPaneExists(read, claim.pane, claim) {
+		return probe, nil
+	}
+	if ctx.Err() == nil && !errors.Is(err, process.ErrChildCleanupUnconfirmed) &&
+		(errors.Is(err, context.DeadlineExceeded) || errors.Is(read.Err(), context.DeadlineExceeded)) {
+		return core.EndpointProbe{}, callerBudgetFailure()
+	}
+	return core.EndpointProbe{}, callerPaneMissing()
+}
+
 func (b bindingCLI) whoami(ctx context.Context) output.Report {
 	var claim callerClaim
 	var probe core.EndpointProbe
@@ -560,10 +584,9 @@ func (b bindingCLI) whoami(ctx context.Context) output.Report {
 		if b.host == nil {
 			return bindingPaneMissing(claim.pane.PaneID)
 		}
-		probe, err = b.host.SnapshotPane(ctx, claim.pane)
-		if err != nil || (probe.State == core.EndpointProbeLive && (!claim.matchesProbe(probe) || bindingPane(probe, claim.pane) == nil)) ||
-			(probe.State != core.EndpointProbeLive && !b.callerPaneExists(ctx, claim.pane, claim)) {
-			return callerPaneMissing()
+		probe, failure = b.whoamiSnapshot(ctx, claim)
+		if failure != nil {
+			return failure
 		}
 	}
 	var identity *core.Identity

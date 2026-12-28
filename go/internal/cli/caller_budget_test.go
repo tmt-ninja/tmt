@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 // Native #4260 (tmux/mod.rs caller_pane_required, io_tests.rs:247): for the
@@ -41,5 +43,30 @@ func TestRequiredCallerBudgetIsNotAMissingPane(t *testing.T) {
 		if failure == nil || failure.Code != tc.code || failure.Message != tc.message || failure.Status != tc.status {
 			t.Errorf("%s: %+v", tc.name, failure)
 		}
+	}
+}
+
+type slowCallerRead struct {
+	t     *testing.T
+	calls int
+}
+
+func (r *slowCallerRead) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+	r.calls++
+	if _, bounded := ctx.Deadline(); !bounded || spec.Timeout != tmux.RequiredCallerTimeout {
+		r.t.Fatalf("bounded: %v, command budget: %v", bounded, spec.Timeout)
+	}
+	return ports.Bounded{}, context.DeadlineExceeded
+}
+
+func TestWhoamiSnapshotBudgetIsNotAMissingPane(t *testing.T) {
+	runner := &slowCallerRead{t: t}
+	b := bindingCLI{
+		host:   tmux.Client{Path: "/usr/bin/tmux", Process: runner},
+		caller: &callerClaim{pane: ports.PaneRef{Server: "/tmp/private-test/s", PaneID: "%1"}},
+	}
+	got, ok := b.whoami(t.Context()).(*output.Failure)
+	if !ok || got.Code != "RECONCILIATION_FAILED" || got.Status != 1 || runner.calls != 1 {
+		t.Fatalf("whoami: %+v after %d calls", got, runner.calls)
 	}
 }
