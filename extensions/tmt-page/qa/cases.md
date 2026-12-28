@@ -1582,8 +1582,11 @@ IDs are never reused. A removed case leaves a gap.
   2. Stop `tmt page serve` for some seconds and start it again. Type in the same paragraph all the time, now at
      its start and now at its end.
   3. Wait until all is saved and reload.
+  4. Type a word and close the tab one second later. Change that word from another browser and open the page
+     again in the first one.
+  5. Open the page in two tabs and type in one of them.
 - **Expected:** "Your unsaved text was restored" never stands below the paragraph. Every letter is there once,
-  before and after the reload.
+  before and after the reload. In step 5 the second tab offers nothing that the first one saved.
 - **Automated by:** `acceptance/page-store.spec.ts` and `test/draft-store.test.ts`.
 - **Origin:** #9757
 
