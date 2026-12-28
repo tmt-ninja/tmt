@@ -530,6 +530,63 @@ func TestWorkOrderNumberedTodo(t *testing.T) {
 	}
 }
 
+// The list with --work has the orders that `work order show` has, whatever the
+// filter leaves out of its pages. The plain list has none (#9686).
+func TestListWithWorkHasTheProjectOrders(t *testing.T) {
+	_, run := testLocalCommand(t)
+	has := func(out object, field string) bool { _, ok := out[field]; return ok }
+	if got := run("ls", "--work"); fmt.Sprint(got["projectOrders"], got["projectOrdersOmitted"]) != "map[] []" {
+		t.Fatal("a new space", got)
+	}
+	if got := run("ls"); has(got, "projectOrders") || has(got, "projectOrdersOmitted") {
+		t.Fatal("the plain list of a new space", got)
+	}
+	create := func(title, project string) string {
+		return run("create", "--title", title, "--project", project, "--no-open")["pageId"].(string)
+	}
+	one, two, other := create("First", "Launch"), create("Second", "Launch"), create("Third", "Notes")
+	for i, id := range []string{two, one} {
+		run("work", "order", "move", "Launch", id, "--last", "--revision", fmt.Sprint(i))
+	}
+	run("work", "order", "move", "Notes", other, "--last", "--revision", "0")
+	run("state", one, "done")
+	check := func(launch string) {
+		t.Helper()
+		for _, filter := range [][]string{nil, {"--project", "Notes"}, {"--state", "done"}, {"--expiring"}} {
+			got := run(append([]string{"ls", "--work"}, filter...)...)
+			orders := got["projectOrders"].(object)
+			for _, name := range []string{"Launch", "Notes"} {
+				shown := run("work", "order", "show", name)
+				if order := orders[name].(object); fmt.Sprint(order["items"], order["revision"]) != fmt.Sprint(shown["items"], shown["revision"]) {
+					t.Fatal(filter, name, order, shown)
+				}
+			}
+			if got := fmt.Sprint(orders["Launch"].(object)["items"]); got != launch || fmt.Sprint(orders["Notes"].(object)["items"]) != fmt.Sprint([]string{other}) {
+				t.Fatal(filter, orders)
+			}
+			if fmt.Sprint(got["projectOrdersOmitted"]) != "[]" {
+				t.Fatal(filter, got)
+			}
+			for _, row := range got["pages"].([]any) {
+				if id := row.(object)["pageId"]; filter != nil && filter[0] == "--project" && id != other || filter != nil && filter[0] == "--state" && id != one {
+					t.Fatal("a page that the filter leaves out", filter, id)
+				}
+			}
+		}
+	}
+	check(fmt.Sprint([]string{two, one}))
+	todo := run("block", "insert", two, "--type", "todo", "--text", "Pack")["blockIds"].([]any)[0].(string)
+	run("block", "props", two, todo, "--set", "checked=true")
+	check(fmt.Sprint([]string{one}))
+	run("archive", one, "--yes")
+	check("[]")
+	for _, args := range [][]string{{"ls"}, {"ls", "--project", "Launch"}} {
+		if got := run(args...); has(got, "projectOrders") || has(got, "projectOrdersOmitted") || has(got, "projectPrefixes") {
+			t.Fatal(args, got)
+		}
+	}
+}
+
 func TestDeletedListSignedOrderAndCaller(t *testing.T) {
 	c, run := testLocalCommand(t)
 	for _, flag := range []string{"--deleted", "--state", "--expiring", "--archived", "--work", "--project"} {

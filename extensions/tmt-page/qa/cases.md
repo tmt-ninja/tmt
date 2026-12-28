@@ -862,7 +862,7 @@ IDs are never reused. A removed case leaves a gap.
   the default list. Archived takes precedence over a stage. A project with no matches is named.
   An empty space offers a first page without a waiting filter or a Clear filters action.
 
-### QA-419 Create, rename and delete a project in the browser
+### QA-419 Manage a project and its work in the browser
 
 - **Kind:** functional
 - **Severity:** medium
@@ -871,11 +871,20 @@ IDs are never reused. A removed case leaves a gap.
   2. Add a page to it, then rename the project.
   3. Rename it to the name of another project.
   4. Delete it. Compare each step with `tmt page project ls`.
+  5. Create another project and change its prefix in Manage projects. Create two pages in it, then
+     open Manage projects again.
+  6. Rank both pages, open the project's order of work, move one and reload.
+  7. Set the project's repository with `tmt page project set NAME --repo OWNER/REPO`. Open one of
+     its pages with `#123` in a paragraph.
 - **Expected:** Each change is saved, and the command line shows the same projects and page counts. A
   rename takes the pages along, and one to an existing name joins the two. A delete leaves every page.
+  After the first work number the prefix is read-only and the dialog says why. The moved page keeps
+  its place after the reload. A page that is not read yet after a cold start comes into the order by
+  itself. `#123` is a link to that number in the project's repository.
 - **Reproduce:** Without the mend of #9686 step 1 fails: the dialog stays open and says that the
-  projects were not saved.
-- **Automated by:** `acceptance/projects.spec.ts` for steps 1, 2 and 4, and
+  projects were not saved. Without its list fields the dialog has no prefix in step 5, Work has no
+  **Project order** in step 6, and `#123` is plain text in step 7.
+- **Automated by:** `acceptance/projects.spec.ts` for steps 1, 2 and 4 to 7, and
   `TestABrowserManagesTheSpacesProjects` in the serve for step 3.
 - **Origin:** #9686
 

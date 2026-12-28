@@ -16,6 +16,7 @@ type pageDisplay struct {
 	revision, id, title string
 	links               workLinks
 	summary             json.RawMessage
+	order               OrderFacts // by its content alone
 }
 type observation struct {
 	State    string  `json:"state"`

@@ -8364,12 +8364,24 @@ CLI's `ls`/`show`. A client treats it as untrusted text.
   - After the to-dos and sections, the owner list includes whole orders that fit in the same 2 MiB reply.
     `projectOrders` maps project names to `{revision, items}`; `projectOrdersOmitted` lists
     the names whose complete orders did not fit. Project membership arrays remain strings.
+    An item whose page the list could not read is hidden from the order and keeps its stored
+    position. A stored order that cannot be decoded is left out of both fields.
     Work home reads an omitted selected project directly. The CLI direct read
     `tmt page work order show PROJECT --json` returns its complete visible order: the ranked IDs in `items` and matching `itemDetails` rows with `id`, `number`, and `title` (to-do text for a block).
     Each project holds up to 256 ranked page IDs or `pageId:blockId` keys. The owner preserves
     a rank while an item appears in Now. It omits completed, deleted and moved-away items and
     prunes their stored positions on the next successful move. An unavailable fold cannot
     establish deletion. A stale CLI move returns `COLAB_ORDER_CONFLICT` with `error.current: {revision, items}`. A move to the same position succeeds with `changed: false` and keeps its revision.
+  - `projectPrefixes` maps each project to `{prefix, issued}`. `issued` is true once a work number
+    with that prefix was given out, by the rule that refuses to change it.
+  - A page that is neither archived nor a shell and has no summary, because the list could not read
+    it or had no room for its summary, carries `state: null` with
+    `stateError: "page-unavailable"`.
+  - When the list is over 2 MiB, whole orders give way first, then `ticketRepository` hints, then
+    summaries and titles. If the list still does not fit, it is sent without the prefixes, orders
+    and `stateError` marks. These fields never cause a refusal.
+  - Only the owner's browsers, a remote owner's included, get prefixes, orders, repositories and
+    `stateError`. Guests, share readers and exports get none of them.
 
 The owner's static-source projection uses the same admitted markup, normalized quote context,
 unique-match and containment rules, canonical thread order and verified device provenance as the
@@ -8385,7 +8397,8 @@ summary is unknown, never a false zero, so the filter does not count it. Navigat
 or a browser reload makes the existing owner-list read again. While a page that is not archived
 still has no summary, the visible Home list also reads again every 2 s, at most 15 times, and stops
 at once when every page has one or the route changes; a hidden tab does not read, and a re-read
-leaves the window where the reader scrolled. Chapter reading
+leaves the window where the reader scrolled. Work, a project's order included, does the same while a
+page has a `stateError`. Chapter reading
 descriptors use the separate bounded owner-only read below; they never enter discovery.
 
 The values come from the owner fold, which is too slow for a list read, so the serving process

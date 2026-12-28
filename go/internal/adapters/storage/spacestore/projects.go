@@ -176,10 +176,63 @@ func (s *Store) ProjectOrder(ctx context.Context, project string) (ProjectOrder,
 	if err != nil {
 		return order, err
 	}
-	if len(raw) > 2<<20 || json.Unmarshal([]byte(raw), &order.Items) != nil || order.Items == nil || len(order.Items) > maxProjectOrder {
+	if order.Items = decodeOrder([]byte(raw)); order.Items == nil {
 		return ProjectOrder{}, ErrInvalid
 	}
 	return order, nil
+}
+
+// decodeOrder returns nil for a stored order that cannot be read.
+func decodeOrder(raw []byte) []string {
+	var items []string
+	if len(raw) > 2<<20 || json.Unmarshal(raw, &items) != nil || len(items) > maxProjectOrder {
+		return nil
+	}
+	return items
+}
+
+// ListedProject is what the owner's page list says of a project.
+type ListedProject struct {
+	Name, Prefix, Repository string
+	// Issued says that a work number with this prefix was given out.
+	Issued bool
+	// Order is nil when the stored one cannot be read.
+	Order *ProjectOrder
+}
+
+// Projects reads the settings of every project, by name.
+func (r *Reading) Projects(ctx context.Context) ([]ListedProject, error) {
+	rows, err := r.tx.QueryContext(ctx, `SELECT p.name,p.prefix,`+prefixIssued+`,COALESCE(p.repository,''),p.order_revision,p.order_items
+ FROM project_meta p WHERE EXISTS(SELECT 1 FROM projects WHERE name=p.name) ORDER BY p.name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ListedProject
+	for rows.Next() {
+		var p ListedProject
+		var revision any
+		var raw []byte
+		if err := rows.Scan(&p.Name, &p.Prefix, &p.Issued, &p.Repository, &revision, &raw); err != nil {
+			return nil, err
+		}
+		if !validRepository(p.Repository) {
+			p.Repository = ""
+		}
+		// The browser refuses a list with an order that names an item twice.
+		items := decodeOrder(raw)
+		sorted := slices.Sorted(slices.Values(items))
+		at, ok := revision.(int64)
+		if ok && at >= 0 && at <= 9_007_199_254_740_991 && items != nil && len(slices.Compact(sorted)) == len(items) {
+			p.Order = &ProjectOrder{Revision: at, Items: items}
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func validRepository(name string) bool {
+	return repositoryName.MatchString(name) && !strings.HasSuffix(name, "/.") && !strings.HasSuffix(name, "/..")
 }
 
 // NumberedItem resolves only an issued number or its exact item key.
@@ -313,7 +366,7 @@ func (s *Store) SetProject(ctx context.Context, name, action, value string) erro
 		if (action == "clear-repo") != (value == "") {
 			return ErrInvalid
 		}
-		if value != "" && (!repositoryName.MatchString(value) || strings.HasSuffix(value, "/.") || strings.HasSuffix(value, "/..")) {
+		if value != "" && !validRepository(value) {
 			return ErrInvalid
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE project_meta SET repository=NULLIF(?, '') WHERE name=?", value, name)
@@ -340,13 +393,17 @@ func (s *Store) SetProject(ctx context.Context, name, action, value string) erro
 	return tx.Commit()
 }
 
+// prefixIssued is true once a work number with the prefix of project_meta p was
+// given out. From then on the prefix stays.
+const prefixIssued = "EXISTS(SELECT 1 FROM work_numbers n WHERE n.prefix=p.prefix)"
+
 func setPrefix(ctx context.Context, tx *sql.Tx, name, prefix string) error {
 	if prefix == "" || len(prefix) > 6 || prefix == "W" || strings.IndexFunc(prefix, func(r rune) bool { return r < 'A' || r > 'Z' }) >= 0 {
 		return ErrInvalid
 	}
 	var issued, taken bool
 	if err := tx.QueryRowContext(ctx, `SELECT
- EXISTS(SELECT 1 FROM project_meta p JOIN work_numbers n ON n.prefix=p.prefix WHERE p.name=? AND p.prefix<>?),
+ EXISTS(SELECT 1 FROM project_meta p WHERE p.name=? AND p.prefix<>? AND `+prefixIssued+`),
  EXISTS(SELECT 1 FROM project_meta WHERE prefix=? AND name<>?)`, name, prefix, prefix, name).Scan(&issued, &taken); err != nil {
 		return err
 	}

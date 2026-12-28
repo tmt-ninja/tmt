@@ -551,10 +551,22 @@ func workCounts(parts []pagecheck.WorkPart, blocks object) (int, int) {
 }
 
 func orderCompleted(v *page.View, cached json.RawMessage) bool {
-	var status struct{ State string }
-	if json.Unmarshal(cached, &status) == nil && status.State != "" {
-		return status.State == "done"
+	if state := statusState(cached); state != "" {
+		return state == "done"
 	}
+	return foldCompleted(v)
+}
+
+func statusState(cached json.RawMessage) string {
+	var status struct{ State string }
+	if json.Unmarshal(cached, &status) != nil {
+		return ""
+	}
+	return status.State
+}
+
+// foldCompleted is what a page's content alone says of it.
+func foldCompleted(v *page.View) bool {
 	source, _ := v.Content["html"].(string)
 	parts, err := pagecheck.WorkParts(source)
 	if err != nil {
