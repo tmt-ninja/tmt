@@ -2,8 +2,11 @@ import { useChatBoard } from './board/boards.js';
 import { useBlocker, useRouterState } from '@tanstack/react-router';
 import {
   BlockDraftSession,
+  heardLanded,
   heldByPage,
   recoveryBase,
+  restorable,
+  sweepLanded,
   type BlockDraftStore,
   type BlockDraft,
   type DraftRecoveryIssue,
@@ -257,6 +260,7 @@ export function LiveStructuredPage({
           (result) => {
             if (!result || !stillCurrent()) return;
             const offered = recovery.offers(result.drafts);
+            void sweepLanded(recovery.store, recovery.page, result.drafts).catch(() => {});
             setOfferScope((previous) => {
               // With nothing to offer there is no offer, and nothing to draw.
               if (!previous || !sameDraftOffer(previous, recovery, ownerRoot))
@@ -575,6 +579,14 @@ export function LiveStructuredPage({
       if (block && heldByPage(draft, shown ?? '')) void dismiss(draft);
     }
   }, [offerReady, records, restored, dismiss]);
+  useEffect(() => {
+    if (!recovery || !restored.length) return;
+    const heard = (event: StorageEvent) => {
+      if (heardLanded(recovery.page, event)) setRestored((now) => restorable(recovery.page, now));
+    };
+    window.addEventListener('storage', heard);
+    return () => window.removeEventListener('storage', heard);
+  }, [recovery, restored]);
   useEffect(() => {
     if (!topicDrafts || !restored.length) return;
     let active = true;

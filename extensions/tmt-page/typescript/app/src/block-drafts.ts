@@ -391,15 +391,69 @@ export function ownerBlockDraftStore(
  * Ids only, never text; the newest `LANDED` are kept. */
 const landedKey = (page: string) => `tmt-colab-block-landed-v1:${page}`;
 const LANDED = 256;
+function ids(stored: string | null): string[] {
+  const value: unknown = JSON.parse(stored ?? '[]');
+  return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
+}
 function landedIn(page: string): string[] {
   try {
-    const value: unknown = JSON.parse(sessionStorage.getItem(landedKey(page)) ?? '[]');
-    return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
+    return ids(sessionStorage.getItem(landedKey(page)));
   } catch {
     return [];
   }
 }
-function bury(page: string, generations: readonly string[]) {
+
+/** The same for the next tab, of one place and only until the device store dropped its draft: a tab
+ * that ends in between leaves this note (#9757). A place belongs to one tab, so no two write one. */
+const noteKey = (page: string, target: string) => `${landedKey(page)}:${target}`;
+const NOTED = 32;
+function noted(page: string, target: string): string[] {
+  try {
+    return ids(localStorage.getItem(noteKey(page, target)));
+  } catch {
+    return [];
+  }
+}
+function note(page: string, target: string, generations: readonly string[]) {
+  try {
+    const key = noteKey(page, target);
+    if (generations.length) localStorage.setItem(key, JSON.stringify(generations.slice(-NOTED)));
+    else localStorage.removeItem(key);
+  } catch {
+    // Without it the next tab offers the draft.
+  }
+}
+/** Another tab's draft landed while this one is open: it is not offered here either, also after that
+ * tab took its note back. True if `event` was such a note of `page`. */
+export function heardLanded(page: string, event: StorageEvent): boolean {
+  if (!event.key?.startsWith(`${landedKey(page)}:`) || !event.newValue) return false;
+  try {
+    keepLanded(page, ids(event.newValue));
+    return true;
+  } catch {
+    return false;
+  }
+}
+/** Drops the drafts that an ended tab saw land, and the notes that no draft needs. */
+export async function sweepLanded(
+  store: Pick<BlockDraftStore, 'clear'>,
+  page: string,
+  drafts: readonly BlockDraft[],
+) {
+  const kept = new Set(drafts.map(({ target }) => target));
+  for (const draft of drafts)
+    if (noted(page, draft.target).includes(draft.generation) && (await store.clear(page, draft)))
+      note(page, draft.target, []);
+  try {
+    const prefix = noteKey(page, '');
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith(prefix) && !kept.has(key.slice(prefix.length)))
+        localStorage.removeItem(key);
+  } catch {
+    // They stay, and are small.
+  }
+}
+function keepLanded(page: string, generations: readonly string[]) {
   try {
     const kept = [...landedIn(page), ...generations].slice(-LANDED);
     sessionStorage.setItem(landedKey(page), JSON.stringify(kept));
@@ -446,10 +500,13 @@ export function recoveryBase(draft: Pick<BlockDraft, 'base' | 'value'>, present:
   return heldByPage({ base: draft.base, value: present }, draft.value) ? present : draft.base;
 }
 
-/** The stored drafts a reload offers: none whose text this tab saw land. */
+/** The stored drafts a reload offers: none whose text a tab of this browser saw land. */
 export function restorable(page: string, drafts: readonly BlockDraft[]): BlockDraft[] {
   const landed = new Set(landedIn(page));
-  return drafts.filter((draft) => !landed.has(draft.generation));
+  return drafts.filter(
+    ({ generation, target }) =>
+      !landed.has(generation) && !noted(page, target).includes(generation),
+  );
 }
 
 /** Plain text in the page's reading order. Drafts with no visible address follow in store order. */
@@ -561,10 +618,9 @@ export class BlockDraftSession {
     const older = (this.saved.get(draft.target) ?? []).filter(
       (saved) => (this.order.get(saved) ?? 0) <= at,
     );
-    bury(
-      this.page,
-      [draft, ...older].map((buried) => buried.generation),
-    );
+    const buried = [...new Set([draft, ...older])].map(({ generation }) => generation);
+    keepLanded(this.page, buried);
+    note(this.page, draft.target, [...noted(this.page, draft.target), ...buried]);
     this.saved.set(
       draft.target,
       (this.saved.get(draft.target) ?? []).filter((saved) => !older.includes(saved)),
@@ -573,6 +629,12 @@ export class BlockDraftSession {
     const newer = this.latest.get(draft.target);
     const keep = newer && newer !== draft && !this.landed.has(newer) ? newer.generation : undefined;
     if (!(await this.store.settle(this.page, draft.target, keep))) return false;
+    const dropped = new Set(buried);
+    note(
+      this.page,
+      draft.target,
+      noted(this.page, draft.target).filter((id) => !dropped.has(id)),
+    );
     if (this.latest.get(draft.target) !== draft) return false;
     this.latest.delete(draft.target);
     this.durable.delete(draft.target);
