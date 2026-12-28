@@ -97,6 +97,7 @@ func TestDecodeFormPlanPermissionAndWhatIsNotAForm(t *testing.T) {
 func TestDecodeActivityNamesApprovalPromptsAndFinishedTools(t *testing.T) {
 	question := `"tool_name":"AskUserQuestion","tool_use_id":"toolu_q","tool_input":{"questions":[{"question":"q","options":[{"label":"a"}]}]}`
 	for payload, want := range map[string]ports.ClaudeActivityKind{
+		`{"hook_event_name":"Notification","session_id":"s","notification_type":"idle_prompt"}`:       ports.ClaudeIdlePrompt,
 		`{"hook_event_name":"Notification","session_id":"s","notification_type":"permission_prompt"}`: ports.ClaudeApprovalPrompt,
 		`{"hook_event_name":"PreToolUse","session_id":"s",` + question + `}`:                          ports.ClaudeApprovalPrompt,
 		`{"hook_event_name":"PermissionRequest","session_id":"s","tool_name":"Bash","tool_input":{}}`: ports.ClaudeApprovalPrompt,
@@ -115,7 +116,7 @@ func TestDecodeActivityNamesApprovalPromptsAndFinishedTools(t *testing.T) {
 		t.Errorf("tool use = %v", activity.ToolUseID)
 	}
 	for _, refused := range []string{
-		`{"hook_event_name":"Notification","session_id":"s","notification_type":"idle_prompt"}`,
+		`{"hook_event_name":"Notification","session_id":"s","notification_type":"idle_prompt","agent_id":"other"}`,
 		`{"hook_event_name":"Notification","session_id":"s"}`,
 		`{"hook_event_name":"Notification","session_id":"s","notification_type":"permission_prompt","agent_id":"a"}`,
 		`{"hook_event_name":"Notification","session_id":"s","notification_type":7}`,

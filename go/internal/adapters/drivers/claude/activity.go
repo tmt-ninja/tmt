@@ -23,7 +23,7 @@ const (
 
 // Activity is a main-session Claude event that is neither a turn start nor a
 // turn end: an approval prompt the session now waits on, with the form it
-// shows when the payload carries one, or a finished tool.
+// shows when the payload carries one, an idle notification or a finished tool.
 type Activity struct {
 	Session   string
 	Kind      ports.ClaudeActivityKind
@@ -69,6 +69,10 @@ func DecodeActivity(payload []byte) (Activity, bool) {
 	activity := Activity{Session: session}
 	switch name {
 	case "Notification":
+		if !subagent && notification == "idle_prompt" {
+			activity.Kind = ports.ClaudeIdlePrompt
+			return activity, true
+		}
 		if subagent || notification != "permission_prompt" {
 			return Activity{}, false
 		}

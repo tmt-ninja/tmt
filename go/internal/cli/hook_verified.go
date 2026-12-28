@@ -41,6 +41,9 @@ func hookSession(driver core.DriverName, body []byte) (string, bool) {
 			return e.Session, false
 		}
 		if e, ok := claude.DecodeActivity(body); ok {
+			if e.Kind == ports.ClaudeIdlePrompt {
+				return "", false
+			}
 			return e.Session, false
 		}
 		return claude.PromptSession(body), false

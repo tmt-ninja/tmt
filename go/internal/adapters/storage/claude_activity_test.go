@@ -80,6 +80,10 @@ func TestClaudeActivityTransitionsAndTheWaitingPeriodItReturns(t *testing.T) {
 	// would decline for the clock.
 	observe("repeated approval behind the clock", event(ports.ClaudeApprovalPrompt, 9400), 9500, "waiting 9500 9500")
 	observe("tool finish behind the clock", event(ports.ClaudeToolFinished, 9400), 0, "waiting 9500 9500")
+	observe("earlier empty line", event(ports.ClaudeIdlePrompt, 9400), 0, "waiting 9500 9500")
+	observe("same instant", event(ports.ClaudeIdlePrompt, 9500), 0, "waiting 9500 9500")
+	observe("empty line", event(ports.ClaudeIdlePrompt, 9600), 0, "idle 9600 9600")
+	stored("waiting", "null", 9500, 9500)
 	// Waiting to Working; a tool finish never returns a period.
 	observe("tool finish", event(ports.ClaudeToolFinished, 9700), 0, "working 9700 9700")
 	observe("repeated tool finish", event(ports.ClaudeToolFinished, 9800), 0, "working 9700 9700")

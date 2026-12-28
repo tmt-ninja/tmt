@@ -154,6 +154,12 @@ func claudePeer(t *testing.T) {
 			if half && os.Getppid() != parent {
 				return
 			}
+			if screen, err := os.ReadFile(log + ".screen"); err == nil {
+				if err := os.Remove(log + ".screen"); err != nil {
+					t.Fatal(err)
+				}
+				fmt.Print("\x1b[2J\x1b[H" + string(screen))
+			}
 			if data, err := os.ReadFile(log + ".hook"); err == nil {
 				if err := os.Remove(log + ".hook"); err != nil {
 					t.Fatal(err)
