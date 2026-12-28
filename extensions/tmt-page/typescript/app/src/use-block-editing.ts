@@ -44,7 +44,7 @@ import {
   madeAgain,
   markTopic,
   newTopics,
-  moveBlock,
+  dropBlock,
   newQuestionProps,
   nudgeBlocks,
   QUESTION_TITLE_POINTS,
@@ -97,8 +97,16 @@ import {
   stops,
   textElement,
 } from './block-caret.js';
+import type { DropTarget } from './block-drop.js';
 import { copiedBlocks, cutBlocks, lostBlocks, type LostKind, pasteOver } from './block-copy.js';
-import { flat, insertPasted, pasted, plainText, type PastedBlock } from './block-paste.js';
+import {
+  flat,
+  insertPasted,
+  isCutTopic,
+  pasted,
+  plainText,
+  type PastedBlock,
+} from './block-paste.js';
 import type { TextRange } from './block-text-editor.js';
 import { applyOps } from './block-apply.js';
 import { MARKDOWN_CLOSERS, typedMarkdown } from './block-markdown.js';
@@ -237,6 +245,7 @@ export type BlockMenuAction =
   | (typeof HEADING_MENU_ACTIONS)[number]
   | (typeof TOPIC_MENU_ACTIONS)[number]
   | 'topic-archive'
+  | 'topic-agent'
   | 'edit-question'
   | 'copy-link'
   | 'open-topic'
@@ -265,6 +274,8 @@ export function blockMenuActions(
   canOpen = false,
   /** Whether a topic here can be archived: by the page's owner, where the serve can do it. */
   canArchive = false,
+  /** Whether another agent can be given a topic here. */
+  canAgent = false,
 ): readonly BlockMenuAction[] {
   const retype = Boolean(block && (RETYPE_TYPES as readonly string[]).includes(block.type));
   if (list === 'turn-into' && block && retype)
@@ -307,6 +318,7 @@ export function blockMenuActions(
     // Its blocks stay, so it is no kind of Delete, which is last.
     return [
       ...actions.filter((action) => action !== 'delete'),
+      ...(canAgent ? (['topic-agent'] as const) : []),
       'topic-off',
       ...(canArchive ? (['topic-archive'] as const) : []),
       'delete',
@@ -784,6 +796,9 @@ export function useBlockEditing(
   openTopic?: (id: string) => void,
   /** Asks whether to archive a topic (#9479); none where that cannot be done. */
   archiveTopic?: (id: string, title: string) => void,
+  pageId?: string,
+  /** Of a topic opened on its own: whether its page has a block now. */
+  pageHas?: (block: string) => boolean,
 ) {
   /** This tab's batches on their way: the page draws them at once and drops each when the page's
    * view shows it (`shownAt`: the view order of its commit), or when it was refused (#6249). A
@@ -999,6 +1014,8 @@ export function useBlockEditing(
   const [turning, setTurning] = useState<string>();
   /** The text block whose earlier texts are open (#8101). */
   const [earlierOf, setEarlierOf] = useState<string>();
+  /** The topic whose agent is being chosen (#9479). */
+  const [agentOf, setAgentOf] = useState<string>();
   const menuRef = useRef(menuAt);
   menuRef.current = menuAt;
   /** The @ the caret is in (#6203): its scalar offset in the block's text, what follows it, and the
@@ -2678,7 +2695,9 @@ export function useBlockEditing(
   const pasteTopics = useCallback(
     (current: BlockTextSync, text: string, blocks: readonly PastedBlock[]): boolean => {
       const tree = treeRef.current;
-      if (guest || tree.parentOf(current.id) !== PAGE_PARENT || !mayChange()) return false;
+      const here =
+        tree.parentOf(current.id) === PAGE_PARENT || blocks.some((one) => isCutTopic(tree, one));
+      if (guest || !here || !mayChange()) return false;
       const made = insertPasted(tree, current.id, blocks, () => crypto.randomUUID());
       const empty = !text && tree.get(current.id)!.type === 'paragraph';
       const ops: BlockOp[] = [
@@ -2699,6 +2718,19 @@ export function useBlockEditing(
       return true;
     },
     [guest, leave, mayChange, over, out, pasteRefused],
+  );
+
+  /** A topic that was cut from the page of this one is not pasted into it: that would leave what was
+   * said in it behind, and only the page itself can bring it back. */
+  const cutHere = useCallback(
+    (blocks: readonly PastedBlock[]): boolean => {
+      const one = blocks.find(
+        ({ topic }) => topic?.cut && topic.from === pageId && pageHas?.(topic.id) === false,
+      );
+      if (one) noticeRef.current(strings.topic.cutHere(one.text.trim()));
+      return !!one;
+    },
+    [pageId, pageHas],
   );
 
   /** Text or HTML pasted into the focused block: blocks when it holds structure, else the editor's
@@ -2725,6 +2757,7 @@ export function useBlockEditing(
         return true;
       }
       if (!result) return false;
+      if (cutHere(result.blocks)) return true;
       if (
         !inTopic &&
         result.blocks.some(({ topic }) => topic) &&
@@ -2735,7 +2768,7 @@ export function useBlockEditing(
       void pasteInto(current, range, pastable(result.blocks.map(flat)), plain);
       return true;
     },
-    [pasteInto, pasteTopics, pastable, inTopic],
+    [cutHere, pasteInto, pasteTopics, pastable, inTopic],
   );
 
   /** The insert menu's choice: the slash paragraph turns into another text type in place, and a
@@ -3644,6 +3677,10 @@ export function useBlockEditing(
         archiveTopic?.(id, treeRef.current.get(id)?.text?.trim() ?? '');
         return;
       }
+      if (action === 'topic-agent') {
+        setAgentOf(id);
+        return;
+      }
       if (action === 'earlier-text') {
         setEarlierOf(id);
         return;
@@ -3705,13 +3742,32 @@ export function useBlockEditing(
     [archiveTopic, canCopyBlockLink, copyBlockLink, deleteIds, gesture, openTopic, undoLine],
   );
 
-  /** A drop from the handle: `id` goes to `index` among `parent`'s children. */
-  const move = useCallback(
-    (id: string, parent: string, index: number) => {
-      gesture(moveBlock(treeRef.current, id, parent, index));
-      setSelection(selectBlock(id));
+  /** Another agent for the topic, or the page's Owner with none. */
+  const chooseAgent = useCallback(
+    (owner?: { id: string; name: string }) => {
+      if (agentOf === undefined || !treeRef.current.visible(agentOf)) return;
+      const { id, name } = owner ?? {};
+      const change = owner
+        ? { set: { owner: { id, name } }, unset: [] }
+        : { set: {}, unset: ['owner'] };
+      if (gesture([{ op: 'props', id: agentOf, ...change }]))
+        undoLine({ count: 0, done: strings.topic.agentChanged, about: agentOf });
     },
-    [gesture],
+    [agentOf, gesture, undoLine],
+  );
+  const closeAgent = useCallback(() => setAgentOf(undefined), []);
+
+  /** A drop from the handle. A topic put into another one stays, and a line there leads to it. */
+  const move = useCallback(
+    (id: string, target: DropTarget) => {
+      const ops = dropBlock(treeRef.current, id, target, () => crypto.randomUUID());
+      const done = gesture(ops);
+      const put = target.link ? ops[0]!.id : id;
+      if (done || !target.link) setSelection(selectBlock(put));
+      if (done && target.link)
+        undoLine({ count: 0, done: strings.topic.linked, about: ops[0]!.id });
+    },
+    [gesture, undoLine],
   );
 
   /** Leave editing before the focused block starts taking selection and menu keys. */
@@ -3775,6 +3831,7 @@ export function useBlockEditing(
         const result = pasted('paragraph', event.clipboardData.getData('text/html'), plain);
         const blocks = result?.blocks ?? [{ type: 'paragraph' as const, text: plain, marks: [] }];
         if (!result && !plain) return false;
+        if (cutHere(blocks)) return true;
         if (blocks.some(({ text }) => byteLength(text) > BLOCK_TEXT_BYTES)) {
           noticeRef.current(blockWords.blockEdit.pasteTooLong(BLOCK_TEXT_BYTES / 1024));
           return true;
@@ -3825,7 +3882,7 @@ export function useBlockEditing(
         if (kept) noticeRef.current(kept);
         return true;
       }
-      const copy = copiedBlocks(tree, cut?.take ?? ids, !!cut);
+      const copy = copiedBlocks(tree, cut?.take ?? ids, cut && (pageId ?? ''));
       event.clipboardData.setData('text/plain', copy.text);
       event.clipboardData.setData('text/html', copy.html);
       if (cut) {
@@ -3845,6 +3902,8 @@ export function useBlockEditing(
       pasteRefused,
       over,
       inTopic,
+      cutHere,
+      pageId,
     ],
   );
   const openBlockMenu = useCallback(
@@ -3987,6 +4046,7 @@ export function useBlockEditing(
                 mayBeTopic(treeRef.current, menuOn.id, inTopic),
                 !!openTopic,
                 !!archiveTopic,
+                !!agentSource,
               ),
               menuOn.active,
               event.key,
@@ -4131,6 +4191,7 @@ export function useBlockEditing(
       inTopic,
       openTopic,
       archiveTopic,
+      agentSource,
       blockMenu,
       selection,
       replay,
@@ -4264,6 +4325,9 @@ export function useBlockEditing(
     turnedIntoQuestion,
     earlierOf,
     closeEarlier,
+    agentOf,
+    chooseAgent,
+    closeAgent,
     restoreBlock,
     questionEdit,
     typed,

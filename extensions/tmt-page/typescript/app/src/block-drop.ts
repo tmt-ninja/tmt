@@ -17,6 +17,8 @@ export interface DropTarget {
   readonly into?: string;
   /** The block the accent line is drawn above, or below the last one when it is absent. */
   readonly lineBefore?: string;
+  /** The block stays where it is, and a link to it goes here: a topic holds no topic (#9479). */
+  readonly link?: true;
 }
 
 /** The share of a card's height, at its top and its bottom, that still drops beside the card;
@@ -29,7 +31,8 @@ const TOPIC_EDGE = 8;
  * The drop target for a pointer at `y` while `dragging` moves (#6005): the drawn sibling run the
  * pointer is over, in the innermost card it is inside. Over a card's middle the block goes into
  * it (at its end, or before the child the pointer is over); near its top or bottom edge it goes
- * beside it. A block never drops into itself, and a card never into a card.
+ * beside it. A block never drops into itself, and a card never into a card. A topic over the middle
+ * half of another one leaves a link there.
  */
 export function dropTarget(
   tree: BlockTree,
@@ -56,6 +59,16 @@ export function dropTarget(
     for (const [index, child] of children.entries()) {
       const at = box.get(child.id)!;
       if (y >= at.bottom) continue;
+      const share = (at.bottom - at.top) * CARD_EDGE;
+      if (
+        moving?.type === 'topic' &&
+        child.id !== dragging &&
+        canTake(child, 'paragraph') &&
+        child.type === 'topic' &&
+        y >= at.top + share &&
+        y < at.bottom - share
+      )
+        return { ...level(child.id), into: child.id, link: true };
       const inside =
         moving !== undefined &&
         canTake(child, moving.type) &&

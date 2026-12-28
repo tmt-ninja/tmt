@@ -25,6 +25,8 @@ import { resendStale, SaveHeld, SaveKept } from './save.js';
 import type { PageBinding } from './transport.js';
 import { type PageFiles, useBlockEditing } from './use-block-editing.js';
 import { LeftBlocks } from './left-blocks.js';
+import { TopicAgentDialog } from './late-dialogs.js';
+import type { TopicAgent } from './topic-agent-dialog.js';
 import { EarlierTextDialog, RemovedBlocksDialog } from './earlier-content.js';
 import { topicCodes } from './topics.js';
 import type { MentionPages } from './mention-pages.js';
@@ -362,6 +364,8 @@ export function LiveStructuredPage({
     binding?.inTopic,
     onOpenTopic,
     onArchiveTopic,
+    pageId,
+    binding?.pageHas,
   );
   const {
     tree,
@@ -388,6 +392,9 @@ export function LiveStructuredPage({
     turnedIntoQuestion,
     earlierOf,
     closeEarlier,
+    agentOf,
+    chooseAgent,
+    closeAgent,
     restoreBlock,
     questionEdit,
     typed,
@@ -586,6 +593,7 @@ export function LiveStructuredPage({
     onFiles?.(panelFiles);
     return () => onFiles?.(undefined);
   }, [onFiles, panelFiles]);
+  const agentTopic = agentOf === undefined ? undefined : tree.get(agentOf);
   const earlierBlock = earlierOf === undefined ? undefined : tree.get(earlierOf);
   const page = (
     <StructuredPage
@@ -684,6 +692,7 @@ export function LiveStructuredPage({
       blockPageHref={blockPageHref}
       canCopyBlockLink={canCopyBlockLink}
       canArchiveTopic={!!onArchiveTopic}
+      canChangeAgent={!!ask}
       hasEarlier={!!earlier}
       mention={mention}
       onPickMention={pickMention}
@@ -700,6 +709,18 @@ export function LiveStructuredPage({
       <LeftBlocks pageId={pageId} blocks={blockEditing} editable={editable} locked={lockedBlocks} />
       {earlier && earlierBlock && (
         <EarlierTextDialog block={earlierBlock} source={earlier} onClose={closeEarlier} />
+      )}
+      {ask && write && agentTopic && !agentTopic.deleted && (
+        <TopicAgentDialog
+          title={agentTopic.text?.trim() ?? ''}
+          now={agentTopic.props.owner as TopicAgent | undefined}
+          pageOwner={creator}
+          agents={async () =>
+            (await ask.destinations()).map((to) => ({ id: to.agent, name: to.agentName }))
+          }
+          onChoose={chooseAgent}
+          onClose={closeAgent}
+        />
       )}
       {earlier && removedOpen && (
         <RemovedBlocksDialog

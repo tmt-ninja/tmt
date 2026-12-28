@@ -4,7 +4,7 @@ import type { BlockEntry } from './blocks.js';
 import { SaveRefused } from './save.js';
 import { text } from './strings.js';
 import type { BlocksWrite, DocumentFiles } from './document-files.js';
-import { topicOfChat, type ThreadView } from './thread-records.js';
+import { threadBlock, topicOfChat, type ThreadView } from './thread-records.js';
 import type { ThreadBinding } from './thread-store.js';
 import { topicCode } from './topics.js';
 import type { BlocksGuard, PageBinding, PageSnapshot, PageView } from './transport.js';
@@ -76,12 +76,10 @@ export function aloneView(view: PageView, id: string): PageView | undefined {
   if (!blocks) return undefined;
   const topic = view.blocks![id]!;
   const threads = view.threads
-    ?.filter(
-      ({ anchor }) =>
-        anchor !== null &&
-        'block' in anchor &&
-        (anchor.block === id || Object.hasOwn(blocks, anchor.block)),
-    )
+    ?.filter((thread) => {
+      const block = threadBlock(thread);
+      return block !== undefined && (block === id || Object.hasOwn(blocks, block));
+    })
     .map((thread) => (topicOfChat(thread) === id ? asChat(thread) : thread));
   const shown = new Set(threads?.map(({ threadId }) => threadId));
   return {
@@ -167,6 +165,7 @@ export function aloneBinding(
         ]);
       }),
     inTopic: true,
+    pageHas: (block) => !!at(block) && at(block)!.deleted === undefined,
     earlier: binding.earlier && {
       texts: (block) => binding.earlier!.texts(block),
       removed,

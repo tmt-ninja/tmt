@@ -169,6 +169,11 @@ export const TopicArchiving = late(
   () => true,
   (props) => props.onClose(),
 );
+export const TopicAgentDialog = late(
+  (dialogs) => dialogs.TopicAgentDialog,
+  () => true,
+  (props) => props.onClose(),
+);
 
 /** The list of archived topics. What reads it is in the same chunk, so there is a list only after
  * that has loaded; without it, the read has failed. */

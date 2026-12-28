@@ -683,6 +683,8 @@ declare global {
     refuseBatch(
       kind: 'stale' | 'unavailable' | 'missing' | 'invalid' | 'unknown',
       times?: number,
+      /** While the serve is held, this refusal waits as its other answers do. */
+      waits?: boolean,
     ): void;
     /** The answer comments this page recorded, in order. */
     answers(): { body: string; questionId?: string }[];
@@ -903,20 +905,22 @@ export function mount(
     publish(blocks.map((block) => (block.id === id ? { ...block, text } : block)));
   window.sent = [];
   window.attempts = [];
-  const refusals: (() => Error)[] = [];
-  window.refuseBatch = (kind, times = 1) => {
+  const refusals: { waits: boolean; error: () => Error }[] = [];
+  window.refuseBatch = (kind, times = 1, waits = false) => {
     for (let i = 0; i < times; i++)
-      refusals.push(() =>
-        kind === 'stale'
-          ? new SaveRefused('COLAB_STALE_BASE', 'Page changed since the editing base.')
-          : kind === 'unavailable'
-            ? new SaveRefused('COLAB_UNAVAILABLE', 'Colab could not take the change.')
-            : kind === 'missing'
-              ? new SaveRefused('COLAB_BLOCK_NOT_FOUND', 'That block no longer exists.')
-              : kind === 'invalid'
-                ? new SaveRefused('COLAB_INVALID', 'Invalid page source or input.')
-                : new SaveOutcomeUnknown(crypto.randomUUID()),
-      );
+      refusals.push({
+        waits,
+        error: () =>
+          kind === 'stale'
+            ? new SaveRefused('COLAB_STALE_BASE', 'Page changed since the editing base.')
+            : kind === 'unavailable'
+              ? new SaveRefused('COLAB_UNAVAILABLE', 'Colab could not take the change.')
+              : kind === 'missing'
+                ? new SaveRefused('COLAB_BLOCK_NOT_FOUND', 'That block no longer exists.')
+                : kind === 'invalid'
+                  ? new SaveRefused('COLAB_INVALID', 'Invalid page source or input.')
+                  : new SaveOutcomeUnknown(crypto.randomUUID()),
+      });
   };
   window.opened = [];
   window.recipientChosen = [];
@@ -1424,14 +1428,14 @@ export function mount(
         for (const listener of descriptorListeners) listener(descriptors);
       }
       window.attempts.push(ops);
+      const later = (commit: () => void, waits = true) =>
+        setTimeout(() => (holding && waits ? held.push(commit) : commit()), SERVE_MS);
       const refusal = stored?.length ? undefined : refusals.shift();
       if (refusal) {
-        setTimeout(() => reject(refusal()), SERVE_MS);
+        later(() => reject(refusal.error()), refusal.waits);
         return;
       }
       window.sent.push(...ops);
-      const later = (commit: () => void) =>
-        setTimeout(() => (holding ? held.push(commit) : commit()), SERVE_MS);
       later(() => {
         if (refuseFirst) {
           refuseFirst = false;

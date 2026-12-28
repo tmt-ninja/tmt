@@ -14,6 +14,7 @@ import {
   tableColumns,
   TEXT_TYPES,
 } from './block-model.js';
+import type { DropTarget } from './block-drop.js';
 import type { BlockTree } from './block-tree.js';
 import { isTopic } from './topics.js';
 import type { PastedBlock } from './block-paste.js';
@@ -94,6 +95,36 @@ export function moveBlock(tree: BlockTree, id: string, parent: Parent, index: nu
   const target = from === parent && index > current ? index - 1 : index;
   if (from === parent && target === current) return [];
   return [{ op: 'move', id, parent, after: afterAt(tree, parent, target, id) }];
+}
+
+/** A line that leads to `topic`, put where the topic itself cannot go: into another one (#9479). */
+export function topicLink(
+  topic: BlockRecord,
+  parent: Parent,
+  after: string | null,
+  newId: string,
+): BlockOp[] {
+  const text = (topic.text ?? '').replace(/\s+/g, ' ').trim() || 'Topic';
+  return [
+    { op: 'insert', id: newId, type: 'paragraph', parent, after, text },
+    {
+      op: 'text',
+      id: newId,
+      format: { from: 0, to: [...text].length, mark: 'block', value: topic.id },
+    },
+  ];
+}
+
+/** A drop from the handle, where `dropTarget` put it: the block goes there, or a link to it. */
+export function dropBlock(
+  tree: BlockTree,
+  id: string,
+  target: DropTarget,
+  newId: () => string,
+): BlockOp[] {
+  return target.link
+    ? topicLink(tree.get(id)!, target.parent, afterAt(tree, target.parent, target.index), newId())
+    : moveBlock(tree, id, target.parent, target.index);
 }
 
 /** ⌥⇧↑ / ⌥⇧↓ move the selection, and the menu moves its one block. The IDs are in reading

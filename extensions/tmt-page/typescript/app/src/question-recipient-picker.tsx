@@ -18,6 +18,7 @@ const FOLLOWS = '';
 export function QuestionRecipientPicker({
   question,
   ownerName,
+  topicAgent,
   agents,
   directory,
   hasDirectory,
@@ -29,6 +30,8 @@ export function QuestionRecipientPicker({
 }: {
   question: RegisteredQuestion;
   ownerName?: string;
+  /** The agent of the topic that the question is in, which is asked in place of the page's owner. */
+  topicAgent?: string;
   agents: readonly RecipientAgent[];
   directory: AgentDirectory;
   /** An Ask binding to read the directory from exists; without one nothing can be offered. */
@@ -43,7 +46,7 @@ export function QuestionRecipientPicker({
 }) {
   const [open, setOpen] = useState(false);
   const own = currentRecipient(question);
-  const follows = t.recipientFollows(ownerName);
+  const follows = topicAgent ? t.recipientFollowsTopic(topicAgent) : t.recipientFollows(ownerName);
   const name = own === null ? follows : (question.agent?.name ?? own);
   const options = [
     { value: FOLLOWS, label: follows },

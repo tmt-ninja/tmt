@@ -220,6 +220,8 @@ export interface PageBinding {
   ): Promise<BlocksOutcome>;
   /** The page is one topic of a page, opened on its own (`topic-alone.ts`). */
   readonly inTopic?: boolean;
+  /** Whether its page has this block now, also outside the topic. */
+  pageHas?(block: string): boolean;
   /** Those of the page's drafts that are of this topic's blocks; the others wait on the page. */
   topicDrafts?(drafts: readonly BlockDraft[]): Promise<BlockDraft[]>;
   /** Metadata writes belong only to the authenticated owner device, independently of Work. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { topicCodes, topicDigits, topicMembers } from '../src/topics.js';
+import { topicCodes, topicDigits, topicMembers, topicOwner } from '../src/topics.js';
 import type { BlockRecord } from '../src/block-model.js';
 import { outlineHeadings } from '../src/section-view.js';
 import { BlockTree } from '../src/block-tree.js';
@@ -127,4 +127,23 @@ it('keeps an assigned short topic code when a new heading shares its prefix', ()
       [second, 'T-ABCD2'],
     ]),
   );
+});
+
+it('the agent of a topic is that of all it holds, however deep (#9479)', () => {
+  const owner = { id: 'agent', name: 'gui' };
+  const block = (type: string, parent: string, props = {}) => ({ type, parent, props });
+  const page: Record<string, ReturnType<typeof block>> = {
+    own: block('topic', 'root', { owner }),
+    card: block('card', 'own'),
+    deep: block('question', 'card'),
+    plain: block('topic', 'root'),
+    inPlain: block('paragraph', 'plain'),
+    outside: block('paragraph', 'root'),
+    ringA: block('card', 'ringB'),
+    ringB: block('card', 'ringA'),
+  };
+  const asked = (id?: string) => topicOwner((at) => page[at], id);
+  expect(['own', 'card', 'deep'].map(asked)).toEqual([owner, owner, owner]);
+  for (const id of ['plain', 'inPlain', 'outside', 'ringA', 'nobody', undefined])
+    expect(asked(id)).toBeUndefined();
 });

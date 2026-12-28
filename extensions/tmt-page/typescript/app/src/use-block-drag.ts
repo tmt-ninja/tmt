@@ -23,7 +23,7 @@ export interface Drag {
 export function useBlockDrag(
   tree: BlockTree,
   root: () => HTMLElement | null,
-  onDrop: (id: string, parent: string, index: number) => void,
+  onDrop: (id: string, target: DropTarget) => void,
 ) {
   const [drag, setDrag] = useState<Drag>();
   const press = useRef<{ id: string; y: number; moved: boolean } | undefined>(undefined);
@@ -65,8 +65,7 @@ export function useBlockDrag(
       if (!at) return;
       dragged.current = at.moved;
       if (at.moved) {
-        const target = dropTarget(treeRef.current, boxes(), event.pageY, at.id);
-        dropRef.current(at.id, target.parent, target.index);
+        dropRef.current(at.id, dropTarget(treeRef.current, boxes(), event.pageY, at.id));
       }
       end();
     };

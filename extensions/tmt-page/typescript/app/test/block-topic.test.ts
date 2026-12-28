@@ -21,6 +21,7 @@ import {
   leaveTopic,
   madeAgain,
   markTopic,
+  dropBlock,
   moveBlock,
   newTopics,
   nudgeBlocks,
@@ -165,7 +166,9 @@ describe('moving over the border of a topic', () => {
     expect(at(3985, 'above')).toEqual(['T', 3]);
     expect(at(3996, 'above')).toEqual([PAGE_PARENT, 2]);
     // A topic goes into no topic, and nothing into an archived one.
-    expect(at(1000, 'S')[0]).toBe(PAGE_PARENT);
+    expect(at(500, 'S')[0]).toBe(PAGE_PARENT);
+    expect(at(3500, 'S')[0]).toBe(PAGE_PARENT);
+    expect(at(1100, 'below')).toEqual(['T', 2]);
     expect(at(4110, 'above')[0]).toBe(PAGE_PARENT);
     expect(() => moveBlock(tree, 'S', 'T', 0)).toThrow('A topic cannot hold a topic.');
     expect(() => moveBlock(tree, 'above', 'Old', 0)).toThrow('That topic is archived.');
@@ -261,7 +264,7 @@ describe('a topic on the clipboard', () => {
     block('pic', 'cc', 'T', { type: 'image', text: undefined, props: {} }),
   ];
   const clip = (tree: BlockTree, chosen: readonly string[], cut = false) => {
-    const { html, text } = copiedBlocks(tree, chosen, cut);
+    const { html, text } = copiedBlocks(tree, chosen, cut ? 'plan' : undefined);
     return pasted('paragraph', html, text)!.blocks;
   };
   const newIds = () => {
@@ -299,6 +302,12 @@ describe('a topic on the clipboard', () => {
       now = applyOps(now, history.undo(new BlockTree(now))!);
       expect(drawn(now)).toEqual(expected);
     }
+  });
+  it('cut says from which page', () => {
+    const tree = new BlockTree(page());
+    const [cut, copied] = [true, false].map((cut) => clip(tree, allOf(tree, 'T'), cut)[0]!.topic);
+    expect(cut).toEqual({ id: 'T', cut: true, from: 'plan' });
+    expect(copied).toEqual({ id: 'T', cut: false });
   });
   it('copied is a new topic, and says what the clipboard did not hold', () => {
     const start = pictured();
@@ -348,15 +357,65 @@ describe('a topic on the clipboard', () => {
     expect(back.get('T')).toMatchObject({ deleted: false, props: { code: 'T-1234', owner: 'o' } });
     expect(back.get('one')!.text).toBe('one more');
   });
-  it('cut and pasted in another topic, it says which blocks the clipboard did not hold', () => {
+  it('copied and pasted in another topic, it says which blocks the clipboard did not hold', () => {
     const start = pictured();
     const tree = new BlockTree(start);
-    const blocks = clip(tree, allOf(tree, 'T'), true);
+    const [blocks, cut] = [false, true].map((cut) => clip(tree, allOf(tree, 'T'), cut));
     const without = new BlockTree(applyOps(start, deleteBlocks(tree, allOf(tree, 'T'))));
-    expect(pasteOver(without, ['s1'], blocks, newIds()).left).toBe(1);
-    expect(pasteOver(without, ['end'], blocks, newIds()).left).toBe(0);
+    expect(pasteOver(tree, ['s1'], blocks!, newIds()).left).toBe(1);
+    // A cut one is whole on the page again, so nothing is left behind.
+    expect(pasteOver(without, ['s1'], cut!, newIds()).left).toBe(0);
+    expect(pasteOver(without, ['end'], cut!, newIds()).left).toBe(0);
     // Into a text, where all of it is flat, the count goes along.
-    expect(blocks.map(flat).map(({ topic, left }) => [topic, left])[0]).toEqual([undefined, 1]);
+    expect(blocks!.map(flat).map(({ topic, left }) => [topic, left])[0]).toEqual([undefined, 1]);
+  });
+  it('put into another topic stays where it was, and a link there leads to it', () => {
+    const id = (last: number) => `00000000-0000-4000-8000-00000000000${last}`;
+    const real = page().map((one) => ({
+      ...one,
+      id: one.id === 'T' ? id(1) : one.id,
+      parent: one.parent === 'T' ? id(1) : one.parent,
+    }));
+    const tree = new BlockTree(real);
+    const linked = {
+      type: 'paragraph',
+      text: 'T',
+      marks: [{ from: 0, to: 1, mark: 'block', value: id(1) }],
+    };
+    const target = dropTarget(
+      tree,
+      [
+        { id: id(1), top: 0, bottom: 100 },
+        { id: 'S', top: 100, bottom: 200 },
+        { id: 's1', top: 140, bottom: 180 },
+      ],
+      170,
+      id(1),
+    );
+    expect(target).toMatchObject({ parent: 'S', into: 'S', index: 1, link: true });
+    const dropped = dropBlock(tree, id(1), target, () => id(2));
+    const now = new BlockTree(applyOps(real, dropped));
+    expect(now.children('S').map((one) => one.id)).toEqual(['s1', id(2)]);
+    expect(now.get(id(2))).toMatchObject(linked);
+    expect(drawn([...now.records()]).filter((line) => !line.includes(id(2)))).toEqual(drawn(real));
+
+    const history = new BlockHistory();
+    history.record(tree, dropped);
+    expect(drawn(applyOps([...now.records()], history.undo(now)!))).toEqual(drawn(real));
+
+    const cut = applyOps(real, deleteBlocks(tree, allOf(tree, id(1))));
+    const pastedIn = pasteOver(
+      new BlockTree(cut),
+      ['s1'],
+      clip(tree, allOf(tree, id(1)), true),
+      () => id(3),
+    );
+    const back = new BlockTree(applyOps(cut, pastedIn.ops));
+    expect(back.children('S').map((one) => one.id)).toEqual(['s1', id(3)]);
+    expect(back.get(id(3))).toMatchObject(linked);
+    expect(drawn([...back.records()]).filter((line) => !line.includes(id(3)))).toEqual(drawn(real));
+    history.record(new BlockTree(cut), pastedIn.ops);
+    expect(drawn(applyOps([...back.records()], history.undo(back)!))).toEqual(drawn(cut));
   });
   it('is a heading and its blocks in another topic, and for a part of it', () => {
     const tree = new BlockTree(page());
@@ -442,7 +501,12 @@ it('random gestures lose no block and double none, and undoing all of them gives
           return { id: one.id, top: at * 40, bottom: last * 40 + 30 };
         });
         const target = dropTarget(tree, boxes, roll(flat.length * 40), a);
-        ops = moveBlock(tree, a, target.parent, target.index);
+        ops = dropBlock(tree, a, target, () => id).map((op) =>
+          // A link leads to a real ID, which this page's blocks do not have.
+          op.op === 'text' && 'format' in op
+            ? { ...op, format: { ...op.format, value: crypto.randomUUID() } }
+            : op,
+        ) as BlockOp[];
       }
       if (kind === 'copy' && all.length < 60) {
         let n = 0;

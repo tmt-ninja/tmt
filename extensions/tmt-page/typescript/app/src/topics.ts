@@ -1,4 +1,5 @@
 import type { BlockEntry } from './blocks.js';
+import type { RegisteredAgent } from './question-registry.js';
 
 /** A heading, or another block, as a topic sees it (#7243). */
 export interface TopicItem {
@@ -30,6 +31,22 @@ export function topicMembers(items: readonly TopicItem[]): Map<string, string> {
     if (topic) members.set(item.id, topic);
   }
   return members;
+}
+
+/** The agent that the topic around `id` has of its own (#9479), which its new comments and questions go
+ * to instead of the page's owner; none outside such a topic. */
+export function topicOwner(
+  at: (id: string) => { type: string; props: Record<string, unknown>; parent: string } | undefined,
+  id: string | undefined,
+): RegisteredAgent | undefined {
+  const seen = new Set<string>();
+  while (id !== undefined && !seen.has(id)) {
+    seen.add(id);
+    const block = at(id);
+    if (block?.type === 'topic') return block.props.owner as RegisteredAgent | undefined;
+    id = block?.parent;
+  }
+  return undefined;
 }
 
 /** Whether a block is a topic: a topic block (#9479), or an H2 marked `topic` until it is converted. */

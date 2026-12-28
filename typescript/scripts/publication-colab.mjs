@@ -87,6 +87,7 @@ export const SPEC_HOLDS = {
   'acceptance/titles.spec.ts': withRemote,
   'acceptance/topic-alone.spec.ts': withCore, // topic and page turns reach only their own agent
   'acceptance/topic-archive.spec.ts': withRemote,
+  'acceptance/topic-link.spec.ts': withRemote,
   'acceptance/topic-undo.spec.ts': withRemote,
   'acceptance/typing-busy.spec.ts': colabOnly,
   'acceptance/undo-slow-line.spec.ts': withRemote,
