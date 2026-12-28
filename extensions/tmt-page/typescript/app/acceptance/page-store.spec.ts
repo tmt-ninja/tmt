@@ -643,3 +643,115 @@ test('a person brings back what an agent replaced and deleted', async () => {
     expect(stored()).toEqual(['Open it for all.']);
   });
 });
+
+for(const mode of ['twins','cell','refused'] as const)
+test('QA428 closed offline '+mode, async()=>{
+  test.setTimeout(120000);
+  await withWorld(async world=>{
+    const door=await startDoor(world,await freePort());
+    const {context}=await pairBrowser(world,'offline-'+mode);
+    const cli=(...args:string[])=>JSON.parse(run(world,world.binaries.colab,[...args,'--json']));
+    const {pageId,path}=cli('create','--title','Offline','--structured','--no-open');
+    const url=new URL(path,door.address+'/').href;
+    const id=crypto.randomUUID();
+    const cell=mode==='cell';
+    const ops=cell?[{op:'insert',type:'table',id,parent:'root',props:{label:'Work',columns:[{id:'task',name:'Task'},{id:'state',name:'State'}]}},{op:'table',id,action:'add-row',row:crypto.randomUUID(),cells:{task:'Review',state:'Plan'}}]:[{op:'insert',type:'paragraph',parent:'root',id,text:'Plan'}];
+    run(world,world.binaries.colab,['block','batch',pageId,'--file','-','--json'],JSON.stringify(ops));
+    const read=()=>{const b=cli('block','ls',pageId).blocks;return cell?b.find((x:any)=>x.type==='row').cells.state.s:b[0].text.s};
+    const target=(p:Page)=>cell?p.locator('tbody tr td').first():p.locator('[data-block-id="'+id+'"]').first();
+    const tokens=mode==='twins'?['-ALPHA','-BRAVO']:['-KEPT'];
+    const pages=await Promise.all(tokens.map(async()=>{
+      const p=await context.newPage();
+      await p.goto(url);
+      await expect(target(p)).toContainText('Plan');
+      await p.evaluate(()=>window.addEventListener('colab:block-draft-durable',()=>document.documentElement.dataset.durable='yes'));
+      return p;
+    }));
+    await restartColab(world,door,async()=>{
+      await Promise.all(pages.map(async(p,i)=>{
+        await expectReconnecting(p);
+        await target(p).click();
+        await p.keyboard.press(textEnd);
+        await p.keyboard.insertText(tokens[i]!);
+        await expect(target(p)).toContainText('Plan'+tokens[i]);
+        await expect(p.locator('html')).toHaveAttribute('data-durable','yes');
+        if(mode==='refused'){
+          await p.evaluate(()=>{
+            IDBObjectStore.prototype.put=IDBObjectStore.prototype.add=()=>{document.documentElement.dataset.refused='yes';throw new DOMException('full','QuotaExceededError')};
+          });
+          await p.keyboard.insertText('-REFUSED');
+          await expect(target(p)).toContainText('Plan-KEPT-REFUSED');
+          await expect(p.locator('html')).toHaveAttribute('data-refused','yes');
+        }
+      }));
+      await Promise.all(pages.map(p=>p.close()));
+    });
+    expect(read()).toBe('Plan');
+    const reopened=await context.newPage();
+    await reopened.goto(url);
+    const notice=reopened.getByRole('status').filter({hasText:'Your unsaved text was restored'});
+    await expect(notice).toHaveCount(tokens.length,{timeout:15000});
+    await reopened.screenshot({path:process.env.RUNNER_TEMP+'/qa428-'+mode+'.png'});
+    for(const token of tokens)await expect(notice.filter({hasText:'Plan'+token})).toHaveCount(1);
+    expect(read()).toBe('Plan');
+    for(const token of tokens)await notice.filter({hasText:'Plan'+token}).getByRole('button',{name:'Keep and continue'}).click();
+    await expect.poll(read,{timeout:15000}).toMatch(mode==='twins'?/^Plan(-ALPHA-BRAVO|-BRAVO-ALPHA)$/:/^Plan-KEPT$/);
+    const saved=read();
+    await reopened.reload();
+    await expect(target(reopened)).toContainText(saved);
+    await expect(notice).toHaveCount(0);
+    expect(read()).toBe(saved);
+  });
+});
+
+test('QA428 immediate 320 keys plus restart and reload',async()=>{
+  test.setTimeout(150000);
+  await withWorld(async world=>{
+    const door=await startDoor(world,await freePort());
+    const {context}=await pairBrowser(world,'long-slow');
+    const cli=(...args:string[])=>JSON.parse(run(world,world.binaries.colab,[...args,'--json']));
+    const {pageId,path}=cli('create','--title','Long','--structured','--no-open');
+    const [id]=cli('block','insert',pageId,'--type','paragraph','--text','BASE').blockIds;
+    const stored=()=>cli('block','ls',pageId).blocks.map((b:any)=>b.text.s);
+    const p=await context.newPage();
+    await slowLine(p,/\/sync/,500);
+    await p.addInitScript(()=>{
+      window.addEventListener('colab:block-drafts-offered',()=>document.documentElement.dataset.checked='yes');
+      new MutationObserver(()=>{if(document.body?.innerText.includes('Your unsaved text was restored'))document.documentElement.dataset.falseOffer='yes'}).observe(document,{subtree:true,childList:true,characterData:true});
+    });
+    await p.goto(new URL(path,door.address+'/').href,{waitUntil:'domcontentloaded'});
+    const b=p.locator('[data-block-id="'+id+'"]').first();
+    await b.click();
+    await p.keyboard.press(textEnd);
+    await p.keyboard.type('tail');
+    await p.keyboard.press('Home');
+    const runText='abcdefghij'.repeat(32);
+    await p.keyboard.type(runText);
+    let value=runText+'BASEtail';
+    await expect(b.locator('[contenteditable=true]')).toHaveText(value);
+    await expect.poll(stored,{timeout:30000}).toEqual([value]);
+    await restartColab(world,door,async()=>{
+      await expectReconnecting(p);
+      for(let i=0;i<8;i++){
+        await p.keyboard.press('Control+Home');
+        await p.keyboard.type('L'+i);
+        await p.keyboard.press('Control+End');
+        await p.keyboard.type('R'+i);
+        value='L'+i+value+'R'+i;
+      }
+      await expect(b.locator('[contenteditable=true]')).toHaveText(value);
+    });
+    await expect.poll(stored,{timeout:40000}).toEqual([value]);
+    await p.keyboard.press('Control+End');
+    await p.keyboard.type('END');
+    value+='END';
+    await expect.poll(stored,{timeout:30000}).toEqual([value]);
+    await expect(p.locator('html')).not.toHaveAttribute('data-false-offer','yes');
+    await p.reload();
+    await expect(p.locator('html')).toHaveAttribute('data-checked','yes',{timeout:15000});
+    await expect(b).toHaveText(value);
+    await expect(p.locator('html')).not.toHaveAttribute('data-false-offer','yes');
+    await p.screenshot({path:process.env.RUNNER_TEMP+'/qa428-long.png'});
+    expect(stored()).toEqual([value]);
+  },undefined,{pageStore:true});
+});
