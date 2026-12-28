@@ -2,6 +2,7 @@ import { pageAction } from '../test/page-actions.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { text } from '../src/strings.js';
 import { capturePath } from './captures.js';
+import { finishRead, holdRead } from '../test/attachment-page.js';
 
 /**
  * A Source save in flight fences its controls without changing how they look (gui-style.md,
@@ -116,6 +117,32 @@ async function savingWithAFile(page: Page) {
   await open(page, 'Files');
   return panel;
 }
+for (const lost of ['taken away', 'unreadable'] as const)
+  test(`a file that is ${lost} while a Source save runs ends the whole Add`, async ({ page }) => {
+    const panel = await savingWithAFile(page);
+    await holdRead(page, 'late.txt');
+    const chooser = page.waitForEvent('filechooser');
+    await panel.getByLabel(text.filesChoose, { exact: true }).click();
+    await (await chooser).setFiles([note('ready.txt'), note('late.txt')]);
+    const chips = panel.getByTestId('attachment-chip');
+    const add = panel.getByRole('button', { name: text.filesAdd, exact: true });
+    const sent = async () =>
+      (await actions(page)).filter((value) => /^(attach:upload|files:)/.test(value));
+    const before = await sent();
+    await add.click();
+    await expect(add).toHaveAttribute('aria-busy', 'true');
+    if (lost === 'taken away')
+      await panel.getByRole('button', { name: 'Remove staged file late.txt' }).click();
+    else await finishRead(page, false);
+    await expect(panel.getByText(text.filesBlocked.unread)).toBeVisible();
+    await expect(chips).toHaveCount(1);
+    await run(page, 'releaseEdit', { fail: false });
+    expect(await sent()).toEqual(before);
+    await expect(chips).toContainText('ready.txt');
+    // This Add waits for the same save, so one that had gone on would be here twice.
+    await add.click();
+    await expect.poll(sent).toEqual([...before, 'attach:upload:ready.txt', 'files:add:ready.txt']);
+  });
 async function attachSecond(page: Page, panel: Locator) {
   const chooser = page.waitForEvent('filechooser');
   await panel.getByLabel(text.filesChoose, { exact: true }).click();

@@ -430,6 +430,12 @@ function FilesUpload({
     }
     setAdding(true);
     try {
+      // The files of this press, all or none: one that is lost here is not missed later, when the
+      // save or the connection is there.
+      if (!(await draft.whole())) {
+        setError(text.filesBlocked.unread);
+        return;
+      }
       // A save in flight lands first; if it fails, nothing is added and the chips stay staged.
       if (!(await afterSave())) {
         setError(text.filesBlocked.source);
