@@ -28,7 +28,11 @@ type observation struct {
 
 type activityCache struct {
 	// The list fold publishes an immutable snapshot under mu.
-	pages   map[string]pageDisplay
+	pages map[string]pageDisplay
+	// reading is held by the one list that reads pages. It keeps in failed the
+	// revision of a page that could not be read, so that the others go first.
+	reading sync.Mutex
+	failed  map[string]string
 	topics  map[string]pageTopics
 	refresh sync.Mutex
 	mu      sync.Mutex

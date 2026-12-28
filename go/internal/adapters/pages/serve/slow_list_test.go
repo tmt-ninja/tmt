@@ -1,0 +1,93 @@
+package serve
+
+import (
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// On a computer so slow that no page is read within a list's time, every list
+// still gets one page further, whoever waits for it, and a page that cannot be
+// read does not keep the others back (#9767).
+func TestASlowListGetsFurtherEachTime(t *testing.T) {
+	f := start(t)
+	f.register(t, 4)
+	pages := []string{id(20), id(21), id(22), id(23)}
+	for n, page := range pages {
+		f.htmlPage(t, page, doneTask, object{})
+		f.lastActivity(t, page, 1000+n)
+	}
+	broken := pages[3] // the list begins with the newest
+	f.sql(t, "DELETE FROM epoch_secrets WHERE page=?", broken)
+	f.activity.mu.Lock()
+	clear(f.activity.pages)
+	f.activity.mu.Unlock()
+	f.listWithin = time.Nanosecond
+	known := func() (n int) {
+		f.activity.mu.Lock()
+		defer f.activity.mu.Unlock()
+		for _, page := range pages {
+			if _, ok := f.activity.pages[page]; ok {
+				n++
+			}
+		}
+		return n
+	}
+	catalog, err := f.Catalog(t.Context())
+	must(t, err)
+	order := []int{}
+	for want := range pages { // the first list meets the broken page
+		order = order[:0]
+		for i, row := range catalog.Pages {
+			if row.ID == broken {
+				order = append([]int{i}, order...)
+			} else if row.ID != id(1) {
+				order = append(order, i)
+			}
+		}
+		// The caller is gone before the page is read.
+		gone, cancel := context.WithCancel(t.Context())
+		cancel()
+		f.readDisplays(gone, catalog, order, map[string]pageDisplay{})
+		if got := known(); got != want {
+			t.Fatalf("list %d: %d pages are known", want+1, got)
+		}
+	}
+	// While another list reads, this one answers with what is there.
+	f.activity.reading.Lock()
+	list, err := f.listed(t.Context(), "")
+	f.activity.reading.Unlock()
+	must(t, err)
+	shown := 0
+	for _, row := range list.Pages {
+		if len(row.Summary) > 0 && row.ID != id(1) {
+			shown++
+		}
+	}
+	if shown != len(pages)-1 {
+		t.Fatalf("the list shows %d pages", shown)
+	}
+}
+
+// Without a serve nothing is late. A serve that takes the request and does not
+// answer is.
+func TestServedWorkSaysThatTheServeIsLate(t *testing.T) {
+	root, err := os.MkdirTemp("", "tmt")
+	must(t, err)
+	t.Cleanup(func() { os.RemoveAll(root) })
+	dir := filepath.Join(root, "colab")
+	must(t, os.Mkdir(dir, 0700))
+	if got, late := ServedWork(t.Context(), root); len(got) != 0 || late {
+		t.Fatalf("without a serve: %v %v", got, late)
+	}
+	silent, err := net.Listen("unix", filepath.Join(dir, "door.sock"))
+	must(t, err)
+	defer silent.Close()
+	must(t, os.Chmod(filepath.Join(dir, "door.sock"), 0600))
+	if got, late := ServedWork(t.Context(), root); len(got) != 0 || !late {
+		t.Fatalf("beside a silent serve: %v %v", got, late)
+	}
+}

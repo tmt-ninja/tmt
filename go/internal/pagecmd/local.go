@@ -707,8 +707,9 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 	days := expiryDays(settings)
 	cutoff := time.Now().UnixMilli() + 7*dayMS
 	var served map[[2]string]serve.WorkFields
+	var late bool
 	if work {
-		served = serve.ServedWork(ctx, c.root)
+		served, late = serve.ServedWork(ctx, c.root)
 	}
 	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
 		type pending struct {
@@ -772,8 +773,9 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 			*spacestore.Catalog
 			Pages       []listedPage `json:"pages"`
 			Unavailable *[]string    `json:"stateUnavailable,omitempty"`
+			ServeLate   bool         `json:"serveLate,omitempty"`
 			serve.ProjectOrders
-		}{Catalog: catalog, Pages: []listedPage{}}
+		}{Catalog: catalog, Pages: []listedPage{}, ServeLate: late}
 		facts := map[string]serve.OrderFacts{}
 		unavailable := []string{}
 		if state != "" {
