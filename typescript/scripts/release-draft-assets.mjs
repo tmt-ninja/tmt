@@ -369,9 +369,10 @@ export function readHold({ api, tag, download }) {
 
 /**
  * Drops the accounts that no caller reads, about 60% of the listing, before the output is buffered.
- * A page that is no list passes unchanged, so that the reader refuses it.
+ * A page that is no list becomes `{}`, which the reader refuses. Unchanged, the string "[]" would
+ * read as an empty list, because gh prints a string without its quotes.
  */
-const LEAN_PAGE = 'if type == "array" then map(del(.author, .assets[]?.uploader)) else . end';
+const LEAN_PAGE = 'if type == "array" then map(del(.author, .assets[]?.uploader)) else {} end';
 
 /** `gh api --paginate --jq` prints each page as one line. No output or a cut last line is refused. */
 function releasePages(output) {

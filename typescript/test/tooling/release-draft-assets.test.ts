@@ -790,7 +790,7 @@ describe('ghApi', () => {
     'api',
     '--paginate',
     '--jq',
-    'if type == "array" then map(del(.author, .assets[]?.uploader)) else . end',
+    'if type == "array" then map(del(.author, .assets[]?.uploader)) else {} end',
     'repos/wkh237/tmt/releases',
   ];
   /** One line per page, as `gh api --paginate --jq` prints them. */
@@ -921,7 +921,7 @@ describe('ghApi', () => {
     ['no output', '', 'The release listing is cut off.'],
     ['a last page without its line end', '[]\n[]', 'The release listing is cut off.'],
     ['a cut page', '[]\n[{"id":1', 'The release listing is cut off.'],
-    ['an empty line, which gh prints for null', '\n', 'Unexpected end of JSON input'],
+    ['an empty line', '\n', 'Unexpected end of JSON input'],
   ])('refuses %s after three attempts', (_name, stdout, reason) => {
     const { seen, spawn } = runner(stdout);
     const writer = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
@@ -1248,13 +1248,24 @@ server.listen(0, '127.0.0.1', () => parentPort.postMessage(server.address().port
   // Joined output could turn these pages into no release or into one without a tag.
   it.each([
     ['', `${refused}unexpected end of JSON`],
-    ['null', 'Unexpected end of JSON input'],
-    ...['{"message":"ok"}', '{}', '{"a":{}}', '7'].map((body) => [
-      body,
-      'A page of the release listing is no list.',
-    ]),
+    ...[
+      'null',
+      '{"message":"ok"}',
+      '{}',
+      '{"a":{}}',
+      '7',
+      // jq prints a string without its quotes, so these would read as lists if the filter kept them.
+      JSON.stringify('[]'),
+      JSON.stringify('[{"id":9}]'),
+    ].map((body) => [body, 'A page of the release listing is no list.']),
   ])('refuses the page %j, which is no list', (body, reason) => {
-    for (const captured of [[{ body }], [good[0], { body }], [{ body }, good[0]]]) {
+    const failing = { body };
+    for (const captured of [
+      [failing],
+      [failing, good[0]],
+      [good[0], failing, good[1]],
+      [good[0], failing],
+    ]) {
       ask(captured);
       expect(lean).toThrow(reason);
     }
