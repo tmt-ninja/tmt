@@ -731,3 +731,47 @@ test('a drag in the first moment keeps its start and lands where it is let go', 
     });
   });
 });
+
+for (const width of [390, 1440]) test('QA9731 show block '+width, async () => {
+  test.setTimeout(120_000);
+  await withWorld(async world => {
+    const {page,plan}=await twoTabs(world,width,844);
+    const node=page.locator('[data-block-id="'+plan.ids[167]+'"]');
+    const side=page.locator('.tmt-side-panel:visible');
+    const shot=(name:string)=>page.screenshot({path:join(process.env.COLAB_CAPTURE_DIR!,width+'-'+name+'.png'),animations:'disabled'});
+    try {
+      await expect(node).toContainText('Block 167.');
+      await node.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+      if(width===390){
+        await node.click();
+        await node.getByRole('button',{name:'Block actions',exact:true}).click();
+        await page.getByRole('menuitem',{name:'Comment',exact:true}).click();
+      }else{
+        await node.hover();
+        await node.getByRole('button',{name:'Comment on block',exact:true}).click();
+      }
+      const compose=page.getByRole('dialog',{name:'Annotate selection'});
+      await (await annotationInput(compose)).fill('About the far block');
+      await compose.getByRole('button',{name:/^(Send|Comment)$/}).click();
+      await expect(discussionThread(page)).toContainText('About the far block');
+      await backToComments(page).click();
+      await openCard(page,'About the far block');
+      const quote=page.getByRole('button',{name:/^Show in the page: /});
+      await expect(quote).toBeVisible();
+      await expect(side).toHaveCount(1);
+      await page.evaluate(()=>scrollTo({top:0,behavior:'instant'}));
+      await expect(node).not.toBeInViewport();
+      await shot('before');
+      await expect(node).not.toBeInViewport();
+      await quote.click();
+      await expect(side).toHaveCount(width===390?0:1);
+      if(width===1440) await expect(discussionThread(page)).toContainText('About the far block');
+      await expect(node).toBeInViewport();
+      await expect.poll(()=>node.evaluate(el=>{
+        const r=el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      })).toBe(true);
+      await shot('after');
+    } catch(e){await shot('failure');throw e;}
+  });
+});

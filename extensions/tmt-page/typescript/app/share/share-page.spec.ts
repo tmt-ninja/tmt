@@ -587,3 +587,18 @@ for (const ms of [50, 100, 150, 400])
       .toEqual([`Start.${first}`, ...rest, 'More.', '', '']);
     await expect(page.locator('[data-block-id] [contenteditable="true"]')).toHaveText('zeta');
   });
+
+test('QA426 guest slash menu excludes Whiteboard',async({browser})=>{
+ const {edit}=await service.publish();
+ const sam=await visitor(browser,edit.url);
+ await typeAtEnd(sam,INTRO,'');
+ await sam.keyboard.press('Enter');
+ await sam.waitForFunction(()=>document.activeElement instanceof HTMLElement && document.activeElement.isContentEditable && !document.activeElement.innerText.trim());
+ await sam.keyboard.type('/');
+ await expect(sam.getByRole('option',{name:/^Text/}).first()).toBeVisible();
+ await expect(sam.getByRole('option',{name:/^Whiteboard/})).toHaveCount(0);
+ await sam.screenshot({path:process.env.COLAB_CAPTURE_DIR+'/guest-slash.png'});
+ await sam.keyboard.type('board');
+ await expect(sam.getByRole('option',{name:/^Whiteboard/})).toHaveCount(0);
+ await sam.screenshot({path:process.env.COLAB_CAPTURE_DIR+'/guest-board.png'});
+});

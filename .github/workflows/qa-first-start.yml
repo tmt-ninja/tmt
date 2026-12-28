@@ -14,7 +14,7 @@ on:
 
 concurrency:
   group: qa-first-start-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -50,11 +50,11 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install tmux >/dev/null
       - uses: ./.github/actions/setup-tooling
-        if: matrix.case == 'follows'
+        if: (matrix.case == 'follows' || matrix.case == 'page829')
       - uses: ./.github/actions/install-chromium-deps
-        if: matrix.case == 'follows' && runner.os == 'Linux'
+        if: (matrix.case == 'follows' || matrix.case == 'page829') && runner.os == 'Linux'
       - name: Install the browser of the two devices
-        if: matrix.case == 'follows'
+        if: (matrix.case == 'follows' || matrix.case == 'page829')
         working-directory: typescript
         run: |
           echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/browsers" >> "$GITHUB_ENV"
@@ -74,7 +74,7 @@ jobs:
           case "$CASE" in
             first-start) script=first_start.py ;;
             exact|down) script=exact_version.py ;;
-            follows|pinned|own-skill|interrupted) script=page_upgrade.py ;;
+            page829|follows|pinned|own-skill|interrupted) script=page_upgrade.py ;;
             *) script=jobs.py ;;
           esac
           mkdir -p "$RUNNER_TEMP/qa"
@@ -88,3 +88,89 @@ jobs:
           name: qa-${{ matrix.case }}-${{ matrix.os }}
           path: ${{ runner.temp }}/qa/${{ matrix.case }}.log
           retention-days: 14
+      - name: Keep synthetic page and topic views
+        if: always() && matrix.case == 'page829'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa829-views-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/qa829-shots/*.png
+          retention-days: 2
+  published:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        scene: [phone, topics, features, board, guest, projects]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/apt-install/cached
+        with:
+          family: shell
+          packages: tmux zsh
+      - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/install-chromium-deps
+      - working-directory: typescript
+        run: |
+          pnpm --filter @tmt/colab-app... install --frozen-lockfile --ignore-scripts
+          pnpm --filter @tmt/colab-app exec playwright install chromium
+      - uses: ./.github/actions/setup-go-toolchain
+        if: matrix.scene == 'guest'
+        with:
+          go-mod: go/go.mod
+      - name: Build auxiliary share service for private guests
+        if: matrix.scene == 'guest'
+        run: |
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,colabshare -o "$RUNNER_TEMP/share" ./cmd/tmt-page)
+          (cd typescript && pnpm --filter @tmt/colab-app --fail-if-no-match build:bundles)
+      - name: Verify public Linux packages and run isolated worlds
+        working-directory: extensions/tmt-page/typescript/app
+        env:
+          SCENE: ${{ matrix.scene }}
+        run: |
+          set -euo pipefail
+          export TMT_ACCEPTANCE_BIN_DIR="$RUNNER_TEMP/pub" COLAB_CAPTURE_DIR="$RUNNER_TEMP/shots"
+          export COLAB_2185_CAPTURE_DIR="$COLAB_CAPTURE_DIR" COLAB_9479_CAPTURE_DIR="$COLAB_CAPTURE_DIR"
+          mkdir -p "$TMT_ACCEPTANCE_BIN_DIR" "$COLAB_CAPTURE_DIR"
+          fetch() {
+            local file="$2-x86_64-unknown-linux-musl.tar.gz" dir="$RUNNER_TEMP/$3"
+            mkdir "$dir"
+            curl -fsSL --retry 3 "https://github.com/tmt-ninja/tmt/releases/download/$1/$file" -o "$dir/$file"
+            echo "$4  $dir/$file" | sha256sum -c -
+            tar -xzf "$dir/$file" -C "$dir"
+            install -m755 "$(find "$dir" -type f -name "$3" -print -quit)" "$TMT_ACCEPTANCE_BIN_DIR/$3"
+          }
+          fetch v5.0.0-alpha.1002 tmt-cli tmt a673ae2af2269b82c05f8a07ba80c9f266ad916fd9ab412306cf2d61cd3e91b9
+          fetch tmt-remote-v0.1.0-alpha.503 tmt-remote tmt-remote ff30dab89a9ec39156aad215ae4289a14d60313f53a002bd0bc354b3df341144
+          fetch tmt-page-v0.1.0-alpha.829 tmt-page tmt-page 4d283b1e419fad6b2d4a072fa4bce2fd2130bb41a048d2f9c88e3055a20f7f6d
+          export COLAB_9466_CAPTURE_DIR="$COLAB_CAPTURE_DIR"
+          case "$SCENE" in
+            phone) set -- acceptance/return-place.spec.ts acceptance/whiteboard-keep.spec.ts --grep 'QA9731 show block 390|QA416 keep|in sight as it opens at 390' ;;
+            topics) set -- acceptance/topic-link.spec.ts acceptance/topic-archive.spec.ts acceptance/archived-topic.spec.ts acceptance/topic-undo.spec.ts --grep-invert 'on the page store|page store true' ;;
+            features) set -- acceptance/gui-next-page.spec.ts ;;
+            projects) set -- acceptance/projects.spec.ts ;;
+            board) set -- acceptance/whiteboard-look.spec.ts ;;
+            guest)
+              export COLAB_SHARE_BIN="$RUNNER_TEMP/share" COLAB_SHARE_APP="$PWD/dist"
+              python3 - <<'PYTHON'
+          from pathlib import Path
+          import os
+          binary=(Path(os.environ['TMT_ACCEPTANCE_BIN_DIR'])/'tmt-page').read_bytes()
+          assets=list(Path('dist').rglob('*.js'))
+          assert assets
+          missing=[str(f) for f in assets if f.read_bytes() not in binary]
+          print('JS files compared',len(assets),'absent',missing)
+          PYTHON
+              env -u TMUX -u TMUX_PANE node_modules/.bin/playwright test --config playwright.share.config.ts --workers=1 share/share-page.spec.ts share/whole-path.spec.ts --grep 'QA426|QA425'
+              exit 0 ;;
+          esac
+          env -u TMUX -u TMUX_PANE node_modules/.bin/playwright test --config playwright.acceptance.config.ts --project=acceptance --workers=1 "$@"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa829-${{ matrix.scene }}
+          path: ${{ runner.temp }}/shots/**/*.png
+          retention-days: 2

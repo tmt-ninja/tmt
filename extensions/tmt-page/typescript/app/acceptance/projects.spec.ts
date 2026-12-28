@@ -116,6 +116,12 @@ test("a project's prefix, order of work and repository reach the browser", async
     // separator between its number and its time.
     const size = page.viewportSize()!;
     await page.setViewportSize({ width: 390, height: 844 });
+    for(const width of [1440,390]) for(const colorScheme of ['light','dark'] as const){
+      await page.setViewportSize({width,height:844});
+      await page.emulateMedia({colorScheme});
+      await expect.poll(order).toEqual([report,plan]);
+      await page.screenshot({path:process.env.COLAB_CAPTURE_DIR+'/order-'+width+'-'+colorScheme+'.png',animations:'disabled'});
+    }
     const look = await next.evaluate((card) => {
       const at = (node: Element) => node.getBoundingClientRect();
       const pills = at(document.querySelector('.work-home-projects')!);
