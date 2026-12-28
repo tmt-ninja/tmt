@@ -485,7 +485,7 @@ func TestEmbeddedCodexResumeWaitsForFlusher(t *testing.T) {
 	done := make(chan error, 1)
 	err = flusher.Write(ctx, func(ports.StoreTx) error {
 		go func() {
-			ok, err := commitVerifiedHookSession(ctx, store, adoption, true)
+			ok, err := commitVerifiedHookSession(ctx, store, adoption)
 			if err == nil && !ok {
 				err = errors.New("verified resume refused")
 			}

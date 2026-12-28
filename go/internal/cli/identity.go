@@ -72,7 +72,7 @@ func requestStorageFailure(root home.Root, err error, effect string, fallback *o
 	return updateFailure(err, fallback)
 }
 
-// storeOpenFailure says why a store did not open, so that a person knows what to do.
+// storeOpenFailure says why a store did not open or refused a write, so that a person knows what to do.
 // The code and the exit status stay those of the command.
 func storeOpenFailure(err error, fallback *output.Failure) *output.Failure {
 	if _, ok := storage.UpdateProblem(err); ok {
@@ -87,10 +87,14 @@ func storeOpenFailure(err error, fallback *output.Failure) *output.Failure {
 	return &failure
 }
 
-// updateFailure says it when a store did not open because of its version.
+// updateFailure says it when a store did not open because of its version, or
+// refused because another process holds it.
 func updateFailure(err error, fallback *output.Failure) *output.Failure {
 	message, ok := storage.UpdateProblem(err)
 	if !ok {
+		if storage.IsBusy(err) {
+			return storeOpenFailure(err, fallback)
+		}
 		return fallback
 	}
 	failure := *fallback

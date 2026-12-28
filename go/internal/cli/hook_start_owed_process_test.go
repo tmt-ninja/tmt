@@ -293,10 +293,20 @@ func TestAStartWaitsForAnotherWriter(t *testing.T) {
 // #9688: a prompt gave up on another writer after 500 ms, though most of its
 // time was left. No later event repeats it, so the whole turn was shown as
 // idle, and a restart that waits for a turn did not wait.
+//
+// #9751: a prompt whose session is not known yet first writes that session.
+// Pi tells it only at a start.
 func TestAPromptWaitsForAnotherWriter(t *testing.T) {
 	tmt, bin := slowStartTools(t, "claude", "codex", "agy", "pi")
-	for _, tool := range []string{"claude", "codex", "agy", "pi"} {
-		t.Run(tool, func(t *testing.T) {
+	for _, tc := range []struct {
+		tool    string
+		unknown bool
+	}{{"claude", false}, {"codex", false}, {"agy", false}, {"pi", false}, {"claude", true}, {"codex", true}, {"agy", true}} {
+		tool, name := tc.tool, tc.tool
+		if tc.unknown {
+			name += " of an unknown session"
+		}
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newRestartWorld(t, tmt, bin)
 			pane := w.terminal()
@@ -315,6 +325,12 @@ func TestAPromptWaitsForAnotherWriter(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer conn.Close()
+			if tc.unknown {
+				// What a session leaves whose start was not seen.
+				if _, err := conn.ExecContext(t.Context(), "UPDATE bindings SET observed_provider_session_id=NULL, runtime_state='unknown'"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if _, err := conn.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
 				t.Fatal(err)
 			}

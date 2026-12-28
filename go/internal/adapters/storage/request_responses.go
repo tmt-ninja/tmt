@@ -245,7 +245,19 @@ func (s *RequestService) Result(ctx context.Context, id core.RequestID) (core.Re
 }
 
 func (s *RequestService) ResultByPrefix(ctx context.Context, input string) (core.RequestID, core.ResponseLookup, error) {
-	return s.selectResult(ctx, core.RequestID(input), true)
+	id, result, err := s.selectResult(ctx, core.RequestID(input), true)
+	if !IsBusy(err) {
+		return id, result, err
+	}
+	// Another process writes. The answer needs no write: another look cleans up,
+	// and only the statistics miss this one.
+	err = s.transact(ctx, true, func(r records, now uint64) (err error) {
+		if id, err = selectResultID(r, core.RequestID(input), now); err == nil {
+			result, err = lookupResponse(r, id, now)
+		}
+		return err
+	})
+	return id, result, err
 }
 
 func (s *RequestService) selectResult(ctx context.Context, id core.RequestID, explicit bool) (core.RequestID, core.ResponseLookup, error) {

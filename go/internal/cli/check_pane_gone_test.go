@@ -69,7 +69,7 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 		// the name (binding_error.rs binding_failure), and nothing is read
 		// from the pane.
 		{name: "pane absent, write refused", lifetime: core.LifetimeTemporary, writeFails: true,
-			code: "RECONCILIATION_FAILED", message: "Could not update identity state.", status: 1, present: true, bound: true},
+			code: "RECONCILIATION_FAILED", message: "Could not update identity state. Cause: fixture: the store refused the write.", status: 1, present: true, bound: true},
 		// The pane is listed but is no longer the bound one: another process,
 		// or no marker of this binding.
 		{name: "listed pane is another process", lifetime: core.LifetimeSaved, listed: &core.PaneObservation{ID: "%9", PID: 999},

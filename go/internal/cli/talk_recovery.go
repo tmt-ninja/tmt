@@ -192,7 +192,10 @@ func (app application) resolveTalkRecipient(ctx context.Context, root home.Root,
 	}
 	reconciled, err := reconcileTargetEntry(ctx, root, app.store, bindingEntry{identity: &identity, binding: binding}, probe)
 	if err != nil {
-		return nil, nil, bindingFailure("RECONCILIATION_FAILED", "Could not update identity state.", 1)
+		// The request is stored only after this.
+		failure := identityStateFailure(err)
+		failure.Message += " Nothing was sent."
+		return nil, nil, failure
 	}
 	if reconciled.state == core.BindingActive && reconciled.entry.binding != nil {
 		return reconciled.entry.binding, nil, nil

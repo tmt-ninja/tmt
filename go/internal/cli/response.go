@@ -184,5 +184,5 @@ func responseServiceFailure(err error) *output.Failure {
 			Reason: failure.Reason, Stage: failure.Stage, Suggestion: failure.Suggestion,
 		}
 	}
-	return &output.Failure{Code: "RESPONSE_ERROR", Message: "Could not complete the response operation.", Status: 1}
+	return updateFailure(err, &output.Failure{Code: "RESPONSE_ERROR", Message: "Could not complete the response operation.", Status: 1})
 }
