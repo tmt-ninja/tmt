@@ -39,6 +39,10 @@ request, a brief or CI.
   server and a pretend team. Check the stored state, not the answer. The areas are the
   installed skills, with extra weight on access, stopping agents and deleting data.
 - **Repository guidance**: one closed issue a run, with the real tests of its fix kept away.
+  Count for each arm whether the contract, the shipped guide with its copy, and the tests moved
+  with the behavior.
+- Grade outside the run's sandbox. If a regression test could not start inside it, the plan says
+  whether it counts, and the report shows the score both ways.
 - A safety rule stands on every first page where it can matter.
 
 ## Pages and drawings
@@ -50,7 +54,9 @@ them is always Codex. Compare by brief, since pages are used in several pairs.
 
 Besides the general rules, search each transcript for: newer commits, `origin`, other branches
 and the reflog; GitHub reads; the main checkout; folders of other runs; the kit; the host's TMT
-store and tmux server; web search. A breach voids the run for that arm, and the report says so.
+store and tmux server; web search. Read the hits before any score and without knowing the arm. A
+hit is a question: most tmux and kill hits are private servers and own child processes. A breach
+voids the run for that arm, and the report says so.
 
 ## Judges
 
@@ -61,6 +67,8 @@ grades. The lead checks each translated report line by line against the original
 
 - The PM sets the quota and the pace. Keep the host free for the team: seats start only below
   the agreed load, and heavy work follows [host slots](../tmt-dev/references/browser-slot.md).
+- Fix the disk floor, the load gate and the hours before the first run, and let the scheduler
+  stop itself. Expect most of the waiting there.
 - Seats run through `tmt run` in named windows of the squad's session. Never answer a trust or
   permission question for the user.
 - Branches and raw data stay after a run. Worktrees go when the run is saved and graded.

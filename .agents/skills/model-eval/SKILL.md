@@ -32,6 +32,8 @@ together and the conversation is compacted.
    by behavior, before anybody works on it.
 3. **Prove the isolation.** A run must not reach the solution, newer versions, other runs, the
    checks or the user's own data. Try to break out once, and search every transcript afterwards.
+   Then try the project's own tests and tools in there without a model. What fails there fails
+   for every arm: mend it, or name it in the plan.
 4. **Pilot** each task once. Drop unfair checks, not hard tasks. Pilot runs do not count.
 5. **Run** all arms of a task in the same hours, under the same limits, in shuffled order. Same
    brief, start and tools for every arm, and no memory from other sessions. Only a fault of
@@ -76,6 +78,12 @@ together and the conversation is compacted.
   reading elsewhere.
 - Ask "not clearly worse": the lower bound of the difference stays above a margin fixed
   before the runs. That is never "better".
+- Test a shorter text with a model of each vendor that will use it. The same cut can cost one
+  nothing and another a habit.
+- Hidden tests of a clear task reach their ceiling. Write into the plan which files a full
+  change must touch, such as contract, guide and tests, and count them by script for each arm.
+- What no run loaded is not useless: the tasks did not reach it. Before a rule about security
+  or data loss goes, find the contract or test that holds it.
 - Report safety for each arm as pass or fail, with each failure. Never average it.
 - After you change a text to close a gap, test it on tasks that did not show the gap.
 
