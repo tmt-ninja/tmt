@@ -1394,6 +1394,20 @@ for (const width of [1440, 390, 320])
         }, `pointer at ${px}, ${py}`)
         .toEqual({ inside: true, beside: true });
     }
+    // Nothing of the page lies over it, whatever its layer: here a box over the whole window.
+    const covered = await ghost.evaluate((node: HTMLElement) => {
+      const cover = document.createElement('div');
+      cover.style.cssText = 'position:fixed;inset:0;z-index:2147483647';
+      document.body.append(cover);
+      node.style.pointerEvents = 'auto';
+      const box = node.getBoundingClientRect();
+      const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      node.style.pointerEvents = '';
+      cover.remove();
+      const root = node.getRootNode() as Document | ShadowRoot;
+      return !(node.contains(top) || top === (root as ShadowRoot).host);
+    });
+    expect(covered).toBe(false);
     // It is as wide as its words, and long words are cut.
     const room = () =>
       ghost.evaluate((node: HTMLElement) => {

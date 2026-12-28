@@ -529,8 +529,12 @@ button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(
 /* The drag ghost shows the block's first line only, and is as wide as its words, so that the line
    where the block lands stays in sight beside it. */
 .tmt-block-ghost[data-slot='block-ghost'] {
+  position: fixed;
+  inset: auto;
   width: max-content;
   max-width: min(260px, 80%);
+  margin: 0;
+  color: inherit;
 }
 .tmt-block-ghost-line {
   min-width: 0;
