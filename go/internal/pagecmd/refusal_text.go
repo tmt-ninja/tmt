@@ -80,7 +80,7 @@ var refusals = map[string]string{
 	"COLAB_TOPIC_DELETED":                "The page that held what this topic had was deleted, so nothing can be brought back from it. To archive a topic that is open, copy it and archive the copy.",
 	"COLAB_TOPIC_FILES":                  "The topic's files, or the record of its comments, could not be moved, so nothing was changed. This needs tmt remote: start it with tmt remote up, then run the command again.",
 	"COLAB_TOPICS_DIFFER":                "The page would not have been the same afterwards, so its topics were not changed. Please report this with the output of tmt page topic convert PAGE --check --json.",
-	"COLAB_TOPICS_UNSURE":                "The topics were changed, but something else on the page is not as it was. Compare the page with the backup that was made before; tmt page topic revert PAGE turns its topics back.",
+	"COLAB_TOPICS_UNSURE":                "The topics were changed, but something else on the page is not as it was. Look at the page before you go on. If this was topic convert, the folder that you gave with --backup has the page as it was.",
 	"COLAB_TOPIC_LOCKED":                 "An agent is at work here, so nothing was changed. tmt page show PAGE --json shows who, in locks. Run the command again when that is done.",
 	"COLAB_TOPIC_UNFINISHED":             "Not all files are moved yet, so the topic is as it was. Run the command again: it goes on from there.",
 	"COLAB_TOPIC_UNKNOWN":                "The page has no such topic. tmt page block ls PAGE --topics lists them.",

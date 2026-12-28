@@ -797,7 +797,8 @@ IDs are never reused. A removed case leaves a gap.
   7. On a made-up page with two headings that are marked as topics, a third one in a card, and comments, run
      `tmt page topic convert PAGE --check`, then with `--backup FOLDER` while you type in the page, then
      `tmt page topic revert PAGE`.
-- **Expected:** In steps 1 and 2 a line "Search" stands in Billing and leads to the topic, which is where it was
+- **Expected:** What is in a topic is as wide as the page's other blocks.
+  In steps 1 and 2 a line "Search" stands in Billing and leads to the topic, which is where it was
   with all its blocks and comments; each undo takes back one step. Billing on its own takes no
   topic that was cut from its page, and says why. In step 3 the topic itself moves. In step 4
   the comments and answers go to the chosen agent, the last ones to the page's, an
