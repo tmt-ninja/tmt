@@ -968,7 +968,14 @@ test.describe('the door serving the TMT app', () => {
 
     test('a paired Colab keeps its session, page bindings and frame across a rail switch', async ({
       page,
+      browser,
     }) => {
+      // The page's timers run on a clock that the test can put forward. That clock answers for
+      // `performance` too, with no entries, so the browser's own is kept to count the sessions.
+      await page.addInitScript(() => {
+        Object.assign(window, { __performance: performance });
+      });
+      await page.clock.install();
       await page.addInitScript(() => {
         const opened: WebSocket[] = [];
         const Native = window.WebSocket;
@@ -986,6 +993,13 @@ test.describe('the door serving the TMT app', () => {
           '<p id="quote">The passage a thread is anchored to.</p>',
       );
       await door!.pair(page);
+      // Colab's own requests, and those of them that have no answer yet.
+      const colabs = (request: { url(): string }) =>
+        new URL(request.url()).pathname.includes('/x/colab/');
+      const unanswered = new Set<object>();
+      page.on('request', (request) => colabs(request) && unanswered.add(request));
+      page.on('requestfinished', (request) => unanswered.delete(request));
+      page.on('requestfailed', (request) => unanswered.delete(request));
       let admissions = 0;
       let registrations = 0;
       page.on('request', (request) => {
@@ -1015,7 +1029,7 @@ test.describe('the door serving the TMT app', () => {
       const sessions = () =>
         page.evaluate(
           () =>
-            performance
+            (window as unknown as { __performance: Performance }).__performance
               .getEntriesByType('resource')
               .filter((entry) => new URL(entry.name).pathname.endsWith('/api/session')).length,
         );
@@ -1048,6 +1062,7 @@ test.describe('the door serving the TMT app', () => {
       await expect(commentsRegion(page)).toHaveCount(0);
       const before = await sockets();
       const registered = await sessions();
+      expect(registered).toBeGreaterThan(0);
       // The renderer is an opaque-origin frame: mark its own window from inside it.
       const renderer = (await (await frame.elementHandle())!.contentFrame())!;
       await renderer.evaluate(() => ((window as Window & { kept?: boolean }).kept = true));
@@ -1060,14 +1075,15 @@ test.describe('the door serving the TMT app', () => {
       expect(await sessions()).toBe(registered);
       // The parsed sheet is kept and switched off, so a return draws with it at once (#7317).
       expect(await styles.evaluate((link: HTMLLinkElement) => link.sheet?.disabled)).toBe(true);
-      // A suspended Colab is as quiet as a background tab: no request of its own for 10 s.
+      // A suspended Colab is as quiet as a background tab. No request waits for an answer (a held one
+      // is asked again when it ends), and none begins in 20 s of the page's timers.
       const requests: string[] = [];
       const record = (request: { url(): string }) => {
-        if (new URL(request.url()).pathname.includes('/x/colab/')) requests.push(request.url());
+        if (colabs(request)) requests.push(request.url());
       };
       page.on('request', record);
-      await page.waitForTimeout(10_000);
-      page.off('request', record);
+      await expect.poll(() => unanswered.size).toBe(0);
+      await page.clock.runFor(20_000);
       expect(requests).toEqual([]);
       // A live write while it is hidden still reaches the kept frame. It moves the passage down
       // without touching the quote's own context.
@@ -1075,6 +1091,10 @@ test.describe('the door serving the TMT app', () => {
       await expect
         .poll(() => renderer.evaluate(() => document.body.textContent ?? ''))
         .toContain('Inserted while away.');
+      // The write has the page read its summary: that is seen, and nothing from before it came late.
+      await expect.poll(() => requests).not.toEqual([]);
+      for (const url of requests) expect(url).toContain(`/api/pages/${id}/summary-details`);
+      page.off('request', record);
       // The global search opened on the other route shares Colab's stylesheet: it keeps its styles
       // while Colab is suspended.
       await page.keyboard.press('ControlOrMeta+k');
@@ -1152,12 +1172,15 @@ test.describe('the door serving the TMT app', () => {
         const box = (await shown.boundingBox())!;
         return { width: box.width, height: box.height, x: marker.x, y: marker.y };
       };
-      const fresh = await page.context().newPage();
+      // A context's clock runs its moves again in each new document, so another browser opens the page.
+      const other = await browser.newContext();
+      const fresh = await other.newPage();
+      await door!.pair(fresh, 'Another browser');
       await fresh.goto(url);
       const [kept, opened] = [await placed(page), await placed(fresh)];
       for (const key of ['width', 'height', 'x', 'y'] as const)
         expect(Math.abs(kept[key] - opened[key]), key).toBeLessThanOrEqual(1);
-      await fresh.close();
+      await other.close();
     });
   });
 });
