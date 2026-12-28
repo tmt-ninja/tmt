@@ -706,6 +706,10 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 	}
 	days := expiryDays(settings)
 	cutoff := time.Now().UnixMilli() + 7*dayMS
+	var served map[[2]string]serve.WorkFields
+	if work {
+		served = serve.ServedWork(ctx, c.root)
+	}
 	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
 		type pending struct {
 			page spacestore.CatalogPage
@@ -717,6 +721,8 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 		}
 		var projects []spacestore.ListedProject
 		var ranked map[string][]string
+		var kept map[string]spacestore.KeptStatus
+		var times spacestore.WorkTimes
 		var catalog *spacestore.Catalog
 		var listed []pending
 		err := o.Store.Consistent(ctx, o.Key, func(r *spacestore.Reading) error {
@@ -733,6 +739,12 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 					return err
 				}
 				ranked = serve.OrderedKeys(projects)
+				if kept, err = r.WorkStatuses(ctx, catalog.Pages); err != nil {
+					return err
+				}
+				if times, err = r.WorkTimes(ctx); err != nil {
+					return err
+				}
 			}
 			for _, p := range catalog.Pages {
 				next := pending{page: p, row: listRow(p, days)}
@@ -817,6 +829,13 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 				}
 				if work {
 					row.Summary = serve.ListSummary(v)
+					if meta["pageType"] != "shell" {
+						fields, known := served[[2]string{p.ID, p.Revision}]
+						if !known {
+							fields = serve.OfflineWork(v, p, kept[p.ID], times)
+						}
+						row.Summary = serve.AddWork(row.Summary, fields)
+					}
 				}
 				if row.Title == "" {
 					title, _ := meta["title"].(string)

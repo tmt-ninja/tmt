@@ -894,6 +894,25 @@ IDs are never reused. A removed case leaves a gap.
   `TestABrowserManagesTheSpacesProjects` in the serve for step 3.
 - **Origin:** #9686
 
+### QA-427 Work counts the pages in progress, blocked and done
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. In one project make a page that is blocked, one with every to-do checked, one with an open to-do, and one
+     with an open to-do whose owner is an agent that is working now.
+  2. Open the project's pages in Work. Read the numbers and the mark of each row, then open **Project order**.
+  3. Uncheck a to-do of the done page and load Work again. Clear the block of the blocked page, check the to-do
+     again, and load Work once more.
+  4. Start a new version on a space whose pages were done months ago, and open Work.
+- **Expected:** In step 2 one page is in progress, one is blocked and one was done in 7 days, and each row has the
+  mark of its status. **Now** in the project's order has the working page and the blocked one. In step 3 the
+  numbers follow. In step 4 the old pages are not counted as done in 7 days.
+- **Reproduce:** On a version without the fix the numbers are 0 and every mark is of a page that is not checked.
+- **Automated by:** `acceptance/work-numbers.spec.ts` for steps 1 to 3, and
+  `TestTheFirstListOfAnOldSpaceStampsTheLastActivity` in the serve for step 4.
+- **Origin:** #9728
+
 ### QA-014 Read Work at a glance
 
 - **Kind:** visual

@@ -150,6 +150,7 @@ func (l *pageList) fit(order []int, orders map[string]spacestore.ProjectOrder) e
 type OrderFacts struct {
 	Completed bool
 	Todos     []orderTodo // the first 64, as a summary shows them
+	All       bool        // whether these are all the to-dos that the page shows
 }
 
 type orderTodo struct {
@@ -157,16 +158,20 @@ type orderTodo struct {
 	Checked          bool
 }
 
-// factsOf takes them from a page that was read and the summary made of it.
-func factsOf(v *page.View, summary json.RawMessage) OrderFacts {
-	var shown struct{ Todos []orderTodo }
+// factsOf takes the to-dos from a page's summary.
+func factsOf(summary json.RawMessage) (facts OrderFacts, waiting bool) {
+	var shown struct {
+		Waiting   bool
+		Todos     []orderTodo
+		TodoCount struct{ Total int }
+	}
 	if len(summary) > 0 && json.Unmarshal(summary, &shown) != nil {
 		shown.Todos = nil
 	}
 	for i := range shown.Todos {
 		shown.Todos[i].Text = "" // the summary keeps it
 	}
-	return OrderFacts{foldCompleted(v), shown.Todos}
+	return OrderFacts{Todos: shown.Todos, All: len(shown.Todos) == shown.TodoCount.Total}, shown.Waiting
 }
 
 // FactsOfOrder takes them from a read page and what is kept of its status.
@@ -240,25 +245,12 @@ func VisibleOrders(c *spacestore.Catalog, projects []spacestore.ListedProject, f
 }
 
 // listedOrders reads no page: it takes what the list has read or kept.
-func (s *Server) listedOrders(ctx context.Context, c *spacestore.Catalog, projects []spacestore.ListedProject, owners map[string]pageDisplay) (map[string]spacestore.ProjectOrder, error) {
-	keys := OrderedKeys(projects)
-	var ranked []*spacestore.CatalogPage
-	for i := range c.Pages {
-		if _, read := owners[c.Pages[i].ID]; read && len(keys[c.Pages[i].ID]) > 0 {
-			ranked = append(ranked, &c.Pages[i])
-		}
+func listedOrders(c *spacestore.Catalog, projects []spacestore.ListedProject, owners map[string]pageDisplay, status map[string]string) map[string]spacestore.ProjectOrder {
+	facts := make(map[string]OrderFacts, len(owners))
+	for id, display := range owners {
+		known := display.order
+		known.Completed = status[id] == "done"
+		facts[id] = known
 	}
-	statuses, err := s.owner.Store.WorkStatuses(ctx, ranked)
-	if err != nil {
-		return nil, err
-	}
-	facts := map[string]OrderFacts{}
-	for _, row := range ranked {
-		known := owners[row.ID].order
-		if state := statusState(statuses[row.ID]); state != "" {
-			known.Completed = state == "done"
-		}
-		facts[row.ID] = known
-	}
-	return VisibleOrders(c, projects, facts), nil
+	return VisibleOrders(c, projects, facts)
 }

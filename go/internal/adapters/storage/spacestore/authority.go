@@ -416,6 +416,10 @@ func (s *Store) applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, c
 			if _, err = tx.ExecContext(ctx, "INSERT INTO page_deletions(page,revision,at_ms,actor_kind,actor) VALUES(?,?,?,?,?)", page, v.Head.Revision, s.now().UnixMilli(), by.Kind, by.ID); err != nil {
 				return nil, err
 			}
+			// A page's items are itself and its to-dos, page:block. A semicolon follows the colon.
+			if _, err = tx.ExecContext(ctx, "DELETE FROM work_observed WHERE item=?1 OR item>?1||':' AND item<?1||';'", page); err != nil {
+				return nil, err
+			}
 			fallthrough
 		case "page.archive":
 			if _, err = tx.ExecContext(ctx, "DELETE FROM page_pins WHERE page=?", page); err != nil {

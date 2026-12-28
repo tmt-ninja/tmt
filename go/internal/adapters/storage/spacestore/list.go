@@ -116,8 +116,12 @@ func (s *Store) ListToken(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer tx.Rollback()
+	return listToken(ctx, tx)
+}
+
+func listToken(ctx context.Context, tx *sql.Tx) (string, error) {
 	var revision string
-	if err = tx.QueryRowContext(ctx, "SELECT COALESCE((SELECT revision FROM owner_state),'0')").Scan(&revision); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE((SELECT revision FROM owner_state),'0')").Scan(&revision); err != nil {
 		return "", err
 	}
 	n, err := strconv.ParseUint(revision, 10, 64)
