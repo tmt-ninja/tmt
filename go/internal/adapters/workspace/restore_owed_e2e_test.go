@@ -117,7 +117,7 @@ func TestOneRestoreBringsBackEverybodyWhoIsOwed(t *testing.T) {
 		// recorded, as after a start that failed. Their panes go on as shells (#9137).
 		shells := want[1:3]
 		team.killAgents(shells...)
-		team.edit("UPDATE bindings SET runtime_state='unknown', runtime_pid=NULL, runtime_start_identity=NULL, observed_provider_session_id=NULL, launch_owner_pid=NULL, launch_owner_start_identity=NULL, last_transition=NULL WHERE identity_id=(SELECT id FROM identities WHERE name=?)", shells[1])
+		w.exec("UPDATE bindings SET runtime_state='unknown', runtime_pid=NULL, runtime_start_identity=NULL, observed_provider_session_id=NULL, launch_owner_pid=NULL, launch_owner_start_identity=NULL, last_transition=NULL WHERE identity_id=(SELECT id FROM identities WHERE name=?)", shells[1])
 		places := team.live()
 		if started := restore(); !slices.Equal(started, shells) {
 			t.Fatalf("the restore after two agents were killed started %v, want %v", started, shells)
@@ -164,17 +164,5 @@ func (s *scaleTeam) killAgents(names ...string) {
 				s.w.t.Fatalf("end process %d of %s: %v", pid, name, err)
 			}
 		}
-	}
-}
-
-func (s *scaleTeam) edit(statement string, args ...any) {
-	s.w.t.Helper()
-	db, err := sql.Open("sqlite", s.w.database())
-	if err != nil {
-		s.w.t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.ExecContext(s.w.ctx, statement, args...); err != nil {
-		s.w.t.Fatal(err)
 	}
 }
