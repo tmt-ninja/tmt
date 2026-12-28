@@ -1,0 +1,168 @@
+{
+ "name": "Saved text ten times",
+ "on": {
+  "push": {
+   "branches": [
+    "gui-claude-2/run-9757"
+   ]
+  }
+ },
+ "permissions": {
+  "contents": "read"
+ },
+ "jobs": {
+  "build": {
+   "runs-on": "ubuntu-24.04",
+   "timeout-minutes": 25,
+   "steps": [
+    {
+     "uses": "actions/checkout@v4",
+     "with": {
+      "persist-credentials": false
+     }
+    },
+    {
+     "uses": "./.github/actions/setup-tooling"
+    },
+    {
+     "name": "Install frozen app tooling",
+     "working-directory": "typescript",
+     "run": "pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts"
+    },
+    {
+     "name": "Build the app before embedding it",
+     "working-directory": "typescript",
+     "run": "pnpm --filter @tmt/colab-app --fail-if-no-match build"
+    },
+    {
+     "name": "Set up Go for the shipped executables",
+     "uses": "./.github/actions/setup-go-toolchain",
+     "with": {
+      "go-mod": "go/go.mod"
+     }
+    },
+    {
+     "name": "Build all three real executables once",
+     "run": "sh go/scripts/build-colab.sh extensions/tmt-page/typescript/app/dist go/bin/tmt-page \"$(cat go/internal/pagecmd/VERSION)\"\nsh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-page/typescript/app/dist go/bin/tmt-page-unpackaged-page-store-on \"$(cat go/internal/pagecmd/VERSION)\"\nsh go/scripts/build-cli.sh go/bin/tmt\n(cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)\n(cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,networkcolab -o bin/tmt-remote-unpackaged-network-colab ./cmd/tmt-remote)\n(cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,colabshare -o bin/tmt-page-unpackaged-share ./cmd/tmt-page)\n"
+    },
+    {
+     "name": "Build Core's interpreted provider fixture and the proxy stand-in",
+     "working-directory": "go",
+     "run": "CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture\nCGO_ENABLED=0 go build -trimpath -o bin/examples/serve-proxy-fixture ./test/fixtures/serve-proxy-fixture\n"
+    },
+    {
+     "name": "Package the executables and the embedded app with their digests",
+     "run": "set -euo pipefail\nout=\"$RUNNER_TEMP/colab-binaries\"\nmkdir -p \"$out/real-binaries/examples\"\ncp go/bin/tmt go/bin/tmt-remote go/bin/tmt-page \"$out/real-binaries/\"\ncp go/bin/tmt-page-unpackaged-page-store-on go/bin/tmt-page-unpackaged-share go/bin/tmt-remote-unpackaged-network-colab \"$out/real-binaries/\"\ncp go/bin/examples/provider-script-fixture go/bin/examples/serve-proxy-fixture \"$out/real-binaries/examples/\"\ncp -R extensions/tmt-page/typescript/app/dist \"$out/app-dist\"\n(cd \"$out\" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > \"$RUNNER_TEMP/SHA256SUMS\"\nmv \"$RUNNER_TEMP/SHA256SUMS\" \"$out/SHA256SUMS\"\n"
+    },
+    {
+     "uses": "actions/upload-artifact@v4",
+     "with": {
+      "name": "colab-binaries",
+      "path": "${{ runner.temp }}/colab-binaries",
+      "if-no-files-found": "error",
+      "retention-days": 1
+     }
+    }
+   ]
+  },
+  "work": {
+   "needs": "build",
+   "runs-on": "ubuntu-24.04",
+   "timeout-minutes": 20,
+   "strategy": {
+    "fail-fast": false,
+    "matrix": {
+     "no": [
+      1,
+      2
+     ]
+    }
+   },
+   "env": {
+    "TMT_COLAB_APP_DIR": "${{ github.workspace }}/extensions/tmt-page/typescript/app/dist",
+    "TMT_ACCEPTANCE_BIN_DIR": "${{ github.workspace }}/go/bin/real-binaries"
+   },
+   "steps": [
+    {
+     "uses": "actions/checkout@v4",
+     "with": {
+      "persist-credentials": false
+     }
+    },
+    {
+     "uses": "./.github/actions/setup-tooling"
+    },
+    {
+     "uses": "./.github/actions/apt-install",
+     "with": {
+      "packages": "tmux"
+     }
+    },
+    {
+     "name": "Prepare public evidence and private browser output",
+     "run": "mkdir -p \"$RUNNER_TEMP/colab-acceptance-results\" \"$RUNNER_TEMP/colab-acceptance-private\"\necho \"PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers\" >> \"$GITHUB_ENV\"\necho \"PLAYWRIGHT_JSON_OUTPUT_FILE=$RUNNER_TEMP/colab-acceptance-private/results.json\" >> \"$GITHUB_ENV\"\n"
+    },
+    {
+     "name": "Install frozen app tooling",
+     "working-directory": "typescript",
+     "run": "pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts"
+    },
+    {
+     "name": "Read pinned Playwright version",
+     "id": "playwright",
+     "working-directory": "extensions/tmt-page/typescript/app",
+     "run": "node -p '\"version=\" + require(\"@playwright/test/package.json\").version' >> \"$GITHUB_OUTPUT\""
+    },
+    {
+     "name": "Restore Chromium from the main-owned cache",
+     "uses": "actions/cache/restore@v4",
+     "with": {
+      "path": "${{ env.PLAYWRIGHT_BROWSERS_PATH }}",
+      "key": "colab-chrome-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}"
+     }
+    },
+    {
+     "uses": "./.github/actions/install-chromium-deps"
+    },
+    {
+     "name": "Install Chromium",
+     "working-directory": "typescript",
+     "run": "pnpm --filter @tmt/colab-app exec playwright install chromium"
+    },
+    {
+     "uses": "actions/download-artifact@v4",
+     "with": {
+      "name": "colab-binaries",
+      "path": "${{ runner.temp }}/colab-binaries"
+     }
+    },
+    {
+     "name": "Check the once-built digests and place the executables and app",
+     "run": "set -euo pipefail\nsrc=\"$RUNNER_TEMP/colab-binaries\"\n(cd \"$src\" && sha256sum --strict --quiet --check SHA256SUMS)\n# Exactly the listed files arrived: nothing extra rides along unchecked.\ntest \"$(cd \"$src\" && find real-binaries app-dist -type f | LC_ALL=C sort)\" = \"$(cut -c67- \"$src/SHA256SUMS\" | LC_ALL=C sort)\"\nrm -rf go/bin/real-binaries extensions/tmt-page/typescript/app/dist\nmkdir -p go/bin\ncp -R \"$src/real-binaries\" go/bin/real-binaries\ncp -R \"$src/app-dist\" extensions/tmt-page/typescript/app/dist\n# Artifacts drop the executable bit.\nchmod 0755 go/bin/real-binaries/tmt go/bin/real-binaries/tmt-remote go/bin/real-binaries/tmt-page go/bin/real-binaries/tmt-page-unpackaged-page-store-on go/bin/real-binaries/tmt-page-unpackaged-share go/bin/real-binaries/tmt-remote-unpackaged-network-colab go/bin/real-binaries/examples/provider-script-fixture go/bin/real-binaries/examples/serve-proxy-fixture\n"
+    },
+    {
+     "name": "Open Work again and again",
+     "working-directory": "typescript",
+     "run": "pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --repeat-each=5 --max-failures=0 --reporter=list --output \"$RUNNER_TEMP/colab-acceptance-private/traces\" acceptance/page-store.spec.ts -g \"looks for unsaved\"",
+     "env": {
+      "WORK_390_EVIDENCE": "${{ runner.temp }}/evidence"
+     }
+    },
+    {
+     "if": "failure()",
+     "name": "Keep what the page showed",
+     "run": "mkdir -p \"$RUNNER_TEMP/evidence\"; i=0; find \"$RUNNER_TEMP/colab-acceptance-private/traces\" -name error-context.md | while read -r f; do i=$((i+1)); cp \"$f\" \"$RUNNER_TEMP/evidence/context-$i.md\"; done"
+    },
+    {
+     "if": "failure()",
+     "uses": "actions/upload-artifact@v4",
+     "with": {
+      "name": "evidence-${{ matrix.no }}",
+      "path": "${{ runner.temp }}/evidence",
+      "retention-days": 3
+     }
+    }
+   ]
+  }
+ }
+}
