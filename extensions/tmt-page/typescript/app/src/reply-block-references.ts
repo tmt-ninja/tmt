@@ -16,6 +16,7 @@ import { workNumber } from './short-links.js';
 import { text } from './strings.js';
 import { isTopic, topicLabel, validTopicCode } from './topics.js';
 import { PAGE_READ_MS, type MentionPages } from './mention-pages.js';
+import { uncoverPage } from './use-page-panels.js';
 
 export interface ReplyBlockReference {
   blockId: string;
@@ -477,6 +478,7 @@ export function revealReplyBlock(scope: ReplyBlockScope, blockId: string) {
   if (!scope.blocks.has(blockId)) return;
   const node = blockNode(document.querySelector('.structured-page-stage'), blockId);
   if (!node || !node.getClientRects().length) return;
+  uncoverPage(true);
   node.scrollIntoView({ block: 'center', behavior: 'instant' });
   markBlockArrival(node);
 }

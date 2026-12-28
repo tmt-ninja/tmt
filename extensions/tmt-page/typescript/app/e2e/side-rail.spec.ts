@@ -390,3 +390,53 @@ test('a Chat reply cites blocks as chips under its bubble, and only a live one j
   // The mark fades on its own.
   await expect(target).not.toHaveAttribute('data-arrived', '', { timeout: 4000 });
 });
+
+for (const width of [390, 1440])
+  test(`a topic or a page opened from Chat is what the reader sees at ${width}`, async ({
+    page,
+  }) => {
+    const phone = width === 390;
+    await page.setViewportSize({ width, height: 844 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/');
+    const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    await page.evaluate(
+      async ({ fixture, reply, listed }) =>
+        (await import(fixture)).mount({
+          structuredOutline: true,
+          outlineSections: 12,
+          pastReplies: true,
+          pastReply: reply,
+          listedPages: listed,
+        }),
+      {
+        fixture: '/test/ask-page-browser.tsx',
+        reply: `See colab://block/${id(1)}/${id(101)} and colab://page/${id(2)}.`,
+        listed: [{ id: id(2), title: 'The other page' }],
+      },
+    );
+    const chips = chatRegion(page)
+      .locator('.tmt-chat-bubble[data-side="agent"]')
+      .first()
+      .locator('.tmt-chat-bubble-references > *');
+    /** Chat lies over a phone's whole page, and beside the page on a wide screen. */
+    const chatStays = async () => {
+      if (phone) await expect(page.locator('.tmt-side-panel:visible')).toHaveCount(0);
+      else await expect(chatRegion(page)).toBeVisible();
+    };
+    await chatAction(page).click();
+    await chips.nth(0).click();
+    const target = page.locator(`.structured-page-stage [data-block-id="${id(101)}"]`);
+    await expect(target).toHaveAttribute('data-arrived', '');
+    await chatStays();
+    await expect(target).toBeInViewport();
+    if (phone) await chatAction(page).click();
+    await chips.nth(1).click();
+    await expect.poll(() => page.evaluate(() => location.href)).toContain(id(2));
+    await expect(target).toHaveCount(0);
+    await chatStays();
+    // The window opens its next page the same way.
+    expect(await page.evaluate(() => sessionStorage.getItem('tmt:colab:side-panel'))).toBe(
+      phone ? null : 'chat',
+    );
+  });
