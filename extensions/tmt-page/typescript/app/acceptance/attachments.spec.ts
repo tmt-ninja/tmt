@@ -1633,8 +1633,34 @@ test('QA430 '+surface+' '+end,async()=>{
   await expect(page.getByTestId('attachment-chip')).toHaveCount(end==='remove'?1:2);
   if(end==='send'){
     await send.click();
-    await expect(page.locator('.question-answer')).toContainText('Use this heading',{timeout:60000});
-    await expect(page.locator('.question-answer img')).toHaveCount(2,{timeout:30000});
+    const row=page.locator('.question-line');
+    await expect(row).toHaveAttribute('data-state','answered',{timeout:60000});
+    await expect(row).toHaveAttribute('aria-expanded','false');
+    const cli=(args:string[])=>JSON.parse(run(world,world.binaries.colab,[...args,'--json']));
+    const comments=cli(['threads',created.pageId]).threads.flatMap((t:any)=>t.comments)
+      .filter((c:any)=>c.questionId===id && c.body.includes('Use this heading'));
+    expect(comments).toHaveLength(1);
+    const files=comments[0].attachments;
+    expect(files.map((f:any)=>f.name).sort()).toEqual(['first.png','slow.png']);
+    expect(new Set(files.map((f:any)=>f.id)).size).toBe(2);
+    const out=fs.mkdtempSync(path.join(os.tmpdir(),'qa430-answer-'));
+    try{
+      for(const f of files){
+        const saved=cli(['attachment','read',created.pageId,f.id,'--output',out]);
+        const bytes=fs.readFileSync(saved.path);
+        expect(bytes.equals(f.name==='first.png'?PNG:slow.buffer)).toBe(true);
+        console.log('QA430 stored with answer, bytes matched',f.name,bytes.length);
+      }
+    }finally{fs.rmSync(out,{recursive:true,force:true});}
+    await row.click();
+    const answer=page.locator('.question-answer:visible');
+    await expect(answer).toContainText('Use this heading');
+    await expect(answer.getByTestId('message-attachment')).toHaveCount(2);
+    for(const name of ['first.png','slow.png']){
+      await expect(answer.getByRole('button',{name:'Preview '+name,exact:true})).toBeVisible();
+      await expect(answer.getByRole('img',{name,exact:true})).toBeVisible({timeout:30000});
+    }
+    await shot('opened');
   }else await expect(field).toHaveValue('Use this heading');
   return;
  }
