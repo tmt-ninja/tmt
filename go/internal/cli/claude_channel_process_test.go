@@ -1359,6 +1359,31 @@ func (s *claudeSeat) hook(data map[string]any) string {
 	return s.events("hook-recorded")[n]["stdout"].(string)
 }
 
+func (s *claudeSeat) checkBusyWhoami(name string) {
+	t := s.t
+	// A busy tmux takes longer than the ordinary command
+	// budget on the snapshot after caller discovery.
+	reader := s.withPane(s.pane)
+	dir := t.TempDir()
+	linkFixtureScript(t, filepath.Join(dir, "tmux"), `#!/bin/sh
+for word; do
+	if [ "$word" = list-panes ]; then
+		/bin/sleep 1.2 || exit 1
+		: > "$READER_DONE"
+		break
+	fi
+done
+PATH="$READER_PATH" exec tmux "$@"
+`)
+	reader.env["READER_DONE"] = filepath.Join(dir, "snapshot")
+	reader.env["READER_PATH"] = reader.env["PATH"]
+	reader.env["PATH"] = dir + ":" + reader.env["PATH"]
+	requireSubset(t, reader.jsonCommand("whoami"), map[string]any{"name": name, "sessionState": "running"})
+	if _, err := os.Stat(reader.env["READER_DONE"]); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestClaudeChannelResumeProcess(t *testing.T) {
 	if flavor.Trial {
 		t.Skip("channels unavailable in trial")
@@ -1391,6 +1416,9 @@ func TestClaudeChannelResumeProcess(t *testing.T) {
 						s.ready()
 					} else {
 						s.running()
+					}
+					if !initial && i == 1 {
+						s.checkBusyWhoami(name)
 					}
 					s.hook(map[string]any{"hook_event_name": "SessionStart", "source": "resume", "session_id": id, "model": "model-a"})
 					s.awaitLifecycle(id, false)
