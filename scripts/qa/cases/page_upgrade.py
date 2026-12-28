@@ -425,7 +425,7 @@ def seed9757(w):
 def page9757(w):
     import shutil
     if not hosted(): raise NotTested('hosted only')
-    core='5.0.0-alpha.1002'
+    core='5.0.0-alpha.1015'
     initial={k:'0.1.0-alpha.'+v for k,v in [('ops','503'),('remote','503'),('digest','186'),('page','832')]}
     setup9757(w,core,initial,True,True)
     require_mix(w,initial)

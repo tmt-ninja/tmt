@@ -20,8 +20,8 @@ permissions:
   contents: read
 
 env:
-  QA_PAGE_VERSION: 'TARGET_VERSION'
-  QA_PAGE_SHA: 'TARGET_SHA'
+  QA_PAGE_VERSION: '0.1.0-alpha.835'
+  QA_PAGE_SHA: '0ae06f60a7a24b5610757eb8f328b61b7bae17895a015fc86f147870524d45d2'
 
 jobs:
   first-start:
@@ -138,7 +138,7 @@ jobs:
             tar -xzf "$dir/$file" -C "$dir"
             install -m755 "$(find "$dir" -type f -name "$3" -print -quit)" "$TMT_ACCEPTANCE_BIN_DIR/$3"
           }
-          fetch v5.0.0-alpha.1002 tmt-cli tmt a673ae2af2269b82c05f8a07ba80c9f266ad916fd9ab412306cf2d61cd3e91b9
+          fetch v5.0.0-alpha.1015 tmt-cli tmt dc495a06c8227e0a1dabde2794c964c83c0b51c7c895e45f36b9444984be0604
           fetch tmt-remote-v0.1.0-alpha.503 tmt-remote tmt-remote ff30dab89a9ec39156aad215ae4289a14d60313f53a002bd0bc354b3df341144
           fetch "tmt-page-v$QA_PAGE_VERSION" tmt-page tmt-page "$QA_PAGE_SHA"
           env -u TMUX -u TMUX_PANE node_modules/.bin/playwright test --config playwright.acceptance.config.ts --project=acceptance --workers=1 --retries=0 acceptance/page-store.spec.ts --grep 'QA429 published'
