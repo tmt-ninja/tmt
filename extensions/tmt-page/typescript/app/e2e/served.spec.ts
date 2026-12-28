@@ -217,6 +217,12 @@ async function responseStatus(url: string) {
   return response.status;
 }
 
+/** The same bytes. `toEqual` walks a buffer byte by byte: over all assets that took five seconds. */
+function expectBytes(actual: Buffer, expected: Buffer) {
+  expect(actual.length).toBe(expected.length);
+  expect(actual.equals(expected)).toBe(true);
+}
+
 async function expectSharedFavicon(page: Page) {
   const canonical = await readFile(
     new URL('../../../../../design/browser-ui/generated/favicon.svg', import.meta.url),
@@ -283,7 +289,8 @@ for (let run = 1; run <= 2; run++) {
       }
       const assetRoot = `assets/${digest.digest('hex')}/`;
       const template = await readFile(app + '/index.html', 'utf8');
-      expect(await response!.body()).toEqual(
+      expectBytes(
+        await response!.body(),
         Buffer.from(template.replaceAll('"./assets/', `"./${assetRoot}`)),
       );
       expect(response!.headers()['cache-control']).toBe('no-store');
@@ -291,9 +298,7 @@ for (let run = 1; run <= 2; run++) {
       expect(script).toMatch(new RegExp(`^\\./${assetRoot}[^/]+\\.js$`));
       const entry = await context.request.get(new URL(script!, server.origin + mount).href);
       expect(entry.headers()['cache-control']).toBe('private, max-age=31536000, immutable');
-      expect(await entry.body()).toEqual(
-        await readFile(app + '/assets/' + script!.split('/').at(-1)),
-      );
+      expectBytes(await entry.body(), await readFile(app + '/assets/' + script!.split('/').at(-1)));
       const appPolicy = response!.headers()['content-security-policy'];
       expect(appPolicy).toContain("script-src 'self'; style-src 'self'");
       expect(appPolicy).not.toContain('unsafe-inline');
@@ -301,7 +306,7 @@ for (let run = 1; run <= 2; run++) {
       await expectSharedFavicon(page);
       const renderer = await context.request.get(server.origin + mount + 'renderer.html');
       expect(renderer.status()).toBe(200);
-      expect(await renderer.body()).toEqual(await readFile(app + '/renderer.html'));
+      expectBytes(await renderer.body(), await readFile(app + '/renderer.html'));
       expect(await renderer.text()).not.toContain('rel="icon"');
       expect(renderer.headers()['content-security-policy']).toContain('sandbox allow-scripts');
       expect(renderer.headers()['content-security-policy']).toContain("connect-src 'none'");
@@ -345,7 +350,7 @@ for (let run = 1; run <= 2; run++) {
       for (const name of files) {
         const asset = await context.request.get(server.origin + mount + 'assets/' + name);
         expect(asset.status()).toBe(200);
-        expect(await asset.body()).toEqual(await readFile(app + '/assets/' + name));
+        expectBytes(await asset.body(), await readFile(app + '/assets/' + name));
         if (name.endsWith('.js'))
           expect(asset.headers()['content-type']).toBe('text/javascript; charset=utf-8');
         if (name.endsWith('.css'))
@@ -356,7 +361,7 @@ for (let run = 1; run <= 2; run++) {
         if (!roots.includes(name)) continue;
         const asset = await context.request.get(server.origin + mount + name);
         expect(asset.status()).toBe(200);
-        expect(await asset.body()).toEqual(await readFile(app + '/' + name));
+        expectBytes(await asset.body(), await readFile(app + '/' + name));
         expect(asset.headers()['content-type']).toBe(
           name.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8',
         );
@@ -380,7 +385,8 @@ for (let run = 1; run <= 2; run++) {
       expect(await responseStatus(server.origin + mount + 'reader.html')).toBe(403);
       const publicRecovery = await fetch(server.origin + mount + 'assets/recovery.js');
       expect(publicRecovery.status).toBe(200);
-      expect(Buffer.from(await publicRecovery.arrayBuffer())).toEqual(
+      expectBytes(
+        Buffer.from(await publicRecovery.arrayBuffer()),
         await readFile(app + '/assets/recovery.js'),
       );
       const privatePage = await fetch(server.origin + mount);
@@ -554,7 +560,7 @@ test('public reader serves the shared favicon under its unchanged CSP', async ({
   try {
     const entry = await page.goto(server.origin + mount + 'read');
     expect(entry!.status()).toBe(200);
-    expect(await entry!.body()).toEqual(await readFile(app + '/reader.html'));
+    expectBytes(await entry!.body(), await readFile(app + '/reader.html'));
     expect(entry!.headers()['content-security-policy']).toContain("img-src 'self' data: blob:");
     await expectSharedFavicon(page);
     expect(requests.every((url) => new URL(url).origin === server.origin)).toBe(true);
@@ -571,7 +577,7 @@ test('public reader entry: exact static bytes, link fragment removed, and no acc
   try {
     const entry = await fetch(server.origin + mount + 'read');
     expect(entry.status).toBe(200);
-    expect(Buffer.from(await entry.arrayBuffer())).toEqual(await readFile(app + '/reader.html'));
+    expectBytes(Buffer.from(await entry.arrayBuffer()), await readFile(app + '/reader.html'));
     expect(entry.headers.get('content-security-policy')).toContain("script-src 'self'");
     expect(entry.headers.get('cache-control')).toBe('no-store');
     const chunks = await runtimeChunkFiles();
@@ -585,9 +591,7 @@ test('public reader entry: exact static bytes, link fragment removed, and no acc
     ]) {
       const asset = await fetch(server.origin + mount + 'assets/' + name);
       expect(asset.status).toBe(200);
-      expect(Buffer.from(await asset.arrayBuffer())).toEqual(
-        await readFile(app + '/assets/' + name),
-      );
+      expectBytes(Buffer.from(await asset.arrayBuffer()), await readFile(app + '/assets/' + name));
       // A chunk's name carries its content hash, so it is immutable; nothing else is cached.
       expect(asset.headers.get('cache-control')).toBe(
         chunks.includes(name) ? 'public, max-age=31536000, immutable' : 'no-store',
