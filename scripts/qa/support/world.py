@@ -37,6 +37,20 @@ def until(what, ready, seconds=20, fault=NotTested):
         time.sleep(.1)
 
 
+def arrives(w, text, said, seconds=15):
+    """Waits for a message. One that TMT told its sender it holds comes with the clock, which does not run here.
+    One tick lasts until the end of its minute."""
+    end, ticks = time.time() + seconds, 3 if 'will follow automatically' in said else 0
+    while not w.deliveries(text):
+        if time.time() > end:
+            if not ticks:
+                return False
+            w.tmt('digest', 'tick')
+            end, ticks = time.time() + seconds, ticks - 1
+        time.sleep(.1)
+    return True
+
+
 def fake_binary():
     """Builds the fake agent once per source version."""
     source = os.path.join(os.path.dirname(LIB), 'fake', 'main.go')

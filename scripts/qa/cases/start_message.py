@@ -1,7 +1,7 @@
 """QA-428: a message to a built-in member whose agent still loads reaches it, once, or the sender hears that it did not (#9747)."""
 import os, re, sys, threading, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
-from world import Failed, NotTested, main, until
+from world import Failed, NotTested, arrives, main, until
 
 TEXT = 'right after the restore 早安'
 
@@ -40,12 +40,11 @@ def loads(kind):
         if not answer:
             raise Failed('talk does not end')
         w.check(answer[0][0] == 0, 'the sender hears that it was sent', answer)
-        try:
-            until('the message', lambda: w.deliveries(TEXT), 15, Failed)
-        except Failed:
-            pass
+        arrives(w, TEXT, answer[0][1])
         time.sleep(1)
-        w.check(len(w.deliveries(TEXT)) == 1, 'the agent got the message, once', (w.deliveries(TEXT), w.received(agent['pid'])))
+        w.check(len(w.deliveries(TEXT)) == 1, 'the agent got the message, once', (answer, w.deliveries(TEXT), w.received(agent['pid'])))
+        if 'will follow automatically' in answer[0][1]:
+            return  # It was held, so it came with a checklist.
         last = w.turns(agent['session'])[-1:]
         w.check(last and last[0]['text'].startswith(TEXT + '\n\n<tmt-message'), 'as a message of its own, whole from its first letter', last)
     return case
@@ -59,8 +58,9 @@ def never(w):
     step = re.search(r"'tmt (send-now req_[0-9a-f-]+)'", said)
     w.check(step and 'nothing types it later by itself' in said, 'and that it does not come by itself, with the next step', said)
     ready(w)
-    w.must('talk', 'worker', 'the next one', '--detach', '--no-reply', '--urgent')
-    until('the next message', lambda: w.deliveries('the next one'), 15, Failed)
+    said = w.must('talk', 'worker', 'the next one', '--detach', '--no-reply', '--urgent')
+    if not arrives(w, 'the next one', said):
+        raise Failed(f'the next message does not come: {said}')
     time.sleep(20)  # The time in which nothing may come: the agent has started, reported and ended a turn.
     w.check(not w.deliveries(TEXT), 'it did not come by itself', w.deliveries(TEXT))
     w.check(TEXT in w.must('inbox', '--identity', 'worker'), 'it waits in the inbox')

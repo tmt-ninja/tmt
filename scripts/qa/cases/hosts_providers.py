@@ -4,6 +4,7 @@ Rex and Herdr need the program on this computer and QA_CLI, as QA-130; their ser
 import json, os, re, shutil, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from rex_world import RexWorld, W, Failed, NotTested, until
+from world import arrives
 from member_states import reached
 import close_host_pane, restore_elsewhere  # Beside this file.
 from first_start import hosted
@@ -60,10 +61,10 @@ def one(w, first, host, what, seen, before=None):
 
 
 def message(w, first, text):
-    w.must('talk', 'worker', text, '--detach', '--no-reply', '--urgent')
-    reached('the message', lambda: w.deliveries(text), 15)
+    said = w.must('talk', 'worker', text, '--detach', '--no-reply', '--urgent')
+    arrives(w, text, said)
     time.sleep(1)
-    w.check(len(w.deliveries(text)) == 1, f'a {text} arrives once', w.deliveries(text))
+    w.check(len(w.deliveries(text)) == 1, f'a {text} arrives once', (said, w.deliveries(text)))
 
 
 def answer(w, place, first):

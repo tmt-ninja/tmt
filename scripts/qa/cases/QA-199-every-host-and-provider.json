@@ -48,7 +48,7 @@
     "provider": "fake",
     "also": "For the variants with Rex: Rex, and QA_CLI, the folder of an unpacked tmt-cli archive"
   },
-  "limit_seconds": 200,
+  "limit_seconds": 300,
   "run": "hosts_providers.py",
   "variants": [
     {
