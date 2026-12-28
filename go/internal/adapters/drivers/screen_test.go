@@ -135,3 +135,26 @@ func TestNarrowCodexScreenIsReadAsStrictlyAsAWideOne(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeMemberQuestion(t *testing.T) {
+	const question = "Trust this folder?"
+	const choices = "❯ Yes, I trust this folder\n  No, exit"
+	const idle = "\n─────\n❯\n─────\n  ? for shortcuts"
+	for _, tc := range []struct {
+		text string
+		want ports.DriverState
+	}{
+		{"\x1b[1m" + question + "\x1b[0m\n\n  /example\n\n" + choices, ports.DriverPrompt},
+		{question + "\nYes, I trust this folder\n❯ No, exit\n\nEnter to confirm · Esc to cancel", ports.DriverPrompt},
+		{question + idle, ports.DriverIdle},
+		{question + "\n❯ draft", ports.DriverUnknown},
+		{question + "\n" + choices + "\n❯ [Pasted text #1 +2 lines]", ports.DriverUnknown},
+		{question + "\nWorking (esc to interrupt)", ports.DriverBusy},
+		{question + "\n" + choices + idle, ports.DriverIdle},
+		{question + strings.Repeat("\noutput", 12), ports.DriverUnknown},
+	} {
+		if got := (claude.Driver{}).Classify(ports.Screen{Text: tc.text}); got != tc.want {
+			t.Errorf("%q: got %v, want %v", tc.text, got, tc.want)
+		}
+	}
+}

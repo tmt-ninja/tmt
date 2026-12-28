@@ -40,6 +40,9 @@ var screenRules = drivers.ScreenRules{
 	Prompts:   []string{"❯"},
 	Busy:      regexp.MustCompile(`(?i)(?:^|[ (·•])esc to interrupt(?:[,·•].*)?\)?$`),
 	Questions: []string{"do you want to proceed?", "would you like to proceed?", "do you want to make this edit", "do you trust the files in this folder?"},
+	// The question can also appear in the conversation above the composer.
+	QuestionAtEnd: regexp.MustCompile(`(?i)(?:^|\n)trust this folder\?\n(?:.*\n)*` +
+		`(?:❯ )?yes, i trust this folder\n(?:❯ )?no, exit(?:\n+enter to confirm · esc to cancel)?$`),
 	Footer: func(line string) bool {
 		return line == "? for shortcuts" || strings.HasPrefix(line, "⏵⏵ ")
 	},
