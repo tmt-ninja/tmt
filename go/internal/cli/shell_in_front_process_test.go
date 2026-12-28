@@ -83,14 +83,24 @@ func TestNoMessageIsTypedIntoAShell(t *testing.T) {
 						if slices.Contains(extra, "--passthrough") {
 							sender = "Person"
 						}
-						got := caller.run(append([]string{"talk", "Hand", "echo typed-$((40+3))", "--detach", "--identity", sender, "--json"}, extra...)...)
-						body := jsonObject(t, string(got.Stdout))
-						if got.ExitCode != 1 || field(body, "error.code") != code {
-							t.Fatalf("%s: exit %d %s", when, got.ExitCode, got.Stdout)
+						args := append([]string{"talk", "Hand", "echo typed-$((40+3))", "--detach", "--identity", sender, "--json"}, extra...)
+						var status int
+						var stdout string
+						if sender == "Person" {
+							person := caller.withPane(caller.env["TMUX_PANE"])
+							delete(person.env, "TMT_AGENT")
+							status, stdout, _ = w.realCLIPane(person, server, "t", nil, args...).runText()
+						} else {
+							got := caller.run(args...)
+							status, stdout = got.ExitCode, string(got.Stdout)
+						}
+						body := jsonObject(t, stdout)
+						if status != 1 || field(body, "error.code") != code {
+							t.Fatalf("%s: exit %d %s", when, status, stdout)
 						}
 						id, _ := field(body, "requestId").(string)
 						if id == "" {
-							t.Fatalf("%s: no request is named: %s", when, got.Stdout)
+							t.Fatalf("%s: no request is named: %s", when, stdout)
 						}
 						if sender == "Person" {
 							continue // It never goes to the inbox.
