@@ -18,6 +18,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -214,7 +215,7 @@ func settledOperation(ctx context.Context, store ports.Store, view restartView) 
 	unclaimed := operation.Worker == nil && uint64(wallClock{}.NowMs()) < operation.SinceMs+uint64(restartLaunchWithin.Milliseconds())
 	switch {
 	case operation.Working() && !unclaimed && !processAlive(ctx, operation.Worker):
-		if operation.State == core.OperationStarting && view.replaced() && view.ready() {
+		if operation.State == core.OperationStarting && view.ready() && view.replacementState(ctx) == runtime.Alive {
 			settle(core.OperationDone, leftBehind(operation, view.returnPlace()))
 			if operation.Back {
 				settle(core.OperationFailed, backMessage("The new place did not work.", string(operation.Driver), "The member", view.returnPlace(), confirmedThere))
@@ -222,10 +223,13 @@ func settledOperation(ctx context.Context, store ports.Store, view restartView) 
 		} else if settle(core.OperationFailed, "The restart was interrupted."); operation.Moves() && operation.Stopped {
 			operation.Reason = "The restart was interrupted after the old agent had ended. TMT goes on with it when any member's turn ends."
 		}
-	case operation.State == core.OperationNeedsYou && view.replaced() && view.ready():
-		settle(core.OperationDone, leftBehind(operation, view.returnPlace()))
-	case operation.State == core.OperationNeedsYou && (view.binding == nil || !processAlive(ctx, view.binding.Session.Runtime)):
-		settle(core.OperationFailed, string(operation.Driver)+" ended before it was ready.")
+	case operation.State == core.OperationNeedsYou:
+		state := view.replacementState(ctx)
+		if !view.replaced() || state == runtime.Gone {
+			settle(core.OperationFailed, string(operation.Driver)+" ended before it was ready.")
+		} else if state == runtime.Alive && view.ready() {
+			settle(core.OperationDone, leftBehind(operation, view.returnPlace()))
+		}
 	}
 	row := projectOperation(operation)
 	if row.recovering {

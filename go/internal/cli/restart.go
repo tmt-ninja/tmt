@@ -213,9 +213,18 @@ func (v restartView) reported() bool {
 		v.display.Activity.Runtime == *v.binding.Session.Runtime
 }
 
-// ready: the new agent has reported itself. A start with a handoff prompt is
-// ready before the turn of that prompt reports: Claude's own start hook takes
-// the pending mark off the session that the launch left.
+// A report belongs to the recorded process, which may already have exited.
+// In particular, both Claude's start hook and resume exit settlement clear
+// the pending mark, the latter before the binding is marked ended.
+func (v restartView) replacementState(ctx context.Context) runtime.State {
+	if !v.replaced() {
+		return runtime.Unknown
+	}
+	return (bindingCLI{process: requestNoticeObserver}).agentState(ctx, *v.binding)
+}
+
+// ready checks the session evidence only. Claude can confirm a handoff
+// before its first turn reports activity.
 func (v restartView) ready() bool {
 	if v.reported() {
 		return true
@@ -1485,14 +1494,17 @@ func (w restartWorker) await(ctx context.Context) (arrival, string, *output.Fail
 			case !running && launchedAt.IsZero() && time.Since(started) > restartLaunchWithin:
 				return notArrived, "", bindingFailure("LAUNCH_FAILED", "No new agent was started.", 1)
 			}
-			if running && headless && runnerAnswers(ctx, w.root, *view) || running && !headless && view.ready() {
-				return confirmedThere, view.returnPlace(), nil
-			}
-			if running && !headless && !view.reportsStart() && time.Since(launchedAt) > restartSettled && processAlive(ctx, view.binding.Session.Runtime) {
-				return startedThere, view.returnPlace(), nil
-			}
-			if running && !processAlive(ctx, view.binding.Session.Runtime) {
+			confirmed := running && (headless && runnerAnswers(ctx, w.root, *view) || !headless && view.ready())
+			switch view.replacementState(ctx) {
+			case runtime.Gone:
 				return notArrived, "", bindingFailure("LAUNCH_FAILED", string(view.operation.Driver)+" ended before it was ready.", 1)
+			case runtime.Alive:
+				if confirmed {
+					return confirmedThere, view.returnPlace(), nil
+				}
+				if !headless && !view.reportsStart() && time.Since(launchedAt) > restartSettled {
+					return startedThere, view.returnPlace(), nil
+				}
 			}
 			if running && !headless && view.operation.State != core.OperationNeedsYou && time.Since(launchedAt) > restartReadyWithin {
 				_ = w.advance(ctx, func(o *core.MemberOperation) {
