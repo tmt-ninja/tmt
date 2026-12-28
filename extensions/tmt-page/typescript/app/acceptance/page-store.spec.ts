@@ -747,3 +747,151 @@ test('a person brings back what an agent replaced and deleted', async () => {
     expect(stored()).toEqual(['Open it for all.']);
   });
 });
+
+test('QA429 published immediate 320 keys plus restart and reload',async()=>{
+  test.setTimeout(150000);
+  await withWorld(async world=>{
+    const door=await startDoor(world,await freePort());
+
+    const cli=(...args:string[])=>JSON.parse(run(world,world.binaries.colab,[...args,'--json']));
+    const {pageId,path}=cli('create','--title','Long','--structured','--no-open');
+    await restartColab(world,door,async()=>{
+      expect(cli('settings','page-store','on')).toMatchObject({pageStore:{state:'on'}});
+    });
+    expect(cli('settings').pageStore.state).toBe('on');
+    const {context}=await pairBrowser(world,'long-slow');
+    const [id]=cli('block','insert',pageId,'--type','paragraph','--text','BASE').blockIds;
+    const stored=()=>cli('block','ls',pageId).blocks.map((b:any)=>b.text.s);
+    const p=await context.newPage();
+    await slowLine(p,/\/sync/,500);
+    await p.addInitScript(()=>{
+      window.addEventListener('colab:block-drafts-offered',()=>document.documentElement.dataset.checked='yes');
+      new MutationObserver(()=>{if(document.body?.innerText.includes('Your unsaved text was restored'))document.documentElement.dataset.falseOffer='yes'}).observe(document,{subtree:true,childList:true,characterData:true});
+    });
+    await p.goto(new URL(path,door.address+'/').href,{waitUntil:'domcontentloaded'});
+    const b=p.locator('[data-block-id="'+id+'"]').first();
+    await b.click();
+    await p.keyboard.press(textEnd);
+    await p.keyboard.type('tail');
+    await p.keyboard.press('Control+Home');
+    const runText='abcdefghij'.repeat(32);
+    await p.keyboard.type(runText);
+    let value=runText+'BASEtail';
+    await expect(b.locator('[contenteditable=true]')).toHaveText(value);
+    await expect.poll(stored,{timeout:30000}).toEqual([value]);
+    await restartColab(world,door,async()=>{
+      await expectReconnecting(p);
+      for(let i=0;i<8;i++){
+        await p.keyboard.press('Control+Home');
+        await p.keyboard.type('L'+i);
+        await p.keyboard.press('Control+End');
+        await p.keyboard.type('R'+i);
+        value='L'+i+value+'R'+i;
+      }
+      await expect(b.locator('[contenteditable=true]')).toHaveText(value);
+    });
+    await expect.poll(stored,{timeout:40000}).toEqual([value]);
+    await p.keyboard.press('Control+End');
+    await p.keyboard.type('END');
+    value+='END';
+    await expect.poll(stored,{timeout:30000}).toEqual([value]);
+    await expect(p.locator('html')).not.toHaveAttribute('data-false-offer','yes');
+    await p.reload();
+    await expect(p.locator('html')).toHaveAttribute('data-checked','yes',{timeout:15000});
+    await expect(b).toHaveText(value);
+    await expect(p.locator('html')).not.toHaveAttribute('data-false-offer','yes');
+    await p.screenshot({path:process.env.RUNNER_TEMP+'/qa9757-long.png'});
+    expect(stored()).toEqual([value]);
+  });
+});
+
+test('QA429 published a letter typed while the page looks for unsaved text is not offered once it is saved', async () => {
+  test.setTimeout(120_000);
+  await withWorld(
+    async (world) => {
+      const door = await startDoor(world, await freePort());
+      tellPageStoreFailures(door);
+      const json = (args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
+      const { pageId, path } = json(['create', '--title', 'Offer', '--no-open']) as {
+        pageId: string;
+        path: string;
+      };
+      await restartColab(world,door,async()=>{
+        expect(json(['settings','page-store','on'])).toMatchObject({pageStore:{state:'on'}});
+      });
+      tellPageStoreFailures(door);
+      json(['block', 'insert', pageId, '--type', 'paragraph', '--text', 'start']);
+      const stored = () =>
+        (json(['block', 'ls', pageId]) as { blocks: { text?: { s: string } }[] }).blocks.map(
+          (block) => block.text?.s,
+        );
+      const { context } = await pairBrowser(world, 'offer');
+      const page = await context.newPage();
+      // What this tab changes waits here, so nothing is saved until the test lets it go.
+      let held: (() => void)[] | undefined = [];
+      await page.routeWebSocket(/\/sync/, (ws) => {
+        const server = ws.connectToServer();
+        server.onMessage((message) => ws.send(message));
+        ws.onMessage((message) => {
+          const change =
+            typeof message === 'string' &&
+            (JSON.parse(message) as { type?: unknown }).type === 'page-change';
+          if (held && change) held.push(() => server.send(message));
+          else server.send(message);
+        });
+      });
+      type Seen = { seen: { kept: number; offered: number }; look(): void };
+      // The page's look at its kept drafts waits for `look`.
+      await page.addInitScript(() => {
+        const request = navigator.locks.request.bind(navigator.locks) as (
+          ...args: unknown[]
+        ) => Promise<unknown>;
+        const seen = { kept: 0, offered: 0 };
+        const looked = new Promise<void>((look) => Object.assign(window, { seen, look }));
+        Object.assign(navigator.locks, {
+          request: async (name: string, ...rest: unknown[]) => {
+            if (name.startsWith('owner-block-draft-migration:')) await looked;
+            return request(name, ...rest);
+          },
+        });
+        window.addEventListener('colab:block-draft-durable', () => seen.kept++);
+        window.addEventListener('colab:block-drafts-offered', (event) => {
+          seen.offered += (event as CustomEvent<{ count: number }>).detail.count;
+        });
+      });
+      const seen = (name: 'kept' | 'offered') =>
+        page.evaluate((key) => (window as unknown as Seen).seen[key], name);
+      await page.goto(new URL(path, `${door.address}/`).href);
+      await page.locator('[data-block-id]').filter({ hasText: 'start' }).click();
+      await page.keyboard.press(textEnd);
+      // `x` is on its way, and `a` is kept and waits for it, when the page looks.
+      await page.keyboard.type('x');
+      await expect.poll(() => held?.length).toBe(1);
+      await expect.poll(() => seen('kept')).toBe(1);
+      await page.keyboard.type('a');
+      await expect.poll(() => seen('kept')).toBe(2);
+      await page.evaluate(() => (window as unknown as Seen).look());
+      await expect.poll(() => seen('offered')).toBe(1);
+      // The next letters, each kept by itself, stand elsewhere and go out together with `a`.
+      await page.keyboard.press('Home');
+      const more = '-'.repeat(20);
+      for (let n = 1; n <= more.length; n++) {
+        await page.keyboard.type('-');
+        await expect.poll(() => seen('kept'), { intervals: [20] }).toBe(2 + n);
+      }
+      expect(stored()).toEqual(['start']);
+      const waiting = held;
+      held = undefined;
+      for (const send of waiting) send();
+      await expect.poll(stored, { timeout: 15_000 }).toEqual([`${more}startxa`]);
+      await page.keyboard.press(textEnd);
+      await page.keyboard.type('b');
+      await expect.poll(stored, { timeout: 15_000 }).toEqual([`${more}startxab`]);
+      await expect(page.getByText('Your unsaved text was restored')).toHaveCount(0);
+      await expect(page.locator('[data-block-id] [contenteditable="true"]')).toHaveText(
+        `${more}startxab`,
+      );
+    },
+  );
+});
