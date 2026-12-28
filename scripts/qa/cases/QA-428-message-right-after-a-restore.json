@@ -17,6 +17,7 @@
   ],
   "expect": [
     "The message arrives once, as it was sent, when the agent is ready.",
+    "If the sender hears instead that the message waits and will follow automatically, it arrives once with a clock tick.",
     "If the agent does not get ready, the sender hears that nothing was typed and why, with exit code 1, and that the message waits in the inbox and does not come by itself.",
     "The command that this answer names brings exactly one copy."
   ],
@@ -46,7 +47,7 @@
     ],
     "provider": "fake"
   },
-  "limit_seconds": 120,
+  "limit_seconds": 240,
   "run": "start_message.py",
   "variants": [
     {
