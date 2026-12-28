@@ -1,7 +1,18 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+/** The one bounded download of a release file that CI has: it waits and asks again when GitHub
+ * refuses for a short while (#8554, #9759), and fails at once on any other refusal. */
+const downloader = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../../../../../.github/actions/fetch-pinned-archive/download.sh',
+);
+/** The script ends within four minutes by itself. */
+export const DOWNLOAD_BOUND_MS = 250_000;
 
 /** Published programs, each by its release tag and the SHA-256 of every archive that a test may run. */
 const PUBLISHED = {
@@ -41,15 +52,16 @@ export async function publishedProgram(
   const target = `${machine}-${process.platform === 'darwin' ? 'apple-darwin' : 'unknown-linux-musl'}`;
   if (!(target in sha256)) throw new Error(`No published ${name} is named here for ${target}`);
   const url = `https://github.com/tmt-ninja/tmt/releases/download/${name}-v${version}/${name}-${target}.tar.gz`;
-  const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
-  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
-  const bytes = Buffer.from(await response.arrayBuffer());
-  const digest = createHash('sha256').update(bytes).digest('hex');
-  if (digest !== sha256[target as keyof typeof sha256])
-    throw new Error(`${url} is not the published file: ${digest}`);
   fs.mkdirSync(directory, { recursive: true });
   const archive = path.join(directory, `${name}.tar.gz`);
-  fs.writeFileSync(archive, bytes);
+  // Its lines name each answer and each wait, and a failure carries them.
+  const { stderr } = await promisify(execFile)('/bin/sh', [downloader, url, archive], {
+    timeout: DOWNLOAD_BOUND_MS,
+  });
+  if (stderr) console.warn(stderr.trimEnd());
+  const digest = createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+  if (digest !== sha256[target as keyof typeof sha256])
+    throw new Error(`${url} is not the published file: ${digest}`);
   execFileSync('tar', ['-xzf', archive, '-C', directory]);
   return path.join(directory, `${name}-${target}`, name);
 }

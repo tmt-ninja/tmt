@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { createPage, expectLive, freePort, run } from './harness/ask.js';
-import { publishedProgram } from './harness/published.js';
+import { DOWNLOAD_BOUND_MS, publishedProgram } from './harness/published.js';
 import { textEnd } from './harness/structured-page.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
@@ -11,8 +11,11 @@ test.afterEach(disposeActiveWorlds);
 // A page that gave the shell a word it did not know opened no page at all (#9299).
 for (const older of ['tmt-remote', 'tmt-colab'] as const)
   test(`pages open, take an edit and show their agent at work with the published ${older} beside this build`, async () => {
-    test.setTimeout(180_000);
+    // The download has a bound of its own, and what follows it the same time as ever.
+    test.setTimeout(DOWNLOAD_BOUND_MS + 180_000);
+    const asked = Date.now();
     const program = await publishedProgram(older, test.info().outputPath('published'));
+    test.setTimeout(Date.now() - asked + 180_000);
     await withWorld(
       async (world) => {
         const door = await startDoor(world, await freePort());
