@@ -1994,7 +1994,25 @@ describe('release-upgrade.mjs', () => {
     writeFileSync(calls, '');
     writeExecutable(
       path.join(bin, 'gh'),
-      `#!/bin/sh\necho "$*" >> '${calls}'\ncase "$*" in\n  *commits/*) echo ${'c'.repeat(40)} ;;\n  *) echo '${JSON.stringify(releases)}' ;;\nesac\n`,
+      `#!/usr/bin/env node
+const [, , command, route, ...flags] = process.argv;
+require('node:fs').appendFileSync(${JSON.stringify(calls)}, route + '\\n');
+if (command !== 'api') process.exit(1);
+if (route.startsWith('repos/wkh237/tmt/commits/')) {
+  console.log('${'c'.repeat(40)}');
+} else {
+  const releases = ${JSON.stringify(releases)};
+  const url = new URL(route, 'https://fixture.test');
+  const size = Number(url.searchParams.get('per_page'));
+  if (url.pathname !== '/repos/wkh237/tmt/releases' || url.searchParams.get('page') !== '1' ||
+      ![1, 100].includes(size) || !flags.includes('--include')) process.exit(1);
+  console.log('HTTP/2.0 200 OK');
+  if (releases.length > size)
+    console.log('Link: <https://fixture.test/releases?per_page=1&page=' + releases.length + '>; rel="last"');
+  console.log();
+  console.log(JSON.stringify(releases.slice(0, size)));
+}
+`,
       0o755
     );
     const output = path.join(directory, 'output');
@@ -2012,7 +2030,7 @@ describe('release-upgrade.mjs', () => {
       });
     return Object.assign(run, {
       output: () => readFileSync(output, 'utf8'),
-      ghCalls: () => readFileSync(calls, 'utf8').split('\n').filter(Boolean).length,
+      ghCalls: () => readFileSync(calls, 'utf8').split('\n').filter(Boolean),
     });
   }
 
@@ -2043,6 +2061,11 @@ describe('release-upgrade.mjs', () => {
     expect(fetched.status).toBe(0);
     expect(fetched.stderr).toContain('No published ops release precedes tmt-ops-v0.1.0-alpha.1');
     expect(JSON.parse(readFileSync(path.join(directory, 'plan.json'), 'utf8')).previous).toBeNull();
+    const fetchCalls = run.ghCalls();
+    expect(fetchCalls).toEqual([
+      'repos/wkh237/tmt/releases?per_page=1&page=1',
+      'repos/wkh237/tmt/releases?per_page=100&page=1',
+    ]);
 
     // `prove` runs the release's own code: it must not need gh, a token or a repository.
     const offline = run(
@@ -2061,7 +2084,7 @@ describe('release-upgrade.mjs', () => {
     );
     expect(offline.status).toBe(0);
     expect(offline.stderr).toContain('there is nothing to upgrade from');
-    expect(run.ghCalls()).toBe(1);
+    expect(run.ghCalls()).toEqual(fetchCalls);
   });
 
   it('names why the hosts failed from their logs, offline, and is empty when none failed', () => {
