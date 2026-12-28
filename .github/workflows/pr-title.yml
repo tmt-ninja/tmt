@@ -22,12 +22,20 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 26.15.1
+      # The title check compares the exact commit range and the changed paths, never file contents.
+      # This adds every commit and tree of both sides, as the selector in ci.yml does, or fails.
+      - name: Fetch the pull request's commit history
+        timeout-minutes: 3
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: sh scripts/retry-command.sh 3 5 node typescript/scripts/ci-scope.mjs fetch-history "$BASE_SHA" "$HEAD_SHA"
       - name: Check current PR title
         env:
+          GIT_NO_LAZY_FETCH: 1
           GITHUB_TOKEN: ${{ github.token }}
         run: node typescript/scripts/pr-title-check.mjs
       - name: Check current PR Agent attribution

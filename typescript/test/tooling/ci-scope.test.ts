@@ -133,16 +133,28 @@ it('checks the frozen terminal frames in code quality independently of Rust', ()
     new URL('../../../.github/workflows/ci.yml', import.meta.url),
     'utf8'
   );
-  const parity = workflow
-    .split('      - name: Verify TypeScript terminal frames against the frozen Rust fixture\n')[1]
+  const quality = workflow.split('\n  code-quality:\n')[1].split(/\n {2}[a-z0-9-]+:\n/)[0];
+  const app = quality
+    .split('      - name: Verify colab app on every pull request\n')[1]
     .split('\n      - ')[0];
-  expect(parity).toContain(
-    'pnpm --filter @tmt/colab-app --fail-if-no-match test test/terminal-frame.test.ts'
-  );
-  // A light merge group runs the whole app suite, these frames included, in `queue-app`.
-  expect(parity.match(/^\s+if: .*$/gm)).toEqual([
+  // The whole app suite, without a file or name filter, so the frames cannot be left out.
+  expect(app).toContain('\n          pnpm --filter @tmt/colab-app --fail-if-no-match test\n');
+  // A light merge group runs the same commands in `queue-app`.
+  expect(app.match(/^\s+if: .*$/gm)).toEqual([
     "        if: ${{ !startsWith(needs.changes.outputs.native_scope, 'queue') }}",
   ]);
+  const root = '../../../extensions/tmt-page/typescript/app/';
+  const read = (file: string) => readFileSync(new URL(root + file, import.meta.url), 'utf8');
+  expect(JSON.parse(read('package.json')).scripts.test).toBe(
+    'vp test run --config vitest.config.ts'
+  );
+  const config = read('vitest.config.ts');
+  expect(config).toContain("include: ['test/**/*.test.ts']");
+  expect(config).toContain('passWithNoTests: false');
+  expect(config).not.toContain('exclude');
+  expect(read('test/terminal-frame.test.ts')).toContain(
+    '../terminal-frame-assets/terminal-frame.json'
+  );
   expect(workflow).not.toContain('wasm-bindgen');
 });
 

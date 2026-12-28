@@ -322,10 +322,6 @@ jobs:
         if: ${{ !startsWith(needs.changes.outputs.native_scope, 'queue') }}
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app install --frozen-lockfile --ignore-scripts
-      - name: Verify TypeScript terminal frames against the frozen Rust fixture
-        if: ${{ !startsWith(needs.changes.outputs.native_scope, 'queue') }}
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app --fail-if-no-match test test/terminal-frame.test.ts
       - name: Verify colab app on every pull request
         if: ${{ !startsWith(needs.changes.outputs.native_scope, 'queue') }}
         working-directory: typescript
