@@ -256,7 +256,10 @@ changed evidence exits nonzero for owner-authorized recovery, preserving the
 draft. The shared three-read reserve covers one full reconciliation (draft and
 run listing) plus one read; after those two reads, a second uncertain dispatch
 stays unreconciled and exits nonzero.
-**File the allocation-index work before the catalogue reaches 3,000 releases.**
+**File the allocation-index work before the catalogue reaches 5,800 releases: above it, three
+complete cut reads exceed the 180-call budget, and above 10,000 (100 pages) the cut reader fails.**
+The extension listing (`ghApi().listReleases`) allows 60 seconds per attempt, about 6,300 releases
+at the measured page rate, and 64 MiB of output.
 No recent-window truncation is safe yet: old held/tagless drafts still reserve
 versions. A future early-terminating scan must prove equivalence for allocated
 ancestor selection, including non-main cuts and failed drafts, or use a reviewed index.

@@ -1994,7 +1994,7 @@ describe('release-upgrade.mjs', () => {
     writeFileSync(calls, '');
     writeExecutable(
       path.join(bin, 'gh'),
-      `#!/bin/sh\necho "$*" >> '${calls}'\ncase "$*" in\n  *commits/*) echo ${'c'.repeat(40)} ;;\n  *) echo '${JSON.stringify([releases])}' ;;\nesac\n`,
+      `#!/bin/sh\necho "$*" >> '${calls}'\ncase "$*" in\n  *commits/*) echo ${'c'.repeat(40)} ;;\n  *) echo '${JSON.stringify(releases)}' ;;\nesac\n`,
       0o755
     );
     const output = path.join(directory, 'output');

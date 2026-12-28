@@ -304,11 +304,11 @@ describe('bounded GitHub latest convergence transport', () => {
         if (operation === 'correction') latest = TAG;
         const body =
           operation === 'list'
-            ? [[release]]
+            ? [release]
             : operation === 'latest'
               ? { tag_name: latest }
               : release;
-        return { status: 0, stdout: JSON.stringify(body), stderr: '' };
+        return { status: 0, stdout: `${JSON.stringify(body)}\n`, stderr: '' };
       },
     });
     return { api, calls, sleeps };

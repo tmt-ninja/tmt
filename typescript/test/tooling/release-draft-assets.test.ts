@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 import {
   attachBundle,
@@ -26,6 +27,16 @@ import { writeRecordFixture } from '../support/release-record-fixture.js';
 import { keyList, throwawayKey, throwawaySigner } from '../support/release-index-keys.js';
 import { verifyIndexSignature, type IndexSigner } from '../../scripts/release-index.mjs';
 import { publishBlocker } from '../../scripts/release-publish.mjs';
+import {
+  BUNDLE_ASSET,
+  FAILURE_ASSET,
+  HOLD_ASSET,
+  planReleaseBuilds,
+} from '../../scripts/plan-release-builds.mjs';
+import { checkImmutability, checkMonotonic } from '../../scripts/publication-gates.mjs';
+import { releaseCutHistory } from '../../scripts/release-cut.mjs';
+import { selectPrevious } from '../../scripts/release-upgrade.mjs';
+import { publishedReleases } from '../../scripts/release-versions.mjs';
 
 const script = fileURLToPath(new URL('../../scripts/release-draft-assets.mjs', import.meta.url));
 const targets = ['aarch64-apple-darwin', 'aarch64-unknown-linux-musl', 'x86_64-unknown-linux-musl'];
@@ -775,11 +786,29 @@ describe('ghApi', () => {
     }
   });
 
-  it('lists releases across the pages gh slurps', () => {
-    const { seen, spawn } = runner(JSON.stringify([[draft('a')], [draft('b')]]));
-    const api = ghApi({ repository: 'wkh237/tmt', spawn });
-    expect(api.listReleases().map((release) => release.tag_name)).toEqual(['a', 'b']);
-    expect(seen).toEqual([['api', '--paginate', '--slurp', 'repos/wkh237/tmt/releases']]);
+  const listing = [
+    'api',
+    '--paginate',
+    '--jq',
+    'if type == "array" then map(del(.author, .assets[]?.uploader)) else . end',
+    'repos/wkh237/tmt/releases',
+  ];
+  /** One line per page, as `gh api --paginate --jq` prints them. */
+  const printed = (pages: unknown[]) => pages.map((page) => `${JSON.stringify(page)}\n`).join('');
+
+  it('lists releases across the pages gh prints and logs only the duration', () => {
+    const { seen, spawn } = runner(printed([[draft('a')], [draft('b')]]));
+    const writer = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    try {
+      const api = ghApi({ repository: 'wkh237/tmt', spawn });
+      expect(api.listReleases().map((release) => release.tag_name)).toEqual(['a', 'b']);
+      expect(seen).toEqual([listing]);
+      expect(writer.mock.calls.map(([line]) => line)).toEqual([
+        expect.stringMatching(/^Release listing took \d+\.\d s\.\n$/),
+      ]);
+    } finally {
+      writer.mockRestore();
+    }
   });
 
   it.each(['nonzero exit', 'truncated JSON'])('retries %s then returns valid pages', (failure) => {
@@ -794,11 +823,11 @@ describe('ghApi', () => {
       .mockReturnValueOnce(
         failure === 'nonzero exit'
           ? { status: 1, stdout: '', stderr: 'unexpected end of JSON input' }
-          : { status: 0, stdout: '[[', stderr: '' }
+          : { status: 0, stdout: `${printed([[draft('a')]])}[{`, stderr: '' }
       )
       .mockReturnValue({
         status: 0,
-        stdout: JSON.stringify([[draft('a')], [draft('b')]]),
+        stdout: printed([[draft('a')], [draft('b')]]),
         stderr: '',
       });
     try {
@@ -807,12 +836,13 @@ describe('ghApi', () => {
       expect(spawn.mock.calls).toEqual(
         Array.from({ length: 2 }, () => [
           'gh',
-          ['api', '--paginate', '--slurp', 'repos/wkh237/tmt/releases'],
+          listing,
           { env: process.env, encoding: 'utf8', timeout: 60_000, maxBuffer: 64 * 1024 * 1024 },
         ])
       );
       expect(waits).toEqual([1000]);
-      expect(lines).toHaveLength(1);
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toMatch(/^Release listing took /);
       expect(lines[0]).toContain('Release listing attempt 1/3 failed: ');
       expect(lines[0]).toContain('Retrying in 1000 ms.');
       if (failure === 'nonzero exit') expect(lines[0]).toContain('unexpected end of JSON input');
@@ -833,12 +863,12 @@ describe('ghApi', () => {
     try {
       expect(() =>
         ghApi({ repository: 'wkh237/tmt', spawn, sleep: (ms) => waits.push(ms) }).listReleases()
-      ).toThrow('gh api --paginate --slurp failed with 3: failure 3');
+      ).toThrow('gh api --paginate --jq failed with 3: failure 3');
       expect(spawn).toHaveBeenCalledTimes(3);
       expect(waits).toEqual([1000, 2000]);
       expect(lines).toEqual([
-        'Release listing attempt 1/3 failed: gh api --paginate --slurp failed with 1: failure 1\nRetrying in 1000 ms.\n',
-        'Release listing attempt 2/3 failed: gh api --paginate --slurp failed with 2: failure 2\nRetrying in 2000 ms.\n',
+        'Release listing attempt 1/3 failed: gh api --paginate --jq failed with 1: failure 1\nRetrying in 1000 ms.\n',
+        'Release listing attempt 2/3 failed: gh api --paginate --jq failed with 2: failure 2\nRetrying in 2000 ms.\n',
       ]);
     } finally {
       writer.mockRestore();
@@ -878,11 +908,31 @@ describe('ghApi', () => {
   );
 
   it('does not retry invalid release data after a successful JSON read', () => {
-    const { seen, spawn } = runner('{}');
+    const { seen, spawn } = runner(printed([[draft('a')], {}]));
     const sleep = vi.fn();
-    expect(() => ghApi({ repository: 'wkh237/tmt', spawn, sleep }).listReleases()).toThrow();
+    expect(() => ghApi({ repository: 'wkh237/tmt', spawn, sleep }).listReleases()).toThrow(
+      'A page of the release listing is no list.'
+    );
     expect(seen).toHaveLength(1);
     expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no output', '', 'The release listing is cut off.'],
+    ['a last page without its line end', '[]\n[]', 'The release listing is cut off.'],
+    ['a cut page', '[]\n[{"id":1', 'The release listing is cut off.'],
+    ['an empty line, which gh prints for null', '\n', 'Unexpected end of JSON input'],
+  ])('refuses %s after three attempts', (_name, stdout, reason) => {
+    const { seen, spawn } = runner(stdout);
+    const writer = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    try {
+      expect(() =>
+        ghApi({ repository: 'wkh237/tmt', spawn, sleep: () => {} }).listReleases()
+      ).toThrow(reason);
+      expect(seen).toHaveLength(3);
+    } finally {
+      writer.mockRestore();
+    }
   });
 
   it('uploads through the uploads host with the file as the body, and deletes by asset id', () => {
@@ -954,6 +1004,260 @@ describe('ghApi', () => {
     expect(() => ghApi({ repository: 'wkh237/tmt', spawn }).deleteAsset(1)).toThrow(
       'failed with 1: HTTP 404'
     );
+  });
+});
+
+// The real gh pages, filters and fails here, against a loopback server that serves captured pages.
+describe('the release listing through gh', () => {
+  type Page = { status?: number; body: string; cut?: boolean };
+  const sha = (digit: number) => String(digit).repeat(40);
+  const account = { login: 'octocat', id: 1, type: 'User' };
+  const asset = (id: number, name: string) => ({ id, name, size: 9, uploader: account });
+  const release = (id: number, tag_name: string, fields: object = {}) => ({
+    id,
+    tag_name,
+    draft: false,
+    immutable: true,
+    target_commitish: sha(1),
+    created_at: '2026-10-01T00:00:00Z',
+    published_at: `2026-10-02T00:00:${String(id % 60).padStart(2, '0')}Z`,
+    // gh escapes some of these characters and must give the same text back.
+    body: 'notes\n<b>&"\u2028ü',
+    author: account,
+    assets: [asset(id * 10, 'dist-manifest.json')],
+    ...fields,
+  });
+  const bundled = asset(1, BUNDLE_ASSET);
+  const pages: ReturnType<typeof release>[][] = [
+    [
+      release(1, 'tmt-ops-v0.1.0-alpha.1', { target_commitish: 'main' }),
+      release(2, 'tmt-ops-v0.1.0-alpha.2', { target_commitish: sha(2) }),
+      release(Number.MAX_SAFE_INTEGER, 'v5.0.0-alpha.1'),
+      // A draft that never got its tag, then one that points at a branch.
+      release(4, 'untagged-0123456789abcdef', { draft: true, published_at: null }),
+      release(5, 'tmt-ops-v0.1.0-alpha.3', { draft: true, target_commitish: 'main' }),
+    ],
+    [
+      release(6, 'tmt-ops-v0.1.0-alpha.4', {
+        draft: true,
+        target_commitish: sha(3),
+        assets: [bundled, asset(61, HOLD_ASSET)],
+      }),
+      release(7, 'tmt-ops-v0.1.0-alpha.5', {
+        draft: true,
+        target_commitish: sha(3),
+        assets: [asset(71, FAILURE_ASSET)],
+      }),
+      release(8, 'tmt-ops-v0.1.0-alpha.6', {
+        draft: true,
+        target_commitish: sha(3),
+        assets: [bundled],
+      }),
+      release(9, 'tmt-ops-v0.1.0-alpha.7', { draft: true, target_commitish: sha(3), assets: [] }),
+      release(10, 'tmt-ops-v0.1.0-alpha.8', {
+        draft: true,
+        target_commitish: sha(4),
+        assets: undefined,
+      }),
+    ],
+    [],
+  ];
+  const good = pages.map((page) => ({ body: JSON.stringify(page) }));
+
+  let server: Worker;
+  let port: number;
+  beforeAll(async () => {
+    // spawnSync blocks this thread, so the server answers from another one.
+    server = new Worker(
+      `const http = require('node:http');
+const { parentPort } = require('node:worker_threads');
+let pages = [];
+let requests = 0;
+parentPort.on('message', ({ next, signal }) => {
+  if (next) { pages = next; requests = 0; }
+  Atomics.store(signal, 1, requests);
+  Atomics.store(signal, 0, 1);
+  Atomics.notify(signal, 0);
+});
+const server = http.createServer((request, response) => {
+  requests += 1;
+  const number = Number(new URL(request.url, 'http://loopback').searchParams.get('page') ?? 1);
+  const { status = 200, body, cut } = pages[number - 1];
+  const headers = { 'content-type': 'application/json; charset=utf-8' };
+  if (number < pages.length)
+    headers.link = '<http://127.0.0.1:' + server.address().port + '/releases?page=' + (number + 1) + '>; rel="next"';
+  if (cut) headers['content-length'] = Buffer.byteLength(body) + 1;
+  response.writeHead(status, headers);
+  if (cut) response.write(body, () => response.destroy());
+  else response.end(body);
+});
+server.listen(0, '127.0.0.1', () => parentPort.postMessage(server.address().port));`,
+      { eval: true }
+    );
+    port = await new Promise((resolve, reject) => {
+      server.once('message', resolve);
+      server.once('error', reject);
+    });
+  });
+  afterAll(() => server.terminate());
+
+  const ask = (next?: readonly Page[]) => {
+    const signal = new Int32Array(new SharedArrayBuffer(8));
+    server.postMessage({ next, signal });
+    expect(Atomics.wait(signal, 0, 0, 5_000)).not.toBe('timed-out');
+    return Atomics.load(signal, 1);
+  };
+  /** Runs gh as asked, only with the endpoint on loopback and without the caller's login. */
+  const run = (_command: string, args: readonly string[], options: object) => {
+    expect(args.at(-1)).toBe('repos/wkh237/tmt/releases');
+    return spawnSync('gh', [...args.slice(0, -1), `http://127.0.0.1:${port}/releases`], {
+      ...options,
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH,
+        HOME: root,
+        GH_CONFIG_DIR: path.join(root, 'gh'),
+        GH_TOKEN: 'fixture',
+        GH_NO_UPDATE_NOTIFIER: '1',
+      },
+    });
+  };
+  /** The reader before accounts were dropped: gh joins the pages, and one parse reads them. */
+  const whole = (): DraftRelease[] => {
+    const result = run('gh', ['api', '--paginate', '--slurp', 'repos/wkh237/tmt/releases'], {});
+    if (result.status !== 0) throw new Error(`gh failed with ${result.status}: ${result.stderr}`);
+    return JSON.parse(result.stdout).flat();
+  };
+  const lean = () => {
+    const writer = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    try {
+      return ghApi({ repository: 'wkh237/tmt', spawn: run, sleep: () => {} }).listReleases();
+    } finally {
+      writer.mockRestore();
+    }
+  };
+  const withoutAccounts = (releases: readonly DraftRelease[]) =>
+    JSON.parse(
+      JSON.stringify(releases, (key, value) =>
+        key === 'author' || key === 'uploader' ? undefined : value
+      )
+    );
+
+  /** Every selector that reads the listing. */
+  const outcomes = (releases: DraftRelease[]) => ({
+    plan: planReleaseBuilds({ releases, product: 'ops' }),
+    retry: planReleaseBuilds({ releases, product: 'ops', retry: 'tmt-ops-v0.1.0-alpha.5' }),
+    held: planReleaseBuilds({ releases, product: 'ops', hold: 'tmt-ops-v0.1.0-alpha.4' }),
+    published: publishedReleases(releases, 'ops').map(({ id }) => id),
+    immutability: checkImmutability({ releases }),
+    taken: checkMonotonic({ releases, product: 'ops', tag: 'tmt-ops-v0.1.0-alpha.2' }),
+    free: checkMonotonic({ releases, product: 'ops', tag: 'tmt-ops-v0.1.0-alpha.9' }),
+    previous: selectPrevious({ releases, product: 'ops', candidateTag: 'tmt-ops-v0.1.0-alpha.8' })
+      ?.id,
+    history: releaseCutHistory({
+      releases: releases as Parameters<typeof releaseCutHistory>[0]['releases'],
+      product: 'ops',
+      cut: sha(4),
+      git: (args: string[]) => {
+        if (args[0] === 'tag')
+          return [1, 2].map((n) => `tmt-ops-v0.1.0-alpha.${n}\tcommit\t${sha(n)}`).join('\n');
+        if (args[0] === 'rev-list') return [4, 3, 2, 1].map(sha).join('\n');
+        throw new Error(args.join(' '));
+      },
+    }),
+  });
+
+  it('keeps every other field and the outcome of every selector', () => {
+    ask(good);
+    const before = whole();
+    expect(ask()).toBe(pages.length);
+    ask(good);
+    const after = lean();
+    expect(ask()).toBe(pages.length);
+    expect(before).toEqual(JSON.parse(JSON.stringify(pages.flat())));
+    expect(after).toEqual(withoutAccounts(before));
+    expect(JSON.stringify(after)).not.toMatch(/"(?:author|uploader)"/);
+    expect(outcomes(after)).toEqual(outcomes(before));
+    expect(outcomes(after)).toMatchObject({
+      plan: {
+        builds: [{ tag: 'tmt-ops-v0.1.0-alpha.7' }, { tag: 'tmt-ops-v0.1.0-alpha.8' }],
+        awaiting: [{ tag: 'tmt-ops-v0.1.0-alpha.6' }],
+        blocked: [{ tag: 'tmt-ops-v0.1.0-alpha.3' }, { tag: 'tmt-ops-v0.1.0-alpha.5' }],
+        held: [{ tag: 'tmt-ops-v0.1.0-alpha.4' }],
+      },
+      published: [2, 1],
+      previous: 2,
+      taken: { ok: false },
+      free: { ok: true },
+      history: {
+        highestVersion: '0.1.0-alpha.8',
+        previous: { tag: 'tmt-ops-v0.1.0-alpha.2' },
+        previousAllocated: { tag: 'tmt-ops-v0.1.0-alpha.8' },
+      },
+    });
+  });
+
+  it('has no selector that reads an account', () => {
+    const trap = (target: object, key: string) =>
+      Object.defineProperty(target, key, {
+        enumerable: true,
+        get: () => {
+          throw new Error(`${key} was read`);
+        },
+      });
+    const plain = JSON.parse(JSON.stringify(pages.flat())) as DraftRelease[];
+    const trapped = JSON.parse(JSON.stringify(pages.flat())) as DraftRelease[];
+    for (const row of trapped) {
+      trap(row, 'author');
+      for (const file of row.assets ?? []) trap(file, 'uploader');
+    }
+    expect(() => JSON.stringify(trapped)).toThrow('was read');
+    expect(outcomes(trapped)).toEqual(outcomes(plain));
+  });
+
+  it('reads an empty catalogue as no releases', () => {
+    ask([{ body: '[]' }]);
+    expect(whole()).toEqual([]);
+    expect(lean()).toEqual([]);
+  });
+
+  const page = good[1].body;
+  const refused = 'gh api --paginate --jq failed with 1: ';
+  it.each<[string, Page, string]>([
+    ['a server error', { status: 502, body: '{"message":"Bad gateway"}' }, 'gh: Bad gateway'],
+    [
+      'a server error that is no JSON',
+      { status: 502, body: '<html>Bad gateway</html>' },
+      'invalid character',
+    ],
+    ['a refused login', { status: 401, body: '{"message":"Bad login"}' }, 'gh: Bad login'],
+    ['a body cut by the connection', { body: page.slice(0, 200), cut: true }, 'unexpected EOF'],
+    ['a complete answer with a cut body', { body: page.slice(0, -20) }, 'unexpected end of JSON'],
+    ['an answer that is no JSON', { body: '<html>ok</html>' }, 'invalid character'],
+  ])('refuses %s on the first or a later page, as before', (_name, failing, reason) => {
+    for (const captured of [[failing], [good[0], failing], [good[0], failing, good[2]]]) {
+      ask(captured);
+      expect(whole).toThrow();
+      ask(captured);
+      expect(lean).toThrow(refused + reason);
+      // Three attempts, and none goes past the failing page.
+      expect(ask()).toBe(3 * (captured.indexOf(failing) + 1));
+    }
+  });
+
+  // Joined output could turn these pages into no release or into one without a tag.
+  it.each([
+    ['', `${refused}unexpected end of JSON`],
+    ['null', 'Unexpected end of JSON input'],
+    ...['{"message":"ok"}', '{}', '{"a":{}}', '7'].map((body) => [
+      body,
+      'A page of the release listing is no list.',
+    ]),
+  ])('refuses the page %j, which is no list', (body, reason) => {
+    for (const captured of [[{ body }], [good[0], { body }], [{ body }, good[0]]]) {
+      ask(captured);
+      expect(lean).toThrow(reason);
+    }
   });
 });
 
