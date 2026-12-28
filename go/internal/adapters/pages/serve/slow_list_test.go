@@ -77,6 +77,34 @@ func TestASlowListGetsFurtherEachTime(t *testing.T) {
 	}
 }
 
+// A page whose title shows nothing is read once like any other, and does not
+// take the time of the pages after it.
+func TestAPageWithoutAVisibleTitleIsReadOnce(t *testing.T) {
+	f := start(t)
+	f.register(t, 4)
+	f.htmlPage(t, id(20), doneTask, object{})
+	must(t, f.owner.Create(t.Context(), id(21), f.local, object{"html": doneTask, "meta": object{"title": "\u200e"}}))
+	f.lastActivity(t, id(20), 1000)
+	f.lastActivity(t, id(21), 5000)
+	f.activity.mu.Lock()
+	clear(f.activity.pages)
+	f.activity.mu.Unlock()
+	f.listWithin = time.Nanosecond
+	for want := 1; want <= 2; want++ {
+		shown, err := f.listed(t.Context(), "")
+		must(t, err)
+		read := 0
+		for _, row := range shown.Pages {
+			if len(row.Summary) > 0 {
+				read++
+			}
+		}
+		if read != want {
+			t.Fatalf("list %d shows %d pages, want %d", want, read, want)
+		}
+	}
+}
+
 // A page whose read hangs costs one list its time. The lists right after it do
 // not read that page again, and a later one does.
 func TestAPageThatHangsSlowsDownOneList(t *testing.T) {

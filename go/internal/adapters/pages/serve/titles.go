@@ -181,9 +181,8 @@ func (s *Server) knownDisplays(c *spacestore.Catalog, order []int, owners map[st
 func (s *Server) readDisplays(ctx context.Context, c *spacestore.Catalog, order []int, owners map[string]pageDisplay) {
 	unread := func() []int {
 		return slices.DeleteFunc(slices.Clone(order), func(i int) bool {
-			p := &c.Pages[i]
-			_, known := owners[p.ID]
-			return known && p.Title != "" || p.Revision == ""
+			_, known := owners[c.Pages[i].ID]
+			return known || c.Pages[i].Revision == ""
 		})
 	}
 	if len(unread()) == 0 {
