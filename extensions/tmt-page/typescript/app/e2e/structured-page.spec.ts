@@ -1394,6 +1394,25 @@ for (const width of [1440, 390, 320])
         }, `pointer at ${px}, ${py}`)
         .toEqual({ inside: true, beside: true });
     }
+    // It is as wide as its words, and long words are cut.
+    const room = () =>
+      ghost.evaluate((node: HTMLElement) => {
+        const line = node.querySelector<HTMLElement>('.tmt-block-ghost-line')!;
+        return {
+          width: node.offsetWidth,
+          cut: line.scrollWidth > line.clientWidth,
+          empty: node.clientWidth - 24 - line.offsetWidth,
+        };
+      });
+    const short = await room();
+    expect(short).toMatchObject({ cut: false, empty: 0 });
+    expect(short.width).toBeLessThan(200);
+    await ghost.locator('.tmt-block-ghost-line').evaluate((node) => {
+      node.textContent = 'A heading with more words than a label has room for '.repeat(3);
+    });
+    const long = await room();
+    expect(long.cut).toBe(true);
+    expect(long.width).toBeLessThanOrEqual(260);
     await page.keyboard.press('Escape');
     await page.mouse.up();
     await expect(ghost).toHaveCount(0);
