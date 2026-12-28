@@ -92,6 +92,7 @@ describe('release rehearsal selection', () => {
     'typescript/scripts/release-version-injection.mjs',
     'typescript/scripts/native-application-schema.mjs',
     'typescript/scripts/release-upgrade.mjs',
+    'typescript/scripts/release-draft-assets.mjs',
     'typescript/scripts/release-rehearsal-build.mjs',
     'typescript/scripts/publication-gates.mjs',
     'typescript/scripts/publication-colab.mjs',

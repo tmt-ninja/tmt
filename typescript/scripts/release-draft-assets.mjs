@@ -374,13 +374,104 @@ export function readHold({ api, tag, download }) {
  */
 const LEAN_PAGE = 'if type == "array" then map(del(.author, .assets[]?.uploader)) else {} end';
 
-/** `gh api --paginate --jq` prints each page as one line. No output or a cut last line is refused. */
-function releasePages(output) {
-  if (!output.endsWith('\n')) throw new Error('The release listing is cut off.');
-  return output
-    .slice(0, -1)
-    .split('\n')
-    .map((line) => JSON.parse(line));
+// Use links only as consistency evidence. Requests always use our own repository route.
+function listingLinks(headers, size) {
+  const links = headers.match(/^link:.*$/gim) ?? [];
+  const pages = new Map();
+  if (!links.length) return pages;
+  for (const [, href, relation] of links[0].matchAll(/<([^>]+)>;\s*rel="([^"]+)"/g)) {
+    const query = new URL(href).searchParams;
+    const page = Number(query.get('page'));
+    if (
+      pages.has(relation) ||
+      query.get('per_page') !== String(size) ||
+      !Number.isSafeInteger(page) ||
+      page < 1
+    )
+      throw new Error('Invalid release listing pagination.');
+    pages.set(relation, page);
+  }
+  if (links.length !== 1 || !pages.size) throw new Error('Invalid release listing pagination.');
+  return pages;
+}
+
+// With one row per page, the last page number is the exact visible release count.
+// Compare it and the first ID across the traversal. A removal can shift an unread
+// row past an offset without duplicating any ID or changing the 100-row page count.
+function listingBoundary({ rows, links }) {
+  if (!links.size) return { count: rows.length, first: rows[0]?.id };
+  const count = links.get('last');
+  if (rows.length !== 1 || !count || count < 2 || (links.has('next') && links.get('next') !== 2))
+    throw new Error('Invalid release listing count.');
+  return { count, first: rows[0].id };
+}
+
+function listReleases(gh, repository, sleep) {
+  const started = performance.now();
+  const remaining = () => Math.floor(150_000 - (performance.now() - started));
+  let bytes = 0;
+  const get = (page, size) => {
+    const label = size === 1 ? 'Release listing page 1 (count)' : `Release listing page ${page}`;
+    const route = `repos/${repository}/releases?per_page=${size}&page=${page}`;
+    try {
+      const result = retryReleaseRead(
+        () => {
+          const timeout = Math.min(10_000, remaining());
+          if (timeout <= 0) throw new Error('Release listing deadline exceeded.');
+          const output = gh(['api', route, '--include', '--jq', LEAN_PAGE], timeout);
+          const boundary = /\r?\n\r?\n/.exec(output);
+          if (!boundary || !/^HTTP\/\S+ 200(?: |\r?\n)/.test(output) || !output.endsWith('\n'))
+            throw new Error('The release listing is cut off.');
+          const body = output.slice(boundary.index + boundary[0].length);
+          return {
+            headers: output.slice(0, boundary.index),
+            rows: JSON.parse(body),
+            bytes: Buffer.byteLength(body),
+          };
+        },
+        { label, sleep, retryIf: (_failure, delay) => remaining() > delay }
+      );
+      if (!Array.isArray(result.rows)) throw new Error('A page of the release listing is no list.');
+      if (
+        result.rows.length > size ||
+        result.rows.some((row) => !Number.isSafeInteger(row?.id) || row.id <= 0)
+      )
+        throw new Error('Invalid release listing records.');
+      return { rows: result.rows, bytes: result.bytes, links: listingLinks(result.headers, size) };
+    } catch (failure) {
+      throw new Error(`${label}: ${failure.message}`, { cause: failure });
+    }
+  };
+  const { count, first } = listingBoundary(get(1, 1));
+  if (count > 10_000) throw new Error('Release listing exceeds 100 pages.');
+  const releases = [];
+  const ids = new Set();
+  for (let page = 1; releases.length < count; page++) {
+    const result = get(page, 100);
+    bytes += result.bytes;
+    if (bytes > 64 * 1024 * 1024) throw new Error('Release listing exceeds 64 MiB.');
+    const last = Math.ceil(count / 100);
+    if (
+      result.links.get('next') !== (page < last ? page + 1 : undefined) ||
+      (result.links.has('last') && result.links.get('last') !== last) ||
+      result.rows.length !== Math.min(100, count - releases.length)
+    )
+      throw new Error(`Release listing page ${page} has changed or is incomplete.`);
+    for (const row of result.rows) {
+      if (ids.has(row.id)) throw new Error(`Duplicate release on page ${page}.`);
+      ids.add(row.id);
+      releases.push(row);
+    }
+  }
+  if (releases[0]?.id !== first) throw new Error('Release listing changed at page 1.');
+  if (count > 100) {
+    const end = listingBoundary(get(1, 1));
+    if (end.count !== count || end.first !== first)
+      throw new Error('Release listing changed during pagination.');
+  }
+  const seconds = ((performance.now() - started) / 1000).toFixed(1);
+  process.stderr.write(`Release listing took ${seconds} s.\n`);
+  return releases;
 }
 
 /**
@@ -409,22 +500,7 @@ export function ghApi({ repository, env = process.env, spawn = spawnSync, sleep 
   );
   return {
     readRelease: (tag) => reader.byTag(tag),
-    listReleases: () => {
-      const pages = retryReleaseRead(
-        () => {
-          const started = performance.now();
-          const read = releasePages(
-            gh(['api', '--paginate', '--jq', LEAN_PAGE, `repos/${repository}/releases`])
-          );
-          const seconds = ((performance.now() - started) / 1000).toFixed(1);
-          process.stderr.write(`Release listing took ${seconds} s.\n`);
-          return read;
-        },
-        { label: 'Release listing', sleep }
-      );
-      if (!pages.every(Array.isArray)) throw new Error('A page of the release listing is no list.');
-      return pages.flat();
-    },
+    listReleases: () => listReleases(gh, repository, sleep),
     upload: (release, name, file) =>
       gh(
         [

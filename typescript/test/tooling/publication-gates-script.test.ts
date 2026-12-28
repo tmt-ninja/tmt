@@ -160,8 +160,10 @@ if (method === 'POST') {
   out({data:{repository:{release:row ? {databaseId:row.id,tagName:row.tag_name} : null}}});
 } else if (args[1]?.startsWith('repos/wkh237/tmt/releases/')) {
   out(state.releases.find((r) => args[1] === 'repos/wkh237/tmt/releases/' + r.id));
-} else if (joined.includes('/releases')) {
-  process.stdout.write(JSON.stringify(state.releases) + String.fromCharCode(10));
+} else if (args[1].includes('/releases?')) {
+  const size = Number(new URL(args[1], 'https://fixture.test').searchParams.get('per_page'));
+  const link = size === 1 ? 'Link: <https://fixture.test/releases?per_page=1&page=' + state.releases.length + '>; rel="last"\\r\\n' : '';
+  out('HTTP/2.0 200 OK\\r\\n' + link + '\\r\\n' + JSON.stringify(state.releases.slice(0, size)) + '\\n');
 } else {
   process.stderr.write('unexpected gh call: ' + joined);
   process.exit(9);

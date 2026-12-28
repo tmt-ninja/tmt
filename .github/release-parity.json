@@ -1166,6 +1166,26 @@
         }
       ]
     },
+    "3663": {
+      "release": {
+        "workflow": "native-release-prepare.yml",
+        "job": "gates-dry",
+        "step": "name:Evaluate the gates for the candidate without a draft"
+      },
+      "preMerge": [
+        {
+          "workflow": "ci.yml",
+          "job": "unit-tooling",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": ["typescript/test/tooling/release-draft-assets.test.ts"]
+        }
+      ]
+    },
     "9770": {
       "release": {
         "workflow": "release.yml",

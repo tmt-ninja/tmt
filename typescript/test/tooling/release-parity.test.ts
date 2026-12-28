@@ -509,6 +509,20 @@ describe('release gate parity inventory', () => {
     expect(() => checkReleaseParity(missing, { read })).toThrow('release incidents');
   });
 
+  it('maps the dry publication listing timeout to the page retry and consistency tests', () => {
+    const value = manifest();
+    expect(value.incidents['3663'].release).toEqual({
+      workflow: 'native-release-prepare.yml',
+      job: 'gates-dry',
+      step: 'name:Evaluate the gates for the candidate without a draft',
+    });
+    expect(value.incidents['3663'].preMerge[0].tests).toEqual([
+      'typescript/test/tooling/release-draft-assets.test.ts',
+    ]);
+    delete value.incidents['3663'];
+    expect(() => checkReleaseParity(value, { read })).toThrow('release incidents: unmapped 3663');
+  });
+
   it('maps deferred dispatch jobs visibility to pre-merge tooling controls', () => {
     expect(manifest().incidents['7912-deferred']).toEqual({
       release: { workflow: 'release.yml', job: 'cut', step: 'name:Request deferred release cut' },
