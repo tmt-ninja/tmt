@@ -22,7 +22,12 @@ import { commentsClose, commentsRegion, discussionThread } from '../test/comment
 import { capturePath } from '../e2e/captures.js';
 import { backToPageList, showAllPages } from '../test/home-list.js';
 import { sidePanelAtRest } from '../test/page-actions.js';
-import { expectNewWindow, selectBlockByFocus, textEnd } from './harness/structured-page.js';
+import {
+  expectNewWindow,
+  keptText,
+  selectBlockByFocus,
+  textEnd,
+} from './harness/structured-page.js';
 
 test.afterEach(disposeActiveWorlds);
 
@@ -914,18 +919,14 @@ test('a reload after a landed join offers no stale draft, and still offers one n
     // reload there, and offered once the page is back. The edit starts after the page says it is
     // reconnecting, as a person would meet it (#6795); before, it opened only when the click beat
     // the page to the dropped connection.
-    await page.evaluate(() => {
-      window.addEventListener('colab:block-draft-durable', () => {
-        (window as Window & { durable?: boolean }).durable = true;
-      });
-    });
+    const kept = await keptText(page, first);
     await restartColab(world, door, async () => {
       // At phone width the bar says it in the title's place.
       await expect(page.locator('.colab-topbar-phone-title')).toBeVisible({ timeout: 30_000 });
       await block.click();
       await block.locator('[contenteditable="true"]').press(textEnd);
       await page.keyboard.type(' later');
-      await page.waitForFunction(() => (window as Window & { durable?: boolean }).durable);
+      await kept('First half Second half later');
       await page.reload();
     });
     await page.reload();
@@ -988,17 +989,8 @@ test('a page of blocks keeps typing while Colab is stopped, says so, and sends i
     const label = page.locator('.page-connection .status-label');
     await expect(label).toHaveText('Live', { timeout: 30_000 });
     await expect(status).toHaveCount(0);
-    await page.evaluate(() => {
-      window.addEventListener('colab:block-draft-durable', () => {
-        const w = window as Window & { durable?: number };
-        w.durable = (w.durable ?? 0) + 1;
-      });
-    });
-    const durable = (count: number) =>
-      page.waitForFunction(
-        (count) => ((window as Window & { durable?: number }).durable ?? 0) >= count,
-        count,
-      );
+    const keptFirst = await keptText(page, kept);
+    const keptSecond = await keptText(page, gone);
     await restartColab(world, door, async () => {
       // The person is told, once to assistive technology, and keeps typing.
       await expect(status).toHaveText('◐Reconnecting… what you type is kept', { timeout: 30_000 });
@@ -1018,11 +1010,11 @@ test('a page of blocks keeps typing while Colab is stopped, says so, and sends i
       await first.click();
       await first.locator('[contenteditable="true"]').press(textEnd);
       await page.keyboard.type(' later');
-      await durable(1);
+      await keptFirst('First half Second half later');
       await second.click();
       await second.locator('[contenteditable="true"]').press(textEnd);
       await page.keyboard.type(' too');
-      await durable(2);
+      await keptSecond('Other block too');
       expect(texts()).toEqual(['First half Second half', 'Other block']);
       // Meanwhile the page changes elsewhere: a word of the first block, and the second is deleted.
       run(world, colab, [
@@ -1104,17 +1096,13 @@ for (const pageStore of [false, true])
         await expect(page.locator('.page-connection .status-label')).toHaveText('Live', {
           timeout: 30_000,
         });
-        await page.evaluate(() => {
-          window.addEventListener('colab:block-draft-durable', () => {
-            (window as Window & { durable?: boolean }).durable = true;
-          });
-        });
+        const kept = await keptText(page, id);
         await restartColab(world, door, async () => {
           await expectReconnecting(page);
           await block.click();
           await block.locator('[contenteditable="true"]').press(textEnd);
           await page.keyboard.type(' after');
-          await page.waitForFunction(() => (window as Window & { durable?: boolean }).durable);
+          await kept('Before after');
           run(world, colab, ['archive', created.pageId]);
         });
         // Back, but archived: the text cannot land, and the page says it is kept, not lost. The page
@@ -1208,17 +1196,13 @@ for (const pageStore of [false, true])
         await expect(page.locator('.page-connection .status-label')).toHaveText('Live', {
           timeout: 30_000,
         });
-        await page.evaluate(() => {
-          window.addEventListener('colab:block-draft-durable', () => {
-            (window as Window & { durable?: boolean }).durable = true;
-          });
-        });
+        const kept = await keptText(page, id);
         await restartColab(world, door, async () => {
           await expectReconnecting(page);
           await block.click();
           await block.locator('[contenteditable="true"]').press(textEnd);
           await page.keyboard.type(' after');
-          await page.waitForFunction(() => (window as Window & { durable?: boolean }).durable);
+          await kept('Before after');
           run(world, colab, ['block', 'delete', created.pageId, id]);
           run(world, colab, ['archive', created.pageId]);
         });
