@@ -5544,7 +5544,8 @@ function OpenPage({
                         batchStatus:
                           batchStatus?.generation === batchGeneration ? batchStatus.content : null,
                         showInPage: (ref) => {
-                          // The panel stays: it is beside or over the page, not a modal that hides it.
+                          // The panel stays beside the page; over a phone's whole page it closes.
+                          uncoverPage(true);
                           const thread = view.threads?.find(
                             (item) => item.ref.writer === ref.writer && item.ref.id === ref.id,
                           );
