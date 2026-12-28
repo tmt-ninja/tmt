@@ -144,7 +144,7 @@ Ops and TUI changes that keep the narrow native inventory. Narrow non-Go changes
 skip both modes.
 
 For nativecompat, selection resolves the newest published, unheld Pages alpha (its predecessor until the first publication)
-once per run (up to ten REST pages of 100). Both Linux x64 `ordinary-rest-*` shards
+once per run (up to ten REST pages of 100). All Linux x64 `ordinary-rest-*` shards
 use that tag for `TMT_COLAB_RELEASED_BINARY`. The pinned fetch action checks
 `dist-manifest.json` against its release digest, then the musl archive against
 the manifest, including on tag-and-digest cache hits. Only main saves entries.

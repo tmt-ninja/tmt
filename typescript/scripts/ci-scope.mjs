@@ -2063,7 +2063,7 @@ const trustedMain = ({ repository, eventName, ref, sha }) =>
 /** The `Go tests` matrix shards of race-shards.py ORDINARY_SHARDS, in workflow order. */
 export const GO_TEST_SHARDS = [
   ...[0, 1, 2, 3].map((n) => `ordinary-cli-${n}`),
-  ...[0, 1].map((n) => `ordinary-rest-${n}`),
+  ...[0, 1, 2].map((n) => `ordinary-rest-${n}`),
 ];
 
 // A main push reuses work its merge group passed on the exact same SHA; main

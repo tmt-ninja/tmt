@@ -54,7 +54,8 @@ class PartitionTest(unittest.TestCase):
         self.addCleanup(env.stop)
         race = sorted("m/" + pkg for pkg in suite["RACE_PACKAGES"])
         self.ordinary = "m/test/e2e"
-        self.normal = sorted(["m/internal/ops", "m/internal/adapters/api", self.ordinary,
+        self.workspace = "m/" + suite["WORKSPACE"]
+        self.normal = sorted(["m/internal/ops", "m/internal/adapters/api", self.ordinary, self.workspace,
                               *("m/" + pkg for pkg in suite["TARGETS"])])
         packages = [*race, *self.normal]
         concurrent = suite["targets"]("m") | {(owner, "TestOwner") for owner in race}
@@ -65,18 +66,20 @@ class PartitionTest(unittest.TestCase):
         budget = (self.ordinary, "TestOrdinaryBudget")
         cli = "m/" + suite["CLI"]
         cli_tests = [(cli, f"TestOrdinary{index}") for index in range(4)]
-        rest = [package for package in self.normal if package not in (cli, self.ordinary)]
+        rest = [package for package in self.normal if package not in (cli, self.ordinary, self.workspace)]
+        halves = [(self.workspace, "TestOne"), (self.workspace, "TestTwo")]
         other = (rest[0], "TestOther")
         for index, key in enumerate(cli_tests):
             self.receipt(f"ordinary-cli-{index}", f"ordinary-cli-{index}", [key], assigned=[key],
                          inventory=cli_tests, allPackages=packages, packages=[cli])
-        for shard, key, listed, owners in (
-            ("ordinary-rest-0", other, [other], rest),
-            ("ordinary-rest-1", normal, [normal, budget], [self.ordinary]),
+        for shard, keys, listed, owners in (
+            ("ordinary-rest-0", [other], [other], rest),
+            ("ordinary-rest-1", halves[:1], halves, [self.workspace]),
+            ("ordinary-rest-2", [normal, halves[1]], [normal, budget, *halves], [self.ordinary, self.workspace]),
         ):
-            self.receipt(shard, shard, [key], assigned=[key], inventory=listed,
+            self.receipt(shard, shard, keys, assigned=keys, inventory=listed,
                          allPackages=packages, packages=owners)
-        self.receipt("ordinary-rest-1", "ordinary-workspace", [budget],
+        self.receipt("ordinary-rest-2", "ordinary-workspace", [budget],
                      allPackages=packages, packages=self.normal)
         tagged = (self.ordinary, "TestTagged")
         self.receipt("nativecompat", "race-nativecompat", [tagged, self.skipped],
@@ -92,9 +95,10 @@ class PartitionTest(unittest.TestCase):
     def test_split_ordinary_commands_exclude_exactly_the_race_tests(self):
         module = "m"
         packages = self.normal + [module + "/" + p for p in suite["RACE_PACKAGES"]]
-        inventory = {(pkg, "TestOrdinary") for pkg in packages}
+        inventory = {(pkg, "TestOrdinary") for pkg in packages if pkg != self.workspace}
         inventory |= suite["targets"](module)
         inventory.add((self.ordinary, "TestOrdinaryBudget"))
+        inventory.update((self.workspace, f"TestRestore{index}") for index in range(9))
         seen = set()
 
         def discover(paths, command):
@@ -120,16 +124,28 @@ class PartitionTest(unittest.TestCase):
                            duration_weights=lambda: {}, record_tests=record):
             for shard in suite["ORDINARY_SHARDS"]:
                 runner(shard, self.directory / shard)
-        expected = {key for key in inventory if key[0] in self.normal and key[1] != "TestOrdinaryBudget"}
-        self.assertEqual(seen, expected - suite["targets"](module))
+            expected = {key for key in inventory if key[0] in self.normal and key[1] != "TestOrdinaryBudget"}
+            self.assertEqual(seen, expected - suite["targets"](module))
+            # -skip takes out a name in every package, so a second test may not share it.
+            inventory |= {(self.ordinary, f"TestRestore{index}") for index in range(9)}
+            with self.assertRaisesRegex(ValueError, "rename them"):
+                for shard in suite["ORDINARY_REST_SHARDS"]:
+                    seen.clear()
+                    runner(shard, self.directory / shard)
 
     def test_rest_shards_hold_every_package_once_and_share_the_measured_time(self):
         weights = suite["duration_weights"]()["ordinary-rest"]
+        times = suite["duration_weights"]()[suite["WORKSPACE"]]
         packages = {f"m/{name}" for name in weights} | {f"m/new/{index}" for index in range(20)}
-        shards = suite["rest_packages"]("m", sorted(packages))
-        self.assertEqual(sorted(package for shard in shards for package in shard), sorted(packages))
-        loads = [step + sum(weights.get(package.removeprefix("m/"), 100) for package in shard)
+        tests = {(self.workspace, name) for name in [*times, "TestNew"]}
+        shards = suite["rest_units"]("m", sorted(packages | {self.workspace}), tests)
+        self.assertEqual(sorted(unit for shard in shards for unit in shard),
+                         sorted({(package, "") for package in packages} | tests))
+        self.assertFalse(shards[0] & tests)
+        loads = [suite["ORDINARY_REST_SPEED"] * step + sum(times.get(name, 100) if name else weights.get(package.removeprefix("m/"), 100)
+                            for package, name in shard)
                  for step, shard in zip(suite["ORDINARY_REST_STEPS"], shards)]
+        self.assertEqual(len(loads), len(suite["ORDINARY_REST_SHARDS"]))
         self.assertLess(max(loads) - min(loads), 0.05 * sum(loads))
         go = suite["WORKFLOW"].parents[2] / "go"
         self.assertEqual([name for name in weights if not list((go / name).glob("*_test.go"))], [])
@@ -231,13 +247,16 @@ class PartitionTest(unittest.TestCase):
     def test_reject_incomplete_or_overlapping_receipts(self):
         for filename, field, value in (
             ("ordinary-rest-0/ordinary-rest-0", "packages", ["m/internal/ops"]),
-            ("ordinary-rest-1/ordinary-rest-1", "packages", [self.ordinary, "m/internal/cli"]),
-            ("ordinary-rest-1/ordinary-rest-1", "allPackages", [self.ordinary]),
+            ("ordinary-rest-1/ordinary-rest-1", "started", []),
+            ("ordinary-rest-1/ordinary-rest-1", "assigned", [[self.workspace, "TestTwo"]]),
+            ("ordinary-rest-2/ordinary-rest-2", "packages", [self.ordinary, self.workspace, "m/internal/cli"]),
+            ("ordinary-rest-2/ordinary-rest-2", "packages", [self.workspace]),
+            ("ordinary-rest-2/ordinary-rest-2", "allPackages", [self.ordinary]),
             ("ordinary-cli-0/ordinary-cli-0", "started", []),
             ("ordinary-cli-0/ordinary-cli-0", "assigned", [["m/internal/cli", "TestOrdinary1"]]),
             ("ordinary-cli-3/ordinary-cli-3", "inventory",
              [["m/internal/cli", f"TestOrdinary{index}"] for index in range(5)]),
-            ("ordinary-rest-1/ordinary-workspace", "started", []),
+            ("ordinary-rest-2/ordinary-workspace", "started", []),
             ("concurrent/race-concurrent", "packages", []),
             ("concurrent/race-concurrent", "started", []),
             ("nativecompat/race-nativecompat", "finished", []),

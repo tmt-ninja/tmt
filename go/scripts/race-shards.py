@@ -14,6 +14,7 @@ from pathlib import Path
 CLI = "internal/cli"
 API = "internal/adapters/api"
 STORAGE = "internal/adapters/storage"
+WORKSPACE = "internal/adapters/workspace"
 PACKAGE_SHARDS = {
     CLI: ("cli-0", "cli-1", "cli-2", "cli-3"),
     API: ("api-0", "api-1"),
@@ -26,15 +27,17 @@ PACKAGE_SHARDS = {
 SHARD_PACKAGE = {shard: pkg for pkg, group in PACKAGE_SHARDS.items() for shard in group}
 SHARDS = (*SHARD_PACKAGE, "remainder", "workspace")
 # Ordinary (no -race) shards for CI's Go tests job and go.yml's dispatched test jobs:
-# internal/cli split by measured test duration, and every other package split
-# by its measured duration (#9600). The workspace budget tests run in their own
-# workflow step beside the last rest shard.
+# internal/cli split by measured test duration, and every other package placed
+# by its measured duration (#9600). The workspace package alone fills a shard, so
+# its tests are placed one by one (#9733). The workspace budget tests run in their
+# own workflow step beside the last rest shard.
 ORDINARY_CLI_SHARDS = tuple(f"ordinary-cli-{index}" for index in range(4))
-ORDINARY_REST_SHARDS = ("ordinary-rest-0", "ordinary-rest-1")
+ORDINARY_REST_SHARDS = tuple(f"ordinary-rest-{index}" for index in range(3))
 # What the later steps of each rest job in ci.yml cost, in hundredths of a second as the
-# weights: the Pages sharing tests, and the workspace budget tests. A shard runs about two
-# packages at a time, and a step has the job to itself, so a step counts twice.
-ORDINARY_REST_STEPS = (2 * 170_00, 2 * 85_00)
+# weights: the Pages sharing tests, and the workspace budget tests. A step has the job to
+# itself, while a shard gets through about 2.5 s of package time a second.
+ORDINARY_REST_STEPS = (175_00, 0, 51_00)
+ORDINARY_REST_SPEED = 2.5
 ORDINARY_SHARDS = (*ORDINARY_CLI_SHARDS, *ORDINARY_REST_SHARDS)
 GO_TEST = ["go", "test", "-trimpath", "-json"]
 GO_RACE = [*GO_TEST, "-race"]
@@ -212,12 +215,19 @@ def balance(candidates, count, weights, name=lambda key: key[1], loads=()):
     return buckets
 
 
-def rest_packages(module, packages):
-    # Placement only: a package without a measured duration counts one second.
-    weights = duration_weights().get("ordinary-rest", {})
-    return balance(set(packages), len(ORDINARY_REST_SHARDS), weights,
-                   name=lambda package: package.removeprefix(f"{module}/"),
-                   loads=ORDINARY_REST_STEPS if weights else ())
+def rest_units(module, packages, workspace_tests):
+    """Each rest shard's (package, "") for a whole package and (package, test) for a workspace test."""
+    # Placement only: what has no measured duration counts one second.
+    weights = duration_weights()
+    costs = {(f"{module}/{name}", ""): cost for name, cost in weights.get("ordinary-rest", {}).items()}
+    costs |= {(f"{module}/{WORKSPACE}", name): cost for name, cost in weights.get(WORKSPACE, {}).items()}
+    units = {(package, "") for package in packages if package != f"{module}/{WORKSPACE}"}
+    steps = ORDINARY_REST_STEPS if costs else (0,) * len(ORDINARY_REST_SHARDS)
+    # The workspace tests run one after another, so they stay out of the first shard and its long step.
+    tests = [set(), *balance(workspace_tests, len(steps) - 1, costs, name=lambda unit: unit, loads=steps[1:])]
+    loads = [ORDINARY_REST_SPEED * step + sum(costs.get(unit, 100) for unit in group)
+             for step, group in zip(steps, tests)]
+    return [group | rest for group, rest in zip(tests, balance(units, len(steps), costs, name=lambda unit: unit, loads=loads))]
 
 
 def list_tests(packages, command=GO_RACE):
@@ -434,10 +444,19 @@ def record_ordinary_shard(shard, output):
         if packages.count(f"{module}/{CLI}") != 1:
             raise ValueError("internal/cli missing or duplicated in the package list")
         packages = [package for package in packages if package != f"{module}/{CLI}"]
-        packages = sorted(rest_packages(module, packages)[ORDINARY_REST_SHARDS.index(shard)])
+        tests = set()
+        if f"{module}/{WORKSPACE}" in packages:
+            tests = {key for key in list_tests([f"./{WORKSPACE}"], command) - moved if not budget.fullmatch(key[1])}
+        units = rest_units(module, packages, tests)[ORDINARY_REST_SHARDS.index(shard)]
+        elsewhere = {name for _, name in tests - units}
+        packages = sorted({package for package, _ in units})
         inventory = list_tests(packages, command) - moved
-        expected = {key for key in inventory if not budget.fullmatch(key[1])}
-        args = ["-skip", ordinary_skip(budget.pattern, TARGETS.keys() - {CLI} if split else []), *packages]
+        # -skip works on names in every package of the command, so a name may not stand for two tests here.
+        if clash := sorted(key for key in inventory - tests if key[1] in elsewhere):
+            raise ValueError(f"These tests have the name of a {WORKSPACE} test; rename them: {clash}")
+        expected = {key for key in inventory if not budget.fullmatch(key[1]) and key[1] not in elsewhere}
+        skip = ordinary_skip(budget.pattern, TARGETS.keys() - {CLI} if split else [])
+        args = ["-skip", f"{skip}|{pattern(elsewhere)}" if elsewhere else skip, *packages]
     if not expected:
         raise ValueError(f"empty test shard: {shard}")
     status, started, finished = record_tests(command, "14m", args)
@@ -549,8 +568,12 @@ def verify_ordinary(directory, race_inventory, module, context):
             results = receive(record, shard, assigned, context, module)
             ordinary.update(results)
             failed |= record["exitCode"] != 0 or "fail" in results.values()
-        # Every ordinary package was listed by one shard, and every listed test ran in one.
-        if sorted(package for group in listed.values() for package in group) != sorted(packages):
+        # Every ordinary package was listed by one shard, the split workspace package by
+        # one or more, and every listed test ran in one.
+        rows = [package for group in listed.values() for package in group]
+        workspace_package = f"{module}/{WORKSPACE}"
+        whole = [package for package in rows if package != workspace_package]
+        if sorted(whole + [workspace_package] * (workspace_package in rows)) != sorted(packages):
             raise ValueError("The ordinary shards do not cover each package once")
         if inventory & race_inventory:
             raise ValueError("Invalid ordinary inventory")
