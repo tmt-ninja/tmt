@@ -587,3 +587,59 @@ for (const ms of [50, 100, 150, 400])
       .toEqual([`Start.${first}`, ...rest, 'More.', '', '']);
     await expect(page.locator('[data-block-id] [contenteditable="true"]')).toHaveText('zeta');
   });
+
+for(const saved of [true,false]) test('QA429 guest closes after '+(saved?'save':'outage'),async({browser})=>{
+  const {edit}=await service.publish();
+  const context=await browser.newContext();
+  const p=await context.newPage();
+  await p.addInitScript((saved)=>{
+    const request=navigator.locks.request.bind(navigator.locks) as any;
+    const state={kept:0,waits:0};
+    Object.assign(window,{state});
+    window.addEventListener('colab:block-draft-durable',()=>state.kept++);
+    Object.assign(navigator.locks,{request:async(name:string,...args:any[])=>{
+      if(saved&&state.kept&&name.startsWith('block-drafts:')){state.waits++;await new Promise(()=>{});}
+      return request(name,...args);
+    }});
+  },saved);
+  await p.goto(edit.url);
+  await expect(block(p,INTRO)).toContainText('Start.');
+  if(!saved){
+    await service.kill();
+    await expect(p.getByText('Reconnecting…')).toBeVisible();
+  }
+  await typeAtEnd(p,INTRO,'');
+  await p.keyboard.insertText('Z');
+  await p.waitForFunction(()=>(window as any).state.kept>0);
+  if(saved){
+    await expect.poll(async()=>(await service.texts())[0]).toBe('Start.Z');
+    await p.waitForFunction(()=>(window as any).state.waits>0);
+    await expect.poll(()=>p.evaluate(()=>Object.keys(localStorage).filter(k=>k.includes('block-landed')).length)).toBe(1);
+  }
+  await p.close();
+  if(!saved) await service.start();
+  const other=await visitor(browser,edit.url);
+  await typeAtEnd(other,INTRO,'');
+  await other.keyboard.press('Control+Home');
+  await other.keyboard.insertText('Q');
+  const expected=saved?'QStart.Z':'QStart.';
+  await expect.poll(async()=>(await service.texts())[0]).toBe(expected);
+  const again=await context.newPage();
+  await again.addInitScript(()=>window.addEventListener('colab:block-drafts-offered',()=>document.documentElement.dataset.checked='yes'));
+  await again.goto(edit.url);
+  await expect(block(again,INTRO)).toContainText(expected);
+  await expect(again.locator('html')).toHaveAttribute('data-checked','yes');
+  const offer=again.getByRole('status').filter({hasText:'Your unsaved text was restored'});
+  await expect(offer).toHaveCount(saved?0:1);
+  await again.screenshot({path:process.env.RUNNER_TEMP+'/qa429-guest-'+saved+'.png'});
+  if(!saved){
+    await expect(offer).toContainText('Start.Z');
+    await offer.getByRole('button',{name:'Keep and continue'}).click();
+  }
+  await expect.poll(async()=>(await service.texts())[0]).toBe('QStart.Z');
+  await again.reload();
+  await expect(block(again,INTRO)).toContainText('QStart.Z');
+  await expect(offer).toHaveCount(0);
+  await context.close();
+  await other.context().close();
+});
