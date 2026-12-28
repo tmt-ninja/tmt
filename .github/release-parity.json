@@ -1166,6 +1166,26 @@
         }
       ]
     },
+    "9770": {
+      "release": {
+        "workflow": "release.yml",
+        "job": "cut",
+        "step": "id:mode"
+      },
+      "preMerge": [
+        {
+          "workflow": "ci.yml",
+          "job": "unit-tooling",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": ["typescript/test/tooling/release-mode.test.ts"]
+        }
+      ]
+    },
     "7912-deferred": {
       "release": {
         "workflow": "release.yml",

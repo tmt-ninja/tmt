@@ -118,8 +118,7 @@ function cutJob(history, run, jobs = history.jobs(run.id, attemptCount(run))) {
   return cut[0];
 }
 
-function admittedAt(history, run, jobs) {
-  const job = cutJob(history, run, jobs);
+function admittedAt(run, job) {
   if (!job || (job.conclusion === 'skipped' && job.steps.length === 0)) return undefined;
   const steps = job.steps.filter((step) => step.name === LIVE_ADMISSION);
   if (steps.length !== 1 || !['success', 'skipped', 'cancelled'].includes(steps[0].conclusion)) {
@@ -160,7 +159,7 @@ function deferredAdmission(history, run) {
     (cuts.length === 1 && NOT_STARTED.includes(cuts[0].status))
   )
     return undefined;
-  return admittedAt(history, first, jobs);
+  return admittedAt(first, cutJob(history, first, jobs));
 }
 
 function requireDeferredEnvironment(history) {
@@ -194,8 +193,9 @@ function requireDeferredEnvironment(history) {
   }
 }
 
-function pendingDeferred(history, dispatchedId, lastRead = false) {
+function pendingDeferred(history, { retiringId, dispatchedId, lastRead } = {}) {
   const pending = history.runs().filter((run) => {
+    if (run.id === retiringId) return false;
     if (!run.display_title?.startsWith('Release cut (deferred') || run.status === 'completed')
       return false;
     requireDeferredIdentity(run);
@@ -239,7 +239,10 @@ export async function enqueueDeferred(input, execute = runPackedCommand, delay =
   const pending = pendingDeferred(history);
   if (pending) return pending;
 
-  const origin = `${runId}/${attempt}`;
+  return dispatchDeferred(history, `${runId}/${attempt}`, delay);
+}
+
+async function dispatchDeferred(history, origin, delay, retiringId) {
   const dispatch = history.api(`${WORKFLOW}/dispatches`, 'POST', [
     '-H',
     'X-GitHub-Api-Version: 2026-03-10',
@@ -257,11 +260,11 @@ export async function enqueueDeferred(input, execute = runPackedCommand, delay =
   // ~45 s in all, inside the 180 s REST history budget.
   for (let read = 0; read <= VISIBILITY_WAITS_MS.length; read++) {
     if (read > 0) await delay(VISIBILITY_WAITS_MS[read - 1]);
-    const queued = pendingDeferred(
-      history,
-      dispatch.workflow_run_id,
-      read === VISIBILITY_WAITS_MS.length
-    );
+    const queued = pendingDeferred(history, {
+      retiringId,
+      dispatchedId: dispatch.workflow_run_id,
+      lastRead: read === VISIBILITY_WAITS_MS.length,
+    });
     if (!queued) continue;
     if (
       queued.id !== dispatch.workflow_run_id ||
@@ -275,7 +278,35 @@ export async function enqueueDeferred(input, execute = runPackedCommand, delay =
   );
 }
 
-export function resumeDeferred(input, execute = runPackedCommand) {
+function cadenceSkip(run, job, now) {
+  const mode = job?.steps.filter((step) => step.name === MODE_STEP);
+  const admission = job?.steps.filter((step) => step.name === LIVE_ADMISSION);
+  const enqueue = job?.steps.filter((step) => step.name === ENQUEUE_STEP);
+  const at = Date.parse(mode?.[0]?.completed_at);
+  const created = Date.parse(run.created_at);
+  if (
+    run.path !== WORKFLOW_PATH ||
+    run.event !== 'workflow_run' ||
+    run.head_branch !== 'main' ||
+    run.status !== 'completed' ||
+    run.conclusion !== 'success' ||
+    job?.conclusion !== 'success' ||
+    mode?.length !== 1 ||
+    mode[0].conclusion !== 'success' ||
+    admission?.length !== 1 ||
+    admission[0].conclusion !== 'skipped' ||
+    enqueue?.length !== 1 ||
+    enqueue[0].conclusion !== 'success' ||
+    !Number.isFinite(created) ||
+    !Number.isFinite(at) ||
+    created > at ||
+    at > now
+  )
+    throw new Error(`Run ${run.id} has no successful cadence-skip evidence.`);
+  return { at, created, origin: `${run.id}/${run.run_attempt}` };
+}
+
+export async function resumeDeferred(input, execute = runPackedCommand, delay = pause) {
   const { origin, runId, attempt, now = Date.now() } = input;
   const match = ORIGIN.exec(origin ?? '');
   if (!match || attempt !== '1' || match[1] === runId)
@@ -292,43 +323,16 @@ export function resumeDeferred(input, execute = runPackedCommand) {
   )
     throw new Error('Deferred release run does not match its origin.');
   const first = history.api(`actions/runs/${originId}/attempts/${originAttempt}`);
-  if (
-    String(first?.id) !== originId ||
-    String(first.run_attempt) !== originAttempt ||
-    first.path !== WORKFLOW_PATH ||
-    first.event !== 'workflow_run' ||
-    first.head_branch !== 'main' ||
-    first.status !== 'completed' ||
-    first.conclusion !== 'success'
-  )
-    throw new Error('Deferred release origin is not a successful main attempt.');
-  const job = cutJob(history, first);
-  const mode = job?.steps.filter((step) => step.name === MODE_STEP);
-  const admission = job?.steps.filter((step) => step.name === LIVE_ADMISSION);
-  const enqueue = job?.steps.filter((step) => step.name === ENQUEUE_STEP);
-  const skippedAt = Date.parse(mode?.[0]?.completed_at);
-  const created = Date.parse(first.created_at);
+  if (String(first?.id) !== originId || String(first.run_attempt) !== originAttempt)
+    throw new Error('Deferred release origin does not match its attempt.');
+  let latest = cadenceSkip(first, cutJob(history, first), now);
   const dispatchedAt = Date.parse(current.created_at);
-  if (
-    job?.conclusion !== 'success' ||
-    mode?.length !== 1 ||
-    mode[0].conclusion !== 'success' ||
-    admission?.length !== 1 ||
-    admission[0].conclusion !== 'skipped' ||
-    enqueue?.length !== 1 ||
-    enqueue[0].conclusion !== 'success' ||
-    !Number.isFinite(created) ||
-    !Number.isFinite(skippedAt) ||
-    !Number.isFinite(dispatchedAt) ||
-    created > skippedAt ||
-    dispatchedAt < skippedAt ||
-    dispatchedAt > now
-  )
-    throw new Error('Deferred release origin has no successful cadence-skip evidence.');
-  if (now - skippedAt < CADENCE_MS)
+  if (!Number.isFinite(dispatchedAt) || dispatchedAt < latest.at || dispatchedAt > now)
+    throw new Error('Deferred release dispatch does not follow its origin.');
+  if (now - latest.at < CADENCE_MS)
     throw new Error('Deferred release resumed before the 55-minute cadence floor.');
   // Leave a full cadence window in which a later run can see this run's admission.
-  if (now - created >= HISTORY_WINDOW_MS - CADENCE_MS)
+  if (now - latest.created >= HISTORY_WINDOW_MS - CADENCE_MS)
     throw new Error('Deferred release origin is too old for the bounded cadence history.');
 
   const runs = history.runs();
@@ -337,6 +341,8 @@ export function resumeDeferred(input, execute = runPackedCommand) {
     !runs.some((run) => String(run.id) === runId)
   )
     throw new Error('Deferred release origin or dispatch is missing from cadence history.');
+  // The cut lock serializes admissions and successful joins. REST listing order does not.
+  let lastLive = -Infinity;
   for (const run of runs) {
     if (String(run.id) === runId) continue;
     if (!['workflow_run', 'schedule', 'workflow_dispatch'].includes(run.event)) continue;
@@ -345,20 +351,40 @@ export function resumeDeferred(input, execute = runPackedCommand) {
     const lastAttempt = attemptCount(run);
     if (isDeferred(run)) {
       const at = deferredAdmission(history, run);
-      if (at !== undefined && at >= skippedAt) return { live: false, reason: 'superseded' };
+      if (at !== undefined) lastLive = Math.max(lastLive, at);
       continue;
     }
     for (let number = 1; number <= lastAttempt; number++) {
+      if (String(run.id) === originId && String(number) === originAttempt) continue;
       const row =
         number === lastAttempt ? run : history.api(`actions/runs/${run.id}/attempts/${number}`);
       if (row?.id !== run.id || row.run_attempt !== number)
         throw new Error(`Missing exact-attempt evidence for run ${run.id}/${number}.`);
       if (NOT_STARTED.includes(row.status)) continue;
-      const at = admittedAt(history, row);
-      if (at !== undefined && at >= skippedAt) return { live: false, reason: 'superseded' };
+      const job = cutJob(history, row);
+      const at = admittedAt(row, job);
+      if (at !== undefined) lastLive = Math.max(lastLive, at);
+      else if (
+        row.event === 'workflow_run' &&
+        job?.conclusion !== 'skipped' &&
+        (row.conclusion === 'success' || job?.conclusion === 'success')
+      ) {
+        const skip = cadenceSkip(row, job, now);
+        if (skip.at > latest.at) latest = skip;
+      }
     }
   }
-  return { live: true, reason: 'deferred cadence elapsed' };
+  if (lastLive > now || lastLive === latest.at)
+    throw new Error('Ambiguous deferred release admission time.');
+  if (lastLive > latest.at) return { live: false, reason: 'superseded' };
+  if (now - lastLive >= CADENCE_MS) return { live: true, reason: 'deferred cadence elapsed' };
+
+  // The old timer is spent. Under release-cut, hand off to one protected wait anchored
+  // to the latest successful join. The retiring run must not confirm its own replacement.
+  if (pendingDeferred(history, { retiringId: current.id }))
+    throw new Error('Ambiguous pending deferred release runs.');
+  const deferred = await dispatchDeferred(history, latest.origin, delay, current.id);
+  return { live: false, reason: 'cadence', deferred };
 }
 
 /** REST run titles distinguish dry/live inputs; deferred cuts use their actual admission time. */
@@ -403,6 +429,13 @@ export function mainCadence(input, execute = runPackedCommand) {
   }
 }
 
+function reportDeferred(environment, run) {
+  const link = `https://github.com/${environment.GITHUB_REPOSITORY}/actions/runs/${run.id}`;
+  const line = `Deferred release: [${run.display_title}](${link}) (key \`${DEFERRED}\`).`;
+  process.stderr.write(`${line}\n`);
+  if (environment.GITHUB_STEP_SUMMARY) appendFileSync(environment.GITHUB_STEP_SUMMARY, `${line}\n`);
+}
+
 async function main(environment) {
   const input = {
     event: environment.EVENT,
@@ -413,12 +446,7 @@ async function main(environment) {
     attempt: environment.GITHUB_RUN_ATTEMPT,
   };
   if (process.argv[2] === 'enqueue') {
-    const run = await enqueueDeferred(input);
-    const link = `https://github.com/${input.repository}/actions/runs/${run.id}`;
-    const line = `Deferred release: [${run.display_title}](${link}) (key \`${DEFERRED}\`).`;
-    process.stderr.write(`${line}\n`);
-    if (environment.GITHUB_STEP_SUMMARY)
-      appendFileSync(environment.GITHUB_STEP_SUMMARY, `${line}\n`);
+    reportDeferred(environment, await enqueueDeferred(input));
     return;
   }
   let mode = releaseMode({
@@ -437,7 +465,8 @@ async function main(environment) {
       environment.VERSION
     )
       throw new Error('A deferred release cannot take owner cut options.');
-    mode = resumeDeferred({ ...input, origin: environment.DEFERRED_ORIGIN });
+    mode = await resumeDeferred({ ...input, origin: environment.DEFERRED_ORIGIN });
+    if (mode.deferred) reportDeferred(environment, mode.deferred);
   }
   const { live, reason } = mode;
   const line =

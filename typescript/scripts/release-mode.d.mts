@@ -10,7 +10,10 @@ type Execute = (
   options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }
 ) => string;
 
-export function mainCadence(input: HistoryInput, execute?: Execute): { live: boolean; reason: string };
+export function mainCadence(
+  input: HistoryInput,
+  execute?: Execute
+): { live: boolean; reason: string };
 
 export function enqueueDeferred(
   input: HistoryInput & { event: string; ref?: string; attempt?: string },
@@ -20,5 +23,6 @@ export function enqueueDeferred(
 
 export function resumeDeferred(
   input: HistoryInput & { origin: string; attempt?: string },
-  execute?: Execute
-): { live: boolean; reason: string };
+  execute?: Execute,
+  delay?: (ms: number) => Promise<unknown>
+): Promise<{ live: boolean; reason: string; deferred?: { id: number; display_title: string } }>;
