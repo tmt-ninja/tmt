@@ -49,15 +49,20 @@ func RunBackground(ctx context.Context, root home.Root, options RunOptions) erro
 	if err == nil {
 		_, err = Run(ctx, root, options, func(MinuteReport) error { return nil })
 	}
-	if errors.Is(err, errClockDeclined) {
+	// A record must not bring back a home that was removed.
+	_, gone := os.Stat(filepath.Join(root.Dir, dirName))
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) || errors.Is(err, errClockDeclined) {
+		// Told to end before it worked: that is no failure.
+		if gone != nil {
+			return nil
+		}
 		return declineStart(root)
 	}
 	fault := backgroundFault(err, uint64(time.Now().UnixMilli()))
 	if fault == nil {
 		return nil
 	}
-	// A record must not bring back a home that was removed.
-	if _, gone := os.Stat(filepath.Join(root.Dir, dirName)); gone != nil {
+	if gone != nil {
 		return err
 	}
 	return errors.Join(err, failService(root, *fault))

@@ -218,6 +218,11 @@ func transactOn(ctx context.Context, begin func(context.Context, *sql.TxOptions)
 	}
 	// modernc uses plain BEGIN for ReadOnly even with _txlock=immediate.
 	failed := func(phase string, err error) error {
+		// Once ctx is done, database/sql rolls back by itself. What comes next
+		// finds the transaction over, and the reason is the end of ctx.
+		if errors.Is(err, sql.ErrTxDone) && ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		if err != nil && !readOnly && ctx.Value(hookWritePhaseKey{}) == true {
 			return &HookWriteFailure{phase: phase, cause: err}
 		}

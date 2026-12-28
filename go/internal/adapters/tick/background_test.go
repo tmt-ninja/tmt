@@ -2,6 +2,7 @@ package tick
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net"
 	"os"
@@ -402,5 +403,43 @@ func TestUpgradeHonorsStopWhileTheOldClockDrains(t *testing.T) {
 	}
 	if r, err := ReadService(root); err != nil || r.StoppedAtMs == nil {
 		t.Fatalf("lost stop: %+v, %v", r, err)
+	}
+}
+
+// A clock can be told to end while it still waits to prove that it can write.
+func TestAClockToldToEndInItsSelfTestLeavesNoError(t *testing.T) {
+	root := backgroundRoot(t)
+	db, err := sql.Open("sqlite", "file:"+root.Database+"?mode=rw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	writer, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	now := func() uint64 { return uint64(time.Now().UnixMilli()) }
+	if begun, _, err := BeginRequestedStart(root, ServiceAuto, now()); err != nil || !begun {
+		t.Fatal(begun, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- RunBackground(ctx, root, RunOptions{Executable: fixtureProgram(t), Build: "test"}) }()
+	within(t, 10*time.Second, "the lease", func() bool {
+		status, err := Status(root, now())
+		return err == nil && status.State == "running"
+	})
+	cancel()
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	record, err := ReadService(root)
+	if err != nil || record.LastError != nil || record.AttemptAtMs != nil || record.Background != "" {
+		t.Fatalf("record = %+v, %v", record, err)
 	}
 }
