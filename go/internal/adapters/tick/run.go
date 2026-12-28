@@ -49,18 +49,53 @@ func RunBackground(ctx context.Context, root home.Root, options RunOptions) erro
 	if err == nil {
 		_, err = Run(ctx, root, options, func(MinuteReport) error { return nil })
 	}
-	if errors.Is(err, errClockDeclined) {
+	return settleBackground(ctx, root, err)
+}
+
+// settleBackground records how a background clock ended.
+func settleBackground(ctx context.Context, root home.Root, err error) error {
+	// A record must not bring back a home that was removed.
+	_, gone := os.Stat(filepath.Join(root.Dir, dirName))
+	if ctx.Err() != nil && onlyEnded(err, ctx.Err()) || errors.Is(err, errClockDeclined) {
+		// Told to end before it worked: that is no failure.
+		if gone != nil {
+			return nil
+		}
 		return declineStart(root)
 	}
 	fault := backgroundFault(err, uint64(time.Now().UnixMilli()))
 	if fault == nil {
 		return nil
 	}
-	// A record must not bring back a home that was removed.
-	if _, gone := os.Stat(filepath.Join(root.Dir, dirName)); gone != nil {
+	if gone != nil {
 		return err
 	}
 	return errors.Join(err, failService(root, *fault))
+}
+
+// onlyEnded reports that err says nothing but reason, the end of the context.
+// A failure that travels with it, such as a child that did not end, still counts.
+func onlyEnded(err, reason error) bool {
+	if err == reason {
+		return true
+	}
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() error }:
+		return onlyEnded(wrapped.Unwrap(), reason)
+	case interface{ Unwrap() []error }:
+		found := false
+		for _, part := range wrapped.Unwrap() {
+			if part == errClockStorage {
+				continue // where the clock was, not why it ended
+			}
+			if !onlyEnded(part, reason) {
+				return false
+			}
+			found = true
+		}
+		return found
+	}
+	return false
 }
 
 // Run owns one clock lifetime. Component children finish before storage and
