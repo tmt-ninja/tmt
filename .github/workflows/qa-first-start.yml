@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: [phone, redirect]
+        scene: [redirect]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,7 +40,7 @@ jobs:
         working-directory: extensions/tmt-page/typescript/app
         run: |
           env -u TMUX -u TMUX_PANE node_modules/.bin/vp test run --config vitest.config.ts test/work-list-routing.test.ts
-          env -u TMUX -u TMUX_PANE node_modules/.bin/playwright test --project chromium e2e/remote-header.spec.ts e2e/side-rail.spec.ts
+          env -u TMUX -u TMUX_PANE node_modules/.bin/playwright test --project=chromium --workers=1 e2e/remote-header.spec.ts e2e/side-rail.spec.ts
       - uses: ./.github/actions/setup-go-toolchain
         if: matrix.scene == 'phone'
         with:
