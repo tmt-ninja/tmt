@@ -1999,3 +1999,29 @@ IDs are never reused. A removed case leaves a gap.
 - **Automated by:** "the Files panel adds files to a page of blocks" and the tests of page files in
   `acceptance/attachments.spec.ts`.
 - **Origin:** #9447
+
+### QA-430 Send before a picked file is read
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. On a Mac, choose "Remove Download" on a large picture (5 to 8 MB) in iCloud Drive, so that it has to be
+     fetched first. Slow the network down.
+  2. In Chat, write a message, attach a small text file and that picture together, and press Send at once.
+  3. Do step 2 again, and take the picture away while it is still being read.
+  4. Do step 2 again with the network off, until the read fails.
+  5. Do steps 2 and 3 in a comment thread, in an answer to a question and in the Files panel.
+  6. In the Files panel, press Add to page while a change in Source is still being saved, and take the
+     picture away before that save ends.
+- **Expected:** In step 2 the picture's tile says "Reading…" and nothing moves. The message goes out once, with
+  the text and both files. In steps 3 and 4 nothing is sent, and the text and the text file are still in the
+  box; in step 4 the tray says that the picture could not be read. An answer cannot be sent until its file is
+  read or taken away.
+  In step 6 the whole Add ends: the text file stays staged and is added only by a new press.
+- **Reproduce:** On a version without the fix the message goes out at once without the picture, and nothing
+  says so.
+- **Verify:** 10 rounds out of 10 of step 2.
+- **Automated by:** the tests "still being read" and "cannot be read" in `e2e/pending-attachments.spec.ts`,
+  `e2e/answer-attachments.spec.ts` and `e2e/files-panel.spec.ts`, and "ends the whole Add" in
+  `e2e/source-save-look.spec.ts`.
+- **Origin:** #9494

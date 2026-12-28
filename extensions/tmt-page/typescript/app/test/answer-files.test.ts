@@ -43,16 +43,16 @@ it('a file in transfer holds back its own question alone', async () => {
   const files = new AnswerFiles(() => binding(new Promise<void>((resolve) => (release = resolve))));
   await files.draft('q1').add([file('a.png')]);
   await files.draft('q2').add([file('b.png')]);
-  expect([files.uploading('q1'), files.uploading('q2'), files.uploading('q3')]).toEqual([
+  expect([files.underWay('q1'), files.underWay('q2'), files.underWay('q3')]).toEqual([
     false,
     false,
     false,
   ]);
   const prepared = files.draft('q1').prepare();
-  expect([files.uploading('q1'), files.uploading('q2')]).toEqual([true, false]);
+  expect([files.underWay('q1'), files.underWay('q2')]).toEqual([true, false]);
   release();
   expect((await prepared).ok).toBe(true);
-  expect(files.uploading('q1')).toBe(false);
+  expect(files.underWay('q1')).toBe(false);
 });
 
 it('leaving the group releases what its drafts stored, and the group stays usable', async () => {

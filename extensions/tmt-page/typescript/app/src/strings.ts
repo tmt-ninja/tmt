@@ -612,6 +612,7 @@ export const text = {
     tooMany: 'A message holds up to 16 files.',
   },
   attachListLabel: 'Attachments to send',
+  attachReading: 'Reading…',
   attachReady: 'Uploads on send',
   attachUploading: (percent: number) => `Uploading ${percent}%`,
   attachStored: 'Uploaded',
@@ -677,6 +678,7 @@ export const text = {
   filesResealing: 'Securing after a key change. Still available.',
   filesRemoveFailed: 'This file was not removed. Try again.',
   filesBlocked: {
+    unread: 'Files were not added. A file could not be read, or was taken away.',
     unknown: 'Files were not added. Check or remove the unconfirmed upload.',
     refused: 'Files were not added. Remove the refused file or try again.',
     failed: 'Files were not added. A file could not be uploaded.',

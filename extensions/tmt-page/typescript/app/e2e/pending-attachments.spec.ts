@@ -1,7 +1,16 @@
 import { receivesCenterHit } from '../test/layer-order.js';
 import { moreAction } from '../test/page-actions.js';
 import { expect, test } from '@playwright/test';
-import { mount, openChat, attach, send, actions } from '../test/attachment-page.js';
+import {
+  mount,
+  openChat,
+  attach,
+  send,
+  actions,
+  PNG,
+  holdRead,
+  finishRead,
+} from '../test/attachment-page.js';
 import { reviewScreenshot } from './captures.js';
 const captures = process.env.COLAB_2554_COMPOSER_CAPTURE_DIR;
 for (const surface of ['chat', 'thread'] as const)
@@ -489,3 +498,61 @@ test('Chat drop routing clears on close and never admits another surface', async
   await expect(next.getByTestId('attachment-drop-overlay')).toHaveCount(0);
   await drag.dispose();
 });
+
+for (const [end, title] of [
+  ['read', 'Send waits for a file that is still being read, and sends all of them'],
+  ['unreadable', 'Send keeps the draft when a file cannot be read'],
+  ['removed', 'taking away a file that is still being read gives the draft back'],
+] as const)
+  for (const width of [1440, 390])
+    test(`${title} ${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await mount(page);
+      const { panel, input } = await openChat(page);
+      await input.fill('All of it goes together');
+      // The second file's bytes come only when the test says so.
+      await holdRead(page, 'late.png');
+      await attach(page, [
+        { name: 'quick.txt', mimeType: 'text/plain', buffer: Buffer.from('Notes') },
+        { name: 'late.png', mimeType: 'image/png', buffer: PNG },
+        { name: 'last.txt', mimeType: 'text/plain', buffer: Buffer.from('Notes') },
+      ]);
+      const pending = panel.locator('.attachment-pending-row li');
+      const slow = pending.filter({ hasText: 'late.png' });
+      await expect(pending).toHaveCount(3);
+      await expect(slow.getByText('Reading…')).toBeVisible();
+      const places = () =>
+        pending.evaluateAll((nodes) =>
+          nodes.map((node) => node.getBoundingClientRect().toJSON() as DOMRect),
+        );
+      const before = await places();
+      await send(page).click();
+      await expect(send(page)).toBeDisabled();
+      expect(await actions(page)).toEqual([]);
+      await expect(slow.getByText('Reading…')).toBeVisible();
+      await expect(input).toHaveText('All of it goes together', { useInnerText: true });
+      expect(await places()).toEqual(before);
+      for (const scheme of ['light', 'dark'] as const) {
+        if (end !== 'removed') break;
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.screenshot({ path: test.info().outputPath(`reading-${width}-${scheme}.png`) });
+      }
+      const remove = slow.getByRole('button', { name: 'Remove late.png' });
+      if (end === 'removed') await remove.click();
+      else await finishRead(page, end === 'read');
+      if (end === 'read') {
+        await expect(panel.locator('.message-file')).toHaveCount(2);
+        await expect(panel.locator('.attachment-thumbnail img')).toHaveCount(1);
+        await expect.poll(() => actions(page)).toContain('message:All of it goes together:3');
+        return;
+      }
+      await expect(pending).toHaveCount(2);
+      await expect(panel.getByTestId('attachment-notice')).toHaveCount(end === 'removed' ? 0 : 1);
+      await expect(input).toHaveText('All of it goes together', { useInnerText: true });
+      await expect(send(page)).toBeEnabled();
+      expect(await actions(page)).toEqual([]);
+      if (end !== 'removed') return;
+      await expect(input).toBeFocused();
+      await send(page).click();
+      await expect.poll(() => actions(page)).toContain('message:All of it goes together:2');
+    });

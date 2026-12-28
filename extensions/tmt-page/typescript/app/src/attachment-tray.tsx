@@ -42,6 +42,8 @@ export function AttachmentLabel({
 function stateText(chip: Chip, page: boolean): string {
   const state = chip.state;
   switch (state.kind) {
+    case 'reading':
+      return text.attachReading;
     case 'ready':
       return page ? text.filesReady : text.attachReady;
     case 'uploading':
@@ -126,6 +128,7 @@ export function AttachButton({
 
 function LocalPreview({ draft, chip }: { draft: AttachmentDraft; chip: Chip }) {
   const [url, setUrl] = useState<string>();
+  const reading = chip.state.kind === 'reading';
   useEffect(() => {
     let current = true;
     void draft.preview(chip.id).then((url) => {
@@ -134,7 +137,7 @@ function LocalPreview({ draft, chip }: { draft: AttachmentDraft; chip: Chip }) {
     return () => {
       current = false;
     };
-  }, [draft, chip.id]);
+  }, [draft, chip.id, reading]);
   return url ? (
     <span className="attachment-pending-preview">
       <img className="attachment-pending-image" src={url} alt={chip.filename} />
@@ -238,7 +241,10 @@ export function PendingAttachments({
                   label={`${text.attachRemove} ${chip.filename}`}
                   tooltipLabel="Remove"
                   icon={<X />}
-                  disabled={disabled || chip.state.kind === 'uploading'}
+                  // A Send waits for this file; taking it away gives the draft back.
+                  disabled={
+                    chip.state.kind === 'uploading' || (disabled && chip.state.kind !== 'reading')
+                  }
                   onActivate={(event) => {
                     if (event.isTrusted) {
                       draft.remove(chip.id);
@@ -320,7 +326,7 @@ export function AttachmentChips({
                     label={`Remove staged file ${chip.filename}`}
                     tooltipLabel="Remove staged file"
                     icon={<X />}
-                    disabled={disabled}
+                    disabled={disabled && chip.state.kind !== 'reading'}
                     onActivate={(event) => {
                       if (!event.isTrusted) return;
                       restoreFocus();

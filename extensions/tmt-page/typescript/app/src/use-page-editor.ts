@@ -42,6 +42,19 @@ export class SourceDraft {
   #listeners = new Set<() => void>();
   /** Settles when the Save in flight has landed (true) or failed (false); null when none is. */
   saveSettled: Promise<boolean> | null = null;
+  #failed = 0;
+  /** From now on: what is returned waits for a save in flight and says whether none has failed. */
+  saves = () => {
+    const failed = this.#failed;
+    return async () => {
+      while (this.saveSettled) await this.saveSettled;
+      return this.#failed === failed;
+    };
+  };
+  saveEnded(landed: boolean) {
+    if (!landed) this.#failed++;
+    this.saveSettled = null;
+  }
 
   constructor(page: EditedPage) {
     this.#base = page.source;
@@ -175,7 +188,7 @@ export function usePageEditor({
       setError(problem);
     } finally {
       setSaving(false);
-      draft.saveSettled = null;
+      draft.saveEnded(landed);
       settle(landed);
     }
   }

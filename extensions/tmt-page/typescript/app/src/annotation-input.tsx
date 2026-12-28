@@ -510,6 +510,9 @@ export function AnnotationInput({
       ownsSend = true;
       setFailures([]);
       setBusy(true);
+      // A file that was given and is still being read belongs to this message. One that cannot be
+      // read, or is taken away meanwhile, stops the send: the draft stays (#9494).
+      if (!separate && !(await files.whole())) return;
       const oversized = byteLength(captured.value) > COMMENT_BYTES;
       const uploads = separate ? undefined : filesNamed(files.getSnapshot().chips);
       retained = fromUnsentRow ? unsentRef.current?.retained : undefined;
