@@ -55,7 +55,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          # A pull request compares its merge commit with that commit's first parent: two levels.
+          # A start by hand looks for the merge base with main, so it needs the whole history.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
           persist-credentials: false
       - uses: ./.github/actions/setup-tooling
       - name: Install the test parser

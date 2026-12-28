@@ -180,6 +180,55 @@ describe('what the workflow starts for and compares with (#8939)', () => {
     expect(workflow).not.toMatch(/\$\{\{[^}]*base\.sha/);
   });
 
+  it('needs two levels of history for a pull request, and fails with one', () => {
+    const select = workflow.split('\n  select:\n')[1].split('\n  repeat:\n')[0];
+    expect(select.match(/^ +fetch-depth: .*$/gm)).toEqual([
+      "          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}",
+    ]);
+    const root = mkdtempSync(path.join(os.tmpdir(), 'tmt-repeat-depth-'));
+    try {
+      const origin = path.join(root, 'origin');
+      const git = (cwd: string, ...args: string[]) =>
+        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+          cwd,
+          stdio: 'pipe',
+        });
+      const commit = (name: string, body: string) => {
+        const file = `typescript/test/tooling/${name}.test.ts`;
+        mkdirSync(path.join(origin, path.dirname(file)), { recursive: true });
+        writeFileSync(
+          path.join(origin, file),
+          `import 'node:child_process';\nit('${name}', () => {${body}});\n`
+        );
+        git(origin, 'add', '.');
+        git(origin, 'commit', '-q', '-m', name);
+      };
+      git(root, 'init', '-q', '--initial-branch=main', origin);
+      commit('shared', '');
+      git(origin, 'checkout', '-q', '-b', 'topic');
+      commit('mine', '');
+      commit('shared', ' topic(); ');
+      git(origin, 'checkout', '-q', 'main');
+      commit('theirs', '');
+      git(origin, 'merge', '-q', '--no-ff', '-m', 'merge', 'topic');
+      const selected = (depth?: number) => {
+        const clone = path.join(root, `depth-${depth}`);
+        const cut = depth ? [`--depth=${depth}`] : [];
+        git(root, 'clone', '-q', ...cut, `file://${origin}`, clone);
+        return plan({ BASE_SHA: 'HEAD^1', BRANCH: 'topic', IGNORE_QUEUE: 'true' }, clone).selection;
+      };
+      const whole = selected();
+      expect(whole.ts.map(({ file }) => path.basename(file))).toEqual([
+        'mine.test.ts',
+        'shared.test.ts',
+      ]);
+      expect(selected(2)).toEqual(whole);
+      expect(() => selected(1)).toThrow('git diff failed');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('names every shared Go helper package, as the selection does', () => {
     const paths = [...workflow.matchAll(/^      - '([^']+)'$/gm)].map((match) => match[1]);
     expect(paths).toEqual(['**/*_test.go', 'typescript/test/**', ...GO_HELPER_PATHS]);

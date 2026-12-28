@@ -1,11 +1,11 @@
-import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync, type SpawnSyncReturns } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import { writeExecutable } from '../support/executable-fixture.mjs';
-import { componentMap } from '../../scripts/ci-scope.mjs';
+import { componentMap, runCiScope } from '../../scripts/ci-scope.mjs';
 import {
   CONVENTIONAL_PR_TYPES,
   checkPullRequestTitle,
@@ -534,6 +534,114 @@ describe('missing live PR title evidence', () => {
     }));
 });
 
+describe('the title check in a one-commit checkout', () => {
+  it('fails without the history, and judges as in a full clone once it is fetched', () => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'tmt-pr-title-history-'));
+    try {
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_SYSTEM: '/dev/null',
+        GIT_ALLOW_PROTOCOL: 'file',
+      };
+      delete env.GIT_NO_LAZY_FETCH;
+      const git = (cwd: string, ...args: string[]) =>
+        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', ...args], {
+          cwd,
+          env,
+          encoding: 'utf8',
+          stdio: 'pipe',
+        }).trim();
+      const origin = path.join(directory, 'origin');
+      git(directory, 'init', '--quiet', '--initial-branch=main', origin);
+      git(origin, 'config', 'uploadpack.allowFilter', 'true');
+      git(origin, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+      const commit = (subject: string, file: string) => {
+        mkdirSync(path.dirname(path.join(origin, file)), { recursive: true });
+        writeFileSync(path.join(origin, file), subject);
+        git(origin, 'add', '.');
+        git(origin, 'commit', '--quiet', '-m', subject);
+        return git(origin, 'rev-parse', 'HEAD');
+      };
+      commit('Old main', 'a');
+      git(origin, 'branch', 'one');
+      git(origin, 'branch', 'two');
+      // Main moves on after both branches start, so their merge base is older than the base.
+      const main = commit('New main', remotePath);
+      const merge = (branch: string) => {
+        git(origin, 'checkout', '--quiet', '-b', `merge-${branch}`, 'main');
+        git(origin, 'merge', '--quiet', '--no-ff', '-m', 'merge', branch);
+        return git(origin, 'rev-parse', 'HEAD');
+      };
+      git(origin, 'checkout', '--quiet', 'one');
+      const one = commit('Not conventional', 'b');
+      git(origin, 'checkout', '--quiet', 'two');
+      commit('Not conventional', 'b');
+      const two = commit('Also not', 'c');
+      writeExecutable(
+        path.join(directory, 'gh'),
+        `#!${process.execPath}\nprocess.stdout.write(JSON.stringify({ title: process.env.TITLE }));\n`,
+        0o700
+      );
+      const check = (repository: string, tip: string, title: string) => {
+        const eventPath = path.join(directory, 'event.json');
+        writeFileSync(
+          eventPath,
+          JSON.stringify({ pull_request: { number: 77, base: { sha: main }, head: { sha: tip } } })
+        );
+        const { status, stdout } = spawnSync(
+          process.execPath,
+          [path.join(root, 'typescript/scripts/pr-title-check.mjs')],
+          {
+            env: {
+              ...env,
+              PATH: `${directory}:${process.env.PATH}`,
+              GIT_DIR: path.join(repository, '.git'),
+              GIT_NO_LAZY_FETCH: '1',
+              GITHUB_REPOSITORY: 'pj-tmt/tmt',
+              GITHUB_EVENT_NAME: 'pull_request',
+              GITHUB_EVENT_PATH: eventPath,
+              GITHUB_STEP_SUMMARY: path.join(directory, 'summary'),
+              TITLE: title,
+            },
+            encoding: 'utf8',
+            timeout: 5000,
+          }
+        );
+        return { status, stdout };
+      };
+      for (const [branch, tip, status] of [
+        ['one', one, 1],
+        ['two', two, 0],
+      ] as const) {
+        const clone = path.join(directory, `clone-${branch}`);
+        git(directory, 'init', '--quiet', clone);
+        git(clone, 'remote', 'add', 'origin', `file://${origin}`);
+        git(clone, 'fetch', '--quiet', '--no-tags', '--depth=1', 'origin', merge(branch));
+        const cut = check(clone, tip, 'fix: good title');
+        expect(cut.status).toBe(1);
+        expect(cut.stdout).toContain('Title evidence unavailable');
+
+        for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+        vi.stubEnv('GIT_NO_LAZY_FETCH', undefined);
+        runCiScope(['fetch-history', main, tip], {
+          cwd: clone,
+          stdout: { write: () => {} },
+          stderr: { write: () => {} },
+        });
+        vi.unstubAllEnvs();
+        for (const title of ['fix: good title', 'Bad title'])
+          expect(check(clone, tip, title)).toEqual(check(origin, tip, title));
+        // GitHub merges a pull request of one commit under that commit's subject.
+        expect(check(clone, tip, 'fix: good title').status).toBe(status);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('workflow wiring', () => {
   it('keeps the required checker on pull requests and merge groups without full-CI edited events', () => {
     const ci = readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');
@@ -556,12 +664,29 @@ describe('workflow wiring', () => {
     expect(workflow).toContain('pull-requests: read');
     expect(workflow).not.toMatch(/(?:contents|pull-requests): write/);
     expect(workflow).toContain('persist-credentials: false');
-    expect(workflow).toContain('fetch-depth: 0');
     expect(workflow).toContain('node-version: 26.15.1');
     expect(workflow).toContain('timeout-minutes: 5');
     expect(workflow).toContain('GITHUB_TOKEN: ${{ github.token }}');
     expect(workflow).toContain('run: node typescript/scripts/pr-title-check.mjs');
     expect(workflow).not.toMatch(/--report-only|pnpm|cargo|docker|pull_request_target/);
     expect(workflow.match(/^  \w[\w-]*:\n/gm)).toEqual(['  pull_request:\n', '  title:\n']);
+    // One commit is checked out. The next step completes the history, or the job fails before a check.
+    expect(workflow).not.toMatch(/fetch-depth|filter:|continue-on-error|\n +if:/);
+    const steps = workflow.split('\n      - ').slice(1);
+    const step = (text: string) => steps.findIndex((entry) => entry.includes(text));
+    const history = step('fetch-history');
+    expect(steps[history]).toBe(
+      [
+        "name: Fetch the pull request's commit history",
+        '        timeout-minutes: 3',
+        '        env:',
+        '          BASE_SHA: ${{ github.event.pull_request.base.sha }}',
+        '          HEAD_SHA: ${{ github.event.pull_request.head.sha }}',
+        '        run: sh scripts/retry-command.sh 3 5 node typescript/scripts/ci-scope.mjs fetch-history "$BASE_SHA" "$HEAD_SHA"',
+      ].join('\n')
+    );
+    expect(step('pr-title-check.mjs')).toBe(history + 1);
+    expect(steps[history + 1]).toContain('GIT_NO_LAZY_FETCH: 1\n');
+    expect(step('pr-agent-check.mjs')).toBeGreaterThan(history);
   });
 });
