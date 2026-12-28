@@ -302,3 +302,41 @@ for (const pageStore of [false, true])
       { pageStore },
     );
   });
+
+test('QA9737 compare three block types inside and outside a topic',async()=>{
+ await withWorld(async world=>{
+  const door=await startDoor(world,await freePort());
+  const {page}=await pairBrowser(world,'width-check');
+  const cli=(...args:string[])=>JSON.parse(run(world,world.binaries.colab,[...args,'--json']));
+  const made=cli('create','--title','Reading width','--structured','--no-open');
+  const add=(type:string,...args:string[])=>cli('block','insert',made.pageId,'--type',type,...args).blockIds[0] as string;
+  const group=()=>[
+   add('paragraph','--text','The same passage should wrap at the same point inside a topic and in the surrounding page.'),
+   add('todo','--text','Review this passage'),
+   add('mockup','--props',JSON.stringify({markup:'<div style="padding:12px;background:#cae6fa;color:#164c67">Preview</div>'})),
+  ];
+  const outside=group();
+  const topic=add('heading','--text','Topic');
+  const inside=group();
+  cli('block','topic',made.pageId,topic);
+  const node=(id:string)=>page.locator('[data-block-id="'+id+'"]').first();
+  await page.goto(new URL(made.path,door.address+'/').href);
+  for(const id of [...outside,...inside]){
+   await expect(node(id)).toBeVisible();
+   expect(await node(id).evaluate(el=>!!el.closest('.structured-topic'))).toBe(inside.includes(id));
+  }
+  for(const width of [1440,1200,390])for(const colorScheme of ['light','dark'] as const){
+   await page.setViewportSize({width,height:1000});
+   await page.emulateMedia({colorScheme,reducedMotion:'reduce'});
+   await page.evaluate(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))});
+   const measure=async(ids:string[])=>Promise.all(ids.map(id=>node(id).evaluate(el=>{
+    const rect=el.getBoundingClientRect();
+    return [rect.left,rect.width];
+   })));
+   const a=await measure(outside), b=await measure(inside);
+   console.log('QA9737 measurements',JSON.stringify({width,colorScheme,outside:a,inside:b}));
+   await page.screenshot({path:path.join(captures!,width+'-'+colorScheme+'.png'),fullPage:true,animations:'disabled'});
+   if(process.env.QA_SCENE==='head') expect.soft(b).toEqual(a);
+  }
+ });
+});
