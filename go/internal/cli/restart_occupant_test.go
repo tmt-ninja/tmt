@@ -265,3 +265,150 @@ func TestAListingSaysDoneOnlyWithThePlace(t *testing.T) {
 		})
 	}
 }
+
+// The foreground launcher settles the resume and records the binding's exit
+// in separate transactions. Let the worker read exactly between the two.
+func TestRestartRequiresALiveReplacement(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		report, alive bool
+	}{
+		{"exit before the hook", false, false},
+		{"exit just after the hook", true, false},
+		{"exit after the answer", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			worker := resumedClaudeWorker(t, tc.report, tc.alive)
+			store := worker.app.store
+			want := core.OperationFailed
+			if tc.alive {
+				want = core.OperationDone
+			}
+			view, err := worker.view(ctx)
+			if err != nil || !view.replaced() || view.reported() != tc.report || view.resume.Selected == nil || view.resume.Selected.PendingAtMs != nil {
+				t.Fatalf("after exit: %+v, %v", view, err)
+			}
+			// Listings can also settle an operation after its worker exits.
+			for _, state := range []core.MemberOperationState{core.OperationNeedsYou, core.OperationStarting} {
+				op := *view.operation
+				op.State = state
+				op.Worker = &core.ProcessIncarnation{PID: uint64(os.Getpid()), StartIdentity: "ps-v1:Sat Jan 01 00:00:00 2000"}
+				listing := *view
+				listing.operation = &op
+				if got := settledOperation(ctx, store, listing); got.State != want {
+					t.Errorf("listing %s: %+v, want %s", state, got, want)
+				}
+			}
+			failure := worker.watch(ctx)
+			if tc.alive {
+				if failure != nil {
+					t.Fatal(failure)
+				}
+				if err := settleForeground(ctx, store, *view.binding, core.DriverClaude); err != nil {
+					t.Fatal(err)
+				}
+				worker.app.settleOperationLaunch(ctx, worker.root, worker.id, worker.operationID, 1)
+			} else if failure == nil || failure.Code != "LAUNCH_FAILED" {
+				t.Errorf("expected launch failure, got %+v", failure)
+			} else if err := worker.app.failOperation(ctx, worker.id, worker.operationID, failure.Message); err != nil {
+				t.Fatal(err)
+			}
+			after, err := readRestartView(ctx, store, worker.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.alive && after.binding.Session.RuntimeState != "ended" {
+				t.Fatalf("late exit not recorded: %+v", after.binding.Session)
+			}
+			if after.operation.State != want {
+				t.Fatalf("after exit: operation %+v, want %s", after.operation, want)
+			}
+		})
+	}
+}
+
+// Admit a real stored resume. Model an exited child by a PID that now
+// belongs to another incarnation, without racing a process or a timer.
+func resumedClaudeWorker(t *testing.T, report, alive bool) restartWorker {
+	t.Helper()
+	ctx := t.Context()
+	root := callerSessionRoot(t)
+	binding := mustCallerSessionBinding(t, root)
+	db, err := sql.Open("sqlite", "file:"+root.Database+"?mode=rw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const session = "ed3e0815-19b0-468f-897d-c4217150d2df"
+	if _, err := db.Exec(`INSERT INTO identity_session_preferences
+		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+		VALUES(?,'claude','claude','default',?)`, binding.IdentityID, session); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	worker := restartWorker{app: application{store: store}, root: root, id: binding.IdentityID, operationID: "operation", self: ownNoticeProcess(ctx)}
+	child := core.ProcessIncarnation{PID: uint64(os.Getpid()), StartIdentity: "ps-v1:Sat Jan 01 00:00:00 2000"}
+	if worker.self == nil {
+		t.Fatal("could not observe test process")
+	}
+	if alive {
+		child = *worker.self
+	}
+	owner := core.ProcessIncarnation{PID: 701, StartIdentity: "fixture-launcher"}
+	var pending *ports.LaunchIntent
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		saved, err := tx.Bindings().ReadResume(worker.id)
+		if err != nil {
+			return err
+		}
+		pending, err = tx.Bindings().BeginResumeLaunch(ports.LaunchIntent{
+			Expected: binding, Driver: core.DriverClaude, Owner: owner, CreatedAtMs: 2500, ExpiresAtMs: 3000,
+			Resume: &core.ResumeExpectation{IdentityID: worker.id, Driver: core.DriverClaude, ProviderSession: session, Fence: saved.Fence},
+		})
+		if err != nil || pending == nil {
+			t.Fatalf("begin: %v, %v", pending, err)
+		}
+		return writeOperation(tx, worker.id, &core.MemberOperation{ID: worker.operationID, Kind: core.MemberRestart,
+			State: core.OperationStarting, Driver: core.DriverClaude, From: core.DriverClaude, Worker: worker.self})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		admitted, err := tx.Bindings().AdmitLaunch(ports.LaunchAdmission{Intent: *pending, Runtime: child, ObservedAtMs: 2600})
+		if err != nil || admitted == nil {
+			t.Fatalf("admission: %v, %v", admitted, err)
+		}
+		if report {
+			ok, err := tx.Bindings().ObserveLaunchActivity(ports.LaunchActivityObservation{
+				Expected: *admitted, Owner: owner, Runtime: child, ProviderSession: session,
+				Transition: core.LaunchTransitionResumed, InitialIdle: true, ObservedAtMs: 2650,
+			})
+			if !ok || err != nil {
+				t.Fatalf("hook: %v, %v", ok, err)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !report {
+		if err := store.Write(ctx, func(tx ports.StoreTx) error {
+			stale, err := tx.Bindings().SettleResumeLaunch(ports.ResumeLaunchExit{
+				Intent: *pending, Runtime: child, ObservedAtMs: 2700, ExitStatus: 1, HooksInstalled: true,
+			})
+			if err != nil || !stale {
+				t.Fatalf("settlement: stale %v, %v", stale, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	return worker
+}

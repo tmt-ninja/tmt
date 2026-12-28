@@ -182,9 +182,12 @@ While something is being done to a member, or its last result still stands, its
 | `handoff`   | the old agent is writing its notes                               |
 | `starting`  | the old agent is stopped and the new one started                 |
 | `needs_you` | the new agent runs but has not reported itself: a login or trust |
-| `done`      | the new agent reported itself ready                              |
+| `done`      | the replacement was ready and its process was verified live      |
 | `failed`    | it ended without its result; `reason` says why                   |
 
+A start report alone cannot finish a restart. Core checks the replacement process by
+PID and start time before declaring it ready. A later exit changes the member's current
+activity and `runningDriver`, while `done` remains the outcome of that restart.
 A `done` operation has a `reason` only when the agent came back in another pane; it names both.
 A listing never shows an operation that is newer than the place in the same row: one that ends
 while the list is read stays `starting` there, and the next listing has both.
@@ -198,7 +201,7 @@ unknown state as if there were no operation.
 Core stores the record as identity metadata under `member.operation`, so it needs no schema
 of its own and ends with the identity. The stored document also names the processes that
 carry it out; those are private and never projected. Core settles a record whose worker is
-gone as it reads it: `starting` becomes `done` when the new agent reported itself, and
+gone as it reads it: `starting` becomes `done` when the new agent reported itself and is still live, and
 anything else in progress becomes `failed`. The record is a description, never permission:
 every stop, handoff and launch makes its own checks.
 
