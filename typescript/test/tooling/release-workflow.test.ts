@@ -246,10 +246,7 @@ describe('signature-limited native install wiring (#1806)', () => {
           job: 'unit-tooling',
           selection: { kind: 'ci-scope', output: 'native_scope', value: 'full' },
           coverage: 'policy',
-          tests: [
-            'typescript/test/tooling/install-native-verification-dependencies.test.ts',
-            'typescript/test/tooling/release-workflow.test.ts',
-          ],
+          tests: ['typescript/test/tooling/release-workflow.test.ts'],
         },
       ],
     });
@@ -685,7 +682,6 @@ describe('release version gate workflow boundaries', () => {
     expect(callers.sort()).toEqual([
       'ci.yml:native-process-build',
       'go.yml:release-build',
-      'go.yml:typescript-parity-image',
       'native-release-prepare.yml:assemble',
       'native-release-prepare.yml:verify',
       'native-release-upgrade-prove.yml:prove',

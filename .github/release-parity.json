@@ -1006,10 +1006,7 @@
             "value": "full"
           },
           "coverage": "policy",
-          "tests": [
-            "typescript/test/tooling/install-native-verification-dependencies.test.ts",
-            "typescript/test/tooling/release-workflow.test.ts"
-          ]
+          "tests": ["typescript/test/tooling/release-workflow.test.ts"]
         }
       ],
       "mainPush": [

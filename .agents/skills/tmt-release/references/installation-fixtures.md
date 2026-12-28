@@ -10,7 +10,7 @@ process cases use the checkout's Go development build.
 
 For a local fixture, start with a clean, committed task checkout. Use the same
 synthetic version, Go linker symbol and fixture destination as the
-[`go.yml`](../../../../.github/workflows/go.yml) process setup. Prove the
+`native-process-build` job in [`ci.yml`](../../../../.github/workflows/ci.yml). Prove the
 fixture's `tmt --version` and verify that the checkout is unchanged before
 running installation or upgrade tests. Keep the fixture private and never
 publish its version.
