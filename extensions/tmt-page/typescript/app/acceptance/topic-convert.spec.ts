@@ -177,7 +177,14 @@ for (const mode of ['bytes','crash']) test('QA9730 '+mode,async()=>{
     const dest=path.join(world.root,stage);
     mkdirSync(dest);
     expect(readFileSync(cli('attachment','read',id,aid,'--output',dest).path)).toEqual(data);
-    await expect(answered).toBeVisible();
+    const compact=node(q).locator('.tmt-block-question-answered[aria-expanded="false"]');
+    await expect(compact.or(answered)).toBeVisible();
+    if(await compact.isVisible()){
+      await expect(compact).toHaveText('✓Send it?Yes');
+    }else{
+      await expect(node(q).getByLabel('Yes',{exact:true})).toBeChecked();
+      await expect(node(q).getByLabel('Yes',{exact:true})).toBeDisabled();
+    }
     await expect(discussionThread(page)).toContainText('A saved comment');
     expect(await read(page)).toEqual(order);
     await page.screenshot({path:path.join(process.env.COLAB_CAPTURE_DIR!,stage+'.png')});
@@ -195,7 +202,10 @@ for (const mode of ['bytes','crash']) test('QA9730 '+mode,async()=>{
     expect(topic('convert','--check')).toEqual(pre);
     await check('recovered');
   }
-  expect(topic('convert','--backup',path.join(world.root,'backup')).list).toBe(pre.list);
+  const fresh=path.join(world.root,'fresh-conversion-copy');
+  expect(existsSync(fresh)).toBe(false);
+  expect(topic('convert','--backup',fresh).list).toBe(pre.list);
+  expect(existsSync(path.join(fresh,'colab','space.db'))).toBe(true);
   await expect.poll(()=>holder(page,q)).toBe(first);
   await expect.poll(()=>holder(page,words)).toBe(second);
   await check('converted');
