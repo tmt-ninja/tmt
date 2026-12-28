@@ -5,6 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vite-plus/test';
+import { componentMap } from '../../scripts/ci-scope.mjs';
+import { planReleaseCuts } from '../../scripts/release-cut.mjs';
+import {
+  MAIN_FULL_JOB,
+  MAIN_WORKFLOW,
+  newestVerifiedCommit,
+} from '../../scripts/main-verification.mjs';
 import {
   enqueueDeferred,
   mainCadence,
@@ -406,6 +413,7 @@ describe('deferred release cadence', () => {
       branches: [{ type: 'branch', name: 'main' }],
       unreadable: '',
       posts: 0,
+      dispatch: deferred,
       jobs: new Map<string, object[]>([['10/1', [originJob]]]),
     };
     const execute = (_executable: string, args: string[]) => {
@@ -429,17 +437,22 @@ describe('deferred release cadence', () => {
       if (route.endsWith('/dispatches')) {
         expect(args).toContain('POST');
         expect(args).toContain('ref=main');
-        expect(args).toContain('inputs[deferred_origin]=10/1');
+        const origin = args
+          .find((arg) => arg.startsWith('inputs[deferred_origin]='))
+          ?.split('=')[1];
+        expect(state.dispatch.display_title).toBe(`Release cut (deferred ${origin})`);
         expect(
           args.some((arg, index) => arg === '-F' && args[index + 1] === 'return_run_details=true')
         ).toBe(true);
         state.posts++;
         state.visible = state.exposeOnDispatch;
-        return '{"workflow_run_id":999}';
+        if (!state.runs.some((run) => run.id === state.dispatch.id))
+          state.runs.push(state.dispatch);
+        return JSON.stringify({ workflow_run_id: state.dispatch.id });
       }
       if (route === 'actions/workflows/release.yml/runs') {
         const hidden = !state.visible || (state.posts > 0 && state.hiddenReads-- > 0);
-        const runs = hidden ? state.runs.filter(({ id }) => id !== 999) : state.runs;
+        const runs = hidden ? state.runs.filter(({ id }) => id !== state.dispatch.id) : state.runs;
         return JSON.stringify({ total_count: runs.length, workflow_runs: runs });
       }
       const request = /^actions\/runs\/(\d+)\/attempts\/(\d+)(\/jobs)?$/.exec(route);
@@ -459,6 +472,156 @@ describe('deferred release cadence', () => {
     return { state, execute };
   }
   const noWait = async () => {};
+
+  function joinedAfterCut() {
+    const { state, execute } = fixture();
+    const joined = { ...origin, id: 12, created_at: time(2), run_started_at: time(2) };
+    const joinJob = structuredClone(originJob);
+    joinJob.steps[0].completed_at = time(1);
+    state.jobs.set('12/1', [joinJob]);
+    state.jobs.set('11/1', [admitted(20)]);
+    state.runs.push(workflowRun(11, 20), joined);
+    state.dispatch = {
+      ...deferred,
+      id: 1000,
+      display_title: 'Release cut (deferred 12/1)',
+      created_at: time(0),
+      status: 'pending',
+    };
+    return { state, execute, joinJob };
+  }
+
+  it('carries the 10:12 join past the 09:53 cut and selects the newer green commit (#9770)', async () => {
+    const { state, execute } = joinedAfterCut();
+    // 09:17 skip, 09:53 scheduled admission, 10:12 join, 10:13 wake.
+    const firstJob = structuredClone(originJob);
+    firstJob.steps[0].completed_at = time(56);
+    state.jobs.set('10/1', [firstJob]);
+    const join = { ...originInput, runId: '12', now: NOW - 60_000 };
+    expect(mainCadence(join, execute).reason).toBe('cadence');
+    expect(await enqueueDeferred(join, execute, noWait)).toMatchObject({ id: 999 });
+    expect(state.posts).toBe(0);
+    const wake = await resumeDeferred(resumeInput, execute, noWait);
+    expect(wake).toMatchObject({ live: false, reason: 'cadence', deferred: { id: 1000 } });
+    expect(state.posts).toBe(1);
+    state.runs[1] = { ...deferred, status: 'completed', conclusion: 'success' };
+    state.jobs.set('999/1', [pushJobs(false).jobs[0]]);
+    expect(await enqueueDeferred({ ...originInput, runId: '13' }, execute, noWait)).toMatchObject({
+      id: 1000,
+    });
+    const next = await resumeDeferred(
+      { ...resumeInput, runId: '1000', origin: '12/1', now: NOW + 55 * 60_000 },
+      execute,
+      noWait
+    );
+    expect(next.live).toBe(true);
+    expect(state.posts).toBe(1);
+    // Actual first-parent pair from #9770, with synthetic release metadata.
+    const previous = '17f1f68f188d45d184f42ac27cb4266253ba3757';
+    const joined = '198dc2db391050d685e9fe9bd04729092f373ba2';
+    const cut =
+      next.live &&
+      newestVerifiedCommit({
+        history: [joined, previous],
+        runs: [previous, joined].map((head_sha, i) => ({
+          ...workflowRun(20 + i, 1, 'push'),
+          head_sha,
+          path: MAIN_WORKFLOW,
+          html_url: 'fixture',
+        })),
+        readJobs: () => [{ name: MAIN_FULL_JOB, conclusion: 'success' }],
+      });
+    if (!cut) throw new Error('No verified cut for the joined request');
+    const releases = [
+      { tag_name: 'tmt-page-v0.1.0-alpha.1', draft: false, target_commitish: previous },
+      { tag_name: 'v5.0.0-alpha.1', draft: false, target_commitish: previous },
+    ];
+    const plan = () =>
+      planReleaseCuts({
+        metadata: {
+          schema: 1,
+          repository: historyInputs.repository,
+          draftVisibility: 'trusted',
+          cut,
+          releases,
+        },
+        product: 'page',
+        map: componentMap(),
+        date: '2026-12-28',
+        git: ([command, option, ...args]) => {
+          if (command === 'merge-base') return '';
+          if (command === 'rev-list') return `${joined}\n${previous}`;
+          if (command === 'tag' && option === '--contains') return releases[1].tag_name;
+          if (command === 'tag') return `${releases[0].tag_name}\tcommit\t${previous}`;
+          if (command === 'for-each-ref') return `${releases[1].tag_name}\t${previous}\t\tcommit\t`;
+          if (command === 'log' && args.at(-1) === `${previous}..${joined}`)
+            return `${joined}\0${previous}\0fix(page): keep saved text (#9761)\0\n`;
+          if (command === 'diff') return 'extensions/tmt-page/typescript/app/src/block-drafts.ts\0';
+          throw new Error(`Unexpected Git request: ${command} ${option}`);
+        },
+      });
+    const [row] = (await plan()).components;
+    expect(row).toMatchObject({ status: 'proposed', cut: joined, commits: [joined] });
+    releases.push({ tag_name: row.tag!, draft: true, target_commitish: joined });
+    expect((await plan()).components[0].status).toBe('already-cut');
+  });
+
+  it('skips when an admission covers even the latest join, regardless of listing order', async () => {
+    const { state, execute } = joinedAfterCut();
+    state.runs.unshift(workflowRun(13, 0));
+    state.jobs.set('13/1', [admitted(0)]);
+    expect(await resumeDeferred(resumeInput, execute, noWait)).toEqual({
+      live: false,
+      reason: 'superseded',
+    });
+    expect(state.posts).toBe(0);
+  });
+
+  it('admits the joined work at exactly 55 minutes from the intervening cut', async () => {
+    const { state, execute } = joinedAfterCut();
+    state.runs.reverse();
+    expect(
+      await resumeDeferred({ ...resumeInput, now: NOW + 35 * 60_000 }, execute, noWait)
+    ).toEqual({
+      live: true,
+      reason: 'deferred cadence elapsed',
+    });
+    expect(state.posts).toBe(0);
+  });
+
+  it('refuses incomplete join evidence even after finding a newer admission', async () => {
+    const { state, execute, joinJob } = joinedAfterCut();
+    joinJob.steps.pop();
+    await expect(resumeDeferred(resumeInput, execute, noWait)).rejects.toThrow(
+      'cadence-skip evidence'
+    );
+    expect(state.posts).toBe(0);
+  });
+
+  it('refuses a tied admission and join time', async () => {
+    const { state, execute } = joinedAfterCut();
+    state.jobs.set('11/1', [admitted(1)]);
+    await expect(resumeDeferred(resumeInput, execute, noWait)).rejects.toThrow(
+      'Ambiguous deferred release admission time'
+    );
+    expect(state.posts).toBe(0);
+  });
+
+  it('never confirms a missing successor with the retiring run or posts twice', async () => {
+    const { state, execute } = joinedAfterCut();
+    state.exposeOnDispatch = false;
+    await expect(resumeDeferred(resumeInput, execute, noWait)).rejects.toThrow(
+      '1000 is not visible'
+    );
+    expect(state.posts).toBe(1);
+  });
+
+  it('refuses a second pending timer before handing off', async () => {
+    const { state, execute } = joinedAfterCut();
+    state.runs.push({ ...deferred, id: 998, status: 'waiting' });
+    await expect(resumeDeferred(resumeInput, execute, noWait)).rejects.toThrow('Ambiguous pending');
+    expect(state.posts).toBe(0);
+  });
 
   it('confirms one dispatch after a cadence skip and admits it after the timer', async () => {
     const { state, execute } = fixture();
@@ -480,7 +643,7 @@ describe('deferred release cadence', () => {
       display_title: 'Release cut (deferred 10/1)',
     });
     expect(state.posts).toBe(1);
-    expect(resumeDeferred(resumeInput, execute)).toEqual({
+    expect(await resumeDeferred(resumeInput, execute)).toEqual({
       live: true,
       reason: 'deferred cadence elapsed',
     });
@@ -488,11 +651,14 @@ describe('deferred release cadence', () => {
 
   it.each(['workflow_run', 'schedule', 'workflow_dispatch'])(
     'is superseded by a newer admitted %s cut',
-    (event) => {
+    async (event) => {
       const { state, execute } = fixture();
       state.runs.push(workflowRun(11, 45, event));
       state.jobs.set('11/1', [admitted(44)]);
-      expect(resumeDeferred(resumeInput, execute)).toEqual({ live: false, reason: 'superseded' });
+      expect(await resumeDeferred(resumeInput, execute)).toEqual({
+        live: false,
+        reason: 'superseded',
+      });
     }
   );
 
@@ -511,9 +677,9 @@ describe('deferred release cadence', () => {
     });
   });
 
-  it('rejects an early resume independently of the environment', () => {
+  it('rejects an early resume independently of the environment', async () => {
     const { execute } = fixture();
-    expect(() => resumeDeferred({ ...resumeInput, now: NOW - 1 }, execute)).toThrow(
+    await expect(resumeDeferred({ ...resumeInput, now: NOW - 1 }, execute)).rejects.toThrow(
       '55-minute cadence floor'
     );
   });
@@ -524,21 +690,25 @@ describe('deferred release cadence', () => {
     await expect(enqueueDeferred(originInput, execute, noWait)).rejects.toThrow(
       'release-deferred protection'
     );
-    expect(() => resumeDeferred(resumeInput, execute)).toThrow('release-deferred protection');
+    await expect(resumeDeferred(resumeInput, execute)).rejects.toThrow(
+      'release-deferred protection'
+    );
     state.timer = 55;
     state.branches.push({ type: 'tag', name: 'main' });
-    expect(() => resumeDeferred(resumeInput, execute)).toThrow('release-deferred protection');
+    await expect(resumeDeferred(resumeInput, execute)).rejects.toThrow(
+      'release-deferred protection'
+    );
     state.unreadable = 'environments/release-deferred';
     await expect(enqueueDeferred(originInput, execute, noWait)).rejects.toThrow('API unavailable');
     expect(state.posts).toBe(0);
   });
 
-  it('fails closed on missing or unreadable exact-attempt history', () => {
+  it('fails closed on missing or unreadable exact-attempt history', async () => {
     const { state, execute } = fixture();
     state.runs.push(workflowRun(11, 45, 'workflow_run'));
-    expect(() => resumeDeferred(resumeInput, execute)).toThrow('no cut admission evidence');
+    await expect(resumeDeferred(resumeInput, execute)).rejects.toThrow('no cut admission evidence');
     state.unreadable = 'actions/runs/10/attempts/1/jobs';
-    expect(() => resumeDeferred(resumeInput, execute)).toThrow('API unavailable');
+    await expect(resumeDeferred(resumeInput, execute)).rejects.toThrow('API unavailable');
   });
 
   it('waits out a listing that trails the dispatch, then reports it without dispatching again', async () => {

@@ -491,8 +491,8 @@ describe('release gate parity inventory', () => {
     expect(() => checkReleaseParity(missing, { read })).toThrow('release incidents');
   });
 
-  it('maps cancelled push cadence admission to pre-merge tooling controls', () => {
-    expect(manifest().incidents['3293']).toEqual({
+  it.each(['3293', '9770'])('maps cadence incident #%s to pre-merge tooling controls', (issue) => {
+    expect(manifest().incidents[issue]).toEqual({
       release: { workflow: 'release.yml', job: 'cut', step: 'id:mode' },
       preMerge: [
         {
@@ -505,7 +505,7 @@ describe('release gate parity inventory', () => {
       ],
     });
     const missing = manifest();
-    delete missing.incidents['3293'];
+    delete missing.incidents[issue];
     expect(() => checkReleaseParity(missing, { read })).toThrow('release incidents');
   });
 
