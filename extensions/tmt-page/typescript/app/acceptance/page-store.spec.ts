@@ -475,7 +475,19 @@ test('a letter typed while the page looks for unsaved text is not offered once i
         );
       const { context } = await pairBrowser(world, 'offer');
       const page = await context.newPage();
-      await slowLine(page, /\/sync/, 1_000);
+      // What this tab changes waits here, so nothing is saved until the test lets it go.
+      let held: (() => void)[] | undefined = [];
+      await page.routeWebSocket(/\/sync/, (ws) => {
+        const server = ws.connectToServer();
+        server.onMessage((message) => ws.send(message));
+        ws.onMessage((message) => {
+          const change =
+            typeof message === 'string' &&
+            (JSON.parse(message) as { type?: unknown }).type === 'page-change';
+          if (held && change) held.push(() => server.send(message));
+          else server.send(message);
+        });
+      });
       type Seen = { seen: { kept: number; offered: number }; look(): void };
       // The page's look at its kept drafts waits for `look`.
       await page.addInitScript(() => {
@@ -502,18 +514,23 @@ test('a letter typed while the page looks for unsaved text is not offered once i
       await page.keyboard.press(textEnd);
       // `x` is on its way, and `a` is kept and waits for it, when the page looks.
       await page.keyboard.type('x');
+      await expect.poll(() => held?.length).toBe(1);
       await expect.poll(() => seen('kept')).toBe(1);
-      await page.waitForTimeout(250);
       await page.keyboard.type('a');
-      await expect.poll(() => seen('kept'), { intervals: [20] }).toBe(2);
+      await expect.poll(() => seen('kept')).toBe(2);
       await page.evaluate(() => (window as unknown as Seen).look());
-      await expect.poll(() => seen('offered'), { intervals: [20] }).toBe(1);
+      await expect.poll(() => seen('offered')).toBe(1);
       // The next letters, each kept by itself, stand elsewhere and go out together with `a`.
       await page.keyboard.press('Home');
-      const more = '-'.repeat(30);
-      await page.keyboard.type(more, { delay: 25 });
-      expect(await seen('kept')).toBeGreaterThan(20);
+      const more = '-'.repeat(20);
+      for (let n = 1; n <= more.length; n++) {
+        await page.keyboard.type('-');
+        await expect.poll(() => seen('kept'), { intervals: [20] }).toBe(2 + n);
+      }
       expect(stored()).toEqual(['start']);
+      const waiting = held;
+      held = undefined;
+      for (const send of waiting) send();
       await expect.poll(stored, { timeout: 15_000 }).toEqual([`${more}startxa`]);
       await page.keyboard.press(textEnd);
       await page.keyboard.type('b');
