@@ -94,9 +94,12 @@ func (g LaunchGuard) verified(ctx context.Context, id core.IdentityID) (*core.Di
 	}
 	b := launch.Expected
 	session := b.Session
+	sameSession := session.ProviderSessionID != nil && *session.ProviderSessionID == launch.ProviderSession && launch.ProviderSession != ""
+	newRun := launch.BeforeFirstTurn && session.LaunchOwner != nil && session.RuntimeState == "running" &&
+		session.ProviderSessionID == nil && launch.ProviderSession == ""
 	if b.IdentityID != id || b.Server.Socket == "" ||
 		session.Runtime == nil ||
-		session.ProviderSessionID == nil || *session.ProviderSessionID != launch.ProviderSession || launch.ProviderSession == "" ||
+		(!sameSession && !newRun) ||
 		(launch.Driver != core.DriverAgy && !launch.Driver.Valid() && launch.Driver != "pi") || session.PlainProgram != nil {
 		return nil, nil
 	}

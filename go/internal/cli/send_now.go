@@ -230,6 +230,11 @@ func (app application) sendNowAs(ctx context.Context, root home.Root, caller cor
 	}
 	if errors.Is(err, delivery.ErrMemberQuestion) && delivered == ports.DeliveryNotStarted {
 		outcome = core.WakeQuestion
+		if errors.Is(err, delivery.ErrInputLine) {
+			failure := bindingFailure("DELIVERY_AWAITING_INPUT", "Queued. The member has not shown its input line yet.", 1)
+			failure.Suggestion = inputLineSuggestion
+			return failure
+		}
 		return sendNowUntyped(id, "DELIVERY_AWAITING_APPROVAL")
 	}
 	report, outcome = sendNowDeliveryResult(id, delivered, err)

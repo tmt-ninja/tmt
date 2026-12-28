@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -222,5 +223,69 @@ func TestGuardedPasteAcceptsTheResolvedUnboundMarker(t *testing.T) {
 				t.Fatalf("replacement marker reached terminal: %v, %v, calls=%d", outcome, err, len(host.sent))
 			}
 		})
+	}
+}
+
+type inputLineReader struct{ input ports.MemberInput }
+
+func (r *inputLineReader) MemberQuestion(context.Context, core.IdentityID) (ports.MemberInput, error) {
+	return r.input, nil
+}
+
+func TestMessageWaitsUntilMemberShowsInputLine(t *testing.T) {
+	for _, row := range []struct {
+		driver         core.DriverName
+		line, question string
+	}{
+		{core.DriverClaude, "❯", "Do you want to proceed?"},
+		{core.DriverCodex, "›", "Do you trust the contents of this directory?"},
+	} {
+		r := &inputLineReader{ports.MemberInput{Driver: row.driver}}
+		r.input.RememberEmpty = func(context.Context) error { r.input.RememberEmpty = nil; return nil }
+		ctx := ForMember(t.Context(), r, "member")
+		check := func(text string, want error) {
+			t.Helper()
+			if err := channel.CheckMember(ctx, func() (string, error) { return text, nil }); err != want {
+				t.Fatalf("%s %q: got %v want %v", row.driver, text, err, want)
+			}
+		}
+		if err := channel.CheckMember(ctx, func() (string, error) { return row.line, errors.New("no reading") }); err != ErrInputLine {
+			t.Fatal(err)
+		}
+		for _, line := range []string{"", "Loading", row.line + " draft", "esc to interrupt"} {
+			check(line, ErrInputLine)
+		}
+		check(row.line, nil)
+		for _, line := range []string{"", "Loading", row.line + " draft", "esc to interrupt"} {
+			check(line, nil)
+		}
+		check(row.question, ErrMemberQuestion)
+	}
+	for _, row := range []struct {
+		driver   core.DriverName
+		question string
+	}{
+		{core.DriverAgy, "Do you trust the files in this folder?"}, {core.DriverAgy, "How would you like to authenticate?"},
+		{"pi", "Trust this project?"}, {"pi", "No models available. Use /login to log in."},
+	} {
+		if InputState(row.driver, ports.Screen{Text: row.question}) != ports.DriverPrompt || InputState(row.driver, ports.Screen{Text: "Ready"}) != ports.DriverIdle {
+			t.Fatal(row)
+		}
+	}
+}
+
+func TestMemberInputLineMustBeOfTheSameRun(t *testing.T) {
+	r := &inputLineReader{ports.MemberInput{Run: "first", Driver: core.DriverClaude, RememberEmpty: func(context.Context) error { t.Fatal("recorded a line"); return nil }}}
+	ctx := ForMember(t.Context(), r, "member")
+	if err := channel.CheckMember(ctx, func() (string, error) { r.input.Run = "second"; return "❯", nil }); err != ErrInputLine {
+		t.Fatal(err)
+	}
+	r.input.Run = ""
+	if err := channel.CheckMember(ctx, func() (string, error) { r.input.Run = "new"; return "❯", nil }); err != ErrInputLine {
+		t.Fatal(err)
+	}
+	r.input.Run = ""
+	if err := channel.CheckMember(ctx, func() (string, error) { r.input.Question = true; return "❯", nil }); err != ErrMemberQuestion {
+		t.Fatal(err)
 	}
 }

@@ -92,8 +92,8 @@ type talkRecoveryStore struct {
 	tx listingTestTx
 }
 
-func (s talkRecoveryStore) MemberQuestion(context.Context, core.IdentityID) (bool, core.DriverName, error) {
-	return false, core.DriverClaude, nil
+func (s talkRecoveryStore) MemberQuestion(context.Context, core.IdentityID) (ports.MemberInput, error) {
+	return ports.MemberInput{Driver: core.DriverClaude}, nil
 }
 
 func (s talkRecoveryStore) Read(_ context.Context, fn func(ports.StoreTx) error) error {

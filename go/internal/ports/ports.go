@@ -18,9 +18,19 @@ type Clock interface {
 
 // ---------- storage (go-1) ----------
 
+// MemberInput belongs to one live run. Until it reports, RememberEmpty
+// records the first empty input line seen for that run alone.
+type MemberInput struct {
+	// Run identifies the binding and runtime incarnation for a screen reading.
+	Run           string
+	Driver        core.DriverName
+	Question      bool
+	RememberEmpty func(context.Context) error
+}
+
 // MemberQuestions reads the current member turn immediately before input.
 type MemberQuestions interface {
-	MemberQuestion(context.Context, core.IdentityID) (bool, core.DriverName, error)
+	MemberQuestion(context.Context, core.IdentityID) (MemberInput, error)
 }
 
 // Store owns the single SQLite connection. Every write is one IMMEDIATE

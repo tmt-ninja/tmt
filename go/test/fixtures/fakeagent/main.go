@@ -366,6 +366,11 @@ func (a *agent) run(args []string) error {
 		}
 	}
 	keyboard.TakeOver()
+	// Codex reports its session only with the first turn. Show its input
+	// line once this terminal is ready to read that turn.
+	if a.name == "codex" && !a.began {
+		fmt.Print("\r\n› \r\n")
+	}
 	input := make(chan string, 64)
 	go func() {
 		for buffer := make([]byte, 65536); ; {

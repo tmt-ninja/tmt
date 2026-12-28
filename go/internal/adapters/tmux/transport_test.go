@@ -378,9 +378,9 @@ func TestDeliverUsesNativeEnterAndFencesOtherKeys(t *testing.T) {
 
 type turnQuestion struct{ reads, openAt int }
 
-func (q *turnQuestion) MemberQuestion(context.Context, core.IdentityID) (bool, core.DriverName, error) {
-	q.reads++
-	return q.reads >= q.openAt, core.DriverCodex, nil
+func (q *turnQuestion) MemberQuestion(context.Context, core.IdentityID) (ports.MemberInput, error) {
+	q.reads++ // Two reads per input step, one on each side of capture.
+	return ports.MemberInput{Question: q.reads >= 2*q.openAt, Driver: core.DriverCodex}, nil
 }
 
 func TestMemberQuestionAtEachInputStep(t *testing.T) {

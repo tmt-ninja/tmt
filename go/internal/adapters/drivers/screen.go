@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -45,9 +46,12 @@ func ScreenState(screen ports.Screen, rules ScreenRules) ports.DriverState {
 		}
 	}
 	for _, line := range lines {
-		if rules.Busy.MatchString(line) {
+		if rules.Busy != nil && rules.Busy.MatchString(line) {
 			return ports.DriverBusy
 		}
+	}
+	if rules.Prompts == nil {
+		return ports.DriverIdle
 	}
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := lines[i]
@@ -60,4 +64,18 @@ func ScreenState(screen ports.Screen, rules ScreenRules) ports.DriverState {
 		break
 	}
 	return ports.DriverUnknown
+}
+
+// InputState keeps the usual idle reading outside these drivers' own questions.
+func InputState(name core.DriverName, screen ports.Screen) ports.DriverState {
+	var rules ScreenRules
+	switch name {
+	case core.DriverAgy:
+		rules.Questions = []string{"do you trust the files in this folder?", "how would you like to authenticate?"}
+	case "pi":
+		rules.Questions = []string{"trust this project?", "no models available. use /login to log in."}
+	default:
+		return ports.DriverIdle
+	}
+	return ScreenState(screen, rules)
 }

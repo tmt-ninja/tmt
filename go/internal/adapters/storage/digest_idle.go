@@ -68,8 +68,8 @@ func (s *Storage) DigestLiveBinding(ctx context.Context, id core.IdentityID) (*c
 	return fence, nil
 }
 
-// DigestFirstTurnBinding is the start evidence for a resumed Codex, whose
-// first hook comes only with its first turn. It is never idle evidence.
+// DigestFirstTurnBinding proves the launch before the first turn.
+// Screen evidence and live host proof are still required to deliver.
 func (s *Storage) DigestFirstTurnBinding(ctx context.Context, id core.IdentityID) (*core.DigestLaunchFence, error) {
 	var fence *core.DigestLaunchFence
 	err := s.transact(ctx, true, func(r records) error {
@@ -88,12 +88,37 @@ func readDigestFirstTurnBinding(r records, id core.IdentityID) (*core.DigestLaun
 	if isNoRows(err) {
 		return nil, nil
 	}
-	if err != nil || recipient.binding == nil || recipient.rememberedDriver == nil || *recipient.rememberedDriver != core.DriverCodex {
+	if err != nil || recipient.binding == nil || recipient.driver == nil {
 		return nil, err
 	}
 	session := recipient.binding.Session
 	if session.RuntimeState != "running" || session.Runtime == nil || session.LaunchOwner == nil || session.PlainProgram != nil ||
-		session.StartRefusal != nil || session.ProviderSessionID == nil || recipient.rememberedSession == nil ||
+		session.StartRefusal != nil {
+		return nil, nil
+	}
+	driver := *recipient.driver
+	if session.ProviderSessionID == nil && recipient.rememberedSession == nil {
+		// The running binding pins the foreground process. agy and Pi keep
+		// their matching intent for a late hook (keepLateLaunchIntent).
+		status := "admitted"
+		switch driver {
+		case core.DriverClaude, core.DriverCodex:
+		case core.DriverAgy, "pi":
+			status = "intent"
+		default:
+			return nil, nil
+		}
+		var admitted bool
+		err := r.one(`SELECT EXISTS(SELECT 1 FROM launch_observations
+     WHERE binding_id=?2 AND owner_pid=?3 AND owner_start=?4 AND driver=?5 AND status=?6)
+     AND NOT EXISTS(SELECT 1 FROM focus_checklists WHERE `+openDigestContinuation+")",
+			id, recipient.binding.ID, session.LaunchOwner.PID, session.LaunchOwner.StartIdentity, driver, status).Scan(&admitted)
+		if err != nil || !admitted {
+			return nil, err
+		}
+		return &core.DigestLaunchFence{Expected: *recipient.binding, Driver: driver, BeforeFirstTurn: true}, nil
+	}
+	if (driver != core.DriverCodex && driver != core.DriverClaude) || session.ProviderSessionID == nil || recipient.rememberedSession == nil ||
 		*session.ProviderSessionID != *recipient.rememberedSession {
 		return nil, nil
 	}
@@ -116,7 +141,7 @@ func readDigestFirstTurnBinding(r records, id core.IdentityID) (*core.DigestLaun
 		id, recipient.binding.ID, session.LaunchOwner.PID, session.LaunchOwner.StartIdentity).Scan(&admitted, &open); err != nil || !admitted || open {
 		return nil, err
 	}
-	return &core.DigestLaunchFence{Expected: *recipient.binding, Driver: core.DriverCodex,
+	return &core.DigestLaunchFence{Expected: *recipient.binding, Driver: driver,
 		ProviderSession: *session.ProviderSessionID, BeforeFirstTurn: true}, nil
 }
 

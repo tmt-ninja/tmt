@@ -320,6 +320,12 @@ func (r talkReport) ExitStatus() int            { return 0 }
 func (r talkReport) Human(w io.Writer) error {
 	target := r.Target
 	term := outputTerminal(w)
+	if r.WaitingFor == "member_input" {
+		if _, err := fmt.Fprintf(w, "Queued %s. %s has not shown its input line yet. %s\n", r.RequestID, clistyle.Escape(target), r.Suggestion); err != nil {
+			return err
+		}
+		return r.humanClosing(w, term)
+	}
 	if r.WaitingFor == "member_question" {
 		if _, err := fmt.Fprintf(w, "Queued %s. %s is waiting for a person to answer a question. The message will follow automatically. Do not send it again.\n", r.RequestID, clistyle.Escape(target)); err != nil {
 			return err
@@ -1158,8 +1164,19 @@ func (app application) recheckHandoff(ctx context.Context, plan talkPlan, recipi
 	return nil
 }
 
+const inputLineSuggestion = "Check the member's screen and finish setup or type an answer. The message will follow automatically. Do not send it again."
+
+func (r talkReport) waitingForMember() bool {
+	return r.WaitingFor == "member_question" || r.WaitingFor == "member_input"
+}
+
 func (r talkReport) heldByQuestion(id core.IdentityID) talkReport {
 	r.Pane, r.Status, r.RecipientIdentityID = "", "queued", id
+	if r.WaitingFor == "member_input" {
+		r.Notification = "held"
+		r.Suggestion = inputLineSuggestion
+		return r
+	}
 	r.Notification, r.WaitingFor = "held", "member_question"
 	r.Suggestion = "The member is waiting for a person to answer a question. Do not send the message again."
 	return r

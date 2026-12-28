@@ -11,7 +11,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/gemini"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -231,7 +230,7 @@ func (s *requestSession) prepareIdleFlush(ctx context.Context, id core.IdentityI
 	return digest.TmuxIdleLaunchGuard(s.root, *client, s.store.DigestIdleBinding, s.readFlushTarget, delay).Prepare(ctx, id)
 }
 
-// prepareFirstTurn serves a resumed Codex before its first turn. Codex sends
+// prepareFirstTurn serves a new member or a resumed conversation. Codex sends
 // its first hook with that turn, so it cannot report idle. The start that TMT
 // admitted and an empty input line on its screen stand in for the report; a
 // dialog, a draft, a running turn or an unknown screen keeps the messages.
@@ -254,7 +253,7 @@ func (s *requestSession) prepareFirstTurn(ctx context.Context, id core.IdentityI
 		}
 		// A screen that cannot be read proves nothing.
 		text, err := s.memberScreen(ctx, client, launch.Expected)
-		if err != nil || (codex.Driver{}).Classify(ports.Screen{Text: text}) != ports.DriverIdle {
+		if err != nil || text == "" || delivery.InputState(launch.Driver, ports.Screen{Text: text}) != ports.DriverIdle {
 			return nil, ctx.Err()
 		}
 		return launch, nil

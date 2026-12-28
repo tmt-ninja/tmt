@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 // directNoticeFixture is the managed Codex seat with a request it sent itself,
@@ -172,7 +173,8 @@ func TestQuestionFollowsOneTurn(t *testing.T) {
 	}
 	assertWaiting := func(want bool) {
 		t.Helper()
-		got, _, err := f.store.MemberQuestion(t.Context(), bindingOwnerID)
+		input, err := f.store.MemberQuestion(t.Context(), bindingOwnerID)
+		got := input.Question
 		if err != nil || got != want {
 			t.Fatalf("waiting=%v err=%v", got, err)
 		}
@@ -226,7 +228,8 @@ func TestMemberQuestionBelongsToTheCurrentSession(t *testing.T) {
 	seedAdvisoryWakeActivity(t, store, "waiting")
 	check := func(want bool) {
 		t.Helper()
-		waiting, _, err := store.MemberQuestion(t.Context(), bindingOwnerID)
+		input, err := store.MemberQuestion(t.Context(), bindingOwnerID)
+		waiting := input.Question
 		if err != nil || waiting != want {
 			t.Fatal(waiting, err)
 		}
@@ -344,5 +347,42 @@ func TestMemberQuestionOfHeadlessRunner(t *testing.T) {
 	editResumeFixture(t, store, "UPDATE identity_metadata SET value='lost' WHERE identity_id=? AND key=?", bindingOwnerID, core.MemberQuestionKey)
 	if n := claimDirect(t, store, core.DigestOpportunityIdle, 12000); n != 1 {
 		t.Fatal(n)
+	}
+}
+
+func TestMemberInputLineBelongsToOneRun(t *testing.T) {
+	ctx := t.Context()
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex} {
+		store := resumedDigestMember(t, driver)
+		read := func(want bool) ports.MemberInput {
+			t.Helper()
+			input, err := store.MemberQuestion(ctx, bindingOwnerID)
+			if err != nil || input.Driver != driver || input.Question || (input.RememberEmpty != nil) != want {
+				t.Fatalf("%s wants input line %t, got %+v, %v", driver, want, input, err)
+			}
+			return input
+		}
+		first := read(true)
+		if err := first.RememberEmpty(ctx); err != nil {
+			t.Fatal(err)
+		}
+		read(false)
+		if err := store.Read(ctx, func(tx ports.StoreTx) error {
+			m, err := tx.Identities().ReadMetadata(bindingOwnerID)
+			if _, ok := m[inputLineKey]; ok {
+				t.Fatal("input line in user metadata")
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		editResumeFixture(t, store, "UPDATE bindings SET runtime_start_identity='new-run'")
+		read(true)
+		if first.RememberEmpty(ctx) == nil {
+			t.Fatal("old run recorded a line")
+		}
+		read(true)
+		editResumeFixture(t, store, "UPDATE identity_session_preferences SET resume_pending_at_ms=NULL")
+		read(false)
 	}
 }

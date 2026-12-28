@@ -25,7 +25,7 @@ func (r identityRows) ReadMetadata(id core.IdentityID) (map[string]string, error
 	if err := r.requireActive(id); err != nil {
 		return nil, err
 	}
-	rows, err := r.query("SELECT key,value FROM identity_metadata WHERE identity_id=?", id)
+	rows, err := r.query("SELECT key,value FROM identity_metadata WHERE identity_id=? AND key<>?", id, inputLineKey)
 	if err != nil {
 		return nil, err
 	}

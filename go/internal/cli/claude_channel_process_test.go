@@ -139,6 +139,7 @@ func claudePeer(t *testing.T) {
 	} else {
 		record("launch", map[string]any{"channel": nil})
 	}
+	fmt.Print("\r\n❯ \r\n")
 	record("started", map[string]any{"args": args, "parent": os.Getppid()})
 	var announce <-chan time.Time
 	stall := os.Getenv("TMT_TEST_STALL_HINT") != ""
