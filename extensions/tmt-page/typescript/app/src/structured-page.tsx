@@ -1124,7 +1124,7 @@ export function StructuredPage(props: StructuredPageProps) {
         {drag?.target && drag.target.parent === PAGE_PARENT && !drag.target.lineBefore && (
           <BlockDropLine />
         )}
-        {drag && <DragGhost drag={drag} tree={props.tree} root={root.current} />}
+        {drag && <DragGhost drag={drag} tree={props.tree} />}
       </BlockDocument>
       <CommentPlaces root={root} tree={props.tree} />
       {props.onAttach && (
@@ -1895,22 +1895,29 @@ function BlockCommentAction({
 
 /** The dragged block under the pointer: its opening text (else its type), as the design system's
  * ghost.
- * It sits in the document body, which positions it. */
-function DragGhost({
-  drag,
-  tree,
-  root,
-}: {
-  drag: Drag;
-  tree: BlockTree;
-  root: HTMLElement | null;
-}) {
+ * It is a popover, so that nothing of the page covers it, as the Chat button would. It stays whole
+ * inside the window: beside the pointer where there is room, else against the edge, and above it at
+ * the bottom. */
+function DragGhost({ drag, tree }: { drag: Drag; tree: BlockTree }) {
   const block = tree.get(drag.id);
-  const body = root?.querySelector<HTMLElement>('.tmt-block-doc-body');
-  if (!block || !body) return null;
-  const box = body.getBoundingClientRect();
+  const ghost = useRef<HTMLDivElement>(null);
+  // After each move, as its size is known only once it is drawn.
+  useLayoutEffect(() => {
+    const node = ghost.current;
+    if (!node) return;
+    if (!node.matches(':popover-open')) node.showPopover();
+    const gap = 12;
+    const edge = 8;
+    const right = document.documentElement.clientWidth - node.offsetWidth - edge;
+    const below = drag.y + gap;
+    const fits = below + node.offsetHeight + edge <= innerHeight;
+    const left = Math.max(edge, Math.min(drag.x + gap, right));
+    node.style.left = `${left}px`;
+    node.style.top = `${fits ? below : drag.y - gap - node.offsetHeight}px`;
+  });
+  if (!block) return null;
   return (
-    <BlockGhost style={{ left: drag.x - box.left + 12, top: drag.y - box.top + 12 }}>
+    <BlockGhost ref={ghost} popover="manual">
       <span className="tmt-block-ghost-line">
         {drag.target?.link && `${strings.topic.linkTo} `}
         {(block.text ?? '').trim() || block.type}

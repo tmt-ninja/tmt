@@ -1360,6 +1360,78 @@ test('a topic surface follows a block moved in and out within a frame, under sel
   expect((await writes()) - before).toBeLessThanOrEqual(2);
 });
 
+for (const width of [1440, 390, 320])
+  test(`the ghost of a dragged block stays whole in the window at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    const host = await mountFixture(page);
+    const heading = host.locator('[data-block-id="h"]');
+    await heading.hover();
+    const from = (await heading.locator('[data-grip]').boundingBox())!;
+    const x = from.x + from.width / 2;
+    const y = from.y + from.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    const ghost = host.locator('[data-slot="block-ghost"]');
+    for (const [px, py] of [
+      [x, y + 40],
+      [width / 2, y + 40],
+      [width - 1, y + 40],
+      [width - 1, 699],
+      [1, 699],
+      [1, y + 40],
+      [width - 1, 1],
+    ] as const) {
+      await page.mouse.move(px, py, { steps: 4 });
+      await expect(ghost).toBeVisible();
+      await expect
+        .poll(async () => {
+          const at = (await ghost.boundingBox())!;
+          const inside =
+            at.x >= 0 && at.y >= 0 && at.x + at.width <= width && at.y + at.height <= 700;
+          // It is just under the pointer, or just over it where the window ends.
+          const beside = Math.min(Math.abs(at.y - py), Math.abs(at.y + at.height - py)) <= 16;
+          return { inside, beside };
+        }, `pointer at ${px}, ${py}`)
+        .toEqual({ inside: true, beside: true });
+    }
+    // Nothing of the page lies over it, whatever its layer: here a box over the whole window.
+    const covered = await ghost.evaluate((node: HTMLElement) => {
+      const cover = document.createElement('div');
+      cover.style.cssText = 'position:fixed;inset:0;z-index:2147483647';
+      document.body.append(cover);
+      node.style.pointerEvents = 'auto';
+      const box = node.getBoundingClientRect();
+      const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      node.style.pointerEvents = '';
+      cover.remove();
+      const root = node.getRootNode() as Document | ShadowRoot;
+      return !(node.contains(top) || top === (root as ShadowRoot).host);
+    });
+    expect(covered).toBe(false);
+    // It is as wide as its words, and long words are cut.
+    const room = () =>
+      ghost.evaluate((node: HTMLElement) => {
+        const line = node.querySelector<HTMLElement>('.tmt-block-ghost-line')!;
+        return {
+          width: node.offsetWidth,
+          cut: line.scrollWidth > line.clientWidth,
+          empty: node.clientWidth - 24 - line.offsetWidth,
+        };
+      });
+    const short = await room();
+    expect(short).toMatchObject({ cut: false, empty: 0 });
+    expect(short.width).toBeLessThan(200);
+    await ghost.locator('.tmt-block-ghost-line').evaluate((node) => {
+      node.textContent = 'A heading with more words than a label has room for '.repeat(3);
+    });
+    const long = await room();
+    expect(long.cut).toBe(true);
+    expect(long.width).toBeLessThanOrEqual(260);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect(ghost).toHaveCount(0);
+  });
+
 test('the handle opens the block menu, moves and duplicates, and its grip drags a block', async ({
   page,
 }) => {

@@ -350,6 +350,8 @@
   justify-items: start;
   color: inherit;
   font-size: inherit;
+  /* As the number beside it that is no button, so that their labels stand on one line. */
+  line-height: inherit;
 }
 .work-home-overview .tmt-ui-work-count[aria-pressed='true'] > :last-child {
   text-decoration: underline;
@@ -955,6 +957,13 @@
         0,
         1fr
       ) max-content max-content;
+  }
+  /* The time follows the owner, whose name gives way when both do not fit. */
+  .work-home-page-row {
+    grid-template-columns: 14px auto minmax(0, max-content) 1fr;
+  }
+  .work-home-page-row > .tmt-ui-work-time {
+    min-width: max-content;
   }
   /* Without an owner the time follows the number, with one separator. */
   .work-home-row > .tmt-ui-work-owner:empty {
