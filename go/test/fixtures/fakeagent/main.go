@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
+	"github.com/tmt-ninja/tmt/go/test/fixtures/internal/keyboard"
 )
 
 // record is one line of the log a test reads.
@@ -364,6 +365,7 @@ func (a *agent) run(args []string) error {
 			return err
 		}
 	}
+	keyboard.TakeOver()
 	input := make(chan string, 64)
 	go func() {
 		for buffer := make([]byte, 65536); ; {

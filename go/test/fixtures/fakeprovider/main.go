@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/fixtures/internal/keyboard"
 	"github.com/tmt-ninja/tmt/go/test/fixtures/turn"
 )
 
@@ -27,7 +28,7 @@ const composer = "› Ask Codex to do anything"
 var replyLine = regexp.MustCompile(`^tmt(?:-go)? reply (req_[0-9a-f-]{36}) --receipt (v2_[A-Za-z0-9_-]+) --message <text>$`)
 
 func main() {
-	takeOverKeyboard()
+	keyboard.TakeOver()
 	if dir := os.Getenv("TMT_TEST_TURN_DIR"); dir != "" {
 		if err := turn.Run(dir, os.Getenv("TMT_EXECUTABLE")); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -58,15 +59,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-}
-
-// takeOverKeyboard ends the terminal's own editing of lines, as a real agent
-// does at its start and TMT waits for (#9747). Lines still end as before. It
-// fails without a terminal, which then needs nothing.
-func takeOverKeyboard() {
-	stty := exec.Command("stty", "-icanon", "min", "1", "time", "0")
-	stty.Stdin = os.Stdin
-	_ = stty.Run()
 }
 
 func run(executable string, input io.Reader, stdout, stderr io.Writer) error {
