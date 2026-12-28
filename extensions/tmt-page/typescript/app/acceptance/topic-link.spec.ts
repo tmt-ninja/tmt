@@ -71,7 +71,10 @@ test('a topic put into another one leaves a link there, and gets another agent',
     await page.goto(new URL(made.path, `${door.address}/`).href);
     await expect.poll(() => drawn(page)).toEqual(start);
     const block = (id: string) => page.locator(`[data-block-id="${id}"]`).first();
-    const saved = (id: string) => cli('block', 'get', made.pageId, id).block;
+    // From the list: a block that the page has drawn and not saved yet is only missing there, where
+    // `block get` ends with an error, and that ends a poll (#9741).
+    const saved = (id: string) =>
+      cli('block', 'ls', made.pageId).blocks.find((block: { id: string }) => block.id === id);
     const place = (order: string[]) => order.filter((id) => !start.includes(id));
     /** The one new block: a line in Billing that leads to Search, and nothing else has changed. */
     const linked = async () => {
@@ -84,7 +87,7 @@ test('a topic put into another one leaves a link there, and gets another agent',
       expect(topic).toBe(billing);
       await expect(block(id!)).toHaveText('Search');
       await expect
-        .poll(() => saved(id!).text)
+        .poll(() => saved(id!)?.text)
         .toMatchObject({ s: 'Search', marks: [{ mark: 'block', value: search }] });
       return id!;
     };
