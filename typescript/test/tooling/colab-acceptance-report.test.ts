@@ -430,6 +430,13 @@ describe('public Pages acceptance evidence', () => {
 
   it.each([
     'scenario',
+    'remote',
+    'indirect',
+    'other call on same line',
+    'world frame',
+    'other launcher',
+    'missing source line',
+    'different function',
     'setup',
     'cleanup',
     'other spec',
@@ -456,7 +463,16 @@ describe('public Pages acceptance evidence', () => {
         world,
         'await world.start();\nresult = await scenario(world);\nawait world.dispose();\n'
       );
-      const helper = path.join(harness, 'ask.ts');
+      const pages = 'run(world, world.binaries.colab, args)';
+      const call =
+        kind === 'remote'
+          ? 'run(world, world.binaries.remote, args)'
+          : kind === 'other call on same line'
+            ? `run(world, world.binaries.tmt, args) || ${pages}`
+            : pages;
+      if (kind !== 'missing source line')
+        writeFileSync(spec, '\n'.repeat(50) + `      JSON.parse(${call});`);
+      const helper = path.join(harness, kind === 'other launcher' ? 'process.ts' : 'ask.ts');
       if (kind !== 'missing helper') writeFileSync(helper, '// helper');
       if (kind === 'missing world') rmSync(world);
       result.errorLocation = { file: helper, line: 40, column: 11 };
@@ -468,6 +484,10 @@ describe('public Pages acceptance evidence', () => {
         ...(['no spec', 'message only'].includes(kind) ? [] : [first]),
         `    at runWorld (${world}:${phase}:14)`,
       ];
+      if (kind === 'indirect') frames.splice(1, 0, `    at wrapper (${helper}:93:9)`);
+      if (kind === 'world frame')
+        frames.push(`    at AcceptanceWorld.tmt (${harness}/world.ts:387:21)`);
+      if (kind === 'different function') frames[0] = frames[0]!.replace('at run ', 'at another ');
       if (kind === 'unrecognized frame') frames.push('    at broken');
       if (kind === 'wrong spec only') frames[1] = first.replace('page-size.spec.ts', 'ask.spec.ts');
       if (kind === 'other spec') frames.push(`    at ${path.dirname(spec)}/ask.spec.ts:1:2`);

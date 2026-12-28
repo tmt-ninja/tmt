@@ -222,10 +222,8 @@ function helperCaller(result, specFile) {
     !error.message ||
     /(?:^|\n)\s*at /.test(error.message) ||
     !error.stack.startsWith(`${error.message}\n`) ||
-    typeof origin?.file !== 'string' ||
-    path.dirname(origin.file) !== harness ||
-    !helpers.has(path.basename(origin.file)) ||
-    !/^[a-z0-9-]+\.ts$/.test(path.basename(origin.file))
+    origin?.file !== path.join(harness, 'ask.ts') ||
+    !helpers.has('ask.ts')
   )
     return;
 
@@ -244,13 +242,32 @@ function helperCaller(result, specFile) {
     const line = Number(row);
     const column = Number(col);
     if (!Number.isSafeInteger(line) || !Number.isSafeInteger(column)) return;
-    if (index === 0 && (file !== origin.file || line !== origin.line || column !== origin.column))
-      return;
-    if (file.endsWith('.spec.ts')) {
-      if (file !== specFile) return;
-      caller ??= { file, line, column };
+    if (index === 0) {
+      if (
+        !frame.startsWith('    at run (') ||
+        file !== origin.file ||
+        line !== origin.line ||
+        column !== origin.column
+      )
+        return;
+      continue;
     }
-    if (frame.startsWith('    at runWorld (') && file === path.join(harness, 'with-world.ts')) {
+    // run also starts Core and Remote. Require its immediate caller to pass
+    // the Pages binary at this exact source position. Never infer it from
+    // command output, a different call on the line or a later spec frame.
+    if (index === 1) {
+      if (file !== specFile) return;
+      const call = fs
+        .readFileSync(specFile, 'utf8')
+        .split('\n')
+        [line - 1]?.slice(column - 1);
+      if (!call?.startsWith('run(world, world.binaries.colab,')) return;
+      caller = { file, line, column };
+    }
+    // No other launchers in the chain, including world.ts (tmt and startAgent).
+    if (file === specFile) continue;
+    if (file !== path.join(harness, 'with-world.ts')) return;
+    if (frame.startsWith('    at runWorld (')) {
       if (!caller || inScenario || !scenarioCall(line)) return;
       inScenario = true;
     }
@@ -285,12 +302,11 @@ function outcome(spec, result) {
     if (preview) value.viewerPreview = preview;
   }
   const name = path.basename(spec.file ?? '');
+  if (!/^[a-z0-9-]+\.spec\.ts$/.test(name) || !sources.has(name)) return value;
   const specFile = path.join(acceptance, name);
   const location =
     result.errorLocation?.file === specFile ? result.errorLocation : helperCaller(result, specFile);
   if (
-    !/^[a-z0-9-]+\.spec\.ts$/.test(name) ||
-    !sources.has(name) ||
     !location ||
     location.file !== specFile ||
     !Number.isSafeInteger(location.line) ||

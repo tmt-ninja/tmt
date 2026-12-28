@@ -23,7 +23,11 @@ import { publishDraft } from '../../scripts/release-publish.mjs';
 import { planReleaseBuilds } from '../../scripts/plan-release-builds.mjs';
 import type { DraftRelease } from '../../scripts/release-draft-assets.mjs';
 import { MAIN_FULL_JOB } from '../../scripts/main-verification.mjs';
-import { COLAB_CUT_JOBS, REQUIRED_CONTEXTS } from '../../scripts/publication-gates.mjs';
+import {
+  checkColabRun,
+  COLAB_CUT_JOBS,
+  REQUIRED_CONTEXTS,
+} from '../../scripts/publication-gates.mjs';
 
 import { writeReleaseWorkspace } from '../support/release-workspace-fixture.js';
 
@@ -205,6 +209,7 @@ interface Scenario {
   mainJob?: string;
   /** The one cut job that did not succeed in those runs. */
   colabSkippedJob?: string;
+  topicCommand?: 'run-tmt' | 'world.tmt' | 'startAgent' | 'unknown';
   acceptance?:
     | 'valid'
     | 'digest'
@@ -235,7 +240,8 @@ const incidents = {
 function acceptanceFailure(
   directory: string,
   cut: string,
-  fault: NonNullable<Scenario['acceptance']>
+  fault: NonNullable<Scenario['acceptance']>,
+  topicCommand?: Scenario['topicCommand']
 ) {
   const incident = Object.hasOwn(incidents, fault);
   const failed = incident ? `acceptance/${fault}.spec.ts` : 'acceptance/page-list-return.spec.ts';
@@ -258,7 +264,7 @@ function acceptanceFailure(
       JSON.stringify({ defaultSeconds: 1, files: {} })
     );
   }
-  const located = fault !== 'setup' && fault !== 'hosted-routes';
+  const located = !topicCommand && fault !== 'setup' && fault !== 'hosted-routes';
   const specs = files.map((file, index) => {
     const location = path.join(app, file);
     writeFileSync(location, '// fixture');
@@ -283,7 +289,24 @@ function acceptanceFailure(
         ),
         path.join(harness, 'with-world.ts')
       );
-      errorLocation = { file: path.join(harness, 'ask.ts'), line: 40, column: 11 };
+      // #9749 at f5a20a9e. Vary the command but keep identical error output.
+      const method =
+        topicCommand === 'world.tmt'
+          ? 'tmt'
+          : topicCommand === 'startAgent'
+            ? 'startAgent'
+            : undefined;
+      const binary =
+        topicCommand === 'run-tmt'
+          ? 'world.binaries.tmt'
+          : topicCommand === 'unknown'
+            ? 'program'
+            : 'world.binaries.colab';
+      const call = method ? `world.${method}(args)` : `run(world, ${binary}, [...args, '--json'])`;
+      writeFileSync(location, '\n'.repeat(50) + `      JSON.parse(${call});`);
+      errorLocation = method
+        ? { file: path.join(harness, 'world.ts'), line: method === 'tmt' ? 387 : 461, column: 11 }
+        : { file: path.join(harness, 'ask.ts'), line: 40, column: 11 };
       writeFileSync(errorLocation.file, '// helper');
       // Keep the recorded scenario frame aligned if unrelated source lines move.
       const scenarioLine =
@@ -293,7 +316,7 @@ function acceptanceFailure(
       expect(scenarioLine).toBeGreaterThan(0);
       const stack = [
         error.message,
-        `    at run (${errorLocation.file}:40:11)`,
+        `    at ${method ? `AcceptanceWorld.${method}` : 'run'} (${errorLocation.file}:${errorLocation.line}:11)`,
         `    at cli (${location}:51:18)`,
         `    at saved (${location}:74:35)`,
         `    at ${location}:87:21`,
@@ -369,7 +392,8 @@ function acceptanceFailure(
   const report = JSON.parse(outcomes);
   const location = report.tests.find((test: { file: string }) => test.file === failed).results[0]
     .failure;
-  if (fault === 'topic-link') expect(location).toEqual({ file: failed, line: 51, column: 18 });
+  if (fault === 'topic-link' && located)
+    expect(location).toEqual({ file: failed, line: 51, column: 18 });
   else if (located) expect(location).toMatchObject({ file: failed, line: 7, column: 3 });
   else expect(location).toBeUndefined();
   if (fault === 'valid') expect(location.timeoutMs).toBe(5000);
@@ -559,7 +583,8 @@ function scenario(options: Scenario = {}) {
   );
   const candidate = git('rev-parse', 'HEAD');
   const acceptance =
-    options.acceptance && acceptanceFailure(directory, candidate, options.acceptance);
+    options.acceptance &&
+    acceptanceFailure(directory, candidate, options.acceptance, options.topicCommand);
 
   const assets = (names: string[]) => names.map((name, index) => ({ id: 100 + index, name }));
   const state = {
@@ -767,6 +792,18 @@ function scenario(options: Scenario = {}) {
     uploaded,
     candidate,
     readState,
+    judgePage: (product: string) =>
+      checkColabRun({
+        product,
+        runs: state.colabRuns,
+        sha: candidate,
+        readJobs: () => state.colabJobs,
+        readOutcomes: () => [
+          JSON.parse(
+            readFileSync(path.join(directory, 'colab-acceptance-results/outcomes.json'), 'utf8')
+          ),
+        ],
+      }),
     publication,
     git,
     repo,
@@ -1347,6 +1384,23 @@ describe('publication-gates.mjs page', () => {
     expect(calls().some((args) => args[1].endsWith('/actions/artifacts/77/zip'))).toBe(true);
     expect(calls().filter(isWrite)).toEqual([]);
   });
+
+  it.each([undefined, 'run-tmt', 'world.tmt', 'startAgent', 'unknown'] as const)(
+    'narrows a topic-link failure only for the proven Pages command (%s)',
+    (topicCommand) => {
+      const { judgePage } = scenario({
+        page: [{ conclusion: 'failure' }],
+        acceptance: 'topic-link',
+        topicCommand,
+      });
+      for (const product of ['cli', 'remote', 'ops', 'digest', 'driver-herdr', 'page']) {
+        const result = judgePage(product);
+        expect(result.ok, product).toBe(!topicCommand && !['remote', 'page'].includes(product));
+        if (topicCommand && product !== 'page')
+          expect(result.reason).toContain('No exemption: missing shard binding');
+      }
+    }
+  );
 
   it('holds a successful run in which a cut job was skipped', () => {
     const { run, candidate } = scenario({

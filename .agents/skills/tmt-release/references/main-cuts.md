@@ -382,8 +382,9 @@ Both browser decisions require attempt one or two. A green cut needs every
 [required job](ci-selection.md#advisory-browser-selection) present once and successful.
 Only failed acceptance shards with complete, named cases can narrow a hold. Require
 Playwright status `failed` and one error, thrown in the case's own file or in a
-harness helper that its scenario called. A locator wait may print a timeout.
-A `timedOut` test, interrupted run, setup or cleanup failure holds every product.
+harness helper that its scenario called to run a Pages command. A locator wait
+may print a timeout. A `timedOut` test, interrupted run, setup or cleanup failure
+holds every product.
 [The file map](../../../../typescript/scripts/publication-colab.mjs) assigns the whole spec
 to Pages and normally Remote. Add CLI only where the file uniquely proves a contract
 across programs. Review every case when changing an entry. All failed cases count.
