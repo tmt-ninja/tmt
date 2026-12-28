@@ -3,9 +3,11 @@ package delivery
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/gemini"
@@ -119,41 +121,65 @@ func CheckChannelEvidence(ctx context.Context, runner ports.Process, root home.R
 // The delivery context follows the selected member through channel fallback
 // and staged host input. A check is a fresh read, never a cached clearance.
 var ErrMemberQuestion = channel.ErrMemberQuestion
+var ErrInputLine = fmt.Errorf("%w: waiting for the input line", ErrMemberQuestion)
 
 func ForMember(ctx context.Context, reader ports.MemberQuestions, id core.IdentityID) context.Context {
 	if reader == nil || id == "" {
 		return ctx
 	}
 	return channel.WithInputCheck(ctx, func(c context.Context, capture func() (string, error)) error {
-		var screen ports.Screen
-		if capture != nil {
-			// A host may have no screen. Only a recognised question holds input.
-			screen.Text, _ = capture()
-		}
-		waiting, name, err := reader.MemberQuestion(c, id)
+		input, err := reader.MemberQuestion(c, id)
 		if err != nil {
 			return err
 		}
-		if waiting {
-			return ErrMemberQuestion
-		}
-		if screen.Text == "" {
+		// A channel or preliminary check reads no terminal.
+		if capture == nil {
+			if input.Question {
+				return ErrMemberQuestion
+			}
 			return c.Err()
 		}
-		var driver ports.Driver
-		switch name {
-		case core.DriverClaude:
-			driver = claude.Driver{}
-		case core.DriverCodex:
-			driver = codex.Driver{}
-		case core.DriverGemini:
-			driver = gemini.Driver{}
-		default:
-			return c.Err()
+		// The same run must own both sides of the reading, even when the
+		// member was unbound at the first look.
+		text, readErr := capture()
+		current, err := reader.MemberQuestion(c, id)
+		if err != nil {
+			return err
 		}
-		if driver.Classify(screen) == ports.DriverPrompt {
+		if input.Question || current.Question {
 			return ErrMemberQuestion
+		}
+		if current.Run != input.Run || current.Driver != input.Driver {
+			return ErrInputLine
+		}
+		var screen ports.Screen
+		if readErr == nil {
+			screen.Text = text
+		}
+		state := InputState(current.Driver, screen)
+		if state == ports.DriverPrompt {
+			return ErrMemberQuestion
+		}
+		if current.RememberEmpty != nil {
+			if state != ports.DriverIdle {
+				return ErrInputLine
+			}
+			return current.RememberEmpty(c)
 		}
 		return c.Err()
 	})
+}
+
+// InputState is the same screen reading at the clock tick and before input.
+func InputState(name core.DriverName, screen ports.Screen) ports.DriverState {
+	switch name {
+	case core.DriverClaude:
+		return claude.Driver{}.Classify(screen)
+	case core.DriverCodex:
+		return codex.Driver{}.Classify(screen)
+	case core.DriverGemini:
+		return gemini.Driver{}.Classify(screen)
+	default:
+		return drivers.InputState(name, screen)
+	}
 }

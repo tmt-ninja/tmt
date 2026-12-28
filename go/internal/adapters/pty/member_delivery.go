@@ -186,12 +186,12 @@ func sendMemberInput(ctx context.Context, client *TerminalConnection, control pt
 }
 
 func (client *TerminalConnection) checkInput(ctx context.Context, binding core.Binding, asWritten, headless bool) error {
-	if err := channel.CheckMember(ctx, func() (string, error) {
-		if headless {
-			return "", nil
-		}
-		return client.captureScreen(ctx)
-	}); err != nil {
+	// A headless turn uses the message channel. It has no input line.
+	var capture func() (string, error)
+	if !headless {
+		capture = func() (string, error) { return client.captureScreen(ctx) }
+	}
+	if err := channel.CheckMember(ctx, capture); err != nil {
 		return err
 	}
 	if !asWritten {

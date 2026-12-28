@@ -57,7 +57,7 @@ func TestDeliverMemberChecksChannelAndDoesNotSubmitAfterCancel(t *testing.T) {
 				}
 				ctx := delivery.ForMember(t.Context(), q, id.ID)
 				got, err := DeliverMember(ctx, root, id, binding, "literal payload", 0, false)
-				if !errors.Is(err, delivery.ErrMemberQuestion) || got != want || q.reads != q.open {
+				if !errors.Is(err, delivery.ErrMemberQuestion) || got != want || q.reads != 2*q.open {
 					t.Fatal(got, err, q.reads)
 				}
 				line := "end"
@@ -126,9 +126,9 @@ func TestDeliverMemberChecksChannelAndDoesNotSubmitAfterCancel(t *testing.T) {
 
 type memberTurn struct{ reads, open int }
 
-func (m *memberTurn) MemberQuestion(context.Context, core.IdentityID) (bool, core.DriverName, error) {
-	m.reads++
-	return m.reads >= m.open, "", nil
+func (m *memberTurn) MemberQuestion(context.Context, core.IdentityID) (ports.MemberInput, error) {
+	m.reads++ // Two reads per input step, one on each side of capture.
+	return ports.MemberInput{Question: m.reads >= 2*m.open}, nil
 }
 
 // boundMember publishes a member's binding on the terminal of the fixture.
@@ -229,5 +229,24 @@ func TestDeliverMemberTypesIntoAProgramThatReadsLines(t *testing.T) {
 			}
 			waitMemberOutput(t, client, "got <a line>")
 		})
+	}
+}
+
+type headlessTurn struct{ waiting bool }
+
+func (m *headlessTurn) MemberQuestion(context.Context, core.IdentityID) (ports.MemberInput, error) {
+	return ports.MemberInput{Driver: core.DriverCodex, Question: m.waiting, RememberEmpty: func(context.Context) error { return errors.New("unexpected screen") }}, nil
+}
+
+func TestMemberInputLineOnMessageChannel(t *testing.T) {
+	m := &headlessTurn{}
+	ctx := delivery.ForMember(t.Context(), m, "member")
+	client := new(TerminalConnection)
+	if err := client.checkInput(ctx, core.Binding{}, true, true); err != nil {
+		t.Fatal(err)
+	}
+	m.waiting = true
+	if err := client.checkInput(ctx, core.Binding{}, true, true); !errors.Is(err, delivery.ErrMemberQuestion) {
+		t.Fatal(err)
 	}
 }

@@ -59,9 +59,7 @@ type liveTalkHost struct {
 
 // liveInputDriver resolves a proved main provider against native's runtime
 // registry (RuntimeRegistry::first_party), not a fixed list. A provider Go has
-// a screen classifier for keeps it; any other registered runtime (Pi, Agy)
-// gets native host::driver::send's input, which types once the runtime is
-// verified and reads no screen state.
+// a full screen classifier for keeps it. Pi and agy recognise only questions.
 func liveInputDriver(classified []ports.Driver, provider string) ports.Driver {
 	for _, driver := range classified {
 		if driver.Name() == provider {
@@ -74,9 +72,7 @@ func liveInputDriver(classified []ports.Driver, provider string) ports.Driver {
 	return nil
 }
 
-// nativeInputDriver is native host::driver::send for a runtime with no screen
-// rules: delivery waits only on the verified runtime, then pastes and
-// submits with Enter, as host input does.
+// nativeInputDriver keeps ordinary host input for a verified runtime.
 type nativeInputDriver struct{ name string }
 
 func (d nativeInputDriver) Name() string { return d.name }
@@ -85,9 +81,10 @@ func (d nativeInputDriver) LaunchCommand(ports.AgentLaunch) (ports.ProcessSpec, 
 	return ports.ProcessSpec{}, fmt.Errorf("%s input driver does not launch", d.name)
 }
 
-// Classify reports Idle because native input reads no screen state; the
-// runtime verification before it is the only gate.
-func (nativeInputDriver) Classify(ports.Screen) ports.DriverState { return ports.DriverIdle }
+// Classify keeps the idle default outside a recognised question.
+func (d nativeInputDriver) Classify(s ports.Screen) ports.DriverState {
+	return drivers.InputState(core.DriverName(d.name), s)
+}
 
 func (nativeInputDriver) SubmitPlan(string) []ports.KeyStep { return drivers.Enter() }
 
@@ -572,7 +569,7 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if report.WaitingFor == "member_question" && outcome == ports.DeliveryNotStarted {
+	if report.waitingForMember() && outcome == ports.DeliveryNotStarted {
 		settlement = core.WakeQuestion
 	}
 	if err := app.requests.SettleReleasedWake(cleanup, core.ReleasedWakeSettlement{Proof: proof, Outcome: settlement}); err != nil {
@@ -1103,6 +1100,9 @@ func questionFailure(report *talkReport, outcome ports.DeliveryOutcome, err erro
 		return outcome, paneRouteFailure(report, outcome, err)
 	}
 	report.WaitingFor = "member_question"
+	if errors.Is(err, delivery.ErrInputLine) {
+		report.WaitingFor = "member_input"
+	}
 	if outcome == ports.DeliveryNotStarted {
 		return outcome, nil
 	}

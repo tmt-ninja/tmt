@@ -514,8 +514,11 @@ Unavailable or uncertain delivery remains queued; uncertainty still returns
 `DELIVERY_UNCERTAIN`, not permission to resend. A message waits while its member has an open
 question. When Core recognises the question before typing, `talk` returns
 `status:"queued"`, `notification:"held"` and `waitingFor:"member_question"` (exit 0).
+For Claude and Codex started by TMT, a message also waits until its member shows its input line
+or reports its conversation in this run. In that case `waitingFor` is
+`"member_input"` and `send-now` returns `DELIVERY_AWAITING_INPUT`.
 The sender need not resend. The message follows once at the next delivery opportunity
-after the answer. [Send now](#send-now) refuses with `DELIVERY_AWAITING_APPROVAL`.
+after the answer or the input line. For a question [Send now](#send-now) refuses with `DELIVERY_AWAITING_APPROVAL`.
 If a question appears after a possible paste, Core withholds Enter and reports
 `DELIVERY_UNCERTAIN` without replaying the text. A separate refusal from the host's
 prompt operation returns `DELIVERY_AWAITING_APPROVAL` (exit 1) and leaves the request
@@ -542,10 +545,9 @@ has taken over the keyboard, and looks again for up to 5 seconds. After that not
 returns `DELIVERY_PREPARATION_FAILED` and says that the agent is still starting, `send-now` returns
 `SEND_NOW_UNREACHABLE`, and the message waits in the inbox. Nothing types it later by itself: its sender sends
 the same message with `tmt send-now`, as a second `talk` would be a second copy. Passthrough text is not kept. An agent counts as starting until it takes over the
-keyboard or reports its conversation, and for 30 seconds after its start at most. From then on a message is
-typed at once, also into an agent that reads whole lines. A program that a person bound by hand and
+keyboard or reports its conversation, and for 30 seconds after its start at most. After that the usual member input checks still apply, including to an agent that reads whole lines. A program that a person bound by hand and
 passthrough text never wait. A built-in terminal that an older version started cannot tell, and gets its
-input at once too.
+input through the usual member checks too.
 Offline recipients with a recorded endpoint produce an
 immediate `queued` result with `offline:true`, without waiting or pasting into a
 shell. Rebinding or coming online never triggers automatic re-wake.

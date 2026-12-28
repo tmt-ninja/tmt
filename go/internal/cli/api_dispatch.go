@@ -222,7 +222,7 @@ func (app application) deliverAPIWakeChecked(ctx context.Context, root home.Root
 		plan := talkPlan{root: root, pasteDelay: delay, passthrough: passthrough}
 		report := talkReport{RequestID: item.RequestID, Pane: pane.PaneID, Target: string(recipient.Name)}
 		outcome, _ = app.sendTalkFrame(ctx, plan, target, &report, text, time.Now().Add(8*time.Second+delay))
-		if outcome == ports.DeliveryNotStarted && report.WaitingFor == "member_question" {
+		if outcome == ports.DeliveryNotStarted && report.waitingForMember() {
 			return core.WakeQuestion, nil
 		}
 	} else {

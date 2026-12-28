@@ -3128,13 +3128,14 @@ host guards, the claim, the seal and settlement are unchanged, `nothing_due`
 means no unclaimed range is eligible, and `not_idle` then means no live session. It delivers
 what an ordinary message already delivers to a busy agent, never more.
 
-A resumed Codex reports nothing before its first turn. For it, flush accepts three
-facts together in place of the idle report: TMT admitted the resume of exactly
-this process and conversation, the process has reported no activity, and its
-screen ends with Codex's empty input line. They are read again directly before
+Before the first turn of Claude or Codex, flush can use an admitted launch
+of the exact process, with the matching conversation on resume, no activity
+from that process and an empty input line on its screen. They are read again directly before
 the send. A dialog, a draft, a running turn, or a screen that cannot be read or
 is not known answers `not_idle`. A status row that a narrow window broke
 counts as one row only when every break is where the window's width forces it. Its activity stays unknown for every other reader.
+For a new agy or Pi launch without a conversation, the same launch and host
+checks apply. Their screen reading holds delivery only for a recognised question.
 
 The operation reads the configured paste-to-Enter delay, starts
 no timer and returns no message or captured pane text. `state` is `nothing_due`

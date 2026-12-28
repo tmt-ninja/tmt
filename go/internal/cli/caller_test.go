@@ -66,8 +66,8 @@ type callerTestStore struct {
 	tx callerTestTx
 }
 
-func (callerTestStore) MemberQuestion(context.Context, core.IdentityID) (bool, core.DriverName, error) {
-	return false, "", nil
+func (callerTestStore) MemberQuestion(context.Context, core.IdentityID) (ports.MemberInput, error) {
+	return ports.MemberInput{}, nil
 }
 
 func (s callerTestStore) Read(_ context.Context, fn func(ports.StoreTx) error) error {

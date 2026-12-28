@@ -305,8 +305,9 @@ func TestDigestFirstTurnBindingNeedsTheAdmittedStartAndNoTurn(t *testing.T) {
 	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverAgy, "pi"} {
 		other := resumedDigestMember(t, driver)
 		editResumeFixture(t, other, "UPDATE identity_session_preferences SET "+old)
-		if got, err := other.DigestFirstTurnBinding(ctx, bindingOwnerID); got != nil || err != nil {
-			t.Fatalf("%s got a Codex start: %+v, %v", driver, got, err)
+		got, err := other.DigestFirstTurnBinding(ctx, bindingOwnerID)
+		if err != nil || (got != nil) != (driver == core.DriverClaude) || got != nil && (got.Driver != driver || !got.BeforeFirstTurn || got.ProviderSession != "captured-session") {
+			t.Fatalf("%s first turn = %+v, %v", driver, got, err)
 		}
 	}
 }
@@ -322,4 +323,27 @@ func resumedDigestMember(t *testing.T, driver core.DriverName) *Storage {
 	editResumeFixture(t, store, `INSERT INTO launch_observations(binding_id,owner_pid,owner_start,driver,created_at_ms,expires_at_ms,preferences_fingerprint,status)
 		VALUES(?,119,'owner-start',?,9120,10000,?,'admitted')`, bindingID1, driver, strings.Repeat("a", 64))
 	return store
+}
+
+func TestDigestFirstTurnBindingWithoutConversation(t *testing.T) {
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex, core.DriverAgy, "pi"} {
+		t.Run(string(driver), func(t *testing.T) {
+			s := resumedDigestMember(t, driver)
+			editResumeFixture(t, s, "UPDATE bindings SET observed_provider_session_id=NULL,last_transition='started'")
+			editResumeFixture(t, s, "UPDATE identity_session_preferences SET remembered_harness=NULL,provider_session_id=NULL,runtime_mode=NULL,resume_pending_at_ms=NULL,driver_state=NULL,driver_state_version=NULL")
+			if driver == core.DriverAgy || driver == "pi" {
+				editResumeFixture(t, s, "UPDATE launch_observations SET status='intent'")
+			}
+			check := func(want bool) {
+				t.Helper()
+				got, err := s.DigestFirstTurnBinding(t.Context(), bindingOwnerID)
+				if err != nil || (got != nil) != want || got != nil && (got.Driver != driver || got.ProviderSession != "" || !got.BeforeFirstTurn) {
+					t.Fatalf("launch = %+v, %v", got, err)
+				}
+			}
+			check(true)
+			editResumeFixture(t, s, "UPDATE launch_observations SET owner_start='other-owner'")
+			check(false)
+		})
+	}
 }

@@ -3,8 +3,10 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 // HoldDirectNotice makes a checklist item, due now, of a result, a timeout or a
@@ -170,18 +172,61 @@ func (d digestRecipient) memberQuestion() bool {
 	return d.runnerWaiting || a != nil && core.DigestPhase(a.State) == core.DigestPhaseWaiting
 }
 
-func (s *Storage) MemberQuestion(ctx context.Context, id core.IdentityID) (bool, core.DriverName, error) {
-	var driver core.DriverName
-	var waiting bool
+// Only Core records a screen observation. Keep it out of user metadata
+// and its entry limit. The value names a single binding and process.
+const inputLineKey = "_member.input-line"
+
+func (s *Storage) MemberQuestion(ctx context.Context, id core.IdentityID) (ports.MemberInput, error) {
+	var input ports.MemberInput
 	err := s.transact(ctx, true, func(r records) error {
 		d, err := digestRecipientEvidence(r, id)
-		waiting = d.memberQuestion()
-		if d.driver != nil {
-			driver = *d.driver
+		if err != nil {
+			return err
 		}
-		return err
+		input.Question = d.memberQuestion()
+		if d.driver != nil {
+			input.Driver = *d.driver
+		}
+		b := d.binding
+		if b == nil || b.Session.Runtime == nil || b.Session.PlainProgram != nil || b.Session.RuntimeState != "running" {
+			return nil
+		}
+		// A new process can reuse both a pane and a conversation.
+		input.Run = fmt.Sprintf("%s/%d/%s", b.ID, b.Session.Runtime.PID, b.Session.Runtime.StartIdentity)
+		if input.Question || b.Session.LaunchOwner == nil || (input.Driver != core.DriverClaude && input.Driver != core.DriverCodex) {
+			return nil
+		}
+		if b.Session.ProviderSessionID != nil {
+			now, err := r.Bindings().ReadResume(id)
+			if err != nil {
+				return err
+			}
+			if now != nil && now.ReportedIn(b.ID) {
+				return nil
+			}
+		}
+		var seen bool
+		if err := r.one("SELECT EXISTS(SELECT 1 FROM identity_metadata WHERE identity_id=? AND key=? AND value=?)", id, inputLineKey, input.Run).Scan(&seen); err != nil || seen {
+			return err
+		}
+		input.RememberEmpty = func(ctx context.Context) error {
+			return s.transact(ctx, false, func(w records) error {
+				current, err := w.Bindings().FindByIdentity(id)
+				if err != nil {
+					return err
+				}
+				if current == nil || current.ID != b.ID || current.Session.RuntimeState != "running" ||
+					current.Session.Runtime == nil || *current.Session.Runtime != *b.Session.Runtime {
+					return errors.New("the member changed while reading its input line")
+				}
+				_, err = w.exec(`INSERT INTO identity_metadata(identity_id,key,value) VALUES(?,?,?)
+                 ON CONFLICT(identity_id,key) DO UPDATE SET value=excluded.value`, id, inputLineKey, input.Run)
+				return err
+			})
+		}
+		return nil
 	})
-	return waiting, driver, err
+	return input, err
 }
 
 func queueQuestion(r records, id core.IdentityID, request core.RequestID, kind core.DigestKind, source core.DigestSource, now uint64) error {

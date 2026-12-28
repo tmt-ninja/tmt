@@ -186,7 +186,7 @@ func TestStagedInputStopsWhereAShellIsInFront(t *testing.T) {
 
 type memberTurn struct{ reads, open int }
 
-func (m *memberTurn) MemberQuestion(context.Context, core.IdentityID) (bool, core.DriverName, error) {
-	m.reads++
-	return m.reads >= m.open, "", nil
+func (m *memberTurn) MemberQuestion(context.Context, core.IdentityID) (ports.MemberInput, error) {
+	m.reads++ // Two reads per input step, one on each side of capture.
+	return ports.MemberInput{Question: m.reads >= 2*m.open}, nil
 }

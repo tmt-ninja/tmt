@@ -2907,6 +2907,6 @@ func TestCodexDigestNamesProvedBindingSessionAndRememberedRefusals(t *testing.T)
 	}
 }
 
-func (*claudeDigestWorkerFixture) MemberQuestion(context.Context, core.IdentityID) (bool, core.DriverName, error) {
-	return false, "", nil
+func (*claudeDigestWorkerFixture) MemberQuestion(context.Context, core.IdentityID) (ports.MemberInput, error) {
+	return ports.MemberInput{}, nil
 }

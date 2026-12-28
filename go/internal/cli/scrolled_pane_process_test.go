@@ -3,8 +3,10 @@
 package cli
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -227,14 +229,7 @@ func TestARefusedQuestionEndsTheWait(t *testing.T) {
 		s := c.turn(name, false, true, true)
 		defer c.clean()
 		defer s.quit()
-		show := func(screen string) {
-			t.Helper()
-			writeFixture(t, s.log+".tmp", screen)
-			if err := os.Rename(s.log+".tmp", s.log+".screen"); err != nil {
-				t.Fatal(err)
-			}
-			waitWithin(t, 5*time.Second, "current screen", func() bool { return strings.TrimSpace(c.server.Run("capture-pane", "-p", "-t", s.pane)) == screen })
-		}
+		show := s.showInputScreen
 		notify := func(kind string) {
 			s.hook(map[string]any{"session_id": s.session, "hook_event_name": "Notification", "notification_type": kind, "transcript_path": s.transcript})
 		}
@@ -270,6 +265,60 @@ func TestARefusedQuestionEndsTheWait(t *testing.T) {
 		c.jsonCommand("check", name)
 		if got := s.texts("paste", "line"); len(got) != 2 {
 			t.Fatal(got)
+		}
+	})
+}
+
+func (s *claudeSeat) showInputScreen(screen string) {
+	t := s.t
+	t.Helper()
+	writeFixture(t, s.log+".tmp", screen)
+	if err := os.Rename(s.log+".tmp", s.log+".screen"); err != nil {
+		t.Fatal(err)
+	}
+	waitWithin(t, 5*time.Second, "current screen", func() bool { return strings.TrimSpace(s.server.Run("capture-pane", "-p", "-t", s.pane)) == screen })
+}
+
+func TestMessageToAMemberStartedByHand(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("managed launches unavailable in trial")
+	}
+	claudeCase(t, func(c *claudeWorld) {
+		t := c.t
+		const name = "NamedMember"
+		s := c.nativeSeat()
+		s.nativeLaunch(map[string]string{"TMT_TEST_CLAUDE_NATIVE_CHANNEL": "1", "TMT_TEST_CLAUDE_NO_REPLY": "1"}, "run", "-s", name, filepath.Join(c.root, "native", "claude"))
+		defer c.clean()
+		defer s.quit()
+		s.running()
+		// Keep the live process and pane, with a manually named binding and no session report.
+		db, err := sql.Open("sqlite", c.database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		result, err := db.ExecContext(c.ctx, `UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL
+   WHERE identity_id=(SELECT id FROM identities WHERE name=?) AND runtime_state='running'
+   AND runtime_pid IS NOT NULL AND observed_provider_session_id IS NULL`, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := result.RowsAffected(); n != 1 || err != nil {
+			t.Fatal(n, err)
+		}
+		s.showInputScreen("Working (esc to interrupt)")
+		got := c.jsonCommand("talk", name, "first note", "--detach")
+		requireSubset(t, got, map[string]any{"status": "sent"})
+		waitWithin(t, 5*time.Second, "message", func() bool { return len(s.texts("paste", "line")) >= 2 })
+		before := s.texts("paste", "line")
+		if strings.Count(strings.Join(before, " "), "first note") != 1 || before[len(before)-1] != "" {
+			t.Fatal(before)
+		}
+		s.showInputScreen("Do you want to proceed?\n❯ 1. Yes")
+		got = c.jsonCommand("talk", name, "second note", "--detach")
+		requireSubset(t, got, map[string]any{"status": "queued", "waitingFor": "member_question"})
+		if after := s.texts("paste", "line"); len(after) != len(before) {
+			t.Fatal(after)
 		}
 	})
 }
