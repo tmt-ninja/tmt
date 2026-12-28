@@ -216,8 +216,7 @@ func TestDeliverMemberTypesIntoAProgramThatReadsLines(t *testing.T) {
 		{name: "as written", agent: true, asWritten: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			address := agedJobFixture(t, ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c",
-				`read -r line; printf 'got <%s>' "$line"; read -r hold`}}, 90*time.Second, tc.age)
+			address := agedJobFixture(t, ports.ProcessSpec{Path: "/usr/bin/awk", Args: []string{`{print "got <" $0 ">"; fflush()}`}}, 90*time.Second, tc.age)
 			client, root, id, binding := boundMember(t, address)
 			if tc.agent {
 				binding.Session.Runtime = &core.ProcessIncarnation{PID: binding.PanePID, StartIdentity: *binding.PaneIncarnation}
