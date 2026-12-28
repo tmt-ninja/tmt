@@ -102,10 +102,13 @@ func TestListWithWorkSaysTheStatusAndTheTimes(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	// The serve reads a list's pages for half a second at most.
+	// A list begins no page after half a second, so on a slow computer it takes one for each page.
+	whole := func(rows map[string]object) bool {
+		return rows[asks]["status"] == "needs-you" && rows[done]["doneAtMs"] != nil && rows[blocked]["blockedSinceMs"] != nil
+	}
 	deadline := time.Now().Add(30 * time.Second)
 	rows := read()
-	for ; rows[asks]["status"] != "needs-you" && time.Now().Before(deadline); rows = read() {
+	for ; !whole(rows) && time.Now().Before(deadline); rows = read() {
 		time.Sleep(20 * time.Millisecond)
 	}
 	check("beside a serve", rows, "needs-you", 5000.0, 5000.0, 5000.0)
