@@ -188,7 +188,7 @@ for(const end of ['check-remove','fail'])test('QA430 Source save and slow read '
   await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
   expect(await files(page)).toEqual(['files:add:first.txt']);
   await run(page,'releaseEdit',{fail:false});
-  await expect(add).not.toHaveAttribute('aria-busy','true');
+  await expect.poll(async()=> (await files(page)).length>1 || await add.getAttribute('aria-busy',{timeout:1000}).catch(()=> 'true')!=='true').toBe(true);
   await page.screenshot({path:process.env.RUNNER_TEMP+'/qa430-source-'+end+'.png'});
   console.log('Source save and '+end, await actions(page));
   expect(await files(page)).toEqual(['files:add:first.txt']);
