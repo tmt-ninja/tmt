@@ -423,6 +423,10 @@ function note(page: string, target: string, generations: readonly string[]) {
     // Without it the next tab offers the draft.
   }
 }
+function unnote(page: string, target: string, generations: readonly string[]) {
+  const left = noted(page, target).filter((id) => !generations.includes(id));
+  note(page, target, left);
+}
 /** Another tab's draft landed while this one is open: it is not offered here either, also after that
  * tab took its note back. True if `event` was such a note of `page`. */
 export function heardLanded(page: string, event: StorageEvent): boolean {
@@ -434,21 +438,36 @@ export function heardLanded(page: string, event: StorageEvent): boolean {
     return false;
   }
 }
-/** Drops the drafts that an ended tab saw land, and the notes that no draft needs. */
+/** The notes of a page by now. Read them before the drafts: a tab can save text at any time, and what
+ * it notes after that is not for `sweepLanded` to judge by drafts from before. */
+export function landedNotes(page: string): ReadonlyMap<string, string> {
+  try {
+    const prefix = noteKey(page, '');
+    return new Map(
+      Object.keys(localStorage)
+        .filter((key) => key.startsWith(prefix))
+        .map((key) => [key, localStorage.getItem(key) ?? '']),
+    );
+  } catch {
+    return new Map();
+  }
+}
+/** Drops the drafts that an ended tab saw land, and those of `notes` that no draft needs. */
 export async function sweepLanded(
   store: Pick<BlockDraftStore, 'clear'>,
   page: string,
   drafts: readonly BlockDraft[],
+  notes: ReadonlyMap<string, string>,
 ) {
-  const kept = new Set(drafts.map(({ target }) => target));
-  for (const draft of drafts)
-    if (noted(page, draft.target).includes(draft.generation) && (await store.clear(page, draft)))
-      note(page, draft.target, []);
+  for (const draft of drafts) {
+    const { target, generation } = draft;
+    if (noted(page, target).includes(generation) && (await store.clear(page, draft)))
+      unnote(page, target, [generation]);
+  }
+  const kept = new Set(drafts.map(({ target }) => noteKey(page, target)));
   try {
-    const prefix = noteKey(page, '');
-    for (const key of Object.keys(localStorage))
-      if (key.startsWith(prefix) && !kept.has(key.slice(prefix.length)))
-        localStorage.removeItem(key);
+    for (const [key, was] of notes)
+      if (!kept.has(key) && localStorage.getItem(key) === was) localStorage.removeItem(key);
   } catch {
     // They stay, and are small.
   }
@@ -629,12 +648,7 @@ export class BlockDraftSession {
     const newer = this.latest.get(draft.target);
     const keep = newer && newer !== draft && !this.landed.has(newer) ? newer.generation : undefined;
     if (!(await this.store.settle(this.page, draft.target, keep))) return false;
-    const dropped = new Set(buried);
-    note(
-      this.page,
-      draft.target,
-      noted(this.page, draft.target).filter((id) => !dropped.has(id)),
-    );
+    unnote(this.page, draft.target, buried);
     if (this.latest.get(draft.target) !== draft) return false;
     this.latest.delete(draft.target);
     this.durable.delete(draft.target);

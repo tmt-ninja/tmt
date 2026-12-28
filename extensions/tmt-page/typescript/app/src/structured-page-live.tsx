@@ -4,6 +4,7 @@ import {
   BlockDraftSession,
   heardLanded,
   heldByPage,
+  landedNotes,
   recoveryBase,
   restorable,
   sweepLanded,
@@ -248,23 +249,27 @@ export function LiveStructuredPage({
         .catch(() => {})
         .then(async () => {
           if (!stillCurrent()) return undefined;
-          return recovery.store.recover
-            ? recovery.store.recover(recovery.page)
+          const notes = landedNotes(recovery.page);
+          const found = recovery.store.recover
+            ? await recovery.store.recover(recovery.page)
             : { drafts: await recovery.store.load(recovery.page), issues: [] };
+          return { ...found, notes };
         })
         .then(async (result) => {
           if (!result) return undefined;
           const all = result.drafts;
           // What is wrong with the page's drafts is told on the page.
           return topicDrafts
-            ? { all, drafts: await topicDrafts(all), issues: [] }
-            : { all, ...result };
+            ? { ...result, all, drafts: await topicDrafts(all), issues: [] }
+            : { ...result, all };
         })
         .then(
           (result) => {
             if (!result || !stillCurrent()) return;
             const offered = recovery.offers(result.drafts);
-            void sweepLanded(recovery.store, recovery.page, result.all).catch(() => {});
+            void sweepLanded(recovery.store, recovery.page, result.all, result.notes).catch(
+              () => {},
+            );
             setOfferScope((previous) => {
               // With nothing to offer there is no offer, and nothing to draw.
               if (!previous || !sameDraftOffer(previous, recovery, ownerRoot))
