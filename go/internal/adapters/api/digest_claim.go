@@ -230,8 +230,8 @@ func (s *requestSession) prepareIdleFlush(ctx context.Context, id core.IdentityI
 	return digest.TmuxIdleLaunchGuard(s.root, *client, s.store.DigestIdleBinding, s.readFlushTarget, delay).Prepare(ctx, id)
 }
 
-// prepareFirstTurn serves a new member or a resumed conversation. Codex sends
-// its first hook with that turn, so it cannot report idle. The start that TMT
+// prepareFirstTurn serves a new member or a resumed conversation. Codex may
+// report a session without reporting a turn. The start that TMT
 // admitted and an empty input line on its screen stand in for the report; a
 // dialog, a draft, a running turn or an unknown screen keeps the messages.
 // The guard reads both again directly before it sends.

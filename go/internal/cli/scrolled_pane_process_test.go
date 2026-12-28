@@ -3,15 +3,16 @@
 package cli
 
 import (
-	"database/sql"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
@@ -287,25 +288,13 @@ func TestMessageToAMemberStartedByHand(t *testing.T) {
 		t := c.t
 		const name = "NamedMember"
 		s := c.nativeSeat()
-		s.nativeLaunch(map[string]string{"TMT_TEST_CLAUDE_NATIVE_CHANNEL": "1", "TMT_TEST_CLAUDE_NO_REPLY": "1"}, "run", "-s", name, filepath.Join(c.root, "native", "claude"))
+		if code := s.loop.start("name", "--save", name).wait(); code != "0" {
+			t.Fatalf("name: %s: %s", code, s.capture())
+		}
+		s.loop.executable = filepath.Join(c.root, "native", "claude")
+		s.nativeLaunch(map[string]string{"TMT_TEST_CLAUDE_NO_REPLY": "1"})
 		defer c.clean()
 		defer s.quit()
-		s.running()
-		// Keep the live process and pane, with a manually named binding and no session report.
-		db, err := sql.Open("sqlite", c.database)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer db.Close()
-		result, err := db.ExecContext(c.ctx, `UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL
-   WHERE identity_id=(SELECT id FROM identities WHERE name=?) AND runtime_state='running'
-   AND runtime_pid IS NOT NULL AND observed_provider_session_id IS NULL`, name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n, err := result.RowsAffected(); n != 1 || err != nil {
-			t.Fatal(n, err)
-		}
 		s.showInputScreen("Working (esc to interrupt)")
 		got := c.jsonCommand("talk", name, "first note", "--detach")
 		requireSubset(t, got, map[string]any{"status": "sent"})
@@ -317,8 +306,39 @@ func TestMessageToAMemberStartedByHand(t *testing.T) {
 		s.showInputScreen("Do you want to proceed?\n❯ 1. Yes")
 		got = c.jsonCommand("talk", name, "second note", "--detach")
 		requireSubset(t, got, map[string]any{"status": "queued", "waitingFor": "member_question"})
+		buildPrivateFixture(t, c.ctx, filepath.Join(filepath.Dir(c.executable), "tmt-digest"), "../../cmd/tmt-digest")
+		clock := exec.CommandContext(c.ctx, c.executable, "tick", "run")
+		clock.Dir = c.sandbox
+		for key, value := range c.env {
+			clock.Env = append(clock.Env, key+"="+value)
+		}
+		clock.Cancel = func() error { return clock.Process.Signal(os.Interrupt) }
+		clock.WaitDelay = 5 * time.Second
+		if err := clitest.Start(clock); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := clock.Cancel(); err != nil {
+				t.Error(err)
+			}
+			if err := clock.Wait(); err != nil {
+				t.Error(err)
+			}
+		}()
+		waitWithin(t, 12*time.Second, "clock waits for the answer", func() bool {
+			return len(c.rows("SELECT id FROM focus_checklists WHERE state='definitely_unsent'")) > 0
+		})
 		if after := s.texts("paste", "line"); len(after) != len(before) {
 			t.Fatal(after)
+		}
+		s.showInputScreen("❯")
+		waitWithin(t, 23*time.Second, "second note", func() bool {
+			return strings.Contains(strings.Join(s.texts("paste", "line"), " "), "second note") &&
+				len(c.rows("SELECT id FROM focus_checklists WHERE state='delivered'")) == 1
+		})
+		c.jsonCommand("check", name)
+		if lines := s.texts("paste", "line"); strings.Count(strings.Join(lines, " "), "second note") != 1 {
+			t.Fatal(lines)
 		}
 	})
 }

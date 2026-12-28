@@ -65,8 +65,6 @@ func forEachCLIRuntime(t *testing.T, test func(t *testing.T, w *cliProcessWorld)
 
 func runCLIWorlds(t *testing.T, includeNative bool, test func(t *testing.T, w *cliProcessWorld)) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	t.Cleanup(cancel)
 	binary := filepath.Join(t.TempDir(), flavor.Binary)
 	// A hard link to the cached build: no writable descriptor is ever open
 	// on the executed inode, so a concurrent fork cannot make exec fail
@@ -75,9 +73,15 @@ func runCLIWorlds(t *testing.T, includeNative bool, test func(t *testing.T, w *c
 	if flavor.NativeCompatible {
 		flags = append(flags, "-tags=nativecompat")
 	}
-	if err := clitest.LinkBuild(ctx, binary, "../../cmd/tmt", flags...); err != nil {
+	// A cold build must not consume the running world's deadline.
+	build, stop := context.WithTimeout(t.Context(), time.Minute)
+	err := clitest.LinkBuild(build, binary, "../../cmd/tmt", flags...)
+	stop()
+	if err != nil {
 		t.Fatal(err)
 	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	t.Cleanup(cancel)
 	for _, tc := range []struct{ name, executable, homeKey, database, binary string }{
 		{"go", binary, flavor.EnvHome, home.DatabaseName, flavor.Binary},
 	} {

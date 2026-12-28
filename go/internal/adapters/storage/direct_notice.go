@@ -188,6 +188,11 @@ func (s *Storage) MemberQuestion(ctx context.Context, id core.IdentityID) (ports
 			input.Driver = *d.driver
 		}
 		b := d.binding
+		if b != nil && b.Server.Host == "tmux" && input.Driver == "" && b.Session.LaunchOwner == nil &&
+			b.Session.PlainProgram == nil && b.Session.Runtime == nil && b.Session.RuntimeState == "unknown" {
+			input.Run = string(b.ID)
+			input.NamedPane = true
+		}
 		if b == nil || b.Session.Runtime == nil || b.Session.PlainProgram != nil || b.Session.RuntimeState != "running" {
 			return nil
 		}
