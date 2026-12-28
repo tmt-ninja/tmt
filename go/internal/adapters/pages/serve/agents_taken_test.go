@@ -385,6 +385,30 @@ func TestWhatAPersonDoesMeanwhileCounts(t *testing.T) {
 	a.holds(t, id(2), a.pageOf(82))
 }
 
+func TestAPageThatAPersonPutsAtTheTopMeanwhileStaysThere(t *testing.T) {
+	a := agentsBeside(t, start(t))
+	a.atTop(t, 82, 84)
+	a.blank(t, id(2), nil)
+	a.attach(t, id(2), a.pageOf(84))
+	taken, err := a.meanwhile(t, id(1), "tmt-gui", func() { a.detach(t, id(2), a.pageOf(84)) })
+	a.tookIn(t, taken, err, 82)
+	a.holds(t, id(1), a.pageOf(82))
+	a.holds(t, id(2))
+}
+
+// An agent in two squads with a page stays where it is, also when the second
+// page got its team after the rooms were asked.
+func TestAnotherSquadsPageMeanwhileCounts(t *testing.T) {
+	a := agentsBeside(t, start(t))
+	a.atTop(t, 82, 84)
+	a.blank(t, id(2), nil)
+	a.room(t, "tmt-web", 84)
+	taken, err := a.meanwhile(t, id(1), "tmt-gui", func() { a.sets(t, id(2), object{"team": "tmt-web"}) })
+	a.tookIn(t, taken, err, 82)
+	a.holds(t, id(1), a.pageOf(82))
+	a.holds(t, id(2))
+}
+
 func TestAPageThatIsNoLongerTheSquadsTakesNothingIn(t *testing.T) {
 	for name, change := range map[string]func(*testing.T, *agentSpace){
 		"no team":      func(t *testing.T, a *agentSpace) { a.sets(t, id(1), object{"team": nil}) },
@@ -463,7 +487,9 @@ func (a *agentSpace) listsPages(t *testing.T, count int) {
 // Somebody else writes to the squad's page just before the commit.
 func TestAnotherEditMeanwhileOnlyDelaysIt(t *testing.T) {
 	a := agentsBeside(t, start(t))
-	a.atTop(t, 82, 84)
+	a.atTop(t, 82, 84, 86)
+	a.blank(t, id(2), nil)
+	a.room(t, "tmt-web", 86)
 	a.sets(t, id(1), object{"team": "tmt-gui"})
 	decoder := filepath.Join(a.dir, "decoder")
 	must(t, os.WriteFile(decoder, fmt.Appendf(nil, `#!/bin/sh
@@ -488,6 +514,7 @@ exec '%[2]s' "$@"
 	appears(t, a.dir+"/held")
 	a.change(t, id(1), a.local, "title", "page.title", object{"title": "Mine"})
 	a.managePage(t, a.pageOf(82), "page.archive", object{"pageId": a.pageOf(82)})
+	a.sets(t, id(2), object{"team": "tmt-web"})
 	must(t, os.WriteFile(a.dir+"/on", nil, 0600))
 	<-done
 	a.tookIn(t, taken, err, 84)

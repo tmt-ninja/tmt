@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"slices"
 	"time"
 
@@ -115,38 +116,57 @@ func TakeAgentPages(ctx context.Context, root, exe, core, squad, team string) (T
 	if err != nil {
 		return none, err
 	}
-	parents, err := agentParents(asked, core, at.teams)
-	if err != nil {
-		return none, err
-	}
-	var members []savedAgent
-	for _, a := range agents {
-		if parents[a.ID] == squad {
-			members = append(members, a)
+	// Only a page that was loose from the start goes: one that a person puts at
+	// the top meanwhile stays there.
+	agents = slices.DeleteFunc(agents, func(a savedAgent) bool { return !at.loose[a.ID] })
+	for teams := at.teams; ; {
+		parents, err := agentParents(asked, core, teams)
+		if err != nil {
+			return none, err
 		}
-	}
-	if len(members) == 0 {
-		return none, nil
-	}
-	// A page that moved before the commit is prepared again from a fresh read.
-	for start := time.Now(); ; {
-		taken, err := attachAgentPages(ctx, root, exe, squad, team, members)
-		if !errors.Is(err, ErrStaleBase) || time.Since(start) > WriteWait || Pause(ctx) != nil {
+		members := slices.DeleteFunc(slices.Clone(agents), func(a savedAgent) bool { return parents[a.ID] != squad })
+		if len(members) == 0 {
+			return none, nil
+		}
+		taken, now, err := attachMembers(ctx, root, exe, squad, team, teams, members)
+		if !errors.Is(err, errTeamsChanged) {
 			return taken, err
+		}
+		teams = now // the rooms are asked again, within the same time
+	}
+}
+
+// errTeamsChanged says that the rooms were asked for other squads' pages than
+// there are now, so an agent may have another place, or two.
+var errTeamsChanged = errors.New("the squads' pages changed")
+
+// attachMembers prepares the edit again from a fresh read if the squad's page
+// moved before the commit.
+func attachMembers(ctx context.Context, root, exe, squad, team string, teams map[string]string, members []savedAgent) (TakenAgents, map[string]string, error) {
+	for start := time.Now(); ; {
+		taken, now, err := attachAgentPages(ctx, root, exe, squad, team, teams, members)
+		if !errors.Is(err, ErrStaleBase) || time.Since(start) > WriteWait || Pause(ctx) != nil {
+			return taken, now, err
 		}
 	}
 }
 
 // attachAgentPages makes one edit of the squad's page. What anybody did since
 // the pages were read counts, and each page meets the admission of an attach.
-func attachAgentPages(ctx context.Context, root, exe, squad, team string, members []savedAgent) (TakenAgents, error) {
+// With errTeamsChanged it returns the pages that the teams have now.
+func attachAgentPages(ctx context.Context, root, exe, squad, team string, teams map[string]string, members []savedAgent) (TakenAgents, map[string]string, error) {
 	var taken TakenAgents
+	var now map[string]string
 	left := false
 	out, err := Publish(ctx, root, exe, squad, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
 		taken, left = TakenAgents{}, false
 		at, err := readAgentPlaces(ctx, o)
 		if err != nil || at.teams[team] != squad {
 			return nil, err
+		}
+		if !maps.Equal(at.teams, teams) {
+			now = at.teams
+			return nil, errTeamsChanged
 		}
 		ids := []any{}
 		for _, a := range members {
@@ -172,15 +192,15 @@ func attachAgentPages(ctx context.Context, root, exe, squad, team string, member
 		return o.PrepareContent(ctx, v, w, pagemodel.NewGeneratedID(), pagedecoder.ContentEdit{Structured: edit})
 	})
 	if err != nil {
-		return TakenAgents{}, err
+		return TakenAgents{}, now, err
 	}
 	if len(taken.Pages) > 0 {
 		taken.Revision = out.Revision
 	}
 	if left {
-		return taken, ErrAgentPagesLeft
+		return taken, nil, ErrAgentPagesLeft
 	}
-	return taken, nil
+	return taken, nil, nil
 }
 
 // newSquad is a page that a tab has just given a team.

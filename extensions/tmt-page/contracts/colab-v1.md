@@ -4801,9 +4801,11 @@ records it; sync never does it. Another name for a page that had a team takes no
   tab's `page.set`, which does not wait for it. Core is read as sync reads it, 15 seconds at most in
   all, while no lock is held.
 - One `subpage.attachAll` on the squad's page lists the pages after its present sub-pages, in the
-  order of the list. Its owner reads all pages again for it: a page that somebody moved or archived
-  since stays so, a squad's page that lost its team or was archived takes nothing, and each page
-  meets the [link rules](#sub-pages-5825). One that they refuse stays at the top and stops no other.
+  order of the list. Its owner reads all pages again for it: a page that somebody moved, to the top
+  too, or archived since stays so, and a squad's page that lost its team or was archived takes
+  nothing. When the teams' pages are not the ones whose rooms were read, the rooms are read again
+  within the same 15 seconds. Each page meets the [link rules](#sub-pages-5825). One that they refuse
+  stays at the top and stops no other.
 - The edit of the team stands whatever comes of this. After a failed, slow or malformed read of the
   list or a room nothing is taken in, and nothing tries again: the command says in one line on
   stderr that the pages can be attached by hand, and the serve logs one warning. The command's
