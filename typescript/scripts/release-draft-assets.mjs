@@ -32,7 +32,7 @@ import {
   DIGEST_PRICING,
   digestPricingBytes,
 } from './native-release-policy.mjs';
-import { BUNDLE_ASSET, FAILURE_ASSET, HOLD_ASSET, releasesFrom } from './plan-release-builds.mjs';
+import { BUNDLE_ASSET, FAILURE_ASSET, HOLD_ASSET } from './plan-release-builds.mjs';
 
 import {
   createReleaseRecord,
@@ -368,6 +368,22 @@ export function readHold({ api, tag, download }) {
 }
 
 /**
+ * Drops the accounts that no caller reads, about 60% of the listing, before the output is buffered.
+ * A page that is no list becomes `{}`, which the reader refuses. Unchanged, the string "[]" would
+ * read as an empty list, because gh prints a string without its quotes.
+ */
+const LEAN_PAGE = 'if type == "array" then map(del(.author, .assets[]?.uploader)) else {} end';
+
+/** `gh api --paginate --jq` prints each page as one line. No output or a cut last line is refused. */
+function releasePages(output) {
+  if (!output.endsWith('\n')) throw new Error('The release listing is cut off.');
+  return output
+    .slice(0, -1)
+    .split('\n')
+    .map((line) => JSON.parse(line));
+}
+
+/**
  * `gh api` for one repository. gh may write notices to stderr on success, which
  * `runPackedCommand` would reject, so this runs it under its own bound and reads the status.
  */
@@ -393,13 +409,22 @@ export function ghApi({ repository, env = process.env, spawn = spawnSync, sleep 
   );
   return {
     readRelease: (tag) => reader.byTag(tag),
-    listReleases: () =>
-      releasesFrom(
-        retryReleaseRead(
-          () => JSON.parse(gh(['api', '--paginate', '--slurp', `repos/${repository}/releases`])),
-          { label: 'Release listing', sleep }
-        )
-      ),
+    listReleases: () => {
+      const pages = retryReleaseRead(
+        () => {
+          const started = performance.now();
+          const read = releasePages(
+            gh(['api', '--paginate', '--jq', LEAN_PAGE, `repos/${repository}/releases`])
+          );
+          const seconds = ((performance.now() - started) / 1000).toFixed(1);
+          process.stderr.write(`Release listing took ${seconds} s.\n`);
+          return read;
+        },
+        { label: 'Release listing', sleep }
+      );
+      if (!pages.every(Array.isArray)) throw new Error('A page of the release listing is no list.');
+      return pages.flat();
+    },
     upload: (release, name, file) =>
       gh(
         [

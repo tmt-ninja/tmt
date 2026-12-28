@@ -128,7 +128,7 @@ function runFakeGh(args, opts) {
       if (state.listingFails) fail('HTTP 502: upstream unavailable');
       else {
         const releases = state.releaseListings?.length ? state.releaseListings.shift() : state.drafts.length ? state.drafts : state.published ? [state.published] : [];
-        fs.writeFileSync(stateFile, JSON.stringify(state)); out([releases]);
+        fs.writeFileSync(stateFile, JSON.stringify(state)); out(JSON.stringify(releases) + String.fromCharCode(10));
       }
     }
     else if (url.includes('/releases/tags/')) state.published ? out(state.published) : fail('HTTP 404');
@@ -238,7 +238,7 @@ if (command === 'api') {
   else if (args.includes('--paginate')) {
     if (state.listingFails) fail('HTTP 502: upstream unavailable');
     const releases = state.releaseListings?.length ? state.releaseListings.shift() : state.drafts.length ? state.drafts : state.published ? [state.published] : [];
-    fs.writeFileSync(process.env.FAKE_GH_STATE, JSON.stringify(state)); out([releases]);
+    fs.writeFileSync(process.env.FAKE_GH_STATE, JSON.stringify(state)); out(JSON.stringify(releases) + String.fromCharCode(10));
   }
   else if (url.includes('/releases/tags/')) state.published ? out(state.published) : fail('HTTP 404');
   else if (url.includes('/releases/') && args.includes('PATCH')) { state.latest = state.published; fs.writeFileSync(process.env.FAKE_GH_STATE, JSON.stringify(state)); out(state.latest); }

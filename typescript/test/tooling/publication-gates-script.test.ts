@@ -161,7 +161,7 @@ if (method === 'POST') {
 } else if (args[1]?.startsWith('repos/wkh237/tmt/releases/')) {
   out(state.releases.find((r) => args[1] === 'repos/wkh237/tmt/releases/' + r.id));
 } else if (joined.includes('/releases')) {
-  out([state.releases]);
+  process.stdout.write(JSON.stringify(state.releases) + String.fromCharCode(10));
 } else {
   process.stderr.write('unexpected gh call: ' + joined);
   process.exit(9);
