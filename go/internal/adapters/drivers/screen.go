@@ -18,6 +18,8 @@ type ScreenRules struct {
 	Busy      *regexp.Regexp
 	Questions []string
 	Footer    func(string) bool
+	// QuestionAtEnd matches a menu at the end of the normalized screen.
+	QuestionAtEnd *regexp.Regexp
 	// Unwrap joins a row that a narrow window broke, on the plain lines of the
 	// whole screen. It returns the lines as they are when it is not sure.
 	Unwrap func([]string) []string
@@ -36,6 +38,9 @@ func ScreenState(screen ports.Screen, rules ScreenRules) ports.DriverState {
 	for i, line := range lines {
 		line = strings.Trim(strings.TrimSpace(line), "│")
 		lines[i] = strings.Join(strings.Fields(line), " ")
+	}
+	if rules.QuestionAtEnd != nil && rules.QuestionAtEnd.MatchString(strings.Join(lines, "\n")) {
+		return ports.DriverPrompt
 	}
 	for _, line := range lines {
 		lower := strings.ToLower(line)

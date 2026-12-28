@@ -331,13 +331,18 @@ func TestMessageToAMemberStartedByHand(t *testing.T) {
 		if after := s.texts("paste", "line"); len(after) != len(before) {
 			t.Fatal(after)
 		}
-		s.showInputScreen("❯")
-		waitWithin(t, 23*time.Second, "second note", func() bool {
-			return strings.Contains(strings.Join(s.texts("paste", "line"), " "), "second note") &&
+		s.showInputScreen("Trust this folder?\n❯ Yes, I trust this folder\n  No, exit")
+		got = c.jsonCommand("talk", name, "third note", "--detach", "--urgent")
+		requireSubset(t, got, map[string]any{"status": "queued", "waitingFor": "member_question"})
+		s.showInputScreen("Trust this folder?\n─────\n❯\n─────\n  ? for shortcuts")
+		waitWithin(t, 23*time.Second, "both notes", func() bool {
+			text := strings.Join(s.texts("paste", "line"), " ")
+			return strings.Contains(text, "second note") && strings.Contains(text, "third note") &&
 				len(c.rows("SELECT id FROM focus_checklists WHERE state='delivered'")) == 1
 		})
 		c.jsonCommand("check", name)
-		if lines := s.texts("paste", "line"); strings.Count(strings.Join(lines, " "), "second note") != 1 {
+		lines := strings.Join(s.texts("paste", "line"), " ")
+		if strings.Count(lines, "second note") != 1 || strings.Count(lines, "third note") != 1 {
 			t.Fatal(lines)
 		}
 	})
