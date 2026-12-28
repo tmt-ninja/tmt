@@ -155,17 +155,18 @@ for (const mode of ['bytes','crash']) test('QA9730 '+mode,async()=>{
   await node(q).getByRole('button',{name:'Send',exact:true}).click();
   const answered=node(q).getByRole('button',{name:'Change answer'});
   await expect(answered).toBeVisible();
+  await expect.poll(()=>topic('convert','--check').threads).toBe(1);
   await node(words).hover();
   await node(words).getByRole('button',{name:'Comment on block',exact:true}).click();
   const compose=page.getByRole('dialog',{name:'Annotate selection'});
   await (await annotationInput(compose)).fill('A saved comment');
   await compose.getByRole('button',{name:/^(Send|Comment)$/}).click();
   await expect(discussionThread(page)).toContainText('A saved comment');
-  await expect.poll(()=>topic('convert','--check').threads).toBe(1);
+  await expect.poll(()=>topic('convert','--check').threads).toBe(2);
   const saved=JSON.stringify(rows()), out=outside(), order=await read(page);
   expect(JSON.parse(out)).toHaveLength(5);
   const pre=topic('convert','--check');
-  expect(pre).toMatchObject({topics:2,questions:1,threads:1,files:1});
+  expect(pre).toMatchObject({topics:2,questions:1,threads:2,files:1});
   expect(pre.inCards).toHaveLength(1);
   expect(JSON.stringify(rows())).toBe(saved);
   const check=async(stage:string)=>{

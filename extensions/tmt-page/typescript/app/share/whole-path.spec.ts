@@ -307,7 +307,7 @@ test('what is typed while the page gets shared elsewhere stays in view', async (
   );
 });
 
-test('QA9730 guest and owner during sharing', async ({
+for(const confirmed of [true,false]) test('QA9730 guest and owner during sharing confirmed='+confirmed, async ({
   browser,
 }) => {
   test.setTimeout(180_000);
@@ -344,15 +344,23 @@ test('QA9730 guest and owner during sharing', async ({
       const backup=join(world.root,'while-away');
       expect(()=>json('topic','convert',pageId,'--backup',backup)).toThrow(/COLAB_SHARED/);
       expect(()=>json('topic','revert',pageId)).toThrow(/COLAB_SHARED/);
+      const other=confirmed?await visitor(browser,link):null;
+      if(other) await expect(block(other,intro)).toContainText('Start.');
       await typeAtEnd(sam,intro,' From Sam.');
       await expect(block(sam,intro)).toContainText('From Sam.');
-      await sam.screenshot({path:process.env.COLAB_CAPTURE_DIR+'/shared.png'});
+      if(other) await expect(block(other,intro)).toContainText('From Sam.');
+      const shot=(page:Page,name:string)=>page.screenshot({path:process.env.COLAB_CAPTURE_DIR+'/'+name+'-'+confirmed+'.png'});
+      await shot(sam,'shared');
       await manage();
       await dialog.getByRole('button', { name: 'Stop sharing…' }).click();
       await dialog.getByRole('button', { name: 'Stop sharing', exact: true }).click();
       await expect(dialog).toContainText('Sharing has stopped. The shared text is in this page');
       await expect(sam.getByRole('heading',{name:'This link has ended'})).toBeVisible();
       await home.keyboard.press('Escape');
+      await expect(home.getByText(/^This page is shared\./)).toHaveCount(0);
+      await shot(home,'home');
+      await shot(sam,'ended');
+      console.log('returned paragraph',json('block','get',pageId,intro).block.base);
       await expect(block(home,intro)).toContainText('From Sam.');
       const rows=()=>JSON.stringify(json('block','ls',pageId,'--all').blocks);
       const before=rows();
