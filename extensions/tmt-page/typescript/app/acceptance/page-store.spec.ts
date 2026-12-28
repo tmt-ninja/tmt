@@ -454,6 +454,80 @@ test('random typing in two browsers loses and doubles nothing, also when one can
   );
 });
 
+// The page looks for text kept on this device when it opens. A letter typed during that look is kept
+// too, and must not be offered as unsaved after it reached the page: Keep would write it again (#9757).
+test('a letter typed while the page looks for unsaved text is not offered once it is saved', async () => {
+  test.setTimeout(120_000);
+  await withWorld(
+    async (world) => {
+      const door = await startDoor(world, await freePort());
+      tellPageStoreFailures(door);
+      const json = (args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
+      const { pageId, path } = json(['create', '--title', 'Offer', '--no-open']) as {
+        pageId: string;
+        path: string;
+      };
+      json(['block', 'insert', pageId, '--type', 'paragraph', '--text', 'start']);
+      const stored = () =>
+        (json(['block', 'ls', pageId]) as { blocks: { text?: { s: string } }[] }).blocks.map(
+          (block) => block.text?.s,
+        );
+      const { context } = await pairBrowser(world, 'offer');
+      const page = await context.newPage();
+      await slowLine(page, /\/sync/, 1_000);
+      type Seen = { seen: { kept: number; offered: number }; look(): void };
+      // The page's look at its kept drafts waits for `look`.
+      await page.addInitScript(() => {
+        const request = navigator.locks.request.bind(navigator.locks) as (
+          ...args: unknown[]
+        ) => Promise<unknown>;
+        const seen = { kept: 0, offered: 0 };
+        const looked = new Promise<void>((look) => Object.assign(window, { seen, look }));
+        Object.assign(navigator.locks, {
+          request: async (name: string, ...rest: unknown[]) => {
+            if (name.startsWith('owner-block-draft-migration:')) await looked;
+            return request(name, ...rest);
+          },
+        });
+        window.addEventListener('colab:block-draft-durable', () => seen.kept++);
+        window.addEventListener('colab:block-drafts-offered', (event) => {
+          seen.offered += (event as CustomEvent<{ count: number }>).detail.count;
+        });
+      });
+      const seen = (name: 'kept' | 'offered') =>
+        page.evaluate((key) => (window as unknown as Seen).seen[key], name);
+      await page.goto(new URL(path, `${door.address}/`).href);
+      await page.locator('[data-block-id]').filter({ hasText: 'start' }).click();
+      await page.keyboard.press(textEnd);
+      // `x` is on its way, and `a` is kept and waits for it, when the page looks.
+      await page.keyboard.type('x');
+      await expect.poll(() => seen('kept')).toBe(1);
+      await page.waitForTimeout(250);
+      await page.keyboard.type('a');
+      await expect.poll(() => seen('kept'), { intervals: [20] }).toBe(2);
+      await page.evaluate(() => (window as unknown as Seen).look());
+      await expect.poll(() => seen('offered'), { intervals: [20] }).toBe(1);
+      // The next letters, each kept by itself, stand elsewhere and go out together with `a`.
+      await page.keyboard.press('Home');
+      const more = '-'.repeat(30);
+      await page.keyboard.type(more, { delay: 25 });
+      expect(await seen('kept')).toBeGreaterThan(20);
+      expect(stored()).toEqual(['start']);
+      await expect.poll(stored, { timeout: 15_000 }).toEqual([`${more}startxa`]);
+      await page.keyboard.press(textEnd);
+      await page.keyboard.type('b');
+      await expect.poll(stored, { timeout: 15_000 }).toEqual([`${more}startxab`]);
+      await expect(page.getByText('Your unsaved text was restored')).toHaveCount(0);
+      await expect(page.locator('[data-block-id] [contenteditable="true"]')).toHaveText(
+        `${more}startxab`,
+      );
+    },
+    undefined,
+    { pageStore: true },
+  );
+});
+
 // What an agent took away comes back (#8101): the words it replaced, named after it, and a block it
 // deleted. Both are ordinary edits that this tab can undo, and a link reader is offered neither.
 test('a person brings back what an agent replaced and deleted', async () => {
