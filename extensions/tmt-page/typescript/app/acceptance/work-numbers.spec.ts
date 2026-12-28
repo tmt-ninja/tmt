@@ -91,6 +91,24 @@ test('Work counts the pages in progress, blocked and done, and follows a page th
     await page.reload();
     await expect.poll(() => numbers(page)).toEqual(counts(1, 0, 0, 1));
 
+    // Only GitHub knows the state of a page with a pull request. It is in none of the numbers, and
+    // the line under them says so for as long as that is true.
+    const line = page.locator('.work-home-view-bar');
+    await expect(line).toHaveText('Sorted by attention');
+    const pull = create('Check the parts', false);
+    const [link] = cli(
+      ...['block', 'insert', pull.id, '--type', 'paragraph'],
+      ...['--text', 'https://github.com/example/project/pull/42'],
+    ).blockIds as string[];
+    await page.reload();
+    await expect(mark('Check the parts')).toHaveAttribute('data-state', 'unchecked');
+    await expect(line).toHaveText('Sorted by attention1 page not checked yet');
+    expect(await numbers(page)).toEqual(counts(1, 0, 0, 1));
+    cli('block', 'delete', pull.id, link!);
+    await page.reload();
+    await expect(mark('Check the parts')).toHaveAttribute('data-state', 'discussing');
+    await expect(line).toHaveText('Sorted by attention');
+
     // The agent ends its turn: its page is in progress no more.
     fs.writeFileSync(path.join(agent.gate, 'turn.release'), '');
     await expect

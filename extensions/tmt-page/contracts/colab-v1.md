@@ -8036,7 +8036,9 @@ Pages only uses active pages with a fresh summary. Its progress uses counted sec
 then direct sub-page progress. To-dos only uses open numbered to-dos that name an assignee or have
 an open Ask awaiting the owner, with those awaiting the owner first. Each links to its stable block
 in the parent page. The project order editor includes all open numbered to-dos in its project,
-so unassigned to-dos can still be ranked and assigned there (#6688). When Remote's describe request
+so unassigned to-dos can still be ranked and assigned there (#6688). A page whose status is `unchecked`
+or `unknown` is in none of the page numbers; the line under them says `N pages not checked yet`, only
+while there is one. When Remote's describe request
 names the `home` feature, Colab claims the shell Home launcher with `homePage: "/"`, opening Work.
 
 The owner browser may POST `{pageId}` to `/api/work-facts` only while its owner sync connection

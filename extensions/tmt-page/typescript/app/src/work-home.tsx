@@ -764,6 +764,10 @@ export function WorkHome() {
               {view === 'pages'
                 ? t.byAttention
                 : t.todoCounts(todoCounts.open, todoCounts.counts['needs-you'])}
+              {/* The numbers above leave these pages out. */}
+              {view === 'pages' && pageCounts.counts.unchecked > 0 && (
+                <span>{t.uncheckedPages(pageCounts.counts.unchecked)}</span>
+              )}
             </p>
           )}
           {tree ? (

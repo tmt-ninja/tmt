@@ -404,6 +404,38 @@ async function mountOrder(page: import('@playwright/test').Page) {
   await expect(page.getByRole('button', { name: 'Back to Work' })).toBeVisible();
 }
 
+for (const width of [1440, 390, 320])
+  test(`Work says how many pages its numbers leave out, in the line under them, at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    await page.evaluate(async () => {
+      const path = '/test/page-list-browser.tsx';
+      await (await import(path)).mountPageList('stages', '/page/?view=pages');
+    });
+    const home = page.locator('#list-fixture');
+    const line = home.locator('.work-home-view-bar');
+    const note = line.getByText(/^[1-9]\d* pages? not checked yet$/);
+    await expect(note).toBeVisible();
+    // Nothing moves when the last page is checked, also not with a long number.
+    const heights = await note.evaluate((node) => {
+      const bar = node.parentElement!;
+      node.textContent = '1000 pages not checked yet';
+      const shown = bar.getBoundingClientRect().height;
+      node.style.display = 'none';
+      return { shown, gone: bar.getBoundingClientRect().height };
+    });
+    expect(heights.shown).toBe(heights.gone);
+    // With every page checked the line says nothing about it.
+    await page.evaluate(async () => {
+      const path = '/test/page-list-browser.tsx';
+      await (await import(path)).mountPageList('work-home', '/page/?view=pages');
+    });
+    await expect(home.locator('.tmt-ui-work-row')).toHaveCount(8);
+    await expect(line).toHaveText('Sorted by attention');
+  });
+
 test('keyboard reorder survives reload when the list omits the project order', async ({ page }) => {
   await page.goto('/');
   await mountOrder(page);

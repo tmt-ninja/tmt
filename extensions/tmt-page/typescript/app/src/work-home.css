@@ -373,6 +373,15 @@
   color: var(--tmt-ui-color-secondary);
   font-size: 13px;
 }
+/* It comes and goes beside the order's name and never takes a line of its own. */
+.work-home-view-bar > span {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .work-home-completion {
   margin-block-start: var(--tmt-ui-space-l);
 }
