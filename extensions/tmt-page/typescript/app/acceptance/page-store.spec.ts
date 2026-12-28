@@ -747,3 +747,62 @@ test('a person brings back what an agent replaced and deleted', async () => {
     expect(stored()).toEqual(['Open it for all.']);
   });
 });
+
+for(const mode of ['normal','full','refused'])test('QA429 two tabs on one block with one closed offline '+mode,async()=>{
+  test.setTimeout(90000);
+  await withWorld(async world=>{
+    const door=await startDoor(world,await freePort());
+    const {context}=await pairBrowser(world,'pair-'+mode);
+    const cli=(...args:string[])=>JSON.parse(run(world,world.binaries.colab,[...args,'--json']));
+    const {pageId,path}=cli('create','--title','Overlap','--structured','--no-open');
+    const [id]=cli('block','insert',pageId,'--type','paragraph','--text','Plan').blockIds;
+    const url=new URL(path,door.address+'/').href;
+    const read=()=>cli('block','get',pageId,id).block.base;
+    const block=(p:Page)=>p.locator('[data-block-id="'+id+'"]').first();
+    await context.addInitScript((mode)=>{
+      const state={kept:0,look:0,failed:0};
+      Object.assign(window,{state});
+      addEventListener('colab:block-draft-durable',()=>state.kept++);
+      addEventListener('colab:block-drafts-offered',()=>state.look++);
+      for(const key of ['setItem','getItem','removeItem']){
+        const method=(Storage.prototype as any)[key];
+        (Storage.prototype as any)[key]=function(k:string,...args:any[]){
+          if(this===localStorage&&k.includes('block-landed')&&(mode==='refused'||(mode==='full'&&key==='setItem'))){
+            state.failed++;throw new DOMException('denied',mode==='full'?'QuotaExceededError':'SecurityError');
+          }
+          return method.call(this,k,...args);
+        };
+      }
+    },mode);
+    const open=async(p:Page)=>{
+      await p.goto(url);
+      await expect(block(p)).toContainText('Plan');
+      await p.waitForFunction(()=>(window as any).state.look>0);
+    };
+    const a=await context.newPage(),b=await context.newPage();
+    const line=await slowLine(a,/\/sync/,10);
+    await Promise.all([open(a),open(b)]);
+    await line.cut();
+    await expectReconnecting(a);
+    await block(a).click();await a.keyboard.press(textEnd);await a.keyboard.insertText('-OFF');
+    await a.waitForFunction(()=>(window as any).state.kept>0);
+    await block(b).click();await b.keyboard.press('Control+Home');await b.keyboard.insertText('ON-');
+    await expect.poll(read).toBe('ON-Plan');
+    await b.waitForFunction(()=>(window as any).state.kept>0);
+    if(mode!=='normal')await b.waitForFunction(()=>(window as any).state.failed>0);
+    await a.close();
+    await b.close();
+    const again=await context.newPage();await open(again);
+    const offers=again.getByRole('status').filter({hasText:'Your unsaved text was restored'});
+    await expect(offers).toHaveCount(1);
+    await expect(offers).toContainText('Plan-OFF');
+    expect(read()).toBe('ON-Plan');
+    await again.screenshot({path:process.env.RUNNER_TEMP+'/qa429-owner-'+mode+'.png'});
+    await offers.getByRole('button',{name:'Keep and continue'}).click();
+    await expect.poll(read).toBe('ON-Plan-OFF');
+    await again.reload();await again.waitForFunction(()=>(window as any).state.look>0);
+    await expect(block(again)).toContainText('ON-Plan-OFF');
+    await expect(offers).toHaveCount(0);
+    expect(read()).toBe('ON-Plan-OFF');
+  },undefined,{pageStore:true});
+});

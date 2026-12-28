@@ -1485,3 +1485,33 @@ it('keeps the words that are put back from a copy into the box', async () => {
   await session.flush();
   expect([...(await store().load('page'))!]).toEqual([['chat', edit('Hello')]]);
 });
+
+it('QA429 cleanup of a prior snapshot preserves another tab’s later save marker',async()=>{
+  const {BlockDraftSession, blockDraftStore, restorable, sweepLanded}=await import('../src/block-drafts.js');
+  const {tab}=browserTabs();
+  try{
+    const {store}=await endedTab();
+    tab();
+    const initial=await store.load('page');
+    expect(initial).toHaveLength(1);
+    let resume!:()=>void;
+    const paused=new Promise<void>(resolve=>{resume=resolve});
+    let entered=false;
+    const sweep=sweepLanded({clear:async(page,draft)=>{
+      entered=true;await paused;return store.clear(page,draft);
+    }},'page',initial);
+    expect(entered).toBe(true);
+    tab();
+    const writer=new BlockDraftSession({...store,settle:()=>new Promise<boolean>(()=>{})},'page');
+    writer.remember('block-1',undefined,'Plan','Plan Saturday');
+    await writer.waitForStorage();
+    const draft=writer.matching('block-1',undefined,'Plan Saturday')!;
+    void writer.admitted(draft);
+    tab();
+    expect(restorable('page',await store.load('page'))).toEqual([]);
+    resume();await sweep;
+    expect(await store.load('page')).toEqual([draft]);
+    tab();
+    expect(restorable('page',await store.load('page'))).toEqual([]);
+  } finally {vi.unstubAllGlobals()}
+});
