@@ -566,20 +566,7 @@ func statusState(cached json.RawMessage) string {
 }
 
 // foldCompleted is what a page's content alone says of it.
-func foldCompleted(v *page.View) bool {
-	source, _ := v.Content["html"].(string)
-	parts, err := pagecheck.WorkParts(source)
-	if err != nil {
-		return false
-	}
-	blocks, _ := v.Content["blocks"].(object)
-	links, known := pagePulls(parts, blocks)
-	if !known || len(links) != 0 {
-		return false
-	}
-	done, total := workCounts(parts, blocks)
-	return workState(done, total, false, false, nil, nil) == "done"
-}
+func foldCompleted(v *page.View) bool { return workContentOf(v, false).status(nil) == "done" }
 
 func workState(done, total int, blocked, needs bool, facts []*pullObservation, activity *observation) string {
 	complete, open, unreleased, unknown := false, false, false, false

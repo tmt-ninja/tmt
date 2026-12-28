@@ -425,8 +425,17 @@ func (s *Store) LoadWorkStatus(ctx context.Context, row *CatalogPage) error {
 	return nil
 }
 
-// WorkStatuses is LoadWorkStatus for many pages in one query, by page.
-func (s *Store) WorkStatuses(ctx context.Context, pages []*CatalogPage) (map[string]json.RawMessage, error) {
+// KeptStatus is what the last page view left of a page's work. State and Release
+// are of the listed fingerprint. State is empty once it is too old. Release does
+// not age: a tag that has a merged change keeps it. Last is the state at any age
+// and of any fingerprint, and Same says whether that is the listed one.
+type KeptStatus struct {
+	State, Release, Last string
+	Same                 bool
+}
+
+// WorkStatuses reads what is kept of many pages in one query, by page.
+func (r *Reading) WorkStatuses(ctx context.Context, pages []CatalogPage) (map[string]KeptStatus, error) {
 	prints := map[string]string{}
 	ids := []string{}
 	for _, row := range pages {
@@ -435,7 +444,7 @@ func (s *Store) WorkStatuses(ctx context.Context, pages []*CatalogPage) (map[str
 			ids = append(ids, row.ID)
 		}
 	}
-	out := map[string]json.RawMessage{}
+	out := map[string]KeptStatus{}
 	if len(ids) == 0 {
 		return out, nil
 	}
@@ -443,7 +452,7 @@ func (s *Store) WorkStatuses(ctx context.Context, pages []*CatalogPage) (map[str
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT page,fingerprint,value FROM work_status_cache
+	rows, err := r.tx.QueryContext(ctx, `SELECT page,fingerprint,value FROM work_status_cache
  WHERE page IN (SELECT value FROM json_each(?)) AND length(CAST(value AS BLOB))<=32768`, string(wanted))
 	if err != nil {
 		return nil, err
@@ -454,27 +463,46 @@ func (s *Store) WorkStatuses(ctx context.Context, pages []*CatalogPage) (map[str
 		if err := rows.Scan(&page, &fingerprint, &raw); err != nil {
 			return nil, err
 		}
-		if fingerprint == prints[page] && currentStatus(page, raw) {
-			out[page] = json.RawMessage(raw)
+		kept := keptStatus(page, raw)
+		if fingerprint != prints[page] {
+			kept = KeptStatus{Last: kept.Last}
 		}
+		out[page] = kept
 	}
 	return out, rows.Err()
 }
 
 // currentStatus says whether a kept status is one of this page and still new enough.
-func currentStatus(page, raw string) bool {
+func currentStatus(page, raw string) bool { return keptStatus(page, raw).State != "" }
+
+func keptStatus(page, raw string) KeptStatus {
 	var status struct {
 		PageID, State string
 		AsOfMs        int64
+		Pulls         []struct {
+			Fact *struct {
+				Released bool
+				Tag      string
+			}
+		}
 	}
+	var kept KeptStatus
 	if json.Unmarshal([]byte(raw), &status) != nil || status.PageID != page {
-		return false
+		return kept
 	}
 	switch status.State {
 	case "done", "blocked", "needs-you", "waiting-ci", "waiting-release", "working", "possibly-stalled", "discussing", "unknown":
 	default:
-		return false
+		return kept
 	}
-	age := time.Now().UnixMilli() - status.AsOfMs
-	return age >= 0 && age < 60000
+	kept.Last, kept.Same = status.State, true
+	for _, pull := range status.Pulls {
+		if pull.Fact != nil && pull.Fact.Released && pull.Fact.Tag != "" {
+			kept.Release = pull.Fact.Tag
+		}
+	}
+	if age := time.Now().UnixMilli() - status.AsOfMs; age >= 0 && age < 60000 {
+		kept.State = status.State
+	}
+	return kept
 }

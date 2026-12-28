@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -21,7 +22,8 @@ func displayOf(v *page.View, summary json.RawMessage) pageDisplay {
 	if err != nil {
 		summary = nil
 	}
-	return pageDisplay{revision: v.Revision, id: id, title: spacestore.DisplayTitle(title), links: links, summary: summary, order: factsOf(v, summary)}
+	order, waiting := factsOf(summary)
+	return pageDisplay{revision: v.Revision, id: id, title: spacestore.DisplayTitle(title), links: links, summary: summary, order: order, work: workContentOf(v, waiting)}
 }
 
 // The writer already folded the committed HTML for compaction. Keep its
@@ -56,10 +58,19 @@ func (s *Server) rememberDisplay(id string, row pageDisplay) {
 func (s *Server) listed(ctx context.Context, open string) (*pageList, error) {
 	var c *spacestore.Catalog
 	var projects []spacestore.ListedProject
+	var kept map[string]spacestore.KeptStatus
+	saw := &sawWork{began: spacestore.WorkTimes{}}
 	err := s.owner.Store.Consistent(ctx, s.owner.Key, func(r *spacestore.Reading) (err error) {
-		if c, err = r.Catalog(ctx); err == nil {
-			projects, err = r.Projects(ctx)
+		if c, err = r.Catalog(ctx); err != nil {
+			return err
 		}
+		if projects, err = r.Projects(ctx); err != nil {
+			return err
+		}
+		if kept, err = r.WorkStatuses(ctx, c.Pages); err != nil {
+			return err
+		}
+		saw.kept, err = r.WorkTimes(ctx)
 		return err
 	})
 	if err != nil {
@@ -112,11 +123,52 @@ func (s *Server) listed(ctx context.Context, open string) (*pageList, error) {
 		}
 		cancel()
 	}
-	s.addListLinks(ctx, c, owners)
-	orders, err := s.listedOrders(ctx, c, projects, owners)
-	if err != nil {
-		return nil, err
+	s.activity.mu.Lock()
+	seen := maps.Clone(s.activity.rows)
+	s.activity.mu.Unlock()
+	// status is what the last minute and the content say. An order and a list of
+	// sub-pages go by no older page view, as the row of a page alone does.
+	status := make(map[string]string, len(order))
+	shown := make(map[string]string, len(order))
+	decided := map[string]bool{}
+	for _, i := range order {
+		id := c.Pages[i].ID
+		last := kept[id]
+		known, read := owners[id]
+		var answers []string
+		if read {
+			answers = known.work.answers(seen)
+		}
+		if last.State != "" {
+			status[id] = last.State
+		} else if state := onlyAnswer(answers); read && (state == "done" || len(known.summary) > 0) {
+			// Without a summary it is not known whether the page waits for the
+			// reader. Whether it is done does not depend on that.
+			status[id] = state
+		}
+		shown[id] = status[id]
+		if status[id] == unchecked && isKnown(last.Last) && slices.Contains(answers, last.Last) {
+			shown[id] = last.Last
+		}
+		// An old page view ends no time. It begins one only when it saw this same
+		// revision done: the last activity is still the one that a list right after
+		// it would have kept. Content that cannot be done ends one, whoever looked.
+		decided[id] = isKnown(status[id]) || shown[id] == "done" && last.Same || read && !slices.Contains(answers, "done")
 	}
+	links := listLinks(c, owners, kept)
+	for _, i := range order {
+		p := &c.Pages[i]
+		if len(p.Summary) == 0 {
+			continue
+		}
+		known := owners[p.ID]
+		fields := saw.fields(p, known.work, known.order, shown[p.ID], kept[p.ID].Release, decided[p.ID])
+		fields.Parent, fields.Work = links[p.ID].Parent, links[p.ID].Work
+		p.Summary = AddWork(p.Summary, fields)
+	}
+	saw.gone(owners)
+	s.stamp(ctx, c.Token, saw)
+	orders := listedOrders(c, projects, owners, status)
 	for i := range c.Pages {
 		p := &c.Pages[i]
 		if !p.Archived && len(p.Summary) == 0 && !owners[p.ID].links.shell {
@@ -244,51 +296,34 @@ func (s *Server) todoNumbers(ctx context.Context, id string, ids []string) (map[
 
 // Derive both directions from the same fresh folds. A missing child
 // summary still counts toward total, so a partial list cannot look complete.
-func (s *Server) addListLinks(ctx context.Context, c *spacestore.Catalog, owners map[string]pageDisplay) {
+// A child counts by its manual state, unless a page view kept a status that is known.
+func listLinks(c *spacestore.Catalog, owners map[string]pageDisplay, kept map[string]spacestore.KeptStatus) map[string]WorkFields {
 	graph := make(workGraph, len(owners))
 	for id, display := range owners {
 		graph[id] = display.links
 	}
-	parents := graph.parents()
 	archived := map[string]bool{}
-	done := map[string]bool{}
 	for _, row := range c.Pages {
-		if row.Archived {
-			archived[row.ID] = true
-			continue
-		}
-		if _, ok := parents[row.ID]; !ok {
-			continue
-		}
-		done[row.ID] = graph[row.ID].state == "done"
-		var status struct{ State string }
-		if s.owner.Store.LoadWorkStatus(ctx, &row) == nil && json.Unmarshal(row.ComputedStatus, &status) == nil && status.State != "unknown" {
-			done[row.ID] = status.State == "done"
-		}
+		archived[row.ID] = row.Archived
 	}
-	for i := range c.Pages {
-		p := &c.Pages[i]
-		parent, linked := parents[p.ID]
-		children := graph[p.ID].children
-		if len(p.Summary) == 0 || !linked && len(children) == 0 {
-			continue
+	done := func(id string) bool {
+		if state := kept[id].State; state != "" && state != "unknown" {
+			return state == "done"
 		}
-		var summary object
-		if json.Unmarshal(p.Summary, &summary) != nil {
-			continue
-		}
-		if linked {
-			summary["parent"] = object{"page": parent.page, "index": parent.index}
-		}
+		return graph[id].state == "done"
+	}
+	links := map[string]WorkFields{}
+	for id, parent := range graph.parents() {
+		links[id] = WorkFields{Parent: object{"page": parent.page, "index": parent.index}}
+	}
+	for id, page := range graph {
 		total, complete := 0, 0
-		for _, child := range children {
-			id := child.(string)
-			if archived[id] {
-				continue
-			}
-			total++
-			if done[id] {
-				complete++
+		for _, child := range page.children {
+			if child := child.(string); !archived[child] {
+				total++
+				if done(child) {
+					complete++
+				}
 			}
 		}
 		if total > 0 {
@@ -296,12 +331,12 @@ func (s *Server) addListLinks(ctx context.Context, c *spacestore.Catalog, owners
 			if total == complete {
 				stage = "done"
 			}
-			summary["work"] = object{"stage": stage, "total": total, "done": complete}
-		}
-		if raw, err := json.Marshal(summary); err == nil {
-			p.Summary = raw
+			fields := links[id]
+			fields.Work = object{"stage": stage, "total": total, "done": complete}
+			links[id] = fields
 		}
 	}
+	return links
 }
 
 // OrderRequest names an owner-local project ranking. A read has no item

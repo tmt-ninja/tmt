@@ -482,6 +482,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		result(w, change, err)
 	case "POST " + ListPath:
+		var req struct {
+			Work bool `json:"work"`
+		}
+		if json.Unmarshal(body, &req) == nil && req.Work {
+			data, err := s.listed(ctx, "")
+			result(w, data, err)
+			return
+		}
 		data, err := s.owner.Store.Catalog(ctx, s.owner.Key)
 		result(w, data, err)
 	case "POST " + ManagementPath:

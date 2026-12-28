@@ -129,6 +129,10 @@ func catalog(ctx context.Context, tx *sql.Tx, key *Keyring) (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
+	projects, err := projectsByPage(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	pins := map[string]int64{}
 	recent := map[string]int64{}
 	rows, err := tx.QueryContext(ctx, `SELECT p.page,p.epoch,p.last_update_at_ms,p.last_activity_at_ms,pin.seq,COALESCE(w.prefix||'-'||w.n,''),COALESCE(t.progress,''),COALESCE(t.title,''),p.history_reclaimed_at_ms
@@ -194,8 +198,8 @@ WHERE `+notRecordedDeleted+` ORDER BY p.page`)
 		if p.Updated != nil && (p.Activity == nil || *p.Updated > *p.Activity) {
 			p.Activity = p.Updated
 		}
-		if p.Projects, err = catalogNames(ctx, tx, "SELECT project FROM page_projects WHERE page=? ORDER BY project", p.ID); err != nil {
-			return nil, err
+		if p.Projects = projects[p.ID]; p.Projects == nil {
+			p.Projects = []string{}
 		}
 		if !p.Archived {
 			if pin != nil {
@@ -234,6 +238,24 @@ WHERE `+notRecordedDeleted+` ORDER BY p.page`)
 		return cmp.Compare(pins[a.ID], pins[b.ID])
 	})
 	return c, nil
+}
+
+// projectsByPage is each page's projects by name. One query for all pages keeps a large list fast.
+func projectsByPage(ctx context.Context, tx *sql.Tx) (map[string][]string, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT page,project FROM page_projects ORDER BY page,project")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var page, project string
+		if err := rows.Scan(&page, &project); err != nil {
+			return nil, err
+		}
+		out[page] = append(out[page], project)
+	}
+	return out, rows.Err()
 }
 
 // WithoutTopics leaves out the pages that hold what a topic had: a person finds

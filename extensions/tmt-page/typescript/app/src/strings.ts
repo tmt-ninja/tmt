@@ -1592,6 +1592,7 @@ export const text = {
     projectCount: (open: number, waiting: number) =>
       `${open} ${open === 1 ? 'page' : 'pages'} · ${waiting} waiting on you`,
     byAttention: 'Sorted by attention',
+    uncheckedPages: (count: number) => `${count} ${count === 1 ? 'page' : 'pages'} not checked yet`,
     todoCounts: (open: number, waiting: number) => `${open} open · ${waiting} waiting on you`,
     todoEligibility: 'Shows open numbered to-dos that are assigned or waiting on you.',
     todosOmitted: 'Some pages have more to-dos than Work can show. Open the page to see them.',

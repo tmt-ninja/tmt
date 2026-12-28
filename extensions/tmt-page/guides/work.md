@@ -4,7 +4,8 @@ A page can have a two-line summary and ordered sub-pages. Give each part its own
 needs its own discussion or owner. To track work within one page, use [heading sections](blocks.md#inline-tickets-and-their-progress).
 `tmt page state PAGE todo|in-progress|done --json` sets manual state. The status popover shows computed progress.
 
-`tmt page ls --json --work` adds counted sections, to-dos and project orders. Section progress
+`tmt page ls --json --work` adds counted sections, to-dos, project orders and each page's `status`;
+`unchecked` means that only opening the page can tell. Section progress
 counts headings; page progress counts direct children. `sectionsOmitted` flags an incomplete
 listing. Use `tmt page work order show PROJECT --json` for `projectOrdersOmitted` entries.
 

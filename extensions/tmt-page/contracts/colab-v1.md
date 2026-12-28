@@ -8027,14 +8027,18 @@ view opens, the tab becomes visible, or another caller re-reads the list. Neithe
 The serve answers only for ids some page with a fresh fold names as its owner, after one
 `changes.cursor` read and one `identities.status` read for the owners whose cursor changed:
 `{owners:{<id>:{state,lastActivityMs,observedAtMs}}}`. An owner the read cannot report keeps its
-earlier observation. The list answer never waits for this read. The view reads the list again when
-an owner's activity state changed. The activity read serves display only and fetches no GitHub facts.
+earlier observation. A read that overlaps another one waits for it when an owner was never
+observed, and otherwise answers with the earlier observations. The list answer never waits for this
+read. The view reads the list again when an owner's activity state changed. The activity read serves
+display only and fetches no GitHub facts.
 
 Pages only uses active pages with a fresh summary. Its progress uses counted sections when available,
 then direct sub-page progress. To-dos only uses open numbered to-dos that name an assignee or have
 an open Ask awaiting the owner, with those awaiting the owner first. Each links to its stable block
 in the parent page. The project order editor includes all open numbered to-dos in its project,
-so unassigned to-dos can still be ranked and assigned there (#6688). When Remote's describe request
+so unassigned to-dos can still be ranked and assigned there (#6688). A page whose status is `unchecked`
+or `unknown` is in none of the page numbers; the line under them says `N pages not checked yet`, only
+while there is one. When Remote's describe request
 names the `home` feature, Colab claims the shell Home launcher with `homePage: "/"`, opening Work.
 
 The owner browser may POST `{pageId}` to `/api/work-facts` only while its owner sync connection
@@ -8291,15 +8295,20 @@ CLI's `ls`/`show`. A client treats it as untrusted text.
   reports as `computedStatus.state`), else the status the background fold alone decides with the
   same ordered rules and no external fact: `blocked`, `needs-you`, `done` (every to-do checked and
   no PR link) and `discussing` (no owner and no PR link) need no GitHub or activity read. When a
-  PR link or the owner's activity could change the answer, it is `unchecked` (shown as "Not
-  checked yet") until an owner page view computes the status. Values: `done`, `blocked`,
+  PR link or the owner's activity could change the answer, it is the last status that an owner page
+  view retained, of any age and any fingerprint, provided that it is one of the answers the page's
+  present content still allows: a page with an open to-do is never `done`. A retained `unknown` says
+  nothing. Without such a status it is `unchecked` (shown as "Not checked yet") until an owner page
+  view computes the status. Only this field uses an old status: a retained status counts for 60
+  seconds in `computedStatus`, in a project order's completed rows and in `work`. Values: `done`, `blocked`,
   `needs-you`, `waiting-ci`, `waiting-release`, `working`, `possibly-stalled`, `discussing`,
   `unknown` (the facts were unavailable) or `unchecked`. An owner's activity the serve already
   observed (by a page view or a Work home read) counts as a known fact for the owner rules. A list
   read never reads GitHub or Core
-  activity. A page's sub-page progress (`work`) counts a child as done when its status is `done`,
-  as in progress or to do by its other statuses, and by its manual state when it is `unknown`,
-  `unchecked` or absent. Display only, never authority.
+  activity. A page's sub-page progress (`work`) counts a child by its manual state, except that a
+  status an owner page view retained for the child's current fingerprint less than 60 seconds ago
+  decides when it is not `unknown`: `done` is done and any other is not. What the content alone
+  gives does not count. Display only, never authority.
 - Work home data (#6474), all display only and owner-local:
   - `tmt page ls --json --work` opts into the same `summary`: a running serve uses its owner-list
     read, including retained activity and observation stamps, while an offline read folds the
@@ -8316,10 +8325,18 @@ CLI's `ls`/`show`. A client treats it as untrusted text.
   - `doneAtMs` and `blockedSinceMs` are the page's last admitted activity (`lastUpdateAtMs`, never
     later than the read) when an owner list read first saw its status `done` or a non-empty
     `blocked` field, so work already done when the list first sees it keeps the time of its last
-    edit and needs no backfill. A read that sees the page reopened or unblocked clears the time;
-    a status it cannot decide (`unknown`, `unchecked`) changes nothing.
+    edit and needs no backfill. A page without a known last activity gets no time, never the time
+    of the read. A read that sees the page reopened or unblocked clears the time, also when its
+    status is not known but its content rules out `done`. Otherwise a status it cannot decide
+    (`unknown`, `unchecked`) changes nothing. A retained status older than 60 seconds never clears
+    a time, and starts one only when it is `done` at the page's current fingerprint: an edit since
+    then would give the finished page the time of that edit. A read during a write, or
+    one that the store refuses to write for, is answered all the same and leaves the times to the
+    next one. Work counts a page as done by its `doneAtMs` only while its status is `done`. A stamp does not move `listToken`.
   - `release` is the release tag a retained owner fact proved for one of the page's PRs (the last
-    such PR); absent when none is retained. The list read never reads GitHub for it.
+    such PR); absent when none is retained or the tag is longer than 128 bytes. It holds for as long as
+    the page keeps the fingerprint of that fact, also when the status beside it is too old. The
+    list read never reads GitHub for it.
   - `todos` lists the page's visible to-dos in page order, at most 64:
     `{id, text, checked, number?, assignee?, due?, doneAtMs?, ask?}`. `due` is a YYYY-MM-DD string, absent when unset. `ask` is the state of the Ask a
     to-do came from, linked by the block's `thread` prop: `sent` (no reply yet), `needs-you`
