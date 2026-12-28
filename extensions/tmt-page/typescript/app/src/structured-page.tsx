@@ -1895,7 +1895,8 @@ function BlockCommentAction({
 
 /** The dragged block under the pointer: its opening text (else its type), as the design system's
  * ghost.
- * It sits in the document body, which positions it. */
+ * It sits in the document body, which positions it, and stays whole inside the window: beside the
+ * pointer where there is room, else against the edge, and above it at the bottom. */
 function DragGhost({
   drag,
   tree,
@@ -1907,10 +1908,24 @@ function DragGhost({
 }) {
   const block = tree.get(drag.id);
   const body = root?.querySelector<HTMLElement>('.tmt-block-doc-body');
+  const ghost = useRef<HTMLDivElement>(null);
+  // After each move, as its size is known only once it is drawn.
+  useLayoutEffect(() => {
+    const node = ghost.current;
+    if (!node || !body) return;
+    const box = body.getBoundingClientRect();
+    const gap = 12;
+    const edge = 8;
+    const right = document.documentElement.clientWidth - node.offsetWidth - edge;
+    const below = drag.y + gap;
+    const fits = below + node.offsetHeight + edge <= innerHeight;
+    const left = Math.max(edge, Math.min(drag.x + gap, right));
+    node.style.left = `${left - box.left}px`;
+    node.style.top = `${(fits ? below : drag.y - gap - node.offsetHeight) - box.top}px`;
+  });
   if (!block || !body) return null;
-  const box = body.getBoundingClientRect();
   return (
-    <BlockGhost style={{ left: drag.x - box.left + 12, top: drag.y - box.top + 12 }}>
+    <BlockGhost ref={ghost}>
       <span className="tmt-block-ghost-line">
         {drag.target?.link && `${strings.topic.linkTo} `}
         {(block.text ?? '').trim() || block.type}

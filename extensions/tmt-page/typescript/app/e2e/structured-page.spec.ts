@@ -1360,6 +1360,45 @@ test('a topic surface follows a block moved in and out within a frame, under sel
   expect((await writes()) - before).toBeLessThanOrEqual(2);
 });
 
+for (const width of [1440, 390, 320])
+  test(`the ghost of a dragged block stays whole in the window at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    const host = await mountFixture(page);
+    const heading = host.locator('[data-block-id="h"]');
+    await heading.hover();
+    const from = (await heading.locator('[data-grip]').boundingBox())!;
+    const x = from.x + from.width / 2;
+    const y = from.y + from.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    const ghost = host.locator('[data-slot="block-ghost"]');
+    for (const [px, py] of [
+      [x, y + 40],
+      [width / 2, y + 40],
+      [width - 1, y + 40],
+      [width - 1, 699],
+      [1, 699],
+      [1, y + 40],
+      [width - 1, 1],
+    ] as const) {
+      await page.mouse.move(px, py, { steps: 4 });
+      await expect(ghost).toBeVisible();
+      await expect
+        .poll(async () => {
+          const at = (await ghost.boundingBox())!;
+          const inside =
+            at.x >= 0 && at.y >= 0 && at.x + at.width <= width && at.y + at.height <= 700;
+          // It is just under the pointer, or just over it where the window ends.
+          const beside = Math.min(Math.abs(at.y - py), Math.abs(at.y + at.height - py)) <= 16;
+          return { inside, beside };
+        }, `pointer at ${px}, ${py}`)
+        .toEqual({ inside: true, beside: true });
+    }
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect(ghost).toHaveCount(0);
+  });
+
 test('the handle opens the block menu, moves and duplicates, and its grip drags a block', async ({
   page,
 }) => {

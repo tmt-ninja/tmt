@@ -436,6 +436,51 @@ for (const width of [1440, 390, 320])
     await expect(line).toHaveText('Sorted by attention');
   });
 
+for (const width of [1440, 390])
+  test(`the page numbers and the last line of a row stand in line at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    await page.evaluate(async () => {
+      const path = '/test/page-list-browser.tsx';
+      await (await import(path)).mountPageList('work-home', '/page/?view=pages');
+    });
+    const home = page.locator('#list-fixture');
+    await expect(home.locator('.tmt-ui-work-row')).toHaveCount(8);
+    // How far each label stands below the top of its card: the same for all four.
+    const labels = await home.locator('.work-home-overview > li').evaluateAll((cards) =>
+      cards.map((card) => {
+        const range = document.createRange();
+        range.selectNodeContents(card.querySelector('.tmt-ui-work-count-number')!.nextSibling!);
+        return range.getBoundingClientRect().top - card.getBoundingClientRect().top;
+      }),
+    );
+    expect(labels).toHaveLength(4);
+    for (const label of labels) expect(Math.abs(label - labels[0]!)).toBeLessThan(0.1);
+    if (width > 760) return;
+    // On a phone the time follows the owner. A long name gives way, and the time stays whole.
+    const row = home
+      .locator('.work-home-page-row')
+      .filter({ has: page.locator('.tmt-ui-work-owner:not(:empty)') })
+      .first();
+    const line = () =>
+      row.evaluate((node) => {
+        const box = (part: string) => node.querySelector(part)!.getBoundingClientRect();
+        const time = node.querySelector('.tmt-ui-work-time')!;
+        return {
+          gap: Math.round(box('.tmt-ui-work-time').left - box('.tmt-ui-work-owner').right),
+          whole: time.scrollWidth <= time.clientWidth,
+          inside: box('.tmt-ui-work-time').right <= node.getBoundingClientRect().right,
+        };
+      });
+    expect(await line()).toEqual({ gap: 8, whole: true, inside: true });
+    await row.locator('.tmt-ui-work-owner > :last-child').evaluate((node) => {
+      node.textContent = 'an-agent-with-a-name-that-no-phone-has-room-for-'.repeat(2);
+    });
+    expect(await line()).toEqual({ gap: 8, whole: true, inside: true });
+  });
+
 test('keyboard reorder survives reload when the list omits the project order', async ({ page }) => {
   await page.goto('/');
   await mountOrder(page);
