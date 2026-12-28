@@ -30,6 +30,7 @@ const SHARED_INPUTS = new Set([
   'go/scripts/go-dist-manifest.py',
   'go/scripts/archive/NATIVE-INSTALL.md',
   'typescript/scripts/bundled-license-policy.toml',
+  'typescript/scripts/release-draft-assets.mjs',
   'dist-workspace.toml',
   'typescript/pnpm-lock.yaml',
   '.github/components.json',

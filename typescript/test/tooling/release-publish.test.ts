@@ -288,7 +288,7 @@ describe('bounded GitHub latest convergence transport', () => {
       sleep: (ms) => sleeps.push(ms),
       spawn: (_command, args) => {
         const endpoint = args.find((arg) => arg.startsWith('repos/')) ?? '';
-        const operation = args.includes('--paginate')
+        const operation = endpoint.includes('/releases?')
           ? 'list'
           : args.includes('PATCH')
             ? 'correction'
@@ -308,7 +308,8 @@ describe('bounded GitHub latest convergence transport', () => {
             : operation === 'latest'
               ? { tag_name: latest }
               : release;
-        return { status: 0, stdout: `${JSON.stringify(body)}\n`, stderr: '' };
+        const headers = operation === 'list' ? 'HTTP/2.0 200 OK\r\n\r\n' : '';
+        return { status: 0, stdout: headers + JSON.stringify(body) + '\n', stderr: '' };
       },
     });
     return { api, calls, sleeps };

@@ -63,6 +63,13 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
+const listingResponse = `
+  const releases = state.drafts.length ? state.drafts : state.published ? [state.published] : [];
+  const size = Number(new URL(url, 'https://fixture.test').searchParams.get('per_page'));
+  const link = releases.length > size ? 'Link: <https://fixture.test/releases?per_page=1&page=' + releases.length + '>; rel="last"\\r\\n' : '';
+  out('HTTP/2.0 200 OK\\r\\n' + link + '\\r\\n' + JSON.stringify(releases.slice(0, size)) + '\\n');
+`;
+
 /** Preload that serves the exact same fake gh at the spawnSync boundary without a Node startup per call. */
 const FAKE_GH_PRELOAD = `
 const fs = require('node:fs');
@@ -124,12 +131,9 @@ function runFakeGh(args, opts) {
       const release = releases.find((row) => row.id === id);
       release ? out(release) : fail('HTTP 404');
     }
-    else if (args.includes('--paginate')) {
+    else if (url.includes('/releases?')) {
       if (state.listingFails) fail('HTTP 502: upstream unavailable');
-      else {
-        const releases = state.releaseListings?.length ? state.releaseListings.shift() : state.drafts.length ? state.drafts : state.published ? [state.published] : [];
-        fs.writeFileSync(stateFile, JSON.stringify(state)); out(JSON.stringify(releases) + String.fromCharCode(10));
-      }
+      else { ${listingResponse} }
     }
     else if (url.includes('/releases/tags/')) state.published ? out(state.published) : fail('HTTP 404');
     else if (url.includes('/releases/') && args.includes('PATCH')) { state.latest = state.published; fs.writeFileSync(stateFile, JSON.stringify(state)); out(state.latest); }
@@ -235,10 +239,9 @@ if (command === 'api') {
     const release = releases.find((row) => row.id === id);
     release ? out(release) : fail('HTTP 404');
   }
-  else if (args.includes('--paginate')) {
+  else if (url.includes('/releases?')) {
     if (state.listingFails) fail('HTTP 502: upstream unavailable');
-    const releases = state.releaseListings?.length ? state.releaseListings.shift() : state.drafts.length ? state.drafts : state.published ? [state.published] : [];
-    fs.writeFileSync(process.env.FAKE_GH_STATE, JSON.stringify(state)); out(JSON.stringify(releases) + String.fromCharCode(10));
+    ${listingResponse}
   }
   else if (url.includes('/releases/tags/')) state.published ? out(state.published) : fail('HTTP 404');
   else if (url.includes('/releases/') && args.includes('PATCH')) { state.latest = state.published; fs.writeFileSync(process.env.FAKE_GH_STATE, JSON.stringify(state)); out(state.latest); }

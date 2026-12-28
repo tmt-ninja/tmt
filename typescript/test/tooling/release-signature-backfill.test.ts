@@ -416,7 +416,7 @@ require('node:fs').appendFileSync(${JSON.stringify(calls)}, [process.env.GH_TOKE
 const http = (data) => process.stdout.write('HTTP/2.0 200 OK\\r\\n\\r\\n' + JSON.stringify(data));
 const sha = 'a'.repeat(40);
 if (url.includes('/runs?')) process.stdout.write(JSON.stringify({ workflow_runs: [{ status: 'completed', conclusion: ${JSON.stringify(conclusion)}, head_branch: 'main', event: 'workflow_dispatch', path: '.github/workflows/release-signing-preflight.yml', html_url: 'https://example.test/run/9' }] }));
-else if (url.endsWith('/releases')) process.stdout.write('[]\\n');
+else if (url.includes('/releases?')) process.stdout.write('HTTP/2.0 200 OK\\r\\n\\r\\n[]\\n');
 else if (url.includes('/git/ref/')) http({ object: { type: 'commit', sha } });
 else if (url.includes('/git/commits/')) http({ tree: { sha } });
 else http({ truncated: false, tree: [] });

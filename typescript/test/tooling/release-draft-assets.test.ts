@@ -786,23 +786,47 @@ describe('ghApi', () => {
     }
   });
 
-  const listing = [
+  const listing = (page: number, size = 100) => [
     'api',
-    '--paginate',
+    `repos/wkh237/tmt/releases?per_page=${size}&page=${page}`,
+    '--include',
     '--jq',
     'if type == "array" then map(del(.author, .assets[]?.uploader)) else {} end',
-    'repos/wkh237/tmt/releases',
   ];
-  /** One line per page, as `gh api --paginate --jq` prints them. */
-  const printed = (pages: unknown[]) => pages.map((page) => `${JSON.stringify(page)}\n`).join('');
+  const printed = (rows: unknown, link = '') =>
+    `HTTP/2.0 200 OK\r\n${link}\r\n${JSON.stringify(rows)}\n`;
+  const middle = (rows: unknown, next = 2) =>
+    printed(
+      rows,
+      `Link: <https://fixture.test/releases?per_page=100&page=${next}>; rel="next"\r\n`
+    );
+  const records = (count: number) =>
+    Array.from({ length: count }, (_, index) => draft(`v${index + 1}`, [], { id: index + 1 }));
+  const probe = (count: number, first = 1) =>
+    printed(
+      [{ id: first }],
+      `Link: <https://fixture.test/releases?per_page=1&page=${count}>; rel="last"\r\n`
+    );
+  const answer = (stdout: string) => ({ status: 0, stdout, stderr: '' });
 
-  it('lists releases across the pages gh prints and logs only the duration', () => {
-    const { seen, spawn } = runner(printed([[draft('a')], [draft('b')]]));
+  it('lists all pages in order and logs only the duration', () => {
+    const rows = records(200);
+    const spawn = vi
+      .fn()
+      .mockReturnValueOnce(answer(probe(200)))
+      .mockReturnValueOnce(answer(middle(rows.slice(0, 100))))
+      .mockReturnValueOnce(answer(printed(rows.slice(100))))
+      .mockReturnValueOnce(answer(probe(200)));
     const writer = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     try {
       const api = ghApi({ repository: 'wkh237/tmt', spawn });
-      expect(api.listReleases().map((release) => release.tag_name)).toEqual(['a', 'b']);
-      expect(seen).toEqual([listing]);
+      expect(api.listReleases()).toEqual(rows);
+      expect(spawn.mock.calls.map(([, args]) => args)).toEqual([
+        listing(1, 1),
+        listing(1),
+        listing(2),
+        listing(1, 1),
+      ]);
       expect(writer.mock.calls.map(([line]) => line)).toEqual([
         expect.stringMatching(/^Release listing took \d+\.\d s\.\n$/),
       ]);
@@ -811,86 +835,223 @@ describe('ghApi', () => {
     }
   });
 
-  it.each(['nonzero exit', 'truncated JSON'])('retries %s then returns valid pages', (failure) => {
-    const waits: number[] = [];
-    const lines: string[] = [];
-    const writer = vi.spyOn(process.stderr, 'write').mockImplementation((line) => {
-      lines.push(String(line));
-      return true;
-    });
+  it.each(['nonzero exit', 'truncated JSON', 'timeout'])(
+    'retries only page two on %s',
+    (failure) => {
+      const rows = records(201);
+      const waits: number[] = [];
+      const writer = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      const spawn = vi
+        .fn()
+        .mockReturnValueOnce(answer(probe(201)))
+        .mockReturnValueOnce(answer(middle(rows.slice(0, 100))))
+        .mockReturnValueOnce(
+          failure === 'nonzero exit'
+            ? { status: 1, stdout: '', stderr: 'unexpected end of JSON input' }
+            : failure === 'timeout'
+              ? { error: new Error('spawnSync gh ETIMEDOUT') }
+              : answer('HTTP/2.0 200 OK\r\n\r\n[{\n')
+        )
+        .mockReturnValueOnce(answer(middle(rows.slice(100, 200), 3)))
+        .mockReturnValueOnce(answer(printed(rows.slice(200))))
+        .mockReturnValueOnce(answer(probe(201)));
+      try {
+        const api = ghApi({ repository: 'wkh237/tmt', spawn, sleep: (ms) => waits.push(ms) });
+        expect(api.listReleases()).toEqual(rows);
+        expect(spawn.mock.calls).toEqual(
+          [listing(1, 1), listing(1), listing(2), listing(2), listing(3), listing(1, 1)].map(
+            (args) => [
+              'gh',
+              args,
+              { env: process.env, encoding: 'utf8', timeout: 10_000, maxBuffer: 64 * 1024 * 1024 },
+            ]
+          )
+        );
+        expect(waits).toEqual([1000]);
+        const lines = writer.mock.calls.map(([line]) => String(line));
+        expect(lines).toHaveLength(2);
+        expect(lines[1]).toMatch(/^Release listing took /);
+        expect(lines[0]).toContain('Release listing page 2 attempt 1/3 failed: ');
+        expect(lines[0]).toContain('Retrying in 1000 ms.');
+        if (failure === 'nonzero exit') expect(lines[0]).toContain('unexpected end of JSON input');
+      } finally {
+        writer.mockRestore();
+      }
+    }
+  );
+
+  it('names the unresponsive page and keeps its final spawn error without restarting', () => {
+    const error = new Error('spawnSync gh ETIMEDOUT');
     const spawn = vi
       .fn()
-      .mockReturnValueOnce(
-        failure === 'nonzero exit'
-          ? { status: 1, stdout: '', stderr: 'unexpected end of JSON input' }
-          : { status: 0, stdout: `${printed([[draft('a')]])}[{`, stderr: '' }
-      )
-      .mockReturnValue({
-        status: 0,
-        stdout: printed([[draft('a')], [draft('b')]]),
-        stderr: '',
-      });
-    try {
-      const api = ghApi({ repository: 'wkh237/tmt', spawn, sleep: (ms) => waits.push(ms) });
-      expect(api.listReleases().map((release) => release.tag_name)).toEqual(['a', 'b']);
-      expect(spawn.mock.calls).toEqual(
-        Array.from({ length: 2 }, () => [
-          'gh',
-          listing,
-          { env: process.env, encoding: 'utf8', timeout: 60_000, maxBuffer: 64 * 1024 * 1024 },
-        ])
-      );
-      expect(waits).toEqual([1000]);
-      expect(lines).toHaveLength(2);
-      expect(lines[1]).toMatch(/^Release listing took /);
-      expect(lines[0]).toContain('Release listing attempt 1/3 failed: ');
-      expect(lines[0]).toContain('Retrying in 1000 ms.');
-      if (failure === 'nonzero exit') expect(lines[0]).toContain('unexpected end of JSON input');
-    } finally {
-      writer.mockRestore();
-    }
-  });
-
-  it('fails after three listing attempts with the last original error text', () => {
-    let calls = 0;
+      .mockReturnValueOnce(answer(probe(201)))
+      .mockReturnValueOnce(answer(middle(records(100))))
+      .mockReturnValue({ error, status: null, stdout: '', stderr: '' });
     const waits: number[] = [];
-    const lines: string[] = [];
-    const writer = vi.spyOn(process.stderr, 'write').mockImplementation((line) => {
-      lines.push(String(line));
-      return true;
-    });
-    const spawn = vi.fn(() => ({ status: ++calls, stdout: '', stderr: `failure ${calls}` }));
+    const writer = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     try {
-      expect(() =>
-        ghApi({ repository: 'wkh237/tmt', spawn, sleep: (ms) => waits.push(ms) }).listReleases()
-      ).toThrow('gh api --paginate --jq failed with 3: failure 3');
-      expect(spawn).toHaveBeenCalledTimes(3);
+      let caught: unknown;
+      try {
+        ghApi({ repository: 'wkh237/tmt', spawn, sleep: (ms) => waits.push(ms) }).listReleases();
+      } catch (failure) {
+        caught = failure;
+      }
+      expect(caught).toMatchObject({ message: 'Release listing page 2: spawnSync gh ETIMEDOUT' });
+      expect((caught as Error).cause).toBe(error);
+      expect(spawn.mock.calls.map(([, args]) => args)).toEqual([
+        listing(1, 1),
+        listing(1),
+        listing(2),
+        listing(2),
+        listing(2),
+      ]);
       expect(waits).toEqual([1000, 2000]);
-      expect(lines).toEqual([
-        'Release listing attempt 1/3 failed: gh api --paginate --jq failed with 1: failure 1\nRetrying in 1000 ms.\n',
-        'Release listing attempt 2/3 failed: gh api --paginate --jq failed with 2: failure 2\nRetrying in 2000 ms.\n',
+      expect(writer.mock.calls.map(([line]) => line)).toEqual([
+        'Release listing page 2 attempt 1/3 failed: spawnSync gh ETIMEDOUT\nRetrying in 1000 ms.\n',
+        'Release listing page 2 attempt 2/3 failed: spawnSync gh ETIMEDOUT\nRetrying in 2000 ms.\n',
       ]);
     } finally {
       writer.mockRestore();
     }
   });
 
-  it('preserves the final spawn error identity after three listing attempts', () => {
-    const error = new Error('spawn ETIMEDOUT');
-    const spawn = vi.fn(() => ({ error, status: null, stdout: '', stderr: '' }));
-    const writer = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  it('reports the last command failure after three attempts', () => {
+    let calls = 0;
+    const spawn = vi.fn(() => ({ status: ++calls, stdout: '', stderr: `failure ${calls}` }));
+    expect(() =>
+      ghApi({ repository: 'wkh237/tmt', spawn, sleep: () => {} }).listReleases()
+    ).toThrow(
+      'Release listing page 1 (count): gh api repos/wkh237/tmt/releases?per_page=1&page=1 --include failed with 3: failure 3'
+    );
+    expect(calls).toBe(3);
+  });
+
+  const responses = (...outputs: string[]) => {
+    const spawn = vi.fn();
+    for (const output of outputs) spawn.mockReturnValueOnce(answer(output));
+    return spawn;
+  };
+
+  it.each([
+    ['insertion', probe(151, 151)],
+    ['removal without a duplicate', probe(149)],
+    ['replacement at the head', probe(150, 151)],
+  ])('discards complete-looking pages after %s and returns only the fresh list', (_change, end) => {
+    const rows = records(150);
+    const fresh = records(151).slice(1).reverse();
+    const spawn = responses(
+      probe(150),
+      middle(rows.slice(0, 100)),
+      printed(rows.slice(100)),
+      end,
+      probe(150, 151),
+      middle(fresh.slice(0, 100)),
+      printed(fresh.slice(100)),
+      probe(150, 151)
+    );
+    const sleep = vi.fn();
+    expect(ghApi({ repository: 'wkh237/tmt', spawn, sleep }).listReleases()).toEqual(fresh);
+    const traversal = [listing(1, 1), listing(1), listing(2), listing(1, 1)];
+    expect(spawn.mock.calls.map(([, args]) => args)).toEqual([...traversal, ...traversal]);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a shifted duplicate', [{ id: 100 }], 'Duplicate release on page 2'],
+    ['a missing release', [], 'page 2 has changed or is incomplete'],
+    ['an extra release', [{ id: 101 }, { id: 102 }], 'page 2 has changed or is incomplete'],
+  ] as const)('restarts on %s only if the boundary changed', (_case, last, reason) => {
+    const pages = [probe(101), middle(records(100)), printed(last)];
+    const sleep = vi.fn();
+    const spawn = responses(...pages, probe(101));
+    expect(() => ghApi({ repository: 'wkh237/tmt', spawn, sleep }).listReleases()).toThrow(reason);
+    expect(spawn).toHaveBeenCalledTimes(4);
+
+    const fresh = records(100);
+    const shifted = responses(...pages, probe(100), probe(100), printed(fresh));
+    expect(ghApi({ repository: 'wkh237/tmt', spawn: shifted, sleep }).listReleases()).toEqual(
+      fresh
+    );
+    expect(shifted).toHaveBeenCalledTimes(6);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('accepts a quiet third read but refuses three consecutive changes', () => {
+    const moved = [probe(2), printed(records(2).reverse())];
+    const fresh = records(2);
+    const stable = responses(...moved, ...moved, probe(2), printed(fresh));
+    expect(ghApi({ repository: 'wkh237/tmt', spawn: stable }).listReleases()).toEqual(fresh);
+    expect(stable).toHaveBeenCalledTimes(6);
+
+    const spawn = responses(...moved, ...moved, ...moved, probe(2), printed(fresh));
+    expect(() => ghApi({ repository: 'wkh237/tmt', spawn }).listReleases()).toThrow(
+      'Release listing kept changing during all three reads.'
+    );
+    expect(spawn).toHaveBeenCalledTimes(6);
+  });
+
+  it('limits a fresh read to the time left and refuses a late result', () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+    const spawn = vi
+      .fn()
+      .mockReturnValueOnce(answer(probe(2)))
+      .mockImplementationOnce(() => {
+        now.mockReturnValue(149_000);
+        return answer(printed(records(2).reverse()));
+      })
+      .mockReturnValueOnce(answer(probe(2)))
+      .mockImplementationOnce(() => {
+        now.mockReturnValue(150_000);
+        return answer(printed(records(2)));
+      });
     try {
-      let caught: unknown;
-      try {
-        ghApi({ repository: 'wkh237/tmt', spawn, sleep: () => {} }).listReleases();
-      } catch (failure) {
-        caught = failure;
-      }
-      expect(caught).toBe(error);
-      expect(spawn).toHaveBeenCalledTimes(3);
+      expect(() => ghApi({ repository: 'wkh237/tmt', spawn }).listReleases()).toThrow(
+        'Release listing deadline exceeded.'
+      );
+      expect(spawn.mock.calls.map(([, , options]) => options.timeout)).toEqual([
+        10_000, 10_000, 1000, 1000,
+      ]);
     } finally {
-      writer.mockRestore();
+      now.mockRestore();
     }
+  });
+
+  it.each([
+    [printed([{}]), 'Invalid release listing records'],
+    [printed([{ id: 1 }, { id: 1 }]), 'Duplicate release on page 1'],
+    [middle(records(100), 3), 'Invalid release listing pagination on page 1'],
+    [middle(records(99)), 'Invalid release listing pagination on page 1'],
+  ])('refuses malformed data without probing or restarting (%#)', (first, reason) => {
+    const spawn = responses(probe(101), first);
+    const sleep = vi.fn();
+    expect(() => ghApi({ repository: 'wkh237/tmt', spawn, sleep }).listReleases()).toThrow(reason);
+    expect(sleep).not.toHaveBeenCalled();
+    expect(spawn).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [probe(101), printed(records(100))],
+    [probe(100), middle(records(100))],
+  ])('rejects a next link inconsistent with an unchanged count', (start, first) => {
+    const spawn = responses(start, first, start);
+    expect(() =>
+      ghApi({ repository: 'wkh237/tmt', spawn, sleep: () => {} }).listReleases()
+    ).toThrow('page 1 has changed or is incomplete');
+    expect(spawn).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    [probe(10_001), 'exceeds 100 pages'],
+    [
+      printed([{ id: 1 }], 'Link: <https://fixture.test?page=2>; rel="next"\r\n'),
+      'Invalid release listing pagination',
+    ],
+    [probe(1.5), 'Invalid release listing pagination'],
+    [probe(1), 'Invalid release listing count'],
+  ])('rejects an unclear or excessive page count', (start, reason) => {
+    const { spawn, seen } = runner(start);
+    expect(() => ghApi({ repository: 'wkh237/tmt', spawn }).listReleases()).toThrow(reason);
+    expect(seen).toHaveLength(1);
   });
 
   it.each(['upload', 'deleteAsset'] as const)(
@@ -908,7 +1069,7 @@ describe('ghApi', () => {
   );
 
   it('does not retry invalid release data after a successful JSON read', () => {
-    const { seen, spawn } = runner(printed([[draft('a')], {}]));
+    const { seen, spawn } = runner(printed({}));
     const sleep = vi.fn();
     expect(() => ghApi({ repository: 'wkh237/tmt', spawn, sleep }).listReleases()).toThrow(
       'A page of the release listing is no list.'
@@ -919,9 +1080,9 @@ describe('ghApi', () => {
 
   it.each([
     ['no output', '', 'The release listing is cut off.'],
-    ['a last page without its line end', '[]\n[]', 'The release listing is cut off.'],
-    ['a cut page', '[]\n[{"id":1', 'The release listing is cut off.'],
-    ['an empty line', '\n', 'Unexpected end of JSON input'],
+    ['a page without its line end', 'HTTP/2.0 200 OK\r\n\r\n[]', 'The release listing is cut off.'],
+    ['a cut page', 'HTTP/2.0 200 OK\r\n\r\n[{"id":1', 'The release listing is cut off.'],
+    ['an empty line', 'HTTP/2.0 200 OK\r\n\r\n\n', 'Unexpected end of JSON input'],
   ])('refuses %s after three attempts', (_name, stdout, reason) => {
     const { seen, spawn } = runner(stdout);
     const writer = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
@@ -1036,6 +1197,7 @@ describe('the release listing through gh', () => {
       // A draft that never got its tag, then one that points at a branch.
       release(4, 'untagged-0123456789abcdef', { draft: true, published_at: null }),
       release(5, 'tmt-ops-v0.1.0-alpha.3', { draft: true, target_commitish: 'main' }),
+      ...Array.from({ length: 95 }, (_, i) => release(100 + i, `other-${i}`)),
     ],
     [
       release(6, 'tmt-ops-v0.1.0-alpha.4', {
@@ -1059,8 +1221,9 @@ describe('the release listing through gh', () => {
         target_commitish: sha(4),
         assets: undefined,
       }),
+      ...Array.from({ length: 95 }, (_, i) => release(200 + i, `other-${100 + i}`)),
     ],
-    [],
+    [release(300, 'other-200')],
   ];
   const good = pages.map((page) => ({ body: JSON.stringify(page) }));
 
@@ -1081,11 +1244,20 @@ parentPort.on('message', ({ next, signal }) => {
 });
 const server = http.createServer((request, response) => {
   requests += 1;
-  const number = Number(new URL(request.url, 'http://loopback').searchParams.get('page') ?? 1);
-  const { status = 200, body, cut } = pages[number - 1];
+  const query = new URL(request.url, 'http://loopback').searchParams;
+  const number = Number(query.get('page') ?? 1);
   const headers = { 'content-type': 'application/json; charset=utf-8' };
+  if (query.get('per_page') === '1') {
+    const count = (pages.length - 1) * 100 + 1;
+    if (count > 1)
+      headers.link = '<http://127.0.0.1:' + server.address().port + '/releases?per_page=1&page=' + count + '>; rel="last"';
+    response.writeHead(200, headers);
+    response.end(pages[0].body === '[]' ? '[]' : '[{"id":1}]');
+    return;
+  }
+  const { status = 200, body, cut } = pages[number - 1];
   if (number < pages.length)
-    headers.link = '<http://127.0.0.1:' + server.address().port + '/releases?page=' + (number + 1) + '>; rel="next"';
+    headers.link = '<http://127.0.0.1:' + server.address().port + '/releases?per_page=100&page=' + (number + 1) + '>; rel="next"';
   if (cut) headers['content-length'] = Buffer.byteLength(body) + 1;
   response.writeHead(status, headers);
   if (cut) response.write(body, () => response.destroy());
@@ -1109,18 +1281,24 @@ server.listen(0, '127.0.0.1', () => parentPort.postMessage(server.address().port
   };
   /** Runs gh as asked, only with the endpoint on loopback and without the caller's login. */
   const run = (_command: string, args: readonly string[], options: object) => {
-    expect(args.at(-1)).toBe('repos/wkh237/tmt/releases');
-    return spawnSync('gh', [...args.slice(0, -1), `http://127.0.0.1:${port}/releases`], {
-      ...options,
-      encoding: 'utf8',
-      env: {
-        PATH: process.env.PATH,
-        HOME: root,
-        GH_CONFIG_DIR: path.join(root, 'gh'),
-        GH_TOKEN: 'fixture',
-        GH_NO_UPDATE_NOTIFIER: '1',
-      },
-    });
+    const endpoint = args.find((arg) => arg.startsWith('repos/wkh237/tmt/releases'));
+    if (!endpoint) throw new Error('Expected only a release listing');
+    const local = endpoint.replace('repos/wkh237/tmt', `http://127.0.0.1:${port}`);
+    return spawnSync(
+      'gh',
+      args.map((arg) => (arg === endpoint ? local : arg)),
+      {
+        ...options,
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH,
+          HOME: root,
+          GH_CONFIG_DIR: path.join(root, 'gh'),
+          GH_TOKEN: 'fixture',
+          GH_NO_UPDATE_NOTIFIER: '1',
+        },
+      }
+    );
   };
   /** The reader before accounts were dropped: gh joins the pages, and one parse reads them. */
   const whole = (): DraftRelease[] => {
@@ -1173,7 +1351,7 @@ server.listen(0, '127.0.0.1', () => parentPort.postMessage(server.address().port
     expect(ask()).toBe(pages.length);
     ask(good);
     const after = lean();
-    expect(ask()).toBe(pages.length);
+    expect(ask()).toBe(pages.length + 2);
     expect(before).toEqual(JSON.parse(JSON.stringify(pages.flat())));
     expect(after).toEqual(withoutAccounts(before));
     expect(JSON.stringify(after)).not.toMatch(/"(?:author|uploader)"/);
@@ -1222,7 +1400,7 @@ server.listen(0, '127.0.0.1', () => parentPort.postMessage(server.address().port
   });
 
   const page = good[1].body;
-  const refused = 'gh api --paginate --jq failed with 1: ';
+  const refused = '--include failed with 1: ';
   it.each<[string, Page, string]>([
     ['a server error', { status: 502, body: '{"message":"Bad gateway"}' }, 'gh: Bad gateway'],
     [
@@ -1240,8 +1418,8 @@ server.listen(0, '127.0.0.1', () => parentPort.postMessage(server.address().port
       expect(whole).toThrow();
       ask(captured);
       expect(lean).toThrow(refused + reason);
-      // Three attempts, and none goes past the failing page.
-      expect(ask()).toBe(3 * (captured.indexOf(failing) + 1));
+      // One count probe, preceding pages once, then only the failed page three times.
+      expect(ask()).toBe(1 + captured.indexOf(failing) + 3);
     }
   });
 
