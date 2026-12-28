@@ -1,9 +1,11 @@
 import { text } from '../src/strings.js';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
 import {
   expectLive,
   expectReconnecting,
+  freePort,
   pairedMachine,
   pairedMachines,
   revokeMachine,
@@ -462,6 +464,109 @@ test('harness: a reported survivor names its parent, process group and age', asy
   } finally {
     process.kill(stray.pid ?? 0, 'SIGKILL');
   }
+});
+
+// #9725: a program that something else on this machine started may name a world's root and is no
+// leftover of the test. Here a younger process looks for leftovers, so that this one is somebody
+// else to it; what it started itself still counts, also after the parent in between has ended.
+test('harness: only what the test started is a leftover, also when its parent has ended', async () => {
+  test.setTimeout(30_000);
+  const { alive } = await import('./harness/process.js');
+  const root = fs.mkdtempSync(`${fs.realpathSync('/tmp')}/tmt-acc-other-`);
+  const idle = ['-e', 'setInterval(() => {}, 1e6)', root];
+  const start = (env: NodeJS.ProcessEnv) =>
+    spawn(process.execPath, idle, { detached: true, stdio: 'ignore', env });
+  const ambient = { PATH: process.env.PATH };
+  const foreign = start(ambient);
+  const named = start({ ...ambient, TMPDIR: root });
+  const strays: number[] = [];
+  try {
+    // ps counts in seconds.
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    const looker = `
+      import { spawn, spawnSync } from 'node:child_process';
+      import { leftovers } from ${JSON.stringify(new URL('./harness/leftovers.ts', import.meta.url).href)};
+      const root = ${JSON.stringify(root)};
+      const idle = ${JSON.stringify(idle)};
+      const env = { PATH: process.env.PATH, TMPDIR: root };
+      const child = spawn(process.execPath, idle, { detached: true, stdio: 'ignore', env });
+      const between = "const c = require('node:child_process').spawn(process.execPath, " +
+        JSON.stringify(idle) + ", { detached: true, stdio: 'ignore' }); c.unref(); console.log(c.pid)";
+      const orphan = Number(spawnSync(process.execPath, ['-e', between], { env, encoding: 'utf8' }).stdout);
+      console.log(JSON.stringify({ child: child.pid, orphan, found: leftovers(root) }));
+      process.exit(0);
+    `;
+    const ran = spawnSync(process.execPath, ['--input-type=module', '-e', looker], {
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    expect(ran.status, ran.stderr).toBe(0);
+    const seen = JSON.parse(ran.stdout) as { child: number; orphan: number; found: string[] };
+    strays.push(seen.child, seen.orphan);
+    const pids = seen.found.map((row) => Number.parseInt(row, 10));
+    expect(alive(foreign.pid!)).toBe(true);
+    expect(pids).not.toContain(foreign.pid);
+    expect(pids).toEqual(expect.arrayContaining(strays));
+    // Linux may give a leftover to an older session manager, so there the environment counts too.
+    expect(pids.includes(named.pid!)).toBe(process.platform === 'linux');
+  } finally {
+    for (const pid of [foreign.pid!, named.pid!, ...strays])
+      if (alive(pid)) process.kill(pid, 'SIGKILL');
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// #9685: a program that ends before it is ready says how it ended and what it wrote.
+test('harness: an early exit names the exit code and the last lines, and no key of a link', async () => {
+  const { OwnedProcess } = await import('./harness/process.js');
+  const directory = fs.mkdtempSync(`${fs.realpathSync('/tmp')}/tmt-acc-exit-`);
+  const options = { cwd: directory, env: process.env, stderrPath: `${directory}/stderr` };
+  const failure = async (label: string, executable: string, args: string[]) => {
+    const owned = new OwnedProcess(label, executable, args, options);
+    const error = await owned.event(() => false).catch((reason: Error) => reason);
+    owned.signal('SIGKILL');
+    return (error as Error).message;
+  };
+  try {
+    const script = `
+      console.log('at http://127.0.0.1:1/pair?code=hidden#hidden now');
+      console.error('listen tcp: address already in use');
+      process.exitCode = 3;
+    `;
+    const message = await failure('early', process.execPath, ['-e', script]);
+    expect(message).toContain('early exited with code 3 before the expected event');
+    expect(message).toContain('stderr:\nlisten tcp: address already in use');
+    expect(message).toContain('stdout:\nat http://127.0.0.1:1/pair now');
+    expect(message).not.toContain('hidden');
+    expect(await failure('killed', '/bin/sh', ['-c', 'kill -9 $$'])).toContain(
+      'killed exited with signal SIGKILL',
+    );
+    expect(await failure('absent', `${directory}/absent`, [])).toContain('absent did not start');
+    // A program that it left behind holds its output open; the message does not wait for that one.
+    const held = await failure('held', '/bin/sh', ['-c', 'echo last >&2; sleep 6 & exit 4']);
+    expect(held).toContain('held exited with code 4');
+    expect(held).toContain('stderr:\nlast');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+// #9685: the port is taken a moment after it was found free, so the system must not hand it out.
+test('harness: a free port is none that the system gives to other programs', async () => {
+  const { createServer } = await import('node:net');
+  const own = await new Promise<number>((resolve, reject) => {
+    const server = createServer().once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as { port: number };
+      server.close(() => resolve(port));
+    });
+  });
+  const ports: number[] = [];
+  for (let count = 0; count < 50; count++) ports.push(await freePort());
+  expect(own).toBeGreaterThanOrEqual(30_000);
+  expect(Math.min(...ports)).toBeGreaterThanOrEqual(20_000);
+  expect(Math.max(...ports)).toBeLessThan(30_000);
+  expect(new Set(ports).size).toBe(50);
 });
 
 // #2520: a world is an agent run on a private PATH, so no command may reach the host browser.
