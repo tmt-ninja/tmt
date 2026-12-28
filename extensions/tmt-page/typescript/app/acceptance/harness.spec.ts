@@ -569,6 +569,68 @@ test('harness: a free port is none that the system gives to other programs', asy
   expect(new Set(ports).size).toBe(50);
 });
 
+// #9759: GitHub refuses a release file for a short while. The download waits and asks again; a
+// refusal of another kind, a file that is not there and other bytes than the pinned ones still fail.
+test('harness: a published program is asked for again only after a rate limit, and must be the pinned file', async () => {
+  const { publishedProgram } = await import('./harness/published.js');
+  const root = fs.mkdtempSync(`${fs.realpathSync('/tmp')}/tmt-acc-published-`);
+  // A curl that plays one answer per call, and a sleep that only notes its seconds.
+  fs.writeFileSync(
+    `${root}/curl`,
+    `#!/bin/sh
+while [ "$#" -gt 1 ]; do
+  case $1 in --output) out=$2; shift ;; --dump-header) head=$2; shift ;; esac
+  shift
+done
+echo "$1" >> '${root}/asked'
+answer=$(sed -n "$(wc -l < '${root}/asked' | tr -d ' ')p" '${root}/answers')
+echo 'some bytes' > "$out"
+case $answer in
+  limited) echo 'x-ratelimit-remaining: 0' > "$head"; printf 403; exit 22 ;;
+  200) printf 200 ;;
+  *) printf '%s' "$answer"; exit 22 ;;
+esac
+`,
+    { mode: 0o700 },
+  );
+  fs.writeFileSync(`${root}/sleep`, `#!/bin/sh\necho "$1" >> '${root}/slept'\n`, { mode: 0o700 });
+  const lines = (name: string) =>
+    fs.existsSync(`${root}/${name}`)
+      ? fs.readFileSync(`${root}/${name}`, 'utf8').trim().split('\n')
+      : [];
+  const ask = async (...answers: string[]) => {
+    for (const name of ['asked', 'slept']) fs.rmSync(`${root}/${name}`, { force: true });
+    fs.writeFileSync(`${root}/answers`, `${answers.join('\n')}\n`);
+    const reason = await publishedProgram('tmt-remote', `${root}/out`).then(
+      () => 'taken',
+      (error: Error) => error.message,
+    );
+    return { reason, asked: lines('asked').length, slept: lines('slept') };
+  };
+  const ambient = process.env.PATH;
+  process.env.PATH = `${root}:${ambient}`;
+  // The run's log must not say that GitHub refused, as here nobody asked it.
+  const said: string[] = [];
+  const warn = console.warn;
+  console.warn = (line: string) => said.push(line);
+  try {
+    const limited = await ask('limited', 'limited', '200');
+    expect(limited).toMatchObject({ asked: 3, slept: ['15', '30'] });
+    expect(limited.reason).toContain('is not the published file');
+    expect(said.join()).toMatch(/HTTP 403 from \S+; retrying in 30 s\./);
+    const denied = await ask('403');
+    expect(denied).toMatchObject({ asked: 1, slept: [] });
+    expect(denied.reason).toContain('HTTP 403 from https://github.com/tmt-ninja/tmt/releases/');
+    const missing = await ask('404', '404', '404', '404');
+    expect(missing).toMatchObject({ asked: 4, slept: ['5', '5', '5'] });
+    expect(missing.reason).toContain('HTTP 404 from');
+  } finally {
+    console.warn = warn;
+    process.env.PATH = ambient;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // #2520: a world is an agent run on a private PATH, so no command may reach the host browser.
 // `colab open` and `page create` without --no-open/--json are the paths that once did.
 test('harness: colab open and page create never invoke a browser opener in a world', async () => {
