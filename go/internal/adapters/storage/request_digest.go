@@ -48,6 +48,7 @@ func insertRequestDeliveryPolicy(r records, id core.RequestID, p core.RequestDel
 }
 
 type digestHoldAdmission struct {
+	question                         bool
 	until                            uint64
 	receiving                        core.OrchReceivingMode
 	contextTokens, contextObservedAt *uint64
@@ -63,6 +64,16 @@ func incomingDigestHold(r records, in core.PrepareRequest, cal digestCalendar, n
 	if err != nil || identity == nil {
 		return nil, err
 	}
+	recipient, err := digestRecipientEvidence(r, identity.ID)
+	if err != nil {
+		return nil, err
+	}
+	if p.Mode != core.RequestDeliveryPassthrough && recipient.memberQuestion() {
+		hold := digestArrival(recipient, now)
+		hold.question = true
+		hold.until = now
+		return &hold, nil
+	}
 	legacy, err := digestPolicy(r, identity.ID)
 	if err != nil || legacy == nil || legacy.UntilMs <= now {
 		return nil, err
@@ -77,9 +88,8 @@ func incomingDigestHold(r records, in core.PrepareRequest, cal digestCalendar, n
 			return nil, err
 		}
 	}
-	recipient, err := digestRecipientEvidence(r, identity.ID)
-	if err != nil || !recipient.canReportIdle() {
-		return nil, err
+	if !recipient.canReportIdle() {
+		return nil, nil
 	}
 	// The policy's tick owns the deadline. Low uses its own wait even in
 	// direct mode or from the owner.
@@ -146,6 +156,13 @@ func holdOriginatorHint(r records, identity core.Identity, attempt core.RequestA
 	if err != nil || held {
 		return held, err
 	}
+	recipient, err := digestRecipientEvidence(r, identity.ID)
+	if err != nil {
+		return false, err
+	}
+	if !quiet && recipient.memberQuestion() {
+		return holdDueItem(r, identity.ID, attempt.RequestID, label, source, false, cal, now)
+	}
 	if actor != nil {
 		person, err := digestIsUser(r, *actor)
 		if err != nil || person && !quiet {
@@ -157,10 +174,6 @@ func holdOriginatorHint(r records, identity core.Identity, attempt core.RequestA
 		if err != nil || policy == nil || now >= policy.UntilMs || matchesIdentity(attempt.Recipient, policy.OwnerID) {
 			return false, err
 		}
-	}
-	recipient, err := digestRecipientEvidence(r, identity.ID)
-	if err != nil {
-		return false, err
 	}
 	if err := insertDigestItem(r, identity.ID, attempt.RequestID, label, source, digestArrival(recipient, now), now); err != nil {
 		return false, err
@@ -182,6 +195,9 @@ func holdOriginatorHint(r records, identity core.Identity, attempt core.RequestA
 func recordIncomingDigestHold(r records, in core.PrepareRequest, hold digestHoldAdmission, now uint64) error {
 	if err := insertDigestItem(r, *in.Recipient, in.RequestID, in.DeliveryPolicy.Kind, core.DigestSourceIncoming, hold, now); err != nil {
 		return err
+	}
+	if hold.question {
+		return markDigestDue(r, *in.Recipient, in.RequestID, core.DigestSourceIncoming)
 	}
 	if in.DeliveryPolicy.Priority == "low" {
 		return nil
@@ -215,6 +231,7 @@ type digestRecipientState struct {
 }
 
 type digestRecipient struct {
+	runnerWaiting     bool
 	binding           *core.Binding
 	driver            *core.DriverName
 	rememberedDriver  *core.DriverName
@@ -231,6 +248,13 @@ func digestRecipientEvidence(r records, id core.IdentityID) (digestRecipient, er
 	recipient.binding, err = r.Bindings().FindByIdentity(id)
 	if err != nil {
 		return recipient, err
+	}
+	if b := recipient.binding; b != nil && b.Server.Host == core.BuiltinHost && b.Session.Runtime != nil {
+		err = r.one(`SELECT EXISTS(SELECT 1 FROM identity_metadata WHERE identity_id=?1 AND key=?2 AND value='waiting')
+ AND EXISTS(SELECT 1 FROM identity_metadata WHERE identity_id=?1 AND key=?3 AND value='true')`, id, core.MemberQuestionKey, core.MemberHeadlessKey).Scan(&recipient.runnerWaiting)
+		if err != nil {
+			return recipient, err
+		}
 	}
 	err = r.one(`SELECT COALESCE(p.remembered_harness,p.preferred_harness,
 		(SELECT driver FROM launch_observations l JOIN bindings b ON b.id=l.binding_id

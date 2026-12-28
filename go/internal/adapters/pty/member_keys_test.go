@@ -22,7 +22,7 @@ func TestMemberKeysStopOnceAShellIsInFront(t *testing.T) {
 	root, client, identity, binding := publishPrivateJobBinding(t, address)
 	sendMemberFrame(t, client, ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientInput, Data: []byte("go\r")})
 	waitMemberOutput(t, client, "ready")
-	typing, err := openMemberInput(t.Context(), root, identity, binding, false)
+	typing, err := openMemberInput(t.Context(), root, identity, binding)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -119,6 +119,10 @@ func (s *RequestService) AdvisoryWakeEligible(ctx context.Context, proof core.Ad
 }
 
 func (s *RequestService) SettleAdvisoryWake(ctx context.Context, proof core.AdvisoryWakeProof, state core.WakeState) error {
+	held := state == core.WakeQuestion
+	if held {
+		state = core.WakeUnavailable
+	}
 	if !state.IsSettlement() {
 		return requestState()
 	}
@@ -130,7 +134,17 @@ func (s *RequestService) SettleAdvisoryWake(ctx context.Context, proof core.Advi
 	// Losing the settlement or the invocation cannot grant another host wake.
 	delete(s.advisoryWakes, proof.Generation)
 	return s.transact(ctx, false, func(r records, now uint64) error {
-		return settleAdvisoryWakeRows(r, proof, state, now)
+		if err := settleAdvisoryWakeRows(r, proof, state, now); err != nil {
+			return err
+		}
+		if held {
+			policy, err := deliveryPolicy(r, proof.RequestID)
+			if err != nil {
+				return err
+			}
+			return queueQuestion(r, proof.RecipientID, proof.RequestID, core.DigestKind(policy.kind), core.DigestSourceIncoming, now)
+		}
+		return nil
 	})
 }
 

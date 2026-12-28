@@ -85,6 +85,9 @@ func (app application) sendNowAs(ctx context.Context, root home.Root, caller cor
 	if err != nil {
 		return sendNowFailure(err)
 	}
+	if claim.MemberQuestion {
+		return sendNowUntyped(id, "DELIVERY_AWAITING_APPROVAL")
+	}
 	if !claim.Claimed {
 		// Native reports every lost claim race as already/sent.
 		return sendNowReport{Status: "already", RequestID: id, State: "sent"}
@@ -94,6 +97,7 @@ func (app application) sendNowAs(ctx context.Context, root home.Root, caller cor
 	}
 	proof := core.ReleasedWakeProof{RequestID: id, RecipientID: query.RecipientID, Generation: *claim.Generation}
 	outcome := core.WakeUnavailable
+
 	keepClaim := false
 	defer func() {
 		if keepClaim {
@@ -204,6 +208,7 @@ func (app application) sendNowAs(ctx context.Context, root home.Root, caller cor
 		// Native send-now passes urgent and the reserved deadline.
 		piRequest = &channel.PiRequest{Attempt: string(attempt.AttemptID), Urgent: true, DeadlineMs: window}
 	}
+	sendCtx = delivery.ForMember(sendCtx, app.store, recipient.ID)
 	delivered, handled, err := app.sendNowChannel(sendCtx, root, runner, target, frame, piRequest)
 	if !handled {
 		switch binding.Server.Host {
@@ -222,6 +227,10 @@ func (app application) sendNowAs(ctx context.Context, root home.Root, caller cor
 		default:
 			delivered, err = sendNowExternalInput(sendCtx, root, runner, *recipient, *binding, delivery.PaneInputText(frame), delay, false)
 		}
+	}
+	if errors.Is(err, delivery.ErrMemberQuestion) && delivered == ports.DeliveryNotStarted {
+		outcome = core.WakeQuestion
+		return sendNowUntyped(id, "DELIVERY_AWAITING_APPROVAL")
 	}
 	report, outcome = sendNowDeliveryResult(id, delivered, err)
 	if delivered == ports.DeliveryNotStarted && errors.Is(err, runtime.ErrShellInFront) {
@@ -353,6 +362,8 @@ func (channelRefusal) Is(target error) bool { return target == delivery.ErrChann
 
 func sendNowChannelOutcome(result channel.SendResult) (ports.DeliveryOutcome, bool, error) {
 	switch result.Outcome {
+	case channel.SendQuestion:
+		return ports.DeliveryNotStarted, true, delivery.ErrMemberQuestion
 	case channel.SendQueued:
 		return ports.DeliveryDelivered, true, nil
 	case channel.SendUnsupported:

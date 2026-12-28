@@ -2374,9 +2374,10 @@ without loading its thread.
 `dispatch.create.mode` is `request` (default) or `passthrough`; anything else is
 `API_INPUT_INVALID`. A passthrough is the [typed message](request-response-v1.md#passthrough)
 of `tmt talk --passthrough`: one recipient, `kind: request`, no `origin: automation`
-and no room, or the input is `API_INPUT_INVALID`. The envelope `identity` must carry the
-`user` mark. The mode is part of the intent, so replaying an operation id in the other
-mode conflicts while an absent mode keeps every earlier digest. Two refusals are
+and no room, or the input is `API_INPUT_INVALID`. Core must recognise the caller as a person and
+the envelope `identity` must carry the `user` mark. The mode is part of the intent, so replaying
+an operation id in the other mode conflicts while an absent mode keeps every earlier
+digest. Two refusals are
 returned before anything is stored, with the command's codes: `PASSTHROUGH_NOT_ALLOWED`
 (the sender is not a person) and `PASSTHROUGH_UNAVAILABLE` (the recipient cannot take
 typed input; the message names why). A replay returns the stored receipt without that

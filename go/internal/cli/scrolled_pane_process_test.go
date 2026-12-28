@@ -4,11 +4,13 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 // While somebody scrolls in a tmux pane, tmux takes Enter for itself. A message
@@ -123,4 +125,94 @@ func TestStopOfAMemberInAScrolledPane(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestMessageWaitsWhileMemberHasAnOpenQuestion(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("managed launches unavailable in trial")
+	}
+	claudeCase(t, func(c *claudeWorld) {
+		t := c.t
+		const name, sender = "TurnMember", "TurnSender"
+		s := c.turn(name, false, true, true)
+		defer c.clean()
+		defer s.quit()
+		c.jsonCommand("identity", "create", sender)
+		s.hook(map[string]any{"session_id": s.session, "hook_event_name": "Notification", "notification_type": "permission_prompt", "transcript_path": s.transcript})
+		refused := c.run("talk", name, "sender text", "--passthrough", "--identity", sender, "--json")
+		if refused.ExitCode != 1 || field(jsonObject(t, string(refused.Stdout)), "error.code") != "PASSTHROUGH_NOT_ALLOWED" {
+			t.Fatal(string(refused.Stdout))
+		}
+		var first string
+		messages := [][]string{{"normal item", "--detach"}, {"urgent item", "--urgent", "--detach"}, {"waiting item", "--timeout", "2"}, {"plain item", "--no-reply"}, {"brief item", "--kind", "fyi"}}
+		for _, args := range messages {
+			sent := c.jsonCommand(append([]string{"talk", name, "--identity", sender}, args...)...)
+			requireSubset(t, sent, map[string]any{"status": "queued", "notification": "held", "waitingFor": "member_question"})
+			if first == "" {
+				first = sent["requestId"].(string)
+			}
+		}
+		now := c.run("send-now", first, "--identity", sender, "--json")
+		if now.ExitCode != 1 || field(jsonObject(t, string(now.Stdout)), "error.code") != "DELIVERY_AWAITING_APPROVAL" {
+			t.Fatal(string(now.Stdout))
+		}
+		c.jsonCommand("check", name)
+		s.none("paste")
+		s.emit("PostToolUse", "")
+		s.stop()
+		c.jsonCommand("check", name)
+		var lines []string
+		waitWithin(t, 5*time.Second, "one wake", func() bool {
+			lines = s.texts("paste", "line")
+			return len(lines) >= 2 && lines[len(lines)-1] == ""
+		})
+		if len(lines) != 2 {
+			t.Fatal(lines)
+		}
+		context := field(jsonObject(t, s.emit("UserPromptSubmit", lines[0])), "hookSpecificOutput.additionalContext").(string)
+		for _, args := range messages {
+			if strings.Count(context, args[0]) != 1 {
+				t.Fatal(context)
+			}
+		}
+		c.jsonCommand("check", name)
+		if got := s.texts("paste", "line"); len(got) != 2 {
+			t.Fatal(got)
+		}
+	})
+}
+
+func TestPersonCanAnswerAMemberQuestion(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("managed launches unavailable in trial")
+	}
+	claudeCase(t, func(c *claudeWorld) {
+		const name = "AnswerMember"
+		s := c.turn(name, false, true, true)
+		defer c.clean()
+		defer s.quit()
+		c.jsonCommand("identity", "create", "Person")
+		// RecordUser creates the private world's config from scratch.
+		if err := os.Rename(c.config, c.config+".before"); err != nil {
+			c.t.Fatal(err)
+		}
+		storagetest.RecordUser(c.t, c.root, "Person")
+		s.hook(map[string]any{"session_id": s.session, "hook_event_name": "Notification", "notification_type": "permission_prompt", "transcript_path": s.transcript})
+		args := []string{"talk", name, "my answer", "--passthrough", "--identity", "Person", "--json"}
+		denied := c.run(args...)
+		if denied.ExitCode != 1 || field(jsonObject(c.t, string(denied.Stdout)), "error.code") != "PASSTHROUGH_NOT_ALLOWED" {
+			c.t.Fatal(string(denied.Stdout))
+		}
+		s.none("paste")
+		delete(c.env, "TMT_AGENT")
+		code, got, stderr := c.realCLIPane(c.cliProcessWorld, c.server, "t", nil, args...).run()
+		if code != 0 {
+			c.t.Fatal(got, stderr)
+		}
+		requireSubset(c.t, got, map[string]any{"mode": "passthrough", "status": "sent"})
+		waitWithin(c.t, 5*time.Second, "the person's own words", func() bool { return len(s.texts("paste", "line")) >= 2 })
+		if lines := s.texts("paste", "line"); len(lines) != 2 || lines[0] != "my answer" || lines[1] != "" {
+			c.t.Fatal(lines)
+		}
+	})
 }

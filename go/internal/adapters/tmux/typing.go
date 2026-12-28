@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -53,7 +55,7 @@ func (c Client) typist(ctx context.Context, pane ports.PaneRef, asWritten bool) 
 
 // NotTyped reports an error that means that this command typed nothing.
 func NotTyped(err error) bool {
-	return errors.Is(err, ErrPaneInMode) || errors.Is(err, runtime.ErrShellInFront) || errors.Is(err, runtime.ErrFrontUnknown)
+	return errors.Is(err, delivery.ErrMemberQuestion) || errors.Is(err, ErrPaneInMode) || errors.Is(err, runtime.ErrShellInFront) || errors.Is(err, runtime.ErrFrontUnknown)
 }
 
 // typeInto runs one command that types into the pane, unless a shell is in
@@ -64,6 +66,9 @@ func (c typist) typeInto(ctx context.Context, command ...string) error {
 	words := make([]string, len(command))
 	for i, word := range command {
 		words[i] = "'" + typedWord.Replace(word) + "'"
+	}
+	if err := channel.CheckMember(ctx, func() (string, error) { return c.VisibleScreen(ctx, c.pane) }); err != nil {
+		return err
 	}
 	if !c.asWritten {
 		if err := runtime.RefuseShell(ctx, c.pid); err != nil {

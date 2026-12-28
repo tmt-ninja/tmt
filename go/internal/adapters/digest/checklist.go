@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -473,6 +474,7 @@ func renderPointer(id core.IdentityID, item core.DigestItem, capture core.Reques
 // DeliverChecklist spends a fresh checklist claim once and settles from the
 // transport outcome, including when the transport could not verify delivery.
 func DeliverChecklist(ctx context.Context, store ports.DigestStore, input ClaimInput, send SendIdle) (*ports.DeliveryOutcome, error) {
+	ctx = delivery.ForMember(ctx, store, input.IdentityID)
 	claim, err := ClaimChecklist(ctx, store, input)
 	if err != nil || claim == nil {
 		return nil, err
@@ -494,6 +496,7 @@ func deliverWakeLine(ctx context.Context, store ports.DigestStore, claim *Claime
 // DeliverIdleChecklist starts a reply capture after the fresh launch
 // proof and before the host sees any of the exact rendered checklist.
 func DeliverIdleChecklist(ctx context.Context, store ports.DigestStore, input ClaimInput, target *PreparedDelivery) (*ports.DeliveryOutcome, error) {
+	ctx = delivery.ForMember(ctx, store, input.IdentityID)
 	input.Launch = &target.Launch
 	// The runner delivers the checklist itself, even without a prompt
 	// hook. Keep the same capture and final launch proof as a full paste.

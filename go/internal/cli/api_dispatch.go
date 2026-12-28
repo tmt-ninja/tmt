@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"time"
 
@@ -145,6 +146,9 @@ func (app application) wakeAPICaptured(ctx context.Context, root home.Root, serv
 	if err := service.SettleReleasedWake(clean, core.ReleasedWakeSettlement{Proof: proof, Outcome: state}); err != nil {
 		return core.WakeClaimed
 	}
+	if state == core.WakeQuestion {
+		return core.WakeUnavailable
+	}
 	return state
 }
 
@@ -210,11 +214,17 @@ func (app application) deliverAPIWakeChecked(ctx context.Context, root home.Root
 		return core.WakeUnavailable, nil
 	}
 	target := delivery.PasteTarget{Pane: pane, Binding: binding, Identity: *recipient}
+	if !passthrough {
+		ctx = delivery.ForMember(ctx, app.store, recipient.ID)
+	}
 	var outcome ports.DeliveryOutcome
 	if binding.Server.Host == "tmux" {
 		plan := talkPlan{root: root, pasteDelay: delay, passthrough: passthrough}
 		report := talkReport{RequestID: item.RequestID, Pane: pane.PaneID, Target: string(recipient.Name)}
 		outcome, _ = app.sendTalkFrame(ctx, plan, target, &report, text, time.Now().Add(8*time.Second+delay))
+		if outcome == ports.DeliveryNotStarted && report.WaitingFor == "member_question" {
+			return core.WakeQuestion, nil
+		}
 	} else {
 		var handled bool
 		outcome, handled, err = app.sendNowChannel(ctx, root, runner, target, text, nil)
@@ -229,6 +239,8 @@ func (app application) deliverAPIWakeChecked(ctx context.Context, root home.Root
 	switch {
 	case outcome == ports.DeliveryDelivered && err == nil:
 		return core.WakeSent, nil
+	case outcome == ports.DeliveryNotStarted && errors.Is(err, delivery.ErrMemberQuestion):
+		return core.WakeQuestion, nil
 	case outcome == ports.DeliveryNotStarted:
 		return core.WakeUnavailable, nil
 	default:

@@ -129,6 +129,7 @@ type PrepareRequest struct {
 }
 
 type PreparedRequest struct {
+	MemberQuestion    bool
 	Priority          string
 	RequestID         RequestID
 	AttemptID         AttemptID

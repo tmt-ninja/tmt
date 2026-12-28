@@ -26,6 +26,7 @@ type DigestClaimStore interface {
 // DigestStore owns canonical checklist reads and transaction-scoped admission.
 // Host readiness, rendering and delivery belong to callers.
 type DigestStore interface {
+	MemberQuestions
 	DigestPromptHandoffStore
 	ReadPolicies(context.Context, core.DigestIdentityQuery) ([]core.DigestPolicyView, error)
 	WritePolicy(context.Context, core.DigestPolicyWrite) (core.DigestPolicyView, error)

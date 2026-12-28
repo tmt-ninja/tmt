@@ -37,6 +37,9 @@ func PromptExternal(ctx context.Context, root home.Root, runner ports.Process, i
 	if !driver.supports(driverprotocol.OpPrompt) {
 		return ports.DeliveryNotStarted, ErrExternalPromptUnsupported
 	}
+	if err := driver.checkInput(ctx, binding.Server.Socket, binding.PaneID); err != nil {
+		return ports.DeliveryNotStarted, err
+	}
 	if err := runtime.RefuseShell(ctx, binding.PanePID); !asWritten && err != nil {
 		return ports.DeliveryNotStarted, err
 	}
@@ -136,6 +139,9 @@ func shellCheck(ctx context.Context, panePID uint64, asWritten bool) func() erro
 func (d *externalDriver) inputStaged(ctx context.Context, socket, paneID, text string, beforeSubmit time.Duration,
 	beforeText, beforeEnter func() error,
 ) (ports.DeliveryOutcome, error) {
+	if err := d.checkInput(ctx, socket, paneID); err != nil {
+		return ports.DeliveryNotStarted, err
+	}
 	if err := beforeText(); err != nil {
 		return ports.DeliveryNotStarted, err
 	}
@@ -161,6 +167,9 @@ func (d *externalDriver) inputStaged(ctx context.Context, socket, paneID, text s
 		if err := beforeEnter(); err != nil {
 			return ports.DeliveryUncertain, delivery.AtStage(delivery.StageSubmit, err)
 		}
+	}
+	if err := d.checkInput(ctx, socket, paneID); err != nil {
+		return ports.DeliveryUncertain, err
 	}
 	if err := beforeText(); err != nil {
 		return ports.DeliveryUncertain, delivery.AtStage(delivery.StageSubmit, err)
@@ -227,4 +236,14 @@ func (d *externalDriver) deliver(ctx context.Context, op driverprotocol.Op, requ
 
 func driverInputDidNotStart(err error) bool {
 	return errors.Is(err, ErrDriverUnavailable) || errors.Is(err, errDriverCallNotStarted) || errors.Is(err, process.ErrChildNotStarted)
+}
+
+func (d *externalDriver) checkInput(ctx context.Context, socket, paneID string) error {
+	return channel.CheckMember(ctx, func() (string, error) {
+		if !d.supports(driverprotocol.OpCapture) {
+			return "", nil
+		}
+		reply, err := callExternalDriver[driverprotocol.CaptureRequest, driverprotocol.CaptureResponse](ctx, d, driverprotocol.CaptureRequest{Socket: socket, PaneID: paneID})
+		return reply.Text, err
+	})
 }

@@ -30,6 +30,9 @@ func (app application) talkPassthrough(ctx context.Context, plan talkPlan, recip
 		return passthroughRefusal(report, "PASSTHROUGH_NOT_ALLOWED",
 			"Passthrough types a person's own message into a pane, and the sender is not marked as a person. Nothing was sent.", "")
 	}
+	if !app.caller.isPerson(ctx) {
+		return passthroughRefusal(report, "PASSTHROUGH_NOT_ALLOWED", "Only a person can type a message directly. Nothing was sent.", "Send a request without --passthrough.")
+	}
 	if !live {
 		return passthroughRefusal(report, "PASSTHROUGH_UNAVAILABLE",
 			fmt.Sprintf("%s has no live pane to type into. Nothing was sent.", plan.target),

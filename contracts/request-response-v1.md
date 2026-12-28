@@ -511,11 +511,15 @@ request or receipt rewrite is made if the runtime ends before input. Confirmed
 full delivery settles recipient attention only, so it does not inflate incoming
 X/listen/context counts. An advisory extension wake does not settle that attention.
 Unavailable or uncertain delivery remains queued; uncertainty still returns
-`DELIVERY_UNCERTAIN`, not permission to resend. A recipient whose host reports
-its agent as waiting on its user (an approval or a question) refuses the
-prompt: `talk` returns `DELIVERY_AWAITING_APPROVAL` (exit 1), nothing reached
-the pane, the request stays queued, and nothing types around the agent. A
-recipient whose active binding runs a plain program rather than an agent
+`DELIVERY_UNCERTAIN`, not permission to resend. A message waits while its member has an open
+question. When Core recognises the question before typing, `talk` returns
+`status:"queued"`, `notification:"held"` and `waitingFor:"member_question"` (exit 0).
+The sender need not resend. The message follows once at the next delivery opportunity
+after the answer. [Send now](#send-now) refuses with `DELIVERY_AWAITING_APPROVAL`.
+If a question appears after a possible paste, Core withholds Enter and reports
+`DELIVERY_UNCERTAIN` without replaying the text. A separate refusal from the host's
+prompt operation returns `DELIVERY_AWAITING_APPROVAL` (exit 1) and leaves the request
+queued. A recipient whose active binding runs a plain program rather than an agent
 (`plainProgram`, [identity status](identity-status-v1.md#plain-program)) refuses
 before anything is stored: `talk` returns `RECIPIENT_NOT_AGENT` (exit 1), no
 request is created and nothing is pasted. If the binding becomes a plain program
@@ -725,10 +729,10 @@ result.
 recipient's live pane exactly as written and returns at once (`mode: "passthrough"` in
 the JSON report). The text is not a request to the agent: no preamble, reply command,
 receipt or context tag surrounds it, and the only change is the protective `!` to `！`
-conversion every pane delivery applies. Core enforces two rules before anything is
-stored: the sender must carry the reserved `user` metadata mark (`PASSTHROUGH_NOT_ALLOWED`
-otherwise), and the recipient must be an identity with a live pane (`PASSTHROUGH_UNAVAILABLE`;
-a person's request mode still reaches an identity without one). `--timeout`, `--room`
+conversion every pane delivery applies. Core must recognise the caller as a person and the
+sender must carry the reserved `user` metadata mark. Otherwise Core returns
+`PASSTHROUGH_NOT_ALLOWED` before storing anything. The recipient must have a live
+pane or Core returns `PASSTHROUGH_UNAVAILABLE` before storing anything. `--timeout`, `--room`
 and `--no-preamble` are refused with the flag. `dispatch.create` with `mode: "passthrough"`
 applies the same two rules and codes ([API](extension-api.md#passthrough-dispatch)).
 
@@ -737,11 +741,11 @@ is not in the recipient's inbox, incoming list, `whoami --context` count or Dige
 checklist; it is never an open request that `tmt answer` or `tmt reply` could settle, and
 it needs no wake line because the text itself is the delivery. A reply is refused
 (`RESPONSE_NOT_REQUIRED`) and its final reads `not_required`. The sender's exchanges,
-request history and `requests.show` list it with `mode: "passthrough"`. Digest never holds
-it (a person's messages are never held) and every delivery guard still applies: an agent
-that is waiting on its user refuses with `DELIVERY_AWAITING_APPROVAL`, a scrolled tmux pane
-with `PANE_IN_MODE`, a shell where its agent was with `MEMBER_ENDED` or `RECIPIENT_NOT_AGENT`,
-and nothing is typed.
+request history and `requests.show` list it with `mode: "passthrough"`. A person can type their own
+answer while a question is open. Digest never holds this text. The host can still
+refuse a prompt with `DELIVERY_AWAITING_APPROVAL`. A scrolled tmux pane refuses
+with `PANE_IN_MODE` and a shell where the agent was with `MEMBER_ENDED` or
+`RECIPIENT_NOT_AGENT`.
 
 The typed text is also the person's answer. When Core settles the delivery as sent (the
 same step that marks the wake `sent`), it stores the original text, before the `!`

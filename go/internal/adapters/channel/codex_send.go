@@ -120,6 +120,9 @@ func SendCodex(ctx context.Context, runner ports.Process, in CodexDelivery) Send
 	if preparation.Err() != nil {
 		return denied(ChannelNotReady)
 	}
+	if refused, ok := checkSend(ctx); !ok {
+		return refused
+	}
 	switch client.queue(ctx, request, time.Now().Add(codexStageBudget)).outcome {
 	case codexQueueAccepted:
 		return SendResult{Outcome: SendQueued}

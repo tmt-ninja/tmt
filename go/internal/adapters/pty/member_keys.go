@@ -23,11 +23,14 @@ var memberKeys = map[string]string{"Up": "\x1b[A", "Down": "\x1b[B", "Tab": "\t"
 // attached to it would. It never resizes the terminal. runtime.ErrShellInFront
 // means that no key was typed.
 func SendMemberKeys(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, keys []ports.KeyStep) error {
-	client, err := openMemberInput(ctx, root, identity, binding, false)
+	client, err := openMemberInput(ctx, root, identity, binding)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
+	if err := runtime.RefuseShell(ctx, binding.PanePID); err != nil {
+		return err
+	}
 	if headless, err := client.headless(ctx); err != nil {
 		return err
 	} else if headless {

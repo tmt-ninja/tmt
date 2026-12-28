@@ -29,6 +29,8 @@ func withAdvisoryWakeClaim(ctx context.Context, waker ports.AdvisoryWaker, item 
 		defer cancel()
 		if err := waker.SettleAdvisoryWake(clean, proof, state); err != nil {
 			state = core.WakeClaimed
+		} else if state == core.WakeQuestion {
+			state = core.WakeUnavailable
 		}
 	}()
 	if proof.RequestID != item.RequestID || proof.RecipientID != item.RecipientID {

@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -371,5 +373,49 @@ func TestDeliverUsesNativeEnterAndFencesOtherKeys(t *testing.T) {
 	if outcome != ports.DeliveryDelivered || err != nil ||
 		!slices.EqualFunc(calls, want, slices.Equal[[]string]) {
 		t.Fatalf("delivery = %v, %v\n calls %q\n want %q", outcome, err, calls, want)
+	}
+}
+
+type turnQuestion struct{ reads, openAt int }
+
+func (q *turnQuestion) MemberQuestion(context.Context, core.IdentityID) (bool, core.DriverName, error) {
+	q.reads++
+	return q.reads >= q.openAt, core.DriverCodex, nil
+}
+
+func TestMemberQuestionAtEachInputStep(t *testing.T) {
+	for _, literal := range []bool{false, true} {
+		for _, at := range []int{1, 2, 3} {
+			q := &turnQuestion{openAt: at}
+			if literal {
+				q.openAt = 4
+			}
+			var writes int
+			var screens int
+			c := Client{Path: "/unit/tmux", Process: runFunc(func(_ context.Context, s ports.ProcessSpec) (ports.Bounded, error) {
+				args := typedArgs(t, s.Args)
+				switch args[3] {
+				case "capture-pane":
+					screens++
+					if literal && screens == at {
+						return ports.Bounded{Stdout: []byte(" Would you like to run the following command?")}, nil
+					}
+					return ports.Bounded{Stdout: []byte("unknown screen")}, nil
+				case "set-buffer":
+					if literal {
+						return ports.Bounded{}, errors.New("no buffer")
+					}
+				case "paste-buffer", "send-keys":
+					writes++
+				}
+				return ports.Bounded{}, nil
+			})}
+			ctx := delivery.ForMember(t.Context(), q, "member")
+			got, err := c.Deliver(ctx, ports.PaneRef{Server: "/tmp/unit-only-socket", PaneID: "%42"}, ports.DeliveryInput{AsWritten: true, Text: "one"})
+			want := []ports.DeliveryOutcome{ports.DeliveryNotStarted, ports.DeliveryUncertain, ports.DeliveryDelivered}[at-1]
+			if got != want || screens != min(at, 2) || writes != at-1 || errors.Is(err, delivery.ErrMemberQuestion) != (at < 3) {
+				t.Fatalf("literal=%v open=%d: %v %v writes=%d", literal, at, got, err, writes)
+			}
+		}
 	}
 }

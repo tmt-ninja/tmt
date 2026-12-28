@@ -369,7 +369,7 @@ func (app application) flushReplyNoticeBatch(ctx context.Context, root home.Root
 		if err := batches.SettleReplyNoticeFrame(ctx, batch.ID, worker, frame.RequestID, channelNoticeState(outcome)); err != nil {
 			return err
 		}
-		if outcome != channel.SendQueued && outcome != channel.SendUnacknowledged {
+		if outcome != channel.SendQueued && outcome != channel.SendUnacknowledged && outcome != channel.SendQuestion {
 			break
 		}
 	}

@@ -320,6 +320,12 @@ func (r talkReport) ExitStatus() int            { return 0 }
 func (r talkReport) Human(w io.Writer) error {
 	target := r.Target
 	term := outputTerminal(w)
+	if r.WaitingFor == "member_question" {
+		if _, err := fmt.Fprintf(w, "Queued %s. %s is waiting for a person to answer a question. The message will follow automatically. Do not send it again.\n", r.RequestID, clistyle.Escape(target)); err != nil {
+			return err
+		}
+		return r.humanClosing(w, term)
+	}
 	if r.WaitingFor == "pane_in_mode" {
 		if _, err := fmt.Fprintf(w, "Queued %s: somebody is scrolling in the tmux pane of %s, so nothing was typed. It goes out by itself after they leave copy mode; do not send it again.\n",
 			r.RequestID, clistyle.Escape(target)); err != nil {
@@ -837,6 +843,9 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 		report.Suggestion = "A person or a lead releases it with '" + flavor.Binary + " orch talks resume <sender> " + plan.target + "'; '" + flavor.Binary + " orch talks' lists held pairs."
 		return report
 	}
+	if prepared.MemberQuestion {
+		return report.heldByQuestion(recipient.ID)
+	}
 	if prepared.DigestUntilMs != nil {
 		return report.heldByDigest(*prepared.DigestUntilMs, recipient.ID, uint64(wallClock{}.NowMs()))
 	}
@@ -1147,4 +1156,11 @@ func (app application) recheckHandoff(ctx context.Context, plan talkPlan, recipi
 		return bindingFailure("IDENTITY_CONFLICT", "The handoff attachment changed or its time budget ended; nothing was sent.", 5)
 	}
 	return nil
+}
+
+func (r talkReport) heldByQuestion(id core.IdentityID) talkReport {
+	r.Pane, r.Status, r.RecipientIdentityID = "", "queued", id
+	r.Notification, r.WaitingFor = "held", "member_question"
+	r.Suggestion = "The member is waiting for a person to answer a question. Do not send the message again."
+	return r
 }
