@@ -86,9 +86,10 @@ for (const width of [1440, 1024, 390])
     await expect(panel).toBeVisible();
   });
 
-// Show in the page scrolls the page to the passage and leaves the panel open.
+// Show in the page scrolls the page to the passage. The panel stays open beside the page; on a phone
+// it lies over the whole page, so it closes to show the passage.
 for (const width of [1440, 390])
-  test(`Show in the page scrolls to the passage and keeps the panel at ${width}px`, async ({
+  test(`Show in the page scrolls to the passage and ${width === 390 ? 'closes' : 'keeps'} the panel at ${width}px`, async ({
     page,
   }) => {
     await open(page, width);
@@ -102,6 +103,12 @@ for (const width of [1440, 390])
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
     await panel.getByRole('button', { name: /^Show in the page/ }).click();
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
+    if (width === 390) {
+      await expect(page.locator('.tmt-side-panel:visible')).toHaveCount(0);
+      const passage = page.locator('#ask-page-fixture iframe').contentFrame().locator('#selected');
+      await expect(passage).toBeInViewport();
+      return;
+    }
     await expect(panel).toBeVisible();
     await expect(panel.getByTestId('comments-panel')).toHaveAttribute('data-view', 'discussion');
   });
