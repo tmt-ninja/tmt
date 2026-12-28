@@ -4182,7 +4182,10 @@ button.structured-topic-code:hover {
     /* The panel translates this column. Never ease a second grid track into place. */
     transition: none;
   }
-  .tmt-ui-shell .structured-page-stage[data-shell-content-column] .tmt-block-doc-body > .tmt-block {
+  .tmt-ui-shell
+    .structured-page-stage[data-shell-content-column]
+    :is(.tmt-block-doc-body, .structured-topic)
+    > .tmt-block {
     max-width: none;
   }
   .tmt-ui-shell

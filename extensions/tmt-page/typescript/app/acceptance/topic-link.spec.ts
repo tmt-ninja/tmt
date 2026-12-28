@@ -75,6 +75,9 @@ test('a topic put into another one leaves a link there, and gets another agent',
     // `block get` ends with an error, and that ends a poll (#9741).
     const saved = (id: string) =>
       cli('block', 'ls', made.pageId).blocks.find((block: { id: string }) => block.id === id);
+    // What is in a topic is as wide as the topic, as on the page itself.
+    const wide = (id: string) => block(id).evaluate((node) => node.getBoundingClientRect().width);
+    expect(await wide(words)).toBe(await wide(search));
     const place = (order: string[]) => order.filter((id) => !start.includes(id));
     /** The one new block: a line in Billing that leads to Search, and nothing else has changed. */
     const linked = async () => {
