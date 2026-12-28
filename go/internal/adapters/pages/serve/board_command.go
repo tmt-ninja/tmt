@@ -74,6 +74,14 @@ func AskBoard(ctx context.Context, root string, command BoardCommand) (*BoardSho
 		return nil, err
 	case code == http.StatusNotFound:
 		return nil, errors.New("the running page server has no whiteboards; restart it with tmt page stop and tmt page serve")
+	case code == http.StatusBadRequest && command.Picture:
+		// A serve from before the picture takes no command that names it.
+		command.Picture = false
+		shown, err := AskBoard(ctx, root, command)
+		if err == nil {
+			shown.NoPicture = "The running page server is older and draws no pictures. Restart it with tmt page stop and tmt page serve."
+		}
+		return shown, err
 	case code != http.StatusOK:
 		return nil, spacestore.ErrInvalid
 	}

@@ -2140,6 +2140,7 @@ A picture's type is what its bytes say. Cleaning gives the file's room back in s
 draws it, so the serve asks the owner's tabs that have the page open, one after the other, with 10 seconds for each and 25 for all. A
 tab of another machine's browser is not asked. The tab draws it aside: a board that is open there stays as it is, and one need not be
 open. Without a picture the words come all the same, with the reason in `noPicture`; else `picture` names the file.
+So it is with a serve from before the picture: it refuses the request, and the command asks it once more for the words alone.
 
 | Between the serve and the tab     |                                                                                                                                  |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |

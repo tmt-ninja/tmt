@@ -92,8 +92,6 @@ func (c *command) board(ctx context.Context, args []string) error {
 		if err = writeNew(file, shown.Picture); err != nil {
 			return fmt.Errorf("the picture was not stored: %w", err)
 		}
-	} else if file != "" && shown.NoPicture == "" {
-		shown.NoPicture = "The running page server draws no pictures yet. Restart it with tmt page stop and tmt page serve."
 	}
 	if c.json {
 		out := object{"pageId": ask.Page, "board": ask.Board, "revision": shown.Revision, "items": shown.Items, "visitorItems": shown.VisitorItems, "removed": shown.Removed}
