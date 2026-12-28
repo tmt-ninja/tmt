@@ -331,7 +331,7 @@ func TestMessageToAMemberStartedByHand(t *testing.T) {
 		if after := s.texts("paste", "line"); len(after) != len(before) {
 			t.Fatal(after)
 		}
-		s.showInputScreen("Trust this folder?\n❯ Yes, I trust this folder\n  No, exit")
+		s.showInputScreen("Trust this folder?" + strings.Repeat("\n  /example", 10) + "\n❯ Yes, I trust this folder\n  No, exit")
 		got = c.jsonCommand("talk", name, "third note", "--detach", "--urgent")
 		requireSubset(t, got, map[string]any{"status": "queued", "waitingFor": "member_question"})
 		s.showInputScreen("Trust this folder?\n─────\n❯\n─────\n  ? for shortcuts")
