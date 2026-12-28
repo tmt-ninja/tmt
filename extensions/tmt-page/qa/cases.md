@@ -1572,7 +1572,7 @@ IDs are never reused. A removed case leaves a gap.
   the page reconnects is refused at once with a notice, and the caret stays where the person types.
   The reconnecting message tells people that their typing is kept, including on a phone.
 
-### QA-428 Saved text is not offered as unsaved
+### QA-429 Saved text is not offered as unsaved
 
 - **Kind:** functional
 - **Severity:** high
