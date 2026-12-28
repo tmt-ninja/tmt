@@ -489,3 +489,44 @@ test('Chat drop routing clears on close and never admits another surface', async
   await expect(next.getByTestId('attachment-drop-overlay')).toHaveCount(0);
   await drag.dispose();
 });
+
+for (const readable of [true, false])
+  test(`Send waits for a file that is still being read${readable ? '' : ', and keeps the draft when it cannot be read'}`, async ({
+    page,
+  }) => {
+    await mount(page);
+    const { panel, input } = await openChat(page);
+    await input.fill('All of it goes together');
+    // The second file's bytes come only when the test says so.
+    await page.evaluate((readable) => {
+      const read = File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer = async function (this: File) {
+        if (this.name === 'slow.txt') {
+          await new Promise((resolve) => addEventListener('test-read', resolve, { once: true }));
+          if (!readable) throw new DOMException('gone', 'NotReadableError');
+        }
+        return read.call(this);
+      };
+    }, readable);
+    await attach(page, [
+      { name: 'quick.txt', mimeType: 'text/plain', buffer: Buffer.from('Notes') },
+      { name: 'slow.txt', mimeType: 'text/plain', buffer: Buffer.from('Notes') },
+    ]);
+    const pending = panel.locator('.attachment-pending-row li');
+    await expect(pending).toHaveCount(1);
+    await send(page).click();
+    await expect(send(page)).toBeDisabled();
+    expect(await actions(page)).toEqual([]);
+    await expect(panel.locator('.message-file')).toHaveCount(0);
+    await page.evaluate(() => dispatchEvent(new Event('test-read')));
+    if (readable) {
+      await expect(panel.locator('.message-file')).toHaveCount(2);
+      await expect.poll(() => actions(page)).toContain('message:All of it goes together:2');
+    } else {
+      await expect(panel.getByText('slow.txt')).toBeVisible();
+      await expect(pending.filter({ hasText: 'quick.txt' })).toHaveCount(1);
+      await expect(input).toHaveText('All of it goes together', { useInnerText: true });
+      await expect(send(page)).toBeEnabled();
+      expect(await actions(page)).toEqual([]);
+    }
+  });

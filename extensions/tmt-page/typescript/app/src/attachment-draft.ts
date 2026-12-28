@@ -65,6 +65,8 @@ export class AttachmentDraft {
   #previews = new Map<string, Promise<string | undefined>>();
   /** How far each chip's upload came; what goes on after a cut goes on from there. */
   #reached = new Map<string, { sent: number; total: number }>();
+  /** Files that were given and are still being read: each says whether all of them became chips. */
+  #reading = new Set<Promise<boolean>>();
   /** The binding is read at each use: it may appear or be replaced while the composer lives. */
   constructor(
     private source: () => AttachmentBinding | undefined,
@@ -133,15 +135,37 @@ export class AttachmentDraft {
     return work;
   }
   async add(files: readonly File[]) {
-    const messageId = this.#messageId;
-    for (const file of files) {
-      await this.addTogether([file]);
-      if (this.#messageId !== messageId) return;
-    }
+    await this.#read(async () => {
+      const messageId = this.#messageId;
+      let all = true;
+      for (const file of files) {
+        all = (await this.#take([file])) && all;
+        if (this.#messageId !== messageId) return false;
+      }
+      return all;
+    });
   }
   /** Files that mean nothing without each other: all of them become chips, or none. A refusal names
    * the first one. */
   async addTogether(files: readonly File[]) {
+    await this.#read(() => this.#take(files));
+  }
+  async #read(work: () => Promise<boolean>) {
+    const reading = work();
+    this.#reading.add(reading);
+    try {
+      await reading;
+    } finally {
+      this.#reading.delete(reading);
+    }
+  }
+  /** Waits for the files that are still being read, so what is sent has every file that was given
+   * before (#9494). False when one of them did not become a chip: its notice says why. */
+  async whole(): Promise<boolean> {
+    if (!this.#reading.size) return true;
+    return (await Promise.all(this.#reading)).every(Boolean);
+  }
+  async #take(files: readonly File[]): Promise<boolean> {
     const messageId = this.#messageId;
     const refused = (sizes: readonly number[]) => {
       for (const [at, size] of sizes.entries()) {
@@ -154,6 +178,7 @@ export class AttachmentDraft {
       const filename = attachmentFilename(files[0]!.name);
       this.#notices.push({ id: crypto.randomUUID(), filename, reason });
       this.#emit();
+      return false;
     };
     const refusal = refused(files.map(({ size }) => size));
     if (refusal) return refuse(refusal);
@@ -162,9 +187,9 @@ export class AttachmentDraft {
       read = await Promise.all(files.map(async (file) => new Uint8Array(await file.arrayBuffer())));
     } catch {
       if (this.#messageId === messageId) refuse('unreadable');
-      return;
+      return false;
     }
-    if (this.#messageId !== messageId) return;
+    if (this.#messageId !== messageId) return false;
     // A file may have changed since it was picked, and others may have come meanwhile; the bytes
     // read are the truth.
     const again = refused(read.map(({ length }) => length));
@@ -181,6 +206,7 @@ export class AttachmentDraft {
         ...(together && { together }),
       });
     this.#emit();
+    return true;
   }
   dismiss(id: string) {
     this.#notices = this.#notices.filter((n) => n.id !== id);
@@ -232,6 +258,7 @@ export class AttachmentDraft {
   /** Uploads what still needs it, in order, stopping at the first failure. */
   async prepare(): Promise<PrepareResult> {
     const messageId = this.#messageId;
+    if (this.#reading.size && !(await this.whole())) return { ok: false, why: 'refused' };
     if (this.#chips.some((c) => c.state.kind === 'unknown')) return { ok: false, why: 'unknown' };
     if (this.#chips.some((c) => c.state.kind === 'refused')) return { ok: false, why: 'refused' };
     // Files can open on the first document before its attachment channel is verified.

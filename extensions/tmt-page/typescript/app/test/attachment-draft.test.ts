@@ -526,3 +526,44 @@ it('adds files that belong together all or not at all', async () => {
   expect(other.getSnapshot().chips).toHaveLength(16);
   expect(other.getSnapshot().notices).toMatchObject([{ filename: '16.txt', reason: 'too-many' }]);
 });
+
+it('waits for the files that are still being read, and is stopped by one that cannot be read', async () => {
+  const { value, uploads } = binding();
+  const draft = new AttachmentDraft(() => value);
+  const slow = file('slow.txt');
+  const gate = Promise.withResolvers<ArrayBuffer>();
+  slow.arrayBuffer = () => gate.promise;
+  const added = draft.add([file('quick.txt'), slow, file('last.txt')]);
+  await vi.waitFor(() => expect(states(draft)).toEqual(['ready']));
+  const prepared = draft.prepare();
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(uploads).toEqual([]);
+  gate.resolve(new Uint8Array(3).buffer);
+  expect(await prepared).toMatchObject({ ok: true, attach: { stored: { length: 3 } } });
+  expect(uploads.map(({ filename }) => filename)).toEqual(['quick.txt', 'slow.txt', 'last.txt']);
+  await added;
+  expect(await draft.whole()).toBe(true);
+
+  const broken = file('broken.txt');
+  const never = Promise.withResolvers<ArrayBuffer>();
+  broken.arrayBuffer = () => never.promise;
+  const refused = draft.add([broken]);
+  const stopped = draft.prepare();
+  never.reject(new Error('gone'));
+  expect(await stopped).toEqual({ ok: false, why: 'refused' });
+  await refused;
+  expect(draft.getSnapshot().notices).toMatchObject([
+    { filename: 'broken.txt', reason: 'unreadable' },
+  ]);
+  expect(uploads).toHaveLength(3);
+
+  // A composer that goes away under the read sends nothing in its place.
+  const left = file('left.txt');
+  const late = Promise.withResolvers<ArrayBuffer>();
+  left.arrayBuffer = () => late.promise;
+  void draft.add([left]);
+  const whole = draft.whole();
+  draft.dispose();
+  late.resolve(new Uint8Array(1).buffer);
+  expect(await whole).toBe(false);
+});
