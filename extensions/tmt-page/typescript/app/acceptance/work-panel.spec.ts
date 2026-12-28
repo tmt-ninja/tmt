@@ -259,12 +259,15 @@ test('HTML checklists supply saved section progress to Work and the outline', as
     await assertCompactProgress('Done');
     await page.goto(new URL('/page/?view=pages', door.origin).href);
     await expect(page).toHaveURL(/\/page\/\?view=pages$/);
+    // With every checkbox checked the page is done: Work counts it and has it in no open row.
+    const row = page.locator('.work-home-row').filter({ hasText: 'Release checklist' });
     await expect(
-      page
-        .locator('.work-home-row')
-        .filter({ hasText: 'Release checklist' })
-        .locator('.work-home-sections'),
-    ).toContainText('2/2');
+      page.locator('.work-home-recent > li').filter({ hasText: 'Release checklist' }),
+    ).toBeVisible();
+    await expect(page.locator('.work-home-overview > li').last()).toHaveText(
+      '1Pages done in 7 days',
+    );
+    await expect(row).toHaveCount(0);
 
     await page.goBack();
     await expect(checkbox).toBeChecked();
@@ -278,6 +281,12 @@ test('HTML checklists supply saved section progress to Work and the outline', as
     await expect(uncheck).toBeHidden();
     await expect(checkbox).not.toBeChecked();
     expect(read()).toBe(latest);
+    // The page is open again, and its row has the progress of its sections.
+    await page.goto(new URL('/page/?view=pages', door.origin).href);
+    await expect(row.locator('.work-home-sections')).toContainText('1/2');
+    await expect(page.locator('.work-home-overview > li').last()).toHaveText(
+      '0Pages done in 7 days',
+    );
   });
 });
 
