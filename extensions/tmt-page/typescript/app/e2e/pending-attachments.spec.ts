@@ -556,3 +556,48 @@ for (const [end, title] of [
       await send(page).click();
       await expect.poll(() => actions(page)).toContain('message:All of it goes together:2');
     });
+
+for (const surface of ['chat','thread']) for(const end of ['send','remove','fail']) for(let round=1;round<=(surface==='chat'&&end==='send'?10:1);round++)
+ test('QA430 '+surface+' '+end+' '+round,async({page})=>{
+  const width=round%2?390:1440;
+  await page.setViewportSize({width,height:900});
+  await page.emulateMedia({colorScheme:round%4<2?'dark':'light'});
+  await mount(page);
+        const { panel, input } = await (async () => {
+          if (surface === 'chat') return openChat(page);
+          const quote = page.frameLocator('#ask-page-fixture iframe').locator('#selected');
+          await quote.evaluate((node) => {
+            const selection = getSelection()!;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            selection.removeAllRanges();
+            selection.addRange(range);
+          });
+          await page.getByTestId('selection-ask').click();
+          return {
+            panel: page.locator('.comment-thread'),
+            input: page.getByRole('combobox', { name: 'Message', exact: true }),
+          };
+        })();
+
+  await input.fill('All together');
+  await holdRead(page,'slow.png');
+  const before=await actions(page);
+  await attach(page,[{name:'small.txt',mimeType:'text/plain',buffer:Buffer.from('ok')},{name:'slow.png',mimeType:'image/png',buffer:Buffer.concat([PNG,Buffer.alloc(5*1024*1024)])}]);
+  await send(page).click();
+  await expect(panel.getByText('Reading…')).toBeVisible();
+  expect(await actions(page)).toEqual(before);
+  if(round<=2)await page.screenshot({path:process.env.RUNNER_TEMP+'/qa430-'+surface+'-'+end+'-'+round+'.png'});
+  if(end==='remove')await panel.getByRole('button',{name:'Remove slow.png'}).click();
+  await finishRead(page,end!=='fail');
+  if(end==='send'){
+    await expect.poll(async()=>(await actions(page)).filter(x=>x.startsWith('message:'))).toEqual(['message:All together:2']);
+    expect((await actions(page)).filter(x=>x.startsWith('attach:upload:'))).toEqual(['attach:upload:small.txt','attach:upload:slow.png']);
+  }else{
+    await expect(send(page)).toBeEnabled();
+    await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
+    await expect(panel.getByTestId('attachment-chip')).toContainText('small.txt');
+    await expect(input).toHaveText('All together',{useInnerText:true});
+    expect(await actions(page)).toEqual(before);
+  }
+});

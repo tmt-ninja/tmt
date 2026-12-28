@@ -239,3 +239,63 @@ for (const operation of ['add', 'remove'] as const) {
     });
   }
 }
+for (const fail of [true,false]) test('QA430 Source settles before slow file, failure='+fail, async({page})=>{
+  const panel=await savingWithAFile(page);
+  await holdRead(page,'late.txt');
+  const chooser=page.waitForEvent('filechooser');
+  await panel.getByLabel(text.filesChoose,{exact:true}).click();
+  await (await chooser).setFiles([note('ready.txt'),note('late.txt')]);
+  const add=panel.getByRole('button',{name:text.filesAdd,exact:true});
+  const sent=async()=> (await actions(page)).filter(a=>/^(attach:upload|files:)/.test(a));
+  const before=await sent();
+  await expect(panel.getByText('Reading…')).toBeVisible();
+  await add.click();
+  await expect(add).toHaveAttribute('aria-busy','true');
+  await run(page,'releaseEdit',{fail});
+  await expect(panel.getByText('Reading…')).toBeVisible();
+  expect(await sent()).toEqual(before);
+  await finishRead(page,true);
+  await expect.poll(async()=> (await sent()).length>before.length || await panel.getByText(text.filesBlocked.source).isVisible()).toBe(true);
+  await page.screenshot({path:process.env.RUNNER_TEMP+'/qa430-source-first-'+fail+'.png'});
+  console.log('Source first failure='+fail,await sent());
+  if(fail){
+    expect(await sent()).toEqual(before);
+    await expect(panel.getByText(text.filesBlocked.source)).toBeVisible();
+    await expect(panel.getByTestId('attachment-chip')).toHaveCount(2);
+  }else{
+    await expect.poll(async()=>(await sent()).filter(a=>a.startsWith('attach:upload:'))).toEqual(['attach:upload:first.txt','attach:upload:ready.txt','attach:upload:late.txt']);
+    await expect(panel.getByTestId('attachment-chip')).toHaveCount(0);
+  }
+});
+
+for (const timing of ['ended','pending']) test('QA430 Source started after Add and failed, '+timing,async({page})=>{
+  const save=await openSource(page);
+  await open(page,'Files');
+  const panel=page.getByTestId('files-panel');
+  await holdRead(page,'second.txt');
+  await attachSecond(page,panel);
+  const add=panel.getByRole('button',{name:text.filesAdd,exact:true});
+  await expect(panel.getByText('Reading…')).toBeVisible();
+  await add.click();
+  await expect(add).toHaveAttribute('aria-busy','true');
+  await open(page,'Source');
+  await run(page,'holdEdit');
+  await save.click();
+  await expect(save).toHaveAttribute('aria-busy','true');
+  if(timing==='ended'){
+    await run(page,'releaseEdit',{fail:true});
+    await expect(page.getByText(text.saveNotSaved,{exact:true})).toBeVisible();
+  }
+  await open(page,'Files');
+  await expect(panel.getByText('Reading…')).toBeVisible();
+  await finishRead(page,true);
+  if(timing==='pending'){
+    await expect(panel.getByText('Reading…')).toHaveCount(0);
+    await run(page,'releaseEdit',{fail:true});
+  }
+  await expect.poll(async()=> (await files(page)).length>0 || await panel.getByText(text.filesBlocked.source).isVisible()).toBe(true);
+  console.log('Save started later '+timing,await actions(page));
+  await page.screenshot({path:process.env.RUNNER_TEMP+'/qa430-started-later-'+timing+'.png'});
+  expect(await files(page)).toEqual([]);
+  await expect(panel.getByTestId('attachment-chip')).toContainText('second.txt');
+});
