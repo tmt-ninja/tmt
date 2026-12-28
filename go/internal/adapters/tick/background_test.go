@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -441,5 +443,37 @@ func TestAClockToldToEndInItsSelfTestLeavesNoError(t *testing.T) {
 	record, err := ReadService(root)
 	if err != nil || record.LastError != nil || record.AttemptAtMs != nil || record.Background != "" {
 		t.Fatalf("record = %+v, %v", record, err)
+	}
+}
+
+func TestAFailureThatTravelsWithTheEndIsStillRecorded(t *testing.T) {
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	unended := errors.Join(context.Canceled, process.ErrChildCleanupUnconfirmed)
+	for name, row := range map[string]struct {
+		ctx   context.Context
+		err   error
+		quiet bool
+	}{
+		"the end alone":               {ended, context.Canceled, true},
+		"the end in the store":        {ended, errors.Join(errClockStorage, fmt.Errorf("open: %w", context.Canceled)), true},
+		"a child that did not end":    {ended, unended, false},
+		"the same in the store":       {ended, errors.Join(errClockStorage, fmt.Errorf("open: %w", unended)), false},
+		"the clock's own word":        {ended, errClockChildCleanup, false},
+		"the store failed":            {ended, errClockStorage, false},
+		"nobody told it to end":       {t.Context(), context.Canceled, false},
+		"its self-test took too long": {ended, errors.Join(errClockStorage, context.DeadlineExceeded), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := returnRoot(t)
+			if begun, _, err := BeginRequestedStart(root, ServiceAuto, 1_000_000); err != nil || !begun {
+				t.Fatal(begun, err)
+			}
+			err := settleBackground(row.ctx, root, row.err)
+			record, readErr := ReadService(root)
+			if readErr != nil || (err == nil) != row.quiet || (record.LastError == nil) != row.quiet || (record.AttemptAtMs == nil) != row.quiet {
+				t.Fatalf("settled as %v; record %+v, %v", err, record, readErr)
+			}
+		})
 	}
 }
