@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { freePort, run } from './harness/ask.js';
-import { pairBrowser, startDoor } from './harness/browser.js';
+import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 // #9728: the numbers of Work come from the statuses and the times of the owner's list.
@@ -69,6 +69,31 @@ test('Work counts the pages in progress, blocked and done, and follows a page th
     await expect(mark('Name the samples')).toHaveAttribute('data-state', 'discussing');
     await expect(row('Buy the sensor')).toContainText('Blocked: No budget yet');
 
+    await restartColab(world, door);
+    await page.goto(work);
+    await expect.poll(() => numbers(page)).toEqual(counts(1, 0, 1, 1));
+    await expect(mark('Build the reader')).toHaveAttribute('data-state', 'working');
+    await expect(mark('Buy the sensor')).toHaveAttribute('data-state', 'blocked');
+    for(const width of [390,1440]) for(const colorScheme of ['light','dark'] as const){
+      await page.setViewportSize({width,height:900});
+      await page.emulateMedia({colorScheme});
+      await page.evaluate(()=>document.fonts.ready.then(()=>true));
+      const labels=await page.locator('.work-home-overview > li').evaluateAll(cards=>cards.map(card=>{
+        const range=document.createRange();
+        range.selectNodeContents(card.querySelector('.tmt-ui-work-count-number')!.nextSibling!);
+        return range.getBoundingClientRect().top-card.getBoundingClientRect().top;
+      }));
+      expect(labels.length).toBe(4);
+      expect(Math.max(...labels)-Math.min(...labels)).toBeLessThan(0.1);
+      await page.screenshot({path:path.join(process.env.COLAB_CAPTURE_DIR!, 'work-'+width+'-'+colorScheme+'.png'),fullPage:true});
+      if(width===390){
+        const gap=await row('Build the reader').evaluate(n=>{
+          const t=n.querySelector('.tmt-ui-work-time')!, o=n.querySelector('.tmt-ui-work-owner')!;
+          return [Math.round(t.getBoundingClientRect().left-o.getBoundingClientRect().right), t.clientWidth>=t.scrollWidth,t.getBoundingClientRect().right<=n.getBoundingClientRect().right];
+        });
+        expect(gap).toEqual([8,true,true]);
+      }
+    }
     // What is in progress or blocked is under Now, and what is done is in no list of the order.
     await page.getByRole('button', { name: 'Project order', exact: true }).click();
     const keys = (name: string) =>

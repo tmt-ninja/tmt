@@ -95,6 +95,33 @@ test('a topic put into another one leaves a link there, and gets another agent',
       return id!;
     };
 
+    for(const width of [390,1440]) for(const colorScheme of ['light','dark'] as const){
+      await page.setViewportSize({width,height:900});
+      await page.emulateMedia({colorScheme});
+      await block(search).getByText('Search',{exact:true}).hover();
+      expect(await wide(words)).toBe(await wide(search));
+      const g=(await block(search).locator('[data-grip]').first().boundingBox())!;
+      const target=(await block(inBilling[1]!.split('/')[1]!).boundingBox())!;
+      const x=g.x+g.width/2;
+      await page.mouse.move(x,g.y+g.height/2);
+      await page.mouse.down();
+      const ghost=page.locator('[data-slot="block-ghost"]');
+      for(const [px,py,label] of [[x,target.y+target.height/2,'Link to Search'],[width-1,899,'Search']] as const){
+        await page.mouse.move(px,py,{steps:12});
+        await expect(ghost).toHaveText(label);
+        await expect(ghost).toBeVisible();
+        await page.screenshot({path:path.join(captures!,width+'-'+colorScheme+'-'+label+'.png')});
+        const box=(await ghost.boundingBox())!;
+        expect(box.x+box.width).toBeLessThanOrEqual(width);
+        expect(box.y+box.height).toBeLessThanOrEqual(900);
+        expect(box.width).toBeLessThan(150);
+        expect(await ghost.evaluate(n=>n.matches(':popover-open'))).toBe(true);
+      }
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await expect(ghost).toHaveCount(0);
+      await expect.poll(()=>drawn(page)).toEqual(start);
+    }
     // Dragged by its handle over the middle of the other topic.
     await block(search).getByText('Search', { exact: true }).hover();
     const grip = (await block(search).locator('[data-grip]').first().boundingBox())!;
