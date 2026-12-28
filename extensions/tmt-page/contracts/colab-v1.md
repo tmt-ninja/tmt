@@ -4792,9 +4792,33 @@ twice, in rows of any kind, is malformed. For each agent:
   left as it is and never made again; `tmt page set --agent` binds another page.
 - A new page goes under the Work page of its team when exactly one Core squad room (Ops' room
   `squad-<team>`, read with `rooms.roster`) of a team that has a Work page lists the agent. With
-  none or several it starts at the top until a person picks its parent. Placement is decided once,
-  when the page is made, so a failed room or deletion read leaves the new pages to the next sync;
-  renames still run.
+  none or several it starts at the top until a person picks its parent. Sync decides the placement
+  once, when it makes the page, so a failed room or deletion read leaves the new pages to the next
+  sync; renames still run. After that only a person moves the page, or its squad's new page takes
+  it in.
+
+A page that gets a `meta.team` and had none before that edit is a squad's new page, and takes in the
+pages of its present agents (#9613). This happens once, after the edit is committed, and nothing
+records it; sync never does it. Another name for a page that had a team takes nothing in.
+
+- It takes the own page, as sync derives its ID, of each saved agent in the list, when the page is
+  unarchived, bound to that agent and under no page, archived ones included, and when exactly one
+  squad room of a team that has a Work page lists the agent, and it is this team's. An agent who
+  joins the squad later keeps its page where it is.
+- `tmt page set --team` does it itself, with or without a serve; the serve does it after an owner
+  tab's `page.set`, which does not wait for it. Core is read as sync reads it, 15 seconds at most in
+  all, while no lock is held.
+- One `subpage.attachAll` on the squad's page lists the pages after its present sub-pages, in the
+  order of the list. Its owner reads all pages again for it: a page that somebody moved, to the top
+  too, or archived since stays so, and a squad's page that lost its team or was archived takes
+  nothing. When the teams' pages are not the ones whose rooms were read, the rooms are read again
+  within the same 15 seconds. Each page meets the [link rules](#sub-pages-5825). One that they refuse
+  stays at the top and stops no other.
+- The edit of the team stands whatever comes of this. After a failed, slow or malformed read of the
+  list or a room nothing is taken in, and nothing tries again: the command says in one line on
+  stderr that the pages can be attached by hand, and the serve logs one warning. The command's
+  receipt has `agentPages`, rows of `agentId`, `name` and `pageId`, only when pages were taken in;
+  its `revision` is then the one after that. Without `--json` it also says how many on stderr.
 
 An agent is gone when a page is bound to its ID and no row of a complete list has that ID, be it
 saved, retired, temporary or the person's. A list without a saved agent changes nothing. For each
@@ -4825,7 +4849,7 @@ caller does: once it is up, every 10 minutes, and within 10 seconds of the lifec
 change (a later mark never delays it), so a new agent and the room write right after it land in
 one sync. The serve's end, a replacement included, ends a running sync. `{"agentPages":
 false}` in `settings.json` (`tmt page settings agent-pages on|off`, default on) stops the serve's
-runs; a person's own `agents sync` still runs. A failed run is one serve warning, and the next run
+runs, and a squad's new page takes nothing in; a person's own `agents sync` still runs. A failed run is one serve warning, and the next run
 tries again. The JSON reply is `{created, renamed, skipped}`: rows of `agentId`, `name` and
 `pageId`, with `parentPageId` (null at the top) on a made page, `previous` and `retitled` on a
 renamed one, and `reason` on a kept one: `archived`, `deleted` or `unbound`; `unavailable` when a

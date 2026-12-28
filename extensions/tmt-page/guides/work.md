@@ -76,12 +76,13 @@ Each saved agent has a page of its own, titled with its name and owned by it. Th
 the missing ones at start, every 10 minutes, and soon after an identity change when
 `tmt extension hooks enable colab` is on; `tmt page agents sync --json` makes them now. A new
 agent page goes under its squad's Work page when exactly one squad room lists the agent;
-otherwise it starts at the top. A renamed agent's page follows the new name. An archived or deleted
+otherwise it starts at the top. A page that gets its first team name takes in the pages at the top
+of the squad's present agents, once; a page that you take out again stays out. A renamed agent's page follows the new name. An archived or deleted
 agent page is not made again: bind another page with `tmt page set PAGE --agent NAME`
 (`COLAB_AGENT_TAKEN` while another page holds it), or remove the binding with `--clear-agent`.
 When an agent is gone, its page is archived if nobody used it, and comes back with the same agent;
 a page that you archive or bring back yourself stays as you left it.
-`tmt page settings agent-pages off` stops the serve from doing any of this.
+`tmt page settings agent-pages off` stops all of this.
 
 ## Link rules
 
