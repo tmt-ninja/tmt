@@ -175,7 +175,9 @@ func (s *Server) knownDisplays(c *spacestore.Catalog, order []int, owners map[st
 // begins none after listWithin, but ends the one it began, also when the caller
 // is gone: on a slow computer one page can take longer than that, and a read
 // that is cut off keeps nothing, so the next list would start with it again.
-// So every list that reads gets at least one page further.
+// So every list that reads gets at least one page further. Pages that failed
+// come last, the longest untried first, and after a slow failure none of them
+// is tried for a while: a page that nobody can read slows down few lists.
 func (s *Server) readDisplays(ctx context.Context, c *spacestore.Catalog, order []int, owners map[string]pageDisplay) {
 	unread := func() []int {
 		return slices.DeleteFunc(slices.Clone(order), func(i int) bool {
@@ -199,26 +201,34 @@ func (s *Server) readDisplays(ctx context.Context, c *spacestore.Catalog, order 
 	defer s.activity.reading.Unlock()
 	s.knownDisplays(c, order, owners)
 	missing := unread()
-	failed := func(i int) int {
-		if s.activity.failed[c.Pages[i].ID] == c.Pages[i].Revision {
-			return 1
+	// Zero for a page that has not failed at this revision.
+	failed := func(i int) time.Time {
+		if last := s.activity.failed[c.Pages[i].ID]; last.revision == c.Pages[i].Revision {
+			return last.at
 		}
-		return 0
+		return time.Time{}
 	}
-	slices.SortStableFunc(missing, func(i, j int) int { return failed(i) - failed(j) })
+	if began.Before(s.activity.retry) {
+		missing = slices.DeleteFunc(missing, func(i int) bool { return !failed(i).IsZero() })
+	}
+	slices.SortStableFunc(missing, func(i, j int) int { return failed(i).Compare(failed(j)) })
 	for n, i := range missing {
 		if n > 0 && (time.Since(began) >= s.listWithin || ctx.Err() != nil) {
 			return
 		}
-		p := &c.Pages[i]
+		p, start := &c.Pages[i], time.Now()
 		if row, ok := s.readDisplay(context.WithoutCancel(ctx), p); ok {
 			owners[p.ID] = row
 			delete(s.activity.failed, p.ID)
 		} else {
 			if s.activity.failed == nil {
-				s.activity.failed = map[string]string{}
+				s.activity.failed = map[string]failedRead{}
 			}
-			s.activity.failed[p.ID] = p.Revision
+			now := time.Now()
+			s.activity.failed[p.ID] = failedRead{p.Revision, now}
+			if now.Sub(start) >= s.listWithin {
+				s.activity.retry = now.Add(retryAfter)
+			}
 		}
 	}
 }

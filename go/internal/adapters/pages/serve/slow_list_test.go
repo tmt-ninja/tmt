@@ -2,11 +2,16 @@ package serve
 
 import (
 	"context"
+	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pagedecoder"
 )
 
 // On a computer so slow that no page is read within a list's time, every list
@@ -72,8 +77,53 @@ func TestASlowListGetsFurtherEachTime(t *testing.T) {
 	}
 }
 
+// A page whose read hangs costs one list its time. The lists right after it do
+// not read that page again, and a later one does.
+func TestAPageThatHangsSlowsDownOneList(t *testing.T) {
+	f := start(t)
+	f.register(t, 4)
+	for _, page := range []string{id(20), id(21)} {
+		f.htmlPage(t, page, doneTask, object{})
+	}
+	f.wholeList(t, id(20), id(21))
+	dir := t.TempDir()
+	reads, program := filepath.Join(dir, "reads"), filepath.Join(dir, "decoder")
+	must(t, os.WriteFile(program, fmt.Appendf(nil, "#!/bin/sh\necho read >> '%s'\nexec /bin/sleep 3600\n", reads), 0700))
+	hangs, err := pagedecoder.NewOwner(program)
+	must(t, err)
+	must(t, hangs.SetDeadline(time.Second))
+	f.owner.Decoder = hangs
+	f.activity.mu.Lock()
+	delete(f.activity.pages, id(20))
+	f.activity.mu.Unlock()
+	f.listWithin = time.Nanosecond
+	list := func(want int) {
+		t.Helper()
+		shown, err := f.listed(t.Context(), "")
+		must(t, err)
+		for _, row := range shown.Pages {
+			if has := len(row.Summary) > 0; row.ID == id(20) && has || row.ID == id(21) && !has {
+				t.Errorf("%s: %s", row.ID, row.Summary)
+			}
+		}
+		raw, err := os.ReadFile(reads)
+		must(t, err)
+		if got := strings.Count(string(raw), "read"); got != want {
+			t.Fatalf("the page was read %d times, want %d", got, want)
+		}
+	}
+	list(1)
+	list(1)
+	list(1)
+	f.activity.reading.Lock()
+	f.activity.retry = time.Now()
+	f.activity.reading.Unlock()
+	list(2)
+	list(2)
+}
+
 // Without a serve nothing is late. A serve that takes the request and does not
-// answer is.
+// answer is, and so is one that answers with an error.
 func TestServedWorkSaysThatTheServeIsLate(t *testing.T) {
 	root, err := os.MkdirTemp("", "tmt")
 	must(t, err)
@@ -89,5 +139,11 @@ func TestServedWorkSaysThatTheServeIsLate(t *testing.T) {
 	must(t, os.Chmod(filepath.Join(dir, "door.sock"), 0600))
 	if got, late := ServedWork(t.Context(), root); len(got) != 0 || !late {
 		t.Fatalf("beside a silent serve: %v %v", got, late)
+	}
+	go func() {
+		_ = http.Serve(silent, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) }))
+	}()
+	if got, late := ServedWork(t.Context(), root); len(got) != 0 || !late {
+		t.Fatalf("beside a serve that fails: %v %v", got, late)
 	}
 }

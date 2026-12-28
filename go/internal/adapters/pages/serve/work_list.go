@@ -214,7 +214,7 @@ func OfflineWork(v *page.View, row spacestore.CatalogPage, kept spacestore.KeptS
 }
 
 // ServedWork asks the serve for its list, and says what it has of each page
-// at a revision. late says that a serve runs and did not give its list in time.
+// at a revision. late says that a serve runs and gave no list, in time or at all.
 func ServedWork(ctx context.Context, root string) (out map[[2]string]WorkFields, late bool) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
