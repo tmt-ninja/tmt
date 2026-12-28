@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -52,21 +53,29 @@ func reconciled(store ports.Store, selected identitySelection) reconciledFirst {
 	return reconciledFirst{store: store, claim: selected.claim, probe: selected.probe, skip: selected.explicit != nil}
 }
 
+// readReconcileWait is how long a read waits to record what it saw of its caller.
+const readReconcileWait = 500 * time.Millisecond
+
+// Read answers also while another process writes: it judges the caller by the
+// same observation itself, and the next command records it.
 func (r reconciledFirst) Read(ctx context.Context, fn func(ports.StoreTx) error) error {
-	return r.then(ctx, fn, r.store.Read)
+	if !r.skip {
+		brief, cancel := context.WithTimeout(ctx, readReconcileWait)
+		err := reconcileCallerPane(brief, r.store, r.claim, r.probe)
+		late := brief.Err() != nil && ctx.Err() == nil
+		cancel()
+		if err != nil && !late && !storage.IsBusy(err) {
+			return err
+		}
+	}
+	return r.store.Read(ctx, fn)
 }
 
 func (r reconciledFirst) Write(ctx context.Context, fn func(ports.StoreTx) error) error {
-	return r.then(ctx, fn, r.store.Write)
-}
-
-func (r reconciledFirst) then(ctx context.Context, fn func(ports.StoreTx) error,
-	transact func(context.Context, func(ports.StoreTx) error) error,
-) error {
 	if !r.skip {
 		if err := reconcileCallerPane(ctx, r.store, r.claim, r.probe); err != nil {
 			return err
 		}
 	}
-	return transact(ctx, fn)
+	return r.store.Write(ctx, fn)
 }

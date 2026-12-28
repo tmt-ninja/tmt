@@ -18,6 +18,11 @@ func messageStillWaits(now string) string {
 		"WHERE a.request_id=capture_entries.request_id AND a.retention_expires_at_ms>" + now + "))"
 }
 
+// timelineTurnsPerWrite bounds the old turns that one write removes. Each costs
+// two looks through the entries of every member, while no other process can
+// write. A write adds at most one turn, so what is left soon goes too.
+const timelineTurnsPerWrite = 8
+
 // Native capture_batches.rs::prune records the highest missing sequence before
 // removing expired links, then drops old batches only after their last link.
 func pruneCaptureTimeline(r records, id core.IdentityID, now uint64) error {
@@ -39,8 +44,8 @@ func pruneCaptureTimeline(r records, id core.IdentityID, now uint64) error {
 			return err
 		}
 	}
-	_, err = r.exec(`DELETE FROM capture_batches WHERE identity_id=?1 AND created_ms<=?2
-		AND NOT EXISTS(SELECT 1 FROM capture_entries WHERE batch_id=capture_batches.id)`, id, cutoff)
+	_, err = r.exec(`DELETE FROM capture_batches WHERE id IN (SELECT id FROM capture_batches b WHERE identity_id=?1 AND created_ms<=?2
+		AND NOT EXISTS(SELECT 1 FROM capture_entries WHERE batch_id=b.id) ORDER BY created_ms,id LIMIT ?3)`, id, cutoff, timelineTurnsPerWrite)
 	return err
 }
 

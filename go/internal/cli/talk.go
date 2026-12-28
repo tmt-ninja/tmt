@@ -1109,7 +1109,7 @@ func talkFailure(err error) *output.Failure {
 	if errors.As(err, &typed) && typed != nil {
 		return responseServiceFailure(err)
 	}
-	return &output.Failure{Code: "REQUEST_STATE_ERROR", Message: "Could not complete the request operation.", Status: 1}
+	return updateFailure(err, &output.Failure{Code: "REQUEST_STATE_ERROR", Message: "Could not complete the request operation.", Status: 1})
 }
 
 func talkUUID() string {

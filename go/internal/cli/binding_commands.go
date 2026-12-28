@@ -317,7 +317,12 @@ func bindingRejected(err error) *output.Failure {
 			return bindingFailure("INVALID_NAME", nameError.Error(), 1)
 		}
 	}
-	return bindingFailure("RECONCILIATION_FAILED", "Could not update identity state.", 1)
+	return identityStateFailure(err)
+}
+
+// identityStateFailure names why the store refused an identity's state.
+func identityStateFailure(err error) *output.Failure {
+	return storeOpenFailure(err, bindingFailure("RECONCILIATION_FAILED", "Could not update identity state.", 1))
 }
 
 func bindingUnverified() *output.Failure {

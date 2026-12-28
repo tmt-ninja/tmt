@@ -201,7 +201,7 @@ func (app *application) learnHookSession(ctx context.Context, root home.Root, pr
 			}
 		}
 		event := ports.InitialSessionAdoption{Expected: *b, Fence: snap.Fence, Driver: driver, Runtime: incarnation, ProviderSession: session, ObservedAtMs: hookNowMs()}
-		learned, err := commitVerifiedHookSession(ctx, store, event, start)
+		learned, err := commitVerifiedHookSession(ctx, store, event)
 		if err != nil || !learned {
 			return hint, scoped
 		}
@@ -223,10 +223,10 @@ func (app *application) learnHookSession(ctx context.Context, root home.Root, pr
 
 // After SessionEnd the binding must be running again before a resume can
 // pass lifecycle admission. Both transactions draw on the same work deadline.
-func commitVerifiedHookSession(ctx context.Context, store ports.Store, event ports.InitialSessionAdoption, start bool) (bool, error) {
-	if event.Driver == core.DriverCodex && start {
-		ctx = storage.WithHookWriterReserve(ctx, hookCommitReserve)
-	}
+// The event itself is refused while its session is not known, and a prompt or a
+// start has no second chance, so this waits for another writer as long as it can.
+func commitVerifiedHookSession(ctx context.Context, store ports.Store, event ports.InitialSessionAdoption) (bool, error) {
+	ctx = storage.WithHookWriterReserve(ctx, hookCommitReserve)
 	var learned bool
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
