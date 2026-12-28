@@ -85,7 +85,7 @@ func (m *memberProcess) startChild(slave *os.File, path, argv0 string, args []st
 		return err
 	}
 	owned := &memberChild{pid: child.Process.Pid, exited: make(chan struct{}), signals: make(chan memberSignal),
-		headless: HeadlessProgram(args)}
+		started: time.Now(), headless: HeadlessProgram(args)}
 	m.child = owned
 	go owned.watch(m.master, child.Process)
 	return nil

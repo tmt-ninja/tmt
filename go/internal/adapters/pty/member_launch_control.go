@@ -2,7 +2,11 @@
 
 package pty
 
-import "github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+import (
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+)
 
 func (s *memberService) launchControl(client *memberClient, request ptyprotocol.Control, pending *[]byte) (ptyprotocol.ControlReply, bool) {
 	if s.state.ended != nil && (request.Tag == ptyprotocol.ControlAwaitLaunch || request.Tag == ptyprotocol.ControlWaitLauncher) {
@@ -31,6 +35,9 @@ func (s *memberService) launchControl(client *memberClient, request ptyprotocol.
 	case ptyprotocol.ControlLaunchReady:
 		matches := request.PanePID == s.state.panePID
 		if matches {
+			if !s.launchReady {
+				s.member.child.started = time.Now()
+			}
 			s.launchReady = true
 			for peer := range s.clients {
 				if peer.waitLaunch {

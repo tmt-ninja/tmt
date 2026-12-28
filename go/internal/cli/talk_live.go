@@ -930,6 +930,13 @@ func (app application) sendHostTalkFrame(ctx context.Context, plan talkPlan, tar
 	if errors.Is(err, runtime.ErrShellInFront) && delivered == ports.DeliveryNotStarted {
 		return delivered, shellTalkRefusal(ctx, report, target.Binding)
 	}
+	if errors.Is(err, pty.ErrAgentStarting) {
+		failure := report.failure("DELIVERY_PREPARATION_FAILED",
+			string(target.Identity.Name)+" is still starting and does not read its terminal yet. Nothing was typed; the request stays queued.", 1)
+		failure.Request.DeliveryState = "not_delivered"
+		failure.Suggestion = "Retry when it is ready. " + report.inspection()
+		return delivered, failure
+	}
 	if !handled && err != nil && delivered != ports.DeliveryDelivered &&
 		!errors.Is(err, host.ErrExternalAwaitingApproval) && !errors.Is(err, delivery.ErrChannelEvidence) {
 		// Native Delivery::Transport (talk_command.rs :536-551): the host's

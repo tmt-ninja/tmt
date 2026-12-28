@@ -48,9 +48,7 @@ func (app application) watchStart(ctx context.Context, root home.Root, started p
 		// The agent reported this conversation itself and runs. After its end the
 		// launcher settles the conversation first and the binding later, so in
 		// between the records alone look the same.
-		if session := snapshot.Selected; err == nil && binding.Session.RuntimeState == "running" && binding.Session.ProviderSessionID != nil &&
-			session != nil && session.PendingAtMs == nil && session.ProviderSession == *binding.Session.ProviderSessionID &&
-			binding.Session.Runtime != nil && !b.processGone(ctx, *binding.Session.Runtime) {
+		if err == nil && snapshot.ReportedIn(started.BindingID) && binding.Session.Runtime != nil && !b.processGone(ctx, *binding.Session.Runtime) {
 			return nil
 		}
 	}

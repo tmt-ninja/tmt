@@ -42,3 +42,28 @@ func TestAStartGoesOnOnlyWithTheSameConversationAndChoices(t *testing.T) {
 		})
 	}
 }
+
+func TestReportedInNeedsTheAgentsOwnReport(t *testing.T) {
+	session, pending := "conversation", uint64(1)
+	reported := func() ResumeSnapshot {
+		return ResumeSnapshot{Selected: &ResumeSession{ProviderSession: session},
+			PriorBinding: &Binding{ID: "binding", Session: BindingSessionState{RuntimeState: "running", ProviderSessionID: &session}}}
+	}
+	if !reported().ReportedIn("binding") {
+		t.Fatal("a reported conversation does not count")
+	}
+	for name, change := range map[string]func(*ResumeSnapshot){
+		"another binding":            func(s *ResumeSnapshot) { s.PriorBinding.ID = "later" },
+		"ended":                      func(s *ResumeSnapshot) { s.PriorBinding.Session.RuntimeState = "ended" },
+		"a first start, no report":   func(s *ResumeSnapshot) { s.PriorBinding.Session.ProviderSessionID = nil },
+		"a resume still pending":     func(s *ResumeSnapshot) { s.Selected.PendingAtMs = &pending },
+		"another conversation":       func(s *ResumeSnapshot) { s.Selected.ProviderSession = "older" },
+		"no conversation remembered": func(s *ResumeSnapshot) { s.Selected = nil },
+	} {
+		s := reported()
+		change(&s)
+		if s.ReportedIn("binding") {
+			t.Errorf("%s counts as reported", name)
+		}
+	}
+}

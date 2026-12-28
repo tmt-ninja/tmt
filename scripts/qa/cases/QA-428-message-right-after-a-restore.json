@@ -1,0 +1,68 @@
+{
+  "id": "QA-428",
+  "title": "A message right after a restore reaches the member whose agent still loads",
+  "area": "restore",
+  "severity": "high",
+  "origin": [
+    9747
+  ],
+  "start": [
+    "A member in the built-in host with a conversation, saved in the workspace. Everything ends, as when the computer restarts.",
+    "At the restore its agent starts, but needs a moment before it reads its terminal."
+  ],
+  "steps": [
+    "`tmt workspace restore --host pty`.",
+    "Send the member an urgent message while its agent still loads. The agent is ready 2 seconds later.",
+    "Once more with an agent that is not ready while the sender waits."
+  ],
+  "expect": [
+    "The message arrives once, as it was sent, when the agent is ready.",
+    "If the agent does not get ready, the sender hears that nothing was typed and why, with exit code 1. The message waits in the inbox."
+  ],
+  "symptom": [
+    "`tmt talk` says that the message was sent, and the member never gets it."
+  ],
+  "control": "The member takes two messages before everything ends, and the restore says \"1 started\".",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.1002 (6259bd908a), all three"
+    ],
+    "passes_on": [
+      "d025594f0a with the fix of #9747, all three"
+    ],
+    "by": "core-opus on 2026-12-28, macOS"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "start_message.py",
+  "variants": [
+    {
+      "name": "keeps",
+      "runs": 3,
+      "what": "the terminal keeps what was typed too early, without its Enter"
+    },
+    {
+      "name": "drops",
+      "runs": 3,
+      "what": "the agent drops what was typed too early"
+    },
+    {
+      "name": "never",
+      "runs": 3,
+      "what": "the agent is not ready while the sender waits"
+    }
+  ],
+  "automated_by": "TestDeliverMemberWaitsUntilAStartingAgentReadsItsTerminal in go/internal/adapters/pty covers the terminal, without a restore"
+}

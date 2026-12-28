@@ -11,6 +11,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -18,6 +19,20 @@ import (
 )
 
 var errMemberInputRefused = errors.New("the supervisor refused terminal input")
+
+// ErrAgentStarting refuses a message for an agent that has not taken over the
+// keyboard yet. Text that arrives before that is thrown away by the terminal,
+// or its Enter becomes a line feed that sends nothing (#9747).
+var ErrAgentStarting = errors.New("the agent is still starting and does not read its terminal yet")
+
+const (
+	// agentStartingLimit is how long after its start an agent can count as
+	// still loading. After that it gets its messages typed, whatever it reads.
+	agentStartingLimit = 30 * time.Second
+	// agentStartingBudget is how long one message waits for such an agent.
+	agentStartingBudget = 5 * time.Second
+	agentStartingPoll   = 50 * time.Millisecond
+)
 
 // DeliverMember submits one literal message on the exact live built-in
 // terminal. The channel fence runs before any possible terminal input.
@@ -27,7 +42,7 @@ func DeliverMember(ctx context.Context, root home.Root, identity core.Identity, 
 	if len(text) > ptyprotocol.MaxPayload {
 		return ports.DeliveryNotStarted, errors.New("the message exceeds the paste byte bound")
 	}
-	pasted, err := pasteMember(ctx, root, identity, binding, text, asWritten)
+	pasted, err := pasteStarted(ctx, root, identity, binding, text, asWritten)
 	if err != nil || pasted == ports.DeliveryDelivered {
 		return pasted, err
 	}
@@ -55,9 +70,41 @@ func DeliverMember(ctx context.Context, root home.Root, identity core.Identity, 
 	return ports.DeliveryDelivered, nil
 }
 
+// pasteStarted pastes as soon as the agent reads its terminal, has reported
+// itself, or no longer counts as starting. Every look is a connection of its
+// own, which checks the binding again.
+func pasteStarted(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, text string, asWritten bool) (ports.DeliveryOutcome, error) {
+	limit := time.Now().Add(agentStartingBudget)
+	for started := asWritten; ; started = started || agentReported(ctx, root, binding) {
+		pasted, err := pasteMember(ctx, root, identity, binding, text, asWritten, started)
+		if !errors.Is(err, ErrAgentStarting) || time.Now().After(limit) || delivery.WaitBeforeSubmit(ctx, agentStartingPoll) != nil {
+			return pasted, err
+		}
+	}
+}
+
+// agentReported asks the store whether this agent's hooks have told its
+// conversation since its start. Without an answer it has not.
+func agentReported(ctx context.Context, root home.Root, binding core.Binding) bool {
+	if root.Database == "" {
+		return false
+	}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		return false
+	}
+	defer store.Close()
+	var now *core.ResumeSnapshot
+	err = store.Read(ctx, func(tx ports.StoreTx) error {
+		now, err = tx.Bindings().ReadResume(binding.IdentityID)
+		return err
+	})
+	return err == nil && now != nil && now.ReportedIn(binding.ID)
+}
+
 // pasteMember gives the text to the member. A headless one has the whole
 // message then, which is delivered; any other still needs its Enter.
-func pasteMember(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, text string, asWritten bool) (ports.DeliveryOutcome, error) {
+func pasteMember(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, text string, asWritten, started bool) (ports.DeliveryOutcome, error) {
 	if text == "" {
 		return ports.DeliveryNotStarted, nil
 	}
@@ -72,9 +119,15 @@ func pasteMember(ctx context.Context, root home.Root, identity core.Identity, bi
 	if err := ctx.Err(); err != nil {
 		return ports.DeliveryNotStarted, err
 	}
-	headless, err := client.headless(ctx)
+	features, err := client.features(ctx)
 	if err != nil {
 		return ports.DeliveryNotStarted, err
+	}
+	headless := features&ptyprotocol.FeatureHeadless != 0
+	// Only for an agent that TMT recorded, never for a program that a person
+	// bound by hand.
+	if !headless && features&ptyprotocol.FeatureStarting != 0 && binding.Session.Runtime != nil && !started {
+		return ports.DeliveryNotStarted, ErrAgentStarting
 	}
 	if err := client.checkInput(ctx, binding, asWritten, headless); err != nil {
 		return ports.DeliveryNotStarted, err

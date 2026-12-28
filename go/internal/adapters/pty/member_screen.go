@@ -63,6 +63,8 @@ func (s *memberService) control(request ptyprotocol.Control, pending *[]byte) pt
 			features = ptyprotocol.FeatureStopKeys | ptyprotocol.FeatureShellProcess | ptyprotocol.FeatureKeepsHeadless
 			if s.member.child.headless && s.state.ended == nil {
 				features = ptyprotocol.FeatureShellProcess | ptyprotocol.FeatureKeepsHeadless | ptyprotocol.FeatureHeadless
+			} else if s.state.ended == nil && time.Since(s.member.child.started) < agentStartingLimit && sys.TakesLines(s.member.master) {
+				features |= ptyprotocol.FeatureStarting
 			}
 		}
 		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyFeatures, Features: features}

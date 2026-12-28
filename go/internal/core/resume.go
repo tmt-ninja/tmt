@@ -58,6 +58,15 @@ type ResumeSnapshot struct {
 	Fence            ResumeFence
 }
 
+// ReportedIn tells whether the agent that runs in this binding has reported its
+// conversation itself. A start with a known conversation records that one
+// beforehand, and keeps it pending until the agent has reported.
+func (s ResumeSnapshot) ReportedIn(id BindingID) bool {
+	b := s.PriorBinding
+	return b != nil && b.ID == id && b.Session.RuntimeState == "running" && b.Session.ProviderSessionID != nil &&
+		s.Selected != nil && s.Selected.PendingAtMs == nil && s.Selected.ProviderSession == *b.Session.ProviderSessionID
+}
+
 // SameConversation reports whether a start that was checked with s can go on
 // with now: the same conversation and the same choices for its start, and no
 // other start of it has begun. Only what the agent did last can differ, as its

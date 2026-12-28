@@ -23,6 +23,9 @@ type memberChild struct {
 	stopped atomic.Bool
 	exit    ptyprotocol.Exit // read only after exited closes
 	waitErr error
+	// started is when the program began, or when its launch reported that the
+	// agent runs. Only the service writes it after the start.
+	started time.Time
 	// headless is a program that TMT drives over pipes. Its terminal only
 	// shows; nothing that arrives there is written to it.
 	headless bool
