@@ -4594,6 +4594,26 @@ pageGone}], unread}`, from the topics' own pages. A topic whose page or line was
   are records of one page, files are listed by page, boards are stored by page and conversation, grants and links name a page, and
   work numbers have separate rows for a page and for a to-do, which a topic is not.
 
+##### Convert a page's marked headings
+
+`topic convert PAGE --backup FOLDER` makes a topic block of each heading of the page itself that is marked as a topic, and
+`topic revert PAGE` marked headings again of its open topics. With `--check` neither changes anything. Nothing converts a page
+by itself, such as opening it. The command asks at `POST /.tmt/colab/local/topics` with `{version: 1, operation: "convert" |
+"revert", pageId, check?}`; an owner's browser cannot. It first makes the backup of the space, which is checked, and converts
+only then.
+
+- It is one batch of `topic`, or of `untopic` and `props` that sets the mark again, in one publication. IDs, texts, places, codes and
+  whatever is deleted stay as they are. A marked heading in a card stays one, and its code is in `inCards`.
+- The answer is `{pageId, changed, topics, inCards, owned, stay, blocks, threads, questions, files, list}`. `list` is a SHA-256 of every
+  block with its text, of the order they are read in, and of the page's details, comments, answers and files. It leaves out
+  `type`, `level`, `topic` and `owner` of a topic, a stored code that was only derived before, whether a block is in a topic or on
+  the page, and every `pos`, for which it has the order. It has to be the same for the page as the batch would leave it, or nothing is written (`COLAB_TOPICS_DIFFER`), and for
+  the page as it is read afterwards (`COLAB_TOPICS_UNSURE`).
+- On the way back a topic loses its `owner`, which a heading cannot have (`owned`), and an archived or deleted topic stays one
+  (`stay`): a program from before topics does not read the page until those are gone too.
+- **Refused:** `COLAB_SHARED`, `COLAB_PAGE_ARCHIVED`, `COLAB_TOPIC_LOCKED` while an agent has any lock on the page,
+  `COLAB_NOT_STRUCTURED` for a page that is not one of blocks, and `COLAB_TOPIC_UNKNOWN` for the page of an archived topic.
+
 #### Block text merge
 
 `merge(base, remote, local)` applies an agent's whole-text replacement of one block to the text the

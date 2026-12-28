@@ -188,6 +188,11 @@ unarchive PAGE TOPIC` brings all of it back; `--check` says first what either do
 `block props PAGE TOPIC --set 'owner={"id":"IDENTITY","name":"NAME"}'`. Make topics only of
 the tickets that lead the page, not of every section.
 
+A page from before has headings that are only marked as topics. `topic convert PAGE --check` says what
+making real topics of them would do. Convert a page only when the person asked for that page:
+`topic convert PAGE --backup FOLDER` saves the space in a new folder first, and `topic revert PAGE` turns
+the page back.
+
 ## Regions
 
 Use a `card` with `props.variant: "section"`. Set the related blocks' `parent` to its ID.

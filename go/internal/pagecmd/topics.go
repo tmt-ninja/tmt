@@ -25,6 +25,9 @@ func (c *command) topic(ctx context.Context, args []string) error {
 	if len(args) == 1 && args[0] == "ls" {
 		return c.archivedTopics(ctx)
 	}
+	if len(args) > 0 && (args[0] == "convert" || args[0] == "revert") {
+		return c.convertTopics(ctx, args)
+	}
 	check := len(args) == 4 && args[3] == "--check"
 	if check {
 		args = args[:3]

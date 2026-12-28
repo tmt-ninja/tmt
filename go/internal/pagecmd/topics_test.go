@@ -52,3 +52,44 @@ func TestTopicLsNamesTheWayBack(t *testing.T) {
 		}
 	}
 }
+
+func TestAConversionNeedsACheckOrABackup(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("create", "--title", "Plan", "--no-open")["pageId"].(string)
+	for _, args := range [][]string{{"convert", id}, {"convert"}, {"convert", id, "--backup"}, {"convert", id, "--backup", "--json"}, {"revert", id, "--backup", "x"}, {"revert"}} {
+		if err := c.topic(t.Context(), args); err != errUsage {
+			t.Error(args, err)
+		}
+	}
+}
+
+func TestAConversionSaysWhatItDid(t *testing.T) {
+	list := strings.Repeat("ab", 32)
+	for _, c := range []struct {
+		convert, check bool
+		saved          string
+		did            serve.TopicsConverted
+		want           string
+	}{
+		{true, true, "", serve.TopicsConverted{Changed: true, Topics: 2, Blocks: 9, Threads: 1, List: list, InCards: []string{"T-1234"}}, `Nothing was changed. This would turn 2 marked headings into topics.
+The same before and after: 9 blocks, 1 comment threads, 0 questions and 0 files (list abababababab).
+In cards, so they stay marked headings: T-1234.
+`},
+		{true, false, "/b", serve.TopicsConverted{Page: "p1", Changed: true, Topics: 2, List: list}, `Turned 2 marked headings into topics.
+The same before and after: 0 blocks, 0 comment threads, 0 questions and 0 files (list abababababab).
+Backup: /b
+Back again: tmt page topic revert p1
+`},
+		{false, false, "", serve.TopicsConverted{Changed: true, Topics: 3, Owned: 1, Stay: 2, List: list}, `Turned 3 topics into marked headings.
+The same before and after: 0 blocks, 0 comment threads, 0 questions and 0 files (list abababababab).
+1 of them have an agent of their own, which a heading cannot have: the page's Owner gets what is new there.
+2 archived or deleted topics stay as they are.
+`},
+		{true, false, "", serve.TopicsConverted{}, "Nothing to change: this page has no marked headings that can become topics.\n"},
+	} {
+		var out bytes.Buffer
+		if err := tellConverted(&out, c.convert, c.check, c.saved, c.did); err != nil || out.String() != c.want {
+			t.Error(out.String(), err)
+		}
+	}
+}

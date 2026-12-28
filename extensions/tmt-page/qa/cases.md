@@ -794,14 +794,20 @@ IDs are never reused. A removed case leaves a gap.
   5. Archive Search from its menu. Open its line, then `/page/T-…` with its code in a new tab, load the page
      again, and restart TMT and load it once more. Bring it back.
   6. Open the menu of a topic as a guest of a shared page. Repeat steps 1 and 4 at a width of 390 px.
+  7. On a made-up page with two headings that are marked as topics, a third one in a card, and comments, run
+     `tmt page topic convert PAGE --check`, then with `--backup FOLDER` while you type in the page, then
+     `tmt page topic revert PAGE`.
 - **Expected:** In steps 1 and 2 a line "Search" stands in Billing and leads to the topic, which is where it was
   with all its blocks and comments; each undo takes back one step. Billing on its own takes no
   topic that was cut from its page, and says why. In step 3 the topic itself moves. In step 4
   the comments and answers go to the chosen agent, the last ones to the page's, an
   answered question stays answered, and the line at the bottom offers Undo. In step 5 the address stays
   `/page/T-…` all the time, and everything is back at the end. A guest's menu has no "Change agent…".
+  In step 7 the page shows the same words, order and comments each time, and what you typed is kept; the
+  command names the heading in the card, which stays one, and prints the same list each time.
 - **Automated by:** `acceptance/topic-link.spec.ts`, `acceptance/topic-archive.spec.ts`,
-  `acceptance/archived-topic.spec.ts` and `acceptance/topic-undo.spec.ts`.
+  `acceptance/archived-topic.spec.ts`, `acceptance/topic-undo.spec.ts` and
+  `acceptance/topic-convert.spec.ts`.
 - **Origin:** #9479
 
 ### QA-426 Reach a whiteboard, and get its picture as an agent
