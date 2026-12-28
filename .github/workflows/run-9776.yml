@@ -3,7 +3,7 @@
  "on": {
   "push": {
    "branches": [
-    "gui-claude-2/run-9776-main"
+    "gui-claude-2/run-9776-mend"
    ]
   }
  },
@@ -74,8 +74,7 @@
     "matrix": {
      "no": [
       1,
-      2,
-      3
+      2
      ]
     }
    },
@@ -144,10 +143,7 @@
     {
      "name": "Type, reload and compare",
      "working-directory": "typescript",
-     "run": "pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --max-failures=0 --reporter=list --output \"$RUNNER_TEMP/colab-acceptance-private/traces\" acceptance/kept-text.probe.spec.ts",
-     "env": {
-      "ROUNDS": "20"
-     }
+     "run": "pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --repeat-each=5 --max-failures=0 --reporter=list --output \"$RUNNER_TEMP/colab-acceptance-private/traces\" acceptance/structured-page-editing.spec.ts acceptance/topic-alone.spec.ts -g \"reload after a landed join|keeps typing while Colab is stopped|typing kept while Colab|typing whose block is deleted|changes nothing outside it\""
     },
     {
      "if": "failure()",

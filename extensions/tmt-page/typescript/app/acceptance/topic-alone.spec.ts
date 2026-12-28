@@ -13,7 +13,7 @@ import {
 } from './harness/ask.js';
 import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
 import { until } from './harness/process.js';
-import { textEnd } from './harness/structured-page.js';
+import { keptText, textEnd } from './harness/structured-page.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 // #9479: a topic opens at its own address, with only what is in it, and its Chat goes to its own agent.
@@ -374,15 +374,13 @@ for (const pageStore of [false, true])
                   offered: (event as CustomEvent<{ count: number }>).detail.count,
                 }),
               );
-              addEventListener('colab:block-draft-durable', () =>
-                Object.assign(window, { durable: true }),
-              );
             });
           const offered = (tab: Page) =>
             tab.evaluate(() => (window as Window & { offered?: number }).offered);
           await whole.goto(at(address));
           const text = whole.locator(`[data-block-id="${outside}"]`);
           await expect(text).toBeVisible();
+          const kept = await keptText(whole, outside);
           await restartColab(world, door, async () => {
             await expect(whole.locator('[data-attention="reconnecting"]').first()).toBeAttached({
               timeout: 30_000,
@@ -390,7 +388,7 @@ for (const pageStore of [false, true])
             await text.click();
             await text.locator('[contenteditable="true"]').press(textEnd);
             await whole.keyboard.type(' unsent');
-            await whole.waitForFunction(() => (window as Window & { durable?: boolean }).durable);
+            await kept('Outside unsent');
             await whole.goto('about:blank');
           });
           const notice = (tab: Page) =>
