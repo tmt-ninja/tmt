@@ -78,14 +78,14 @@ env:
 jobs:
   test:
     if: github.event_name != 'schedule' && !inputs.release_prepare
-    # A dispatch runs six shards (race-shards.py ORDINARY_SHARDS): internal/cli alone
+    # A dispatch runs seven shards (race-shards.py ORDINARY_SHARDS): internal/cli alone
     # went past its 14 minutes in one Linux job (#9400). On Linux the race jobs cover
     # the tests that these shards leave out, and `race` checks that no test is missing.
     name: test (${{ matrix.os }}${{ matrix.shard != 'all' && format(', {0}', matrix.shard) || '' }})
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '[{"os":"ubuntu-latest","shard":"all"}]' || inputs.macos && '[{"os":"ubuntu-latest","shard":"cli-0"},{"os":"ubuntu-latest","shard":"cli-1"},{"os":"ubuntu-latest","shard":"cli-2"},{"os":"ubuntu-latest","shard":"cli-3"},{"os":"ubuntu-latest","shard":"rest-0"},{"os":"ubuntu-latest","shard":"rest-1"},{"os":"macos-latest","shard":"cli-0"},{"os":"macos-latest","shard":"cli-1"},{"os":"macos-latest","shard":"cli-2"},{"os":"macos-latest","shard":"cli-3"},{"os":"macos-latest","shard":"rest-0"},{"os":"macos-latest","shard":"rest-1"}]' || '[{"os":"ubuntu-latest","shard":"cli-0"},{"os":"ubuntu-latest","shard":"cli-1"},{"os":"ubuntu-latest","shard":"cli-2"},{"os":"ubuntu-latest","shard":"cli-3"},{"os":"ubuntu-latest","shard":"rest-0"},{"os":"ubuntu-latest","shard":"rest-1"}]') }}
+        include: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '[{"os":"ubuntu-latest","shard":"all"}]' || inputs.macos && '[{"os":"ubuntu-latest","shard":"cli-0"},{"os":"ubuntu-latest","shard":"cli-1"},{"os":"ubuntu-latest","shard":"cli-2"},{"os":"ubuntu-latest","shard":"cli-3"},{"os":"ubuntu-latest","shard":"rest-0"},{"os":"ubuntu-latest","shard":"rest-1"},{"os":"ubuntu-latest","shard":"rest-2"},{"os":"macos-latest","shard":"cli-0"},{"os":"macos-latest","shard":"cli-1"},{"os":"macos-latest","shard":"cli-2"},{"os":"macos-latest","shard":"cli-3"},{"os":"macos-latest","shard":"rest-0"},{"os":"macos-latest","shard":"rest-1"},{"os":"macos-latest","shard":"rest-2"}]' || '[{"os":"ubuntu-latest","shard":"cli-0"},{"os":"ubuntu-latest","shard":"cli-1"},{"os":"ubuntu-latest","shard":"cli-2"},{"os":"ubuntu-latest","shard":"cli-3"},{"os":"ubuntu-latest","shard":"rest-0"},{"os":"ubuntu-latest","shard":"rest-1"},{"os":"ubuntu-latest","shard":"rest-2"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 22
     env:
@@ -151,7 +151,7 @@ jobs:
       - name: workspace budget tests
         # Runs even when the parallel step failed, so these tests are always
         # reported. In a sharded run the last rest shard runs them.
-        if: ${{ !cancelled() && (matrix.shard == 'all' || matrix.shard == 'rest-1') }}
+        if: ${{ !cancelled() && (matrix.shard == 'all' || matrix.shard == 'rest-2') }}
         env:
           TAGS: ''
         run: |

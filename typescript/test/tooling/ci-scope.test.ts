@@ -5508,11 +5508,11 @@ describe('required CI gate', () => {
       `fromJSON((${beforeMerge}) && '["nativecompat"]' || contains(needs.changes.outputs.reused, '|go-tests-nativecompat|') && '["standalone"]' || '["standalone","nativecompat"]')`
     );
     // race-shards.py ORDINARY_SHARDS, in order; the workspace budget step runs beside the last.
-    const shards = ['cli-0', 'cli-1', 'cli-2', 'cli-3', 'rest-0', 'rest-1'];
+    const shards = ['cli-0', 'cli-1', 'cli-2', 'cli-3', 'rest-0', 'rest-1', 'rest-2'];
     expect(tests).toContain(
       `        shard:\n${shards.map((shard) => `          - ordinary-${shard}\n`).join('')}`
     );
-    expect(tests).toContain("if: ${{ !cancelled() && matrix.shard == 'ordinary-rest-1' }}");
+    expect(tests).toContain("if: ${{ !cancelled() && matrix.shard == 'ordinary-rest-2' }}");
     // The sharing tests run beside the other shard (race-shards.py ORDINARY_REST_STEPS).
     expect(tests).toContain(
       "- name: Pages sharing tests\n        if: ${{ !cancelled() && matrix.flavour == 'nativecompat' && matrix.shard == 'ordinary-rest-0' }}\n"
@@ -5688,7 +5688,7 @@ describe('required CI gate', () => {
     const saves = writer.split(unsaved);
     expect(saves).toHaveLength(3);
     expect(saves[1]).toContain(
-      "env:\n          CGO_ENABLED: '0'\n        run: go list -export -deps -test -tags nativecompat ./... > /dev/null\n"
+      "env:\n          CGO_ENABLED: '0'\n        # The restore tests build tmt-ops without the tag (#9733).\n        run: |\n          go list -export -deps -test -tags nativecompat ./... > /dev/null\n          go list -export -deps ./cmd/tmt-ops > /dev/null\n"
     );
     expect(saves[1]).toContain('name: Save Go modules and build cache');
     const key = 'key: ${{ steps.go-day.outputs.key }}';

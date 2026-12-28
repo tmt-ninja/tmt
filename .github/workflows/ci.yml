@@ -1227,7 +1227,7 @@ jobs:
         # Main verification keeps the full dual-flavour inventory, unless its merge
         # group passed every nativecompat shard on the same SHA.
         flavour: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["nativecompat"]' || contains(needs.changes.outputs.reused, '|go-tests-nativecompat|') && '["standalone"]' || '["standalone","nativecompat"]') }}
-        # race-shards.py ORDINARY_SHARDS: four internal/cli shards and two for the
+        # race-shards.py ORDINARY_SHARDS: four internal/cli shards and three for the
         # other packages keep this job inside the Unit tests budget (#7096).
         shard:
           - ordinary-cli-0
@@ -1236,6 +1236,7 @@ jobs:
           - ordinary-cli-3
           - ordinary-rest-0
           - ordinary-rest-1
+          - ordinary-rest-2
     defaults:
       run:
         working-directory: go
@@ -1325,7 +1326,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: env -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$SHARD" "$RUNNER_TEMP/go-tests.json"
       - name: Workspace budget tests
-        if: ${{ !cancelled() && matrix.shard == 'ordinary-rest-1' }}
+        if: ${{ !cancelled() && matrix.shard == 'ordinary-rest-2' }}
         run: |
           tags=${ORDINARY_TAGS:+-tags=$ORDINARY_TAGS}
           listed=$(go test $tags -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
@@ -1420,7 +1421,10 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-today.outcome == 'success' && steps.go-today.outputs.cache-hit != 'true'
         env:
           CGO_ENABLED: '0'
-        run: go list -export -deps -test -tags nativecompat ./... > /dev/null
+        # The restore tests build tmt-ops without the tag (#9733).
+        run: |
+          go list -export -deps -test -tags nativecompat ./... > /dev/null
+          go list -export -deps ./cmd/tmt-ops > /dev/null
       - name: Save Go modules and build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-today.outcome == 'success' && steps.go-today.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
