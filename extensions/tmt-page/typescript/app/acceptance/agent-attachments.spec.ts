@@ -1,4 +1,6 @@
-import { openDrawer } from '../test/page-actions.js';
+import { openCard } from '../test/comments-region.js';
+import { openComments, openDrawer } from '../test/page-actions.js';
+import { text } from '../src/strings.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,18 +10,22 @@ import {
   test,
   type BrowserContext,
   type Locator,
+  type Page,
   type WebSocketRoute,
 } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import {
+  annotationInput,
   composeChat,
   createPage,
   recordedAttachments,
   expectAsks,
+  expectLive,
   freePort,
   openChat,
   openPage,
   run,
+  selectInRenderer,
 } from './harness/ask.js';
 import { deliveryDiagnostic, deliveryStatus } from './harness/delivery-diagnostic.js';
 import type { AcceptanceWorld, Agent } from './harness/world.js';
@@ -260,7 +266,7 @@ test('one Send records an answer with its file once, the line lost as the file b
 
 /** Goes silent at the first write after `arm`, which the serve has when `stored`: no reply comes, and
  * no new line stands for `seconds`. */
-async function silent(context: BrowserContext, seconds: number, stored = true) {
+async function silent(context: BrowserContext | Page, seconds: number, stored = true) {
   let armed = false;
   let back = 0;
   await context.routeWebSocket(/\/sync/, (tab) => {
@@ -343,6 +349,152 @@ for (const [kind, seconds, stored] of [
           .flatMap((thread) => thread.comments)
           .map(({ attachments }) => attachments?.map(({ name }) => name) ?? []),
       ).toEqual([files]);
+      expect(agent.received()).toHaveLength(1);
+    });
+  });
+
+for (const kind of ['Chat message', 'comment', 'answer'] as const)
+  test(`a stored ${kind} says after a reload that its agent was not asked, and one press asks it once (#9803)`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const agent = await world.startAgent('reload-agent');
+      const author = await pairBrowser(world, 'reload-author', { talk: true });
+      const line = await silent(author.context, 10);
+      const question = '10000000-0000-4000-8000-000000009803';
+      const asks = kind === 'answer';
+      const created = createPage(
+        world,
+        'Silent reload',
+        `<h1>Silent reload</h1><p id="quote">Quoted passage.</p>${asks ? `<tmt-question data-id="${question}" data-kind="short"><p data-question>Which words?</p></tmt-question>` : ''}`,
+        asks ? agent.pane : undefined,
+        asks ? [{ id: question, agent: agent.id }] : undefined,
+      );
+      const page = await openPage(door, author, created);
+      // An answer's page asks before it goes; the person leaves all the same.
+      page.on('dialog', (dialog) => void dialog.accept());
+      const composer = {
+        'Chat message': page.getByTestId('chat-panel'),
+        comment: page.getByRole('dialog', { name: 'Annotate selection' }),
+        answer: page.locator('[data-question-group]'),
+      }[kind];
+      if (kind === 'Chat message') await composeChat(page, agent, 'Only words');
+      else if (asks) await composer.getByLabel('Your answer', { exact: true }).fill('Only words');
+      else {
+        await selectInRenderer(page, '#quote');
+        await page.getByTestId('selection-ask').click();
+        await (await annotationInput(composer, agent.name)).fill(`@${agent.name} Only words`);
+        await expectAsks(composer, agent.name);
+      }
+      const reopen = async () => {
+        await page.reload();
+        // Until the line is back the page has nothing to open.
+        await expectLive(page, 60_000);
+        if (kind === 'Chat message') await openChat(page);
+        if (kind !== 'comment') return;
+        await openComments(page);
+        await openCard(page);
+      };
+      const entry = page.getByTestId('comment-entry').filter({ hasText: 'Only words' });
+      const row = (asks ? composer : entry).getByTestId('recipient-failure');
+      line.arm();
+      await composer
+        .getByRole('button', { name: /^(?:Send(?: answer)?(?: · to .+)?|Comment)$/ })
+        .click();
+      await until(() => line.cut(), 'the line went silent');
+      // The line stays there until someone acts: another reload does not lose it either.
+      for (let load = 0; load < 2; load++) {
+        await reopen();
+        await expect(row).toHaveCount(1, { timeout: 60_000 });
+        await expect(row).toContainText(agent.name);
+        await expect(row).toContainText(text.askNotDelivered);
+        await expect(page.getByText(text.messageInterrupted)).toHaveCount(0);
+      }
+      expect(agent.received()).toHaveLength(0);
+      await row.getByRole('button', { name: asks ? text.askAgain : text.chatRetry }).click();
+      await until(() => agent.received().length === 1, 'the words reached the agent', 60_000);
+      await expect(row).toHaveCount(0);
+      await reopen();
+      if (asks)
+        await expect(composer.locator('.question-line')).toHaveAttribute('data-state', 'answered', {
+          timeout: 30_000,
+        });
+      else await expect(entry).toHaveCount(1, { timeout: 30_000 });
+      await expect(row).toHaveCount(0);
+      const { threads } = JSON.parse(
+        run(world, world.binaries.colab, ['threads', created.pageId, '--json']),
+      ) as { threads: { comments: unknown[] }[] };
+      expect(threads.flatMap((thread) => thread.comments)).toHaveLength(1);
+      expect(agent.received()).toHaveLength(1);
+    });
+  });
+
+for (const kind of ['Chat message', 'Chat message of a closed Chat', 'answer'] as const)
+  test(`a second tab shows one ${kind} and nothing to press once the first tab went on after a silent line (#9803)`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const agent = await world.startAgent('tabs-agent');
+      const author = await pairBrowser(world, 'tabs-author', { talk: true });
+      // Chat closes on a row that says "Not sent": its tab goes on all the same.
+      const closed = kind === 'Chat message of a closed Chat';
+      let line!: Awaited<ReturnType<typeof silent>>;
+      const question = '10000000-0000-4000-8000-000000019803';
+      const asks = kind === 'answer';
+      const created = createPage(
+        world,
+        'Two tabs',
+        `<h1>Two tabs</h1>${asks ? `<tmt-question data-id="${question}" data-kind="short"><p data-question>Which words?</p></tmt-question>` : ''}`,
+        asks ? agent.pane : undefined,
+        asks ? [{ id: question, agent: agent.id }] : undefined,
+      );
+      // The tab that was live first writes for both. Only its line goes silent.
+      const first = await openPage(door, author, created, async (page) => {
+        line = await silent(page, closed ? 60 : 18);
+      });
+      await expectLive(first, 30_000);
+      const place = (page: Page) =>
+        asks ? page.locator('[data-question-group]') : page.getByTestId('chat-panel');
+      const openSecond = async () => {
+        const page = await openPage(door, author, created);
+        await expectLive(page, 30_000);
+        if (!asks) await openChat(page);
+        return page;
+      };
+      let second = closed ? undefined : await openSecond();
+      if (asks) await place(first).getByLabel('Your answer', { exact: true }).fill('Only words');
+      else await composeChat(first, agent, 'Only words');
+      line.arm();
+      await place(first)
+        .getByRole('button', { name: /^Send(?: answer)?(?: · to .+)?$/ })
+        .click();
+      if (closed) {
+        await expect(place(first).getByRole('button', { name: 'Edit', exact: true })).toBeVisible({
+          timeout: 60_000,
+        });
+        second = await openSecond();
+        await first.keyboard.press('Escape');
+        await expect(place(first)).toBeHidden();
+      }
+      await until(() => agent.received().length === 1, 'the words reached the agent', 100_000);
+      // It was the first tab's line that was lost, with the message stored.
+      expect(line.cut()).toBe(true);
+      if (closed) await openChat(first);
+      for (const page of [first, second!]) {
+        if (asks)
+          await expect(place(page).locator('.question-line')).toHaveAttribute(
+            'data-state',
+            'answered',
+            { timeout: 30_000 },
+          );
+        else
+          await expect(
+            place(page).getByTestId('comment-entry').filter({ hasText: 'Only words' }),
+          ).toHaveCount(1, { timeout: 30_000 });
+        await expect(page.getByTestId('recipient-failure')).toHaveCount(0);
+        await expect(page.getByText(text.messageInterrupted)).toHaveCount(0);
+        await expect(page.getByRole('button', { name: text.chatRetry, exact: true })).toHaveCount(
+          0,
+        );
+      }
       expect(agent.received()).toHaveLength(1);
     });
   });

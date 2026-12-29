@@ -72,6 +72,9 @@ export interface PendingMessageStore {
   replaces(key: string): Promise<void>;
   /** Its files are stored and its record is next: from here on it may have been sent. */
   uploaded(key: string): Promise<string>;
+  /** Its message is stored and its agents are asked next. The words leave their box; the copy stays,
+   * as it alone names the agents if the page goes before each was asked (#9803). */
+  stored(key: string): Promise<void>;
   clear(key: string): Promise<void>;
   /** The send ended unrecorded: its copy is an unconfirmed message now. */
   settle(key: string): void;
@@ -88,6 +91,8 @@ export interface PendingMessageStore {
  */
 const recording = new Set<string>();
 const recorded = new Set<string>();
+/** Copies whose words left their box already: the same words typed there since are another draft. */
+const unboxed = new Set<string>();
 const watchers = new Set<() => void>();
 let revision = 0;
 const touched = () => {
@@ -165,11 +170,18 @@ export function pendingMessageStore(store: DraftStore, page: string): PendingMes
       touched();
       return next;
     },
+    async stored(key) {
+      recording.delete(key);
+      recorded.add(key);
+      touched();
+      const copy = (await store.load(page).catch(() => undefined))?.get(key);
+      if (copy && (await store.apply(page, new Map([[key, copy]]), true))) unboxed.add(key);
+    },
     async clear(key) {
       recording.delete(key);
       recorded.add(key);
       touched();
-      if (await store.apply(page, new Map([[key, null]]), true))
+      if (await store.apply(page, new Map([[key, null]]), !unboxed.delete(key)))
         try {
           localStorage.removeItem(filesStoredMark(key));
         } catch {
@@ -207,7 +219,7 @@ export interface DraftStore {
   /** The saved drafts, or `undefined` when device storage cannot be read. */
   load(page: string): Promise<ReadonlyMap<string, StoredDraft> | undefined>;
   /** Applies the changes (`null` removes) on top of what is stored. True only once durable.
-   * `sent`: a removed recovery copy is one of a recorded message, so the same words leave its box. */
+   * `sent`: each changed recovery copy is one of a recorded message, so the same words leave its box. */
   apply(
     page: string,
     changes: ReadonlyMap<string, StoredDraft | null>,
@@ -380,9 +392,9 @@ export class LocalDraftStore implements DraftStore {
       return await navigator.locks.request(`colab-drafts:${this.#record(page)}`, async () => {
         const drafts = await this.#read(page);
         for (const [target, edit] of changes) {
-          // A recorded message's words leave their box with its copy, in one write: a page that goes
-          // between the two would put a sent message back into the box.
-          const copy = sent && edit === null ? drafts.get(target) : undefined;
+          // A recorded message's words leave their box in the write that settles its copy: a page that
+          // goes between the two would put a sent message back into the box.
+          const copy = sent ? drafts.get(target) : undefined;
           const place = copy && placeOf(target, copy);
           if (place !== undefined && drafts.get(place)?.value === copy!.value) drafts.delete(place);
           // An update moves to the newest position so the oldest is the one dropped.

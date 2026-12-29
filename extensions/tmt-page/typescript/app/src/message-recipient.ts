@@ -81,6 +81,16 @@ export function resolveMessageMentions(
   };
 }
 
+/** What a recovery copy keeps of a send's resolved mentions: all of them, or each agent once where one
+ * is named more often than a draft may mention. */
+export const keptMentions = (mentions: MentionResolution['mentions']) =>
+  mentions.length <= MESSAGE_RECIPIENT_LIMIT
+    ? mentions
+    : mentions.filter(
+        (mention, index, all) =>
+          all.findIndex((other) => recipientId(other.key) === recipientId(mention.key)) === index,
+      );
+
 /** Presentation policy only. Remote and the signed Ask owner retain effect admission. */
 export function messageRecipient({
   writable,

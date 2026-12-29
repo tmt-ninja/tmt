@@ -9,8 +9,8 @@ import {
 } from 'react';
 import { AnswerCopies } from './answer-copies.js';
 import {
-  answerSendsEnded,
-  holdAnswerSend,
+  sendsEnded,
+  holdSend,
   noteKey,
   openHandovers,
   readNote,
@@ -453,7 +453,7 @@ export function useQuestionAnswers({
     const answers = JSON.parse(waitingKey) as [question: string, message: string][];
     if (!answers.length || device === undefined) return;
     const stop = new AbortController();
-    answerSendsEnded(
+    sendsEnded(
       device,
       answers.map(([question]) => question),
       stop.signal,
@@ -534,7 +534,7 @@ export function useQuestionAnswers({
     ui.before?.();
     busy.current = true;
     for (const { files, body } of answers) files?.saying(body);
-    const release = holdAnswerSend(
+    const release = holdSend(
       discussion!.deviceId,
       answers.map((answer) => answer.question.id),
     );

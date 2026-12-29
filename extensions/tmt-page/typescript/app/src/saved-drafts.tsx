@@ -29,11 +29,17 @@ export interface SavedDraft {
 export function unconfirmedDrafts(
   drafts: ReadonlyMap<string, ComposerEdit>,
   kind: 'chat' | 'comment',
+  threads: readonly ThreadView[] = [],
 ): SavedDraft[] {
   const prefix = `unconfirmed:${kind}:`;
+  const arrived = new Set(arrivedCopies(drafts, threads));
   return [...drafts]
     .filter(
-      ([key, edit]) => key.startsWith(prefix) && persistable(edit) && sendCopies.unconfirmed(key),
+      ([key, edit]) =>
+        key.startsWith(prefix) &&
+        persistable(edit) &&
+        sendCopies.unconfirmed(key) &&
+        !arrived.has(key),
     )
     .map(([key, edit]) => {
       const files = unsentFiles(key);
@@ -109,7 +115,7 @@ export function listedDrafts(
 ): SavedDraft[] {
   return [
     ...(composing ? [] : savedDrafts(drafts, threads)),
-    ...unconfirmedDrafts(drafts, 'comment'),
+    ...unconfirmedDrafts(drafts, 'comment', threads),
   ];
 }
 

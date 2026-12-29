@@ -307,6 +307,13 @@ import {
   unconfirmedDrafts,
 } from './saved-drafts.js';
 import {
+  NONE_UNASKED,
+  unaskedAgents,
+  UnaskedAgentsContext,
+  useEndedSends,
+} from './unasked-agents.js';
+import {
+  copiedMessage,
   PendingMessageContext,
   pendingMessageStore,
   persistable,
@@ -3302,21 +3309,6 @@ function OpenPage({
     useCrossPageTopics(atPages, snapshot.id);
   // A copy this tab is still recording is no unconfirmed message; read again as sends settle.
   useSyncExternalStore(sendCopies.subscribe, sendCopies.revision);
-  // Before the notice is read or drawn: a message that did arrive needs no copy any more (#9419).
-  useLayoutEffect(() => {
-    if (!draftsReady || discussionPending || !view.threads) return;
-    for (const key of arrivedCopies(drafts.current, discussionThreads)) discardDraft(key);
-  });
-  // While the discussion loads nobody can tell yet, so nothing is said that is taken back.
-  const copiesRead = draftsReady && (!discussionPending || !!liveError);
-  const unconfirmedComments =
-    copiesRead && panel !== 'comments' ? unconfirmedDrafts(drafts.current, 'comment') : [];
-  // Chat's unconfirmed and failed sends, counted on its button (#7544). A failed send in this tab
-  // keeps its copy in the store, not in the page's drafts, so it counts once.
-  const chatProblems = Math.max(
-    copiesRead ? unconfirmedDrafts(drafts.current, 'chat').length : 0,
-    chatUnsent ? 1 : 0,
-  );
   const replyBlockScope = useMemo(() => {
     const localBlocks = view.pageType === 'blocks' && view.blocks;
     if (!localBlocks && !readOtherTopics) return undefined;
@@ -3771,6 +3763,48 @@ function OpenPage({
   const workChat = useWorkChat(transport, panel === 'chat' ? teamChat?.pageId : undefined);
   const onWorkChat = workChat?.state === 'ready' ? workChat : undefined;
   const discussionThreads = [...(view.threads ?? []), ...(onWorkChat?.threads ?? [])];
+  // A message that did arrive is no unconfirmed one (#9419). Its copy stays while it alone tells which
+  // agents were never asked; the message says so and has the button to ask them (#9803).
+  const discussionAsks = [...(view.asks ?? []), ...(onWorkChat?.asks ?? [])];
+  const ownWriter = (snapshot.binding?.discussion ?? onWorkChat?.discussion)?.deviceId;
+  const asksRead = !!view.asks && !view.askUnavailable && ownWriter !== undefined;
+  const arrived = new Map(
+    draftsReady && !discussionPending && view.threads && asksRead
+      ? arrivedCopies(drafts.current, discussionThreads).map((key) => [
+          key,
+          unaskedAgents(
+            key,
+            drafts.current.get(key)!,
+            discussionThreads,
+            discussionAsks,
+            ownWriter,
+          ),
+        ])
+      : [],
+  );
+  const leftOut = [...arrived].flatMap(([key, agents]) =>
+    agents.length ? [[copiedMessage(key), agents] as const] : [],
+  );
+  const endedSends = useEndedSends(
+    ownWriter,
+    leftOut.map(([message]) => message),
+  );
+  const unasked = new Map(leftOut.filter(([message]) => endedSends.has(message)));
+  useLayoutEffect(() => {
+    for (const [key, agents] of arrived) if (!agents.length) discardDraft(key);
+  });
+  // While the discussion loads nobody can tell yet, so nothing is said that is taken back.
+  const copiesRead = draftsReady && (!discussionPending || !!liveError);
+  const unconfirmedComments =
+    copiesRead && panel !== 'comments'
+      ? unconfirmedDrafts(drafts.current, 'comment', discussionThreads)
+      : [];
+  // Chat's unconfirmed and failed sends, counted on its button (#7544). A failed send in this tab
+  // keeps its copy in the store, not in the page's drafts, so it counts once.
+  const chatProblems = Math.max(
+    copiesRead ? unconfirmedDrafts(drafts.current, 'chat', discussionThreads).length : 0,
+    chatUnsent ? 1 : 0,
+  );
   // The Work page whose Chat is shown: the one this page joined, or this page itself, as read.
   const shownWork = useMemo<WorkPageRef | undefined>(
     () =>
@@ -5359,9 +5393,14 @@ function OpenPage({
                             onDraft={(edit) => keepDraft(CHAT_DRAFT, edit)}
                             unsaved={draftsUnsaved}
                             recovery={
-                              unconfirmedDrafts(drafts.current, 'chat').length ? (
+                              unconfirmedDrafts(drafts.current, 'chat', discussionThreads)
+                                .length ? (
                                 <SavedDrafts
-                                  drafts={unconfirmedDrafts(drafts.current, 'chat')}
+                                  drafts={unconfirmedDrafts(
+                                    drafts.current,
+                                    'chat',
+                                    discussionThreads,
+                                  )}
                                   discard={discardDraft}
                                   archived={archived}
                                   restore={
@@ -5721,9 +5760,11 @@ function OpenPage({
                         key={snapshot.id}
                         store={pageSendFailures(transport, snapshot.id)}
                       >
-                        <OutsideLinkContext value={requestOutsideLink}>
-                          {content}
-                        </OutsideLinkContext>
+                        <UnaskedAgentsContext value={unasked.size ? unasked : NONE_UNASKED}>
+                          <OutsideLinkContext value={requestOutsideLink}>
+                            {content}
+                          </OutsideLinkContext>
+                        </UnaskedAgentsContext>
                       </ThreadSendFailureProvider>
                     </ReplyBlockReferenceContext>
                   </ReplyPageReferenceContext>

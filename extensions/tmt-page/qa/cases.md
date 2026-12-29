@@ -2116,3 +2116,30 @@ IDs are never reused. A removed case leaves a gap.
 - **Automated by:** the tests with #9800 in `acceptance/agent-attachments.spec.ts`,
   `test/answer-copies.test.ts`, `test/attachment-draft.test.ts` and `e2e/questions.spec.ts`.
 - **Origin:** #9798
+
+### QA-436 A stored message whose agent was not asked says so after a reload
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. In Chat, write a message to an agent and press Send. Let the first write reach the serve, drop every
+     reply without closing the connection, and refuse new connections for 10 seconds.
+  2. Load the page again before it is connected. Once it is connected, load it once more. Press nothing.
+  3. Press Retry at the message, and load the page again.
+  4. Do steps 1 to 3 with a comment on a passage, with a reply, and with an answer to a question.
+  5. Open the page in two tabs. Do step 1 in the first with 18 seconds, load nothing and press nothing.
+  6. Send a Chat message to two agents so that the first cannot be asked and the second has it. Load the page
+     again, press Retry, and load it once more. Do the same with the first asked and the second still in line, and look at the page
+     in a second tab before the first one is loaded again.
+- **Expected:** In step 2 the message is on the page once and says "Not delivered" with the agent's name after
+  each load, never "Unconfirmed", and the agent has nothing. After step 3 the agent has it once and the line
+  is gone. In step 5 both tabs show the message once, with nothing to press, and the agent has it once.
+  In step 6 the line names only the agent that was left out, also after the reload, and each agent has the
+  message once in the end. The second tab says nothing while the first one can still ask, and shows the line
+  once that is gone.
+- **Reproduce:** On a version without the fix a Chat message stands on the page after the reload, the agent
+  has nothing, and nothing says so.
+- **Verify:** 10 rounds out of 10 of steps 1 to 3 with a Chat message.
+- **Automated by:** the tests with #9803 in `acceptance/agent-attachments.spec.ts`,
+  `acceptance/ask-again.spec.ts`, `test/draft-store.test.ts` and `test/unasked-agents.test.ts`.
+- **Origin:** #9803

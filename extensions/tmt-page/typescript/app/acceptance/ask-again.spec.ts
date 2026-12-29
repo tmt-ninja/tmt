@@ -4,7 +4,14 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, freePort, openChat, openPage, selectInRenderer } from './harness/ask.js';
+import {
+  createPage,
+  expectLive,
+  freePort,
+  openChat,
+  openPage,
+  selectInRenderer,
+} from './harness/ask.js';
 import { until } from './harness/process.js';
 import type { AcceptanceWorld } from './harness/world.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
@@ -322,5 +329,84 @@ for (const surface of ['chat', 'thread'])
       expect(world.coreCalls().filter((call) => call.operation === 'dispatch.create')).toHaveLength(
         2,
       );
+    });
+  });
+
+for (const missed of ['first', 'second'] as const)
+  test(`after a reload a message says that the ${missed} of its two agents was not asked, and one press asks only that one (#9803)`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const agents = [await world.startAgent('left-one'), await world.startAgent('left-two')];
+      const created = createPage(world, 'Two agents', '<h1>Two agents</h1>', agents[0].pane);
+      const browser = await pairBrowser(world, 'left-author', { talk: true });
+      const page = await openPage(door, browser, created);
+      page.on('dialog', (dialog) => void dialog.accept());
+      await openChat(page);
+      const panel = page.getByTestId('chat-panel');
+      const input = panel.getByRole('combobox', { name: 'Message', exact: true });
+      await expect(input).toBeVisible();
+      await expect(panel.locator('.annotation-hint[role="status"]')).not.toContainText('Checking');
+      const names = agents.map(({ name }) => `@${name}`).join(' ');
+      await input.fill(`${names} Only words`);
+      await expect(panel.locator('.annotation-hint[role="status"]')).toContainText(
+        `Send to ${agents.map(({ name }) => name).join(', ')}`,
+      );
+      // An Ask reads its session before anything of it is sent, and more than once. The first read of
+      // the first agent's Ask fails, or none ends any more once that agent has been sent to.
+      let reads = 0;
+      let held = 0;
+      const sent = () => world.coreCalls().some((call) => call.operation === 'dispatch.create');
+      await page.route('**/api/session', async (route) => {
+        if (route.request().method() !== 'GET') return route.continue();
+        reads++;
+        if (missed === 'first' && reads === 1) return route.abort('failed');
+        if (missed === 'second' && sent()) return void held++;
+        return route.continue();
+      });
+      await input.press('Enter');
+      const [left, asked] = missed === 'first' ? agents : [agents[1], agents[0]];
+      await until(() => asked.received().length === 1, 'the other agent has the message');
+      const row = panel.getByTestId('comment-entry').getByTestId('recipient-failure');
+      if (missed === 'first') await expect(row).toContainText(`${left.name} · Not delivered`);
+      else {
+        await expect.poll(() => held).toBeGreaterThan(0);
+        // Another tab waits for this one, which may still ask, and says so itself once it is gone.
+        const other = await openPage(door, browser, created);
+        await openChat(other);
+        const shown = other.getByTestId('chat-panel').getByTestId('comment-entry');
+        await expect(shown).toHaveCount(1);
+        const waits = () =>
+          other.evaluate(async () =>
+            (await navigator.locks.query()).pending?.some(({ name }) =>
+              name?.startsWith('colab-answer-send:'),
+            ),
+          );
+        await expect.poll(waits).toBe(true);
+        await expect(shown.getByTestId('recipient-failure')).toHaveCount(0);
+        await page.goto('about:blank');
+        await expect(shown.getByTestId('recipient-failure')).toContainText(
+          `${left.name} · Not delivered`,
+        );
+        await page.goto(other.url());
+        await other.close();
+      }
+      await page.unroute('**/api/session');
+      for (let load = 0; load < 2; load++) {
+        await page.reload();
+        await expectLive(page, 60_000);
+        await openChat(page);
+        await expect(row).toHaveCount(1, { timeout: 30_000 });
+        await expect(row).toContainText(`${left.name} · Not delivered`);
+      }
+      expect(left.received()).toHaveLength(0);
+      await row.getByRole('button', { name: 'Retry', exact: true }).click();
+      await until(() => left.received().length === 1, 'the agent that was left out has it');
+      await expect(row).toHaveCount(0);
+      await page.reload();
+      await expectLive(page, 60_000);
+      await openChat(page);
+      await expect(panel.getByTestId('comment-entry')).toHaveCount(1, { timeout: 30_000 });
+      await expect(row).toHaveCount(0);
+      expect(agents.map((agent) => agent.received().length)).toEqual([1, 1]);
     });
   });
