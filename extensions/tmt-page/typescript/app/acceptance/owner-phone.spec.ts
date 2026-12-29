@@ -602,7 +602,7 @@ test('a photo that was cut off on its way is said to be not saved, and one that 
   );
 });
 
-for (const back of ['by itself', 'with Retry after a long break'] as const)
+for (const back of ['by itself', 'after 18 silent seconds', 'with Retry after a long break'] as const)
   test(`a photo whose line breaks in the middle goes on from there ${back}`, async () => {
     await withWorld(
       async (world) => {
@@ -619,9 +619,20 @@ for (const back of ['by itself', 'with Retry after a long break'] as const)
         await sendPhoto(here, photo, 'By train.');
         await expect.poll(percent, { timeout: 30_000 }).toBeGreaterThan(20);
         const reached = await between.fellSilent.then(percent);
+        const at=Date.now();
+        const seconds=back==='by itself'?4:back==='after 18 silent seconds'?18:65;
+        world.onFailure(async()=>{await here.page.screenshot({path:process.env.CAP_DIR+'/failure-'+seconds+'.png'})});
+        const retry=seconds===65;
+        if(!retry)await here.page.waitForTimeout(seconds*1000);
         const failed = here.chat.locator('.comment-echo-failure');
-        if (back !== 'by itself')
-          await expect(failed).toContainText('Not sent.', { timeout: 90_000 });
+        if (retry){
+          await expect(failed).toContainText('Not sent.', { timeout: 60000 });
+          console.log('QA433 phone failure after',Date.now()-at);
+          await here.page.waitForTimeout(Math.max(0,65000-(Date.now()-at)));
+          await expect(here.chat.getByText('By train.',{exact:false}).first()).toBeVisible();
+        }else await expect(failed).toHaveCount(0);
+        console.log('QA433 phone paused',seconds,reached,Date.now()-at);
+        await here.page.screenshot({path:process.env.CAP_DIR+'/paused-'+seconds+'.png'});
         // The least percent that the line says from here on, until the photo is saved.
         const least = here.page.evaluate(
           () =>
@@ -638,9 +649,9 @@ for (const back of ['by itself', 'with Retry after a long break'] as const)
             }),
         );
         between.comeBack();
-        if (back !== 'by itself') await here.chat.getByRole('button', { name: 'Retry' }).tap();
+        if (retry) await here.chat.getByRole('button', { name: 'Retry' }).tap();
         // What was stored is not sent again.
-        expect(await least).toBeGreaterThanOrEqual(reached);
+        const low=await least;console.log('QA433 phone resumed',seconds,reached,low);expect(low).toBeGreaterThanOrEqual(reached);
         await expect(failed).toHaveCount(0);
         await expect(line).toHaveText('Photo saved', { timeout: 30_000 });
         await here.page.close();

@@ -461,3 +461,90 @@ test('an agent sees the files of a Chat message in its request and reads them by
     }
   });
 });
+
+for(const scenario of ['silent chat commit','silent answer commit','silent chat append','silent answer append','long chat part'])
+test('QA433 '+scenario,async()=>{
+ test.setTimeout(150000);
+ await withWorld(async world=>{
+ const door=await startDoor(world,await freePort());
+ const agent=await world.startAgent('qa433-agent');
+ const author=await pairBrowser(world,'qa433-person',{talk:true});
+ const answer=scenario.includes('answer'),plain=scenario.endsWith('append'),long=scenario.startsWith('long');
+ let armed=false,cut=0,replies=0,opens=0,recovered=0;
+ await author.context.routeWebSocket(/\/sync/,tab=>{
+  if(cut&&Date.now()-cut<(long?40000:18000)){void tab.close({code:1011});return}
+  if(cut)recovered++;
+  opens++;
+  const server=tab.connectToServer();
+  let quiet=false;
+  server.onMessage(m=>{if(quiet){replies++;return}tab.send(m)});
+  tab.onMessage(m=>{
+   if(quiet)return;
+   const frame=JSON.parse(String(m));
+   if(armed&&!cut&&(plain?frame.type==='append':frame.type==='object'&&(long?frame.request?.method==='part'&&frame.request.index>=3:frame.request?.method==='commit'))){
+    cut=Date.now();quiet=true;
+    console.log('QA433 cut',scenario,frame.type,frame.request?.method);
+    if(long){void tab.close({code:1011});void server.close({code:1011});return}
+   }
+   server.send(m);
+  });
+  tab.onClose((code,reason)=>void server.close({code,reason}));
+  server.onClose((code,reason)=>void tab.close({code,reason}));
+ });
+ const id='10000000-0000-4000-8000-000000007613';
+ const created=answer?createPage(world,'Question','<h1>Question</h1><tmt-question data-id="'+id+'" data-kind="short"><p data-question>Which file?</p></tmt-question>',agent.pane,[{id,agent:agent.id}]):createPage(world,'Two files','<h1>Two files</h1>');
+ const page=await openPage(door,author,created);
+ const shot=async(tag:string)=>{console.log('QA433 observed',tag,scenario,cut?Date.now()-cut:0,opens,recovered,replies,agent.received().length,(await page.locator('body').innerText()).slice(-430));await page.screenshot({path:process.env.CAP_DIR+'/'+scenario+'-'+tag+'.png'})};
+ world.onFailure(async()=>shot('failure'));
+ const words='Check this draft';
+ const panel=answer?page.locator('[data-question-group]'):page.getByTestId('chat-panel');
+ const files=plain?[]:[{name:'large.txt',mimeType:'text/plain',buffer:Buffer.alloc(550000,65)},{name:'proof.txt',mimeType:'text/plain',buffer:Buffer.from('second')}];
+ if(answer){
+  await panel.getByLabel('Your answer',{exact:true}).fill(words);
+  if(!plain)await panel.getByTestId('attachment-input').setInputFiles(files);
+ }else{
+  await composeChat(page,agent,words);
+  for(const file of files)await give(panel.getByTestId('annotation-compose'),'drop',file.name,file.mimeType,file.buffer.toString('base64'));
+  await expectAsks(panel,agent.name);
+ }
+ await expect(panel.getByTestId('attachment-chip')).toHaveCount(files.length);
+ armed=true;
+ await panel.getByRole('button',{name:answer?/^Send answer/:/^Send$/}).click();
+ await expect.poll(()=>cut,{timeout:20000}).toBeGreaterThan(0);
+ const cli=(args:string[])=>JSON.parse(run(world,world.binaries.colab,[...args,'--json']));
+ const stored=()=>cli(['threads',created.pageId]).threads.flatMap((t:any)=>t.comments).filter((c:any)=>c.body?.includes(words));
+ if(long){
+   await expect(panel.locator('.comment-echo-failure')).toContainText('Not sent.',{timeout:39000});
+   await shot('unsent');
+   await expect(panel.getByTestId('comment-echo')).toContainText(words);
+   await expect(panel.getByRole('button',{name:'Edit',exact:true})).toBeVisible();
+   await expect.poll(()=>recovered,{timeout:45000}).toBeGreaterThan(0);
+   expect(stored()).toHaveLength(0);expect(agent.received()).toHaveLength(0);
+   await panel.getByRole('button',{name:'Retry',exact:true}).click();
+ }else{
+   await page.waitForTimeout(Math.max(0,16000-(Date.now()-cut)));
+   await shot('silent');
+   expect(replies).toBeGreaterThan(0);
+   await expect(page.getByText(/This page stopped syncing/)).toHaveCount(0);
+ }
+ await expect.poll(()=>agent.received().length,{timeout:60000}).toBe(1);
+ await expect.poll(()=>stored().length).toBe(1);
+ if(answer)await expect(panel.locator('.question-line')).toHaveAttribute('data-state','answered',{timeout:30000});
+ else await expect(panel.getByTestId('ask-entry')).toHaveAttribute('data-ledger-state','accepted',{timeout:30000});
+ await page.reload();
+ if(!answer)await openChat(page);
+ await expect(panel).toBeVisible();
+ const rows=stored();
+ expect(rows).toHaveLength(1);
+ const saved=rows[0].attachments??[];
+ expect(saved.map((f:any)=>f.name).sort()).toEqual(files.map(f=>f.name).sort());
+ const out=fs.mkdtempSync(path.join(os.tmpdir(),'qa433-'));
+ for(const f of saved){
+  const data=cli(['attachment','read',created.pageId,f.id,'--output',out]);
+  expect(sha(fs.readFileSync(data.path))).toBe(sha(files.find(item=>item.name===f.name)!.buffer));
+ }
+ fs.rmSync(out,{recursive:true,force:true});
+ expect(agent.received()).toHaveLength(1);
+ await shot('confirmed');
+ });
+});
