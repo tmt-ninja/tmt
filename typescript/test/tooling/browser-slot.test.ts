@@ -994,6 +994,231 @@ describe('browser slot', () => {
     });
   });
 
+  describe('beside a browser of another program (#9793)', () => {
+    /** Stand-ins, never a real browser. Node, because macOS hides a system binary's environment. */
+    const CHROME = 'ms-playwright/chromium-1/chrome-linux/chrome';
+    const oneLine = (code: string) => code.trim().replace(/\s+/g, ' ');
+    /** Says its helper's pid. Neither outlives a broken test by more than a minute. */
+    const BROWSER = oneLine(`
+      const helper = require('node:child_process').spawn(process.execPath,
+        ['-e', 'setTimeout(() => {}, 60_000)', '--', '--type=renderer'],
+        { argv0: process.argv0, stdio: 'ignore' });
+      helper.once('spawn', () => console.log(helper.pid));
+      setTimeout(() => {}, 60_000);`);
+    /**
+     * Starts one browser in a group of its own for each message, which holds more environment.
+     * What it starts is no argument: a command line that names a browser is taken for one.
+     */
+    const PROGRAM = oneLine(`
+      const { STAND_IN: argv0, STAND_IN_CODE: code, ...env } = process.env;
+      process.on('message', (extra) => {
+        const child = require('node:child_process').spawn(process.execPath, ['-e', code],
+          { argv0, detached: true, env: { ...env, ...extra }, stdio: ['ignore', 'pipe', 'ignore'] });
+        child.stdout.once('data', (helper) => process.send([child.pid, Number(helper)]));
+      });
+      process.on('disconnect', () => process.exit());`);
+
+    const HOLD = ['sh', '-c', 'echo started; cat >/dev/null; exit "$1"', 'held'];
+    const chrome = () => path.join(root, CHROME);
+    const holder = () => path.join(root, 'state', 'holder.json');
+    const token = () => JSON.parse(readFileSync(holder(), 'utf8')).token as string;
+    const kill = (pids: number[]) => {
+      pids.forEach((pid) => process.kill(pid, 'SIGKILL'));
+      strays = strays.filter((pid) => !pids.includes(pid));
+    };
+
+    /** Another program, which runs below this test and not below the slot. */
+    async function program() {
+      const child = spawn(process.execPath, ['-e', PROGRAM], {
+        argv0: path.join(root, 'another-program'),
+        cwd: root,
+        env: { ...env, STAND_IN: chrome(), STAND_IN_CODE: BROWSER },
+        stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      });
+      await once(child, 'spawn');
+      strays.push(child.pid!);
+      /** The pids of a new browser and of its helper. */
+      const browser = async (extra: NodeJS.ProcessEnv = {}) => {
+        child.send(extra);
+        const [pids] = (await once(child, 'message')) as [number[]];
+        strays.push(...pids);
+        return pids;
+      };
+      return { pid: child.pid!, child, browser };
+    }
+
+    /**
+     * This test's processes and all that stand above them, as the real `ps` lists them; `edit` is
+     * awk that changes one thing in that list. The host's own browsers stay out of it.
+     */
+    const listing = (edit = '') =>
+      executable(
+        'ps',
+        `ps "$@" | awk -v own="${root}/" -v self="$PPID" '
+  { row[$1] = $0; up[$1] = $2 }
+  index($0, own) || $1 == self { mine[$1] }
+  END { for (pid in mine) for (at = pid; at in row && !(at in shown); at = up[at]) { shown[at]; print row[at] } }
+' | awk '${edit} { print }'`
+      );
+    beforeEach(() => listing());
+
+    /** The processes that the slot names after `title`, up to its next message. */
+    const named = (run: Run, title: string) =>
+      [
+        ...(run.out().split(title)[1] ?? '')
+          .split('\nbrowser-slot: ')[0]
+          .matchAll(/^ {2}pid (\d+):/gm),
+      ]
+        .map(([, pid]) => Number(pid))
+        .sort((a, b) => a - b);
+    const LEFT = 'LEFTOVER PROCESSES';
+    const FOREIGN = "another program's browser";
+    const sorted = (...pids: number[]) => pids.sort((a, b) => a - b);
+
+    it('names it with its live parent, and keeps the exit code of the run', async () => {
+      const run = slot('a', [...HOLD, '7']);
+      await run.saw('started');
+      const secret = token();
+      const other = await program();
+      const pids = await other.browser({ PRIVATE_VALUE: 'not-for-the-log' });
+      expect(await finish(run), run.out()).toBe(7);
+      expect(run.out()).not.toContain(LEFT);
+      expect(named(run, FOREIGN)).toEqual(sorted(...pids));
+      expect(
+        run.out().match(new RegExp(`below pid ${other.pid}: ${root}/another-program`, 'g'))
+      ).toHaveLength(2);
+      for (const hidden of [secret, 'not-for-the-log']) expect(run.out()).not.toContain(hidden);
+      expect(run.out()).toContain('failed (7); start load');
+      expect(existsSync(holder())).toBe(false);
+      // No run starts beside a browser, but not for the record of the last run.
+      const beside = slot('b', ['true']);
+      expect(await beside.exit).toBe(3);
+      expect(beside.out()).toContain('another browser is running');
+      expect(beside.out()).not.toContain('still running after the last run');
+      kill(pids);
+      const next = slot('c', ['true']);
+      expect(await next.exit, next.out()).toBe(0);
+    });
+
+    it('names a bounded number of them, browsers before their helpers', async () => {
+      const run = slot('a', [...HOLD, '0']);
+      await run.saw('started');
+      const other = await program();
+      const browsers = [];
+      for (let n = 0; n < 6; n++) browsers.push(await other.browser());
+      expect(await finish(run), run.out()).toBe(0);
+      const shown = named(run, FOREIGN);
+      expect(shown).toHaveLength(10);
+      expect(shown).toEqual(expect.arrayContaining(browsers.map(([browser]) => browser)));
+      expect(run.out()).toContain('\n  and 2 more\n');
+    });
+
+    it("takes one that carries the run's marker for a leftover, whatever its parent", async () => {
+      const run = slot('a', [...HOLD, '0']);
+      await run.saw('started');
+      const other = await program();
+      // Real marker lookup: only the environment tells these two apart.
+      const marked = await other.browser({ TMT_BROWSER_SLOT_RUN: token() });
+      const unmarked = await other.browser({ TMT_BROWSER_SLOT_RUN: `${token()}0`.slice(1) });
+      expect(await finish(run)).toBe(70);
+      expect(named(run, LEFT)).toEqual(sorted(...marked));
+      expect(named(run, FOREIGN)).toEqual(sorted(...unmarked));
+    });
+
+    it('takes a browser that the run detached for a leftover', async () => {
+      const pid = await leak(process.execPath, [chrome(), '-e', 'setTimeout(() => {}, 60_000)']);
+      const blocked = held('next');
+      expect(await blocked.exit).toBe(3);
+      expect(blocked.out()).toContain('still running after the last run');
+      expect(blocked.out()).toContain(`pid ${pid}:`);
+    });
+
+    it('takes a browser without a marker below pid 1, and its helper, for leftovers', async () => {
+      const run = slot('a', [...HOLD, '0']);
+      await run.saw('started');
+      const other = await program();
+      const pids = await other.browser();
+      const gone = once(other.child, 'exit');
+      other.child.disconnect();
+      await gone;
+      expect(await finish(run)).toBe(70);
+      expect(named(run, LEFT)).toEqual(sorted(...pids));
+      expect(run.out()).not.toContain(FOREIGN);
+      const blocked = held('next');
+      expect(await blocked.exit).toBe(3);
+      expect(blocked.out()).toContain('still running after the last run');
+    });
+
+    it('counts only its own browser when a run leaves one behind beside another', async () => {
+      const START = `
+import subprocess, sys
+p = subprocess.Popen(sys.argv[2:], executable=sys.argv[1], start_new_session=True, stdin=-3, stdout=-3, stderr=-3)
+print(f"left {p.pid}\\nstarted", flush=True)
+sys.stdin.read()`;
+      const wait = 'setTimeout(() => {}, 60_000)';
+      const run = slot('a', ['python3', '-c', START, process.execPath, chrome(), '-e', wait]);
+      // Printed after the pid, so the pid is complete.
+      await run.saw('started');
+      const own = Number(/left (\d+)/.exec(run.out())?.[1]);
+      strays.push(own);
+      const other = await program();
+      const pids = await other.browser();
+      expect(await finish(run)).toBe(70);
+      expect(named(run, LEFT)).toEqual([own]);
+      expect(named(run, FOREIGN)).toEqual(sorted(...pids));
+      // The record stays for its own browser only.
+      const blocked = held('next');
+      expect(await blocked.exit).toBe(3);
+      expect(named(blocked, 'still running after the last run')).toEqual([own]);
+      kill([own, ...pids]);
+      const after = slot('after', ['true']);
+      expect(await after.exit, after.out()).toBe(0);
+    });
+
+    /** Each case changes one thing in a list that proves the browser foreign, as the first one shows. */
+    it.each<
+      [string, (at: Record<'browser' | 'parent' | 'slot' | 'group', number>) => string, number]
+    >([
+      ['nothing is changed', () => '', 0],
+      ['it is in the group of the run', (at) => `$1 == ${at.browser} { $3 = ${at.group} }`, 70],
+      [
+        'its parent is in the group of the run',
+        (at) => `$1 == ${at.parent} { $3 = ${at.group} }`,
+        70,
+      ],
+      ['its parent runs below the slot', (at) => `$1 == ${at.parent} { $2 = ${at.slot} }`, 70],
+      ['its parent is not in the list', (at) => `$1 == ${at.parent} { next }`, 70],
+      ['a process further up is not in the list', () => `$1 == ${process.pid} { next }`, 70],
+      ['its chain is a circle', (at) => `$1 == ${at.parent} { $2 = ${at.browser} }`, 70],
+      ['its chain ends at pid 0', (at) => `$1 == ${at.parent} { $2 = 0 }`, 70],
+      // An orphan can come to a process above the slot instead of pid 1.
+      ['its parent is above the slot', (at) => `$1 == ${at.browser} { $2 = ${process.pid} }`, 70],
+      [
+        'the browser at the top of its chain was detached',
+        (at) =>
+          `$1 == ${at.parent} { $2 = 99999999; print "99999999 1 99999999 ${root}/${CHROME}" }`,
+        70,
+      ],
+      // Listed, but gone before its environment was asked for.
+      [
+        'its environment cannot be read',
+        (at) => `$1 == ${at.browser} { $1 = 99999999 } $2 == ${at.browser} { $2 = 99999999 }`,
+        70,
+      ],
+    ])('decides by the whole chain: %s', async (_name, edit, code) => {
+      const run = slot('a', [...HOLD, '0']);
+      await run.saw('started');
+      const other = await program();
+      const [browser] = await other.browser();
+      const { pid: slotPid, group } = JSON.parse(readFileSync(holder(), 'utf8'));
+      listing(edit({ browser, parent: other.pid, slot: slotPid, group }));
+      expect(await finish(run), run.out()).toBe(code);
+      expect(run.out().includes(LEFT)).toBe(code === 70);
+      expect(run.out().includes(FOREIGN)).toBe(code === 0);
+      expect(existsSync(holder())).toBe(code === 70);
+    });
+  });
+
   it('keeps its place while another browser runs, and starts when that one has ended', async () => {
     env.TMT_BROWSER_SLOT_BROWSER_WAIT = '600';
     executable(
