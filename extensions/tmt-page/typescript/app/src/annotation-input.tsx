@@ -1007,7 +1007,6 @@ export function AnnotationInput({
               failures={visibleFailures}
               binding={binding}
               blocked={blocked || busy || !!recorded}
-              retry={threadFailures?.retry}
               settled={(failure, outcome) => {
                 setFailures((previous) =>
                   outcome.adopted === true

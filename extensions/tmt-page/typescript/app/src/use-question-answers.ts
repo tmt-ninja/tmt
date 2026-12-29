@@ -26,7 +26,7 @@ import type { AskAgainInput } from './ask-again.js';
 import type { AskBinding, PageAsk } from './ask-panel.js';
 import { sameMessageIds } from './ask-records.js';
 import { useAgentDirectory } from './agent-directory.js';
-import { ThreadSendFailureContext, type MessageSendFailure } from './comment-send.js';
+import type { MessageSendFailure } from './comment-send.js';
 import { PendingMessageContext } from './draft-store.js';
 import type { AgentDestination } from './live-ask.js';
 import {
@@ -228,8 +228,6 @@ export function useQuestionAnswers({
           sameMessageIds(record.messageIds ?? [], askedMessageIds(failure.input)),
       ),
   );
-  /** The page keeps a retry and why it failed: a reconnect replaces what this card draws. */
-  const retryFailure = useContext(ThreadSendFailureContext)?.retry;
   /** What an explicit retry came to: adopted, not sent after all, or unknown (never sent again). */
   const settleFailure = (
     failure: MessageSendFailure,
@@ -695,7 +693,6 @@ export function useQuestionAnswers({
     error,
     undelivered,
     settleFailure,
-    retryFailure,
     sending,
     directory,
     retryDirectory: retry,

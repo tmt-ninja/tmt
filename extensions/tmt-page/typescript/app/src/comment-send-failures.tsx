@@ -189,21 +189,18 @@ export function CommentSendFailures({
           >
             <NoticeLine
               more={
-                retry?.(failure).error ??
-                (failure.uncertain
+                failure.uncertain
                   ? again
                     ? text.askUncertainAgain
                     : text.askUncertain
                   : failure.stage === 'prepare'
                     ? text.askPrepareFailed
-                    : text.askAdmissionFailed)
+                    : text.askAdmissionFailed
               }
             >
               {onMessage && !failure.uncertain && <span aria-hidden="true">{FAILED_MARK} </span>}
-              <AgentChip name={failure.agent} />{' '}
-              <span className="failure-state">
-                · {failure.uncertain ? text.askUnconfirmed : text.askNotDelivered}
-              </span>
+              <AgentChip name={failure.agent} /> ·{' '}
+              {failure.uncertain ? text.askUnconfirmed : text.askNotDelivered}
               {onMessage && !failure.uncertain && failure.stage && (
                 <span className="failure-stage">
                   {' '}

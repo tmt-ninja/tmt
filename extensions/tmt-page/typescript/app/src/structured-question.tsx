@@ -310,7 +310,6 @@ export function StructuredQuestion({
             failures={undelivered}
             binding={page.ask}
             blocked={answers.disabled}
-            retry={answers.retryFailure}
             settled={answers.settleFailure}
           />
         </div>
