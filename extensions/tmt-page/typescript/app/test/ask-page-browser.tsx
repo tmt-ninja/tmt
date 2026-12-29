@@ -208,6 +208,7 @@ export async function releaseStatus(options: { fail?: boolean } = {}) {
   await held.settled;
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 }
+let questionDirectory: Promise<void> | undefined;
 let releaseQuestionDirectory: (() => void) | undefined;
 export function finishQuestionDirectory() {
   releaseQuestionDirectory?.();
@@ -843,7 +844,7 @@ export async function mount(
   presentationGate = undefined;
   releasePresentation = undefined;
   rejectPresentation = false;
-  const questionDirectory = options.holdQuestionDirectory
+  questionDirectory = options.holdQuestionDirectory
     ? new Promise<void>((resolve) => {
         releaseQuestionDirectory = resolve;
       })
@@ -1561,6 +1562,7 @@ export async function mount(
   const rekeyedBinding = () =>
     Object.defineProperties({} as PageBinding, {
       ...Object.getOwnPropertyDescriptors(binding),
+      ask: { value: binding.ask && { ...binding.ask } },
       files: {
         value:
           files &&
@@ -2112,6 +2114,12 @@ export function change(source: string) {
 export function reopenUnverified() {
   rekeyed = true;
   current = { ...current, discussionPending: true };
+  fail?.(new Error('STALE_EPOCH'));
+}
+/** The page reconnects: its new binding still reads its agents until `finishQuestionDirectory`. */
+export function reconnectReadingAgents() {
+  questionDirectory = new Promise<void>((resolve) => (releaseQuestionDirectory = resolve));
+  rekeyed = true;
   fail?.(new Error('STALE_EPOCH'));
 }
 /** The same page reopens with a binding whose files have a replacement owner. */

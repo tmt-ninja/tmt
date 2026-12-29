@@ -76,6 +76,9 @@ const emptyBlock = (): BlockState => ({
 });
 
 /** What the caller does around a Send: before it goes, when answers are recorded, after it. */
+/** How long a press of Retry waits for a connection that knows its agents. */
+const RETRY_WAIT_MS = 30_000;
+
 export interface SendHooks {
   before?(): void;
   recorded?(questionIds: readonly string[]): void;
@@ -479,16 +482,30 @@ export function useQuestionAnswers({
         ? 'Send answers'
         : `Send ${sendingCount} ${sendingCount === 1 ? 'answer' : 'answers'}`;
   const disabled = blocked || readOnly || !!sending.length || !discussion;
+  const sendable =
+    !disabled && !resolvingDefaults && decision.allowed && pending.length > 0 && attached;
+  // A new connection reads its agents first. Retry pressed in that moment is kept and goes out once
+  // they are here; the card is busy until then (#9798).
+  const agentsComing =
+    blocked || resolvingDefaults || (recipients.length > 0 && directory.state === 'loading');
+  const [retryPressed, setRetryPressed] = useState<SendHooks>();
+  const retrying = !!retryPressed && agentsComing;
+  function retrySend(ui: SendHooks = {}) {
+    if (sendable) void send(ui);
+    else if (agentsComing) setRetryPressed(ui);
+  }
+  useEffect(() => {
+    if (!retryPressed) return;
+    if (agentsComing) {
+      // Then the failed row stands again, with its Retry.
+      const timer = setTimeout(() => setRetryPressed(undefined), RETRY_WAIT_MS);
+      return () => clearTimeout(timer);
+    }
+    setRetryPressed(undefined);
+    if (sendable) void send(retryPressed);
+  }, [retryPressed, agentsComing]); // eslint-disable-line react-hooks/exhaustive-deps
   async function send(ui: SendHooks = {}) {
-    if (
-      busy.current ||
-      disabled ||
-      resolvingDefaults ||
-      !decision.allowed ||
-      !pending.length ||
-      !attached
-    )
-      return;
+    if (busy.current || !sendable) return;
     const answers: BatchAnswer[] = [];
     for (const row of pending) {
       const selector = selectors.get(row.question.id);
@@ -709,6 +726,8 @@ export function useQuestionAnswers({
     sendLabel,
     disabled,
     send,
+    retrySend,
+    retrying,
     retryInput,
   };
 }

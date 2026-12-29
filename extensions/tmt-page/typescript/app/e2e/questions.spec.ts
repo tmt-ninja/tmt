@@ -452,6 +452,28 @@ test('a failed answer re-opens its folded card on the error row, Retry focused, 
   await expect.poll(async () => (await run(page, 'discussionProof')).length).toBe(1);
 });
 
+test('Retry pressed while a new connection still reads its agents goes out once they are here (#9798)', async ({
+  page,
+}) => {
+  const card = await mount(page, {}, { failAnswerAt: 1 });
+  const line = card.locator('.question-line');
+  await card.getByLabel('Keep it', { exact: true }).check();
+  await card.getByRole('button', { name: /^Send answer/ }).click();
+  const retry = card.getByRole('button', { name: 'Retry', exact: true });
+  await expect(retry).toBeFocused();
+  await run(page, 'reconnectReadingAgents');
+  // The new connection is here, and knows no agents yet.
+  await expect(card.getByRole('button', { name: 'Send answer · to @Agent 1' })).toBeDisabled();
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  // The press is taken: the card waits, and nothing went out.
+  await expect(retry).toBeDisabled();
+  expect(await run(page, 'discussionProof')).toHaveLength(0);
+  await run(page, 'finishQuestionDirectory');
+  await expectAnswered(line, 'Keep it');
+  await expect.poll(async () => (await run(page, 'discussionProof')).length).toBe(1);
+});
+
 test('a verified answer before Ask completion releases its recorded draft, with and without Change answer', async ({
   page,
 }) => {
