@@ -10,6 +10,7 @@ import { AskAgainAction, type AskAgainRetry } from './ask-again.js';
 import { ResendAction, resendable } from './ask-resend.js';
 import type { AskBinding } from './ask-panel.js';
 import { ThreadSendFailureContext, type MessageSendFailure } from './comment-send.js';
+import type { UnaskedAgent } from './unasked-agents.js';
 import { NoticeLine } from './components/notice-line.js';
 import { FAILED_MARK, text } from './strings.js';
 
@@ -134,7 +135,10 @@ export function MessageSendFailures({
   message,
   binding,
   blocked,
+  unasked,
 }: {
+  /** Agents that a send before this page was loaded left out, and what asks them now (#9803). */
+  unasked?: { agents: readonly UnaskedAgent[]; input: MessageSendFailure['input'] };
   /** Absent until the message is recorded. */
   message?: MessageSendFailure['input']['context']['message'];
   binding?: AskBinding;
@@ -143,7 +147,19 @@ export function MessageSendFailures({
   const owner = useContext(ThreadSendFailureContext);
   const failuresOf = useMessageSendFailures();
   if (!owner || !message) return null;
-  const failures = failuresOf(message);
+  const known = failuresOf(message);
+  const left = (unasked?.agents ?? [])
+    .filter(({ machine, agent }) =>
+      known.every(({ recipient }) => recipient.machine !== machine || recipient.agent !== agent),
+    )
+    .map(({ machine, agent, agentName }) => ({
+      agent: agentName,
+      message: message.id,
+      recipient: { machine, agent },
+      input: unasked!.input,
+      uncertain: false,
+    }));
+  const failures: readonly MessageSendFailure[] = [...known, ...left];
   if (!failures.length) return null;
   return (
     <div className="message-send-failures">
@@ -153,7 +169,10 @@ export function MessageSendFailures({
         binding={binding}
         blocked={blocked}
         retry={owner.retry}
-        settled={owner.settle}
+        settled={(failure, outcome) => {
+          if (known.includes(failure)) owner.settle(failure, outcome);
+          else if (outcome.adopted === undefined) owner.record({ ...failure, uncertain: true });
+        }}
       />
     </div>
   );

@@ -1,4 +1,6 @@
-import { openDrawer } from '../test/page-actions.js';
+import { commentsRegion } from '../test/comments-region.js';
+import { openComments, openDrawer } from '../test/page-actions.js';
+import { text } from '../src/strings.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,6 +14,7 @@ import {
 } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import {
+  annotationInput,
   composeChat,
   createPage,
   recordedAttachments,
@@ -20,6 +23,7 @@ import {
   openChat,
   openPage,
   run,
+  selectInRenderer,
 } from './harness/ask.js';
 import { deliveryDiagnostic, deliveryStatus } from './harness/delivery-diagnostic.js';
 import type { AcceptanceWorld, Agent } from './harness/world.js';
@@ -343,6 +347,65 @@ for (const [kind, seconds, stored] of [
           .flatMap((thread) => thread.comments)
           .map(({ attachments }) => attachments?.map(({ name }) => name) ?? []),
       ).toEqual([files]);
+      expect(agent.received()).toHaveLength(1);
+    });
+  });
+
+for (const kind of ['Chat message', 'comment'] as const)
+  test(`a stored ${kind} says after a reload that its agent was not asked, and one press asks it once (#9803)`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const agent = await world.startAgent('reload-agent');
+      const author = await pairBrowser(world, 'reload-author', { talk: true });
+      const line = await silent(author.context, 10);
+      const created = createPage(
+        world,
+        'Silent reload',
+        '<h1>Silent reload</h1><p id="quote">Quoted passage.</p>',
+      );
+      const page = await openPage(door, author, created);
+      const chat = kind === 'Chat message';
+      if (chat) await composeChat(page, agent, 'Only words');
+      else {
+        await selectInRenderer(page, '#quote');
+        await page.getByTestId('selection-ask').click();
+        const dialog = page.getByRole('dialog', { name: 'Annotate selection' });
+        await (await annotationInput(dialog, agent.name)).fill(`@${agent.name} Only words`);
+        await expectAsks(dialog, agent.name);
+      }
+      const composer = chat
+        ? page.getByTestId('chat-panel')
+        : page.getByRole('dialog', { name: 'Annotate selection' });
+      const reopen = async () => {
+        await page.reload();
+        if (chat) return openChat(page);
+        await openComments(page);
+        await commentsRegion(page).getByText('Only words').first().click();
+      };
+      const entry = page.getByTestId('comment-entry').filter({ hasText: 'Only words' });
+      const row = entry.getByTestId('recipient-failure');
+      line.arm();
+      await composer.getByRole('button', { name: /^Send(?: · to .+)?$/ }).click();
+      await until(() => line.cut(), 'the line went silent');
+      // The words stay there until someone acts: another reload does not lose them either.
+      for (let load = 0; load < 2; load++) {
+        await reopen();
+        await expect(row).toHaveCount(1, { timeout: 60_000 });
+        await expect(row).toContainText(agent.name);
+        await expect(row).toContainText(text.askNotDelivered);
+        await expect(page.getByText(text.messageInterrupted)).toHaveCount(0);
+      }
+      expect(agent.received()).toHaveLength(0);
+      await row.getByRole('button', { name: text.chatRetry }).click();
+      await until(() => agent.received().length === 1, 'the words reached the agent', 60_000);
+      await expect(row).toHaveCount(0);
+      await reopen();
+      await expect(entry).toHaveCount(1, { timeout: 30_000 });
+      await expect(row).toHaveCount(0);
+      const { threads } = JSON.parse(
+        run(world, world.binaries.colab, ['threads', created.pageId, '--json']),
+      ) as { threads: { comments: unknown[] }[] };
+      expect(threads.flatMap((thread) => thread.comments)).toHaveLength(1);
       expect(agent.received()).toHaveLength(1);
     });
   });

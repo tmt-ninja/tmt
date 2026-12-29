@@ -34,7 +34,12 @@ import {
   type ComposerRecovery,
 } from './components/message-composer-edit.js';
 import type { RegisteredAgent } from './question-registry.js';
-import { messageRecipient, recipientEdit, recipientMatches } from './message-recipient.js';
+import {
+  keptMentions,
+  messageRecipient,
+  recipientEdit,
+  recipientMatches,
+} from './message-recipient.js';
 import {
   messageSendRefusal,
   messageSendCopy,
@@ -545,7 +550,8 @@ export function AnnotationInput({
         retained = await pendingMessages
           .retain(
             chat ? 'chat' : 'comment',
-            { ...current, edited: true },
+            // Resolved: after a reload the copy alone names the agents to ask (#9803).
+            { ...current, mentions: keptMentions(admitted.mentions), edited: true },
             captured.thread ?? captured.anchor ?? undefined,
             uploads,
             // Files are stored under their message's ID, so its copy has the same one.

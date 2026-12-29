@@ -1,4 +1,5 @@
 import { MessageSendFailures } from './comment-send-failures.js';
+import { UnaskedAgentsContext } from './unasked-agents.js';
 import type { PendingFiles } from './draft-store.js';
 import { discussionKey, ThreadSendFailureContext } from './comment-send.js';
 import { askMountUrl } from './short-links.js';
@@ -433,6 +434,7 @@ export function CommentExchange({
         ? { ...record, state: 'dispatching' as const }
         : record,
     );
+  const unasked = useContext(UnaskedAgentsContext).get(comment.messageId);
   const ordinaryRetryInput =
     !thread.deleted &&
     !comment.deleted &&
@@ -465,7 +467,12 @@ export function CommentExchange({
   const sendFailures = !readOnly &&
     !comment.deleted &&
     isOwnDiscussionWriter(comment.ref.writer, binding?.deviceId) && (
-      <MessageSendFailures message={comment.ref} binding={ask} blocked={blocked} />
+      <MessageSendFailures
+        message={comment.ref}
+        binding={ask}
+        blocked={blocked}
+        unasked={unasked && ordinaryRetryInput && { agents: unasked, input: ordinaryRetryInput }}
+      />
     );
   const stored = filesStored({ writer: comment.ref.writer, id: comment.messageId });
   const user = (status?: ReactNode, delivery?: ReactNode, deliveryActions?: ReactNode) => (

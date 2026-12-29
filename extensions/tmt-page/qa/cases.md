@@ -2083,15 +2083,19 @@ IDs are never reused. A removed case leaves a gap.
   4. Send a message without files, and an answer. Let the first write reach the serve, drop every reply
      without closing the connection, and refuse new connections for 18 seconds. Do both again with 60
      seconds, and once so that the first write does not reach the serve either. Press nothing.
+  5. Do the first part of step 4 with a Chat message, and load the page again while it is not connected. Once it
+     is, load it once more. Then press Retry at the message. Do the same with a reply to a comment.
 - **Expected:** In steps 1 and 2 one press is enough: the message or answer is on the page once, with all its
   files, and the agent has it once. In step 3 the row says "Not sent." with Retry and Edit, the text and the
   files are still there, and Retry sends them once. In step 4 the message or answer is on the page once and
   the agent has it once, without a press. After 60 seconds "Not sent." may stand until the page is
-  connected again, and goes then.
+  connected again, and goes then. In step 5 the message is on the page once and says that it was not
+  delivered to the agent, after each load. The agent has it once, only after the press, and the line goes.
 - **Reproduce:** On a version without the fix the row says "Not sent. (ref S10)" with files, or "(ref S12)",
   within a few seconds, although the page is connected again.
 - **Verify:** 10 rounds out of 10 of step 1.
-- **Automated by:** the tests with #7613 in `acceptance/agent-attachments.spec.ts`,
+- **Automated by:** the tests with #7613 and #9803 in `acceptance/agent-attachments.spec.ts`,
+  `test/unasked-agents.test.ts`,
   `test/attachment-draft.test.ts`, `test/thread-records.test.ts` and `test/writer-lost-receipt.test.ts`.
 - **Origin:** #7613
 
