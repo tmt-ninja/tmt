@@ -324,3 +324,87 @@ for (const surface of ['chat', 'thread'])
       );
     });
   });
+
+import { run } from './harness/ask.js';
+import type {WebSocketRoute} from '@playwright/test';
+for(const surface of ['chat','thread'])for(const reload of [false,true])
+test('QA435 '+surface+' reload='+reload,async()=>{
+ await withWorld(async world=>{
+  const door=await startDoor(world,await freePort());
+  const agent=await world.startAgent('interrupted-agent');
+  const created=createPage(world,'Recovery','<p id="quote">Keep the original comment</p>',agent.pane);
+  const browser=await pairBrowser(world,'interrupted-author',{talk:true});
+  let armed=false,down=false,lost=0;
+  const lines:WebSocketRoute[]=[];
+  await browser.context.routeWebSocket(/\/sync/,ws=>{
+   if(down)return void ws.close({code:1001});
+   lines.push(ws);
+   const server=ws.connectToServer();
+   ws.onMessage(m=>{
+    if(armed&&JSON.parse(String(m)).type==='append'){
+     armed=false;down=true;lost++;
+     for(const line of lines)void line.close({code:1001}).catch(()=>{});
+     return;
+    }
+    server.send(m);
+   });
+   server.onMessage(m=>ws.send(m));
+  });
+  const page=await openPage(door,browser,created);
+  const chat=surface==='chat',words='One original only';
+  const stored=()=>JSON.parse(run(world,world.binaries.colab,['threads',created.pageId,'--json'])).threads.flatMap((t:any)=>t.comments).filter((c:any)=>c.body?.includes(words));
+  const shot=async(stage:string)=>{
+   console.log('QA435',surface,reload,stage,lost,agent.received().length,stored().length,(await page.locator('body').innerText()).slice(-300));
+   await page.screenshot({path:process.env.CAP_DIR+'/'+surface+'-'+reload+'-'+test.info().repeatEachIndex+'-'+stage+'.png'});
+  };
+  world.onFailure(async()=>shot('failure'));
+  if(chat)await openChat(page);
+  else{await selectInRenderer(page,'#quote');await page.getByTestId('selection-ask').click()}
+  const panel=chat?page.getByTestId('chat-panel'):discussionThread(page);
+  const composer=chat?panel:page.getByRole('dialog',{name:'Annotate selection'});
+  const field=composer.getByRole('combobox',{name:'Message',exact:true});
+  await expect(field).toBeVisible();
+  await expect(composer.locator('.annotation-hint[role="status"]')).not.toContainText('Checking');
+  await field.fill('@'+agent.name+' '+words);
+  await expect(composer.locator('.annotation-hint[role="status"]')).toContainText('Send to '+agent.name);
+  let fail=true;
+  await page.route('**/api/session',async route=>{
+   if(fail&&route.request().method()==='GET'){fail=false;await route.abort('failed')}
+   else await route.continue();
+  });
+  await field.press('Enter');
+  const again=panel.getByRole('button',{name:/^(Retry|Ask again)$/});
+  await expect(panel.getByTestId('recipient-failure')).toContainText('Not delivered',{timeout:25000});
+  await expect(again).toBeEnabled();
+  expect(agent.received()).toHaveLength(0);
+  const original=await panel.getByTestId('comment-entry').getAttribute('data-message-id');
+  expect(original).toBeTruthy();
+  const threadId=await panel.getAttribute('data-thread-id');
+  const restore=async()=>{
+   await page.reload();
+   if(chat)await openChat(page);
+   else if(!new URL(page.url()).hash.startsWith('#t='))await selectThread(page,threadId);
+   await expect(panel.getByTestId('comment-entry')).toHaveAttribute('data-message-id',original!,{timeout:30000});
+  };
+  page.on('dialog',dialog=>void dialog.accept());
+  armed=true;await again.click();
+  await expect.poll(()=>down).toBe(true);
+  await page.waitForTimeout(4000);
+  down=false;
+  if(reload)await restore();
+  await expect(again).toBeEnabled({timeout:30000});
+  await shot('before');
+  await expect(panel).toContainText('Delivery unconfirmed');
+  expect(agent.received()).toHaveLength(0);
+  await again.click();
+  await expect.poll(()=>agent.received().length,{timeout:25000}).toBe(1);
+  expect(agent.received()[0].message).toContain(words);
+  await expect(again).toHaveCount(0);
+  await restore();
+  await expect(again).toHaveCount(0);
+  await shot('reloaded');
+  expect(agent.received()).toHaveLength(1);
+  expect(stored()).toHaveLength(1);
+  expect(lost).toBe(1);
+ });
+});
