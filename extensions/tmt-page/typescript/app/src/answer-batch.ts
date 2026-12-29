@@ -103,6 +103,8 @@ export interface BatchAnswer {
 }
 /** What a Send needs of an answer's attachment draft (`AttachmentDraft` is one). */
 export interface AnswerDraftFiles {
+  /** The words of this Send: with others than before the files belong to another answer. */
+  saying(words: string): void;
   /** Uploads what still needs it, also over a lost connection; `attach` goes with the answer's one
    * comment. */
   prepareThrough(): Promise<PrepareResult>;

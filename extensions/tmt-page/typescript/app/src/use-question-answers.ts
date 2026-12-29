@@ -75,10 +75,10 @@ const emptyBlock = (): BlockState => ({
   failures: [],
 });
 
-/** What the caller does around a Send: before it goes, when answers are recorded, after it. */
 /** How long a press of Retry waits for a connection that knows its agents. */
 const RETRY_WAIT_MS = 30_000;
 
+/** What the caller does around a Send: before it goes, when answers are recorded, after it. */
 export interface SendHooks {
   before?(): void;
   recorded?(questionIds: readonly string[]): void;
@@ -520,6 +520,7 @@ export function useQuestionAnswers({
     }
     ui.before?.();
     busy.current = true;
+    for (const { files, body } of answers) files?.saying(body);
     const release = holdAnswerSend(
       discussion!.deviceId,
       answers.map((answer) => answer.question.id),

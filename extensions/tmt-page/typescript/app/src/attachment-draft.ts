@@ -63,6 +63,8 @@ export class AttachmentDraft {
   #chips: (Chip & { bytes: Uint8Array })[] = [];
   #notices: Notice[] = [];
   #messageId = crypto.randomUUID();
+  /** The words that the files were last sent with. */
+  #words: string | undefined;
   #listeners = new Set<() => void>();
   #snapshot: DraftSnapshot;
   #previews = new Map<string, Promise<string | undefined>>();
@@ -371,6 +373,19 @@ export class AttachmentDraft {
       if (state.kind === 'unknown') await this.check(id);
       else this.retry(id);
   }
+  /** The words that this Send has. Other words than before are another message, with an ID of its own:
+   * its files go up again, and what the first message left stays, as the page may have it (#9798). */
+  saying(words: string) {
+    if (this.#words !== undefined && this.#words !== words) {
+      this.#messageId = crypto.randomUUID();
+      this.#reached.clear();
+      for (const chip of this.#chips)
+        if (['stored', 'unknown', 'again'].includes(chip.state.kind))
+          chip.state = { kind: 'ready' };
+      this.#emit();
+    }
+    this.#words = words;
+  }
   /** The page moved after these originals froze their base. */
   stale(ids: readonly string[]) {
     for (const chip of this.#chips)
@@ -387,6 +402,7 @@ export class AttachmentDraft {
     this.#previews.clear();
     this.#chips = [];
     this.#notices = [];
+    this.#words = undefined;
     this.#messageId = crypto.randomUUID();
     this.#emit();
   }
