@@ -2,12 +2,12 @@
   "schemaVersion": 1,
   "product": "page",
   "channel": "alpha",
-  "version": "0.1.0-alpha.839",
-  "tag": "tmt-page-v0.1.0-alpha.839",
-  "sequence": 20,
+  "version": "0.1.0-alpha.841",
+  "tag": "tmt-page-v0.1.0-alpha.841",
+  "sequence": 21,
   "record": {
-    "url": "https://github.com/tmt-ninja/tmt/releases/download/tmt-page-v0.1.0-alpha.839/tmt-release-record.json",
+    "url": "https://github.com/tmt-ninja/tmt/releases/download/tmt-page-v0.1.0-alpha.841/tmt-release-record.json",
     "size": 1310,
-    "sha256": "64aa0c0406de1ef65fbd147a13a9f92f4add293dff00fbb2630d0911432301b8"
+    "sha256": "5190148ded6cef486b27f7c392f6a3b4a4dc20c095501a34c96aff685627befc"
   }
 }
