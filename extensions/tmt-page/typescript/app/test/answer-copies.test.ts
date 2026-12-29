@@ -18,6 +18,7 @@ function memory(refuse = false) {
       held.set(key, edit.value);
       return key;
     },
+    async stored() {},
     async clear(key) {
       held.delete(key);
     },

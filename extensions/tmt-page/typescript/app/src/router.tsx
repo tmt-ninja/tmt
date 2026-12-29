@@ -306,7 +306,12 @@ import {
   listedDrafts,
   unconfirmedDrafts,
 } from './saved-drafts.js';
-import { NONE_UNASKED, unaskedAgents, UnaskedAgentsContext } from './unasked-agents.js';
+import {
+  NONE_UNASKED,
+  unaskedAgents,
+  UnaskedAgentsContext,
+  useEndedSends,
+} from './unasked-agents.js';
 import {
   copiedMessage,
   PendingMessageContext,
@@ -3777,11 +3782,14 @@ function OpenPage({
         ])
       : [],
   );
-  const unasked = new Map(
-    [...arrived].flatMap(([key, agents]) =>
-      agents.length ? [[copiedMessage(key), agents] as const] : [],
-    ),
+  const leftOut = [...arrived].flatMap(([key, agents]) =>
+    agents.length ? [[copiedMessage(key), agents] as const] : [],
   );
+  const endedSends = useEndedSends(
+    ownWriter,
+    leftOut.map(([message]) => message),
+  );
+  const unasked = new Map(leftOut.filter(([message]) => endedSends.has(message)));
   useLayoutEffect(() => {
     for (const [key, agents] of arrived) if (!agents.length) discardDraft(key);
   });

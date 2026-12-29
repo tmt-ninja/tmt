@@ -57,6 +57,7 @@ import type { AskBinding, PageAsk } from './ask-panel.js';
 import type { CommentBinding } from './thread-store.js';
 import { MessageEchoContext, messageEcho, type MessageEcho } from './message-echo.js';
 import { captureConversation } from './thread-store.js';
+import { holdSend } from './answer-handover.js';
 import { copiedMessage, PendingMessageContext } from './draft-store.js';
 import {
   anchorContext,
@@ -418,17 +419,35 @@ export function AnnotationInput({
     setEdit(fresh);
     setResetKey((key) => key + 1);
   }
+  /** The messages that this composer still works on, a failed row's too: no other tab says of one that
+   * its agents were not asked (#9803). */
+  const held = useRef(new Map<string, () => void>());
+  const letGo = (message: string) => {
+    held.current.get(message)?.();
+    held.current.delete(message);
+  };
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      // A failed row goes with its composer. A send still under way lets go at its end.
+      gone.current = true;
+      const row = unsentRef.current?.retained;
+      if (row) letGo(copiedMessage(row));
+    };
+  }, []);
   /** Edit: the failed row's full draft moves back into this composer and the row goes. */
   function editUnsent() {
-    const held = unsentRef.current;
-    if (!held) return;
-    echoHost?.remove(held.echo.local);
+    const row = unsentRef.current;
+    if (!row) return;
+    if (row.retained) letGo(copiedMessage(row.retained));
+    echoHost?.remove(row.echo.local);
     unsentRef.current = undefined;
     setUnsent(undefined);
-    if (held.separate) putBack(held.edit);
+    if (row.separate) putBack(row.edit);
     else {
       initialized.current = true;
-      setEdit(held.edit);
+      setEdit(row.edit);
       setResetKey((key) => key + 1);
       focusAfterEdit.current = true;
     }
@@ -565,6 +584,11 @@ export function AnnotationInput({
         window.removeEventListener('beforeunload', warnBeforeLeaving);
         setRetention(undefined);
       }
+      if (retained && discussion && !held.current.has(copiedMessage(retained)))
+        held.current.set(
+          copiedMessage(retained),
+          holdSend(discussion.deviceId, [copiedMessage(retained)]),
+        );
       if (echoHost && sendEcho) {
         if (retried) {
           unsentRef.current = undefined;
@@ -634,7 +658,18 @@ export function AnnotationInput({
         : chat
           ? await discussion!.createChat!(captured.value, attach, from)
           : await discussion!.create(captured.value, captured.anchor, attach);
-      if (retained) void pendingMessages?.clear(retained).catch(() => {});
+      const copied = retained;
+      const unboxed =
+        copied && captured.destinations.length
+          ? pendingMessages?.stored(copied).catch(() => {})
+          : undefined;
+      const settled = () => {
+        if (copied) void pendingMessages?.clear(copied).catch(() => {});
+      };
+      if (!unboxed) {
+        settled();
+        if (copied) letGo(copiedMessage(copied));
+      }
       if (retention === 'failed') {
         window.removeEventListener('beforeunload', warnBeforeLeaving);
         setRetention(undefined);
@@ -662,7 +697,7 @@ export function AnnotationInput({
         try {
           await previous;
           const deliveries: MessageEcho['deliveries'][number][] = [];
-          await sendCommentAsks(
+          const missed = await sendCommentAsks(
             binding,
             recordedOrigin,
             captured.destinations,
@@ -692,8 +727,11 @@ export function AnnotationInput({
             },
             recordFailure,
           );
+          // Each agent was asked. Otherwise the copy still names the others after a reload (#9803).
+          if (!missed.length) void unboxed?.then(settled);
           if (echoed) echoed = { ...echoed, deliveries };
         } finally {
+          if (copied) letGo(copiedMessage(copied));
           window.removeEventListener('beforeunload', leaving);
         }
       };
@@ -738,6 +776,9 @@ export function AnnotationInput({
       window.removeEventListener('beforeunload', leavingUpload);
       // Unrecorded, its recovery copy is an unconfirmed message from now on (#7544).
       if (retained && !origin) pendingMessages?.settle(retained);
+      // Only a failed row of a composer that stands goes on with it; an Ask lets go at its own end.
+      if (retained && !asking && (origin || !echoed || gone.current))
+        letGo(copiedMessage(retained));
       // A refused second activation never releases the first send's busy fence.
       release();
       if (asking) setDeliveringCount(--delivering.current);

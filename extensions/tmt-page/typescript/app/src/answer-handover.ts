@@ -96,16 +96,17 @@ export function openHandovers(
   });
 }
 
-const sendLock = (device: string, question: string) => `colab-answer-send:${device}:${question}`;
+/** `sent` is an answer's question, or the ID of a Chat message or comment. */
+const sendLock = (device: string, sent: string) => `colab-answer-send:${device}:${sent}`;
 
-/** Held from Send until its agents were asked, so no tab of this browser calls the answer lost
+/** Held from Send until its agents were asked, so no tab of this browser calls the send lost
  * while another still works on it. A tab that closes lets go. */
-export function holdAnswerSend(device: string, questions: readonly string[]): () => void {
+export function holdSend(device: string, sent: readonly string[]): () => void {
   let release = () => {};
   const ended = new Promise<void>((resolve) => (release = resolve));
-  for (const question of questions)
+  for (const one of sent)
     void navigator.locks
-      .request(sendLock(device, question), { mode: 'shared' }, () => ended)
+      .request(sendLock(device, one), { mode: 'shared' }, () => ended)
       .catch(() => {});
   return release;
 }
@@ -113,13 +114,9 @@ export function holdAnswerSend(device: string, questions: readonly string[]): ()
 /** The Ask's record follows the Send into a tab's view a moment later. */
 const RECORD_ARRIVES_MS = 1500;
 
-/** Resolves once no tab sends these answers any more and a record would have arrived. */
-export async function answerSendsEnded(
-  device: string,
-  questions: readonly string[],
-  signal: AbortSignal,
-) {
-  for (const question of questions)
-    await navigator.locks.request(sendLock(device, question), { signal }, () => {});
+/** Resolves once no tab sends these any more and a record would have arrived. */
+export async function sendsEnded(device: string, sent: readonly string[], signal: AbortSignal) {
+  for (const one of sent)
+    await navigator.locks.request(sendLock(device, one), { signal }, () => {});
   await new Promise<void>((resolve) => setTimeout(resolve, RECORD_ARRIVES_MS));
 }

@@ -2,7 +2,8 @@ import type { PageAsk } from './ask-panel.js';
 import { copiedMessage, type StoredDraft } from './draft-store.js';
 import { isOwnDiscussionWriter, type ThreadView } from './thread-records.js';
 import { conversationAsks } from './thread-store.js';
-import { createContext } from 'react';
+import { sendsEnded } from './answer-handover.js';
+import { createContext, useEffect, useState } from 'react';
 
 /** An agent that a stored message names and was never asked. */
 export interface UnaskedAgent {
@@ -49,3 +50,26 @@ export function unaskedAgents(
 export type UnaskedAgents = ReadonlyMap<string, readonly UnaskedAgent[]>;
 export const NONE_UNASKED: UnaskedAgents = new Map();
 export const UnaskedAgentsContext = createContext(NONE_UNASKED);
+
+/** Those of the messages that no tab of this browser still sends (#9803): until then a tab may yet ask
+ * their agents, and a press in another one would ask them twice. */
+export function useEndedSends(
+  device: string | undefined,
+  messages: readonly string[],
+): ReadonlySet<string> {
+  const [ended, setEnded] = useState<ReadonlySet<string>>(new Set());
+  const waiting = JSON.stringify(messages.filter((message) => !ended.has(message)));
+  useEffect(() => {
+    if (device === undefined) return;
+    const stop = new AbortController();
+    for (const message of JSON.parse(waiting) as string[])
+      sendsEnded(device, [message], stop.signal).then(
+        () => {
+          if (!stop.signal.aborted) setEnded((previous) => new Set([...previous, message]));
+        },
+        () => {},
+      );
+    return () => stop.abort();
+  }, [waiting, device]);
+  return ended;
+}

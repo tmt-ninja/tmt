@@ -74,6 +74,7 @@ export function mountComposer(options: { agents: string[]; pending?: 'refuse' | 
         },
         uploaded: async (key) => key,
         async replaces() {},
+        async stored() {},
         async clear() {},
         settle() {},
         resume() {},

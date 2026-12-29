@@ -396,6 +396,23 @@ it('keeps interrupted message text encrypted until its own recovery entry is cle
   expect(await pending.retain('chat', edit('Must not send'))).toBeUndefined();
 });
 
+it('a stored message leaves its box and keeps its copy until its agents were asked (#9803)', async () => {
+  const pending = pendingMessageStore(store(), 'page');
+  const words = edit('Ask both', { edited: true });
+  await store().apply('page', new Map([['chat', words]]));
+  const key = (await pending.retain('chat', words))!;
+  await pending.stored(key);
+  const kept = (await store().load('page'))!;
+  expect(kept.has('chat')).toBe(false);
+  expect(kept.get(key)).toEqual(words);
+  // The same words typed again meanwhile are a draft of their own.
+  await store().apply('page', new Map([['chat', words]]));
+  await pending.clear(key);
+  const after = (await store().load('page'))!;
+  expect(after.has(key)).toBe(false);
+  expect(after.get('chat')).toEqual(words);
+});
+
 it('says which files a cut upload lost, and nothing of them once they are stored (#9337)', async () => {
   const words = edit('Our photo', { edited: true });
   const pending = pendingMessageStore(store(), 'page');
