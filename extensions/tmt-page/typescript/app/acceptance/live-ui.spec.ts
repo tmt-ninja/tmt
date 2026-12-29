@@ -1,10 +1,12 @@
-import { expect, test } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { annotationInput, freePort, openChat, pageAddress, run } from './harness/ask.js';
 import { withWorld, disposeActiveWorlds } from './harness/with-world.js';
+import { plainPicture } from './harness/board-page.js';
 import { textEnd } from './harness/structured-page.js';
 
 test.afterEach(disposeActiveWorlds);
@@ -132,6 +134,147 @@ test('live UI updates in one private window and saves to the original service', 
       throw error;
     } finally {
       await page.close().finally(() => ui.close());
+    }
+  });
+});
+
+/** What decides how an element is drawn and how much room it takes. */
+const drawn = `font-family font-size font-weight font-style line-height letter-spacing color
+  background-color opacity text-align text-decoration-line white-space display position width height
+  gap overflow-x overflow-y border-top-left-radius box-shadow`
+  .split(/\s+/)
+  .concat(
+    ['top', 'right', 'bottom', 'left'].flatMap((side) => [
+      `margin-${side}`,
+      `padding-${side}`,
+      `border-${side}-width`,
+      `border-${side}-color`,
+    ]),
+  );
+/** Every element of each block, by its place in it, with those values and its box in the block. */
+const drawing = (page: Page) =>
+  page.evaluate((drawn) => {
+    const all: Record<string, Record<string, string>> = {};
+    for (const block of document.querySelectorAll('[data-block-id]')) {
+      const name = block.getAttribute('data-block-id');
+      const from = block.getBoundingClientRect();
+      [block, ...block.querySelectorAll('*')].forEach((node, at) => {
+        const style = getComputedStyle(node);
+        const box = node.getBoundingClientRect();
+        all[`${name} ${at} ${node.localName}.${node.getAttribute('class') ?? ''}`] = {
+          ...Object.fromEntries(drawn.map((key) => [key, style.getPropertyValue(key)])),
+          box: [box.x - from.x, box.y - from.y, box.width, box.height].map(Math.round).join(' '),
+        };
+      });
+    }
+    return all;
+  }, drawn);
+
+test('the live window draws each kind of block as the built app does, and says why it cannot', async () => {
+  const { startUI } = await import(pathToFileURL(path.resolve('../../scripts/live-ui.mjs')).href);
+  const root = path.resolve(process.env.TMT_LIVE_UI_ROOT ?? '../../../..');
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const cli = (...args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const { pageId, ...made } = cli('create', '--title', 'Every block', '--no-open');
+    const picture = path.join(world.root, 'picture.png');
+    writeFileSync(picture, plainPicture(600, 300));
+    const { attachment } = cli('attachment', 'attach', pageId, picture);
+    type Kind = { type: string; example: { text?: string; props?: object } };
+    const kinds: Kind[] = cli('block', 'types').types;
+    const own: Record<string, object> = {
+      image: { images: [{ src: `colab-attachment:${attachment.attachmentId}`, alt: 'Picture' }] },
+      'work-bundle': { page: pageId },
+    };
+    let after: string | undefined;
+    const ops = [
+      ...kinds.map(({ type, example }) => ({
+        type,
+        text: example.text,
+        props: own[type] ?? example.props,
+      })),
+      { type: 'heading', text: 'A smaller heading', props: { level: 3 } },
+    ].map((block) => {
+      const id = randomUUID();
+      const op = { op: 'insert', id, ...(after && { after }), ...block };
+      after = id;
+      return op;
+    });
+    const file = path.join(world.root, 'every-block.json');
+    writeFileSync(file, JSON.stringify(ops));
+    cli('block', 'batch', pageId, '--file', file);
+
+    const { context } = await pairBrowser(world, 'live-ui-look');
+    let refused = '';
+    const ui = await startUI(
+      root,
+      [],
+      () => {
+        if (refused) throw Error(refused);
+      },
+      await freePort(),
+    );
+    try {
+      const url = door.origin + pageAddress({ pageId, ...made });
+      const built = await context.newPage();
+      const live = await context.newPage();
+      await ui.attach(live, door.origin);
+      const shown = async (page: Page) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(url);
+        await expect(page.locator('[data-block-id]')).toHaveCount(ops.length, { timeout: 30_000 });
+        let last = '';
+        // Later parts (a mockup, a diagram, a picture) are in place once nothing changes any more.
+        await expect
+          .poll(
+            async () => {
+              const now = JSON.stringify(await drawing(page));
+              const same = now === last;
+              last = now;
+              return same;
+            },
+            { timeout: 30_000, intervals: [1000] },
+          )
+          .toBe(true);
+        return drawing(page);
+      };
+      const [asBuilt, asLive] = [await shown(built), await shown(live)];
+      const label = (page: Page) =>
+        page.evaluate(() => getComputedStyle(document.body, '::after').content);
+      expect([await label(built), await label(live)]).toEqual(['none', '"development UI"']);
+      if (process.env.COLAB_CAPTURE_DIR)
+        for (const [name, page] of Object.entries({ built, live }))
+          await page.screenshot({
+            path: path.join(process.env.COLAB_CAPTURE_DIR, `live-ui-${name}-1440.png`),
+          });
+      // Every kind is on the page, each named by its own type.
+      const different = ops.flatMap(({ id, type }) => {
+        const names = (all: object) => Object.keys(all).filter((name) => name.startsWith(id));
+        expect(names(asBuilt).length, type).toBeGreaterThan(0);
+        expect(names(asLive), type).toEqual(names(asBuilt));
+        return names(asBuilt).flatMap((name) =>
+          Object.entries(asBuilt[name]!)
+            .filter(([key, value]) => asLive[name]![key] !== value)
+            .map(
+              ([key, value]) =>
+                `${type}${name.slice(id.length)} ${key}: built ${value}, window ${asLive[name]![key]}`,
+            ),
+        );
+      });
+      expect(different).toEqual([]);
+
+      refused = 'Pages 0.1.0-alpha.1 does not match this checkout or its local tag is missing.';
+      await live.reload();
+      await expect(live.getByRole('alert').filter({ hasText: refused })).toContainText(
+        'The Pages service still runs.',
+      );
+      await expect(live.getByText('could not start here')).toHaveCount(0);
+      refused = '';
+      await live.reload();
+      await expect(live.locator('[data-block-id]')).toHaveCount(ops.length, { timeout: 30_000 });
+    } finally {
+      await ui.close();
     }
   });
 });

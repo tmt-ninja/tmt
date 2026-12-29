@@ -1,6 +1,6 @@
 import { lintConfig } from '../../../../typescript/scripts/lint-config.mjs';
 import { bundledLicenseOutput } from '../../../../typescript/scripts/bundled-license-output.mjs';
-import { build, defineConfig, minifySync } from 'vite-plus';
+import { build, defineConfig, minifySync, type UserConfig } from 'vite-plus';
 import { RENDERER_POLICY } from './test/document-policy.js';
 import { boardAssets } from './board-assets.ts';
 import { componentPreview } from './component-preview.ts';
@@ -81,8 +81,11 @@ const diagramChunk = {
  * embeds the app within its file and byte caps. The page refuses another diagram type before
  * Mermaid is asked to draw it, a source cannot set a layout, and labels are drawn as SVG text
  * (`htmlLabels` off), which never loads KaTeX: a `$$…$$` label shows as typed.
+ *
+ * `served` is for the live window, whose server bundles Mermaid apart from the app: Mermaid then
+ * imports the app's own two files from that server, so both use one drawing document.
  */
-function mermaidFiveKinds() {
+function mermaidFiveKinds(served = false) {
   const require = createRequire(import.meta.url);
   const core = require.resolve('mermaid/dist/mermaid.core.mjs');
   const chunks = path.join(path.dirname(core), 'chunks', 'mermaid.core');
@@ -101,7 +104,7 @@ function mermaidFiveKinds() {
   // Mermaid and its d3-selection find their elements through the global document.
   const global = /(?<![\w$.'"-])document(?=[.;,)\s}\]])/;
   const drawing = /[\\/](?:mermaid[\\/]dist|d3-selection[\\/]dist)[\\/].*\.m?js$/;
-  let building = false;
+  let building = served;
   const given = new Set<string>();
   return {
     name: 'colab-mermaid-five-kinds',
@@ -149,14 +152,16 @@ ${dispose}`,
         if (!given.has(file)) throw new Error(`${file} did not get the drawing document`);
     },
     resolveId: (source: string, importer?: string) =>
-      source === paint
-        ? fileURLToPath(new URL('./src/diagram-paint.ts', import.meta.url))
-        : source === own
-          ? fileURLToPath(new URL('./src/diagram-document.ts', import.meta.url))
-          : importer?.includes(`${path.sep}mermaid${path.sep}dist${path.sep}`) &&
-              (loaders.has(path.basename(source)) || source === 'katex')
-            ? stub
-            : null,
+      served && (source === paint || source === own)
+        ? { id: `/src/diagram-${source === own ? 'document' : 'paint'}.ts`, external: true }
+        : source === paint
+          ? fileURLToPath(new URL('./src/diagram-paint.ts', import.meta.url))
+          : source === own
+            ? fileURLToPath(new URL('./src/diagram-document.ts', import.meta.url))
+            : importer?.includes(`${path.sep}mermaid${path.sep}dist${path.sep}`) &&
+                (loaders.has(path.basename(source)) || source === 'katex')
+              ? stub
+              : null,
     load: (id: string) =>
       id === stub
         ? "throw new Error('The app supports five diagram types with the default layout only');"
@@ -182,7 +187,7 @@ export function minifyRendererHtml(source: string): string {
   return source.replace(match[0], () => `<script>${safeCode}</script>`);
 }
 
-export default defineConfig(({ mode }) => ({
+const settings = (mode: string, ordering = false): UserConfig => ({
   lint: lintConfig,
   fmt: {
     ignorePatterns: ['terminal-frame-assets/**'],
@@ -195,7 +200,12 @@ export default defineConfig(({ mode }) => ({
   base: mode === 'e2e' ? '/' : './',
   // The decoder worker is the first importer of `yjs` in dev. Pre-bundling it up front keeps
   // Vite from discovering it mid-run and reloading the page under a running test.
-  optimizeDeps: { include: ['yjs'] },
+  optimizeDeps: {
+    include: ['yjs'],
+    ...(mode === 'live-ui' && {
+      rolldownOptions: { plugins: [mermaidFiveKinds(true)] },
+    }),
+  },
   // The page runtime's compiler is a prebuilt browser script, so the lib build appends it as text
   // instead of bundling it (see src/runtime/entry.ts and scripts/verify-runtime.mjs).
   plugins: [
@@ -220,7 +230,8 @@ export default defineConfig(({ mode }) => ({
       enforce: 'pre',
       resolveId(source) {
         const match = source.match(/\/tmt-gui\/generated\/(pages|template|bundle)\.json$/);
-        if (match) return { id: appDataChunk(match[1]), external: true };
+        if (match)
+          return { id: ordering ? `./${match[1]}.js` : appDataChunk(match[1]!), external: true };
       },
     },
     // The Design route's docs (@tmt/browser-ui/docs-embed) read the Ops oracle at build time.
@@ -317,7 +328,7 @@ export default defineConfig(({ mode }) => ({
       ? {
           'process.env.NODE_ENV': '"production"',
           // The build this module belongs to, read by src/app-build.ts.
-          __COLAB_MODULE_BUILD__: JSON.stringify(moduleBuild()),
+          __COLAB_MODULE_BUILD__: JSON.stringify(ordering ? 'module-order' : moduleBuild()),
         }
       : mode === 'reader'
         ? { 'process.env.NODE_ENV': '"production"' }
@@ -410,7 +421,13 @@ export default defineConfig(({ mode }) => ({
                         : 'THIRD-PARTY-NOTICES.txt',
                   },
                 },
-}));
+});
+
+// `module-order` is the module's build for the live window, which reads the order of its style sheets
+// from it. It needs no app build before it and is never written.
+export default defineConfig(({ mode }) =>
+  mode === 'module-order' ? settings('module', true) : settings(mode),
+);
 
 function rendererPolicy(
   server: Pick<import('vite-plus').ViteDevServer, 'middlewares'>,
