@@ -2131,15 +2131,17 @@ IDs are never reused. A removed case leaves a gap.
   6. Send a Chat message to two agents so that the first cannot be asked and the second has it. Load the page
      again, press Retry, and load it once more. Do the same with the first asked and the second still in line, and look at the page
      in a second tab before the first one is loaded again.
+  7. After step 2, open the page in a second tab and press Retry in both tabs at the same moment.
 - **Expected:** In step 2 the message is on the page once and says "Not delivered" with the agent's name after
   each load, never "Unconfirmed", and the agent has nothing. After step 3 the agent has it once and the line
   is gone. In step 5 both tabs show the message once, with nothing to press, and the agent has it once.
   In step 6 the line names only the agent that was left out, also after the reload, and each agent has the
   message once in the end. The second tab says nothing while the first one can still ask, and shows the line
-  once that is gone.
+  once that is gone. In step 7 the agent has the message once, and no tab keeps a line under it.
 - **Reproduce:** On a version without the fix a Chat message stands on the page after the reload, the agent
   has nothing, and nothing says so.
 - **Verify:** 10 rounds out of 10 of steps 1 to 3 with a Chat message.
 - **Automated by:** the tests with #9803 in `acceptance/agent-attachments.spec.ts`,
-  `acceptance/ask-again.spec.ts`, `test/draft-store.test.ts` and `test/unasked-agents.test.ts`.
-- **Origin:** #9803
+  `acceptance/ask-again.spec.ts`, `test/draft-store.test.ts` and `test/unasked-agents.test.ts`; step 7 by
+  the tests with #9809 in `acceptance/ask-again.spec.ts` and `test/message-send-failures.test.ts`.
+- **Origin:** #9803, #9809

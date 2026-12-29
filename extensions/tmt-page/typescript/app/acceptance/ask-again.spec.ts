@@ -410,3 +410,92 @@ for (const missed of ['first', 'second'] as const)
       expect(agents.map((agent) => agent.received().length)).toEqual([1, 1]);
     });
   });
+
+test('Retry pressed in two tabs at once asks the agent once and leaves no line in either (#9809)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const agent = await world.startAgent('twice-agent');
+    const created = createPage(world, 'Two presses', '<h1>Two presses</h1>', agent.pane);
+    const browser = await pairBrowser(world, 'twice-author', { talk: true });
+    const first = await openPage(door, browser, created);
+    first.on('dialog', (dialog) => void dialog.accept());
+    await openChat(first);
+    const chat = (page: Page) => page.getByTestId('chat-panel');
+    const row = (page: Page) =>
+      chat(page).getByTestId('comment-entry').getByTestId('recipient-failure');
+    const input = chat(first).getByRole('combobox', { name: 'Message', exact: true });
+    await expect(input).toBeVisible();
+    await input.fill(`@${agent.name} Only words`);
+    await expect(chat(first).locator('.annotation-hint[role="status"]')).toContainText(
+      `Send to ${agent.name}`,
+    );
+    await first.route('**/api/session', (route) =>
+      route.request().method() === 'GET' ? route.abort('failed') : route.continue(),
+    );
+    await input.press('Enter');
+    await expect(row(first)).toContainText(`${agent.name} · Not delivered`);
+    await first.unroute('**/api/session');
+    // A press checks the page's Asks, and then takes the lock of this message and agent to be the one
+    // that asks. Here that lock is first given once the test opens the gate, so that both presses are
+    // past their check and neither knows of the other's.
+    await browser.context.addInitScript(() => {
+      const request = navigator.locks.request.bind(navigator.locks) as (
+        name: string,
+        ...rest: unknown[]
+      ) => Promise<unknown>;
+      Object.defineProperty(navigator.locks, 'request', {
+        value: async (name: string, ...rest: unknown[]) => {
+          if (name.startsWith('ask-recipient:'))
+            await request('test-gate', { mode: 'shared' }, () => {});
+          return request(name, ...rest);
+        },
+      });
+    });
+    await first.reload();
+    const tabs = [first, await openPage(door, browser, created)];
+    for (const page of tabs) {
+      await expectLive(page, 60_000);
+      await openChat(page);
+      await expect(row(page)).toContainText(`${agent.name} · Not delivered`, { timeout: 30_000 });
+      await expect(row(page).getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
+    }
+    await first.evaluate(
+      () =>
+        new Promise<void>((closed) => {
+          void navigator.locks.request(
+            'test-gate',
+            () =>
+              new Promise<void>((open) => {
+                addEventListener('test-gate', () => open(), { once: true });
+                closed();
+              }),
+          );
+        }),
+    );
+    expect(agent.received()).toHaveLength(0);
+    await Promise.all(
+      tabs.map((page) => row(page).getByRole('button', { name: 'Retry', exact: true }).click()),
+    );
+    await expect
+      .poll(() =>
+        first.evaluate(
+          async () =>
+            (await navigator.locks.query()).pending?.filter(({ name }) => name === 'test-gate')
+              .length,
+        ),
+      )
+      .toBe(tabs.length);
+    expect(agent.received()).toHaveLength(0);
+    await first.evaluate(() => dispatchEvent(new Event('test-gate')));
+    await until(() => agent.received().length === 1, 'the agent has the message');
+    for (const page of tabs) {
+      await expect(chat(page).getByTestId('ask-entry')).toHaveCount(1, { timeout: 30_000 });
+      await expect(row(page)).toHaveCount(0);
+      await expect(chat(page).getByTestId('comment-entry')).toHaveCount(1);
+    }
+    expect(agent.received()).toHaveLength(1);
+    expect(world.coreCalls().filter((call) => call.operation === 'dispatch.create')).toHaveLength(
+      1,
+    );
+  });
+});

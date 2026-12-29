@@ -8,7 +8,7 @@ import {
 import { AgentChip } from './components/agent-chip.js';
 import { AskAgainAction, type AskAgainRetry } from './ask-again.js';
 import { ResendAction, resendable } from './ask-resend.js';
-import type { AskBinding } from './ask-panel.js';
+import type { AskBinding, PageAsk } from './ask-panel.js';
 import { ThreadSendFailureContext, type MessageSendFailure } from './comment-send.js';
 import type { UnaskedAgent } from './unasked-agents.js';
 import { NoticeLine } from './components/notice-line.js';
@@ -136,7 +136,10 @@ export function MessageSendFailures({
   binding,
   blocked,
   unasked,
+  asks,
 }: {
+  /** This message's Asks on the page. */
+  asks?: readonly PageAsk[];
   /** Agents that a send before this page was loaded left out, and what asks them now (#9803). */
   unasked?: { agents: readonly UnaskedAgent[]; input: MessageSendFailure['input'] };
   /** Absent until the message is recorded. */
@@ -159,7 +162,15 @@ export function MessageSendFailures({
       input: unasked!.input,
       uncertain: false,
     }));
-  const failures: readonly MessageSendFailure[] = [...known, ...left];
+  // A press that another tab was ahead of cannot tell that from an uncertain delivery (#9809). Once
+  // the agent's Ask is on the page, that says how the delivery stands.
+  const shown = known.filter(
+    ({ uncertain, record, recipient }) =>
+      !uncertain ||
+      record ||
+      !asks?.some((ask) => ask.machine === recipient.machine && ask.agent === recipient.agent),
+  );
+  const failures: readonly MessageSendFailure[] = [...shown, ...left];
   if (!failures.length) return null;
   return (
     <div className="message-send-failures">
