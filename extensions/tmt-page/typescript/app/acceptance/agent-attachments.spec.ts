@@ -300,21 +300,26 @@ for (const stored of [true, false])
       );
       const page = await openPage(door, author, created);
       const panel = page.locator('[data-question-group]');
-      await panel.getByLabel('Your answer', { exact: true }).fill('Only words');
+      const field = panel.getByLabel('Your answer', { exact: true });
+      await field.fill('Only words');
       await panel
         .getByTestId('attachment-input')
         .setInputFiles([{ name: 'one.txt', mimeType: 'text/plain', buffer: Buffer.from('one') }]);
       await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
       line.arm();
       await panel.getByRole('button', { name: /^Send answer/ }).click();
-      // The Send gave up while the line was away. What follows is without a press.
-      await expect(panel.getByRole('button', { name: 'Retry', exact: true })).toBeVisible({
-        timeout: PAST_A_SEND * 1000,
-      });
+      // The answer folds while it is sent. Its field is back once the Send gave up, here while the line
+      // is still away; the words of the failure wait for the connection. What follows is without a press.
+      const state = panel.locator('.question-line');
+      await expect(state).toHaveAttribute('data-state', 'sending');
+      await expect(field).toBeHidden();
+      await expect(field).toBeVisible({ timeout: PAST_A_SEND * 1000 });
+      await expect(field).toHaveValue('Only words');
+      await expect(page.locator('.page-attention[data-attention="reconnecting"]')).toBeVisible();
       expect(agent.received()).toHaveLength(0);
       await until(() => agent.received().length === 1, 'the words reached the agent', 60_000);
       expect(line.cut()).toBe(true);
-      await expect(panel.locator('.question-line')).toHaveAttribute('data-state', 'answered');
+      await expect(state).toHaveAttribute('data-state', 'answered');
       expect(storedFiles(world, created.pageId)).toEqual([['one.txt']]);
       expect(agent.received()).toHaveLength(1);
     });
