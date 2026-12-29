@@ -9,6 +9,7 @@ description: Change how the Pages GUI looks or moves in a live window with hot u
 
 - Make visible UI changes in the live window, in small steps: edit, look, correct.
 - With the owner, use their real page through `live-ui.mjs`, so that they see each change at once.
+  Alone, use a page of your own: `live-ui.mjs --world`; `--help` says what it needs.
 - The window is for making, not for proof. The proof comes from the built app, before the merge.
 - Start from the tag of the running Pages release, so that the page and the service match.
 - The person starts and closes the window on their own service. An agent edits the files. It
@@ -23,12 +24,13 @@ description: Change how the Pages GUI looks or moves in a live window with hot u
    git fetch origin tag tmt-page-v<version>
    git worktree add -b <branch> <worktree> tmt-page-v<version>
    cd <worktree>/typescript && pnpm install --frozen-lockfile
+   pnpm --filter @tmt/colab-app exec playwright install chromium
    ```
 
 2. Give the person this command, with the work number of a page that shows the part to change:
 
    ```sh
-   node extensions/tmt-page/scripts/live-ui.mjs W-116 <worktree>
+   node <worktree>/extensions/tmt-page/scripts/live-ui.mjs W-116 <worktree>
    ```
 
    It makes a private backup, then opens a window of its own. The terminal stays open.
@@ -44,9 +46,9 @@ update in place. The person's words decide; write down what they chose.
 
 The window takes edits to the style sheets, `page-outline.tsx`, `page-rail.tsx` and
 `panel-push.ts`. It also takes uncommitted edits to `document-tabs.tsx`,
-`page-header-actions.tsx`, `work-band.tsx`, `router.tsx` and `use-page-panels.ts`. The other
-app sources, the shared components in `design/browser-ui/src` and everything that speaks to the
-service must equal the release.
+`page-header-actions.tsx`, `work-band.tsx`, `router.tsx` and `use-page-panels.ts`; it refuses
+once one of these five is committed. The other app sources, the shared components in
+`design/browser-ui/src` and everything that speaks to the service must equal the release.
 
 ## What is real
 
@@ -62,22 +64,24 @@ removes them.
 
 ## When it refuses
 
-A refusal protects the real pages. Remove its cause, never the check.
+A refusal protects the real pages. Remove its cause, never the check. The message is in the
+terminal; the tab may only say that Work is not answering.
 
-| Message                                  | Next step                                                     |
-| ---------------------------------------- | ------------------------------------------------------------- |
-| `Pages … does not match this checkout …` | Fetch that tag, or take back edits outside the list above.    |
-| `Expected the existing Remote service …` | The person checks `tmt remote status`.                        |
-| `Backup failed …`                        | The person runs `tmt page backup FOLDER` and reads its error. |
-| `Port 5173 …`                            | Close the live window that is already open.                   |
-| `Could not start development UI …`       | Install the worktree's dependencies and Playwright Chromium.  |
+| Message                                  | Next step                                                                                  |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `Pages … does not match this checkout …` | Fetch that tag, or take back edits outside the list above and commits of those five files. |
+| `Expected the existing Remote service …` | The person checks `tmt remote status`; it must run on port 50711.                          |
+| `Backup failed …`                        | The person runs `tmt page backup FOLDER` and reads its error.                              |
+| `Port 5173 …`                            | Close the live window that is already open.                                                |
+| `Could not start development UI …`       | Install the worktree's dependencies and Playwright Chromium.                               |
 
 After an upgrade of Pages, start again from the new tag. If the change needs a file outside the
 list, build the app and show it another way.
 
 ## Proof before the merge
 
-1. Bring the change onto `main` in the PR's branch and build the app.
+1. Close the window. Bring the change onto `main` in the PR's branch and
+   [build the app](../tmt-colab/references/development.md#app-and-browser-client).
 2. Capture the built app at 1440 and 390, light and dark, beside the named reference, as
    [visual review](../tmt-ui-ux-design/references/visual-review.md) asks.
 3. Check motion in the built app: that it runs, its timing, and that reduced motion stops it.
