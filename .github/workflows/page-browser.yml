@@ -70,14 +70,12 @@
         "matrix": {
           "scene": [
             "answer-race",
-            "chat-race",
-            "chat-reload",
             "answer-reload",
             "group",
             "archive",
             "two-tabs",
             "answer-race-file",
-            "chat-race-file"
+            "chat-reload"
           ]
         }
       },

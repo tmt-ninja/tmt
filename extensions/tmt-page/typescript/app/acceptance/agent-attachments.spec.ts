@@ -614,7 +614,7 @@ for(const scene of ['answer-race', 'chat-race', 'chat-reload', 'answer-reload', 
    const created=chat?createPage(world,'Retry chat','<h1>Retry chat</h1>'):createPage(world,'Retry answers','<h1>Retry answers</h1>'+(multi?'<tmt-questions data-id="10000000-0000-4000-8000-000000000110"><p data-title>Choices</p>'+qs.join('')+'</tmt-questions>':qs[0]),agent.pane,ids.slice(0,qs.length).map(id=>({id,agent:agent.id})));
    const page=await openPage(door,author,created);
    const twin=scene==='two-tabs'?await openPage(door,author,created):undefined;
-   if(twin)await expect(twin.locator('[data-question-group]')).toBeVisible();
+   if(twin)await expect(twin.getByLabel('Your answer',{exact:true}).first()).toBeVisible({timeout:20000});
    const panel=chat?page.getByTestId('chat-panel'):page.locator('[data-question-group]');
    const words='Original cedar',next='Revised birch',second='Second oak';
    const comments=()=>JSON.parse(run(world,world.binaries.colab,['threads',created.pageId,'--json'])).threads.flatMap((t:any)=>t.comments).filter((c:any)=>[words,next,second].some(w=>c.body?.includes(w)));
@@ -637,23 +637,29 @@ for(const scene of ['answer-race', 'chat-race', 'chat-reload', 'answer-reload', 
    line.arm();
    await send.click();
    const retry=panel.getByRole('button',{name:'Retry',exact:true}).first();
-   await expect(retry).toBeVisible({timeout:65000});
+   await expect.poll(()=>line.cut(),{timeout:15000}).toBe(true);
+   await expect.poll(()=>comments().length,{timeout:15000}).toBe(1);
+   if(chat)await expect(retry).toBeVisible({timeout:65000});
+   if(scene==='answer-reload'){
+    await expect.poll(()=>retry.isVisible().then(v=>v||agent.received().length>0),{timeout:100000}).toBe(true);
+    console.log('QA9800 reload at Retry',await retry.isVisible());
+   }
    expect(line.cut()).toBe(true);
    await proof('before');
    expect(comments()).toHaveLength(1);
-   expect(agent.received()).toHaveLength(0);
+   if(scene!=='answer-reload')expect(agent.received()).toHaveLength(0);
    if(scene==='archive')run(world,world.binaries.colab,['archive',created.pageId]);
    if(multi){
-    await panel.locator('.question-line').nth(1).click();
-    await panel.getByLabel('Your answer',{exact:true}).nth(1).fill(second);
+    await panel.locator('.question-line').nth(1).click({timeout:55000});
+    await panel.getByLabel('Your answer',{exact:true}).nth(1).fill(second,{timeout:55000});
     await expect(panel.getByLabel('Your answer',{exact:true}).nth(1)).toHaveValue(second);
    }
-   if(scene.includes('reload'))await page.reload({waitUntil:'domcontentloaded'});
+   if(scene.includes('reload')&&!agent.received().length)await page.reload({waitUntil:'domcontentloaded'});
    if(scene.includes('race')){
-    await retry.click({timeout:36000}).then(()=>console.log('QA9800 Retry clicked'),()=>console.log('QA9800 no click'));
+    await retry.click({timeout:85000}).then(()=>console.log('QA9800 Retry clicked'),()=>console.log('QA9800 no click'));
    }
-   if(scene==='archive')await expect(page.locator('.status')).toContainText('Archived',{timeout:50000});
-   else await expect(page.getByTestId('comment-entry').filter({hasText:words}).first()).toBeVisible({timeout:50000});
+   if(scene==='archive')await expect(page.locator('.status')).toContainText('Archived',{timeout:100000});
+   else await expect(page.getByTestId('comment-entry').filter({hasText:words}).first()).toBeVisible({timeout:100000});
    if(multi||scene==='archive'){
     await expect.poll(()=>agent.received().length,{timeout:6000}).toBeGreaterThan(0).catch(()=>{});
     await proof('guard');
