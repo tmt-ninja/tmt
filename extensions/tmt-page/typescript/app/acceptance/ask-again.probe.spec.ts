@@ -62,8 +62,8 @@ test(`press after a reload ${round}`, async () => {
     const seen: string[] = [];
     const t0 = Date.now();
     const at = () => String(Date.now() - t0).padStart(6);
-    page.on('request', (r) => { if (/\/v1\/|\/remote|\/rpc|\/api/.test(r.url())) seen.push(`${at()} > ${r.method()} ${new URL(r.url()).pathname}`); });
-    page.on('response', (r) => { if (/\/v1\/|\/remote|\/rpc|\/api/.test(r.url())) seen.push(`${at()} < ${r.status()} ${new URL(r.url()).pathname}`); });
+    page.on('request', (r) => { if (!/\.(js|css|woff2?|svg|png|ico)(\?|$)/.test(r.url())) seen.push(`${at()} > ${r.method()} ${new URL(r.url()).pathname}`); });
+    page.on('response', (r) => { if (!/\.(js|css|woff2?|svg|png|ico)(\?|$)/.test(r.url())) seen.push(`${at()} < ${r.status()} ${new URL(r.url()).pathname}`); });
     page.on('requestfailed', (r) => seen.push(`${at()} ! ${new URL(r.url()).pathname} ${r.failure()?.errorText}`));
     page.on('websocket', (ws) => { seen.push(`${at()} ws open ${new URL(ws.url()).pathname}`); ws.on('close', () => seen.push(`${at()} ws closed`)); ws.on('framesent', (f) => { try { seen.push(`${at()} ws > ${JSON.parse(String(f.payload)).type}`); } catch {} }); ws.on('framereceived', (f) => { try { seen.push(`${at()} ws < ${JSON.parse(String(f.payload)).type}`); } catch {} }); });
     page.on('console', (m) => seen.push(`${at()} console ${m.text().slice(0, 300)}`));
