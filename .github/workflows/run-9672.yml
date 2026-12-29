@@ -79,7 +79,7 @@
       4
      ],
      "slow": [
-      1,
+      2,
       4
      ]
     }
@@ -149,9 +149,9 @@
     {
      "name": "Type, reload and compare",
      "working-directory": "typescript",
-     "run": "pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --max-failures=0 --reporter=list --output \"$RUNNER_TEMP/colab-acceptance-private/traces\" acceptance/marker-press.probe.spec.ts",
+     "run": "pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --max-failures=0 --reporter=list --output \"$RUNNER_TEMP/colab-acceptance-private/traces\" acceptance/marker-press.probe.spec.ts --repeat-each=12",
      "env": {
-      "ROUNDS": "60",
+      "ROUNDS": "3",
       "SLOW": "${{ matrix.slow }}"
      }
     },

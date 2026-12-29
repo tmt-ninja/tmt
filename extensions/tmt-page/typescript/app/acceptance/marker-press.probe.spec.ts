@@ -19,11 +19,13 @@ for (const kind of ['reopened', 'reopened-seen'])
       const paragraphs = Array.from({ length: 40 }, (_, i) => `<section><h2>Paragraph ${i + 1}</h2><p>Words of the page.</p></section>`).join('');
       const created = createPage(world, 'Marker', `<style>body{margin:0;padding:24px 48px 24px 24px;font:16px/1.6 sans-serif}</style><h1>Marker</h1><p id="quote">An exact quote for review.</p>${paragraphs}`, agent.pane);
       let seen: string[] = [];
-      a.context.on('console', (m) => { if (/^PROBE/.test(m.text())) seen.push(m.text().slice(6, 400)); });
+      a.context.on('console', (m) => { if (/^PROBE/.test(m.text())) seen.push(m.text().slice(6, 1600)); });
       await a.context.addInitScript(() => {
         const say = (what: string) => console.log(`PROBE ${Math.round(performance.timeOrigin + performance.now()) % 1000000} ${self === top ? 'page' : 'frame'} ${what}`);
         for (const type of ['pointerdown', 'pointerup', 'click', 'focusin'])
-          document.addEventListener(type, (e) => { const t = e.target as Element; say(`${type} ${t.tagName} ${t.getAttribute('aria-label') ?? ''} ${t.closest('[data-colab-thread]') ? 'MARKER' : ''} ${e.isTrusted}`); }, true);
+          document.addEventListener(type, (e) => { const t = e.target as Element; say(`${type} ${t.tagName} ${t.getAttribute('aria-label') ?? ''} ${t.closest('[data-colab-thread]') ? 'MARKER' : ''} ${e.isTrusted}`);
+          if (type === 'pointerdown' && self === top) { const p = e as PointerEvent; say(`AT ${p.clientX},${p.clientY} ` + document.elementsFromPoint(p.clientX, p.clientY).slice(0, 7).map((n) => { const b = n.getBoundingClientRect(); return `${n.tagName}.${String(n.getAttribute('class')).slice(0, 60)}[${Math.round(b.x)},${Math.round(b.y)},${Math.round(b.width)}x${Math.round(b.height)}]`; }).join(' < ') + ' HTML ' + t.outerHTML.slice(0, 200) + ' IN ' + (t.parentElement?.outerHTML.slice(0, 200) ?? '')); }
+        }, true);
         if (self === top) {
           let last = '';
           new MutationObserver(() => {
@@ -59,7 +61,7 @@ for (const kind of ['reopened', 'reopened-seen'])
         if (round === 1) {
           await reopen.waitFor({ timeout: 10_000 }).catch(async () => console.log(`NOREOPEN ${(await commentsRegion(page).innerText()).slice(0, 1500)}`));
         }
-        await reopen.click({ timeout: 15_000 });
+        await reopen.click({ timeout: 15_000 }).catch(async (e) => { console.log(`NOREOPEN round ${round}\n${seen.slice(-14).join('\n')}\nPANEL ${(await commentsRegion(page).innerText()).slice(0, 600)}`); throw e; });
         if (kind === 'reopened-seen') await expect(marker).toHaveCount(1);
         seen = [];
         await commentsClose(page, 'discussion').click();
@@ -68,7 +70,8 @@ for (const kind of ['reopened', 'reopened-seen'])
           await expect(t1).toBeVisible();
         } catch {
           lost++;
-          console.log(`LOST ${kind} round ${round}\n${seen.join('\n')}`);
+          const box = await marker.boundingBox();
+          console.log(`LOST ${kind} round ${round} marker ${JSON.stringify(box)}\n${seen.join('\n')}`);
           await marker.click();
           await expect(t1).toBeVisible();
           console.log(`second press opened it`);
