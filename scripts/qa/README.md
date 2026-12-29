@@ -59,6 +59,8 @@ known failures are left. A known failure still holds the upgrade.
 fake providers. Exit status 0 is a pass, 1 a failure of the product, 2 "not tested". Where no broken
 build is known, `--fault` lets the fake agent make a mistake that the case has to catch.
 
+- `main` ends every program of the world and removes it, also one whose tmux socket is gone. A run that was
+  killed cannot do that: the next run finds its world by the `owner` file and does it. `--keep` keeps a world.
 - A case plays a person. `main` therefore leaves the process tree of whoever started it, because TMT
   treats a board below an agent as the agent's.
 - Compare with what the fake agent recorded (`turns`, `deliveries`, `received`, `agents`), not with

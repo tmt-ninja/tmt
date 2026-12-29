@@ -4,7 +4,7 @@ A case compares what the fake agents recorded with what it did, not what a scree
 show. Nothing here may reach the person's tmux server, store, clipboard or browser: TMT's test
 guard refuses the host's tmux directories, and a run in which it had to refuse is not a pass.
 """
-import argparse, base64, fcntl, json, os, pty, re, shutil, signal, sqlite3, struct, subprocess, sys, tempfile
+import argparse, base64, fcntl, glob, json, os, pty, re, shutil, signal, sqlite3, struct, subprocess, sys, tempfile
 import termios, threading, time, traceback, unicodedata
 
 LIB = os.path.dirname(os.path.realpath(__file__))
@@ -92,10 +92,67 @@ def strangers(said, folder):
     return outside + missing + ([] if found[-1:] == ['end'] else ['no complete answer'])
 
 
+def programs_of(root):
+    """The programs of one world, by process id: started from its folder, or working in it. The second also finds a tmux
+    server whose socket is gone, and a hook that runs as a bare `tmt`."""
+    found, pid = {}, 0
+    for row in subprocess.run(['ps', '-axww', '-o', 'pid=,command='], capture_output=True, text=True).stdout.splitlines():
+        number, _, command = row.strip().partition(' ')
+        if command.strip().startswith(f'{root}/b/'):
+            found[int(number)] = command.strip()
+    if sys.platform == 'darwin':
+        for row in subprocess.run(['lsof', '-nP', '-d', 'cwd', '-Fpn'], capture_output=True, text=True).stdout.splitlines():
+            if row[0] == 'p':
+                pid = int(row[1:])
+            elif row[0] == 'n' and (row[1:] + '/').startswith(root + '/'):
+                found.setdefault(pid, row[1:])
+    else:
+        for link in glob.glob('/proc/[0-9]*/cwd'):
+            try:
+                folder = os.readlink(link)
+            except OSError:
+                continue  # It ended, or it is not ours.
+            if (folder + '/').startswith(root + '/'):
+                found.setdefault(int(link.split('/')[2]), folder)
+    found.pop(os.getpid(), None)
+    return found
+
+
+def end_programs_of(root):
+    """Ends them until none is left: one that still runs can start another."""
+    for _ in range(50):
+        left = programs_of(root)
+        if not left:
+            return
+        for pid in left:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(.1)
+    raise NotTested(f'processes of the world do not end: {left}')
+
+
+def sweep():
+    """Removes the worlds of runs that were killed, so that they could not do it themselves. A kept world names no owner."""
+    for owner in glob.glob('/tmp/tmtqa-*/owner'):
+        try:
+            with open(owner) as record:
+                os.kill(int(record.read()), 0)
+        except ProcessLookupError:
+            root = os.path.realpath(os.path.dirname(owner))
+            end_programs_of(root)
+            shutil.rmtree(root, ignore_errors=True)
+        except (OSError, ValueError):
+            pass  # Removed meanwhile, still being written, or a run of somebody else.
+
+
 class World:
     def __init__(self, binaries, old=None):
         # Short: a socket path has room for about 100 characters.
         self.root = os.path.realpath(tempfile.mkdtemp(prefix='tmtqa-', dir='/tmp'))
+        with open(self.root + '/owner', 'w') as owner:
+            owner.write(str(os.getpid()))
         self.home, self.bin, self.work = (f'{self.root}/{d}' for d in 'hbw')
         for folder in (self.home, self.bin, self.work, self.home + '/tmt'):
             os.mkdir(folder, 0o700)
@@ -391,7 +448,9 @@ class World:
         for terminal in self.terminals:
             terminal.close()
         self.end_everything()
+        end_programs_of(self.root)
         if keep:
+            os.remove(self.root + '/owner')
             print('kept:', self.root)
         else:
             self.remove()
@@ -580,6 +639,7 @@ def main(variants, documentation):
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))
     code, world = 2, None
     try:
+        sweep()
         world = World(os.path.realpath(args.bin), args.old and os.path.realpath(args.old))
         world.private()
         if args.fault:
