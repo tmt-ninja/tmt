@@ -63,8 +63,7 @@ removes them.
 
 ## When it refuses
 
-A refusal protects the real pages. Remove its cause, never the check. The message is in the
-terminal; the tab may only say that Work is not answering.
+A refusal protects the real pages. Remove its cause, never the check.
 
 | Message                                  | Next step                                                                                  |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------ |
