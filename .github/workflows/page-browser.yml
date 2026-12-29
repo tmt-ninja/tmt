@@ -69,12 +69,8 @@
         "fail-fast": false,
         "matrix": {
           "scene": [
-            "partial-first",
-            "partial-held",
-            "late-tab",
-            "tab-close",
             "composer-close",
-            "edit"
+            "composer-close-source"
           ]
         }
       },

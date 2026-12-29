@@ -736,7 +736,7 @@ test('an agent sees the files of a Chat message in its request and reads them by
 });
 
 import { discussionThread } from '../test/comments-region.js';
-for (const scene of ['reply','partial','partial-first','partial-held','tab-close','composer-close','edit','late-tab','both','archive']) test('QA9803 '+scene,async()=>{
+for (const scene of ['reply','partial','partial-first','partial-held','tab-close','composer-close','composer-close-source','edit','late-tab','both','archive']) test('QA9803 '+scene,async()=>{
  test.setTimeout(145000);
  await withWorld(async world=>{
   const door=await startDoor(world,await freePort());
@@ -744,7 +744,7 @@ for (const scene of ['reply','partial','partial-first','partial-held','tab-close
   const b=scene.startsWith('partial')?await world.startAgent('oak-agent'):undefined;
   const author=await pairBrowser(world,'proof-author',{talk:true});
   const reply=scene==='reply',late=scene==='late-tab',initial=scene==='partial-first',held=scene==='partial-held';
-  const failed=['tab-close','composer-close','edit'].includes(scene);
+  const failed=['tab-close','composer-close','composer-close-source','edit'].includes(scene);
   const created=createPage(world,'Proof reload','<h1>Proof reload</h1><p id="quote">Quoted passage.</p>');
   let line!:Awaited<ReturnType<typeof silent>>;
   const first=await openPage(door,author,created,async page=>{line=await silent(page,failed?65:late?18:7)});
@@ -824,10 +824,40 @@ for (const scene of ['reply','partial','partial-first','partial-held','tab-close
       await proof(first,'unsent');
       const start=Date.now();
       if(scene==='tab-close')await first.close();
-      if(scene==='composer-close'){
+      if(scene.startsWith('composer-close')){
         await first.keyboard.press('Escape');
         await expect(composer).toBeHidden();
         console.log('QA9803 composer count',await composer.count());
+        const state=async(tag:string)=>{
+          console.log('QA9803 locks',tag,await second.evaluate(async()=>{
+            const {held,pending}=await navigator.locks.query();
+            return [held,pending].map(list=>list?.filter(l=>l.name?.startsWith('colab-answer-send:')).length);
+          }));
+          await proof(second,tag);
+        };
+        await state('hidden');
+        const outcome=async()=> (await rows(second).count())?'row':a.received().length?'delivered':'waiting';
+        await expect.poll(outcome,{timeout:18000}).not.toBe('waiting').catch(()=>{});
+        await state('before-extra-reload');
+        if(scene==='composer-close-source')await first.reload({waitUntil:'domcontentloaded'});
+        else {await second.reload();await show(second)}
+        await state('extra-reload');
+        await expect.poll(outcome,{timeout:65000}).not.toBe('waiting');
+        await state('resolved');
+        if(await rows(second).count()){
+          await check(second,[a.name]);
+          expect(counts()).toEqual([0,0]);
+          await retry(second).click();
+        }
+        await expect.poll(()=>counts(),{timeout:30000}).toEqual([1,0]);
+        await expectLive(first,60000);await openChat(first);
+        await expect(entry(first)).toHaveCount(1);
+        await check(first,[]);await check(second,[]);
+        await proof(first,'returned');
+        await second.reload();await show(second);await check(second,[]);await state('final');
+        expect(stored()).toHaveLength(1);expect(counts()).toEqual([1,0]);
+        expect(String(a.received()[0].message)).toContain(words);
+        return;
       }
       const revision='Birch in spring';
       if(scene==='edit'){
