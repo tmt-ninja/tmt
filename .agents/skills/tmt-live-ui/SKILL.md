@@ -9,7 +9,6 @@ description: Change how the Pages GUI looks or moves in a live window with hot u
 
 - Make visible UI changes in the live window, in small steps: edit, look, correct.
 - With the owner, use their real page through `live-ui.mjs`, so that they see each change at once.
-  Alone, use a page of your own: `live-ui.mjs --world`; `--help` says what it needs.
 - The window is for making, not for proof. The proof comes from the built app, before the merge.
 - Start from the tag of the running Pages release, so that the page and the service match.
 - The person starts and closes the window on their own service. An agent edits the files. It
