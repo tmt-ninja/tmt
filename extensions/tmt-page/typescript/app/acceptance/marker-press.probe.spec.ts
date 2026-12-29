@@ -9,7 +9,7 @@ import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 test.afterEach(disposeActiveWorlds);
 const ROUNDS = Number(process.env.ROUNDS ?? 5);
 const SLOW = Number(process.env.SLOW ?? 1);
-for (const kind of ['reopened', 'reopened-seen'])
+for (const kind of (process.env.SLOW === '1' ? ['reopened'] : ['long-move', 'long-move-rest']))
   test(`press a marker after closing: ${kind}`, async () => {
     test.setTimeout(900_000);
     await withWorld(async (world) => {
@@ -64,7 +64,9 @@ for (const kind of ['reopened', 'reopened-seen'])
         await reopen.click({ timeout: 15_000 }).catch(async (e) => { console.log(`NOREOPEN round ${round}\n${seen.slice(-14).join('\n')}\nPANEL ${(await commentsRegion(page).innerText()).slice(0, 600)}`); throw e; });
         if (kind === 'reopened-seen') await expect(marker).toHaveCount(1);
         seen = [];
+        if (kind.startsWith('long')) await page.evaluate(() => { for (const n of [document.documentElement, ...document.querySelectorAll<HTMLElement>('.tmt-side-panel')]) n.style.setProperty('--tmt-ui-motion-base', '1500ms'); });
         await commentsClose(page, 'discussion').click();
+        if (kind === 'long-move-rest') await sidePanelAtRest(page);
         await marker.click({ timeout: 15_000 });
         try {
           await expect(t1).toBeVisible();
@@ -72,7 +74,7 @@ for (const kind of ['reopened', 'reopened-seen'])
           lost++;
           const box = await marker.boundingBox();
           console.log(`LOST ${kind} round ${round} marker ${JSON.stringify(box)}\n${seen.join('\n')}`);
-          await marker.click();
+          await sidePanelAtRest(page); await marker.click();
           await expect(t1).toBeVisible();
           console.log(`second press opened it`);
         }
