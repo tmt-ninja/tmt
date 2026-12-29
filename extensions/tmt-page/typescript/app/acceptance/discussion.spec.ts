@@ -1794,6 +1794,7 @@ async function untoldAnswer(world: AcceptanceWorld) {
     [{ id: question }],
   );
   const page = await openPage(door, reader, created);
+  if (process.env.QA_WIDTH) await page.setViewportSize({width:Number(process.env.QA_WIDTH),height:900});
   const appends = new Set<Request>();
   page.on('request', (request) => request.url().endsWith('/append') && appends.add(request));
   page.on('requestfinished', (request) => appends.delete(request));
@@ -1913,10 +1914,12 @@ test('Ask again says that nothing was sent when the line stays broken, and moves
     const heights = () =>
       Promise.all([notice, group].map(async (node) => (await node.boundingBox())!.height));
     const before = await heights();
+    const startedAt=Date.now();
     await pressAndBreak(false);
     const reason = notice.getByRole('alert');
     await expect(reason).toHaveText(text.askRetryCancelled, { timeout: 15_000 });
     expect(await heights()).toEqual(before);
+    await page.waitForTimeout(Math.max(0,15000-(Date.now()-startedAt)));
     mend();
     // It stays once the page is connected again, beside a button that works.
     await expect(again).toBeEnabled({ timeout: 30_000 });
