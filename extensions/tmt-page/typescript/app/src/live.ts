@@ -29,6 +29,7 @@ import { readThreads, type DiscussionRef } from './thread-records.js';
 import { ThreadStatusCoordinator } from './thread-status-coordinator.js';
 import { statusNotificationForAsk } from './thread-status-notification.js';
 import { projectThreadPresentations } from './thread-status-presentation.js';
+import { retryLeft } from './ask-record-store.js';
 import { VerifiedAsks } from './ask-records.js';
 import { ThreadStatusSeen } from './thread-status-view.js';
 import { askTodoFrom, todoInsertOps } from './ask-todo.js';
@@ -361,6 +362,9 @@ export class Live implements PageBinding {
     this.#current = this.#startOpen();
     this.#writer = this.#startWriter(
       `writer:${bootstrap.space}:${page.pageId}:${page.epoch}:${registration.deviceId}`,
+      // An answer whose agent was never asked keeps saying so after a reload. Only a request to ask
+      // again is finished here: until it is stored, the agent cannot be asked at all (#9795).
+      () => this.#retryLeft(),
     );
     this.discussion = new ThreadStore({
       spaceId: bootstrap.space,
@@ -1416,8 +1420,10 @@ export class Live implements PageBinding {
           }
           if (!this.#owns(open) || this.#error !== stopped) return false;
           // #block retired the old writer. Its existing lock/staging owner keeps
-          // exact pending envelopes; replacement itself submits nothing.
-          this.#writer = this.#startWriter(this.#writer.key);
+          // exact pending envelopes; the replacement finishes what this page left and submits
+          // nothing new.
+          const { key, unfinished } = this.#writer;
+          this.#writer = this.#startWriter(key, async () => unfinished || this.#retryLeft());
           this.#error = null;
           this.#publish();
           this.#observe();
@@ -1999,14 +2005,18 @@ export class Live implements PageBinding {
     }
     throw new Error('Page connection unavailable');
   }
+  #retryLeft() {
+    return retryLeft(this.bootstrap.space, this.page.pageId, this.registration.deviceId);
+  }
   /** A lost connection stays `#current` while the page asks Remote why it ended, so a write waits
    * for the next one instead of taking the lost one for it (#7613). */
-  #startWriter(key: string) {
+  #startWriter(key: string, finishes: () => Promise<boolean>) {
     return new Writer(
       key,
       () => this.#current,
       undefined,
       (lost) => this.#reopened(lost).catch(() => this.#current),
+      finishes,
     );
   }
   /** The admitted page shows the saved source, so the editor's base moves with it. A merged save

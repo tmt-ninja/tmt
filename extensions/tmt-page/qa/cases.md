@@ -1967,6 +1967,26 @@ IDs are never reused. A removed case leaves a gap.
   `e2e/ask-again.spec.ts`.
 - **Origin:** #9785
 
+### QA-435 Ask again after the connection broke while the request was stored
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Get an answer that says "Not delivered", as in QA-432.
+  2. Press "Ask again" and break the connection about 100 ms later, while the page stores the request. Keep it
+     broken for 4 seconds, then connect again.
+  3. Wait until the page is connected. Do not reload. Press "Ask again".
+  4. Repeat from step 1, but reload the page after step 2.
+- **Expected:** The line says "Delivery unconfirmed" and has a working "Ask again", in step 3 without a reload
+  and in step 4 after it. No agent hears of the answer before the press. After the press the agent has it
+  exactly once, the line is gone, and it stays so after another reload.
+- **Reproduce:** On a version without the fix, "Delivery unconfirmed" stays without a button. After a reload each
+  press says "The message could not be prepared, so nothing was sent."
+- **Verify:** 10 rounds out of 10 for each of the two.
+- **Automated by:** the tests with #9795 in `acceptance/discussion.spec.ts` and
+  `test/writer-compact-conflict.test.ts`.
+- **Origin:** #9795
+
 ### QA-405 A message that arrived is not listed as unconfirmed
 
 - **Kind:** functional

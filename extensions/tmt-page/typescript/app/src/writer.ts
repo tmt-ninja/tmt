@@ -89,6 +89,11 @@ export class Writer {
   #release!: () => void;
   #leader = false;
   #closed = false;
+  /** A write of this page is sealed and not known to be stored. */
+  #unfinished = false;
+  get unfinished() {
+    return this.#unfinished;
+  }
   #tasks = Promise.resolve();
   #working = new Map<string, Promise<void>>();
   /** A tab that asked is answered from here when its answer was lost and it asks again. */
@@ -120,6 +125,8 @@ export class Writer {
     private readonly record: WriterRecords = durableRecord,
     /** The connection after `lost`: it can take a moment until the page has one. */
     private readonly after: (lost: Connection) => Promise<Connection> = connection,
+    /** Whether a write that was left unfinished is finished at once, not by the next write. */
+    private readonly finishes: () => Promise<boolean> = async () => false,
   ) {
     this.#channel = new BroadcastChannel(key);
     this.#channel.onmessage = (event) => {
@@ -187,6 +194,7 @@ export class Writer {
       .request(key, { signal: this.#controller.signal }, async () => {
         if (this.#closed) return;
         this.#leader = true;
+        this.#tasks = this.#tasks.then(() => this.#finishInterrupted()).catch(() => {});
         await lifetime;
         await this.#tasks; // No second leader until outstanding durable work has settled.
         this.#leader = false;
@@ -249,6 +257,18 @@ export class Writer {
       if (ok) pending.resolve({ seq });
       else pending.reject(notAccepted(refused, conflict));
     }
+  }
+  /** Finishes a write that an earlier connection or page left: what waits for it, such as asking
+   * an agent again, may have nothing else to write (#9795). A failure leaves the exact bytes. */
+  async #finishInterrupted() {
+    if (!(await this.record<SavedWriter>(this.key))?.pending || !(await this.finishes())) return;
+    this.#unfinished = true;
+    await this.#surviving(async (c) => {
+      await c.ready;
+      requireValue(!this.#closed);
+      await this.#settled(c);
+    });
+    this.#unfinished = false;
   }
   /** The saved writer state with any interrupted append finished first: exact stored bytes are
    * retried, never resealed. */
@@ -366,6 +386,7 @@ export class Writer {
     await c.ready;
     requireValue(!this.#closed);
     const state = await this.#settled(c, id);
+    this.#unfinished = false;
     if (state.completed.includes(id)) return null;
     const entry = await c.run(async () => {
       // Own records are immutable and this leader orders every append of the stream, so a write
@@ -395,8 +416,10 @@ export class Writer {
     });
     state.pending = { id, entry };
     await this.record(this.key, state);
+    this.#unfinished = true;
     requireValue(!this.#closed);
     await this.#append(c, state, entry);
+    this.#unfinished = false;
     state.pending = null;
     state.completed.push(id);
     state.completed = state.completed.slice(-64);
