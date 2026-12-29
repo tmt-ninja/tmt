@@ -1416,7 +1416,7 @@ export class Live implements PageBinding {
           }
           if (!this.#owns(open) || this.#error !== stopped) return false;
           // #block retired the old writer. Its existing lock/staging owner keeps
-          // exact pending envelopes; replacement itself submits nothing.
+          // exact pending envelopes; the replacement finishes those and submits nothing new.
           this.#writer = this.#startWriter(this.#writer.key);
           this.#error = null;
           this.#publish();

@@ -36,13 +36,15 @@ class Channel {
 }
 afterEach(() => vi.unstubAllGlobals());
 
-function leader(options: { refuse?: () => Error } = {}) {
+function leader(
+  options: { refuse?: () => Error; saved?: ReturnType<typeof saved>; lands?: boolean } = {},
+) {
   vi.stubGlobal('BroadcastChannel', Channel);
   vi.stubGlobal('navigator', {
     locks: { request: (_key: string, _options: unknown, fn: () => unknown) => fn() },
   });
   const appended: { seq: string }[] = [];
-  let conflict = true;
+  let conflict = !options.lands;
   const refusal = options.refuse ?? (() => new OwnCheckpointRefused());
   const connection = {
     ready: Promise.resolve(),
@@ -78,6 +80,7 @@ function leader(options: { refuse?: () => Error } = {}) {
     },
   };
   const records = memoryRecords();
+  if (options.saved) void records(stream, options.saved);
   const writer = new Writer(stream, async () => connection as unknown as Connection, records);
   return { writer, records, appended };
 }
@@ -100,6 +103,8 @@ it('drops a checkpoint the serve refused with CONFLICT, reports it not combined,
   }
 });
 
+/** A new writer has looked for an unfinished write by then. */
+const opened = () => new Promise((resolve) => setTimeout(resolve));
 const saved = (kind: 'checkpoint' | 'update') => ({
   pending: {
     id: '00000000-0000-4000-8000-0000000000a1',
@@ -111,6 +116,7 @@ const saved = (kind: 'checkpoint' | 'update') => ({
 it('drops a checkpoint saved before the fix when its replay is refused, and seals the write that found it', async () => {
   const { writer, records, appended } = leader();
   try {
+    await opened();
     await records(stream, saved('checkpoint'));
     await writer.submit(new Uint8Array([9]));
     // The replay was refused once and not offered again; the write landed at head + 1.
@@ -125,6 +131,7 @@ it('never drops a saved update, whatever the refusal says', async () => {
   for (const refuse of [() => new Error('CONFLICT'), () => new OwnCheckpointRefused()]) {
     const { writer, records, appended } = leader({ refuse });
     try {
+      await opened();
       await records(stream, saved('update'));
       await expect(writer.submit(new Uint8Array([9]))).rejects.toThrow();
       // Only the replay was offered; the saved update is still there for the next try.
@@ -135,5 +142,41 @@ it('never drops a saved update, whatever the refusal says', async () => {
     } finally {
       writer.close();
     }
+  }
+});
+
+it('finishes a write that an earlier page left, without another write (#9795)', async () => {
+  const { writer, records, appended } = leader({
+    saved: saved('update'),
+    refuse: () => new Error('lost'),
+  });
+  try {
+    await opened();
+    // The line broke again: the exact bytes stay.
+    expect(appended.map((entry) => entry.seq)).toEqual(['12']);
+    expect((await records<{ pending: unknown }>(stream))?.pending).not.toBeNull();
+  } finally {
+    writer.close();
+  }
+  const next = leader({ saved: saved('update'), lands: true });
+  try {
+    await opened();
+    expect(next.appended).toEqual([saved('update').pending.entry]);
+    expect(await next.records(stream)).toEqual({
+      pending: null,
+      completed: [saved('update').pending.id],
+    });
+  } finally {
+    next.writer.close();
+  }
+});
+
+it('sends nothing at the start when no write was left (#9795)', async () => {
+  const { writer, appended } = leader();
+  try {
+    await opened();
+    expect(appended).toEqual([]);
+  } finally {
+    writer.close();
   }
 });

@@ -1759,13 +1759,23 @@ async function untoldAnswer(world: AcceptanceWorld) {
   let stored = false;
   let held = 0;
   let down = false;
+  let loses = false;
   const lines: WebSocketRoute[] = [];
+  const breakLines = () => {
+    down = true;
+    for (const ws of lines) void ws.close({ code: 1001 }).catch(() => {});
+  };
   await reader.context.routeWebSocket(/\/sync/, (ws) => {
     if (down) return void ws.close({ code: 1001 });
     lines.push(ws);
     const server = ws.connectToServer();
     ws.onMessage((message) => {
       const type = (JSON.parse(String(message)) as { type: string }).type;
+      if (loses && type === 'append') {
+        loses = false;
+        breakLines();
+        return;
+      }
       if (armed && stored && type === 'append') {
         held++;
         return;
@@ -1862,6 +1872,9 @@ async function untoldAnswer(world: AcceptanceWorld) {
       release();
     },
     mend: () => (down = false),
+    /** The next record that the page stores is lost with the line, which stays broken. */
+    loseRecord: () => (loses = true),
+    broken: () => down,
   };
 }
 
@@ -1931,6 +1944,36 @@ test('Ask again says that nothing was sent when the line stays broken, and moves
     await expect(notice).toHaveCount(0);
   });
 });
+
+for (const reload of [false, true])
+  test(`an agent whose request was lost with the line is asked again once, ${reload ? 'after a reload' : 'without a reload'} (#9795)`, async () => {
+    await withWorld(async (world) => {
+      const { page, line, notice, told, again, heard, loseRecord, broken, mend } =
+        await untoldAnswer(world);
+      loseRecord();
+      await again.click();
+      await expect.poll(broken).toBe(true);
+      await expect(notice).toContainText(text.askUnconfirmed);
+      // Long enough that the page gives up the line, and opens a new one later.
+      await page.waitForTimeout(4000);
+      mend();
+      if (reload) {
+        page.on('dialog', (dialog) => void dialog.accept());
+        await page.reload();
+      }
+      await expect(notice).toContainText(text.askUnconfirmed, { timeout: 30_000 });
+      await expect(again).toBeEnabled({ timeout: 30_000 });
+      // The request is stored now, and no agent hears of it before the person asks.
+      expect(told()).toHaveLength(0);
+      await again.click();
+      await heard();
+      await expect(notice).toHaveCount(0);
+      await expect(line).toHaveAttribute('data-state', 'answered');
+      await page.reload();
+      await expect(line).toHaveAttribute('data-state', 'answered', { timeout: 20_000 });
+      expect(told()).toHaveLength(1);
+    });
+  });
 
 for (const arrived of [false, true])
   test(`an answer whose delivery nobody could confirm is asked again once, ${arrived ? 'though it had arrived' : 'as it never arrived'} (#9404)`, async () => {
