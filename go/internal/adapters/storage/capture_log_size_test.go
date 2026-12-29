@@ -15,7 +15,7 @@ import (
 // One fixture write adds logWrite bytes of data, and less than twice that to
 // the log. logBound is the limit plus one such write.
 const (
-	logWrite = 64 * 1024
+	logWrite = 128 * 1024
 	logBound = walLimit + 2*logWrite
 )
 
