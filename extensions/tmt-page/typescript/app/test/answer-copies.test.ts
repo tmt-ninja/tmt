@@ -53,7 +53,7 @@ it('stored answers that go to an agent keep the warning until the Send ends (#93
   const { store } = memory();
   const copies = new AnswerCopies();
   await copies.keep(store, [answer('a', 'Yes')], true);
-  copies.confirmed(store, 'a', 'Yes');
+  copies.confirmed(store, 'a');
   expect(warns()).toBe(true);
   copies.ended(store);
   expect(warns()).toBe(false);
@@ -79,9 +79,9 @@ it('a retry keeps one copy of the newest text, and only its confirmation removes
   expect(held.size).toBe(1);
   await copies.keep(store, [answer('a', 'No')]);
   expect([...held.values()]).toEqual(['No']);
-  copies.confirmed(store, 'a', 'Yes');
+  copies.arrived(store, 'a', 'Yes');
   expect([...held.values()]).toEqual(['No']);
-  copies.confirmed(store, 'a', 'No');
+  copies.arrived(store, 'a', 'No');
   expect(held.size).toBe(0);
 });
 
@@ -110,4 +110,26 @@ it('an answer is written under the ID that its copy names, and a retry keeps it 
   await copies.keep(store, [{ ...answer('a', 'No'), message: 'files' }]);
   expect(copies.message('a')).toBe('files');
   expect([...held]).toEqual([['unconfirmed:comment:files', 'No']]);
+});
+
+it('an answer that arrived although its Send failed keeps its ID for the retry (#9798)', async () => {
+  const { store, held } = memory();
+  const copies = new AnswerCopies();
+  await copies.keep(store, [answer('a', 'Yes')]);
+  copies.arrived(store, 'a', 'Yes');
+  copies.ended(store);
+  expect(held.size).toBe(0);
+  await copies.keep(store, [answer('a', 'Yes')]);
+  // The page shows the answer all the time, also between the copy and the write.
+  copies.arrived(store, 'a', 'Yes');
+  expect(copies.message('a')).toBe('copy-1');
+  // Other words are another answer, also where no copy of them can be stored.
+  await copies.keep(memory(true).store, [answer('a', 'Perhaps')]);
+  expect(copies.message('a')).toBeUndefined();
+  await copies.keep(store, [answer('a', 'No')]);
+  expect(copies.message('a')).toBe('copy-2');
+  copies.confirmed(store, 'a');
+  expect(copies.message('a')).toBeUndefined();
+  await copies.keep(store, [answer('a', 'No')]);
+  expect(copies.message('a')).toBe('copy-3');
 });

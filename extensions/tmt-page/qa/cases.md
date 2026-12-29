@@ -2069,3 +2069,21 @@ IDs are never reused. A removed case leaves a gap.
 - **Automated by:** the tests with #7613 in `acceptance/agent-attachments.spec.ts`,
   `test/attachment-draft.test.ts` and `test/writer-lost-receipt.test.ts`.
 - **Origin:** #7613
+
+### QA-434 Retry of an answer whose confirmation was lost
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. On a page with a question for an agent, write an answer and press Send answer. Let the first write reach
+     the serve, drop every reply without closing the connection, and refuse new connections for 18 seconds.
+  2. Wait until the page is connected and shows the answer, with "Could not confirm this answer". Press Retry
+     once.
+  3. Do steps 1 and 2 with a Chat message.
+- **Expected:** After Retry `tmt page threads PAGE --json` has the answer once, the agent has it once, and the
+  question is answered. The same holds for the Chat message, and after a reload.
+- **Reproduce:** On a version without the fix the answer is stored twice after Retry.
+- **Verify:** 10 rounds out of 10 of steps 1 and 2.
+- **Automated by:** the test with #9798 in `acceptance/agent-attachments.spec.ts` and
+  `test/answer-copies.test.ts`.
+- **Origin:** #9798

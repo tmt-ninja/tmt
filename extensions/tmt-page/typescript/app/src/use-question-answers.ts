@@ -466,7 +466,7 @@ export function useQuestionAnswers({
   // A write whose confirmation was lost can still arrive: its answer needs no copy any more.
   useEffect(() => {
     for (const { question, answer } of rows)
-      if (answer) copies.confirmed(copyStore.current, question.id, answer.body);
+      if (answer) copies.arrived(copyStore.current, question.id, answer.body);
   });
   const pending = rows.filter(
     (row) => row.eligible && scopeMembers.some((question) => question.id === row.question.id),

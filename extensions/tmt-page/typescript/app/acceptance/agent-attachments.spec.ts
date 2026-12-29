@@ -258,6 +258,72 @@ test('one Send records an answer with its file once, the line lost as the file b
   });
 });
 
+/** Goes silent at the first write after `arm`, which the serve has: no reply comes, and no new line
+ * stands for `seconds`. */
+async function silent(context: BrowserContext, seconds: number) {
+  let armed = false;
+  let back = 0;
+  await context.routeWebSocket(/\/sync/, (tab) => {
+    if (Date.now() < back) return void tab.close({ code: 1011 });
+    const server = tab.connectToServer();
+    let quiet = false;
+    tab.onMessage((message) => {
+      if (quiet) return;
+      if (armed && CUTS['as the message is recorded'](JSON.parse(String(message)))) {
+        armed = false;
+        quiet = true;
+        back = Date.now() + seconds * 1000;
+      }
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      if (!quiet) tab.send(message);
+    });
+    tab.onClose((code, reason) => void server.close({ code, reason }));
+    server.onClose((code, reason) => void tab.close({ code, reason }));
+  });
+  return { arm: () => void (armed = true), cut: () => back > 0 };
+}
+
+test('Retry of an answer whose line went silent stores it once and tells the agent once (#9798)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const agent = await world.startAgent('silent-agent');
+    const author = await pairBrowser(world, 'silent-author', { talk: true });
+    const line = await silent(author.context, 18);
+    const question = '10000000-0000-4000-8000-000000007613';
+    const created = createPage(
+      world,
+      'Silent answer',
+      `<h1>Silent answer</h1><tmt-question data-id="${question}" data-kind="short"><p data-question>Which file?</p></tmt-question>`,
+      agent.pane,
+      [{ id: question, agent: agent.id }],
+    );
+    const stored = () =>
+      (
+        JSON.parse(run(world, world.binaries.colab, ['threads', created.pageId, '--json'])) as {
+          threads: { comments: unknown[] }[];
+        }
+      ).threads.flatMap((thread) => thread.comments).length;
+    const page = await openPage(door, author, created);
+    const group = page.locator('[data-question-group]');
+    await group.getByLabel('Your answer', { exact: true }).fill('Only words');
+    line.arm();
+    await group.getByRole('button', { name: /^Send answer/ }).click();
+    const retry = group.getByRole('button', { name: 'Retry', exact: true });
+    await expect(retry).toBeEnabled({ timeout: 60_000 });
+    expect(line.cut()).toBe(true);
+    // The page is connected again and shows the answer that the serve had all along.
+    await expect(group.getByText('Only words').first()).toBeVisible({ timeout: 45_000 });
+    await until(() => stored() === 1, 'the answer is stored');
+    await retry.click();
+    await until(() => agent.received().length === 1, 'the answer reached the agent', 30_000);
+    await expect(group.locator('.question-line')).toHaveAttribute('data-state', 'answered');
+    expect(stored()).toBe(1);
+    expect(agent.received()).toHaveLength(1);
+  });
+});
+
 /** A real DragEvent / ClipboardEvent carrying one File, as the browser delivers a drop or a paste. */
 async function give(
   target: Locator,
