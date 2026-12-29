@@ -70,10 +70,11 @@
         "matrix": {
           "no": [
             1,
-            2
+            2,
+            3,
+            4
           ],
           "slow": [
-            1440,
             390
           ]
         }
@@ -143,12 +144,13 @@
         {
           "name": "Type, reload and compare",
           "working-directory": "typescript",
-          "run": "env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --max-failures=0 --reporter=list --output \"$RUNNER_TEMP/colab-acceptance-private/traces\" acceptance/discussion.spec.ts --repeat-each=5 --retries=0 --grep QA432",
+          "run": "env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --max-failures=0 --reporter=list --output \"$RUNNER_TEMP/colab-acceptance-private/traces\" acceptance/discussion.spec.ts --repeat-each=5 --retries=0 --grep \"QA432 full break true\"",
           "env": {
             "ROUNDS": "40",
             "COLAB_DISCUSSION_CAPTURE_DIR": "${{ runner.temp }}/evidence/captures",
             "QA_WIDTH": "${{ matrix.slow }}",
-            "QA_THEME": "${{ matrix.no }}"
+            "QA_THEME": "1",
+            "QA_ORDER": "${{ matrix.no }}"
           }
         },
         {

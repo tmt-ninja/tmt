@@ -1759,12 +1759,28 @@ async function untoldAnswer(world: AcceptanceWorld) {
   let held = 0;
   let down = false;
   const lines: WebSocketRoute[] = [];
+  const order=Number(process.env.QA_ORDER);
+  const clock=Date.now();
+  const report=(...args:unknown[])=>console.log('QA432 event',test.info().repeatEachIndex,Date.now()-clock,...args);
+  await reader.context.addInitScript(()=>{
+    const Original=window.WebSocket;
+    (window as any).qaEvents=[];
+    window.WebSocket=class extends Original {
+      constructor(url:string|URL,protocols?:string|string[]){
+        super(url,protocols);
+        if(!String(url).includes('/sync'))return;
+        this.addEventListener('close',()=>{(window as any).qaEvents.push(['closed',Date.now()])});
+        this.addEventListener('open',()=>{(window as any).qaEvents.push(['opened',Date.now()])});
+      }
+    };
+  });
   await reader.context.routeWebSocket(/\/sync/, (ws) => {
     if (down) return void ws.close({ code: 1001 });
     lines.push(ws);
     const server = ws.connectToServer();
     ws.onMessage((message) => {
       const type = (JSON.parse(String(message)) as { type: string }).type;
+      if(type==='append')report('sync append',armed,stored,down);
       if (armed && stored && type === 'append') {
         held++;
         return;
@@ -1840,10 +1856,14 @@ async function untoldAnswer(world: AcceptanceWorld) {
     /** Presses Ask again, and breaks the page's line to its machine while the press reads the
      * agents: before anything of it can be sent. The line comes back at once unless `mends` is off. */
     async pressAndBreak(mends = true) {
+      await page.evaluate(()=>{(window as any).qaEvents=[]});
+      page.on('response',r=>{if(r.url().endsWith('/append'))report('append reply',r.status())});
+      report('press',order,Date.now());
       let release = () => {};
       const broken = new Promise<void>((resolve) => (release = resolve));
       let reading = false;
       await page.route(/\/append$/, async (route) => {
+        report('append held',route.request().method());
         reading = true;
         await broken;
         await route.continue();
@@ -1851,7 +1871,17 @@ async function untoldAnswer(world: AcceptanceWorld) {
       await again.click();
       await expect.poll(() => reading).toBe(true);
       down = !mends;
+      report('cut',Date.now());
+      if(order===4){
+        release();
+        await page.waitForResponse(r=>r.url().endsWith('/append'),{timeout:5000}).catch(()=>report('response absent'));
+      }
       await Promise.all(lines.map((ws) => ws.close({ code: 1001 }).catch(() => {})));
+      if(order===2 || order===3){
+        await page.waitForFunction(()=>(window as any).qaEvents.some(([event]:string[])=>event==='closed'),null,{timeout:5000});
+        if(order===3)await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+      }
+      report('release',Date.now());
       release();
     },
     mend: () => (down = false),
@@ -2309,11 +2339,31 @@ for(const long of [false,true])test('QA432 full break '+long,async()=>{
  await pressAndBreak(!long);
  if(long){
  const start=Date.now();
+ const evidence=async(stage:string)=>{
+   const ui=await page.evaluate(()=>({
+    events:(window as any).qaEvents,
+    content:document.querySelector('[data-question-group]')?.textContent?.slice(0,350),
+    state:document.querySelector('.question-line')?.getAttribute('data-state'),
+    buttons:Array.from(document.querySelectorAll('[data-testid="recipient-failure"] button')).map(b=>[b.getAttribute('aria-label'),b.getAttribute('aria-busy'),b.hasAttribute('disabled')])
+   }));
+   console.log('QA432 observed',test.info().repeatEachIndex,stage,Date.now()-start,JSON.stringify(ui),told().length);
+ };
+ world.onFailure(async()=>{await evidence('failed');await page.screenshot({path:dir+'/failed-'+test.info().repeatEachIndex+'.png'})});
+ await evidence('initial');
  const reason=notice.getByRole('alert');
- await expect(reason).toHaveText('Not sent. Ask again.',{timeout:14000});
+ await expect(reason).toHaveText('Not sent. Ask again.',{timeout:14000}).catch(async e=>{
+ await evidence('14s');
+ await page.screenshot({path:dir+'/14s-'+test.info().repeatEachIndex+'.png'});
+ await page.waitForTimeout(Math.max(0,15000-(Date.now()-start)));
+ mend();
+ await page.waitForTimeout(5000);
+ await evidence('reconnected');
+ throw e;
+ });
  const appeared=Date.now()-start;
  await page.waitForTimeout(Math.max(0,15000-(Date.now()-start)));
  expect(told()).toHaveLength(0);
+ await evidence('offline');
  const offline=await pos();
  mend();
  await expect(again).toBeEnabled({timeout:30000});
