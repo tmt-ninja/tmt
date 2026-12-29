@@ -994,6 +994,351 @@ describe('browser slot', () => {
     });
   });
 
+  describe('beside a browser of another program (#9793)', () => {
+    /** Stand-ins, never a real browser. Node, because macOS hides a system binary's environment. */
+    const CHROME = 'ms-playwright/chromium-1/chrome-linux/chrome';
+    const oneLine = (code: string) => code.trim().replace(/\s+/g, ' ');
+    /** Says its helper's pid. Neither outlives a broken test by more than a minute. */
+    const BROWSER = oneLine(`
+      const helper = require('node:child_process').spawn(process.execPath,
+        ['-e', 'setTimeout(() => {}, 60_000)', '--', '--type=renderer'],
+        { argv0: process.argv0, stdio: 'ignore' });
+      helper.once('spawn', () => console.log(helper.pid));
+      setTimeout(() => {}, 60_000);`);
+    /**
+     * Starts one browser in a group of its own for each message, which holds more environment, or
+     * the system's `sleep` under the name `sleeper`. Sends a pid only once its whole line is there.
+     * What it starts is no argument: a command line that names a browser is taken for one.
+     */
+    const PROGRAM = oneLine(`
+      const { STAND_IN: argv0, STAND_IN_CODE: code, ...env } = process.env;
+      const { spawn } = require('node:child_process');
+      process.on('message', ({ extra, sleeper }) => {
+        const options = { detached: true, env: { ...env, ...extra } };
+        if (sleeper) {
+          const child = spawn('/bin/sleep', ['60'], { ...options, argv0: sleeper, stdio: 'ignore' });
+          child.once('spawn', () => process.send([child.pid]));
+          return;
+        }
+        const stdio = ['ignore', 'pipe', 'ignore'];
+        const child = spawn(process.execPath, ['-e', code], { ...options, argv0, stdio });
+        let helper = '';
+        child.stdout.on('data', (chunk) => {
+          helper += chunk;
+          if (helper.endsWith('\\n')) process.send([child.pid, Number(helper)]);
+        });
+      });
+      process.on('disconnect', () => process.exit());`);
+
+    const HOLD = ['sh', '-c', 'echo started; cat >/dev/null; exit "$1"', 'held'];
+    const chrome = () => path.join(root, CHROME);
+    const holder = () => path.join(root, 'state', 'holder.json');
+    const token = () => JSON.parse(readFileSync(holder(), 'utf8')).token as string;
+    /** An ended process gives its pid back, so the cleanup must not kill it again. */
+    const forget = (pids: number[]) => {
+      strays = strays.filter((pid) => !pids.includes(pid));
+    };
+    const kill = (pids: number[]) => {
+      pids.forEach((pid) => process.kill(pid, 'SIGKILL'));
+      forget(pids);
+    };
+
+    /** Another program, which runs below this test and not below the slot. */
+    async function program() {
+      const child = spawn(process.execPath, ['-e', PROGRAM], {
+        argv0: path.join(root, 'another-program'),
+        cwd: root,
+        env: { ...env, STAND_IN: chrome(), STAND_IN_CODE: BROWSER },
+        stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      });
+      await once(child, 'spawn');
+      strays.push(child.pid!);
+      /** The pids of a new browser and of its helper. */
+      const browser = async (extra: NodeJS.ProcessEnv = {}, sleeper?: string) => {
+        child.send({ extra, sleeper });
+        const [pids] = (await once(child, 'message')) as [number[]];
+        strays.push(...pids);
+        return pids;
+      };
+      return { pid: child.pid!, child, browser };
+    }
+
+    /**
+     * This test's processes and all that stand above them, as the real `ps` lists them; `edit` is
+     * awk that changes one thing in that list. The host's own browsers stay out of it.
+     */
+    const listing = (edit = '') =>
+      executable(
+        'ps',
+        `ps "$@" | awk -v own="${root}/" -v self="$PPID" '
+  { row[$1] = $0; up[$1] = $2 }
+  index($0, own) || $1 == self { mine[$1] }
+  END { for (pid in mine) for (at = pid; at in row && !(at in shown); at = up[at]) { shown[at]; print row[at] } }
+' | awk '${edit} { print }'`
+      );
+    beforeEach(() => listing());
+
+    /** The processes that the slot names after `title`, up to its next message. */
+    const named = (run: Run, title: string) =>
+      [
+        ...(run.out().split(title)[1] ?? '')
+          .split('\nbrowser-slot: ')[0]
+          .matchAll(/^ {2}pid (\d+):/gm),
+      ]
+        .map(([, pid]) => Number(pid))
+        .sort((a, b) => a - b);
+    const LEFT = 'LEFTOVER PROCESSES';
+    const FOREIGN = "another program's browser";
+    const sorted = (...pids: number[]) => pids.sort((a, b) => a - b);
+
+    it('names it with its live parent, and keeps the exit code of the run', async () => {
+      const run = slot('a', [...HOLD, '7']);
+      await run.saw('started');
+      const secret = token();
+      const other = await program();
+      const pids = await other.browser({ PRIVATE_VALUE: 'not-for-the-log' });
+      expect(await finish(run), run.out()).toBe(7);
+      expect(run.out()).not.toContain(LEFT);
+      expect(named(run, FOREIGN)).toEqual(sorted(...pids));
+      expect(
+        run.out().match(new RegExp(`below pid ${other.pid}: ${root}/another-program`, 'g'))
+      ).toHaveLength(2);
+      for (const hidden of [secret, 'not-for-the-log']) expect(run.out()).not.toContain(hidden);
+      expect(run.out()).toContain('failed (7); start load');
+      expect(existsSync(holder())).toBe(false);
+      // No run starts beside a browser, but not for the record of the last run.
+      const beside = slot('b', ['true']);
+      expect(await beside.exit).toBe(3);
+      expect(beside.out()).toContain('another browser is running');
+      expect(beside.out()).not.toContain('still running after the last run');
+      kill(pids);
+      const next = slot('c', ['true']);
+      expect(await next.exit, next.out()).toBe(0);
+    });
+
+    it('names a bounded number of them, browsers before their helpers', async () => {
+      const run = slot('a', [...HOLD, '0']);
+      await run.saw('started');
+      const other = await program();
+      const browsers = [];
+      for (let n = 0; n < 6; n++) browsers.push(await other.browser());
+      expect(await finish(run), run.out()).toBe(0);
+      const shown = named(run, FOREIGN);
+      expect(shown).toHaveLength(10);
+      expect(shown).toEqual(expect.arrayContaining(browsers.map(([browser]) => browser)));
+      expect(run.out()).toContain('\n  and 2 more\n');
+    });
+
+    it("takes one that carries the run's marker for a leftover, whatever its parent", async () => {
+      const run = slot('a', [...HOLD, '0']);
+      await run.saw('started');
+      const other = await program();
+      // Real marker lookup: only the environment tells these two apart.
+      const marked = await other.browser({ TMT_BROWSER_SLOT_RUN: token() });
+      const unmarked = await other.browser({ TMT_BROWSER_SLOT_RUN: `${token()}0`.slice(1) });
+      expect(await finish(run)).toBe(70);
+      expect(named(run, LEFT)).toEqual(sorted(...marked));
+      expect(named(run, FOREIGN)).toEqual(sorted(...unmarked));
+    });
+
+    it('takes one whose environment the system hides for a leftover', async () => {
+      const run = slot('a', [...HOLD, '0']);
+      await run.saw('started');
+      const other = await program();
+      // macOS hides the marker of a system binary; Linux shows it. The argument is no environment.
+      const name = path.join(root, 'chrome-headless-shell ARG=value');
+      const pids = await other.browser({ TMT_BROWSER_SLOT_RUN: token() }, name);
+      expect(await finish(run)).toBe(70);
+      expect(named(run, LEFT)).toEqual(pids);
+      expect(run.out()).not.toContain(FOREIGN);
+    });
+
+    describe('as the `ps` of macOS shows environments', () => {
+      const OTHER = '/Applications/Other.app/Other';
+      const MAIN = `/x/${CHROME} --user-data-dir=/x/profile`;
+      const HELPER = `/x/${CHROME} --type=renderer`;
+      const SHOWN = ' PATH=/bin HOME=/x';
+      const MARK = ' TMT_BROWSER_SLOT_RUN=token';
+      /** Asks the script itself, on any system, for what is left over and what is foreign. */
+      const ASK = `
+import importlib.util, json, os, re, sys
+spec = importlib.util.spec_from_file_location("slot", sys.argv[1])
+slot = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
+spec.loader.exec_module(slot)
+isdir = os.path.isdir
+os.path.isdir = lambda path: path != "/proc/self" and isdir(path)
+found, foreign = slot.leftovers({"token": "token", "group": 77, "worktree": sys.argv[2]})
+print(json.dumps([sorted(found), [int(re.match(r"  pid (\\d+):", line)[1]) for line in foreign]]))`;
+
+      /** `main` runs below another live program and `helper` below `main`; both name a browser. */
+      it.each<
+        [string, { main?: string; helper?: string; shown: (string | null)[] }, number[], number[]]
+      >([
+        ['both readable', { shown: [MAIN + SHOWN, HELPER + SHOWN] }, [], [20, 21]],
+        ['the marker on the helper', { shown: [MAIN + SHOWN, HELPER + SHOWN + MARK] }, [21], [20]],
+        ['the marker on the browser', { shown: [MAIN + MARK, HELPER + SHOWN] }, [20, 21], []],
+        ['the helper hidden', { shown: [MAIN + SHOWN, HELPER] }, [21], [20]],
+        ['the browser hidden', { shown: [MAIN, HELPER + SHOWN] }, [20, 21], []],
+        [
+          'both hidden, with arguments that look like an environment',
+          {
+            main: `${MAIN} ARG=value`,
+            helper: `${HELPER} A=b C=d`,
+            shown: [`${MAIN} ARG=value`, `${HELPER} A=b C=d`],
+          },
+          [20, 21],
+          [],
+        ],
+        [
+          'readable behind arguments that look like an environment',
+          { main: `${MAIN} ARG=value`, shown: [`${MAIN} ARG=value${SHOWN}`, HELPER + SHOWN] },
+          [],
+          [20, 21],
+        ],
+        [
+          'another command than before',
+          { shown: [MAIN + SHOWN, `/y${HELPER}${SHOWN}`] },
+          [21],
+          [20],
+        ],
+        [
+          'more arguments than before',
+          { shown: [MAIN + SHOWN, `${HELPER} --x${SHOWN}`] },
+          [21],
+          [20],
+        ],
+        ['a longer word than before', { shown: [MAIN + SHOWN, `${HELPER}X=1`] }, [21], [20]],
+        ['one that is gone', { shown: [MAIN + SHOWN, null] }, [21], [20]],
+        ['nothing', { shown: [null, null] }, [20, 21], []],
+      ])('%s', (_name, { main = MAIN, helper = HELPER, shown }, left, foreign) => {
+        const list = (name: string, lines: string[]) =>
+          writeFileSync(path.join(root, name), lines.map((line) => `${line}\n`).join(''));
+        list('plain', [
+          '    1     0     1 /sbin/launchd',
+          `   10     1    10 ${OTHER}`,
+          `   20    10    20 ${main}`,
+          `   21    20    20 ${helper}`,
+        ]);
+        list('shown', [
+          '    1 /sbin/launchd',
+          `   10 ${OTHER}`,
+          ...shown.flatMap((line, at) => (line === null ? [] : [`   ${20 + at} ${line}`])),
+        ]);
+        mkdirSync(path.join(root, 'bin'));
+        executable(
+          'bin/ps',
+          `case "$1" in -axEww) cat "${root}/shown" ;; -axww) cat "${root}/plain" ;; *) exit 9 ;; esac`
+        );
+        const file = script.replace(/\.sh$/, '.py');
+        const { stdout, stderr } = spawnSync('python3', ['-I', '-c', ASK, file, root], {
+          env: {
+            ...env,
+            PATH: `${path.join(root, 'bin')}${path.delimiter}${process.env.PATH}`,
+            TMT_BROWSER_SLOT_PS: path.join(root, 'bin', 'ps'),
+          },
+          encoding: 'utf8',
+        });
+        expect(stderr).toBe('');
+        expect(JSON.parse(stdout)).toEqual([left, foreign]);
+      });
+    });
+
+    it('takes a browser that the run detached for a leftover', async () => {
+      const pid = await leak(process.execPath, [chrome(), '-e', 'setTimeout(() => {}, 60_000)']);
+      const blocked = held('next');
+      expect(await blocked.exit).toBe(3);
+      expect(blocked.out()).toContain('still running after the last run');
+      expect(blocked.out()).toContain(`pid ${pid}:`);
+    });
+
+    it('takes a browser without a marker below pid 1, and its helper, for leftovers', async () => {
+      const run = slot('a', [...HOLD, '0']);
+      await run.saw('started');
+      const other = await program();
+      const pids = await other.browser();
+      const gone = once(other.child, 'exit');
+      other.child.disconnect();
+      await gone;
+      forget([other.pid]);
+      expect(await finish(run)).toBe(70);
+      expect(named(run, LEFT)).toEqual(sorted(...pids));
+      expect(run.out()).not.toContain(FOREIGN);
+      const blocked = held('next');
+      expect(await blocked.exit).toBe(3);
+      expect(blocked.out()).toContain('still running after the last run');
+    });
+
+    it('counts only its own browser when a run leaves one behind beside another', async () => {
+      const START = `
+import subprocess, sys
+p = subprocess.Popen(sys.argv[2:], executable=sys.argv[1], start_new_session=True, stdin=-3, stdout=-3, stderr=-3)
+print(f"left {p.pid}\\nstarted", flush=True)
+sys.stdin.read()`;
+      const wait = 'setTimeout(() => {}, 60_000)';
+      const run = slot('a', ['python3', '-c', START, process.execPath, chrome(), '-e', wait]);
+      // Printed after the pid, so the pid is complete.
+      await run.saw('started');
+      const own = Number(/left (\d+)/.exec(run.out())?.[1]);
+      strays.push(own);
+      const other = await program();
+      const pids = await other.browser();
+      expect(await finish(run)).toBe(70);
+      expect(named(run, LEFT)).toEqual([own]);
+      expect(named(run, FOREIGN)).toEqual(sorted(...pids));
+      // The record stays for its own browser only.
+      const blocked = held('next');
+      expect(await blocked.exit).toBe(3);
+      expect(named(blocked, 'still running after the last run')).toEqual([own]);
+      kill([own, ...pids]);
+      const after = slot('after', ['true']);
+      expect(await after.exit, after.out()).toBe(0);
+    });
+
+    /** Each case changes one thing in a list that proves the browser foreign, as the first one shows. */
+    it.each<
+      [string, (at: Record<'browser' | 'parent' | 'slot' | 'group', number>) => string, number]
+    >([
+      ['nothing is changed', () => '', 0],
+      ['it is in the group of the run', (at) => `$1 == ${at.browser} { $3 = ${at.group} }`, 70],
+      [
+        'its parent is in the group of the run',
+        (at) => `$1 == ${at.parent} { $3 = ${at.group} }`,
+        70,
+      ],
+      ['its parent runs below the slot', (at) => `$1 == ${at.parent} { $2 = ${at.slot} }`, 70],
+      ['its parent is not in the list', (at) => `$1 == ${at.parent} { next }`, 70],
+      ['a process further up is not in the list', () => `$1 == ${process.pid} { next }`, 70],
+      ['its chain is a circle', (at) => `$1 == ${at.parent} { $2 = ${at.browser} }`, 70],
+      ['its chain ends at pid 0', (at) => `$1 == ${at.parent} { $2 = 0 }`, 70],
+      // An orphan can come to a process above the slot instead of pid 1.
+      ['its parent is above the slot', (at) => `$1 == ${at.browser} { $2 = ${process.pid} }`, 70],
+      [
+        'the browser at the top of its chain was detached',
+        (at) =>
+          `$1 == ${at.parent} { $2 = 99999999; print "99999999 1 99999999 ${root}/${CHROME}" }`,
+        70,
+      ],
+      // Listed, but gone before its environment was asked for.
+      [
+        'its environment cannot be read',
+        (at) => `$1 == ${at.browser} { $1 = 99999999 } $2 == ${at.browser} { $2 = 99999999 }`,
+        70,
+      ],
+    ])('decides by the whole chain: %s', async (_name, edit, code) => {
+      const run = slot('a', [...HOLD, '0']);
+      await run.saw('started');
+      const other = await program();
+      const [browser] = await other.browser();
+      const { pid: slotPid, group } = JSON.parse(readFileSync(holder(), 'utf8'));
+      listing(edit({ browser, parent: other.pid, slot: slotPid, group }));
+      expect(await finish(run), run.out()).toBe(code);
+      expect(run.out().includes(LEFT)).toBe(code === 70);
+      expect(run.out().includes(FOREIGN)).toBe(code === 0);
+      expect(existsSync(holder())).toBe(code === 70);
+    });
+  });
+
   it('keeps its place while another browser runs, and starts when that one has ended', async () => {
     env.TMT_BROWSER_SLOT_BROWSER_WAIT = '600';
     executable(
