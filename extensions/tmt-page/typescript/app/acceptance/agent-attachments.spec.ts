@@ -258,9 +258,9 @@ test('one Send records an answer with its file once, the line lost as the file b
   });
 });
 
-/** Goes silent at the first write after `arm`, which the serve has: no reply comes, and no new line
- * stands for `seconds`. */
-async function silent(context: BrowserContext, seconds: number) {
+/** Goes silent at the first write after `arm`, which the serve has when `stored`: no reply comes, and
+ * no new line stands for `seconds`. */
+async function silent(context: BrowserContext, seconds: number, stored = true) {
   let armed = false;
   let back = 0;
   await context.routeWebSocket(/\/sync/, (tab) => {
@@ -273,6 +273,7 @@ async function silent(context: BrowserContext, seconds: number) {
         armed = false;
         quiet = true;
         back = Date.now() + seconds * 1000;
+        if (!stored) return;
       }
       server.send(message);
     });
@@ -285,64 +286,115 @@ async function silent(context: BrowserContext, seconds: number) {
   return { arm: () => void (armed = true), cut: () => back > 0 };
 }
 
-for (const other of [false, true])
-  test(`Retry of an answer ${other ? 'with other words and its file' : 'as it was'} after a silent line reaches the agent once (#9798)`, async () => {
+for (const [kind, seconds, stored] of [
+  ['Chat message', 18, true],
+  ['Chat message', 60, true],
+  ['Chat message', 60, false],
+  ['answer', 18, true],
+  ['answer with a file', 60, true],
+  ['answer with a file', 60, false],
+] as const)
+  test(`one Send brings one ${kind} to the agent by itself, the line silent for ${seconds} s ${stored ? 'once' : 'before'} it is stored (#9800)`, async () => {
     await withWorld(async (world) => {
       const door = await startDoor(world, await freePort());
       const agent = await world.startAgent('silent-agent');
       const author = await pairBrowser(world, 'silent-author', { talk: true });
-      const line = await silent(author.context, 18);
+      const line = await silent(author.context, seconds, stored);
       const question = '10000000-0000-4000-8000-000000007613';
-      const created = createPage(
-        world,
-        'Silent answer',
-        `<h1>Silent answer</h1><tmt-question data-id="${question}" data-kind="short"><p data-question>Which file?</p></tmt-question>`,
-        agent.pane,
-        [{ id: question, agent: agent.id }],
-      );
-      const stored = () =>
-        (
-          JSON.parse(run(world, world.binaries.colab, ['threads', created.pageId, '--json'])) as {
-            threads: { comments: { body: string; attachments?: { name: string }[] }[] }[];
-          }
-        ).threads
-          .flatMap((thread) => thread.comments)
-          .map(({ body, attachments }) => [
-            /Only words|Other text/.exec(body)?.[0],
-            attachments?.map(({ name }) => name) ?? [],
-          ]);
-      const files = other ? ['one.txt'] : [];
+      const ask = kind !== 'Chat message';
+      const files = kind === 'answer with a file' ? ['one.txt'] : [];
+      const created = ask
+        ? createPage(
+            world,
+            'Silent answer',
+            `<h1>Silent answer</h1><tmt-question data-id="${question}" data-kind="short"><p data-question>Which file?</p></tmt-question>`,
+            agent.pane,
+            [{ id: question, agent: agent.id }],
+          )
+        : createPage(world, 'Silent text', '<h1>Silent text</h1>');
       const page = await openPage(door, author, created);
-      const group = page.locator('[data-question-group]');
-      await group.getByLabel('Your answer', { exact: true }).fill('Only words');
-      if (other)
-        await group
-          .getByTestId('attachment-input')
-          .setInputFiles([{ name: 'one.txt', mimeType: 'text/plain', buffer: Buffer.from('one') }]);
-      await expect(group.getByTestId('attachment-chip')).toHaveCount(other ? 1 : 0);
+      const panel = ask ? page.locator('[data-question-group]') : page.getByTestId('chat-panel');
+      if (ask) {
+        await panel.getByLabel('Your answer', { exact: true }).fill('Only words');
+        for (const name of files)
+          await panel
+            .getByTestId('attachment-input')
+            .setInputFiles([{ name, mimeType: 'text/plain', buffer: Buffer.from('one') }]);
+        await expect(panel.getByTestId('attachment-chip')).toHaveCount(files.length);
+      } else {
+        await composeChat(page, agent, 'Only words');
+        await expectAsks(panel, agent.name);
+      }
       line.arm();
-      await group.getByRole('button', { name: /^Send answer/ }).click();
-      const retry = group.getByRole('button', { name: 'Retry', exact: true });
-      await expect(retry).toBeEnabled({ timeout: 60_000 });
+      await panel.getByRole('button', { name: ask ? /^Send answer/ : /^Send$/ }).click();
+      await until(() => agent.received().length === 1, 'the words reached the agent', 100_000);
       expect(line.cut()).toBe(true);
-      // The page is connected again and shows, in the discussion, the answer that the serve had all along.
-      await expect(page.getByTestId('comment-entry').filter({ hasText: 'Only words' })).toHaveCount(
-        1,
-        {
-          timeout: 60_000,
-        },
-      );
-      expect(stored()).toEqual([['Only words', files]]);
-      if (other) {
-        await group.getByLabel('Your answer', { exact: true }).fill('Other text');
-        await group.getByRole('button', { name: /^Send answer/ }).click();
-      } else await retry.click();
-      await until(() => agent.received().length === 1, 'the answer reached the agent', 30_000);
-      await expect(group.locator('.question-line')).toHaveAttribute('data-state', 'answered');
-      expect(stored()).toEqual([['Only words', files], ...(other ? [['Other text', files]] : [])]);
+      if (ask)
+        await expect(panel.locator('.question-line')).toHaveAttribute('data-state', 'answered');
+      else {
+        await expect(panel.getByTestId('comment-entry')).toHaveCount(1);
+        await expect(panel.getByTestId('comment-echo')).toHaveCount(0);
+      }
+      const { threads } = JSON.parse(
+        run(world, world.binaries.colab, ['threads', created.pageId, '--json']),
+      ) as { threads: { comments: { attachments?: { name: string }[] }[] }[] };
+      expect(
+        threads
+          .flatMap((thread) => thread.comments)
+          .map(({ attachments }) => attachments?.map(({ name }) => name) ?? []),
+      ).toEqual([files]);
       expect(agent.received()).toHaveLength(1);
     });
   });
+
+test('Edit of a Chat message whose line went silent sends the other words with its file once (#9800)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const agent = await world.startAgent('silent-agent');
+    const author = await pairBrowser(world, 'silent-author', { talk: true });
+    const line = await silent(author.context, 60);
+    const created = createPage(world, 'Silent edit', '<h1>Silent edit</h1>');
+    const page = await openPage(door, author, created);
+    const panel = page.getByTestId('chat-panel');
+    await composeChat(page, agent, 'Only words');
+    await give(
+      panel.getByTestId('annotation-compose'),
+      'drop',
+      'one.txt',
+      'text/plain',
+      Buffer.from('one').toString('base64'),
+    );
+    await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
+    await expectAsks(panel, agent.name);
+    line.arm();
+    await panel.getByRole('button', { name: 'Send', exact: true }).click();
+    // The line is still away: nobody can tell yet that the page has the message.
+    await panel.getByRole('button', { name: 'Edit', exact: true }).click({ timeout: 60_000 });
+    expect(line.cut()).toBe(true);
+    await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
+    await expect(panel.getByTestId('comment-entry')).toHaveCount(1, { timeout: 60_000 });
+    await composeChat(page, agent, 'Other text');
+    await expectAsks(panel, agent.name);
+    await panel.getByRole('button', { name: 'Send', exact: true }).click();
+    await until(() => agent.received().length === 1, 'the other words reached the agent', 60_000);
+    const { threads } = JSON.parse(
+      run(world, world.binaries.colab, ['threads', created.pageId, '--json']),
+    ) as { threads: { comments: { body: string; attachments?: { name: string }[] }[] }[] };
+    expect(
+      threads
+        .flatMap((thread) => thread.comments)
+        .map(({ body, attachments }) => [
+          /Only words|Other text/.exec(body)?.[0],
+          attachments?.map(({ name }) => name),
+        ]),
+    ).toEqual([
+      ['Only words', ['one.txt']],
+      ['Other text', ['one.txt']],
+    ]);
+    expect(agent.received()).toHaveLength(1);
+    expect(JSON.stringify(agent.received())).toContain('Other text');
+  });
+});
 
 /** A real DragEvent / ClipboardEvent carrying one File, as the browser delivers a drop or a paste. */
 async function give(

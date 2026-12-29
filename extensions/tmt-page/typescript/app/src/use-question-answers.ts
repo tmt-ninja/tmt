@@ -504,6 +504,19 @@ export function useQuestionAnswers({
     setRetryPressed(undefined);
     if (sendable) void send(retryPressed);
   }, [retryPressed, agentsComing]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The page has the failed answers after all: only their confirmation was lost. The same send goes on
+  // from there, once: it stores nothing again, and its agents are asked. A draft beside them that
+  // nobody has sent holds it back, and Retry stays (#9800).
+  const wentOn = useRef(new Set<string>());
+  useEffect(() => {
+    if (!sendable || busy.current) return;
+    const found = pending.map(({ question, draft, body }) =>
+      draft.failed ? copies.unconfirmed(question.id, body) : undefined,
+    );
+    if (found.some((id) => id === undefined || wentOn.current.has(id))) return;
+    for (const id of found) wentOn.current.add(id!);
+    void send();
+  });
   async function send(ui: SendHooks = {}) {
     if (busy.current || !sendable) return;
     const answers: BatchAnswer[] = [];

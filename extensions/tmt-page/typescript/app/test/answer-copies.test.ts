@@ -123,6 +123,10 @@ it('an answer that arrived although its Send failed keeps its ID for the retry (
   // The page shows the answer all the time, also between the copy and the write.
   copies.arrived(store, 'a', 'Yes');
   expect(copies.message('a')).toBe('copy-1');
+  expect([copies.unconfirmed('a', 'Yes'), copies.unconfirmed('a', 'No')]).toEqual([
+    'copy-1',
+    undefined,
+  ]);
   // Other words are another answer, also where no copy of them can be stored.
   await copies.keep(memory(true).store, [answer('a', 'Perhaps')]);
   expect(copies.message('a')).toBeUndefined();

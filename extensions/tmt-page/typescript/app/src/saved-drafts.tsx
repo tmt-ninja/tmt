@@ -41,6 +41,14 @@ export function unconfirmedDrafts(
     });
 }
 
+/** Whether the page has the message that this copy is of. */
+export const messageArrived = (key: string, threads: readonly ThreadView[]) =>
+  threads.some(({ comments }) =>
+    comments.some(
+      ({ messageId, deviceAuthor }) => deviceAuthor && messageId === copiedMessage(key),
+    ),
+  );
+
 /**
  * The stored copies of messages that did arrive (#9419): the page has the very message, by its ID and
  * never by its words, so only its confirmation was lost. Such a copy is no unconfirmed message, and

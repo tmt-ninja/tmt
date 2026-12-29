@@ -63,6 +63,12 @@ export class AnswerCopies {
     return kept ? copiedMessage(kept.key) : this.#arrived.get(question)?.id;
   }
 
+  /** The ID of these very words, which the page shows although no Send confirmed them. */
+  unconfirmed(question: string, body: string | undefined) {
+    const arrived = this.#arrived.get(question);
+    return arrived?.body === body ? arrived?.id : undefined;
+  }
+
   /** The page shows the answer: its copy goes. Its Send may still fail, and a retry of it is the same
    * answer, so the ID stays until a Send confirms it (#9798). */
   arrived(store: PendingMessageStore | undefined, question: string, body: string) {

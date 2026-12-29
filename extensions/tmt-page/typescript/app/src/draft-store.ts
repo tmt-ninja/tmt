@@ -77,6 +77,8 @@ export interface PendingMessageStore {
   settle(key: string): void;
   /** A retry records the same copy again. */
   resume(key: string): void;
+  /** Whether the page has the copy's message after all: only its confirmation was lost. */
+  arrived?(key: string): boolean;
 }
 
 /**

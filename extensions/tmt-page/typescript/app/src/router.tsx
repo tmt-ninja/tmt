@@ -302,6 +302,7 @@ import {
   CHAT_DRAFT,
   SavedDrafts,
   arrivedCopies,
+  messageArrived,
   listedDrafts,
   unconfirmedDrafts,
 } from './saved-drafts.js';
@@ -3304,8 +3305,7 @@ function OpenPage({
   // Before the notice is read or drawn: a message that did arrive needs no copy any more (#9419).
   useLayoutEffect(() => {
     if (!draftsReady || discussionPending || !view.threads) return;
-    const threads = onWorkChat ? [...view.threads, ...onWorkChat.threads] : view.threads;
-    for (const key of arrivedCopies(drafts.current, threads)) discardDraft(key);
+    for (const key of arrivedCopies(drafts.current, discussionThreads)) discardDraft(key);
   });
   // While the discussion loads nobody can tell yet, so nothing is said that is taken back.
   const copiesRead = draftsReady && (!discussionPending || !!liveError);
@@ -3770,6 +3770,7 @@ function OpenPage({
   );
   const workChat = useWorkChat(transport, panel === 'chat' ? teamChat?.pageId : undefined);
   const onWorkChat = workChat?.state === 'ready' ? workChat : undefined;
+  const discussionThreads = [...(view.threads ?? []), ...(onWorkChat?.threads ?? [])];
   // The Work page whose Chat is shown: the one this page joined, or this page itself, as read.
   const shownWork = useMemo<WorkPageRef | undefined>(
     () =>
@@ -5708,7 +5709,10 @@ function OpenPage({
               ) : (
                 <PendingMessageContext
                   value={
-                    transport.drafts ? pendingMessageStore(transport.drafts, chatOf) : undefined
+                    transport.drafts && {
+                      ...pendingMessageStore(transport.drafts, chatOf),
+                      arrived: (key) => messageArrived(key, discussionThreads),
+                    }
                   }
                 >
                   <ReplyPageReferenceContext value={replyPageScope}>
