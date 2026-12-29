@@ -1,7 +1,8 @@
 {
   "$comment": [
-    "Pages pinned release cuts 52333437749, 52342251636 and 52464295292 (2026-12-28 to 2026-12-29 UTC), colab-acceptance-results-1 through -8/outcomes.json (#9733). For each spec, sum all result durations in milliseconds per run, take the median of the three totals, then round up to seconds, minimum 1. Default is the upper median of weights greater than one.",
-    "The pinned runs predate the additional live-ui case in #9783.",
+    "Sum result durations in milliseconds per spec per Pages pinned cut from colab-acceptance-results-1 through -8/outcomes.json. Take the median across matching runs, then round up to seconds, minimum 1.",
+    "For the four specs changed since 8e555b30a9, use only cuts with the current spec contents (#9807, 2026-12-29 UTC). agent-attachments and ask-again use 52607673898 and 52611061802. discussion also uses 52536217463 and 52567909439. owner-phone uses those four and 52518638712.",
+    "Other weights and the default (upper median of weights greater than one) come from 52333437749, 52342251636 and 52464295292 (#9733, 2026-12-28 to 2026-12-29 UTC), before the additional live-ui case in #9783.",
     "Setup, job overhead and model error are kept from the #7326 fit; setup there includes the per-shard build that colab-binaries now does once, so it overstates a shard's setup."
   ],
   "defaultSeconds": 38,
@@ -9,12 +10,12 @@
   "jobOverheadSeconds": 6,
   "modelErrorSeconds": 180,
   "files": {
-    "agent-attachments.spec.ts": 38,
+    "agent-attachments.spec.ts": 761,
     "agent-pages.spec.ts": 5,
     "agent-status.spec.ts": 16,
     "archived-topic.spec.ts": 32,
     "archived-topics.spec.ts": 7,
-    "ask-again.spec.ts": 46,
+    "ask-again.spec.ts": 76,
     "ask.spec.ts": 185,
     "attachments.spec.ts": 229,
     "block-draws.spec.ts": 46,
@@ -27,7 +28,7 @@
     "connection-readmit.spec.ts": 28,
     "connection-reconnect.spec.ts": 67,
     "design-point-and-fix.spec.ts": 67,
-    "discussion.spec.ts": 218,
+    "discussion.spec.ts": 294,
     "document-images.spec.ts": 40,
     "export.spec.ts": 18,
     "harness.spec.ts": 51,
@@ -47,7 +48,7 @@
     "one-command.spec.ts": 18,
     "open-launch.spec.ts": 9,
     "other-version.spec.ts": 20,
-    "owner-phone.spec.ts": 85,
+    "owner-phone.spec.ts": 141,
     "page-author.spec.ts": 38,
     "page-check.spec.ts": 6,
     "page-compact-own.spec.ts": 14,
