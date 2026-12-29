@@ -117,6 +117,36 @@ it('fails the write when the replacement loses the receipt too', async () => {
   expect(next.append).toHaveBeenCalledOnce();
 });
 
+// The page asks why its line ended before it opens the next one, and has only the lost one until then.
+it('waits for the connection after a lost line, and sends the same bytes there once (#7613)', async () => {
+  vi.stubGlobal('BroadcastChannel', Channel);
+  vi.stubGlobal('navigator', {
+    locks: { request: (_key: string, _options: unknown, fn: () => unknown) => fn() },
+  });
+  const before = { seq: 4n, hash: new Uint8Array(32) };
+  const lost: ReturnType<typeof connection> = connection(before, async () => {
+    lost.active = false;
+    throw new Error('Sync disconnected');
+  });
+  const next = connection(before, async () => {});
+  let current = lost;
+  const after = vi.fn(async () => {
+    current = next;
+    return next as unknown as Connection;
+  });
+  const writer = new Writer(
+    'own-stream',
+    async () => current as unknown as Connection,
+    memoryRecords(),
+    after,
+  );
+  await writer.submitOwnRecords(structuredClone(records));
+  writer.close();
+  expect(after).toHaveBeenCalledExactlyOnceWith(lost);
+  expect(next.append).toHaveBeenCalledOnce();
+  expect(next.append.mock.calls[0]).toEqual(lost.append.mock.calls[0]);
+});
+
 // Another page was created and then this one was edited: the page reopens on the new membership log
 // while this device's write is out (#8126).
 // Closing the connection wipes its keys, so a step caught halfway fails on whatever it reads next.

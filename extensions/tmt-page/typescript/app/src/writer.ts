@@ -118,6 +118,8 @@ export class Writer {
     readonly key: string,
     readonly connection: () => Promise<Connection>,
     private readonly record: WriterRecords = durableRecord,
+    /** The connection after `lost`: it can take a moment until the page has one. */
+    private readonly after: (lost: Connection) => Promise<Connection> = connection,
   ) {
     this.#channel = new BroadcastChannel(key);
     this.#channel.onmessage = (event) => {
@@ -348,7 +350,7 @@ export class Writer {
       return await step(c);
     } catch (error) {
       if (c.active || error instanceof OwnAppendRefused) throw error;
-      const replacement = await this.connection();
+      const replacement = await this.after(c);
       if (replacement === c) throw error;
       return await step(replacement);
     }

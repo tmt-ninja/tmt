@@ -201,6 +201,27 @@ for (const [when, cuts] of Object.entries(CUTS))
     });
   });
 
+test('one Send brings a Chat message without files to the agent once, the line lost as it is recorded (#7613)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const agent = await world.startAgent('cut-text-agent');
+    const author = await pairBrowser(world, 'cut-text-author', { talk: true });
+    const line = await losing(author.context, CUTS['as the message is recorded']);
+    const page = await openPage(door, author, createPage(world, 'Cut text', '<h1>Cut text</h1>'));
+    await composeChat(page, agent, 'Only words');
+    const panel = page.getByTestId('chat-panel');
+    await expectAsks(panel, agent.name);
+    line.arm();
+    await panel.getByRole('button', { name: 'Send', exact: true }).click();
+    await until(() => agent.received().length === 1, 'the message reached the agent');
+    expect(line.lost()).toBe(1);
+    await expect(panel.getByTestId('comment-entry')).toHaveCount(1);
+    await expect(panel.getByTestId('comment-echo')).toHaveCount(0);
+    await expect(panel.getByTestId('ask-entry')).toHaveAttribute('data-ledger-state', 'accepted');
+    expect(agent.received()).toHaveLength(1);
+  });
+});
+
 test('one Send records an answer with its file once, the line lost as the file begins (#7613)', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
