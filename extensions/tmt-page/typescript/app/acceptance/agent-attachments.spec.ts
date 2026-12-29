@@ -313,9 +313,14 @@ test('Retry of an answer whose line went silent stores it once and tells the age
     const retry = group.getByRole('button', { name: 'Retry', exact: true });
     await expect(retry).toBeEnabled({ timeout: 60_000 });
     expect(line.cut()).toBe(true);
-    // The page is connected again and shows the answer that the serve had all along.
-    await expect(group.getByText('Only words').first()).toBeVisible({ timeout: 45_000 });
-    await until(() => stored() === 1, 'the answer is stored');
+    // The page is connected again and shows, in the discussion, the answer that the serve had all along.
+    await expect(page.getByTestId('comment-entry').filter({ hasText: 'Only words' })).toHaveCount(
+      1,
+      {
+        timeout: 60_000,
+      },
+    );
+    expect(stored()).toBe(1);
     await retry.click();
     await until(() => agent.received().length === 1, 'the answer reached the agent', 30_000);
     await expect(group.locator('.question-line')).toHaveAttribute('data-state', 'answered');
