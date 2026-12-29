@@ -401,6 +401,41 @@ for (const failure of ['refused', 'unknown'] as const)
     );
   });
 
+it('one message waits for a connection as long after a long upload, and so long in all (#7613)', async () => {
+  vi.useFakeTimers();
+  try {
+    let line: object | undefined = {};
+    const away = 20_000;
+    const { value } = binding({
+      line: () => line,
+      settle: async () => {
+        if (!line) throw new Error('closed');
+      },
+    });
+    const slow = (lose: boolean) => async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60_000));
+      if (!lose) return { original: original(), filename: 'a.txt', size: 10 };
+      line = undefined;
+      setTimeout(() => (line = {}), away);
+      throw new AttachmentUploadError({ kind: 'refused', reason: 'unavailable' });
+    };
+    const send = async (...losses: boolean[]) => {
+      const draft = new AttachmentDraft(() => value);
+      await draft.add([file('a.txt')]);
+      const upload = vi.fn();
+      for (const lose of losses) upload.mockImplementationOnce(slow(lose));
+      value.upload = upload;
+      const done = draft.prepareThrough(30_000);
+      await vi.advanceTimersByTimeAsync(400_000);
+      return [(await done).ok, upload.mock.calls.length];
+    };
+    expect(await send(true, false)).toEqual([true, 2]);
+    expect(await send(true, true, false)).toEqual([false, 2]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('one message is told at once what the standing connection refused, and ends with its composer (#7613)', async () => {
   const line = {};
   const settle = vi.fn(async () => {});

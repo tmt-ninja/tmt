@@ -312,25 +312,37 @@ export class AttachmentDraft {
     };
   }
   /** `prepare` for a message or an answer: a connection lost on the way is no answer about a file,
-   * so the same files go on over the next one, for up to `ms` (#7613). Whatever else fails is told
-   * at once. */
+   * so the same files go on over the next one (#7613). It waits for connections for up to `ms` in
+   * all, however long the uploads take. Whatever else fails is told at once. */
   async prepareThrough(ms = FILES_RECONNECT_MS): Promise<PrepareResult> {
     const messageId = this.#messageId;
-    const until = Date.now() + ms;
-    for (;;) {
+    for (let left = ms; ;) {
       const line = this.source()?.line?.();
       const prepared = await this.prepare();
       if (prepared.ok || prepared.why === 'unread') return prepared;
       const now = this.source();
       if (!now?.line || (line && line === now.line())) return prepared;
+      const lost = Date.now();
+      if (!(await this.#stands(lost + left))) return prepared;
+      left -= Date.now() - lost;
+      await this.#checkUnknown();
       // The composer went away meanwhile: its message is not sent without its files.
-      if (!(await this.reconnected(until)) || this.#messageId !== messageId) return prepared;
+      if (this.#messageId !== messageId) return prepared;
     }
   }
   /** The connection was lost under `prepare` or the save after it: readies what only that refused,
    * waits until a connection stands, and asks what became of an unconfirmed upload. False when none
    * stands before `until`; an unconfirmed upload is then still to be asked for. */
   async reconnected(until: number): Promise<boolean> {
+    if (!(await this.#stands(until))) return false;
+    await this.#checkUnknown();
+    return true;
+  }
+  async #checkUnknown() {
+    for (const { id, state } of this.#chips) if (state.kind === 'unknown') await this.check(id);
+  }
+  /** Readies what only the lost connection refused, and waits until one stands. */
+  async #stands(until: number): Promise<boolean> {
     for (const { id, state } of this.#chips)
       if (
         state.kind === 'refused' &&
@@ -342,14 +354,12 @@ export class AttachmentDraft {
       if (left <= 0) return false;
       try {
         await within(this.binding.settle?.(), left);
-        if (this.binding.line?.()) break;
+        if (this.binding.line?.()) return true;
       } catch {
         // Not yet.
       }
       await new Promise((resolve) => setTimeout(resolve, RECONNECT_POLL_MS));
     }
-    for (const { id, state } of this.#chips) if (state.kind === 'unknown') await this.check(id);
-    return true;
   }
   /** An explicit second try of the whole message: a part that was cut off goes on where it stopped,
    * and what was refused goes again. Waits up to `ms` for a lost connection. */
