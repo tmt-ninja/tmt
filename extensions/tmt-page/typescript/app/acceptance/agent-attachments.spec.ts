@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type WebSocketRoute } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import {
   composeChat,
@@ -133,6 +133,62 @@ test('PDF and UTF-8 attachments earn byte-derived CLI extensions despite mislead
     }
   });
 });
+
+/** Whether this frame is the one at which the line is lost; it never arrives. */
+const CUTS: Record<string, (frame: { type: string; request?: { method?: string } }) => boolean> = {
+  'at the press': () => true,
+  'as the first file begins': ({ type, request }) =>
+    type === 'object' && request?.method === 'begin',
+  'as a file is finished': ({ type, request }) => type === 'object' && request?.method === 'commit',
+  'as the message is recorded': ({ type }) => type === 'append',
+};
+for (const [when, cuts] of Object.entries(CUTS))
+  test(`one Send brings a Chat message and its files to the agent once, the line lost ${when} (#7613)`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const agent = await world.startAgent('cut-files-agent');
+      const author = await pairBrowser(world, 'cut-files-author', { talk: true });
+      const lines = new Set<WebSocketRoute>();
+      let armed = false;
+      let cut = 0;
+      const lose = () => {
+        armed = false;
+        cut++;
+        for (const line of lines) void line.close({ code: 1011 });
+      };
+      await author.context.routeWebSocket(/\/sync/, (tab) => {
+        const server = tab.connectToServer();
+        lines.add(tab);
+        tab.onMessage((message) => {
+          if (armed && cuts(JSON.parse(String(message)))) lose();
+          else server.send(message);
+        });
+        tab.onClose((code, reason) => {
+          lines.delete(tab);
+          void server.close({ code, reason });
+        });
+        server.onClose((code, reason) => {
+          lines.delete(tab);
+          void tab.close({ code, reason });
+        });
+      });
+      const created = createPage(world, 'Cut files', '<h1>Cut files</h1>');
+      const page = await openPage(door, author, created);
+      await composeChat(page, agent, 'Read both files');
+      const panel = page.getByTestId('chat-panel');
+      const compose = panel.getByTestId('annotation-compose');
+      for (const name of ['one.txt', 'two.txt'])
+        await give(compose, 'drop', name, 'text/plain', Buffer.from(name).toString('base64'));
+      await expect(panel.getByTestId('attachment-chip')).toHaveCount(2);
+      armed = true;
+      await sendFilePair(panel, agent, world);
+      expect(cut).toBe(1);
+      await expect(panel.getByTestId('comment-entry')).toHaveCount(1);
+      await expect(panel.getByTestId('comment-echo')).toHaveCount(0);
+      await expect(panel.getByTestId('ask-entry')).toHaveAttribute('data-ledger-state', 'accepted');
+      expect(agent.received()).toHaveLength(1);
+    });
+  });
 
 /** A real DragEvent / ClipboardEvent carrying one File, as the browser delivers a drop or a paste. */
 async function give(
