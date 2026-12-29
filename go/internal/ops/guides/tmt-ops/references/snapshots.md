@@ -4,7 +4,23 @@ Read when you save, list, restore or delete a saved workspace snapshot.
 
 ## Saved workspace snapshots
 
-Workspace snapshots support tmux and the built-in host. Core decides which store
+### Restore the team
+
+Choose **Restore team…** even if this host has no snapshots. Press Enter
+to return members to their original hosts, or select an available destination.
+Core lists unavailable hosts with a reason. Herdr is supported in place only
+until moves to Herdr are tested.
+
+Review who would start and where, who is already running, who needs attention
+and how many plain windows are planned. Nothing starts until you confirm.
+If the plan changes, nothing starts and you get a new preview to review.
+Esc drops a pending preview. If the plan cannot be read, choose Try again or Back.
+Closing the form leaves a submitted restore running. Reopen Snapshots to see
+the results and any next steps. Check Agents before retrying an unknown outcome.
+
+### Open one snapshot
+
+The local list supports tmux and the built-in host. Core decides which store
 answers: inside tmux, the original socket's captures; on the built-in host or in a
 plain terminal, the built-in members. When the built-in store is empty but tmux
 snapshots exist, the list says so and names the `--socket` command; Ops never

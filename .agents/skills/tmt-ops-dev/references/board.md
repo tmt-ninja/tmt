@@ -166,8 +166,13 @@ pin preview/restore to that selector; only the first automatic entry is Latest.
 Older automatic entries show local capture time and age. Save latest retains
 Core's newest published capture, independently of the selected preview.
 Core's public workspace commands own capture, storage, live checks and effects.
-Typed recovery jobs use the existing ordered action lane and bounded Core client;
-only restore preserves completed nonzero JSON for partial-result presentation.
+Restore team reads the combined plan even with an empty local inventory.
+Host choices come from that plan. Herdr is in-place only pending move tests.
+Confirmation sends the same host and opaque plan digest. A changed plan requires
+another review. Plan reads and restores run beside the action lane.
+Esc drops a pending plan read. A read uses the normal Core timeout.
+Core bounds individual starts, with no team deadline. Restore keeps completed
+nonzero JSON for partial reports.
 The App's effective table admits snapshot actions only in Agents list focus,
 after Config binding precedence. Its modal router consumes close, and frame
 invalidation revokes pointer/confirmation geometry. Reload waits for an open view,

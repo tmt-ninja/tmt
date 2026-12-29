@@ -52,6 +52,7 @@ type recoveryRow struct {
 }
 
 type recoveryController struct {
+	team         *teamRestore
 	active       bool
 	zone         *time.Location
 	screen       recoveryScreen
@@ -168,6 +169,7 @@ func (c *recoveryController) rows(now uint64) []recoveryRow {
 	var rows []recoveryRow
 	switch c.screen {
 	case recoveryList:
+		rows = append(rows, recoveryRow{"team", "Restore team…", false})
 		for _, entry := range c.entries {
 			label := ""
 			if entry.name != nil {
@@ -342,6 +344,10 @@ func (a *boardApp) renderRecovery(buffer *tui.Buffer, body tui.Rect) {
 	if c == nil || !c.active {
 		return
 	}
+	if c.team != nil {
+		a.renderTeamRestore(buffer, body, c)
+		return
+	}
 	review := c.screen == recoveryConfirm || c.screen == recoveryDelete
 	short := review && body.Height < 10
 	templates := recoveryTemplates()
@@ -394,7 +400,7 @@ func (a *boardApp) renderRecovery(buffer *tui.Buffer, body tui.Rect) {
 	case c.failure != nil:
 		message := recoverySafe(c.failure.Code) + ": " + recoverySafe(c.failure.Message)
 		if c.failure.Code == "WORKSPACE_HOST_UNSUPPORTED" || c.failure.Code == "WORKSPACE_SELECTION_REQUIRED" {
-			message = "Workspace snapshots support tmux and the built-in host. Herdr is unsupported; no snapshot search or driver change was attempted."
+			message = "This host has no local snapshot list. Choose Restore team to check all hosts."
 		}
 		status = message + " · " + recoverySafe(c.notice)
 	}

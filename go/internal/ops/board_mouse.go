@@ -651,7 +651,7 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 		case recoverySave:
 			state = c.form
 		}
-		if outer := state.outer(); left(event, tui.MouseDown) && (outer == nil || !outer.Contains(tui.Position{X: event.Column, Y: event.Row})) {
+		if outer := state.outer(); c.team == nil && left(event, tui.MouseDown) && (outer == nil || !outer.Contains(tui.Position{X: event.Column, Y: event.Row})) {
 			c.close()
 			return true
 		}
