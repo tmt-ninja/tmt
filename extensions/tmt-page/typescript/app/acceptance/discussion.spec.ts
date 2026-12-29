@@ -1778,11 +1778,13 @@ async function untoldAnswer(world: AcceptanceWorld) {
   const created = createPage(
     world,
     'Told late',
-    `<h1>Told late</h1><tmt-question data-id="${question}" data-kind="single"><p data-question>Keep the heading?</p><span data-choice>Yes</span><span data-choice>No</span></tmt-question>`,
+    `<h1>Told late</h1><tmt-question data-id="${question}" data-kind="single"><p data-question>Keep the heading?</p><span data-choice>Yes</span><span data-choice>No</span></tmt-question><p id="after-qa">Still here below</p>`,
     agent.pane,
     [{ id: question }],
   );
   const page = await openPage(door, reader, created);
+  await page.setViewportSize({width:Number(process.env.QA_WIDTH),height:900});
+  await page.emulateMedia({colorScheme:process.env.QA_THEME==='1'?'light':'dark'});
   const group = page.locator('[data-question-group]');
   const line = group.locator('.question-line').first();
   const answers = () =>
@@ -2280,3 +2282,57 @@ for (const [clock, ahead] of [
       await inOrder();
     });
   });
+
+for(const long of [false,true])test('QA432 full break '+long,async()=>{
+ test.setTimeout(120000);
+ await withWorld(async world=>{
+ const {page,line,group,notice,answers,told,again,heard,pressAndBreak,mend}=await untoldAnswer(world);
+ const width=Number(process.env.QA_WIDTH);
+ const theme=process.env.QA_THEME==='1'?'light':'dark';
+ const dir=process.env.COLAB_DISCUSSION_CAPTURE_DIR!;
+ mkdirSync(dir,{recursive:true});
+ await expect(again).toBeEnabled();
+ await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+ const below=page.frameLocator('iframe').locator('#after-qa');
+ await expect(below).toBeVisible();
+ await page.evaluate(()=>document.fonts.ready.then(()=>true));
+ const pos=async()=>[(await notice.boundingBox())!.height,(await group.boundingBox())!.height,(await below.boundingBox())!.y];
+ const base=await pos();
+ if(long){
+ await group.evaluate(el=>{
+ const rows:number[]=[];
+ (window as any).qaHeights=rows;
+ const sample=()=>{if((window as any).qaStop)return;const group=document.querySelector('[data-question-group]');if(group) rows.push(group.getBoundingClientRect().bottom);requestAnimationFrame(sample)};
+ sample();
+ });
+ }
+ await pressAndBreak(!long);
+ if(long){
+ const start=Date.now();
+ const reason=notice.getByRole('alert');
+ await expect(reason).toHaveText('Not sent. Ask again.',{timeout:14000});
+ const appeared=Date.now()-start;
+ await page.waitForTimeout(Math.max(0,15000-(Date.now()-start)));
+ expect(told()).toHaveLength(0);
+ const offline=await pos();
+ mend();
+ await expect(again).toBeEnabled({timeout:30000});
+ await expect(reason).toHaveText('Not sent. Ask again.');
+ await page.screenshot({path:dir+'/notice-'+test.info().repeatEachIndex+'.png'});
+ const online=await pos();
+ const span=await page.evaluate(()=>{(window as any).qaStop=true;const rows=(window as any).qaHeights;return Math.max(...rows)-Math.min(...rows)});
+ console.log('QA432 geometry',width,theme,appeared,base,offline,online,span);
+ expect(offline).toEqual(base);expect(online).toEqual(base);expect(span).toBeLessThan(0.1);
+ expect(told()).toHaveLength(0);
+ await again.click();
+ }
+ await heard();
+ await expect(line).toHaveAttribute('data-state','answered');
+ await expect(notice).toHaveCount(0);
+ await page.reload();
+ await expect(line).toHaveAttribute('data-state','answered',{timeout:20000});
+ expect(answers()).toHaveLength(1);
+ expect(told()).toHaveLength(1);
+ console.log('QA432 one receipt after reload',width,theme,long);
+ });
+});
