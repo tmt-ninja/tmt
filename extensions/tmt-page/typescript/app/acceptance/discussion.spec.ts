@@ -18,7 +18,14 @@ import {
   openDrawer,
   openComments,
 } from '../test/page-actions.js';
-import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Route,
+  type WebSocketRoute,
+} from '@playwright/test';
 import { text } from '../src/strings.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -40,6 +47,7 @@ import {
 import { captureResponsive } from './harness/captures.js';
 import { until } from './harness/process.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
+import type { AcceptanceWorld } from './harness/world.js';
 
 async function edit(found: Locator, body: string) {
   // The text filter stops matching once the draft replaces the body, so pin the row by its message id.
@@ -1736,68 +1744,99 @@ test('an answer the serve never took is not called answered, and a reload keeps 
   });
 });
 
+/** An answer that is stored while the record of its Ask is not, and the page after a reload. */
+async function untoldAnswer(world: AcceptanceWorld) {
+  const door = await startDoor(world, await freePort());
+  const agent = await world.startAgent('waiting-agent');
+  const reader = await pairBrowser(world, 'reload-asked', { talk: true });
+  // The answer's comment is stored; the record of its Ask, which goes before it, never is.
+  let armed = false;
+  let stored = false;
+  let held = 0;
+  const lines: WebSocketRoute[] = [];
+  await reader.context.routeWebSocket(/\/sync/, (ws) => {
+    lines.push(ws);
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const type = (JSON.parse(String(message)) as { type: string }).type;
+      if (armed && stored && type === 'append') {
+        held++;
+        return;
+      }
+      if (armed && type === 'append') stored = true;
+      server.send(message);
+    });
+    server.onMessage((message) => ws.send(message));
+  });
+  const question = '10000000-0000-4000-8000-000000000101';
+  const created = createPage(
+    world,
+    'Told late',
+    `<h1>Told late</h1><tmt-question data-id="${question}" data-kind="single"><p data-question>Keep the heading?</p><span data-choice>Yes</span><span data-choice>No</span></tmt-question>`,
+    agent.pane,
+    [{ id: question }],
+  );
+  const page = await openPage(door, reader, created);
+  const group = page.locator('[data-question-group]');
+  const line = group.locator('.question-line').first();
+  const answers = () =>
+    JSON.parse(run(world, world.binaries.colab, ['threads', created.pageId, '--json'])).threads;
+  const told = () =>
+    agent
+      .received()
+      .filter(({ message }) => String(message).includes('Answer to “Keep the heading?”'));
+  await group.getByLabel('Yes', { exact: true }).check();
+  armed = true;
+  await group.getByRole('button', { name: /^Send answer/ }).click();
+  await expect.poll(() => held, { timeout: 15_000 }).toBeGreaterThan(0);
+  await expect(line).toHaveAttribute('data-state', 'sending');
+  expect(answers()).toHaveLength(1);
+  // The browser asks before the page goes; the person leaves all the same.
+  const asked: string[] = [];
+  page.once('dialog', (dialog) => {
+    asked.push(dialog.type());
+    void dialog.accept();
+  });
+  armed = false;
+  await page.reload();
+  expect(asked).toEqual(['beforeunload']);
+  const notice = group.getByTestId('recipient-failure');
+  await expect(notice).toContainText(`${agent.name} · ${text.askNotDelivered}`, {
+    timeout: 20_000,
+  });
+  await expect(line).toHaveAttribute('data-state', 'undelivered');
+  expect(told()).toHaveLength(0);
+  return {
+    page,
+    line,
+    notice,
+    answers,
+    told,
+    again: notice.getByRole('button', { name: text.askAgain, exact: true }),
+    /** Waits for the one message, and says what the page and the agent had when none came (#9785). */
+    async heard() {
+      await expect
+        .poll(() => told().length, { timeout: 20_000 })
+        .toBe(1)
+        .catch(async (cause: unknown) => {
+          const shown = await notice.allTextContents();
+          const rows = agent.rows().map(({ event, stage }) => [event, stage]);
+          throw new Error(
+            `#9785 the agent heard nothing; the page: ${JSON.stringify([await line.getAttribute('data-state'), shown])}; the agent: ${JSON.stringify(rows)}; lines opened: ${lines.length}`,
+            { cause },
+          );
+        });
+    },
+    /** The page's line to its machine breaks, as after a sleep or a change of network. */
+    breakLine: () => Promise.all(lines.map((ws) => ws.close({ code: 1001 }).catch(() => {}))),
+  };
+}
+
 test('an answer stored before its agent was asked says so after a reload, and one press tells the agent (#9353)', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
-    const agent = await world.startAgent('waiting-agent');
-    const reader = await pairBrowser(world, 'reload-asked', { talk: true });
-    // The answer's comment is stored; the record of its Ask, which goes before it, never is.
-    let armed = false;
-    let stored = false;
-    let held = 0;
-    await reader.context.routeWebSocket(/\/sync/, (ws) => {
-      const server = ws.connectToServer();
-      ws.onMessage((message) => {
-        const type = (JSON.parse(String(message)) as { type: string }).type;
-        if (armed && stored && type === 'append') {
-          held++;
-          return;
-        }
-        if (armed && type === 'append') stored = true;
-        server.send(message);
-      });
-      server.onMessage((message) => ws.send(message));
-    });
-    const question = '10000000-0000-4000-8000-000000000101';
-    const created = createPage(
-      world,
-      'Told late',
-      `<h1>Told late</h1><tmt-question data-id="${question}" data-kind="single"><p data-question>Keep the heading?</p><span data-choice>Yes</span><span data-choice>No</span></tmt-question>`,
-      agent.pane,
-      [{ id: question }],
-    );
-    const page = await openPage(door, reader, created);
-    const group = page.locator('[data-question-group]');
-    const line = group.locator('.question-line').first();
-    const answers = () =>
-      JSON.parse(run(world, world.binaries.colab, ['threads', created.pageId, '--json'])).threads;
-    const told = () =>
-      agent
-        .received()
-        .filter(({ message }) => String(message).includes('Answer to “Keep the heading?”'));
-    await group.getByLabel('Yes', { exact: true }).check();
-    armed = true;
-    await group.getByRole('button', { name: /^Send answer/ }).click();
-    await expect.poll(() => held, { timeout: 15_000 }).toBeGreaterThan(0);
-    await expect(line).toHaveAttribute('data-state', 'sending');
-    expect(answers()).toHaveLength(1);
-    // The browser asks before the page goes; the person leaves all the same.
-    const asked: string[] = [];
-    page.once('dialog', (dialog) => {
-      asked.push(dialog.type());
-      void dialog.accept();
-    });
-    armed = false;
-    await page.reload();
-    expect(asked).toEqual(['beforeunload']);
-    const notice = group.getByTestId('recipient-failure');
-    await expect(notice).toContainText(`${agent.name} · ${text.askNotDelivered}`, {
-      timeout: 20_000,
-    });
-    await expect(line).toHaveAttribute('data-state', 'undelivered');
-    expect(told()).toHaveLength(0);
-    await notice.getByRole('button', { name: text.askAgain, exact: true }).click();
-    await expect.poll(() => told().length, { timeout: 20_000 }).toBe(1);
+    const { page, line, notice, answers, told, again, heard } = await untoldAnswer(world);
+    await again.click();
+    await heard();
     await expect(line).toHaveAttribute('data-state', 'answered');
     await expect(notice).toHaveCount(0);
     await page.reload();
@@ -1805,6 +1844,34 @@ test('an answer stored before its agent was asked says so after a reload, and on
     await expect(notice).toHaveCount(0);
     expect(told()).toHaveLength(1);
     expect(answers()).toHaveLength(1);
+  });
+});
+
+test('a press on Ask again that the line breaks under says that nothing was sent, and the next one tells the agent (#9785)', async () => {
+  await withWorld(async (world) => {
+    const { page, line, notice, told, again, heard, breakLine } = await untoldAnswer(world);
+    // The press first reads the agents: the line breaks before that answer is here.
+    let release = () => {};
+    const broken = new Promise<void>((resolve) => (release = resolve));
+    let reading = false;
+    await page.route(/\/append$/, async (route) => {
+      reading = true;
+      await broken;
+      await route.continue();
+    });
+    await again.click();
+    await expect.poll(() => reading).toBe(true);
+    await breakLine();
+    release();
+    await expect(notice.getByRole('alert')).toHaveText(/nothing was sent/);
+    // It stays once the page is connected again, beside a button that works.
+    await expect(again).toBeEnabled({ timeout: 20_000 });
+    await expect(notice.getByRole('alert')).toHaveText(/nothing was sent/);
+    expect(told()).toHaveLength(0);
+    await again.click();
+    await heard();
+    await expect(line).toHaveAttribute('data-state', 'answered');
+    await expect(notice).toHaveCount(0);
   });
 });
 
