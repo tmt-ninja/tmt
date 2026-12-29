@@ -69,11 +69,48 @@ export function compatible(root, version) {
   }
 }
 
+/** The module's style sheets in the order of the built one, which is not the order in which a
+ * browser runs the modules: of two equal rules the later one wins (#9782). */
+async function styleOrder(root) {
+  const { build } = await load(root, 'vite');
+  const files = [];
+  const before = process.env.NODE_ENV;
+  let built;
+  try {
+    built = await build({
+      root: join(root, appPath),
+      mode: 'module-order',
+      logLevel: 'silent',
+      build: { write: false, minify: false },
+      plugins: [
+        {
+          name: 'style-order',
+          enforce: 'pre',
+          transform(code, id) {
+            if (id.endsWith('.css')) return code + `\n.live-ui-order-${files.push(id) - 1}{--at:0}`;
+          },
+        },
+      ],
+    });
+  } finally {
+    // A build turns its whole process to production, and the window's server with it.
+    if (before === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = before;
+  }
+  const { output } = [built].flat()[0];
+  const css = output.find((file) => file.fileName === 'assets/colab-module.css')?.source;
+  const order = [...String(css).matchAll(/\.live-ui-order-(\d+)/g)].map(([, at]) => files[at]);
+  if (!files.length || new Set(order).size !== files.length)
+    throw Error('Could not read the order of the style sheets');
+  return order;
+}
+
 export async function startUI(root, plugins = [], checkRelease = compatible, port = 5173) {
   const local = 'http://127.0.0.1:' + port;
   const app = join(root, appPath);
   const { createServer } = await load(root, 'vite');
   const key = token();
+  const order = await styleOrder(root);
   const server = await createServer({
     root: app,
     base,
@@ -152,11 +189,19 @@ export async function startUI(root, plugins = [], checkRelease = compatible, por
       // Use constructed stylesheets for Vite CSS. The shell keeps its original CSP.
       const styles = `
         const sheets = new Map();
+        const order = new Map(${JSON.stringify(order)}.map((id, at) => [id, at]));
+        // A file added since the start has no place yet and comes last.
+        const place = (id) => order.get(id) ?? order.size;
         export function updateStyle(id, content) {
           if (!sheets.has(id)) {
             const sheet = new CSSStyleSheet();
             sheets.set(id, sheet);
-            document.adoptedStyleSheets.push(sheet);
+            const own = [...sheets].sort(([a], [b]) => place(a) - place(b)).map(([, s]) => s);
+            // The page's own constructed sheets stay after them, as after the built one.
+            document.adoptedStyleSheets = [
+              ...own,
+              ...document.adoptedStyleSheets.filter((s) => !own.includes(s)),
+            ];
           }
           sheets.get(id).replaceSync(content);
         }
@@ -242,14 +287,28 @@ export async function startUI(root, plugins = [], checkRelease = compatible, por
       }
       client.on('Fetch.requestPaused', (event) => {
         handle(event).catch((error) => {
-          console.error(
-            /^(Pages |Unknown Pages|Development asset|Could not verify)/.test(error.message)
-              ? error.message
-              : 'Development UI request failed',
-          );
-          client
-            .send('Fetch.failRequest', { requestId: event.requestId, errorReason: 'Failed' })
-            .catch(() => {});
+          const reason = /^(Pages |Unknown Pages|Development asset|Could not verify)/.test(
+            error.message,
+          )
+            ? error.message
+            : 'Development UI request failed';
+          console.error(reason);
+          // In place of the module, so that the shell does not say that the service stopped.
+          (event.resourceType === 'Script' && event.request.url.includes('/x/colab/assets/')
+            ? client.send('Fetch.fulfillRequest', {
+                requestId: event.requestId,
+                responseCode: 200,
+                body: Buffer.from(refusal(reason)).toString('base64'),
+                responseHeaders: [
+                  { name: 'Content-Type', value: 'application/javascript' },
+                  { name: 'Cache-Control', value: 'no-store' },
+                ],
+              })
+            : client.send('Fetch.failRequest', {
+                requestId: event.requestId,
+                errorReason: 'Failed',
+              })
+          ).catch(() => {});
         });
       });
       await client.send('Network.setCacheDisabled', { cacheDisabled: true });
@@ -267,6 +326,20 @@ export async function startUI(root, plugins = [], checkRelease = compatible, por
     close: () => server.close(),
   };
 }
+
+/** A module that only says in the tab why the window does not show the worktree. */
+const refusal = (reason) => `
+  export function mount(slot) {
+    const card = document.createElement('p');
+    card.setAttribute('role', 'alert');
+    card.style.cssText = 'margin:48px auto;max-width:560px;padding:0 24px;font:15px/1.5 system-ui';
+    card.textContent = ${JSON.stringify(
+      reason + ' The Pages service still runs. Remove the cause in the worktree, then reload this tab.',
+    )};
+    slot.setTitle('Development UI');
+    slot.main.replaceChildren(card);
+    return () => card.remove();
+  }`;
 
 function privateFolder(path) {
   mkdirSync(path, { recursive: true, mode: 0o700 });
