@@ -74,10 +74,19 @@
     "matrix": {
      "no": [
       1,
-      2
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+     ],
+     "kind": [
+      "reopened-seen",
+      "reopened-seen-rest"
      ],
      "slow": [
-      1,
       2
      ]
     }
@@ -147,9 +156,10 @@
     {
      "name": "Type, reload and compare",
      "working-directory": "typescript",
-     "run": "pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --max-failures=0 --reporter=list --output \"$RUNNER_TEMP/colab-acceptance-private/traces\" acceptance/marker-press.probe.spec.ts --repeat-each=5",
+     "run": "pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --max-failures=0 --reporter=list --output \"$RUNNER_TEMP/colab-acceptance-private/traces\" acceptance/marker-press.probe.spec.ts --repeat-each=40",
      "env": {
-      "ROUNDS": "8",
+      "ROUNDS": "1",
+      "KIND": "${{ matrix.kind }}",
       "SLOW": "${{ matrix.slow }}"
      }
     },
@@ -162,7 +172,7 @@
      "if": "failure()",
      "uses": "actions/upload-artifact@v4",
      "with": {
-      "name": "evidence-${{ matrix.slow }}-${{ matrix.no }}",
+      "name": "evidence-${{ matrix.kind }}-${{ matrix.no }}",
       "path": "${{ runner.temp }}/evidence",
       "retention-days": 3
      }
