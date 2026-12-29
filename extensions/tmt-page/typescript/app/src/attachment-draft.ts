@@ -311,9 +311,10 @@ export class AttachmentDraft {
       attach: stored.length ? { messageId: this.#messageId, stored } : undefined,
     };
   }
-  /** `prepare` for a message: a connection lost on the way is no answer about a file, so the same
-   * files go on over the next one, for up to `ms` (#7613). Whatever else fails is told at once. */
-  async prepareThrough(ms: number): Promise<PrepareResult> {
+  /** `prepare` for a message or an answer: a connection lost on the way is no answer about a file,
+   * so the same files go on over the next one, for up to `ms` (#7613). Whatever else fails is told
+   * at once. */
+  async prepareThrough(ms = FILES_RECONNECT_MS): Promise<PrepareResult> {
     const messageId = this.#messageId;
     const until = Date.now() + ms;
     for (;;) {
@@ -389,6 +390,8 @@ export class AttachmentDraft {
   }
 }
 
+/** How long a message with files waits for a lost connection to come back. */
+export const FILES_RECONNECT_MS = 30_000;
 const RECONNECT_POLL_MS = 250;
 /** `work`, or a rejection once `ms` have passed. */
 function within(work: Promise<void> | undefined, ms: number): Promise<void> {

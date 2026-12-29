@@ -103,8 +103,9 @@ export interface BatchAnswer {
 }
 /** What a Send needs of an answer's attachment draft (`AttachmentDraft` is one). */
 export interface AnswerDraftFiles {
-  /** Uploads what still needs it; `attach` goes with the answer's one comment. */
-  prepare(): Promise<PrepareResult>;
+  /** Uploads what still needs it, also over a lost connection; `attach` goes with the answer's one
+   * comment. */
+  prepareThrough(): Promise<PrepareResult>;
   /** The comment and its file records were published: the chips are done. */
   committed(): void;
   /** The page moved after these originals froze their base: they upload again. */
@@ -182,7 +183,7 @@ export async function sendAnswers(
     try {
       // An answer's files go up under its own message ID, so one that is refused or lost fails this
       // answer alone, before any comment: its draft and chips stay for the next Send.
-      const prepared = await answer.files?.prepare();
+      const prepared = await answer.files?.prepareThrough();
       if (prepared && !prepared.ok) throw new Error('Files were not stored');
       const attach =
         prepared?.attach ??

@@ -3,7 +3,13 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { expect, test, type Locator, type WebSocketRoute } from '@playwright/test';
+import {
+  expect,
+  test,
+  type BrowserContext,
+  type Locator,
+  type WebSocketRoute,
+} from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import {
   composeChat,
@@ -135,43 +141,48 @@ test('PDF and UTF-8 attachments earn byte-derived CLI extensions despite mislead
 });
 
 /** Whether this frame is the one at which the line is lost; it never arrives. */
-const CUTS: Record<string, (frame: { type: string; request?: { method?: string } }) => boolean> = {
+type Cuts = (frame: { type: string; request?: { method?: string } }) => boolean;
+const CUTS = {
   'at the press': () => true,
   'as the first file begins': ({ type, request }) =>
     type === 'object' && request?.method === 'begin',
   'as a file is finished': ({ type, request }) => type === 'object' && request?.method === 'commit',
   'as the message is recorded': ({ type }) => type === 'append',
-};
+} satisfies Record<string, Cuts>;
+
+/** Loses the page's line once, at the first frame after `arm` that `cuts` names. */
+async function losing(context: BrowserContext, cuts: Cuts) {
+  const lines = new Set<WebSocketRoute>();
+  let armed = false;
+  let lost = 0;
+  await context.routeWebSocket(/\/sync/, (tab) => {
+    const server = tab.connectToServer();
+    lines.add(tab);
+    tab.onMessage((message) => {
+      if (!armed || !cuts(JSON.parse(String(message)))) return server.send(message);
+      armed = false;
+      lost++;
+      for (const line of lines) void line.close({ code: 1011 });
+    });
+    tab.onClose((code, reason) => {
+      lines.delete(tab);
+      void server.close({ code, reason });
+    });
+    server.onClose((code, reason) => {
+      lines.delete(tab);
+      void tab.close({ code, reason });
+    });
+  });
+  return { arm: () => void (armed = true), lost: () => lost };
+}
+
 for (const [when, cuts] of Object.entries(CUTS))
   test(`one Send brings a Chat message and its files to the agent once, the line lost ${when} (#7613)`, async () => {
     await withWorld(async (world) => {
       const door = await startDoor(world, await freePort());
       const agent = await world.startAgent('cut-files-agent');
       const author = await pairBrowser(world, 'cut-files-author', { talk: true });
-      const lines = new Set<WebSocketRoute>();
-      let armed = false;
-      let cut = 0;
-      const lose = () => {
-        armed = false;
-        cut++;
-        for (const line of lines) void line.close({ code: 1011 });
-      };
-      await author.context.routeWebSocket(/\/sync/, (tab) => {
-        const server = tab.connectToServer();
-        lines.add(tab);
-        tab.onMessage((message) => {
-          if (armed && cuts(JSON.parse(String(message)))) lose();
-          else server.send(message);
-        });
-        tab.onClose((code, reason) => {
-          lines.delete(tab);
-          void server.close({ code, reason });
-        });
-        server.onClose((code, reason) => {
-          lines.delete(tab);
-          void tab.close({ code, reason });
-        });
-      });
+      const line = await losing(author.context, cuts);
       const created = createPage(world, 'Cut files', '<h1>Cut files</h1>');
       const page = await openPage(door, author, created);
       await composeChat(page, agent, 'Read both files');
@@ -180,15 +191,51 @@ for (const [when, cuts] of Object.entries(CUTS))
       for (const name of ['one.txt', 'two.txt'])
         await give(compose, 'drop', name, 'text/plain', Buffer.from(name).toString('base64'));
       await expect(panel.getByTestId('attachment-chip')).toHaveCount(2);
-      armed = true;
+      line.arm();
       await sendFilePair(panel, agent, world);
-      expect(cut).toBe(1);
+      expect(line.lost()).toBe(1);
       await expect(panel.getByTestId('comment-entry')).toHaveCount(1);
       await expect(panel.getByTestId('comment-echo')).toHaveCount(0);
       await expect(panel.getByTestId('ask-entry')).toHaveAttribute('data-ledger-state', 'accepted');
       expect(agent.received()).toHaveLength(1);
     });
   });
+
+test('one Send records an answer with its file once, the line lost as the file begins (#7613)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const agent = await world.startAgent('cut-answer-agent');
+    const author = await pairBrowser(world, 'cut-answer-author', { talk: true });
+    const line = await losing(author.context, CUTS['as the first file begins']);
+    const question = '10000000-0000-4000-8000-000000007613';
+    const created = createPage(
+      world,
+      'Cut answer',
+      `<h1>Cut answer</h1><tmt-question data-id="${question}" data-kind="short"><p data-question>Which file?</p></tmt-question>`,
+      agent.pane,
+      [{ id: question }],
+    );
+    const page = await openPage(door, author, created);
+    const group = page.locator('[data-question-group]');
+    await group.getByLabel('Your answer', { exact: true }).fill('This one');
+    await group
+      .getByTestId('attachment-input')
+      .setInputFiles([{ name: 'one.txt', mimeType: 'text/plain', buffer: Buffer.from('one') }]);
+    await expect(group.getByTestId('attachment-chip')).toHaveCount(1);
+    line.arm();
+    await group.getByRole('button', { name: /^Send answer/ }).click();
+    await until(() => agent.received().length === 1, 'the answer reached the agent');
+    expect(line.lost()).toBe(1);
+    const { threads } = JSON.parse(
+      run(world, world.binaries.colab, ['threads', created.pageId, '--json']),
+    ) as { threads: { comments: { attachments?: { name: string }[] }[] }[] };
+    const comments = threads.flatMap((thread) => thread.comments);
+    expect(comments.map(({ attachments }) => attachments?.map(({ name }) => name))).toEqual([
+      ['one.txt'],
+    ]);
+    expect(agent.received()).toHaveLength(1);
+  });
+});
 
 /** A real DragEvent / ClipboardEvent carrying one File, as the browser delivers a drop or a paste. */
 async function give(
