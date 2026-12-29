@@ -351,14 +351,16 @@ for (const missed of ['first', 'second'] as const)
       await expect(panel.locator('.annotation-hint[role="status"]')).toContainText(
         `Send to ${agents.map(({ name }) => name).join(', ')}`,
       );
-      // Each Ask reads its session once before anything of it is sent. The first agent's read fails,
-      // or the second agent's never ends.
+      // An Ask reads its session before anything of it is sent, and more than once. The first read of
+      // the first agent's Ask fails, or none ends any more once that agent has been sent to.
       let reads = 0;
+      let held = 0;
+      const sent = () => world.coreCalls().some((call) => call.operation === 'dispatch.create');
       await page.route('**/api/session', async (route) => {
         if (route.request().method() !== 'GET') return route.continue();
         reads++;
         if (missed === 'first' && reads === 1) return route.abort('failed');
-        if (missed === 'second' && reads > 1) return;
+        if (missed === 'second' && sent()) return void held++;
         return route.continue();
       });
       await input.press('Enter');
@@ -367,7 +369,7 @@ for (const missed of ['first', 'second'] as const)
       const row = panel.getByTestId('comment-entry').getByTestId('recipient-failure');
       if (missed === 'first') await expect(row).toContainText(`${left.name} · Not delivered`);
       else {
-        await expect.poll(() => reads).toBeGreaterThan(1);
+        await expect.poll(() => held).toBeGreaterThan(0);
         // Another tab waits for this one, which may still ask, and says so itself once it is gone.
         const other = await openPage(door, browser, created);
         await openChat(other);

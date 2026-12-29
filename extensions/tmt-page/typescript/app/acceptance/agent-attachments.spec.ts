@@ -428,13 +428,15 @@ for (const kind of ['Chat message', 'comment', 'answer'] as const)
     });
   });
 
-for (const kind of ['Chat message', 'answer'] as const)
+for (const kind of ['Chat message', 'Chat message of a closed Chat', 'answer'] as const)
   test(`a second tab shows one ${kind} and nothing to press once the first tab went on after a silent line (#9803)`, async () => {
     await withWorld(async (world) => {
       const door = await startDoor(world, await freePort());
       const agent = await world.startAgent('tabs-agent');
       const author = await pairBrowser(world, 'tabs-author', { talk: true });
-      const line = await silent(author.context, 18);
+      // Chat closes on a row that says "Not sent": its tab goes on all the same.
+      const closed = kind === 'Chat message of a closed Chat';
+      const line = await silent(author.context, closed ? 60 : 18);
       const question = '10000000-0000-4000-8000-000000019803';
       const asks = kind === 'answer';
       const created = createPage(
@@ -459,8 +461,16 @@ for (const kind of ['Chat message', 'answer'] as const)
       await place(first)
         .getByRole('button', { name: /^Send(?: answer)?(?: · to .+)?$/ })
         .click();
+      if (closed) {
+        await expect(place(first).getByRole('button', { name: 'Edit', exact: true })).toBeVisible({
+          timeout: 60_000,
+        });
+        await first.keyboard.press('Escape');
+        await expect(place(first)).toBeHidden();
+      }
       await until(() => agent.received().length === 1, 'the words reached the agent', 100_000);
       expect(line.cut()).toBe(true);
+      if (closed) await openChat(first);
       for (const page of [first, second]) {
         if (asks)
           await expect(place(page).locator('.question-line')).toHaveAttribute(
