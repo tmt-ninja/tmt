@@ -41,6 +41,10 @@ export const RECEIPT_TIMED_OUT = 'Append receipt timed out';
  * replacement connection; the operation is never sent again. */
 export const REPLY_TIMED_OUT = 'Save reply timed out';
 
+/** No answer came to a request about a stored file. An upload asks on the replacement connection what
+ * became of it. */
+export const OBJECT_TIMED_OUT = 'Object reply timed out';
+
 export class ResumeRejected extends Error {}
 
 const end = (cause: FailureCause): Classification => ({ recovery: 'none', cause });
@@ -58,6 +62,7 @@ export const CONNECTION_CODES: Readonly<Record<string, Classification>> = {
   [SYNC_DISCONNECTED]: recover('resync'),
   [RECEIPT_TIMED_OUT]: recover('resync'),
   [REPLY_TIMED_OUT]: recover('resync'),
+  [OBJECT_TIMED_OUT]: recover('resync'),
   RESYNC_REQUIRED: recover('resync'),
   'Fresh membership catchup required': recover('resync'),
   'Remote session ended': recover('session'),

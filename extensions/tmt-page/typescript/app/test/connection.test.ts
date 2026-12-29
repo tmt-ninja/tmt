@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import { binary, concat, digest, encodeBinary, text } from '@tmt/colab-client';
+import { classify, OBJECT_TIMED_OUT } from '../src/connection-state.js';
 import type { TitleReadBudget } from '../src/transport.js';
 import type { Admission } from '../src/admission.js';
 import { AskController } from '../src/ask-attempt.js';
@@ -1251,15 +1252,16 @@ it('object method confusion ends the peer and outstanding requests cannot move t
   next.connection.close();
 });
 
-it('an unanswered object request settles as storage unavailable within its original budget', async () => {
+it('an unanswered object request ends its connection within its original budget, and the page opens another (#7613)', async () => {
   vi.useFakeTimers();
   const { connection, socket, failed } = await open();
   const waiting = connection.attachmentObjects.config(performance.now() + 15_000);
-  const refused = expect(waiting).rejects.toThrow('Storage unavailable');
+  const refused = expect(waiting).rejects.toThrow(OBJECT_TIMED_OUT);
   await awaitSent(socket, 1);
   await vi.advanceTimersByTimeAsync(15_000);
   await refused;
   expect(failed).toHaveBeenCalledOnce();
+  expect(classify(failed.mock.calls[0]![0] as Error).recovery).toBe('resync');
   expect(connection.active).toBe(false);
   expect(sent(socket).filter((frame) => frame.type === 'object')).toHaveLength(1);
 });

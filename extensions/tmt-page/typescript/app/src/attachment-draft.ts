@@ -313,15 +313,16 @@ export class AttachmentDraft {
   }
   /** `prepare` for a message or an answer: a connection lost on the way is no answer about a file,
    * so the same files go on over the next one (#7613). It waits for connections for up to `ms` in
-   * all, however long the uploads take. Whatever else fails is told at once. */
+   * all, however long the uploads take, and ends with the fifth that is lost: an answer that never
+   * comes loses each of them. Whatever else fails is told at once. */
   async prepareThrough(ms = FILES_RECONNECT_MS): Promise<PrepareResult> {
     const messageId = this.#messageId;
-    for (let left = ms; ;) {
+    for (let left = ms, lines = 1; ; lines++) {
       const line = this.source()?.line?.();
       const prepared = await this.prepare();
       if (prepared.ok || prepared.why === 'unread') return prepared;
       const now = this.source();
-      if (!now?.line || (line && line === now.line())) return prepared;
+      if (!now?.line || (line && line === now.line()) || lines === LINES) return prepared;
       const lost = Date.now();
       if (!(await this.#stands(lost + left))) return prepared;
       left -= Date.now() - lost;
@@ -402,6 +403,8 @@ export class AttachmentDraft {
 
 /** How long a message with files waits for a lost connection to come back. */
 export const FILES_RECONNECT_MS = 30_000;
+/** The connections that one message with files may use up. */
+const LINES = 5;
 const RECONNECT_POLL_MS = 250;
 /** `work`, or a rejection once `ms` have passed. */
 function within(work: Promise<void> | undefined, ms: number): Promise<void> {

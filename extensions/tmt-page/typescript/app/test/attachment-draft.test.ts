@@ -405,7 +405,7 @@ it('one message waits for a connection as long after a long upload, and so long 
   vi.useFakeTimers();
   try {
     let line: object | undefined = {};
-    const away = 20_000;
+    let away = 20_000;
     const { value } = binding({
       line: () => line,
       settle: async () => {
@@ -431,6 +431,10 @@ it('one message waits for a connection as long after a long upload, and so long 
     };
     expect(await send(true, false)).toEqual([true, 2]);
     expect(await send(true, true, false)).toEqual([false, 2]);
+    // A machine that never answers loses every connection: that ends too.
+    away = 0;
+    expect(await send(true, true, true, true, false)).toEqual([true, 5]);
+    expect(await send(true, true, true, true, true, false)).toEqual([false, 5]);
   } finally {
     vi.useRealTimers();
   }
