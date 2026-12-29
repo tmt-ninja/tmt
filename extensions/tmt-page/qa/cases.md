@@ -2083,19 +2083,15 @@ IDs are never reused. A removed case leaves a gap.
   4. Send a message without files, and an answer. Let the first write reach the serve, drop every reply
      without closing the connection, and refuse new connections for 18 seconds. Do both again with 60
      seconds, and once so that the first write does not reach the serve either. Press nothing.
-  5. Do the first part of step 4 with a Chat message, and load the page again while it is not connected. Once it
-     is, load it once more. Then press Retry at the message. Do the same with a reply to a comment.
 - **Expected:** In steps 1 and 2 one press is enough: the message or answer is on the page once, with all its
   files, and the agent has it once. In step 3 the row says "Not sent." with Retry and Edit, the text and the
   files are still there, and Retry sends them once. In step 4 the message or answer is on the page once and
   the agent has it once, without a press. After 60 seconds "Not sent." may stand until the page is
-  connected again, and goes then. In step 5 the message is on the page once and says that it was not
-  delivered to the agent, after each load. The agent has it once, only after the press, and the line goes.
+  connected again, and goes then.
 - **Reproduce:** On a version without the fix the row says "Not sent. (ref S10)" with files, or "(ref S12)",
   within a few seconds, although the page is connected again.
 - **Verify:** 10 rounds out of 10 of step 1.
-- **Automated by:** the tests with #7613 and #9803 in `acceptance/agent-attachments.spec.ts`,
-  `test/unasked-agents.test.ts`,
+- **Automated by:** the tests with #7613 in `acceptance/agent-attachments.spec.ts`,
   `test/attachment-draft.test.ts`, `test/thread-records.test.ts` and `test/writer-lost-receipt.test.ts`.
 - **Origin:** #7613
 
@@ -2120,3 +2116,24 @@ IDs are never reused. A removed case leaves a gap.
 - **Automated by:** the tests with #9800 in `acceptance/agent-attachments.spec.ts`,
   `test/answer-copies.test.ts`, `test/attachment-draft.test.ts` and `e2e/questions.spec.ts`.
 - **Origin:** #9798
+
+### QA-436 A stored message whose agent was not asked says so after a reload
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. In Chat, write a message to an agent and press Send. Let the first write reach the serve, drop every
+     reply without closing the connection, and refuse new connections for 10 seconds.
+  2. Load the page again before it is connected. Once it is connected, load it once more. Press nothing.
+  3. Press Retry at the message, and load the page again.
+  4. Do steps 1 to 3 with a comment on a passage, with a reply, and with an answer to a question.
+  5. Open the page in two tabs. Do step 1 in the first with 18 seconds, load nothing and press nothing.
+- **Expected:** In step 2 the message is on the page once and says "Not delivered" with the agent's name after
+  each load, never "Unconfirmed", and the agent has nothing. After step 3 the agent has it once and the line
+  is gone. In step 5 both tabs show the message once, with nothing to press, and the agent has it once.
+- **Reproduce:** On a version without the fix a Chat message stands on the page after the reload, the agent
+  has nothing, and nothing says so.
+- **Verify:** 10 rounds out of 10 of steps 1 to 3 with a Chat message.
+- **Automated by:** the tests with #9803 in `acceptance/agent-attachments.spec.ts` and
+  `test/unasked-agents.test.ts`.
+- **Origin:** #9803
