@@ -568,7 +568,9 @@ test('paired writers retain anchored annotation conversations, direct exact send
       'title',
       `Thread ${await marker.textContent()}: An & 🌍 exact quote for review.`,
     );
+    // On its way back to the edge the bar of tools crosses the lane of the markers (#9672).
     await commentsClose(first, 'discussion').click();
+    await sidePanelAtRest(first);
     await marker.click();
     await expect(t1).toBeVisible();
     // Wide Discussion floats without narrowing the authored page.
@@ -586,6 +588,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
       await first.evaluate(() => window.scrollTo(0, 0));
       await expect(t1).toHaveAttribute('data-anchor', 'attached');
       await commentsClose(first, 'discussion').click();
+      await sidePanelAtRest(first);
       await first.screenshot({ path: `${captureDir}/1587-native-${width}-light-markers.png` });
       // Focus comes back to the marker clear of the bar, a phone's second bar row and its outline
       // band: nothing covers it (#7064).
@@ -636,6 +639,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
         document.documentElement.dataset.theme = 'light';
       });
       await commentsClose(first, 'discussion').click();
+      await sidePanelAtRest(first);
       await marker.click();
       await expect(t1).toBeVisible();
     }
