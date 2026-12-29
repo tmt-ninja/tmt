@@ -1,0 +1,85 @@
+{
+  "id": "QA-431",
+  "title": "Restore team on the board starts what its preview says, and says what it could not",
+  "area": "restore",
+  "severity": "high",
+  "origin": [
+    9264
+  ],
+  "start": [
+    "After a restart of the computer: two members of a saved tmux server, nobody runs, and the built-in host has no snapshots.",
+    "Fake providers that report through the real TMT hooks; own HOME, store, tmux and Rex server. No provider account is used."
+  ],
+  "steps": [
+    "Press `w` on the board, open Restore team, choose where, read the preview, press Enter.",
+    "Do it again after a member was started by hand, a folder was removed, a provider broke, or the plan could not be read."
+  ],
+  "expect": [
+    "The entry is there although this host has no snapshots. Nothing starts before the preview is confirmed.",
+    "Then each member runs once, with its conversation, where the preview said.",
+    "A plan that changed starts nothing and shows the new plan.",
+    "A member that cannot start is named with the reason and the command that helps; the others start.",
+    "A plan that cannot be read says so, and Try again works."
+  ],
+  "symptom": [
+    "After a restart the board says that there are no snapshots, and offers no way to bring the team back."
+  ],
+  "control": "Nobody runs after the loss; the case stops as not tested otherwise.",
+  "proof": {
+    "fails_on": [
+      "8bcef6420a (Ops .503)"
+    ],
+    "passes_on": [
+      "12e9f47414 (alpha.1020, Ops .505)"
+    ],
+    "by": "qa-claude, 3 runs of each on the new build"
+  },
+  "needs": {
+    "platform": [
+      "macos"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake",
+    "also": "Rex, and QA_CLI: the folder of an unpacked tmt-cli archive"
+  },
+  "limit_seconds": 180,
+  "run": "board_restore.py",
+  "variants": [
+    {
+      "name": "in-place",
+      "runs": 3,
+      "what": "Everybody goes back to tmux"
+    },
+    {
+      "name": "to-rex",
+      "runs": 3,
+      "what": "The same team opens in Rex"
+    },
+    {
+      "name": "plan-changed",
+      "runs": 3,
+      "what": "A member is started by hand while the preview is open"
+    },
+    {
+      "name": "missing",
+      "runs": 3,
+      "what": "The folder of a member is gone"
+    },
+    {
+      "name": "start-fails",
+      "runs": 3,
+      "what": "A provider does not start; after its repair the same way brings the rest"
+    },
+    {
+      "name": "plan-unread",
+      "runs": 3,
+      "what": "The plan cannot be read, then Try again and Esc"
+    }
+  ],
+  "automated_by": "Go tests of the board use a stand-in for `tmt`"
+}
