@@ -48,9 +48,10 @@ environment waits 55 minutes outside the cut lock, without holding a runner.
 After the wait the run acquires `release-cut` and checks out live main once for
 both tooling and source. It verifies the environment and the origin's exact
 successful skip attempt, and independently checks 55 elapsed minutes.
-A newer live admission supersedes it. Otherwise it verifies the checkout remains
-on main's history and uses the usual allocation path, including the no-change exit. Missing protection or
-incomplete history fails closed.
+A live admission after the latest successful cadence skip supersedes the deferred run.
+Otherwise it verifies the checkout remains on main's history and uses the usual
+allocation path, including the no-change exit. Missing protection or incomplete
+history fails closed.
 Schedule and owner dispatch keep their existing behavior and bypass the cadence.
 
 An admitted run reads main HEAD and cuts the newest commit up to it that has its own green
@@ -258,8 +259,10 @@ run listing) plus one read; after those two reads, a second uncertain dispatch
 stays unreconciled and exits nonzero.
 **File the allocation-index work before the catalogue reaches 5,800 releases: above it, three
 complete cut reads exceed the 180-call budget, and above 10,000 (100 pages) the cut reader fails.**
-The extension listing (`ghApi().listReleases`) allows 60 seconds per attempt, about 6,300 releases
-at the measured page rate, and 64 MiB of output.
+`ghApi().listReleases` reads one page at a time, with up to three 10 s attempts
+per page (1 s then 2 s backoff), 150 s overall, 100 pages (10,000 releases)
+and 64 MiB of output. If the count or first release ID changes during the read,
+it starts over at most twice before refusing the listing.
 No recent-window truncation is safe yet: old held/tagless drafts still reserve
 versions. A future early-terminating scan must prove equivalence for allocated
 ancestor selection, including non-main cuts and failed drafts, or use a reviewed index.
