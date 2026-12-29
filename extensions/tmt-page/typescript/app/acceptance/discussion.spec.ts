@@ -1750,6 +1750,7 @@ test('an answer the serve never took is not called answered, and a reload keeps 
 });
 
 /** An answer that is stored while the record of its Ask is not, and the page after a reload. */
+const wire = { on: false, seen: 0, nth: 0, arrived: false, mute: false, hit: false, cut: () => {} };
 async function untoldAnswer(world: AcceptanceWorld) {
   const door = await startDoor(world, await freePort());
   const agent = await world.startAgent('waiting-agent');
@@ -1766,6 +1767,19 @@ async function untoldAnswer(world: AcceptanceWorld) {
     const server = ws.connectToServer();
     ws.onMessage((message) => {
       const type = (JSON.parse(String(message)) as { type: string }).type;
+      if (wire.on && type === 'append') {
+        const at = wire.seen++;
+        if (at === wire.nth) {
+          wire.on = false;
+          wire.hit = true;
+          if (wire.arrived) {
+            wire.mute = true;
+            server.send(message);
+            setTimeout(() => wire.cut(), 400);
+          } else wire.cut();
+          return;
+        }
+      }
       if (armed && stored && type === 'append') {
         held++;
         return;
@@ -1773,7 +1787,9 @@ async function untoldAnswer(world: AcceptanceWorld) {
       if (armed && type === 'append') stored = true;
       server.send(message);
     });
-    server.onMessage((message) => ws.send(message));
+    server.onMessage((message) => {
+      if (!wire.mute) ws.send(message);
+    });
   });
   const question = '10000000-0000-4000-8000-000000000101';
   const created = createPage(
@@ -1862,6 +1878,11 @@ async function untoldAnswer(world: AcceptanceWorld) {
       release();
     },
     mend: () => (down = false),
+    lines,
+    cut: () => {
+      down = true;
+      for (const ws of lines) void ws.close({ code: 1001 }).catch(() => {});
+    },
   };
 }
 
@@ -2289,3 +2310,70 @@ for (const [clock, ahead] of [
       await inOrder();
     });
   });
+
+/** The line breaks as the nth request after the press goes out; it comes back after a while. */
+test('LOOP95 the line breaks while the message goes out', async () => {
+  test.setTimeout(150_000);
+  await withWorld(async (world) => {
+    const { page, line, notice, told, again, cut, mend } = await untoldAnswer(world);
+    const round = test.info().repeatEachIndex;
+    const nth = round % 3;
+    const back = round % 2 ? 4000 : 0;
+    const arrived = process.env.HELPER === 'arrived';
+    await expect(again).toBeEnabled();
+    await page.waitForTimeout(1500);
+    const t0 = Date.now();
+    const watch = () => page.evaluate((from) => {
+      const rows: string[] = ((window as any).rows ??= []);
+      const sample = () => {
+        const n = document.querySelector('[data-question-group] [data-testid="recipient-failure"]');
+        const b = n?.querySelector('button');
+        const l = document.querySelector('[data-question-group] .question-line');
+        const now = `${n ? n.textContent : 'NO NOTICE'} | ${b ? (b.matches(':disabled,[aria-disabled=true]') ? 'off' : 'ON') : 'NO BUTTON'} | ${l?.getAttribute('data-state')}`;
+        if (rows.at(-1)?.split(' ms ')[1] !== now) rows.push(`${Date.now() - from} ms ${now}`);
+        requestAnimationFrame(sample);
+      };
+      sample();
+    }, t0);
+    await watch();
+    Object.assign(wire, { on: false, seen: 0, nth, arrived, mute: false, hit: false });
+    wire.cut = () => { broke = Date.now() - t0; cut(); setTimeout(() => { wire.mute = false; mend(); }, back); };
+    wire.on = true;
+    const ops: string[] = [];
+    let seen = -1;
+    let broke = -1;
+    await page.route(/\/append$/, async (route) => {
+      const at = ++seen;
+      let op = '?';
+      try { op = JSON.parse(route.request().postData() ?? '{}').operation ?? '-'; } catch { op = 'binary'; }
+      if (broke < 0) ops.push(op);
+      if (at >= 0) return void route.continue().catch(() => {});
+      broke = Date.now() - t0;
+      if (arrived) await route.fetch().catch(() => {});
+      cut();
+      await route.abort('connectionfailed').catch(() => {});
+      setTimeout(mend, back);
+    });
+    await again.click();
+    await page.waitForTimeout(20_000);
+    const rows = await page.evaluate(() => (window as any).rows as string[]);
+    const before = told().length;
+    let after = 'no button';
+    if ((await again.count()) && (await again.isEnabled())) {
+      await again.click();
+      await page.waitForTimeout(6000);
+      after = `pressed: told ${told().length} ${await line.getAttribute('data-state')} ${JSON.stringify(await notice.allTextContents())}`;
+    }
+    page.on('dialog', (dialog) => void dialog.accept());
+    await page.reload();
+    await page.waitForTimeout(6000);
+    const reloaded = `${await line.getAttribute('data-state')} ${JSON.stringify(await notice.allTextContents())} button ${await again.count()} told ${told().length}`;
+    let last = 'no button';
+    if ((await again.count()) && (await again.isEnabled())) {
+      await again.click();
+      await page.waitForTimeout(8000);
+      last = `told ${told().length} ${await line.getAttribute('data-state')} ${JSON.stringify(await notice.allTextContents())}`;
+    }
+    console.log('LOOP95', JSON.stringify({ last, nth, back, arrived, broke, ops, before, rows, after, reloaded }));
+  });
+});
