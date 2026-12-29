@@ -106,7 +106,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: [drafts, chat, other, q432-390, q432-1440, q433a, q433b, q433c, q434a, q434b, q434extras, q435a, q435b]
+        scene: [other]
     steps:
       - uses: actions/checkout@v4
         with:

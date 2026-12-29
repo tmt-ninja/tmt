@@ -8,14 +8,15 @@ const composer = (page) => page.getByTestId('chat-panel').getByRole('combobox', 
 const written = async (page) => ((await composer(page).textContent()) ?? '').replaceAll('\u200b', '');
 
 async function chat(page) {
-  if (!(await composer(page).isVisible()))
-    await page.getByRole('button', { name: /^(Open chat|Chat)/i }).first().click();
+  const button = page.getByRole('button', { name: /^(Open chat|Chat)/i }).first();
+  await composer(page).filter({visible:true}).or(button).first().waitFor({state:'visible'});
+  if (!(await composer(page).isVisible())) await button.click();
   await composer(page).waitFor({ state: 'visible', timeout: 20_000 });
 }
 
 const steps = {
   async pair({ device, link, profile, phone }) {
-    const size = phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : {};
+    const size = phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1440, height: 900 } };
     const context = await chromium.launchPersistentContext(profile, { headless: true, ...size });
     const page = await context.newPage();
     devices[device] = { context, page, loads: 0 };
@@ -31,6 +32,32 @@ const steps = {
     const status = devices[device].page.locator('#status:is([data-state="paired"], [data-state="blocked"])');
     await status.waitFor({ timeout: 30_000 });
     return { state: await status.getAttribute('data-state') };
+  },
+  async dismiss({device}) {
+    const {page}=devices[device];
+    await page.keyboard.press('Escape');
+    await page.getByTestId('chat-panel').waitFor({state:'hidden',timeout:5000});
+    return {ok:true};
+  },
+  async visit({device,address,words,theme,shot}) {
+    const {page}=devices[device];
+    await page.emulateMedia({colorScheme:theme});
+    await page.goto(address);
+    await page.getByText(words,{exact:true}).first().waitFor({state:'visible',timeout:12000});
+    const panel = page.getByTestId('chat-panel');
+    if (await panel.isVisible()) {
+      await page.keyboard.press('Escape');
+      await panel.waitFor({state:'hidden', timeout:5000});
+    }
+    await page.getByText(words,{exact:true}).first().click({trial:true,timeout:6000});
+    await page.evaluate(() => document.fonts.ready.then(() => true));
+    if (shot) await page.screenshot({path:shot,animations:'disabled'});
+    const path = new URL(page.url()).pathname;
+    return {ok:path.startsWith('/page/'),path,body:await page.locator('body').innerText()};
+  },
+  async reload({device,words}) {
+    await devices[device].page.reload();
+    return steps.look({device,words});
   },
   async open({ device, address, words }) {
     const { page } = devices[device];
