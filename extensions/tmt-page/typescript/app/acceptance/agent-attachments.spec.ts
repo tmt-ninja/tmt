@@ -547,3 +547,86 @@ test('an agent sees the files of a Chat message in its request and reads them by
     }
   });
 });
+
+for(const scene of ['answer-race', 'chat-race', 'chat-reload', 'answer-reload', 'group', 'archive', 'two-tabs', 'answer-race-file', 'chat-race-file']){
+ test('QA9800 '+scene,async()=>{
+  test.setTimeout(160000);
+  await withWorld(async world=>{
+   const door=await startDoor(world,await freePort());
+   const agent=await world.startAgent('retry-agent');
+   const author=await pairBrowser(world,'retry-author',{talk:true});
+   const line=await silent(author.context,60);
+   const chat=scene.startsWith('chat'),multi=scene==='group',file=scene.includes('file');
+   const ids=['10000000-0000-4000-8000-000000000111','10000000-0000-4000-8000-000000000112'];
+   const qs=ids.slice(0,multi?2:1).map((id,i)=>'<tmt-question data-id="'+id+'" data-kind="short" data-agent="retry-agent"><p data-question>Which text '+(i+1)+'?</p></tmt-question>');
+   const created=chat?createPage(world,'Retry chat','<h1>Retry chat</h1>'):createPage(world,'Retry answers','<h1>Retry answers</h1>'+(multi?'<tmt-questions data-id="10000000-0000-4000-8000-000000000110"><p data-title>Choices</p>'+qs.join('')+'</tmt-questions>':qs[0]),agent.pane,ids.slice(0,qs.length).map(id=>({id,agent:agent.id})));
+   const page=await openPage(door,author,created);
+   const twin=scene==='two-tabs'?await openPage(door,author,created):undefined;
+   if(twin)await expect(twin.getByLabel('Your answer',{exact:true}).first()).toBeVisible({timeout:20000});
+   const panel=chat?page.getByTestId('chat-panel'):page.locator('[data-question-group]');
+   const words='Original cedar',next='Revised birch',second='Second oak';
+   const comments=()=>JSON.parse(run(world,world.binaries.colab,['threads',created.pageId,'--json'])).threads.flatMap((t:any)=>t.comments).filter((c:any)=>[words,next,second].some(w=>c.body?.includes(w)));
+   const proof=async(label:string)=>{
+    console.log('QA9800',scene,label,JSON.stringify(comments().map((c:any)=>[c.body,c.attachments?.map((a:any)=>a.name)])),agent.received().map(a=>[words,next,second].filter(w=>String(a.message).includes(w))),(await page.locator('body').innerText()).slice(-430));
+    await page.screenshot({path:process.env.CAP_DIR+'/'+scene+'-'+test.info().repeatEachIndex+'-'+label+'.png'});
+   };
+   world.onFailure(async()=>proof('failure'));
+   const field=panel.getByLabel('Your answer',{exact:true}).filter({visible:true}).first();
+   if(chat)await composeChat(page,agent,words);
+   else{
+    if(multi)await panel.locator('.question-line').first().click();
+    await field.fill(words);
+    if(file)await panel.getByTestId('attachment-input').setInputFiles([{name:'note.txt',mimeType:'text/plain',buffer:Buffer.from('saved note')}]);
+   }
+   if(chat&&file)await give(panel.getByTestId('annotation-compose'),'drop','note.txt','text/plain',Buffer.from('saved note').toString('base64'));
+   if(file)await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
+   const send=panel.getByRole('button',{name:chat?/^Send$/:/^Send (1 )?answer/});
+   await expect(send).toBeEnabled();
+   line.arm();
+   await send.click();
+   const retry=panel.getByRole('button',{name:'Retry',exact:true}).first();
+   await expect.poll(()=>line.cut(),{timeout:15000}).toBe(true);
+   await expect.poll(()=>comments().length,{timeout:15000}).toBe(1);
+   if(chat)await expect(retry).toBeVisible({timeout:65000});
+   if(scene==='answer-reload'){
+    await expect.poll(()=>retry.isVisible().then(v=>v||agent.received().length>0),{timeout:100000}).toBe(true);
+    console.log('QA9800 reload at Retry',await retry.isVisible());
+   }
+   expect(line.cut()).toBe(true);
+   await proof('before');
+   expect(comments()).toHaveLength(1);
+   if(scene!=='answer-reload')expect(agent.received()).toHaveLength(0);
+   if(scene==='archive')run(world,world.binaries.colab,['archive',created.pageId]);
+   if(multi){
+    await panel.locator('.question-line').nth(1).click({timeout:55000});
+    await panel.getByLabel('Your answer',{exact:true}).nth(1).fill(second,{timeout:55000});
+    await expect(panel.getByLabel('Your answer',{exact:true}).nth(1)).toHaveValue(second);
+   }
+   if(scene.includes('reload')&&!agent.received().length)await page.reload({waitUntil:'domcontentloaded'});
+   if(scene.includes('race')){
+    await retry.click({timeout:85000}).then(()=>console.log('QA9800 Retry clicked'),()=>console.log('QA9800 no click'));
+   }
+   if(scene==='archive')await expect(page.locator('.status')).toContainText('Archived',{timeout:100000});
+   else await expect(page.getByTestId('comment-entry').filter({hasText:words}).first()).toBeVisible({timeout:100000});
+   if(multi||scene==='archive'){
+    await expect.poll(()=>agent.received().length,{timeout:6000}).toBeGreaterThan(0).catch(()=>{});
+    await proof('guard');
+    expect(agent.received()).toHaveLength(0);
+    expect(comments()).toHaveLength(1);
+    if(multi)await expect(retry).toBeEnabled();
+    return;
+   }
+   await expect.poll(()=>agent.received().length,{timeout:30000}).toBe(1);
+   await proof('after');
+   if(twin)await expect(twin.getByTestId('comment-entry').filter({hasText:words})).toHaveCount(1);
+   await page.reload();
+   if(chat)await openChat(page);
+   await expect(page.getByTestId('comment-entry').filter({hasText:words})).toHaveCount(1,{timeout:20000});
+   await proof('reload');
+   expect(comments()).toHaveLength(1);
+   expect(agent.received()).toHaveLength(1);
+   expect(String(agent.received()[0]?.message)).toContain(words);
+   if(file)expect(comments()[0].attachments.map((a:any)=>a.name)).toEqual(['note.txt']);
+  });
+ });
+}
