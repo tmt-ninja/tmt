@@ -2353,14 +2353,20 @@ test('UPGRADE95 an answer that was stuck in the released version', async () => {
     page.on('response', (response) => {
       if (response.request().resourceType() !== 'script' || !response.ok()) return;
       loaded.push(
-        response.body().then(
-          (body) => createHash('sha256').update(body).digest('hex').slice(0, 12),
-          () => 'unread',
-        ),
+        // The body of a script that a reload cut off may never come.
+        Promise.race([
+          response.body().then(
+            (body) => createHash('sha256').update(body).digest('hex').slice(0, 12),
+            () => 'unread',
+          ),
+          new Promise<string>((resolve) => setTimeout(() => resolve('cut off'), 5000)),
+        ]),
       );
     });
     const app = async () => {
-      const found = [...new Set(await Promise.all(loaded))].sort();
+      const all = await Promise.all(loaded);
+      console.log('SCRIPTS95', all.length, 'cut off', all.filter((h) => h === 'cut off').length);
+      const found = [...new Set(all)].sort();
       loaded = [];
       return found;
     };
@@ -2385,7 +2391,7 @@ test('UPGRADE95 an answer that was stuck in the released version', async () => {
     const now = await app();
     expect(now.length).toBeGreaterThan(0);
     // Something that the old page never loaded: the new program runs in the browser.
-    expect(now.filter((hash) => hash !== 'unread' && !old.includes(hash))).not.toEqual([]);
+    expect(now.filter((hash) => hash.length === 12 && !old.includes(hash))).not.toEqual([]);
     steps.push(`upgraded ${version()}: ${await shown()} told ${told().length}`);
     if (way === 'comment') {
       await selectInRenderer(page, 'h1');
