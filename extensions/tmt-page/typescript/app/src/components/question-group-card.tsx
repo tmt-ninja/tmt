@@ -86,6 +86,7 @@ export function QuestionGroupCard({
     error,
     undelivered,
     settleFailure,
+    retryFailure,
     sending,
     directory,
     retryDirectory: retry,
@@ -419,6 +420,7 @@ export function QuestionGroupCard({
             failures={undelivered}
             binding={ask}
             blocked={disabled}
+            retry={retryFailure}
             settled={settleFailure}
           />
         </div>
