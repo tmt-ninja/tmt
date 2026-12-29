@@ -35,6 +35,13 @@ export async function storeAskDraft(intent: SignedAsk): Promise<'created' | 'exi
   });
 }
 
+/** The request to ask again that this device is storing, until it is stored. */
+const retryKey = (space: string, page: string, device: string) =>
+  `ask-retry-unstored:${space}:${page}:${device}`;
+/** Whether a request to ask again was left before it was stored (#9795). */
+export const retryLeft = async (space: string, page: string, device: string) =>
+  (await record<string>(retryKey(space, page, device))) !== undefined;
+
 export interface AskRecordStoreOptions {
   space: string;
   page: string;
@@ -176,7 +183,12 @@ export class AskRecordStore {
           retryOf,
         );
         await record(pairKey, intent.operationId);
-        return this.adopt(signed, labels);
+        const { space, page, deviceId } = this.scope;
+        const left = retryKey(space, page, deviceId);
+        await record(left, intent.operationId);
+        const adopted = await this.adopt(signed, labels);
+        if ((await record<string>(left)) === intent.operationId) await deleteRecord(left);
+        return adopted;
       });
     }
     const value: AskRecord = {

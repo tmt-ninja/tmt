@@ -36,13 +36,20 @@ class Channel {
 }
 afterEach(() => vi.unstubAllGlobals());
 
-function leader(options: { refuse?: () => Error } = {}) {
+function leader(
+  options: {
+    refuse?: () => Error;
+    saved?: ReturnType<typeof saved>;
+    lands?: boolean;
+    finishes?: boolean;
+  } = {},
+) {
   vi.stubGlobal('BroadcastChannel', Channel);
   vi.stubGlobal('navigator', {
     locks: { request: (_key: string, _options: unknown, fn: () => unknown) => fn() },
   });
   const appended: { seq: string }[] = [];
-  let conflict = true;
+  let conflict = !options.lands;
   const refusal = options.refuse ?? (() => new OwnCheckpointRefused());
   const connection = {
     ready: Promise.resolve(),
@@ -78,7 +85,14 @@ function leader(options: { refuse?: () => Error } = {}) {
     },
   };
   const records = memoryRecords();
-  const writer = new Writer(stream, async () => connection as unknown as Connection, records);
+  if (options.saved) void records(stream, options.saved);
+  const writer = new Writer(
+    stream,
+    async () => connection as unknown as Connection,
+    records,
+    undefined,
+    async () => options.finishes === true,
+  );
   return { writer, records, appended };
 }
 
@@ -100,6 +114,8 @@ it('drops a checkpoint the serve refused with CONFLICT, reports it not combined,
   }
 });
 
+/** A new writer has looked for an unfinished write by then. */
+const opened = () => new Promise((resolve) => setTimeout(resolve));
 const saved = (kind: 'checkpoint' | 'update') => ({
   pending: {
     id: '00000000-0000-4000-8000-0000000000a1',
@@ -135,5 +151,75 @@ it('never drops a saved update, whatever the refusal says', async () => {
     } finally {
       writer.close();
     }
+  }
+});
+
+it('finishes a write that an earlier page left, without another write (#9795)', async () => {
+  const { writer, records, appended } = leader({
+    saved: saved('update'),
+    finishes: true,
+    refuse: () => new Error('lost'),
+  });
+  try {
+    await opened();
+    // The line broke again: the exact bytes stay.
+    expect(appended.map((entry) => entry.seq)).toEqual(['12']);
+    expect((await records<{ pending: unknown }>(stream))?.pending).not.toBeNull();
+    expect(writer.unfinished).toBe(true);
+  } finally {
+    writer.close();
+  }
+  const next = leader({ saved: saved('update'), lands: true, finishes: true });
+  try {
+    await opened();
+    expect(next.appended).toEqual([saved('update').pending.entry]);
+    expect(await next.records(stream)).toEqual({
+      pending: null,
+      completed: [saved('update').pending.id],
+    });
+    expect(next.writer.unfinished).toBe(false);
+  } finally {
+    next.writer.close();
+  }
+});
+
+it.each([
+  ['no write was left', undefined, true],
+  ['the write that was left waits for the next one', saved('update'), false],
+])('sends nothing at the start when %s (#9795)', async (_when, left, finishes) => {
+  const { writer, records, appended } = leader({ saved: left, finishes });
+  try {
+    await opened();
+    expect(appended).toEqual([]);
+    expect(await records(stream)).toEqual(left);
+  } finally {
+    writer.close();
+  }
+});
+
+it('drops a refused checkpoint that an earlier page left, and the next write lands (#9795)', async () => {
+  const { writer, records, appended } = leader({ saved: saved('checkpoint'), finishes: true });
+  try {
+    await opened();
+    expect(appended.map((entry) => entry.seq)).toEqual(['12']);
+    expect((await records<{ pending: unknown }>(stream))?.pending).toBeNull();
+    await writer.submit(new Uint8Array([9]));
+    expect(appended.map((entry) => entry.seq)).toEqual(['12', '13']);
+  } finally {
+    writer.close();
+  }
+});
+
+it('knows a write of this page that the line left, not one of an earlier page (#9795)', async () => {
+  const lost = leader({ refuse: () => new Error('lost') });
+  const earlier = leader({ saved: saved('update') });
+  try {
+    await expect(lost.writer.submit(new Uint8Array([9]))).rejects.toThrow();
+    expect(lost.writer.unfinished).toBe(true);
+    await opened();
+    expect(earlier.writer.unfinished).toBe(false);
+  } finally {
+    lost.writer.close();
+    earlier.writer.close();
   }
 });
