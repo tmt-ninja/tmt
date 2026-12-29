@@ -268,7 +268,9 @@ export function StructuredQuestion({
         sending={row.unsent}
         undelivered={row.undelivered}
         saved={saved}
-        busy={answers.sending.includes(question.id) || answers.resolvingDefaults}
+        busy={
+          answers.sending.includes(question.id) || answers.resolvingDefaults || answers.retrying
+        }
         error={
           row.draft.failed
             ? 'Could not confirm this answer. Your draft is kept for the next Send.'
@@ -293,7 +295,7 @@ export function StructuredQuestion({
                 setSendNext(true);
               }
         }
-        onRetry={row.draft.failed ? () => void send() : undefined}
+        onRetry={row.draft.failed ? () => answers.retrySend() : undefined}
         onFollowUp={
           !renderDiscussion && answered !== undefined
             ? () =>

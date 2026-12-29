@@ -264,6 +264,25 @@ it('a stale page reuses the local bytes and the message id, and releases the old
   expect(value.discard).toHaveBeenCalledTimes(1);
 });
 
+it('files sent again with other words are another message, and the first keeps its files (#9798)', async () => {
+  const { value } = binding();
+  const draft = new AttachmentDraft(() => value);
+  await draft.add([file('one')]);
+  draft.saying('First');
+  await draft.prepare();
+  const { messageId } = draft.getSnapshot();
+  draft.saying('First');
+  await draft.prepare();
+  expect([draft.getSnapshot().messageId, states(draft)]).toEqual([messageId, ['stored']]);
+  draft.saying('Other');
+  expect(draft.getSnapshot().messageId).not.toBe(messageId);
+  expect(await draft.prepare()).toMatchObject({
+    attach: { messageId: draft.getSnapshot().messageId },
+  });
+  expect(value.upload).toHaveBeenCalledTimes(2);
+  expect(value.discard).not.toHaveBeenCalled();
+});
+
 it('removing or leaving the composer releases what was stored; sending keeps it', async () => {
   const { value } = binding();
   const draft = new AttachmentDraft(() => value);

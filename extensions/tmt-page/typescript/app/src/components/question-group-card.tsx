@@ -19,7 +19,7 @@ import type { QuoteSelector, ThreadView } from '../thread-records.js';
 import { text } from '../strings.js';
 import { useNotificationModalPresence } from '../reply-notification-context.js';
 import { QuestionCard } from './question-card.js';
-import { emptyDraft, useQuestionAnswers } from '../use-question-answers.js';
+import { emptyDraft, useQuestionAnswers, type SendHooks } from '../use-question-answers.js';
 
 /** One admitted group owns all drafts, visible recipients, publication outcomes and its footer. */
 export function QuestionGroupCard({
@@ -99,6 +99,8 @@ export function QuestionGroupCard({
     sendLabel,
     disabled,
     send: sendAnswersOf,
+    retrySend,
+    retrying,
     retryInput,
   } = useQuestionAnswers({
     group,
@@ -170,9 +172,10 @@ export function QuestionGroupCard({
     const next = [...rows.slice(index + 1), ...rows.slice(0, index)].find((row) => !row.answer);
     lines.current.get(next?.question.id ?? selected)?.focus({ preventScroll: true });
   }, [focusChange, activeAnswered, selected, expanded, members, rows, onCollapse]);
-  async function send() {
+  /** What the card does around a Send, or a Retry that waits for the agents first. */
+  function sendHooks(): SendHooks {
     const disclosureVersion = disclosure.current.version;
-    await sendAnswersOf({
+    return {
       before() {
         setFocusReply(undefined);
         setFocusChange(undefined);
@@ -192,8 +195,9 @@ export function QuestionGroupCard({
         if (!section.current?.contains(document.activeElement))
           section.current?.focus({ preventScroll: true });
       },
-    });
+    };
   }
+  const send = () => sendAnswersOf(sendHooks());
   function card(question: Question) {
     const row = rows.find((value) => value.question.id === question.id)!;
     const records = conversationAsks(row.thread, asks).filter(
@@ -242,7 +246,7 @@ export function QuestionGroupCard({
         blocked={blocked}
         readOnly={readOnly}
         connectionPresentation={connectionPresentation}
-        busy={sending.includes(question.id)}
+        busy={sending.includes(question.id) || retrying}
         recorded={!!row.draft.pending}
         body={row.body}
         error={
@@ -267,13 +271,7 @@ export function QuestionGroupCard({
               }
             : undefined
         }
-        onRetry={
-          row.draft.failed
-            ? () => {
-                void send();
-              }
-            : undefined
-        }
+        onRetry={row.draft.failed ? () => retrySend(sendHooks()) : undefined}
         retryInput={retryInput}
         files={filesOf(question.id)}
       />

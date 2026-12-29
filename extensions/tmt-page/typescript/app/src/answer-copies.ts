@@ -19,6 +19,8 @@ export interface SentAnswer {
  */
 export class AnswerCopies {
   #kept = new Map<string, { key: string; body: string }>();
+  /** Answers that the page shows although their Send did not confirm them. */
+  #arrived = new Map<string, { id: string; body: string }>();
   #open = true;
   /** One per group: the end of one group's Send never takes another's warning away. */
   readonly #warn = (event: BeforeUnloadEvent) => {
@@ -34,7 +36,11 @@ export class AnswerCopies {
   ) {
     window.addEventListener('beforeunload', this.#warn);
     let stored = store !== undefined;
-    for (const { question, body, destination, message } of store ? answers : []) {
+    for (const { question, body, destination, message: own } of store ? answers : []) {
+      // The same words again are the same answer, which the page may have: it keeps its ID.
+      const arrived = this.#arrived.get(question);
+      if (arrived?.body !== body) this.#arrived.delete(question);
+      const message = own ?? this.#arrived.get(question)?.id;
       const earlier = this.#kept.get(question);
       if (earlier?.body === body && (!message || copiedMessage(earlier.key) === message)) continue;
       const key = await store!
@@ -54,13 +60,24 @@ export class AnswerCopies {
   /** The ID that the answer's comment is written under: its copy names it (#9419). */
   message(question: string) {
     const kept = this.#kept.get(question);
-    return kept && copiedMessage(kept.key);
+    return kept ? copiedMessage(kept.key) : this.#arrived.get(question)?.id;
   }
 
-  /** The answer is in the discussion: its copy goes. */
-  confirmed(store: PendingMessageStore | undefined, question: string, body?: string) {
+  /** The page shows the answer: its copy goes. Its Send may still fail, and a retry of it is the same
+   * answer, so the ID stays until a Send confirms it (#9798). */
+  arrived(store: PendingMessageStore | undefined, question: string, body: string) {
     const kept = this.#kept.get(question);
-    if (!store || !kept || (body !== undefined && kept.body !== body)) return;
+    if (!store || kept?.body !== body) return;
+    this.#kept.delete(question);
+    this.#arrived.set(question, { id: copiedMessage(kept.key), body });
+    this.#clear(store, kept.key);
+  }
+
+  /** A Send confirmed the answer: its copy goes. */
+  confirmed(store: PendingMessageStore | undefined, question: string) {
+    this.#arrived.delete(question);
+    const kept = this.#kept.get(question);
+    if (!store || !kept) return;
     this.#kept.delete(question);
     this.#clear(store, kept.key);
   }

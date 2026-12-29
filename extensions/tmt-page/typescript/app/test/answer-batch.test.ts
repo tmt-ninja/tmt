@@ -578,6 +578,7 @@ it('a batch Ask belongs to every question thread it covers, and its reply to the
 
 function files(result: PrepareResult) {
   return {
+    saying: vi.fn(),
     prepareThrough: vi.fn(async () => result),
     committed: vi.fn(),
     stale: vi.fn(),

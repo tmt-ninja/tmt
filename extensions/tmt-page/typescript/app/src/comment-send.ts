@@ -81,9 +81,16 @@ export async function sendCommentAsks(
     failures.push(failure);
     failed?.(failure);
   };
+  const { conversation: before, ...detail } = input;
+  // A retry finds its own message in the discussion when the first try did arrive (#9798).
+  const conversation = before && {
+    ...before,
+    comments: before.comments.filter(
+      ({ ref }) => ref.writer !== origin.message.writer || ref.id !== origin.message.id,
+    ),
+  };
   for (const destination of destinations) {
     if (!binding) break;
-    const { conversation, ...detail } = input;
     const askInput: AskAgainInput = {
       ...detail,
       context: { ...origin, conversation },
