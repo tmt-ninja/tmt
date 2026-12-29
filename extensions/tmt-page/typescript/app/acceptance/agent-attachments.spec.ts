@@ -258,6 +258,77 @@ test('one Send records an answer with its file once, the line lost as the file b
   });
 });
 
+/** Goes silent at the first write after `arm`, which the serve has: no reply comes, and no new line
+ * stands for `seconds`. */
+async function silent(context: BrowserContext, seconds: number) {
+  let armed = false;
+  let back = 0;
+  await context.routeWebSocket(/\/sync/, (tab) => {
+    if (Date.now() < back) return void tab.close({ code: 1011 });
+    const server = tab.connectToServer();
+    let quiet = false;
+    tab.onMessage((message) => {
+      if (quiet) return;
+      if (armed && CUTS['as the message is recorded'](JSON.parse(String(message)))) {
+        armed = false;
+        quiet = true;
+        back = Date.now() + seconds * 1000;
+      }
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      if (!quiet) tab.send(message);
+    });
+    tab.onClose((code, reason) => void server.close({ code, reason }));
+    server.onClose((code, reason) => void tab.close({ code, reason }));
+  });
+  return { arm: () => void (armed = true), cut: () => back > 0 };
+}
+
+test('Retry of an answer whose line went silent stores it once and tells the agent once (#9798)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const agent = await world.startAgent('silent-agent');
+    const author = await pairBrowser(world, 'silent-author', { talk: true });
+    const line = await silent(author.context, 18);
+    const question = '10000000-0000-4000-8000-000000007613';
+    const created = createPage(
+      world,
+      'Silent answer',
+      `<h1>Silent answer</h1><tmt-question data-id="${question}" data-kind="short"><p data-question>Which file?</p></tmt-question>`,
+      agent.pane,
+      [{ id: question, agent: agent.id }],
+    );
+    const stored = () =>
+      (
+        JSON.parse(run(world, world.binaries.colab, ['threads', created.pageId, '--json'])) as {
+          threads: { comments: unknown[] }[];
+        }
+      ).threads.flatMap((thread) => thread.comments).length;
+    const page = await openPage(door, author, created);
+    const group = page.locator('[data-question-group]');
+    await group.getByLabel('Your answer', { exact: true }).fill('Only words');
+    line.arm();
+    await group.getByRole('button', { name: /^Send answer/ }).click();
+    const retry = group.getByRole('button', { name: 'Retry', exact: true });
+    await expect(retry).toBeEnabled({ timeout: 60_000 });
+    expect(line.cut()).toBe(true);
+    // The page is connected again and shows, in the discussion, the answer that the serve had all along.
+    await expect(page.getByTestId('comment-entry').filter({ hasText: 'Only words' })).toHaveCount(
+      1,
+      {
+        timeout: 60_000,
+      },
+    );
+    expect(stored()).toBe(1);
+    await retry.click();
+    await until(() => agent.received().length === 1, 'the answer reached the agent', 30_000);
+    await expect(group.locator('.question-line')).toHaveAttribute('data-state', 'answered');
+    expect(stored()).toBe(1);
+    expect(agent.received()).toHaveLength(1);
+  });
+});
+
 /** A real DragEvent / ClipboardEvent carrying one File, as the browser delivers a drop or a paste. */
 async function give(
   target: Locator,
@@ -461,3 +532,75 @@ test('an agent sees the files of a Chat message in its request and reads them by
     }
   });
 });
+
+for(const scene of ['immediate','changed','group','chat','file same','file changed']){
+ test('QA434 '+scene,async()=>{
+  test.setTimeout(135000);
+  await withWorld(async world=>{
+   const door=await startDoor(world,await freePort());
+   const agent=await world.startAgent('retry-agent');
+   const author=await pairBrowser(world,'retry-author',{talk:true});
+   const line=await silent(author.context,18);
+   const chat=scene==='chat',multi=scene==='group',changed=scene.includes('changed'),file=scene.includes('file');
+   const ids=['10000000-0000-4000-8000-000000000111','10000000-0000-4000-8000-000000000112'];
+   const qs=ids.slice(0,multi?2:1).map((id,i)=>'<tmt-question data-id="'+id+'" data-kind="short" data-agent="retry-agent"><p data-question>Which text '+(i+1)+'?</p></tmt-question>');
+   const created=chat?createPage(world,'Retry chat','<h1>Retry chat</h1>'):createPage(world,'Retry answers','<h1>Retry answers</h1>'+(multi?'<tmt-questions data-id="10000000-0000-4000-8000-000000000110"><p data-title>Choices</p>'+qs.join('')+'</tmt-questions>':qs[0]),agent.pane,ids.slice(0,qs.length).map(id=>({id,agent:agent.id})));
+   const page=await openPage(door,author,created);
+   const panel=chat?page.getByTestId('chat-panel'):page.locator('[data-question-group]');
+   const words='Original cedar',next='Revised birch',second='Second oak';
+   const comments=()=>JSON.parse(run(world,world.binaries.colab,['threads',created.pageId,'--json'])).threads.flatMap((t:any)=>t.comments).filter((c:any)=>[words,next,second].some(w=>c.body?.includes(w)));
+   const proof=async(label:string)=>{
+    console.log('QA434',scene,label,JSON.stringify(comments().map((c:any)=>[c.body,c.attachments?.map((a:any)=>a.name)])),agent.received().map(a=>[words,next,second].filter(w=>String(a.message).includes(w))),(await page.locator('body').innerText()).slice(-430));
+    await page.screenshot({path:process.env.CAP_DIR+'/'+scene+'-'+test.info().repeatEachIndex+'-'+label+'.png'});
+   };
+   world.onFailure(async()=>proof('failure'));
+   const field=panel.getByLabel('Your answer',{exact:true}).filter({visible:true}).first();
+   if(chat)await composeChat(page,agent,words);
+   else{
+    if(multi)await panel.locator('.question-line').first().click();
+    await field.fill(words);
+    if(multi){
+     await panel.locator('.question-line').nth(1).click();
+     await panel.getByLabel('Your answer',{exact:true}).nth(1).fill(second);
+     await expect(field).toHaveValue(words);
+    }
+    if(file){
+     await panel.getByTestId('attachment-input').setInputFiles([{name:'note.txt',mimeType:'text/plain',buffer:Buffer.from('saved note')}]);
+     await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
+    }
+   }
+   const send=panel.getByRole('button',{name:chat?/^Send$/:multi?/^Send 2 answers/:/^Send answer/});
+   await expect(send).toBeEnabled();
+   line.arm();
+   await send.click();
+   const retry=panel.getByRole('button',{name:'Retry',exact:true}).first();
+   await expect(retry).toBeEnabled({timeout:65000});
+   expect(line.cut()).toBe(true);
+   await expect(page.getByTestId('comment-entry').filter({hasText:words})).toHaveCount(1,{timeout:50000});
+   if(scene!=='immediate')await proof('before');
+   if(changed){
+    await field.fill(next);
+    await expect(send).toBeEnabled();
+    await send.click();
+   }else await retry.click();
+   await expect.poll(()=>agent.received().some(a=>String(a.message).includes(changed?next:words)),{timeout:35000}).toBe(true);
+   if(!chat)await expect(panel.locator('.question-line[data-state="answered"]')).toHaveCount(qs.length,{timeout:20000});
+   else await expect(panel.getByTestId('ask-entry')).toHaveAttribute('data-ledger-state','accepted',{timeout:20000});
+   await proof('after');
+   await page.reload();
+   if(chat){
+    await openChat(page);
+    await expect(panel.getByTestId('comment-entry').filter({hasText:words})).toHaveCount(1);
+   }else await expect(panel.locator('.question-line[data-state="answered"]')).toHaveCount(qs.length,{timeout:20000});
+   await proof('reload');
+   const saved=comments();
+   expect(saved).toHaveLength(changed||multi?2:1);
+   for(const term of [words,...(multi?[second]:[]),...(changed?[next]:[])])
+    expect(saved.filter((c:any)=>c.body.includes(term))).toHaveLength(1);
+   if(file)expect(saved.find((c:any)=>c.body.includes(words)).attachments.map((a:any)=>a.name)).toEqual(['note.txt']);
+   for(const term of [changed?next:words,...(multi?[second]:[])])
+    expect(agent.received().filter(a=>String(a.message).includes(term))).toHaveLength(1);
+   if(!multi)expect(agent.received()).toHaveLength(1);
+  });
+ });
+}
