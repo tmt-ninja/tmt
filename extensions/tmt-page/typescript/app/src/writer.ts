@@ -187,7 +187,6 @@ export class Writer {
       .request(key, { signal: this.#controller.signal }, async () => {
         if (this.#closed) return;
         this.#leader = true;
-        this.#tasks = this.#tasks.then(() => this.#finishInterrupted()).catch(() => {});
         await lifetime;
         await this.#tasks; // No second leader until outstanding durable work has settled.
         this.#leader = false;
@@ -250,17 +249,6 @@ export class Writer {
       if (ok) pending.resolve({ seq });
       else pending.reject(notAccepted(refused, conflict));
     }
-  }
-  /** A write that an earlier connection or page left unfinished is finished once this one is
-   * caught up, not only by the next write: what waits for it, such as asking an agent again, may
-   * have nothing else to write (#9795). A failure leaves the exact bytes, as before. */
-  async #finishInterrupted() {
-    if (this.#closed || !(await this.record<SavedWriter>(this.key))?.pending) return;
-    await this.#surviving(async (c) => {
-      await c.ready;
-      requireValue(!this.#closed);
-      await this.#settled(c);
-    });
   }
   /** The saved writer state with any interrupted append finished first: exact stored bytes are
    * retried, never resealed. */
