@@ -1,13 +1,15 @@
 import { expect, test } from '@playwright/test';
 import { text } from '../src/strings.js';
 import { commentsClose, commentsRegion, discussionThread } from '../test/comments-region.js';
+import { backToComments } from '../test/comments-region.js';
+import { commentsAction, commentsStatus, selectThread, sidePanelAtRest } from '../test/page-actions.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { annotationInput, createPage, freePort, openPage, selectInRenderer } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 test.afterEach(disposeActiveWorlds);
 const ROUNDS = Number(process.env.ROUNDS ?? 5);
 const SLOW = Number(process.env.SLOW ?? 1);
-for (const kind of ['plain', 'reopened'])
+for (const kind of ['reopened', 'reopened-seen'])
   test(`press a marker after closing: ${kind}`, async () => {
     test.setTimeout(900_000);
     await withWorld(async (world) => {
@@ -44,17 +46,24 @@ for (const kind of ['plain', 'reopened'])
       const marker = page.frameLocator('iframe').locator('[data-colab-thread]');
       await expect(marker).toHaveCount(1);
       if (SLOW > 1) { const cdp = await a.context.newCDPSession(page); await cdp.send('Emulation.setCPUThrottlingRate', { rate: SLOW }); }
+      const threadId = (await t1.getAttribute('data-thread-id'))!;
       let lost = 0;
       for (let round = 1; round <= ROUNDS; round++) {
-        if (kind === 'reopened') {
-          await commentsRegion(page).getByRole('button', { name: text.threadResolve, exact: true }).click();
-          await commentsRegion(page).getByRole('button', { name: text.threadReopen, exact: true }).click({ timeout: 15_000 });
-          await expect(page.getByTestId('discussion-state')).toHaveCount(0);
-          await expect(marker).toHaveCount(1);
+        if (await backToComments(page).isVisible()) await backToComments(page).click();
+        await expect(commentsStatus(page)).toHaveAccessibleName(/^Comments \(\d+\)/);
+        if (!(await commentsRegion(page).isVisible())) await (await commentsAction(page)).click();
+        await sidePanelAtRest(page);
+        await selectThread(page, threadId);
+        await commentsRegion(page).getByRole('button', { name: text.threadResolve, exact: true }).click();
+        const reopen = commentsRegion(page).getByRole('button', { name: text.threadReopen, exact: true });
+        if (round === 1) {
+          await reopen.waitFor({ timeout: 10_000 }).catch(async () => console.log(`NOREOPEN ${(await commentsRegion(page).innerText()).slice(0, 1500)}`));
         }
+        await reopen.click({ timeout: 15_000 });
+        if (kind === 'reopened-seen') await expect(marker).toHaveCount(1);
         seen = [];
         await commentsClose(page, 'discussion').click();
-        await marker.click();
+        await marker.click({ timeout: 15_000 });
         try {
           await expect(t1).toBeVisible();
         } catch {
