@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"modernc.org/sqlite"
@@ -191,7 +192,7 @@ func (s *Storage) transact(ctx context.Context, readOnly bool, fn func(records) 
 			return transactOn(ctx, conn.BeginTx, true, fn)
 		})
 	}
-	if readOnly || s.trial == nil {
+	if readOnly || s.trial == nil && !s.skipCheckpoint {
 		return transactOn(ctx, s.db.BeginTx, readOnly, fn)
 	}
 	conn, err := s.db.Conn(ctx)
@@ -204,11 +205,48 @@ func (s *Storage) transact(ctx context.Context, readOnly bool, fn func(records) 
 
 func (s *Storage) beginOn(conn *sql.Conn) func(context.Context, *sql.TxOptions) (*sql.Tx, error) {
 	return func(ctx context.Context, options *sql.TxOptions) (*sql.Tx, error) {
+		if s.skipCheckpoint && !options.ReadOnly {
+			s.restartGrownLog(ctx, conn)
+		}
 		if s.trial != nil && !options.ReadOnly {
 			return s.trial.beginWrite(ctx, conn)
 		}
 		return conn.BeginTx(ctx, options)
 	}
+}
+
+// logRestartReserve is the time a write must have left to copy a grown log
+// first. With less, the log waits for a later write.
+const logRestartReserve = 250 * time.Millisecond
+
+// restartGrownLog lets the write that follows start a log over walLimit from
+// its beginning; its commit then trims the file to journal_size_limit. A store
+// that only capture opens write to has no other way back: each open builds the
+// log's index anew and forgets what earlier automatic checkpoints copied.
+//
+// PASSIVE waits for nobody and never takes the write lock, so it cannot make
+// another hook's zero-wait write busy, as TRUNCATE would. If a reader or
+// another checkpoint is in the way, the log grows on and a later write tries
+// again. No outcome here may fail the write.
+func (s *Storage) restartGrownLog(ctx context.Context, conn *sql.Conn) {
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < logRestartReserve {
+		return
+	}
+	// The log lies beside the file a database link leads to.
+	path, err := filepath.EvalSymlinks(s.path)
+	if err != nil {
+		return
+	}
+	if log, err := os.Stat(path + "-wal"); err != nil || log.Size() <= walLimit {
+		return
+	}
+	// A trial store changes its database only after the daily backup. When that
+	// fails, the write meets the same error and reports it.
+	if s.trial != nil && s.trial.ensure(ctx, conn) != nil {
+		return
+	}
+	storagePhase("checkpoint")
+	_, _ = conn.ExecContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)")
 }
 
 func transactOn(ctx context.Context, begin func(context.Context, *sql.TxOptions) (*sql.Tx, error), readOnly bool, fn func(records) error) error {
