@@ -32,6 +32,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
+import { restartColab } from './harness/browser.js';
+import { rmSync } from 'node:fs';
+import nodePath from 'node:path';
 import {
   patchArgs,
   annotationInput as inputFor,
@@ -1830,6 +1833,7 @@ async function untoldAnswer(world: AcceptanceWorld) {
   const again = notice.getByRole('button', { name: text.askAgain, exact: true });
   return {
     page,
+    door,
     group,
     line,
     notice,
@@ -2332,3 +2336,66 @@ for (const [clock, ahead] of [
       await inOrder();
     });
   });
+
+test('UPGRADE95 an answer that was stuck in the released version', async () => {
+  test.setTimeout(180_000);
+  const way = process.env.HELPER!;
+  await withWorld(async (world) => {
+    const fresh = world.binaries.colab;
+    const use = (file: string) => {
+      world.binaries.colab = file;
+      rmSync(nodePath.join((world as unknown as { wrapperDirectory: string }).wrapperDirectory, 'tmt-page'), { force: true });
+      world.linkExtensions();
+    };
+    use(nodePath.join(nodePath.dirname(fresh), 'tmt-page-old'));
+    const { page, door, line, notice, told, again, loseRecord, broken, mend } = await untoldAnswer(world);
+    const app = () => page.evaluate(() => [...document.querySelectorAll('script[src]')].map((n) => (n as HTMLScriptElement).src.split('/').at(-1)).join());
+    const shown = async () => `${await line.getAttribute('data-state')} ${JSON.stringify(await notice.allTextContents())}`;
+    page.on('dialog', (dialog) => void dialog.accept());
+    loseRecord();
+    await again.click();
+    await expect.poll(broken).toBe(true);
+    await page.waitForTimeout(4000);
+    mend();
+    await page.reload();
+    await expect(again).toBeEnabled({ timeout: 30_000 });
+    await again.click();
+    await expect(notice).toContainText('could not be prepared', { timeout: 20_000 });
+    const old = await app();
+    const steps = [`old: ${await shown()} told ${told().length}`];
+    await restartColab(world, door, async () => use(fresh));
+    await page.reload();
+    await expect(again).toBeEnabled({ timeout: 30_000 });
+    expect(await app()).not.toBe(old);
+    steps.push(`upgraded: ${await shown()} told ${told().length}`);
+    if (way === 'comment') {
+      await selectInRenderer(page, 'h1');
+      await page.getByTestId('selection-ask').click();
+      const compose = page.locator('.annotation-new');
+      const input = await inputFor(compose, 'waiting-agent');
+      await input.fill('A plain comment');
+      await input.press('Enter');
+      await expect(page.locator('[data-testid=comment-entry]').filter({ hasText: 'A plain comment' })).toBeVisible();
+      await page.waitForTimeout(3000);
+    } else if (way === 'chat') {
+      await openChat(page);
+      const input = page.getByTestId('chat-panel').getByRole('combobox', { name: 'Message' });
+      await input.fill('A plain message');
+      await input.press('Enter');
+      await page.waitForTimeout(4000);
+    }
+    steps.push(`after ${way}: ${await shown()} told ${told().length}`);
+    if (way !== 'none') {
+      await page.keyboard.press('Escape');
+      await page.reload();
+      await expect(again).toBeEnabled({ timeout: 30_000 });
+    }
+    await again.click();
+    await page.waitForTimeout(8000);
+    steps.push(`pressed: ${await shown()} told ${told().length}`);
+    await page.reload();
+    await page.waitForTimeout(5000);
+    steps.push(`reloaded: ${await shown()} told ${told().length}`);
+    console.log('UPGRADE95', way, JSON.stringify(steps));
+  });
+});
