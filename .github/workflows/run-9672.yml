@@ -1,9 +1,9 @@
 {
- "name": "Press after a reload",
+ "name": "Press a marker",
  "on": {
   "push": {
    "branches": [
-    "run-9785-main"
+    "run-9672-main"
    ]
   }
  },
@@ -149,9 +149,9 @@
     {
      "name": "Type, reload and compare",
      "working-directory": "typescript",
-     "run": "pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --max-failures=0 --reporter=list --output \"$RUNNER_TEMP/colab-acceptance-private/traces\" acceptance/ask-again.probe.spec.ts",
+     "run": "pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --max-failures=0 --reporter=list --output \"$RUNNER_TEMP/colab-acceptance-private/traces\" acceptance/marker-press.probe.spec.ts",
      "env": {
-      "ROUNDS": "40",
+      "ROUNDS": "150",
       "SLOW": "${{ matrix.slow }}"
      }
     },
