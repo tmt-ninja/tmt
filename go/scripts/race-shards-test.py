@@ -150,6 +150,36 @@ class PartitionTest(unittest.TestCase):
         go = suite["WORKFLOW"].parents[2] / "go"
         self.assertEqual([name for name in weights if not list((go / name).glob("*_test.go"))], [])
 
+    def test_remainder_shards_hold_every_other_live_package_once(self):
+        module = subprocess.check_output(["go", "list", "-m"], text=True).strip()
+        weights = suite["duration_weights"]()
+        measured = weights["race-remainder"]
+        with patch.dict(os.environ, GO_FULL_RACE="true"):
+            race, _ = suite["partition"](module, suite["package_list"]())
+        shards = suite["remainder_packages"](module, sorted(race), weights)
+        self.assertEqual(sorted(package for shard in shards for package in shard),
+                         sorted(race - {f"{module}/{package}" for package in suite["PACKAGE_SHARDS"]}))
+        # Every shard and the verifying job must place alike, in whatever order they hold the packages.
+        self.assertEqual(shards, suite["remainder_packages"](module, race, weights))
+        costs = [[measured.get(package.removeprefix(module + "/"), 100) for package in shard] for shard in shards]
+        for shard in costs:
+            self.assertEqual(shard, sorted(shard, reverse=True))
+        loads = [step + sum(shard) for step, shard in zip(suite["REMAINDER_LOADS"], costs)]
+        self.assertEqual(len(loads), len(shards))
+        self.assertLess(max(loads) - min(loads), 0.05 * sum(loads))
+        self.assertLess(sum(costs[0]), sum(costs[1]))  # The first shard also lists the whole inventory.
+        self.assertEqual([name for name in measured if f"{module}/{name}" not in race], [])
+
+    def test_measured_race_shards_share_the_time_evenly(self):
+        weights = suite["duration_weights"]()
+        for package in (suite["STORAGE"], "internal/pagecmd"):
+            times = weights[package]
+            tests = {(f"m/{package}", name) for name in [*times, "TestNew"]}
+            shards = [suite["select"](tests, shard, "m", weights, []) for shard in suite["PACKAGE_SHARDS"][package]]
+            self.assertEqual(sorted(key for shard in shards for key in shard), sorted(tests))
+            loads = [sum(times.get(name, 100) for _, name in shard) for shard in shards]
+            self.assertLess(max(loads) - min(loads), 0.05 * sum(loads))
+
     def test_concurrent_commands_require_each_owner_and_target(self):
         runner = suite["concurrent"]
         owners = {"m/" + name for name in suite["RACE_PACKAGES"]}
@@ -206,6 +236,7 @@ class PartitionTest(unittest.TestCase):
             inventory = {("m/" + pkg, f"Test{i}") for pkg in suite["PACKAGE_SHARDS"] for i in range(5)}
             inventory.update([self.skipped, ("m/internal/cli", "TestRaceBudget")])
             inventory.update([(self.ordinary, "TestOrdinary"), (self.ordinary, "TestOrdinaryBudget")])
+            inventory.update(("m/" + pkg, "TestOwner") for pkg in suite["RACE_PACKAGES"])
             packages = sorted(set(self.normal) | {"m/" + p for p in suite["RACE_PACKAGES"]}
                               | {pkg for pkg, _ in inventory})
             self.assertEqual(suite["partition"]("m", packages), (set(packages), set()))
@@ -225,20 +256,26 @@ class PartitionTest(unittest.TestCase):
             with patch.dict(os.environ, WORKSPACE_BUDGET_PACKAGES="./internal/cli ./test/e2e"), \
                     patch.object(subprocess, "check_output", return_value="m"), patch.object(subprocess, "run"), \
                     patch.dict(runner.__globals__, package_list=lambda: packages, list_tests=discover,
-                               record_tests=record, duration_weights=lambda: {}):
+                               record_tests=record):
                 for shard in suite["SHARDS"]:
                     path = self.directory / f"go-race-{shard}" / f"race-{shard}.json"
                     self.assertEqual(runner(shard, path), 0)
             self.assertEqual(suite["verify"](self.directory), 0)
-            path = self.directory / "go-race-pagecmd-0/race-pagecmd-0.json"
-            original = path.read_text()
-            record = json.loads(original)
-            starts = record["started"]
-            for invalid in (starts[1:], starts + starts[:1]):
-                path.write_text(json.dumps({**record, "started": invalid}))
-                with self.assertRaisesRegex(ValueError, "pagecmd-0"):
+            for shard in ("pagecmd-0", "storage-1", "remainder-0", "remainder-1"):
+                path = self.directory / f"go-race-{shard}/race-{shard}.json"
+                original = path.read_text()
+                record = json.loads(original)
+                for field in ("started", "assigned", "finished"):
+                    rows = record[field]
+                    for invalid in (rows[1:], rows + rows[:1]):
+                        path.write_text(json.dumps({**record, field: invalid}))
+                        with self.subTest(shard=shard, field=field), self.assertRaisesRegex(ValueError, shard):
+                            suite["verify"](self.directory)
+                path.unlink()
+                with self.subTest(shard=shard), self.assertRaisesRegex(ValueError, f"Missing race receipt go-race-{shard}/"):
                     suite["verify"](self.directory)
-            path.write_text(original)
+                path.write_text(original)
+            self.assertEqual(suite["verify"](self.directory), 0)
             with patch.dict(os.environ, WORKSPACE_BUDGET_COUNT="3"), self.assertRaises(ValueError):
                 suite["verify"](self.directory)
         with self.assertRaises(ValueError):

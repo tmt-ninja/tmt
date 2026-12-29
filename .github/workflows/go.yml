@@ -203,7 +203,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON((github.event_name == 'schedule' || inputs.race == 'full') && '["cli-0","cli-1","cli-2","cli-3","api-0","api-1","storage","page-0","page-1","serve-0","serve-1","serve-2","pagecmd-0","pagecmd-1","remainder","workspace"]' || '["concurrent"]') }}
+        shard: ${{ fromJSON((github.event_name == 'schedule' || inputs.race == 'full') && '["cli-0","cli-1","cli-2","cli-3","api-0","api-1","storage-0","storage-1","page-0","page-1","serve-0","serve-1","serve-2","pagecmd-0","pagecmd-1","pagecmd-2","remainder-0","remainder-1","workspace"]' || '["concurrent"]') }}
     timeout-minutes: 30
     env:
       CGO_ENABLED: '1'

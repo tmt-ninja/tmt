@@ -18,14 +18,21 @@ WORKSPACE = "internal/adapters/workspace"
 PACKAGE_SHARDS = {
     CLI: ("cli-0", "cli-1", "cli-2", "cli-3"),
     API: ("api-0", "api-1"),
-    STORAGE: ("storage",),
+    STORAGE: ("storage-0", "storage-1"),
     # These packages run each selected test with the page store both off and on.
     "internal/adapters/pages/page": ("page-0", "page-1"),
     "internal/adapters/pages/serve": ("serve-0", "serve-1", "serve-2"),
-    "internal/pagecmd": ("pagecmd-0", "pagecmd-1"),
+    "internal/pagecmd": ("pagecmd-0", "pagecmd-1", "pagecmd-2"),
 }
 SHARD_PACKAGE = {shard: pkg for pkg, group in PACKAGE_SHARDS.items() for shard in group}
-SHARDS = (*SHARD_PACKAGE, "remainder", "workspace")
+# Every other package, placed whole by its measured duration (#9794). The first shard also
+# lists the tests of every package, internal/cli included: the inventory that `verify` checks
+# all shards against. That takes 212 s, in which a shard gets through about 3.5 s of package
+# time a second; in hundredths of a second as the weights.
+REMAINDER_SHARDS = ("remainder-0", "remainder-1")
+REFERENCE_SHARD = REMAINDER_SHARDS[0]
+REMAINDER_LOADS = (742_00, 0)
+SHARDS = (*SHARD_PACKAGE, *REMAINDER_SHARDS, "workspace")
 # Ordinary (no -race) shards for CI's Go tests job and go.yml's dispatched test jobs:
 # internal/cli split by measured test duration, and every other package placed
 # by its measured duration (#9600). The workspace package alone fills a shard, so
@@ -184,20 +191,27 @@ def duration_weights():
     }
 
 
-def select(inventory, shard, module, weights):
+def remainder_packages(module, packages, weights):
+    """Each remainder shard's packages, the slowest first: go test starts them in this order."""
+    costs = {f"{module}/{name}": cost for name, cost in weights.get("race-remainder", {}).items()}
+    whole = set(packages) - {f"{module}/{package}" for package in PACKAGE_SHARDS}
+    loads = REMAINDER_LOADS if costs else ()
+    return [sorted(group, key=lambda package: (-costs.get(package, 100), package))
+            for group in balance(whole, len(REMAINDER_SHARDS), costs, name=lambda package: package, loads=loads)]
+
+
+def select(inventory, shard, module, weights, packages):
     budget = budget_pattern()
     if shard == "workspace":
         return {key for key in inventory if budget.fullmatch(key[1])}
     ordinary = {key for key in inventory if not budget.fullmatch(key[1])}
-    if shard == "remainder":
-        excluded = {f"{module}/{package}" for package in PACKAGE_SHARDS}
-        return {key for key in ordinary if key[0] not in excluded}
+    if shard in REMAINDER_SHARDS:
+        owned = remainder_packages(module, packages, weights)[REMAINDER_SHARDS.index(shard)]
+        return {key for key in ordinary if key[0] in owned}
 
     package = SHARD_PACKAGE[shard]
     shards = PACKAGE_SHARDS[package]
     candidates = {key for key in ordinary if key[0] == f"{module}/{package}"}
-    if len(shards) == 1:
-        return candidates
     # Largest measured test first. Give unmeasured tests one second and
     # measured zero-duration tests a 0.10s floor. Weights affect placement
     # only: live discovery is always the source of membership.
@@ -335,45 +349,40 @@ def run(shard, output):
     module = subprocess.check_output(["go", "list", "-m"], text=True).strip()
     weights = duration_weights()
     budget = os.environ["WORKSPACE_BUDGET_TESTS"]
-    if shard == "remainder":
-        all_packages = package_list()
-        packages, _ = partition(module, all_packages)
-        excluded = {f"{module}/{package}" for package in PACKAGE_SHARDS}
+    all_packages = package_list()
+    packages, _ = partition(module, all_packages)
+    if shard == REFERENCE_SHARD:
         with tempfile.TemporaryDirectory(prefix="go-race-cli-") as tmp:
             start = time.monotonic()
             subprocess.run(["go", "test", "-trimpath", "-race", "-c", "-o", str(Path(tmp) / "cli.test"), f"./{CLI}"], check=True)
-            report(f"Race remainder CLI test compile for independent inventory: {time.monotonic() - start:.2f}s.")
-        start = time.monotonic()
-        inventory = list_tests(sorted(packages))
-        args = ["-skip", budget, *sorted(packages - excluded)]
+            report(f"Race {shard} CLI test compile for independent inventory: {time.monotonic() - start:.2f}s.")
+    start = time.monotonic()
+    if shard in REMAINDER_SHARDS:
+        owned = remainder_packages(module, packages, weights)[REMAINDER_SHARDS.index(shard)]
+        inventory = list_tests(sorted(packages) if shard == REFERENCE_SHARD else owned)
+        args = ["-skip", budget, *owned]
     elif shard == "workspace":
-        packages = budget_packages(partition(module, package_list())[0])
-        start = time.monotonic()
-        inventory = list_tests(packages)
-        args = ["-p", "1", "-run", budget, *packages]
-    elif shard == "storage":
-        start = time.monotonic()
-        inventory = list_tests([f"./{STORAGE}"])
-        args = ["-skip", budget, f"./{STORAGE}"]
+        owned = budget_packages(packages)
+        inventory = list_tests(owned)
+        args = ["-p", "1", "-run", budget, *owned]
     else:
         package = SHARD_PACKAGE[shard]
-        start = time.monotonic()
         inventory = list_tests([f"./{package}"])
-        names = sorted(name for _, name in select(inventory, shard, module, weights))
+        names = sorted(name for _, name in select(inventory, shard, module, weights, packages))
         if not names:
             raise ValueError(f"empty race shard: {shard}")
         args = ["-run", "^(" + "|".join(map(re.escape, names)) + ")$", f"./{package}"]
     report(f"Race {shard} discovery, including any remaining test compilation: {time.monotonic() - start:.2f}s.")
-    expected = select(inventory, shard, module, weights)
+    expected = select(inventory, shard, module, weights, packages)
     if not expected:
         raise ValueError(f"empty race shard: {shard}")
     start = time.monotonic()
     status, runs, finished = record_tests(GO_RACE, "25m", args)
     report(f"Race {shard} test command: {time.monotonic() - start:.2f}s.")
     write_receipt(output, module, status, runs, finished,
-                  inventory=sorted(inventory) if shard == "remainder" else None,
-                  packages=sorted(packages) if shard == "remainder" else None,
-                  allPackages=all_packages if shard == "remainder" else None,
+                  inventory=sorted(inventory) if shard == REFERENCE_SHARD else None,
+                  packages=sorted(packages) if shard == REFERENCE_SHARD else None,
+                  allPackages=all_packages if shard == REFERENCE_SHARD else None,
                   assigned=sorted(expected))
     if status != 0:
         return status
@@ -496,7 +505,7 @@ def receive(record, label, expected, context, module):
 
 
 def reference_receipt(directory):
-    shard = "remainder" if full_race() else "concurrent"
+    shard = REFERENCE_SHARD if full_race() else "concurrent"
     return read_receipt(directory, f"go-race-{shard}", f"race-{shard}.json")
 
 
@@ -506,7 +515,7 @@ def verify_standalone(directory):
         shard: read_receipt(directory, f"go-race-{shard}", f"race-{shard}.json")
         for shard in (SHARDS if full_race() else ("concurrent",))
     }
-    reference = manifest["remainder" if full_race() else "concurrent"]
+    reference = manifest[REFERENCE_SHARD if full_race() else "concurrent"]
     race, _ = partition(reference["module"], reference["allPackages"])
     if sorted(race) != reference["packages"]:
         raise ValueError("Invalid race package selection")
@@ -526,7 +535,7 @@ def verify_standalone(directory):
     union = {}
     failed = False
     for shard, record in manifest.items():
-        expected = select(inventory, shard, module, weights) if full_race() else inventory
+        expected = select(inventory, shard, module, weights, race) if full_race() else inventory
         assigned = set(map(tuple, record["assigned"]))
         if not expected or union.keys() & expected or len(assigned) != len(record["assigned"]):
             raise ValueError(f"empty, overlapping, or duplicated assignment in {shard}")
