@@ -1750,6 +1750,7 @@ test('an answer the serve never took is not called answered, and a reload keeps 
 });
 
 /** An answer that is stored while the record of its Ask is not, and the page after a reload. */
+const wire = { on: false, seen: 0, nth: 0, arrived: false, mute: false, hit: false, cut: () => {} };
 async function untoldAnswer(world: AcceptanceWorld) {
   const door = await startDoor(world, await freePort());
   const agent = await world.startAgent('waiting-agent');
@@ -1766,6 +1767,19 @@ async function untoldAnswer(world: AcceptanceWorld) {
     const server = ws.connectToServer();
     ws.onMessage((message) => {
       const type = (JSON.parse(String(message)) as { type: string }).type;
+      if (wire.on && type === 'append') {
+        const at = wire.seen++;
+        if (at === wire.nth) {
+          wire.on = false;
+          wire.hit = true;
+          if (wire.arrived) {
+            wire.mute = true;
+            server.send(message);
+            setTimeout(() => wire.cut(), 400);
+          } else wire.cut();
+          return;
+        }
+      }
       if (armed && stored && type === 'append') {
         held++;
         return;
@@ -1773,7 +1787,9 @@ async function untoldAnswer(world: AcceptanceWorld) {
       if (armed && type === 'append') stored = true;
       server.send(message);
     });
-    server.onMessage((message) => ws.send(message));
+    server.onMessage((message) => {
+      if (!wire.mute) ws.send(message);
+    });
   });
   const question = '10000000-0000-4000-8000-000000000101';
   const created = createPage(
@@ -2301,7 +2317,7 @@ test('LOOP95 the line breaks while the message goes out', async () => {
   await withWorld(async (world) => {
     const { page, line, notice, told, again, cut, mend } = await untoldAnswer(world);
     const round = test.info().repeatEachIndex;
-    const nth = round % 8;
+    const nth = round % 4;
     const back = round % 16 < 8 ? 0 : 4000;
     const arrived = process.env.HELPER === 'arrived';
     await expect(again).toBeEnabled();
@@ -2320,6 +2336,9 @@ test('LOOP95 the line breaks while the message goes out', async () => {
       sample();
     }, t0);
     await watch();
+    Object.assign(wire, { on: false, seen: 0, nth, arrived, mute: false, hit: false });
+    wire.cut = () => { broke = Date.now() - t0; cut(); setTimeout(() => { wire.mute = false; mend(); }, back); };
+    wire.on = true;
     const ops: string[] = [];
     let seen = -1;
     let broke = -1;
@@ -2328,7 +2347,7 @@ test('LOOP95 the line breaks while the message goes out', async () => {
       let op = '?';
       try { op = JSON.parse(route.request().postData() ?? '{}').operation ?? '-'; } catch { op = 'binary'; }
       if (broke < 0) ops.push(op);
-      if (at !== nth) return void route.continue().catch(() => {});
+      if (at >= 0) return void route.continue().catch(() => {});
       broke = Date.now() - t0;
       if (arrived) await route.fetch().catch(() => {});
       cut();
