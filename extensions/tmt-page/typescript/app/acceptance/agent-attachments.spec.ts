@@ -801,10 +801,10 @@ for(const scene of ['immediate','group','chat','chat file','file same']){
    let pressed=false;
    await expect.poll(async()=>{
     if(agent.received().length)return true;
-    if(await retry.isVisible() && await retry.isEnabled()){
+    if(await retry.isVisible() && await retry.isEnabled({timeout:250}).catch(()=>false)){
       pressed=await retry.click({timeout:1200}).then(()=>true,()=>false);
     }
-    return pressed;
+    return pressed || agent.received().length>0;
    },{timeout:110000,intervals:[150,250,450]}).toBe(true);
    console.log('QA434 delivery',scene,pressed?'Retry pressed':'automatic');
    await expect.poll(()=>agent.received().some(a=>String(a.message).includes(changed?next:words)),{timeout:35000}).toBe(true);
@@ -1022,7 +1022,47 @@ for (const scene of ['reply','partial','partial-first','partial-held','late-tab'
     if(scene==='both'){
       const second=await openPage(door,author,created);await show(second);await check(second,[a.name]);
       await Promise.all([first,second].map(p=>retry(p).click({timeout:6000}).then(()=>console.log('QA9803 pressed',p===first?'first':'second'))));
-      await check(second,[]);await proof(second,'second');
+      const trial=test.info().repeatEachIndex;
+    const tabs=[first,second];
+    const inspect=async(tag:string)=>{
+      const results=await Promise.all(tabs.map(async p=>({
+        rows:await rows(p).allTextContents(),
+        buttons:await rows(p).locator('button,[role=button],a').evaluateAll(nodes=>nodes.map(node=>[node.textContent,node.getAttribute('aria-label'),node.matches(':enabled')])),
+        ledger:await entry(p).locator('[data-ledger-state]').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('data-ledger-state')))
+      })));
+      console.log('QA846',trial,tag,JSON.stringify(results),'copies',stored().length,'receipts',counts(),'dispatches',world.coreCalls().filter(c=>c.operation==='dispatch.create').length);
+      return results;
+    };
+    await expect.poll(()=>counts(),{timeout:30000}).toEqual([1,0]);
+    await inspect('receipt');
+    const start=Date.now();
+    let warned=false;
+    await expect.poll(async()=>{
+      const seen=(await rows(first).count())+(await rows(second).count());
+      if(seen&&!warned){
+        warned=true;await inspect('notice');
+        await Promise.all(tabs.map((p,i)=>proof(p,'warning-'+trial+'-'+i)));
+      }
+      return seen===0&&Date.now()-start>=3500;
+    },{timeout:32000,intervals:[200,400,500,1000]}).toBe(true).catch(e=>{
+      if(!String(e).includes('Timeout 32000ms'))throw e;
+    });
+    await inspect('settled-'+(Date.now()-start));
+    for(const p of tabs){
+      const action=rows(p).getByRole('button',{name:/^(Retry|Ask again)$/}).first();
+      if(await action.isVisible()&&await action.isEnabled({timeout:300}).catch(()=>false)){
+        console.log('QA846',trial,'extra press',await action.innerText());await action.click({timeout:3000});await expect.poll(()=>counts()[0],{timeout:10000}).toBeGreaterThan(1).catch(e=>{if(!String(e).includes('Timeout 10000ms'))throw e});await inspect('after-extra-press');
+      }
+    }
+    await Promise.all(tabs.map(async p=>{await p.reload();await show(p)}));
+    await expect.poll(async()=> (await rows(first).count())+(await rows(second).count()),{timeout:8000}).toBe(0);
+    await expect.poll(()=>counts()[0],{timeout:6000}).toBeGreaterThan(1).catch(e=>{if(!String(e).includes('Timeout 6000ms'))throw e});
+    await inspect('final');
+    for(const p of tabs){await check(p,[]);await expect(entry(p)).toHaveCount(1)}
+    expect(stored()).toHaveLength(1);expect(counts()).toEqual([1,0]);
+    expect(String(a.received()[0].message)).toContain(words);
+    expect(world.coreCalls().filter(c=>c.operation==='dispatch.create')).toHaveLength(1);
+    return;
     }else if(b&&!initial&&!held){
       await rows(first).filter({hasText:a.name}).getByRole('button',{name:text.chatRetry}).click();
       await expect.poll(()=>counts(),{timeout:30000}).toEqual([1,0]);

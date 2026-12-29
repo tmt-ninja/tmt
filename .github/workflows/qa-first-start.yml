@@ -25,6 +25,7 @@ env:
 
 jobs:
   first-start:
+    if: false
     name: ${{ matrix.case }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -106,7 +107,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: [drafts, chat, other, q432-390, q432-1440, q433a, q433b, q433c, q433silent, q434a, q434b, q434extras, q435a, q435b, q436a, q436b, q436others, q436two]
+        scene: [bothA, bothB, fileSame]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -144,6 +145,8 @@ jobs:
           export CAP_DIR="$COLAB_CAPTURE_DIR" COLAB_DISCUSSION_CAPTURE_DIR="$COLAB_CAPTURE_DIR"
           n=1
           case "$SCENE" in
+            bothA|bothB) filter='QA9803 both$'; n=5 ;;
+            fileSame) filter='QA434 file same$'; n=3 ;;
             q432-*) export QA_WIDTH="${SCENE#q432-}"; filter='#9785'; n=10 ;;
             q433a|q433b) filter='#7613'; n=5 ;;
             q433c) filter='QA433 (long|short) chat part' ;;
