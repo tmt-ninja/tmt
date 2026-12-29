@@ -2348,7 +2348,23 @@ test('UPGRADE95 an answer that was stuck in the released version', async () => {
     };
     use(nodePath.join(nodePath.dirname(fresh), 'tmt-page-old'));
     const { page, door, line, notice, told, again, loseRecord, broken, mend } = await untoldAnswer(world);
-    const app = () => page.evaluate(() => [...document.querySelectorAll('script[src]')].map((n) => (n as HTMLScriptElement).src.split('/').at(-1)).join());
+    // The names are fixed, so the scripts that the browser loaded are told apart by content.
+    let loaded: Promise<string>[] = [];
+    page.on('response', (response) => {
+      if (response.request().resourceType() !== 'script' || !response.ok()) return;
+      loaded.push(
+        response.body().then(
+          (body) => createHash('sha256').update(body).digest('hex').slice(0, 12),
+          () => 'unread',
+        ),
+      );
+    });
+    const app = async () => {
+      const found = [...new Set(await Promise.all(loaded))].sort();
+      loaded = [];
+      return found;
+    };
+    const version = () => run(world, world.binaries.colab, ['--version']).trim();
     const shown = async () => `${await line.getAttribute('data-state')} ${JSON.stringify(await notice.allTextContents())}`;
     page.on('dialog', (dialog) => void dialog.accept());
     loseRecord();
@@ -2361,12 +2377,16 @@ test('UPGRADE95 an answer that was stuck in the released version', async () => {
     await again.click();
     await expect(notice).toContainText('could not be prepared', { timeout: 20_000 });
     const old = await app();
-    const steps = [`old: ${await shown()} told ${told().length}`];
+    expect(old.length).toBeGreaterThan(0);
+    const steps = [`old ${version()}: ${await shown()} told ${told().length}`];
     await restartColab(world, door, async () => use(fresh));
     await page.reload();
     await expect(again).toBeEnabled({ timeout: 30_000 });
-    expect(await app()).not.toBe(old);
-    steps.push(`upgraded: ${await shown()} told ${told().length}`);
+    const now = await app();
+    expect(now.length).toBeGreaterThan(0);
+    // Something that the old page never loaded: the new program runs in the browser.
+    expect(now.filter((hash) => hash !== 'unread' && !old.includes(hash))).not.toEqual([]);
+    steps.push(`upgraded ${version()}: ${await shown()} told ${told().length}`);
     if (way === 'comment') {
       await selectInRenderer(page, 'h1');
       await page.getByTestId('selection-ask').click();
