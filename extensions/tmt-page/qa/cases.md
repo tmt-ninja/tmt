@@ -1943,6 +1943,27 @@ IDs are never reused. A removed case leaves a gap.
   `acceptance/discussion.spec.ts`.
 - **Origin:** #9404
 
+### QA-432 Ask again while the connection breaks
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Get an answer that says "Not delivered": answer a question that an agent asked, and close the page before
+     the agent is asked. Open the page again.
+  2. Press "Ask again" and break the connection at that moment, for example with `tmt page serve` stopped and
+     started at once, or the network switched.
+  3. Repeat, and keep the connection broken for 15 seconds.
+  4. Connect again and press "Ask again" once more. Do all of this at 1440 and at 390.
+- **Expected:** After step 2 the agent has the answer exactly once, without a second press. In step 3 the line
+  at the answer says "Not sent. Ask again." within about 10 seconds, stays there after the connection
+  is back, and moves nothing below it. The message goes out only with the press in step 4, once.
+- **Reproduce:** On a version without the fix, "Not delivered" stays, the button is ready again, no word says
+  why, and the agent has nothing.
+- **Verify:** 10 rounds out of 10 for steps 2 and 3.
+- **Automated by:** the tests with #9785 in `acceptance/discussion.spec.ts`, and "a press ..." in
+  `e2e/ask-again.spec.ts`.
+- **Origin:** #9785
+
 ### QA-405 A message that arrived is not listed as unconfirmed
 
 - **Kind:** functional
