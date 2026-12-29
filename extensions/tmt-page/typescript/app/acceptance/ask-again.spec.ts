@@ -410,3 +410,68 @@ for (const missed of ['first', 'second'] as const)
       expect(agents.map((agent) => agent.received().length)).toEqual([1, 1]);
     });
   });
+
+test('Retry pressed in two tabs at once asks the agent once and leaves no line in either (#9809)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const agent = await world.startAgent('twice-agent');
+    const created = createPage(world, 'Two presses', '<h1>Two presses</h1>', agent.pane);
+    const browser = await pairBrowser(world, 'twice-author', { talk: true });
+    const first = await openPage(door, browser, created);
+    first.on('dialog', (dialog) => void dialog.accept());
+    await openChat(first);
+    const chat = (page: Page) => page.getByTestId('chat-panel');
+    const row = (page: Page) =>
+      chat(page).getByTestId('comment-entry').getByTestId('recipient-failure');
+    const input = chat(first).getByRole('combobox', { name: 'Message', exact: true });
+    await expect(input).toBeVisible();
+    await input.fill(`@${agent.name} Only words`);
+    await expect(chat(first).locator('.annotation-hint[role="status"]')).toContainText(
+      `Send to ${agent.name}`,
+    );
+    await first.route('**/api/session', (route) =>
+      route.request().method() === 'GET' ? route.abort('failed') : route.continue(),
+    );
+    await input.press('Enter');
+    await expect(row(first)).toContainText(`${agent.name} · Not delivered`);
+    await first.unroute('**/api/session');
+    await first.reload();
+    const tabs = [first, await openPage(door, browser, created)];
+    // Each press reads the session for the list of agents, and again when it is ready to send. The
+    // second read ends once both tabs are there, so neither knows of the other's press before.
+    let ready = 0;
+    let both!: () => void;
+    const met = new Promise<void>((resolve) => (both = resolve));
+    for (const page of tabs) {
+      await expectLive(page, 60_000);
+      await openChat(page);
+      await expect(row(page)).toContainText(`${agent.name} · Not delivered`, { timeout: 30_000 });
+      await expect(row(page).getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
+    }
+    for (const page of tabs) {
+      let reads = 0;
+      await page.route('**/api/session', async (route) => {
+        if (route.request().method() === 'GET' && ++reads === 2) {
+          if (++ready === tabs.length) both();
+          await met;
+        }
+        await route.continue();
+      });
+    }
+    expect(agent.received()).toHaveLength(0);
+    await Promise.all(
+      tabs.map((page) => row(page).getByRole('button', { name: 'Retry', exact: true }).click()),
+    );
+    await until(() => agent.received().length === 1, 'the agent has the message');
+    expect(ready).toBe(tabs.length);
+    for (const page of tabs) {
+      await expect(chat(page).getByTestId('ask-entry')).toHaveCount(1, { timeout: 30_000 });
+      await expect(row(page)).toHaveCount(0);
+      await expect(chat(page).getByTestId('comment-entry')).toHaveCount(1);
+    }
+    expect(agent.received()).toHaveLength(1);
+    expect(world.coreCalls().filter((call) => call.operation === 'dispatch.create')).toHaveLength(
+      1,
+    );
+  });
+});

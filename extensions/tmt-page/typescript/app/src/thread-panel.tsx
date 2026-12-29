@@ -471,6 +471,7 @@ export function CommentExchange({
         message={comment.ref}
         binding={ask}
         blocked={blocked}
+        asks={records}
         unasked={unasked && ordinaryRetryInput && { agents: unasked, input: ordinaryRetryInput }}
       />
     );
