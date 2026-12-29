@@ -333,6 +333,55 @@ for (const [kind, seconds] of [
     });
   });
 
+test('Edit of a Chat message whose line went silent sends the other words with its file once (#9800)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const agent = await world.startAgent('silent-agent');
+    const author = await pairBrowser(world, 'silent-author', { talk: true });
+    const line = await silent(author.context, 60);
+    const created = createPage(world, 'Silent edit', '<h1>Silent edit</h1>');
+    const page = await openPage(door, author, created);
+    const panel = page.getByTestId('chat-panel');
+    await composeChat(page, agent, 'Only words');
+    await give(
+      panel.getByTestId('annotation-compose'),
+      'drop',
+      'one.txt',
+      'text/plain',
+      Buffer.from('one').toString('base64'),
+    );
+    await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
+    await expectAsks(panel, agent.name);
+    line.arm();
+    await panel.getByRole('button', { name: 'Send', exact: true }).click();
+    // The line is still away: nobody can tell yet that the page has the message.
+    await panel.getByRole('button', { name: 'Edit', exact: true }).click({ timeout: 60_000 });
+    expect(line.cut()).toBe(true);
+    await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
+    await expect(panel.getByTestId('comment-entry')).toHaveCount(1, { timeout: 60_000 });
+    await composeChat(page, agent, 'Other text');
+    await expectAsks(panel, agent.name);
+    await panel.getByRole('button', { name: 'Send', exact: true }).click();
+    await until(() => agent.received().length === 1, 'the other words reached the agent', 60_000);
+    const { threads } = JSON.parse(
+      run(world, world.binaries.colab, ['threads', created.pageId, '--json']),
+    ) as { threads: { comments: { body: string; attachments?: { name: string }[] }[] }[] };
+    expect(
+      threads
+        .flatMap((thread) => thread.comments)
+        .map(({ body, attachments }) => [
+          /Only words|Other text/.exec(body)?.[0],
+          attachments?.map(({ name }) => name),
+        ]),
+    ).toEqual([
+      ['Only words', ['one.txt']],
+      ['Other text', ['one.txt']],
+    ]);
+    expect(agent.received()).toHaveLength(1);
+    expect(JSON.stringify(agent.received())).toContain('Other text');
+  });
+});
+
 for (const other of [false, true])
   test(`Retry of an answer ${other ? 'with other words and its file' : 'as it was'} after a silent line reaches the agent once (#9798)`, async () => {
     await withWorld(async (world) => {
