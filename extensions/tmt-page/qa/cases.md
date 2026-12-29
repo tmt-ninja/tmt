@@ -2092,7 +2092,10 @@ IDs are never reused. A removed case leaves a gap.
   within a few seconds, although the page is connected again.
 - **Verify:** 10 rounds out of 10 of step 1.
 - **Automated by:** the tests with #7613 in `acceptance/agent-attachments.spec.ts`,
-  `test/attachment-draft.test.ts`, `test/thread-records.test.ts` and `test/writer-lost-receipt.test.ts`.
+  `test/attachment-draft.test.ts`, `test/thread-records.test.ts` and `test/writer-lost-receipt.test.ts`, and
+  for step 4 by those with #9800 and #9803 in the same spec. Unit tests alone cover a Chat message whose first
+  write does not reach the serve in step 4. A message without files is in the specs with a silent
+  connection only, not with one that breaks.
 - **Origin:** #7613
 
 ### QA-434 Retry of an answer whose confirmation was lost
