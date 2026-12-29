@@ -1750,7 +1750,7 @@ test('an answer the serve never took is not called answered, and a reload keeps 
 });
 
 /** An answer that is stored while the record of its Ask is not, and the page after a reload. */
-async function untoldAnswer(world: AcceptanceWorld) {
+async function untoldAnswer(world: AcceptanceWorld, slow = 0) {
   const door = await startDoor(world, await freePort());
   const agent = await world.startAgent('waiting-agent');
   const reader = await pairBrowser(world, 'reload-asked', { talk: true });
@@ -1809,6 +1809,11 @@ async function untoldAnswer(world: AcceptanceWorld) {
     void dialog.accept();
   });
   armed = false;
+  if (slow)
+    await page.route(/\/append$/, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, slow));
+      await route.fallback();
+    });
   await page.reload();
   expect(asked).toEqual(['beforeunload']);
   const notice = group.getByTestId('recipient-failure');
@@ -1861,6 +1866,7 @@ async function untoldAnswer(world: AcceptanceWorld) {
       await Promise.all(lines.map((ws) => ws.close({ code: 1001 }).catch(() => {})));
       release();
     },
+    appends,
     async pressAndBreakOld() {
       let release = () => {};
       const broken = new Promise<void>((resolve) => (release = resolve));
@@ -2308,7 +2314,7 @@ for (const [clock, ahead] of [
 test('QALOOP a full break under the press, with what the page showed', async () => {
   test.setTimeout(120_000);
   await withWorld(async (world) => {
-    const { page, group, line, notice, told, again, pressAndBreak, pressAndBreakOld } = await untoldAnswer(world);
+    const { page, group, line, notice, told, again, pressAndBreak, pressAndBreakOld, appends } = await untoldAnswer(world, 300 + (test.info().repeatEachIndex % 16) * 100);
     await page.setViewportSize({ width: 390, height: 900 });
     await expect(again).toBeEnabled();
     await page.evaluate(() => {
@@ -2325,12 +2331,7 @@ test('QALOOP a full break under the press, with what the page showed', async () 
       };
       sample();
     });
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send('Network.enable');
-    await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 700, downloadThroughput: -1, uploadThroughput: -1 });
-    // Another press joins a read on its way: the field that reads the agents is asked at a new moment each round.
-    await page.waitForTimeout((test.info().repeatEachIndex % 16) * 150);
-    const calls: string[] = [];
+    const calls: string[] = [`open at the press: ${appends.size}`];
     const t0 = Date.now();
     page.on('request', (r) => /append|ask|remote/.test(r.url()) && calls.push(`${Date.now() - t0} > ${new URL(r.url()).pathname.slice(-40)}`));
     page.on('response', (r) => /append|ask|remote/.test(r.url()) && calls.push(`${Date.now() - t0} < ${r.status()} ${new URL(r.url()).pathname.slice(-40)}`));
