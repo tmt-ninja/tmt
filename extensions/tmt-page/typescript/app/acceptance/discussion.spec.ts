@@ -1861,6 +1861,21 @@ async function untoldAnswer(world: AcceptanceWorld) {
       await Promise.all(lines.map((ws) => ws.close({ code: 1001 }).catch(() => {})));
       release();
     },
+    async pressAndBreakOld() {
+      let release = () => {};
+      const broken = new Promise<void>((resolve) => (release = resolve));
+      let reading = false;
+      await page.route(/\/append$/, async (route) => {
+        reading = true;
+        await broken;
+        await route.continue();
+      });
+      await again.click();
+      await expect.poll(() => reading).toBe(true);
+      down = true;
+      await Promise.all(lines.map((ws) => ws.close({ code: 1001 }).catch(() => {})));
+      release();
+    },
     mend: () => (down = false),
   };
 }
@@ -2289,3 +2304,49 @@ for (const [clock, ahead] of [
       await inOrder();
     });
   });
+
+test('QALOOP a full break under the press, with what the page showed', async () => {
+  test.setTimeout(120_000);
+  await withWorld(async (world) => {
+    const { page, group, line, notice, told, again, pressAndBreak, pressAndBreakOld } = await untoldAnswer(world);
+    await page.setViewportSize({ width: 390, height: 900 });
+    await expect(again).toBeEnabled();
+    await page.evaluate(() => {
+      const rows: string[] = [];
+      (window as any).qaRows = rows;
+      const from = performance.now();
+      const sample = () => {
+        const n = document.querySelector('[data-question-group] [data-testid="recipient-failure"]');
+        const b = n?.querySelector('button');
+        const l = document.querySelector('[data-question-group] .question-line');
+        const now = `${n ? n.textContent : 'NO NOTICE'} | busy ${b?.getAttribute('aria-busy')} disabled ${b?.matches(':disabled,[aria-disabled=true]')} | ${l?.getAttribute('data-state')}`;
+        if (rows.at(-1)?.split(' ms ')[1] !== now) rows.push(`${Math.round(performance.now() - from)} ms ${now}`);
+        requestAnimationFrame(sample);
+      };
+      sample();
+    });
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Network.enable');
+    await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 700, downloadThroughput: -1, uploadThroughput: -1 });
+    // Another press joins a read on its way: the field that reads the agents is asked at a new moment each round.
+    await page.waitForTimeout((test.info().repeatEachIndex % 16) * 150);
+    const calls: string[] = [];
+    const t0 = Date.now();
+    page.on('request', (r) => /append|ask|remote/.test(r.url()) && calls.push(`${Date.now() - t0} > ${new URL(r.url()).pathname.slice(-40)}`));
+    page.on('response', (r) => /append|ask|remote/.test(r.url()) && calls.push(`${Date.now() - t0} < ${r.status()} ${new URL(r.url()).pathname.slice(-40)}`));
+    page.on('requestfailed', (r) => calls.push(`${Date.now() - t0} x ${r.failure()?.errorText} ${new URL(r.url()).pathname.slice(-40)}`));
+    if (process.env.HELPER === 'old') await pressAndBreakOld(); else await pressAndBreak(false);
+    const broke = Date.now() - t0;
+    let kind = 'silent';
+    for (let i = 0; i < 140; i++) {
+      if (told().length) { kind = 'told'; break; }
+      const t = await notice.allTextContents();
+      if (t.some((x) => x.includes('Not sent. Ask again.'))) { kind = Date.now() - t0 - broke > 5000 ? 'said-late' : 'said-soon'; break; }
+      if (t.some((x) => x.includes('unconfirmed'))) { kind = 'unconfirmed'; break; }
+      await page.waitForTimeout(200);
+    }
+    const rows = await page.evaluate(() => (window as any).qaRows);
+    console.log('QALOOP', kind, Date.now() - t0 - broke, JSON.stringify({ broke, told: told().length, state: await line.getAttribute('data-state'), rows, calls }));
+    void group;
+  });
+});
