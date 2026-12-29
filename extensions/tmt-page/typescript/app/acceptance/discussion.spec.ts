@@ -2317,8 +2317,8 @@ test('LOOP95 the line breaks while the message goes out', async () => {
   await withWorld(async (world) => {
     const { page, line, notice, told, again, cut, mend } = await untoldAnswer(world);
     const round = test.info().repeatEachIndex;
-    const nth = round % 4;
-    const back = round % 16 < 8 ? 0 : 4000;
+    const nth = round % 3;
+    const back = round % 2 ? 4000 : 0;
     const arrived = process.env.HELPER === 'arrived';
     await expect(again).toBeEnabled();
     await page.waitForTimeout(1500);
@@ -2355,7 +2355,7 @@ test('LOOP95 the line breaks while the message goes out', async () => {
       setTimeout(mend, back);
     });
     await again.click();
-    await page.waitForTimeout(35_000 );
+    await page.waitForTimeout(20_000);
     const rows = await page.evaluate(() => (window as any).rows as string[]);
     const before = told().length;
     let after = 'no button';
@@ -2368,6 +2368,12 @@ test('LOOP95 the line breaks while the message goes out', async () => {
     await page.reload();
     await page.waitForTimeout(6000);
     const reloaded = `${await line.getAttribute('data-state')} ${JSON.stringify(await notice.allTextContents())} button ${await again.count()} told ${told().length}`;
-    console.log('LOOP95', JSON.stringify({ nth, back, arrived, broke, ops, before, rows, after, reloaded }));
+    let last = 'no button';
+    if ((await again.count()) && (await again.isEnabled())) {
+      await again.click();
+      await page.waitForTimeout(8000);
+      last = `told ${told().length} ${await line.getAttribute('data-state')} ${JSON.stringify(await notice.allTextContents())}`;
+    }
+    console.log('LOOP95', JSON.stringify({ last, nth, back, arrived, broke, ops, before, rows, after, reloaded }));
   });
 });
