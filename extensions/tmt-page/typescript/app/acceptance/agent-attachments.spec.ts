@@ -561,7 +561,8 @@ for(const scene of ['immediate','changed','group','chat','file same','file chang
     await field.fill(words);
     if(multi){
      await panel.locator('.question-line').nth(1).click();
-     await field.fill(second);
+     await panel.getByLabel('Your answer',{exact:true}).nth(1).fill(second);
+     await expect(field).toHaveValue(words);
     }
     if(file){
      await panel.getByTestId('attachment-input').setInputFiles([{name:'note.txt',mimeType:'text/plain',buffer:Buffer.from('saved note')}]);

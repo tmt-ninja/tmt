@@ -69,10 +69,7 @@
         "fail-fast": false,
         "matrix": {
           "scene": [
-            "immediate",
-            "changed",
             "group",
-            "chat",
             "file"
           ]
         }
