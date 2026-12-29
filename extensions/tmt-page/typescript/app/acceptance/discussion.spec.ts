@@ -1757,8 +1757,10 @@ async function untoldAnswer(world: AcceptanceWorld) {
   let armed = false;
   let stored = false;
   let held = 0;
+  let down = false;
   const lines: WebSocketRoute[] = [];
   await reader.context.routeWebSocket(/\/sync/, (ws) => {
+    if (down) return void ws.close({ code: 1001 });
     lines.push(ws);
     const server = ws.connectToServer();
     ws.onMessage((message) => {
@@ -1810,13 +1812,15 @@ async function untoldAnswer(world: AcceptanceWorld) {
   });
   await expect(line).toHaveAttribute('data-state', 'undelivered');
   expect(told()).toHaveLength(0);
+  const again = notice.getByRole('button', { name: text.askAgain, exact: true });
   return {
     page,
+    group,
     line,
     notice,
     answers,
     told,
-    again: notice.getByRole('button', { name: text.askAgain, exact: true }),
+    again,
     /** Waits for the one message, and says what the page and the agent had when none came (#9785). */
     async heard() {
       await expect
@@ -1831,8 +1835,24 @@ async function untoldAnswer(world: AcceptanceWorld) {
           );
         });
     },
-    /** The page's line to its machine breaks, as after a sleep or a change of network. */
-    breakLine: () => Promise.all(lines.map((ws) => ws.close({ code: 1001 }).catch(() => {}))),
+    /** Presses Ask again, and breaks the page's line to its machine while the press reads the
+     * agents: before anything of it can be sent. The line comes back at once unless `mends` is off. */
+    async pressAndBreak(mends = true) {
+      let release = () => {};
+      const broken = new Promise<void>((resolve) => (release = resolve));
+      let reading = false;
+      await page.route(/\/append$/, async (route) => {
+        reading = true;
+        await broken;
+        await route.continue();
+      });
+      await again.click();
+      await expect.poll(() => reading).toBe(true);
+      down = !mends;
+      await Promise.all(lines.map((ws) => ws.close({ code: 1001 }).catch(() => {})));
+      release();
+    },
+    mend: () => (down = false),
   };
 }
 
@@ -1851,26 +1871,45 @@ test('an answer stored before its agent was asked says so after a reload, and on
   });
 });
 
-test('a press on Ask again that the line breaks under says that nothing was sent, and the next one tells the agent (#9785)', async () => {
+test('one press on Ask again tells the agent once, though the line breaks under it (#9785)', async () => {
   await withWorld(async (world) => {
-    const { page, line, notice, told, again, heard, breakLine } = await untoldAnswer(world);
-    // The press first reads the agents: the line breaks before that answer is here.
-    let release = () => {};
-    const broken = new Promise<void>((resolve) => (release = resolve));
-    let reading = false;
-    await page.route(/\/append$/, async (route) => {
-      reading = true;
-      await broken;
-      await route.continue();
-    });
-    await again.click();
-    await expect.poll(() => reading).toBe(true);
-    await breakLine();
-    release();
-    await expect(notice.getByRole('alert')).toHaveText(/nothing was sent/);
+    const { line, notice, told, heard, pressAndBreak } = await untoldAnswer(world);
+    await pressAndBreak();
+    await heard();
+    await expect(line).toHaveAttribute('data-state', 'answered');
+    await expect(notice).toHaveCount(0);
+    expect(told()).toHaveLength(1);
+  });
+});
+
+test('Ask again says that nothing was sent when the line stays broken, and moves nothing (#9785)', async () => {
+  const captureDir = process.env.COLAB_DISCUSSION_CAPTURE_DIR ?? test.info().outputPath('captures');
+  mkdirSync(captureDir, { recursive: true });
+  await withWorld(async (world) => {
+    const { page, group, line, notice, told, again, heard, pressAndBreak, mend } =
+      await untoldAnswer(world);
+    const heights = () =>
+      Promise.all([notice, group].map(async (node) => (await node.boundingBox())!.height));
+    const before = await heights();
+    await pressAndBreak(false);
+    const reason = notice.getByRole('alert');
+    await expect(reason).toHaveText(text.askRetryCancelled, { timeout: 15_000 });
+    expect(await heights()).toEqual(before);
+    mend();
     // It stays once the page is connected again, beside a button that works.
-    await expect(again).toBeEnabled({ timeout: 20_000 });
-    await expect(notice.getByRole('alert')).toHaveText(/nothing was sent/);
+    await expect(again).toBeEnabled({ timeout: 30_000 });
+    await expect(reason).toHaveText(text.askRetryCancelled);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const theme of ['light', 'dark']) {
+        await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
+        await page.screenshot({ path: `${captureDir}/9785-notice-${width}-${theme}.png` });
+      }
+      expect(
+        await reason.evaluate((node) => node.scrollWidth <= node.clientWidth),
+        `the whole reason shows at ${width}`,
+      ).toBe(true);
+    }
     expect(told()).toHaveLength(0);
     await again.click();
     await heard();

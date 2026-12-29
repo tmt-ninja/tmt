@@ -901,7 +901,7 @@ export const text = {
   askDirectoryFailed: 'The list of agents could not be read, so nothing was sent. Try again.',
   askRecipientMissing:
     'This agent is not available now, so nothing was sent. Start the agent, or ask another one.',
-  askRetryCancelled: 'The page changed first, so nothing was sent. Ask again.',
+  askRetryCancelled: 'Nothing was sent. Ask again.',
   askUnconfirmed: 'Delivery unconfirmed',
   askTrackingAbandoned: 'Tracking abandoned',
   askResultUnavailable: 'Result unavailable',
