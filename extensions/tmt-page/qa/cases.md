@@ -2081,8 +2081,8 @@ IDs are never reused. A removed case leaves a gap.
      file, so that the connection breaks in the middle of its upload.
   3. Do step 1 again and keep the connection broken for 40 seconds. Then connect again and press Retry.
   4. Send a message without files, and an answer. Let the first write reach the serve, drop every reply
-     without closing the connection, and refuse new connections for 18 seconds. Do the message again with 60
-     seconds. Press nothing.
+     without closing the connection, and refuse new connections for 18 seconds. Do both again with 60
+     seconds, and once so that the first write does not reach the serve either. Press nothing.
 - **Expected:** In steps 1 and 2 one press is enough: the message or answer is on the page once, with all its
   files, and the agent has it once. In step 3 the row says "Not sent." with Retry and Edit, the text and the
   files are still there, and Retry sends them once. In step 4 the message or answer is on the page once and
@@ -2101,17 +2101,18 @@ IDs are never reused. A removed case leaves a gap.
 - **Severity:** high
 - **Steps:**
   1. On a page with a question for an agent, write an answer and press Send answer. Let the first write reach
-     the serve, drop every reply without closing the connection, and refuse new connections for 18 seconds.
-  2. Wait until the page is connected and shows the answer, with "Could not confirm this answer". Press Retry
-     once.
-  3. Do steps 1 and 2 with a Chat message.
-  4. Do step 1 with a file. Then leave the file, change the words and press Send answer. Do the same with a
-     Chat message, with Edit on its failed row.
-- **Expected:** After Retry `tmt page threads PAGE --json` has the answer once, the agent has it once, and the
-  question is answered. The same holds for the Chat message, and after a reload. In step 4 the changed words
-  are a second message with the file, the first one keeps its file, and the agent has the second once.
+     the serve, drop every reply without closing the connection, and refuse new connections for 60 seconds.
+  2. When "Could not confirm this answer" stands, press Retry as soon as the button takes it, at the latest
+     as the page connects again.
+  3. Do steps 1 and 2 with a Chat message, and both again with a file.
+  4. Do step 1 with a Chat message with a file. While the connection is away press Edit on the failed row,
+     leave the file and change the words. Press Send once the page is connected.
+- **Expected:** After steps 1 to 3 `tmt page threads PAGE --json` has the answer or message once, the agent has
+  it once, and the question is answered, whether Retry was pressed or the page went on by itself first. In
+  step 4 the changed words are a second message with the file, the first one keeps its file, and the agent
+  has the second once.
 - **Reproduce:** On a version without the fix the answer is stored twice after Retry.
 - **Verify:** 10 rounds out of 10 of steps 1 and 2.
-- **Automated by:** the test with #9798 in `acceptance/agent-attachments.spec.ts` and
+- **Automated by:** the tests with #9800 in `acceptance/agent-attachments.spec.ts`,
   `test/answer-copies.test.ts`, `test/attachment-draft.test.ts` and `e2e/questions.spec.ts`.
 - **Origin:** #9798

@@ -474,6 +474,21 @@ test('Retry pressed while a new connection still reads its agents goes out once 
   await expect.poll(async () => (await run(page, 'discussionProof')).length).toBe(1);
 });
 
+test('a failed answer that the page has after all goes on by itself, and its agent is asked once (#9800)', async ({
+  page,
+}) => {
+  const card = await mount(
+    page,
+    {},
+    { failAnswerAt: 1, recordBeforeFail: true, drafts: 'session' },
+  );
+  await card.getByLabel('Keep it', { exact: true }).check();
+  await card.getByRole('button', { name: /^Send answer/ }).click();
+  await expectAnswered(card.locator('.question-line'), 'Keep it');
+  await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
+  await expect(card.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0);
+});
+
 test('a verified answer before Ask completion releases its recorded draft, with and without Change answer', async ({
   page,
 }) => {
