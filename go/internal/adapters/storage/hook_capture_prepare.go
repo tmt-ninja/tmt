@@ -22,7 +22,8 @@ import (
 
 // OpenExistingCapture opens the bounded provider hook store. Like native
 // open_hook_with_wait it follows a database link and disables SQLite's
-// last-close checkpoint. An absent database returns a nil store.
+// last-close checkpoint; restartGrownLog keeps its log small instead. An
+// absent database returns a nil store.
 func OpenExistingCapture(ctx context.Context, root home.Root, wait time.Duration) (*Storage, error) {
 	allowance := time.Now().Add(wait)
 	if !filepath.IsAbs(root.Dir) || !home.IsDatabaseOf(root.Dir, root.Database) {
@@ -36,7 +37,8 @@ func OpenExistingCapture(ctx context.Context, root home.Root, wait time.Duration
 		return nil, err
 	}
 	params := url.Values{"mode": {"rw"}, "_txlock": {"immediate"},
-		"_pragma": {fmt.Sprintf("busy_timeout(%d)", wait.Milliseconds()), "foreign_keys(ON)"}}
+		"_pragma": {fmt.Sprintf("busy_timeout(%d)", wait.Milliseconds()), "foreign_keys(ON)",
+			fmt.Sprintf("journal_size_limit(%d)", walLimit)}}
 	dsn := url.URL{Scheme: "file", Path: root.Database, RawQuery: params.Encode()}
 	name, err := sqliteopen.ConfigureDSN(dsn, sqliteopen.Options{NoCheckpointOnClose: true})
 	if err != nil {

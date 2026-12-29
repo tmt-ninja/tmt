@@ -18,7 +18,15 @@ import {
   openDrawer,
   openComments,
 } from '../test/page-actions.js';
-import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Request,
+  type Route,
+  type WebSocketRoute,
+} from '@playwright/test';
 import { text } from '../src/strings.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -40,6 +48,7 @@ import {
 import { captureResponsive } from './harness/captures.js';
 import { until } from './harness/process.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
+import type { AcceptanceWorld } from './harness/world.js';
 
 async function edit(found: Locator, body: string) {
   // The text filter stops matching once the draft replaces the body, so pin the row by its message id.
@@ -560,7 +569,9 @@ test('paired writers retain anchored annotation conversations, direct exact send
       'title',
       `Thread ${await marker.textContent()}: An & 🌍 exact quote for review.`,
     );
+    // On its way back to the edge the bar of tools crosses the lane of the markers (#9672).
     await commentsClose(first, 'discussion').click();
+    await sidePanelAtRest(first);
     await marker.click();
     await expect(t1).toBeVisible();
     // Wide Discussion floats without narrowing the authored page.
@@ -578,6 +589,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
       await first.evaluate(() => window.scrollTo(0, 0));
       await expect(t1).toHaveAttribute('data-anchor', 'attached');
       await commentsClose(first, 'discussion').click();
+      await sidePanelAtRest(first);
       await first.screenshot({ path: `${captureDir}/1587-native-${width}-light-markers.png` });
       // Focus comes back to the marker clear of the bar, a phone's second bar row and its outline
       // band: nothing covers it (#7064).
@@ -628,6 +640,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
         document.documentElement.dataset.theme = 'light';
       });
       await commentsClose(first, 'discussion').click();
+      await sidePanelAtRest(first);
       await marker.click();
       await expect(t1).toBeVisible();
     }
@@ -1736,68 +1749,127 @@ test('an answer the serve never took is not called answered, and a reload keeps 
   });
 });
 
+/** An answer that is stored while the record of its Ask is not, and the page after a reload. */
+async function untoldAnswer(world: AcceptanceWorld) {
+  const door = await startDoor(world, await freePort());
+  const agent = await world.startAgent('waiting-agent');
+  const reader = await pairBrowser(world, 'reload-asked', { talk: true });
+  // The answer's comment is stored; the record of its Ask, which goes before it, never is.
+  let armed = false;
+  let stored = false;
+  let held = 0;
+  let down = false;
+  const lines: WebSocketRoute[] = [];
+  await reader.context.routeWebSocket(/\/sync/, (ws) => {
+    if (down) return void ws.close({ code: 1001 });
+    lines.push(ws);
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const type = (JSON.parse(String(message)) as { type: string }).type;
+      if (armed && stored && type === 'append') {
+        held++;
+        return;
+      }
+      if (armed && type === 'append') stored = true;
+      server.send(message);
+    });
+    server.onMessage((message) => ws.send(message));
+  });
+  const question = '10000000-0000-4000-8000-000000000101';
+  const created = createPage(
+    world,
+    'Told late',
+    `<h1>Told late</h1><tmt-question data-id="${question}" data-kind="single"><p data-question>Keep the heading?</p><span data-choice>Yes</span><span data-choice>No</span></tmt-question>`,
+    agent.pane,
+    [{ id: question }],
+  );
+  const page = await openPage(door, reader, created);
+  const appends = new Set<Request>();
+  page.on('request', (request) => request.url().endsWith('/append') && appends.add(request));
+  page.on('requestfinished', (request) => appends.delete(request));
+  page.on('requestfailed', (request) => appends.delete(request));
+  const group = page.locator('[data-question-group]');
+  const line = group.locator('.question-line').first();
+  const answers = () =>
+    JSON.parse(run(world, world.binaries.colab, ['threads', created.pageId, '--json'])).threads;
+  const told = () =>
+    agent
+      .received()
+      .filter(({ message }) => String(message).includes('Answer to “Keep the heading?”'));
+  await group.getByLabel('Yes', { exact: true }).check();
+  armed = true;
+  await group.getByRole('button', { name: /^Send answer/ }).click();
+  await expect.poll(() => held, { timeout: 15_000 }).toBeGreaterThan(0);
+  await expect(line).toHaveAttribute('data-state', 'sending');
+  expect(answers()).toHaveLength(1);
+  // The browser asks before the page goes; the person leaves all the same.
+  const asked: string[] = [];
+  page.once('dialog', (dialog) => {
+    asked.push(dialog.type());
+    void dialog.accept();
+  });
+  armed = false;
+  await page.reload();
+  expect(asked).toEqual(['beforeunload']);
+  const notice = group.getByTestId('recipient-failure');
+  await expect(notice).toContainText(`${agent.name} · ${text.askNotDelivered}`, {
+    timeout: 20_000,
+  });
+  await expect(line).toHaveAttribute('data-state', 'undelivered');
+  expect(told()).toHaveLength(0);
+  const again = notice.getByRole('button', { name: text.askAgain, exact: true });
+  return {
+    page,
+    group,
+    line,
+    notice,
+    answers,
+    told,
+    again,
+    /** Waits for the one message, and says what the page and the agent had when none came (#9785). */
+    async heard() {
+      await expect
+        .poll(() => told().length, { timeout: 20_000 })
+        .toBe(1)
+        .catch(async (cause: unknown) => {
+          const shown = await notice.allTextContents();
+          const rows = agent.rows().map(({ event, stage }) => [event, stage]);
+          throw new Error(
+            `#9785 the agent heard nothing; the page: ${JSON.stringify([await line.getAttribute('data-state'), shown])}; the agent: ${JSON.stringify(rows)}; lines opened: ${lines.length}`,
+            { cause },
+          );
+        });
+    },
+    /** Presses Ask again, and breaks the page's line to its machine while the press reads the
+     * agents: before anything of it can be sent. The line comes back at once unless `mends` is off. */
+    async pressAndBreak(mends = true) {
+      let release = () => {};
+      const broken = new Promise<void>((resolve) => (release = resolve));
+      const held = new Set<Request>();
+      await page.route(/\/append$/, async (route) => {
+        held.add(route.request());
+        await broken;
+        await route.continue();
+      });
+      // The press joins a read of the agents that is already on its way. Let that one end first:
+      // else the press is past its read, and the line breaks while the message goes out.
+      await expect.poll(() => [...appends].filter((one) => !held.has(one)).length).toBe(0);
+      await again.click();
+      await expect(again).toHaveAttribute('aria-busy', 'true');
+      await expect.poll(() => held.size).toBeGreaterThan(0);
+      down = !mends;
+      await Promise.all(lines.map((ws) => ws.close({ code: 1001 }).catch(() => {})));
+      release();
+    },
+    mend: () => (down = false),
+  };
+}
+
 test('an answer stored before its agent was asked says so after a reload, and one press tells the agent (#9353)', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
-    const agent = await world.startAgent('waiting-agent');
-    const reader = await pairBrowser(world, 'reload-asked', { talk: true });
-    // The answer's comment is stored; the record of its Ask, which goes before it, never is.
-    let armed = false;
-    let stored = false;
-    let held = 0;
-    await reader.context.routeWebSocket(/\/sync/, (ws) => {
-      const server = ws.connectToServer();
-      ws.onMessage((message) => {
-        const type = (JSON.parse(String(message)) as { type: string }).type;
-        if (armed && stored && type === 'append') {
-          held++;
-          return;
-        }
-        if (armed && type === 'append') stored = true;
-        server.send(message);
-      });
-      server.onMessage((message) => ws.send(message));
-    });
-    const question = '10000000-0000-4000-8000-000000000101';
-    const created = createPage(
-      world,
-      'Told late',
-      `<h1>Told late</h1><tmt-question data-id="${question}" data-kind="single"><p data-question>Keep the heading?</p><span data-choice>Yes</span><span data-choice>No</span></tmt-question>`,
-      agent.pane,
-      [{ id: question }],
-    );
-    const page = await openPage(door, reader, created);
-    const group = page.locator('[data-question-group]');
-    const line = group.locator('.question-line').first();
-    const answers = () =>
-      JSON.parse(run(world, world.binaries.colab, ['threads', created.pageId, '--json'])).threads;
-    const told = () =>
-      agent
-        .received()
-        .filter(({ message }) => String(message).includes('Answer to “Keep the heading?”'));
-    await group.getByLabel('Yes', { exact: true }).check();
-    armed = true;
-    await group.getByRole('button', { name: /^Send answer/ }).click();
-    await expect.poll(() => held, { timeout: 15_000 }).toBeGreaterThan(0);
-    await expect(line).toHaveAttribute('data-state', 'sending');
-    expect(answers()).toHaveLength(1);
-    // The browser asks before the page goes; the person leaves all the same.
-    const asked: string[] = [];
-    page.once('dialog', (dialog) => {
-      asked.push(dialog.type());
-      void dialog.accept();
-    });
-    armed = false;
-    await page.reload();
-    expect(asked).toEqual(['beforeunload']);
-    const notice = group.getByTestId('recipient-failure');
-    await expect(notice).toContainText(`${agent.name} · ${text.askNotDelivered}`, {
-      timeout: 20_000,
-    });
-    await expect(line).toHaveAttribute('data-state', 'undelivered');
-    expect(told()).toHaveLength(0);
-    await notice.getByRole('button', { name: text.askAgain, exact: true }).click();
-    await expect.poll(() => told().length, { timeout: 20_000 }).toBe(1);
+    const { page, line, notice, answers, told, again, heard } = await untoldAnswer(world);
+    await again.click();
+    await heard();
     await expect(line).toHaveAttribute('data-state', 'answered');
     await expect(notice).toHaveCount(0);
     await page.reload();
@@ -1805,6 +1877,58 @@ test('an answer stored before its agent was asked says so after a reload, and on
     await expect(notice).toHaveCount(0);
     expect(told()).toHaveLength(1);
     expect(answers()).toHaveLength(1);
+  });
+});
+
+test('one press on Ask again tells the agent once, though the line breaks under it (#9785)', async () => {
+  await withWorld(async (world) => {
+    const { line, notice, told, heard, pressAndBreak } = await untoldAnswer(world);
+    await pressAndBreak();
+    await heard();
+    await expect(line).toHaveAttribute('data-state', 'answered');
+    await expect(notice).toHaveCount(0);
+    expect(told()).toHaveLength(1);
+  });
+});
+
+test('Ask again says that nothing was sent when the line stays broken, and moves nothing (#9785)', async () => {
+  const captureDir = process.env.COLAB_DISCUSSION_CAPTURE_DIR ?? test.info().outputPath('captures');
+  mkdirSync(captureDir, { recursive: true });
+  await withWorld(async (world) => {
+    const { page, group, line, notice, told, again, heard, pressAndBreak, mend } =
+      await untoldAnswer(world);
+    const heights = () =>
+      Promise.all([notice, group].map(async (node) => (await node.boundingBox())!.height));
+    const before = await heights();
+    await pressAndBreak(false);
+    const reason = notice.getByRole('alert');
+    await expect(reason).toHaveText(text.askRetryCancelled, { timeout: 15_000 });
+    expect(await heights()).toEqual(before);
+    mend();
+    // It stays once the page is connected again, beside a button that works.
+    await expect(again).toBeEnabled({ timeout: 30_000 });
+    await expect(reason).toHaveText(text.askRetryCancelled);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const theme of ['light', 'dark']) {
+        await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
+        await page.screenshot({ path: `${captureDir}/9785-notice-${width}-${theme}.png` });
+      }
+      expect(
+        await reason.evaluate((node) => {
+          // In parts of a pixel: an ellipsis needs less than one.
+          const words = node.ownerDocument.createRange();
+          words.selectNodeContents(node);
+          return words.getBoundingClientRect().width <= node.getBoundingClientRect().width + 0.02;
+        }),
+        `the whole reason shows at ${width}`,
+      ).toBe(true);
+    }
+    expect(told()).toHaveLength(0);
+    await again.click();
+    await heard();
+    await expect(line).toHaveAttribute('data-state', 'answered');
+    await expect(notice).toHaveCount(0);
   });
 });
 

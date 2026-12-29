@@ -228,22 +228,70 @@ for (const [what, reason] of [
     expect((await run(page, 'proof')).writes).toBe(1);
   });
 
-test('a replaced binding cannot dispatch a late prepared retry', async ({ page }) => {
+test('a press that a new binding overtakes before Send goes out once, on the new one', async ({
+  page,
+}) => {
   await mount(page, 'chat', 'refused');
   await run(page, 'setPark', true);
-  await page.getByRole('button', { name: /^(?:Ask again|Retry)$/, exact: true }).click();
+  const again = page.getByRole('button', { name: /^(?:Ask again|Retry)$/, exact: true });
+  await again.click();
   await expect.poll(async () => (await run(page, 'proof')).preparations).toBe(3);
   await run(page, 'replaceBinding');
   await expect.poll(() => run(page, 'isParked')).toBe(true);
-  await run(page, 'releasePreparation');
-  await expect(
-    page.getByRole('button', { name: /^(?:Ask again|Retry)$/, exact: true }),
-  ).toBeEnabled();
-  // #3956: the abandoned click is not silent; the reader sees it failed and can retry.
-  await expect(page.getByRole('alert')).toHaveText(text.askRetryCancelled);
-  expect((await run(page, 'proof')).sends).toHaveLength(2);
   await run(page, 'setPark', false);
-  await page.getByRole('button', { name: /^(?:Ask again|Retry)$/, exact: true }).click();
+  await run(page, 'releasePreparation');
+  // The attempt of the replaced binding is never sent: the press is prepared again.
+  await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(3);
+  await expect(again).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  const proof = await run(page, 'proof');
+  expect(proof.preparations).toBe(4);
+  expect(proof.sends).toHaveLength(3);
+  expect(proof.writes).toBe(1);
+});
+
+test('a press that two reconnects overtake ends, and says that nothing was sent', async ({
+  page,
+}) => {
+  await mount(page, 'chat', 'refused');
+  await run(page, 'setPark', true);
+  const again = page.getByRole('button', { name: /^(?:Ask again|Retry)$/, exact: true });
+  await again.click();
+  await expect.poll(() => run(page, 'isParked')).toBe(true);
+  // Replaced twice: the second time the press ends, and says so.
+  await run(page, 'replaceBinding');
+  await run(page, 'releasePreparation');
+  await expect.poll(async () => (await run(page, 'proof')).preparations).toBe(4);
+  await run(page, 'replaceBinding');
+  await run(page, 'releasePreparation');
+  await expect(page.getByRole('alert')).toHaveText(text.askRetryCancelled);
+  await expect(again).toBeEnabled();
+  expect((await run(page, 'proof')).sends).toHaveLength(2);
+});
+
+test('a press waits ten seconds for the new connection, then says that nothing was sent', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await mount(page, 'chat', 'refused');
+  await run(page, 'setPark', true);
+  const again = page.getByRole('button', { name: /^(?:Ask again|Retry)$/, exact: true });
+  await again.click();
+  await expect.poll(() => run(page, 'isParked')).toBe(true);
+  await run(page, 'setBlocked', true);
+  await run(page, 'replaceBinding');
+  await run(page, 'setPark', false);
+  await run(page, 'releasePreparation');
+  await page.clock.fastForward(9_000);
+  await expect(again).toHaveAttribute('aria-busy', 'true');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.clock.fastForward(1_500);
+  await expect(page.getByRole('alert')).toHaveText(text.askRetryCancelled);
+  // It never goes out later by itself.
+  await run(page, 'setBlocked', false);
+  await expect(again).toBeEnabled();
+  expect((await run(page, 'proof')).sends).toHaveLength(2);
+  await again.click();
   await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(3);
 });
 
