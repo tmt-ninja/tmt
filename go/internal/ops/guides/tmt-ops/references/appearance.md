@@ -12,7 +12,8 @@ Agents holds the whole workspace: a full-width Usage band (global usage and prov
 limits) above two columns. The left column is the squad/member tree; the right
 column shows the selected target as Talk or Measure. `T` opens Talk,
 Actions → **Observed values (Measure)** opens Measure for an agent, and Ctrl-L opens
-the selected member's Checklist; controls sit on the pane's top rule. The shell attention bar stays global.
+the selected member's Checklist; controls sit on the
+pane's top rule. The shell attention bar stays global.
 Use Ctrl+P to find an agent or page. For an agent linked to several squads,
 check the selected room before moving a link or removing the identity.
 The squad pane shows the lead, crew activity, Checklist and Timers. Select a
@@ -295,7 +296,7 @@ the pointer turns a header word accent with `↕` (`~` in ASCII), a click sorts 
 sorts by `SQUAD / AGENT` (name) and STATE (attention). The sorted word shows `↑` or `↓` (`^`, `v` in ASCII);
 on TOK the mark takes the blank cell before the word. A click changes only the saved
 order, never the selection or a message.
-In Agents, `n` opens New member on any row. `N` creates a squad and `A` lists who needs attention, Ctrl-L opens the member's Checklist on a
+In Agents, `n` opens New member on any row. `N` creates a squad and `A` lists who needs attention, `C` opens the member's Checklist on a
 member row, `e` manages a squad or the Common pool, `m` arranges an agent in the tree, and `x` removes the selected
 agent: in a squad it offers Leave squad (focused; only this membership ends) or Close and delete, and
 in Common pool it opens Close and delete. On a squad row, `x` (`delete-squad`) deletes the squad after a
@@ -547,7 +548,7 @@ Esc and Ctrl-C cannot be authored as bindings.
 Default `q` quits the board body, closes or backs out of an overlay, and types in
 an editor; Ctrl-C quits globally. Rename, remove, annotate and view-reply have no
 default `r`, `d`, `a` or `v` binding; authored bindings can still use those actions.
-The configurable Talk and Measure hints live on the pane strip rather than in the
+The configurable `T` and `M` hints live on the pane strip rather than in the
 footer. A shortcut unavailable in the current scope stays visible and disabled;
 loading, overlays, active search and typing disable the strip controls as well.
 Reader focus keeps mouse tab selection available. Explicitly unbound shortcuts
