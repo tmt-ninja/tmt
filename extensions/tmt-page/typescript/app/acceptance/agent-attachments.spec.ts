@@ -472,7 +472,7 @@ test('QA433 '+scenario,async()=>{
  const answer=scenario.includes('answer'),plain=scenario.endsWith('append'),long=scenario.startsWith('long');
  let armed=false,cut=0,replies=0,opens=0,recovered=0;
  await author.context.routeWebSocket(/\/sync/,tab=>{
-  if(cut&&Date.now()-cut<(long?40000:18000)){void tab.close({code:1011});return}
+  if(cut&&Date.now()-cut<(long?40000:process.env.SCENE==='release'?0:18000)){void tab.close({code:1011});return}
   if(cut)recovered++;
   opens++;
   const server=tab.connectToServer();
@@ -527,13 +527,30 @@ test('QA433 '+scenario,async()=>{
    expect(replies).toBeGreaterThan(0);
    await expect(page.getByText(/This page stopped syncing/)).toHaveCount(0);
  }
- await expect.poll(()=>agent.received().length,{timeout:60000}).toBe(1);
+ let manual=false;
+ if(plain){
+  await expect.poll(()=>recovered,{timeout:35000}).toBeGreaterThan(0);
+  await page.waitForTimeout(Math.max(0,40000-(Date.now()-cut)));
+  await shot('before-retry');
+  const count=()=>console.log('QA433 durable',process.env.SCENE,scenario,Date.now()-cut,stored().length,agent.received().length,panel?true:false);
+  count();
+  const retry=panel.getByRole('button',{name:'Retry',exact:true}).first();
+  if(await retry.isVisible()&&!agent.received().length){
+   manual=true;
+   await retry.click();
+   await page.waitForTimeout(10000);
+   await shot('after-retry');count();
+  }
+ }
+ await expect.poll(()=>agent.received().length,{timeout:30000}).toBe(1);
  await expect.poll(()=>stored().length).toBe(1);
  if(answer)await expect(panel.locator('.question-line')).toHaveAttribute('data-state','answered',{timeout:30000});
  else await expect(panel.getByTestId('ask-entry')).toHaveAttribute('data-ledger-state','accepted',{timeout:30000});
  await page.reload();
  if(!answer)await openChat(page);
- await expect(panel).toBeVisible();
+ if(answer)await expect(panel.locator('.question-line')).toHaveAttribute('data-state','answered',{timeout:30000});
+ else await expect(panel).toBeVisible();
+ console.log('QA433 reloaded',scenario,stored().length,agent.received().length);
  const rows=stored();
  expect(rows).toHaveLength(1);
  const saved=rows[0].attachments??[];
@@ -546,5 +563,85 @@ test('QA433 '+scenario,async()=>{
  fs.rmSync(out,{recursive:true,force:true});
  expect(agent.received()).toHaveLength(1);
  await shot('confirmed');
+ expect(manual,'Auto-delivery required').toBe(false);
+ });
+});
+
+import { holdRead } from '../test/attachment-page.js';
+import { textEnd } from './harness/structured-page.js';
+for(const mode of ['local','remote'])test('QA433 stalled '+mode,async()=>{
+ test.setTimeout(135000);
+ await withWorld(async world=>{
+  const door=await startDoor(world,await freePort());
+  const who=await pairBrowser(world,'typing-author');
+  const cli=(...args:string[])=>JSON.parse(run(world,world.binaries.colab,[...args,'--json']));
+  const made=cli('create','--title','Edit during read','--no-open');
+  const id=cli('block','insert',made.pageId,'--type','paragraph','--text','Base').blockIds[0];
+  const remote=mode==='remote';
+  if(remote){
+   const sender=await pairBrowser(world,'photo-writer');
+   const other=await openPage(door,sender,made);
+   await openChat(other);
+   const chat=other.getByTestId('chat-panel');
+   await chat.getByRole('combobox',{name:'Message',exact:true}).fill('Read this photo');
+   await give(chat.getByTestId('annotation-compose'),'drop','dot.png','image/png',PNG.toString('base64'));
+   await expect(chat.getByTestId('attachment-chip')).toHaveCount(1);
+   await chat.getByRole('button',{name:/^(Send|Comment)$/}).last().click();
+   await expect(recordedAttachments(chat)).toHaveCount(1,{timeout:30000});
+   await other.close();
+  }
+  let opened=0,closed=0,held=0;
+  await who.context.routeWebSocket(/\/sync/,tab=>{
+   const server=tab.connectToServer();opened++;
+   const ids=new Set<string>();
+   tab.onMessage(m=>{
+    const f=JSON.parse(String(m));
+    if(remote&&f.type==='object'&&['httpread','httpreadbatch','read'].includes(f.request.method)){
+     console.log('QA433 read',f.request.method);ids.add(f.requestId);
+    }
+    server.send(m);
+   });
+   server.onMessage(m=>{
+    const f=JSON.parse(String(m));
+    if(f.type==='object-result'&&ids.has(f.requestId)){held++;return}
+    tab.send(m);
+   });
+   tab.onClose((code,reason)=>{closed++;void server.close({code,reason})});
+   server.onClose((code,reason)=>{closed++;void tab.close({code,reason})});
+  });
+  const page=await openPage(door,who,made);
+  await page.setViewportSize({width:1440,height:900});
+  const block=page.locator('[data-block-id="'+id+'"]');
+  await expect(block).toContainText('Base',{timeout:30000});
+  await openChat(page);
+  const chat=page.getByTestId('chat-panel');
+  const shot=async(tag:string)=>{console.log('QA433 state',mode,tag,opened,closed,held,(await page.locator('body').innerText()).slice(-250));await page.screenshot({path:process.env.CAP_DIR+'/'+mode+'-'+tag+'.png'})};
+  world.onFailure(async()=>shot('failed'));
+  if(remote){
+   await expect(recordedAttachments(chat)).toHaveCount(1);
+   await expect.poll(()=>held,{timeout:20000}).toBeGreaterThan(0);
+  }else{
+   await holdRead(page,'slow.png');
+   await give(chat.getByTestId('annotation-compose'),'drop','slow.png','image/png',PNG.toString('base64'));
+   await expect(chat.getByText('Reading…')).toBeVisible();
+  }
+  const start=Date.now(),baseline=[opened,closed];
+  let value='Base';
+  for(const elapsed of [0,16500,33500,47000]){
+   await page.waitForTimeout(Math.max(0,elapsed-(Date.now()-start)));
+   await block.click();
+   const edit=block.locator('[contenteditable=true]');
+   await edit.press(textEnd);
+   const addition=' edit'+elapsed;
+   await edit.pressSequentially(addition,{delay:40});
+   value+=addition;
+   await expect(edit).toHaveText(value);
+   await expect.poll(()=>cli('block','get',made.pageId,id).block.base,{timeout:10000}).toBe(value);
+   await shot(String(elapsed));
+   expect([opened,closed]).toEqual(baseline);
+   await expect(page.getByText(/This page stopped syncing/)).toHaveCount(0);
+   if(!remote)await expect(chat.getByText('Reading…')).toBeVisible();
+  }
+  console.log('QA433 confirmed CLI',value,baseline,opened,closed,held);
  });
 });

@@ -1,5 +1,5 @@
 {
-  "name": "QA433 delivery through silent and closed lines",
+  "name": "QA433 stalled reads while editing",
   "on": {
     "workflow_dispatch": {}
   },
@@ -69,11 +69,11 @@
         "fail-fast": false,
         "matrix": {
           "scene": [
-            "press",
-            "cut",
-            "photo",
-            "silent",
-            "long"
+            "local",
+            "remote",
+            "receipt",
+            "release",
+            "files"
           ]
         }
       },
@@ -142,7 +142,7 @@
         {
           "name": "Type, reload and compare",
           "working-directory": "typescript",
-          "run": "mkdir -p \"$CAP_DIR\"\ncase \"$SCENE\" in\npress) match='lost at the press'; n=10 ;;\ncut) match='lost (as the first|as a file|as the message|as it is recorded)|lost as the file begins'; n=1 ;;\nphoto) match='a photo whose line breaks'; n=1 ;;\nsilent) match='QA433 silent'; n=1 ;;\nlong) match='QA433 long'; n=1 ;;\nesac\nenv -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --max-failures=0 --reporter=list --output \"$RUNNER_TEMP/colab-acceptance-private/traces\" acceptance/agent-attachments.spec.ts acceptance/owner-phone.spec.ts --repeat-each=\"$n\" --retries=0 --grep \"$match\"",
+          "run": "mkdir -p \"$CAP_DIR\"\nfilter=\"QA433 stalled $SCENE\"\ncase \"$SCENE\" in\nreceipt|release) filter=\"QA433 silent .* append\" ;;\nfiles) filter=\"QA433 silent .* commit\" ;;\nesac\nenv -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --max-failures=0 --reporter=list --output \"$RUNNER_TEMP/colab-acceptance-private/traces\" acceptance/agent-attachments.spec.ts --retries=0 --grep \"$filter\"",
           "env": {
             "SCENE": "${{ matrix.scene }}",
             "CAP_DIR": "${{ runner.temp }}/evidence"
