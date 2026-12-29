@@ -43,8 +43,9 @@ keeps the slot closed while anything its run started is still alive. For such a
 browser or leftover it waits up to 5 minutes in its place before it is refused, so
 a short browser run outside the line does not empty the line. A browser that another
 program started during the run is named and does not count, if the list of processes
-proves it: no marker and no group of the run, and a live parent. A live window, whose
-profile is below ~/.tmt-live-ui, stands open for hours and does not count.
+proves it: no marker and no group of the run, a readable environment and a live
+parent. A live window, whose profile is below ~/.tmt-live-ui, stands open for hours
+and does not count.
 While it waits at that gate no heavy place is given out, only the quick one: the
 running jobs end, the host calms down, the browser runs, and the line goes on in its
 order.
@@ -107,8 +108,7 @@ LIVE_PROFILES = os.path.expanduser("~/.tmt-live-ui")
 RUNNER = re.compile(r"((playwright(-core)?|@playwright/test)/cli\.js|(^|/)playwright) test( |$)")
 DOORS = ("tmt-remote", "tmt-page")
 FOREIGN_SHOWN = 10
-# A line of `ps -E` that shows an environment behind the command; macOS leaves it out where it hides it.
-WITH_ENVIRONMENT = re.compile(r"\s*(\d+) .* [A-Za-z_]\w*=")
+VARIABLE = re.compile(r"\s*[A-Za-z_]\w*=")
 BENCHMARK = re.compile(r"/bb\d+-")
 HIGHEST_PLACE = 4
 BASE_PLACES = ("1", "2")
@@ -360,26 +360,34 @@ def is_browser(command):
     return bool(runner) and "--list" not in command.split()
 
 
-def marked(token):
-    """Processes that inherited this run's environment, however they detached, and those whose environment was seen."""
+def marked(token, commands):
+    """Processes that inherited this run's environment, however they detached, and those whose environment was seen.
+
+    `commands` holds each process's command as `ps` lists it without the environment."""
     needle = f"{MARKER}={token}"
+    found, seen = set(), set()
     if os.path.isdir("/proc/self"):
-        found, seen = set(), set()
         for entry in os.listdir("/proc"):
             if entry.isdigit():
                 try:
                     with open(f"/proc/{entry}/environ", "rb") as handle:
-                        environment = handle.read().split(b"\0")
+                        environment = handle.read().decode(errors="replace").split("\0")
                 except OSError:
                     continue
-                if any(environment):
+                if any(map(VARIABLE.match, environment)):
                     seen.add(int(entry))
-                if needle.encode() in environment:
+                if needle in environment:
                     found.add(int(entry))
         return found, seen
-    listing = output(["ps", "-axEww", "-o", "pid=,command="]).splitlines()
-    shown = filter(None, map(WITH_ENVIRONMENT.match, listing))
-    return {int(line.split(None, 1)[0]) for line in listing if needle in line}, {int(match[1]) for match in shown}
+    for line in output(["ps", "-axEww", "-o", "pid=,command="]).splitlines():
+        if needle in line:
+            found.add(int(line.split(None, 1)[0]))
+        pid, _, text = line.strip().partition(" ")
+        command = commands.get(int(pid)) if pid.isdecimal() else None
+        # macOS hides some environments, and an argument can look like one: only what follows the command counts.
+        if command and text.startswith(f"{command} ") and VARIABLE.match(text[len(command):]):
+            seen.add(int(pid))
+    return found, seen
 
 
 def working_directory(pid):
@@ -432,9 +440,12 @@ def foreign_parent(pid, table, ours, seen, above):
     # A browser right below pid 1 was detached, and everything below it with it.
     if not chain or is_browser(table[chain[-1]][1]):
         return None
-    at = next(place for place, each in enumerate(chain) if not is_browser(table[each][1]))
+    # A hidden environment may hold the marker, in a helper as in its browser.
+    if any(is_browser(table[each][1]) and each not in seen for each in chain):
+        return None
+    parent = next(each for each in chain if not is_browser(table[each][1]))
     # Where a process above the slot adopts orphans instead of pid 1, being its child proves nothing.
-    return chain[at] if chain[at] not in above and chain[at - 1] in seen else None
+    return parent if parent not in above else None
 
 
 def leftovers(run):
@@ -443,7 +454,8 @@ def leftovers(run):
     Beside them, a line for each browser that is proven to be another program's."""
     rows = processes()
     skip = own_line(rows)
-    inherited, seen = marked(run["token"])
+    table = {pid: (ppid, command) for pid, ppid, _, command in rows}
+    inherited, seen = marked(run["token"], {pid: command for pid, (_, command) in table.items()})
     before = run.get("before", {})
     live = live_windows(rows)
     found, browsers = {}, {}
@@ -461,7 +473,6 @@ def leftovers(run):
             found[pid] = command
         elif is_browser(command) and pid not in live:
             browsers[pid] = command
-    table = {pid: (ppid, command) for pid, ppid, _, command in rows}
     ours = {*found, os.getpid()}
     foreign = []
     for pid, command in browsers.items():

@@ -1006,15 +1006,27 @@ describe('browser slot', () => {
       helper.once('spawn', () => console.log(helper.pid));
       setTimeout(() => {}, 60_000);`);
     /**
-     * Starts one browser in a group of its own for each message, which holds more environment.
+     * Starts one browser in a group of its own for each message, which holds more environment, or
+     * the system's `sleep` under the name `sleeper`. Sends a pid only once its whole line is there.
      * What it starts is no argument: a command line that names a browser is taken for one.
      */
     const PROGRAM = oneLine(`
       const { STAND_IN: argv0, STAND_IN_CODE: code, ...env } = process.env;
-      process.on('message', (extra) => {
-        const child = require('node:child_process').spawn(process.execPath, ['-e', code],
-          { argv0, detached: true, env: { ...env, ...extra }, stdio: ['ignore', 'pipe', 'ignore'] });
-        child.stdout.once('data', (helper) => process.send([child.pid, Number(helper)]));
+      const { spawn } = require('node:child_process');
+      process.on('message', ({ extra, sleeper }) => {
+        const options = { detached: true, env: { ...env, ...extra } };
+        if (sleeper) {
+          const child = spawn('/bin/sleep', ['60'], { ...options, argv0: sleeper, stdio: 'ignore' });
+          child.once('spawn', () => process.send([child.pid]));
+          return;
+        }
+        const stdio = ['ignore', 'pipe', 'ignore'];
+        const child = spawn(process.execPath, ['-e', code], { ...options, argv0, stdio });
+        let helper = '';
+        child.stdout.on('data', (chunk) => {
+          helper += chunk;
+          if (helper.endsWith('\\n')) process.send([child.pid, Number(helper)]);
+        });
       });
       process.on('disconnect', () => process.exit());`);
 
@@ -1022,9 +1034,13 @@ describe('browser slot', () => {
     const chrome = () => path.join(root, CHROME);
     const holder = () => path.join(root, 'state', 'holder.json');
     const token = () => JSON.parse(readFileSync(holder(), 'utf8')).token as string;
+    /** An ended process gives its pid back, so the cleanup must not kill it again. */
+    const forget = (pids: number[]) => {
+      strays = strays.filter((pid) => !pids.includes(pid));
+    };
     const kill = (pids: number[]) => {
       pids.forEach((pid) => process.kill(pid, 'SIGKILL'));
-      strays = strays.filter((pid) => !pids.includes(pid));
+      forget(pids);
     };
 
     /** Another program, which runs below this test and not below the slot. */
@@ -1038,8 +1054,8 @@ describe('browser slot', () => {
       await once(child, 'spawn');
       strays.push(child.pid!);
       /** The pids of a new browser and of its helper. */
-      const browser = async (extra: NodeJS.ProcessEnv = {}) => {
-        child.send(extra);
+      const browser = async (extra: NodeJS.ProcessEnv = {}, sleeper?: string) => {
+        child.send({ extra, sleeper });
         const [pids] = (await once(child, 'message')) as [number[]];
         strays.push(...pids);
         return pids;
@@ -1125,6 +1141,109 @@ describe('browser slot', () => {
       expect(named(run, FOREIGN)).toEqual(sorted(...unmarked));
     });
 
+    it('takes one whose environment the system hides for a leftover', async () => {
+      const run = slot('a', [...HOLD, '0']);
+      await run.saw('started');
+      const other = await program();
+      // macOS hides the marker of a system binary; Linux shows it. The argument is no environment.
+      const name = path.join(root, 'chrome-headless-shell ARG=value');
+      const pids = await other.browser({ TMT_BROWSER_SLOT_RUN: token() }, name);
+      expect(await finish(run)).toBe(70);
+      expect(named(run, LEFT)).toEqual(pids);
+      expect(run.out()).not.toContain(FOREIGN);
+    });
+
+    describe('as the `ps` of macOS shows environments', () => {
+      const OTHER = '/Applications/Other.app/Other';
+      const MAIN = `/x/${CHROME} --user-data-dir=/x/profile`;
+      const HELPER = `/x/${CHROME} --type=renderer`;
+      const SHOWN = ' PATH=/bin HOME=/x';
+      const MARK = ' TMT_BROWSER_SLOT_RUN=token';
+      /** Asks the script itself, on any system, for what is left over and what is foreign. */
+      const ASK = `
+import importlib.util, json, os, re, sys
+spec = importlib.util.spec_from_file_location("slot", sys.argv[1])
+slot = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
+spec.loader.exec_module(slot)
+isdir = os.path.isdir
+os.path.isdir = lambda path: path != "/proc/self" and isdir(path)
+found, foreign = slot.leftovers({"token": "token", "group": 77, "worktree": sys.argv[2]})
+print(json.dumps([sorted(found), [int(re.match(r"  pid (\\d+):", line)[1]) for line in foreign]]))`;
+
+      /** `main` runs below another live program and `helper` below `main`; both name a browser. */
+      it.each<
+        [string, { main?: string; helper?: string; shown: (string | null)[] }, number[], number[]]
+      >([
+        ['both readable', { shown: [MAIN + SHOWN, HELPER + SHOWN] }, [], [20, 21]],
+        ['the marker on the helper', { shown: [MAIN + SHOWN, HELPER + SHOWN + MARK] }, [21], [20]],
+        ['the marker on the browser', { shown: [MAIN + MARK, HELPER + SHOWN] }, [20, 21], []],
+        ['the helper hidden', { shown: [MAIN + SHOWN, HELPER] }, [21], [20]],
+        ['the browser hidden', { shown: [MAIN, HELPER + SHOWN] }, [20, 21], []],
+        [
+          'both hidden, with arguments that look like an environment',
+          {
+            main: `${MAIN} ARG=value`,
+            helper: `${HELPER} A=b C=d`,
+            shown: [`${MAIN} ARG=value`, `${HELPER} A=b C=d`],
+          },
+          [20, 21],
+          [],
+        ],
+        [
+          'readable behind arguments that look like an environment',
+          { main: `${MAIN} ARG=value`, shown: [`${MAIN} ARG=value${SHOWN}`, HELPER + SHOWN] },
+          [],
+          [20, 21],
+        ],
+        [
+          'another command than before',
+          { shown: [MAIN + SHOWN, `/y${HELPER}${SHOWN}`] },
+          [21],
+          [20],
+        ],
+        [
+          'more arguments than before',
+          { shown: [MAIN + SHOWN, `${HELPER} --x${SHOWN}`] },
+          [21],
+          [20],
+        ],
+        ['a longer word than before', { shown: [MAIN + SHOWN, `${HELPER}X=1`] }, [21], [20]],
+        ['one that is gone', { shown: [MAIN + SHOWN, null] }, [21], [20]],
+        ['nothing', { shown: [null, null] }, [20, 21], []],
+      ])('%s', (_name, { main = MAIN, helper = HELPER, shown }, left, foreign) => {
+        const list = (name: string, lines: string[]) =>
+          writeFileSync(path.join(root, name), lines.map((line) => `${line}\n`).join(''));
+        list('plain', [
+          '    1     0     1 /sbin/launchd',
+          `   10     1    10 ${OTHER}`,
+          `   20    10    20 ${main}`,
+          `   21    20    20 ${helper}`,
+        ]);
+        list('shown', [
+          '    1 /sbin/launchd',
+          `   10 ${OTHER}`,
+          ...shown.flatMap((line, at) => (line === null ? [] : [`   ${20 + at} ${line}`])),
+        ]);
+        mkdirSync(path.join(root, 'bin'));
+        executable(
+          'bin/ps',
+          `case "$1" in -axEww) cat "${root}/shown" ;; -axww) cat "${root}/plain" ;; *) exit 9 ;; esac`
+        );
+        const file = script.replace(/\.sh$/, '.py');
+        const { stdout, stderr } = spawnSync('python3', ['-I', '-c', ASK, file, root], {
+          env: {
+            ...env,
+            PATH: `${path.join(root, 'bin')}${path.delimiter}${process.env.PATH}`,
+            TMT_BROWSER_SLOT_PS: path.join(root, 'bin', 'ps'),
+          },
+          encoding: 'utf8',
+        });
+        expect(stderr).toBe('');
+        expect(JSON.parse(stdout)).toEqual([left, foreign]);
+      });
+    });
+
     it('takes a browser that the run detached for a leftover', async () => {
       const pid = await leak(process.execPath, [chrome(), '-e', 'setTimeout(() => {}, 60_000)']);
       const blocked = held('next');
@@ -1141,6 +1260,7 @@ describe('browser slot', () => {
       const gone = once(other.child, 'exit');
       other.child.disconnect();
       await gone;
+      forget([other.pid]);
       expect(await finish(run)).toBe(70);
       expect(named(run, LEFT)).toEqual(sorted(...pids));
       expect(run.out()).not.toContain(FOREIGN);
