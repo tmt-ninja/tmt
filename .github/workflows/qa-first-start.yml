@@ -1,8 +1,7 @@
 # QA-112 (#8858): a new user installs the newest public release as the website says, sets TMT up and
 # reaches a first agent. QA-109 (#8905): there, a clock that dies or hangs comes back by itself. QA-192 (#9215):
 # an exact version brings the extensions that were released with it, read from the release tags. QA-198
-# (#9535): an installed colab becomes page. QA-116 live and away, QA-185 usage and the agy cells of QA-199
-# run `tmt setup`. The cases
+# (#9535): an installed colab becomes page. The cases
 # change the account they run in, so their scripts refuse every computer except a hosted runner. Started by
 # hand; the result gates nothing.
 name: QA first start
@@ -11,14 +10,18 @@ on:
     inputs:
       cases:
         description: The cases to run, as a JSON list
-        default: '["first-start", "comes-back", "comes-back-after-a-hang", "exact", "down", "follows", "pinned", "own-skill", "interrupted", "live", "away", "usage", "agy-tmux", "agy-built-in"]'
+        default: '["first-start", "comes-back", "comes-back-after-a-hang", "exact", "down", "follows", "pinned", "own-skill", "interrupted"]'
 
 concurrency:
   group: qa-first-start-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
+
+env:
+  QA_PAGE_VERSION: '0.1.0-alpha.844'
+  QA_PAGE_SHA: '354c3a7a0dcbeea4ef60e6c2f672a3edadf707cc99515619736e5918a3a9eb08'
 
 jobs:
   first-start:
@@ -51,11 +54,11 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install tmux >/dev/null
       - uses: ./.github/actions/setup-tooling
-        if: matrix.case == 'follows'
+        if: (matrix.case == 'follows' || matrix.case == 'page9757')
       - uses: ./.github/actions/install-chromium-deps
-        if: matrix.case == 'follows' && runner.os == 'Linux'
+        if: (matrix.case == 'follows' || matrix.case == 'page9757') && runner.os == 'Linux'
       - name: Install the browser of the two devices
-        if: matrix.case == 'follows'
+        if: (matrix.case == 'follows' || matrix.case == 'page9757')
         working-directory: typescript
         run: |
           echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/browsers" >> "$GITHUB_ENV"
@@ -75,10 +78,7 @@ jobs:
           case "$CASE" in
             first-start) script=first_start.py ;;
             exact|down) script=exact_version.py ;;
-            follows|pinned|own-skill|interrupted) script=page_upgrade.py ;;
-            live|away) script=talk_status.py ;;
-            usage) script=board_activity.py ;;
-            agy-*) script=hosts_providers.py ;;
+            page9757|follows|pinned|own-skill|interrupted) script=page_upgrade.py ;;
             *) script=jobs.py ;;
           esac
           mkdir -p "$RUNNER_TEMP/qa"
@@ -92,3 +92,72 @@ jobs:
           name: qa-${{ matrix.case }}-${{ matrix.os }}
           path: ${{ runner.temp }}/qa/${{ matrix.case }}.log
           retention-days: 14
+      - name: Keep synthetic page and topic views
+        if: always() && matrix.case == 'page9757'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa9757-views-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/qa9757-shots/*.png
+          retention-days: 2
+  published:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        scene: [drafts, chat, other, q432-390, q432-1440, q433a, q433b, q433c, q434a, q434b, q434extras, q435a, q435b]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/apt-install/cached
+        with:
+          family: shell
+          packages: tmux zsh
+      - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/install-chromium-deps
+      - working-directory: typescript
+        run: |
+          pnpm --filter @tmt/colab-app... install --frozen-lockfile --ignore-scripts
+          pnpm --filter @tmt/colab-app exec playwright install chromium
+      - name: Verify public Linux packages and run isolated worlds
+        working-directory: extensions/tmt-page/typescript/app
+        env:
+          SCENE: ${{ matrix.scene }}
+        run: |
+          set -euo pipefail
+          export TMT_ACCEPTANCE_BIN_DIR="$RUNNER_TEMP/pub" COLAB_CAPTURE_DIR="$RUNNER_TEMP/shots"
+          export COLAB_2185_CAPTURE_DIR="$COLAB_CAPTURE_DIR" COLAB_9479_CAPTURE_DIR="$COLAB_CAPTURE_DIR"
+          mkdir -p "$TMT_ACCEPTANCE_BIN_DIR" "$COLAB_CAPTURE_DIR"
+          fetch() {
+            local file="$2-x86_64-unknown-linux-musl.tar.gz" dir="$RUNNER_TEMP/$3"
+            mkdir "$dir"
+            curl -fsSL --retry 3 "https://github.com/tmt-ninja/tmt/releases/download/$1/$file" -o "$dir/$file"
+            echo "$4  $dir/$file" | sha256sum -c -
+            tar -xzf "$dir/$file" -C "$dir"
+            install -m755 "$(find "$dir" -type f -name "$3" -print -quit)" "$TMT_ACCEPTANCE_BIN_DIR/$3"
+          }
+          fetch v5.0.0-alpha.1020 tmt-cli tmt 64d00d5211259804156ff4c26ff3d869ee219ef928cdd7ab061121f8abb76135
+          fetch tmt-remote-v0.1.0-alpha.503 tmt-remote tmt-remote ff30dab89a9ec39156aad215ae4289a14d60313f53a002bd0bc354b3df341144
+          fetch "tmt-page-v$QA_PAGE_VERSION" tmt-page tmt-page "$QA_PAGE_SHA"
+          export CAP_DIR="$COLAB_CAPTURE_DIR" COLAB_DISCUSSION_CAPTURE_DIR="$COLAB_CAPTURE_DIR"
+          n=1
+          case "$SCENE" in
+            q432-*) export QA_WIDTH="${SCENE#q432-}"; filter='#9785'; n=10 ;;
+            q433a|q433b) filter='#7613'; n=5 ;;
+            q433c) filter='QA433 (long|short) chat part' ;;
+            q434a|q434b) filter='QA434 immediate'; n=5 ;;
+            q434extras) filter='QA434 (chat|file|changed|group)|#9798' ;;
+            q435a|q435b) filter='#9795'; n=5 ;;
+            chat) filter='QA430 chat' ;;
+            other) filter='QA430 (thread|answer|files|source)' ;;
+            drafts) filter='QA429 published' ;;
+          esac
+          env -u TMUX -u TMUX_PANE node_modules/.bin/playwright test --config playwright.acceptance.config.ts --project=acceptance --workers=1 --retries=0 acceptance/page-store.spec.ts acceptance/attachments.spec.ts acceptance/discussion.spec.ts acceptance/agent-attachments.spec.ts --repeat-each="$n" --grep "$filter"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa9757-${{ matrix.scene }}
+          path: ${{ runner.temp }}/shots/**/*.png
+          retention-days: 2

@@ -1594,3 +1594,132 @@ for (const surface of ['chat', 'thread'] as const)
       await expect(panel.getByTestId('attachment-chip')).toHaveCount(2);
     });
   });
+
+import {holdRead,finishRead} from '../test/attachment-page.js';
+import {openSource} from './harness/page-source.js';
+for(const surface of ['chat','thread','files','source','answer']) for(const end of surface==='source'?['remove']:surface==='chat'?['send','remove','fail']:['send','remove'])
+test('QA430 '+surface+' '+end,async()=>{
+ test.setTimeout(420000);
+ await withWorld(async world=>{
+ const door=await startDoor(world,await freePort());
+ const author=await pairBrowser(world,'slow-file',{talk:true});
+ const agent=surface==='answer'?await world.startAgent('slow-answer',{gated:true}):null;
+ const id='10000000-0000-4000-8000-000000000096';
+ const created=agent?createPage(world,'Question','<h1>Review</h1><tmt-question data-id="'+id+'" data-kind="short"><p data-question>Which heading?</p></tmt-question>',agent.pane,[{id,agent:agent.id}]):createPage(world,'Files','<p id="quote">A real page quote.</p>');
+ const page=await openPage(door,author,created);
+ const shot=(name:string)=>page.screenshot({path:process.env.COLAB_CAPTURE_DIR+'/'+surface+'-'+end+'-'+name+'.png'});
+ world.onFailure(async()=>{await shot('failure');});
+ const slow={name:'slow.png',mimeType:'image/png',buffer:Buffer.concat([PNG,Buffer.alloc(5*1024*1024)])};
+ const small={name:'small.txt',mimeType:'text/plain',buffer:Buffer.from('ready')};
+ await holdRead(page,slow.name);
+ if(agent){
+  await page.locator('.question-line').click();
+  const field=page.getByLabel('Your answer',{exact:true});
+  await field.fill('Use this heading');
+  await field.evaluate((node,b64)=>{
+   const data=new DataTransfer();
+   const bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0));
+   data.items.add(new File([bytes],'first.png',{type:'image/png'}));
+   data.items.add(new File([bytes,new Uint8Array(5242880)],'slow.png',{type:'image/png'}));
+   node.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+  },PNG.toString('base64'));
+  const send=page.getByRole('button',{name:/^Send/});
+  await expect(page.getByText('Reading…')).toBeVisible();
+  await expect(send).toBeDisabled();
+  await shot('held');
+  if(end==='remove')await page.getByRole('button',{name:'Remove slow.png'}).click();
+  await finishRead(page);
+  await expect(send).toBeEnabled();
+  await expect(page.getByTestId('attachment-chip')).toHaveCount(end==='remove'?1:2);
+  if(end==='send'){
+    await send.click();
+    await expect(page.locator('.question-answer')).toContainText('Use this heading',{timeout:60000});
+    await expect(page.locator('.question-answer img')).toHaveCount(2,{timeout:30000});
+  }else await expect(field).toHaveValue('Use this heading');
+  return;
+ }
+ await expect(page.frameLocator('iframe').locator('#quote')).toBeVisible();
+ if(surface==='files'||surface==='source'){
+  if(surface==='source'){
+   const box=await openSource(page);
+   await box.fill('<p id="quote">Changed source</p>');
+   await page.evaluate(()=>{
+    const send=WebSocket.prototype.send;
+    const pending:Array<()=>void>=[];
+    WebSocket.prototype.send=function(data){pending.push(()=>send.call(this,data))};
+    (window as any).resumeSave=()=>{WebSocket.prototype.send=send;pending.forEach(fn=>fn())};
+   });
+   const save=page.getByRole('button',{name:text.save,exact:true});
+   await save.click();
+   await expect(save).toHaveAttribute('aria-busy','true');
+  }
+  const panel=await openFiles(page);
+  await panel.getByLabel(text.filesChoose,{exact:true}).setInputFiles([small,slow]);
+  const add=panel.getByRole('button',{name:text.filesAdd,exact:true});
+  await add.click();
+  await expect(panel.getByText('Reading…')).toBeVisible();
+  await expect(panel.getByTestId('file-row')).toHaveCount(0);
+  await shot('held');
+  if(end==='remove'){
+   await panel.getByRole('button',{name:'Remove staged file slow.png'}).click();
+   await expect(panel.getByText(text.filesBlocked.unread)).toBeVisible();
+   if(surface==='source'){
+    await page.evaluate(()=>(window as any).resumeSave());
+    await expect(page.frameLocator('iframe').locator('#quote')).toHaveText('Changed source',{timeout:30000});
+   }
+   await expect(panel.getByTestId('attachment-chip')).toContainText('small.txt');
+   await expect(panel.getByTestId('file-row')).toHaveCount(0);
+   await add.click();
+  }
+  await finishRead(page);
+  await expect(panel.getByTestId('file-row')).toHaveCount(end==='send'?2:1,{timeout:60000});
+  return;
+ }
+ if(surface==='chat')await openChat(page);
+ else{
+  await selectInRenderer(page,'#quote');await page.getByTestId('selection-ask').click();
+  const fresh=page.locator('.annotation-new');
+  await (await annotationInput(fresh)).fill('Start this thread.');
+  await fresh.getByRole('button',{name:/^(?:Send(?: · to .+)?|Comment)$/}).click();
+ }
+ const panel=surface==='chat'?page.getByTestId('chat-panel'):page.getByTestId('comment-thread').first();
+ const input=await annotationInput(panel);
+ const entries=panel.getByTestId('comment-entry');
+ const offset=surface==='chat'?0:1;
+ const rounds=surface==='chat'&&end==='send'?10:1;
+ for(let i=0;i<rounds;i++){
+  const msg='All together round '+(i+1)+'.';
+  await input.fill(msg);
+  const chooser=page.waitForEvent('filechooser');
+  await panel.getByRole('button',{name:text.attachFiles,exact:true}).click();
+  await (await chooser).setFiles([small,slow]);
+  const send=panel.getByRole('button',{name:/^(?:Send(?: · to .+)?|Comment)$/});
+  await send.click();
+  await expect(panel.getByText('Reading…')).toBeVisible();
+  await expect(entries).toHaveCount(offset+i);
+  if(!i)await shot('held');
+  if(end==='remove')await panel.getByRole('button',{name:'Remove slow.png'}).click();
+  await finishRead(page,end!=='fail');
+  if(end==='send'){
+   await expect(recordedAttachments(panel)).toHaveCount((i+1)*2,{timeout:60000});
+   await expect(entries).toHaveCount(offset+i+1);
+   const entry=entries.filter({hasText:msg});
+   await expect(entry).toHaveCount(1);
+   await expect(entry.getByTestId('message-attachment')).toHaveCount(2);
+   await expect(panel.getByTestId('attachment-chip')).toHaveCount(0);
+   console.log(surface,'confirmed pair',i+1);
+  }else{
+   await expect(panel.getByTestId('attachment-chip')).toContainText('small.txt');
+   await expect(input).toHaveText(msg,{useInnerText:true});
+   await expect(entries).toHaveCount(offset);
+   if(end==='fail')await expect(panel.getByTestId('attachment-notice')).toBeVisible();
+  }
+ }
+ await shot('result');
+ if(surface==='chat'&&end==='send'){
+  await page.reload();await openChat(page);
+  await expect(entries).toHaveCount(10);
+  await expect(recordedAttachments(panel)).toHaveCount(20,{timeout:30000});
+ }
+ });
+});
