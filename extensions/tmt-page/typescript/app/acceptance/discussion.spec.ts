@@ -32,7 +32,6 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
-import { restartColab } from './harness/browser.js';
 import { rmSync } from 'node:fs';
 import nodePath from 'node:path';
 import {
