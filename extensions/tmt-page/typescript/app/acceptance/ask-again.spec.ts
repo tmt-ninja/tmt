@@ -435,35 +435,59 @@ test('Retry pressed in two tabs at once asks the agent once and leaves no line i
     await input.press('Enter');
     await expect(row(first)).toContainText(`${agent.name} · Not delivered`);
     await first.unroute('**/api/session');
+    // A press checks the page's Asks, and then takes the lock of this message and agent to be the one
+    // that asks. Here that lock is first given once the test opens the gate, so that both presses are
+    // past their check and neither knows of the other's.
+    await browser.context.addInitScript(() => {
+      const request = navigator.locks.request.bind(navigator.locks) as (
+        name: string,
+        ...rest: unknown[]
+      ) => Promise<unknown>;
+      Object.defineProperty(navigator.locks, 'request', {
+        value: async (name: string, ...rest: unknown[]) => {
+          if (name.startsWith('ask-recipient:'))
+            await request('test-gate', { mode: 'shared' }, () => {});
+          return request(name, ...rest);
+        },
+      });
+    });
     await first.reload();
     const tabs = [first, await openPage(door, browser, created)];
-    // Each press reads the session for the list of agents, and again when it is ready to send. The
-    // second read ends once both tabs are there, so neither knows of the other's press before.
-    let ready = 0;
-    let both!: () => void;
-    const met = new Promise<void>((resolve) => (both = resolve));
     for (const page of tabs) {
       await expectLive(page, 60_000);
       await openChat(page);
       await expect(row(page)).toContainText(`${agent.name} · Not delivered`, { timeout: 30_000 });
       await expect(row(page).getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
     }
-    for (const page of tabs) {
-      let reads = 0;
-      await page.route('**/api/session', async (route) => {
-        if (route.request().method() === 'GET' && ++reads === 2) {
-          if (++ready === tabs.length) both();
-          await met;
-        }
-        await route.continue();
-      });
-    }
+    await first.evaluate(
+      () =>
+        new Promise<void>((closed) => {
+          void navigator.locks.request(
+            'test-gate',
+            () =>
+              new Promise<void>((open) => {
+                addEventListener('test-gate', () => open(), { once: true });
+                closed();
+              }),
+          );
+        }),
+    );
     expect(agent.received()).toHaveLength(0);
     await Promise.all(
       tabs.map((page) => row(page).getByRole('button', { name: 'Retry', exact: true }).click()),
     );
+    await expect
+      .poll(() =>
+        first.evaluate(
+          async () =>
+            (await navigator.locks.query()).pending?.filter(({ name }) => name === 'test-gate')
+              .length,
+        ),
+      )
+      .toBe(tabs.length);
+    expect(agent.received()).toHaveLength(0);
+    await first.evaluate(() => dispatchEvent(new Event('test-gate')));
     await until(() => agent.received().length === 1, 'the agent has the message');
-    expect(ready).toBe(tabs.length);
     for (const page of tabs) {
       await expect(chat(page).getByTestId('ask-entry')).toHaveCount(1, { timeout: 30_000 });
       await expect(row(page)).toHaveCount(0);
