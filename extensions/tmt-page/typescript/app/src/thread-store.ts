@@ -1,4 +1,4 @@
-import { OwnRecordConflict } from './own-publication.js';
+import { OwnAppendRefused, OwnRecordConflict } from './own-publication.js';
 import { StaleQuestionFormError } from './question-form.js';
 import {
   readNeedsYouAcknowledgements,
@@ -185,6 +185,9 @@ const statusBytes = (value: Omit<ThreadStatusRecord, 'at'>) =>
 const STATUS_BATCH_BYTES = UPDATE_BYTES - 4096;
 /** How long a tab waits for a thread that another tab has just recorded. */
 const ARRIVAL_MS = 5_000;
+/** How long a message is tried from its first write on: 10 s for a receipt that never comes, and
+ * 30 s without a connection. A try that has begun is not cut short. */
+const RECORD_MS = 40_000;
 async function becomes(holds: () => boolean): Promise<boolean> {
   for (const until = performance.now() + ARRIVAL_MS; !holds();) {
     if (performance.now() > until) return false;
@@ -379,8 +382,24 @@ export class ThreadStore implements ThreadBinding {
       return { thread: ref, revision: view.revision };
     });
   }
+  /** The page's connection after `lost`, once it has the discussion; nothing when the page ended or
+   * none stands in time. */
+  async #after(lost: Connection, until: number): Promise<Connection | undefined> {
+    while (this.options.scope?.() !== 'blocked') {
+      const next = this.options.available() ? this.options.line?.() : undefined;
+      if (next && next !== lost) {
+        const admitted = await this.#admit().catch(() => undefined);
+        if (admitted && admitted !== lost) return admitted;
+      }
+      if (performance.now() >= until) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return undefined;
+  }
   /** Writes one message, once: a retry keeps its message's ID (#9419), so when the first try did
-   * arrive the retry stores nothing and ends with that message. */
+   * arrive the retry stores nothing and ends with that message. A connection lost under the write
+   * is no answer: the serve may hold the message, so the next connection is asked in the same way
+   * (#9800). */
   async #once(
     messageId: string,
     body: string,
@@ -389,8 +408,9 @@ export class ThreadStore implements ThreadBinding {
     const message = { writer: this.deviceId, id: messageId };
     let origin: { thread: DiscussionRef; revision: string } | undefined;
     await this.#exclusive(async (c) => {
+      let line = c;
       const arrived = () => {
-        const thread = this.#views(c).find((view) =>
+        const thread = this.#views(line).find((view) =>
           view.comments.some(
             ({ ref, body: said, deleted }) =>
               ref.writer === message.writer && ref.id === messageId && !deleted && said === body,
@@ -399,11 +419,21 @@ export class ThreadStore implements ThreadBinding {
         if (thread) origin = { thread: { ...thread.ref }, revision: thread.revision };
         return !!thread;
       };
-      try {
-        origin = await write(c);
-      } catch (error) {
-        if (!(error instanceof OwnRecordConflict) || !(await becomes(arrived))) throw error;
-      }
+      const until = performance.now() + RECORD_MS;
+      while (!origin)
+        try {
+          origin = await write(line);
+        } catch (error) {
+          if (error instanceof OwnRecordConflict) {
+            if (await becomes(arrived)) return;
+            throw error;
+          }
+          if (line.active || error instanceof OwnAppendRefused) throw error;
+          const next = await this.#after(line, until);
+          if (!next) throw error;
+          line = next;
+          if (arrived()) return;
+        }
     });
     const { thread, revision } = origin!;
     return { thread, message, threadRevision: revision, messageRevision: '1' };

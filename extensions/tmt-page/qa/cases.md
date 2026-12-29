@@ -2080,14 +2080,19 @@ IDs are never reused. A removed case leaves a gap.
   2. Do step 1 with a message without files, with an answer to a question that has a file, and with a larger
      file, so that the connection breaks in the middle of its upload.
   3. Do step 1 again and keep the connection broken for 40 seconds. Then connect again and press Retry.
+  4. Send a message without files, and an answer. Let the first write reach the serve, drop every reply
+     without closing the connection, and refuse new connections for 18 seconds. Do the message again with 60
+     seconds. Press nothing.
 - **Expected:** In steps 1 and 2 one press is enough: the message or answer is on the page once, with all its
   files, and the agent has it once. In step 3 the row says "Not sent." with Retry and Edit, the text and the
-  files are still there, and Retry sends them once.
+  files are still there, and Retry sends them once. In step 4 the message or answer is on the page once and
+  the agent has it once, without a press. After 60 seconds "Not sent." may stand until the page is
+  connected again, and goes then.
 - **Reproduce:** On a version without the fix the row says "Not sent. (ref S10)" with files, or "(ref S12)",
   within a few seconds, although the page is connected again.
 - **Verify:** 10 rounds out of 10 of step 1.
 - **Automated by:** the tests with #7613 in `acceptance/agent-attachments.spec.ts`,
-  `test/attachment-draft.test.ts` and `test/writer-lost-receipt.test.ts`.
+  `test/attachment-draft.test.ts`, `test/thread-records.test.ts` and `test/writer-lost-receipt.test.ts`.
 - **Origin:** #7613
 
 ### QA-434 Retry of an answer whose confirmation was lost

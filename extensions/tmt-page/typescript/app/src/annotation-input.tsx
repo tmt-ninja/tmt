@@ -756,6 +756,18 @@ export function AnnotationInput({
       }
     }
   }
+  // The page has the message of a failed row after all: only its confirmation was lost. The same send
+  // goes on from there, once: it stores nothing again, and its agents are asked (#9800).
+  const wentOn = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!unsent?.retained || blocked || wentOn.current === unsent.retained) return;
+    if (!pendingMessages?.arrived?.(unsent.retained)) return;
+    // A new connection reads its agents first; until then this send would be refused.
+    const { allowed, agents: asked } = decide(unsent.edit);
+    if (messageSendRefusal(sendGate(unsent.edit, allowed, !!asked.length))) return;
+    wentOn.current = unsent.retained;
+    void send(unsent.edit, { fromUnsentRow: true, separate: unsent.separate });
+  });
   const quickSendConsumed = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!chat || !quickChatSend || quickSendConsumed.current === quickChatSend.id) return;

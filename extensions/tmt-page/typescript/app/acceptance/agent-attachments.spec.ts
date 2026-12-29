@@ -285,6 +285,54 @@ async function silent(context: BrowserContext, seconds: number) {
   return { arm: () => void (armed = true), cut: () => back > 0 };
 }
 
+for (const [kind, seconds] of [
+  ['Chat message', 18],
+  ['Chat message', 60],
+  ['answer', 18],
+  ['answer', 60],
+] as const)
+  test(`one Send brings one ${kind} to the agent by itself, the line silent for ${seconds} s once it is recorded (#9800)`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const agent = await world.startAgent('silent-agent');
+      const author = await pairBrowser(world, 'silent-author', { talk: true });
+      const line = await silent(author.context, seconds);
+      const question = '10000000-0000-4000-8000-000000007613';
+      const ask = kind === 'answer';
+      const created = ask
+        ? createPage(
+            world,
+            'Silent answer',
+            `<h1>Silent answer</h1><tmt-question data-id="${question}" data-kind="short"><p data-question>Which file?</p></tmt-question>`,
+            agent.pane,
+            [{ id: question, agent: agent.id }],
+          )
+        : createPage(world, 'Silent text', '<h1>Silent text</h1>');
+      const page = await openPage(door, author, created);
+      const panel = ask ? page.locator('[data-question-group]') : page.getByTestId('chat-panel');
+      if (ask) await panel.getByLabel('Your answer', { exact: true }).fill('Only words');
+      else {
+        await composeChat(page, agent, 'Only words');
+        await expectAsks(panel, agent.name);
+      }
+      line.arm();
+      await panel.getByRole('button', { name: ask ? /^Send answer/ : /^Send$/ }).click();
+      await until(() => agent.received().length === 1, 'the words reached the agent', 100_000);
+      expect(line.cut()).toBe(true);
+      if (ask)
+        await expect(panel.locator('.question-line')).toHaveAttribute('data-state', 'answered');
+      else {
+        await expect(panel.getByTestId('comment-entry')).toHaveCount(1);
+        await expect(panel.getByTestId('comment-echo')).toHaveCount(0);
+      }
+      const { threads } = JSON.parse(
+        run(world, world.binaries.colab, ['threads', created.pageId, '--json']),
+      ) as { threads: { comments: unknown[] }[] };
+      expect(threads.flatMap((thread) => thread.comments)).toHaveLength(1);
+      expect(agent.received()).toHaveLength(1);
+    });
+  });
+
 for (const other of [false, true])
   test(`Retry of an answer ${other ? 'with other words and its file' : 'as it was'} after a silent line reaches the agent once (#9798)`, async () => {
     await withWorld(async (world) => {

@@ -258,6 +258,7 @@ function storeFixture(
     blockAnchors?(): boolean;
     currentQuestionForm?(id: string): string;
     refuse?(records: OwnRecord[]): void;
+    scope?(): string;
   } = {},
 ) {
   let connections = 0;
@@ -293,6 +294,7 @@ function storeFixture(
     },
     run: async <T>(action: () => Promise<T>) => action(),
   } as unknown as Connection;
+  let line = c;
   const store = new ThreadStore({
     ...fixture.scope,
     sharing: 'private',
@@ -304,9 +306,19 @@ function storeFixture(
     currentQuestionForm: options.currentQuestionForm,
     connection: async () => {
       connections++;
-      return c;
+      return line;
     },
+    line: () => (line.active ? line : undefined),
+    // A lost connection sees nothing of what the page got after it.
+    views: (connection) => (connection.active ? undefined : []),
+    scope: () => options.scope?.() ?? 'open',
     publish: async (records) => {
+      const cut = cuts.shift();
+      if (cut) {
+        (line as { active: boolean }).active = false;
+        setTimeout(() => (line = { ...c, active: true } as Connection), cut.away);
+        if (!cut.held) throw new Error('Sync disconnected');
+      }
       if (failed || (failures > 0 && failures--)) throw new Error('Publication failed');
       options.refuse?.(records);
       batches.push(structuredClone(records));
@@ -314,10 +326,14 @@ function storeFixture(
         own[device] ??= roots();
         own[device][r.root][r.key] = structuredClone(r.value);
       }
+      if (cut) throw new Error('Page writer closed');
     },
   });
+  /** Writes to come that lose the line for `away` ms, held by the serve or not. */
+  const cuts: { away: number; held: boolean }[] = [];
   return {
     store,
+    cuts,
     connections: () => connections,
     own,
     batches,
@@ -687,6 +703,43 @@ it('a message sent again under its own ID is written once when the first try did
   expect(await f.store.create('Look here', fixture.thread.anchor, under(2))).toEqual(comment);
   expect(await f.store.reply(comment.thread, 'And here', undefined, under(3))).toEqual(reply);
   expect(f.batches).toHaveLength(batches);
+});
+
+it('a message whose line is lost under its write goes on over the next one, and is stored once (#9800)', async () => {
+  vi.useFakeTimers();
+  let scope = 'open';
+  const f = storeFixture({
+    refuse(records) {
+      if (records.some(({ root, key }) => f.own[a]?.[root]?.[key])) throw new OwnRecordConflict();
+    },
+    scope: () => scope,
+  });
+  const settled = async <T>(work: Promise<T>) => {
+    const outcome = work.then(
+      () => 'sent',
+      () => 'not sent',
+    );
+    await vi.advanceTimersByTimeAsync(60_000);
+    return [await outcome, f.batches.length];
+  };
+  try {
+    f.cuts.push({ away: 25_000, held: false });
+    expect(await settled(f.store.createChat('One'))).toEqual(['sent', 1]);
+    f.cuts.push({ away: 25_000, held: true });
+    expect(await settled(f.store.createChat('Two'))).toEqual(['sent', 2]);
+    f.cuts.push({ away: 5_000, held: false }, { away: 5_000, held: true });
+    expect(await settled(f.store.create('Three', fixture.thread.anchor))).toEqual(['sent', 3]);
+    f.cuts.push({ away: 45_000, held: false });
+    expect(await settled(f.store.createChat('Four'))).toEqual(['not sent', 3]);
+    // A page that ended is not waited for.
+    f.cuts.push({ away: 45_000, held: false });
+    const last = f.store.createChat('Five').catch(() => 'not sent');
+    scope = 'blocked';
+    await vi.advanceTimersByTimeAsync(200);
+    expect(await Promise.race([last, Promise.resolve('waits')])).toBe('not sent');
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('other words under the same ID stay refused (#9419)', async () => {
