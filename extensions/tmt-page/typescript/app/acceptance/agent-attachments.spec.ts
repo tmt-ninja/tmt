@@ -266,7 +266,7 @@ test('one Send records an answer with its file once, the line lost as the file b
 
 /** Goes silent at the first write after `arm`, which the serve has when `stored`: no reply comes, and
  * no new line stands for `seconds`. */
-async function silent(context: BrowserContext, seconds: number, stored = true) {
+async function silent(context: BrowserContext | Page, seconds: number, stored = true) {
   let armed = false;
   let back = 0;
   await context.routeWebSocket(/\/sync/, (tab) => {
@@ -733,4 +733,154 @@ test('an agent sees the files of a Chat message in its request and reads them by
       fs.rmSync(out, { recursive: true, force: true });
     }
   });
+});
+
+import { discussionThread } from '../test/comments-region.js';
+for (const scene of ['reply','partial','partial-first','partial-held','tab-close','composer-close','edit','late-tab','both','archive']) test('QA9803 '+scene,async()=>{
+ test.setTimeout(145000);
+ await withWorld(async world=>{
+  const door=await startDoor(world,await freePort());
+  const a=await world.startAgent('cedar-agent');
+  const b=scene.startsWith('partial')?await world.startAgent('oak-agent'):undefined;
+  const author=await pairBrowser(world,'proof-author',{talk:true});
+  const reply=scene==='reply',late=scene==='late-tab',initial=scene==='partial-first',held=scene==='partial-held';
+  const failed=['tab-close','composer-close','edit'].includes(scene);
+  const created=createPage(world,'Proof reload','<h1>Proof reload</h1><p id="quote">Quoted passage.</p>');
+  let line!:Awaited<ReturnType<typeof silent>>;
+  const first=await openPage(door,author,created,async page=>{line=await silent(page,failed?65:late?18:7)});
+  first.on('dialog',d=>void d.accept());
+  const words='Maple in winter';
+  const message='@'+a.name+' '+(b?'@'+b.name+' ':'')+words;
+  const entry=(p:Page)=>p.getByTestId('comment-entry').filter({hasText:words});
+  const rows=(p:Page)=>entry(p).getByTestId('recipient-failure');
+  const retry=(p:Page)=>rows(p).getByRole('button',{name:text.chatRetry,exact:true});
+  const counts=()=>[a.received().length,b?.received().length??0];
+  const stored=()=>JSON.parse(run(world,world.binaries.colab,['threads',created.pageId,'--json'])).threads.flatMap((t:any)=>t.comments).filter((c:any)=>c.body.includes(words));
+  const proof=async(p:Page,tag:string)=>{
+    console.log('QA9803',scene,tag,'stored',stored().length,'receipts',counts(),'rows',await rows(p).allTextContents(),(await p.locator('body').innerText()).slice(-390));
+    await p.screenshot({path:process.env.CAP_DIR+'/'+scene+'-'+tag+'.png'});
+  };
+  let evidence=first;world.onFailure(async()=>proof(evidence,'failure'));
+  const show=async(p:Page)=>{
+    await expectLive(p,60000);
+    if(reply){await openComments(p);await openCard(p)}else await openChat(p);
+    await expect(entry(p)).toHaveCount(1,{timeout:30000});
+    await expect(p.getByText(text.messageInterrupted)).toHaveCount(0);
+  };
+  const reload=async()=>{await first.reload();await show(first)};
+  const check=async(p:Page,names:string[])=>{
+    await expect(rows(p)).toHaveCount(names.length,{timeout:18000});
+    for(const name of names)await expect(rows(p).filter({hasText:name})).toContainText(text.askNotDelivered);
+  };
+  if(reply){
+    await selectInRenderer(first,'#quote');
+    await first.getByTestId('selection-ask').click();
+    const seed=await annotationInput(first.getByRole('dialog',{name:'Annotate selection'}));
+    await seed.fill('First comment');await seed.press('Enter');
+    await expect(discussionThread(first).getByTestId('comment-entry')).toContainText('First comment');
+  }else await openChat(first);
+  const composer=reply?discussionThread(first):first.getByTestId('chat-panel');
+  const input=await annotationInput(composer);
+  await input.fill(message);
+  await expect(composer.locator('.annotation-hint[role="status"]')).toContainText('Send to '+a.name+(b?', '+b.name:''));
+  let skipped=false;
+  let reads=0;
+  if(held)await first.route('**/api/session',async route=>{
+    if(route.request().method()==='GET'&&++reads===2){skipped=true;return}
+    await route.continue();
+  });
+  else if(initial)await first.route('**/api/session',async route=>{
+    if(route.request().method()==='GET'&&!skipped){skipped=true;await route.abort('failed')}else await route.continue();
+  });
+  else line.arm();
+  await input.press('Enter');
+  if(!initial&&!held)await until(()=>line.cut(),'cut after Send');
+  await expect.poll(()=>stored().length,{timeout:15000}).toBe(1);
+  if(held){
+    await expect.poll(()=>counts(),{timeout:30000}).toEqual([1,0]);
+    await expect.poll(()=>skipped).toBe(true);await proof(first,'second-pending');
+  }
+  if(initial){
+    await expect.poll(()=>counts(),{timeout:30000}).toEqual([0,1]);
+    expect(skipped).toBe(true);await check(first,[a.name]);await proof(first,'one-reached');
+  }
+  if(scene==='archive'){
+    run(world,world.binaries.colab,['archive',created.pageId]);
+    await first.reload();await expect(first.locator('.status')).toContainText('Archived',{timeout:60000});
+    await proof(first,'archived');
+    await expect(retry(first).and(first.locator(':enabled'))).toHaveCount(0);
+    expect(counts()).toEqual([0,0]);return;
+  }
+  if(failed||late){
+    if(failed)await expect(first.getByTestId('comment-echo')).toContainText('Not sent.',{timeout:60000});
+    const second=await openPage(door,author,created);
+    evidence=second;
+    await show(second);
+    await expect.poll(()=>second.evaluate(async()=> (await navigator.locks.query()).pending?.some(l=>l.name?.startsWith('colab-answer-send:')))).toBe(true);
+    await check(second,[]);
+    await proof(second,'waiting');
+    expect(counts()).toEqual([0,0]);
+    if(failed){
+      await proof(first,'unsent');
+      const start=Date.now();
+      if(scene==='tab-close')await first.close();
+      if(scene==='composer-close'){
+        await first.keyboard.press('Escape');
+        await expect(composer).toBeHidden();
+        console.log('QA9803 composer count',await composer.count());
+      }
+      const revision='Birch in spring';
+      if(scene==='edit'){
+        await first.getByRole('button',{name:'Edit',exact:true}).click();
+        await expect(first.getByTestId('comment-echo')).toHaveCount(0);
+        await input.fill('@'+a.name+' '+revision);
+      }
+      await check(second,[a.name]);
+      console.log('QA9803',scene,'handoff ms',Date.now()-start);
+      await proof(second,'handoff');
+      expect(counts()).toEqual([0,0]);
+      await retry(second).click();
+      await expect.poll(()=>counts(),{timeout:30000}).toEqual([1,0]);
+      await check(second,[]);
+      if(!first.isClosed()){
+        await expectLive(first,60000);
+        if(scene==='composer-close')await openChat(first);
+        await expect(entry(first)).toHaveCount(1);
+        await expect(first.getByTestId('comment-echo')).toHaveCount(0);
+        if(scene==='edit')await expect(input).toContainText(revision);
+        await proof(first,'returned');
+      }
+      await second.reload();await show(second);await check(second,[]);
+      await proof(second,'final');
+      expect(stored()).toHaveLength(1);expect(counts()).toEqual([1,0]);
+      expect(String(a.received()[0].message)).toContain(words);
+      expect(String(a.received()[0].message)).not.toContain(revision);
+      return;
+    }
+
+
+    await expect.poll(()=>counts(),{timeout:65000}).toEqual([1,0]);
+    for(const tab of [first,second]){await check(tab,[]);await proof(tab,tab===first?'source':'settled')}
+  }else{
+    await reload();
+    await proof(first,'reloaded');
+    await check(first,held?[b!.name]:b&&!initial?[a.name,b.name]:[a.name]);
+    expect(counts()).toEqual([held?1:0,initial?1:0]);
+    if(scene==='both'){
+      const second=await openPage(door,author,created);await show(second);await check(second,[a.name]);
+      await Promise.all([first,second].map(p=>retry(p).click({timeout:6000}).then(()=>console.log('QA9803 pressed',p===first?'first':'second'))));
+      await check(second,[]);await proof(second,'second');
+    }else if(b&&!initial&&!held){
+      await rows(first).filter({hasText:a.name}).getByRole('button',{name:text.chatRetry}).click();
+      await expect.poll(()=>counts(),{timeout:30000}).toEqual([1,0]);
+      await reload();await proof(first,'partial');await check(first,[b.name]);
+      await retry(first).click();
+    }else await retry(first).click();
+    await expect.poll(()=>counts(),{timeout:30000}).toEqual([1,b?1:0]);
+    await check(first,[]);
+  }
+  await reload();await check(first,[]);await proof(first,'final');
+  expect(stored()).toHaveLength(1);expect(counts()).toEqual([1,b?1:0]);
+  for(const agent of b?[a,b]:[a])expect(String(agent.received()[0].message)).toContain(words);
+ });
 });
