@@ -361,6 +361,16 @@ describe('release gate parity inventory', () => {
     expect(() => checkReleaseParity(value, { read })).toThrow('release incidents: unmapped 8057');
   });
 
+  it('maps the held Pages decision to both pre-merge gate suites (#9749)', () => {
+    const value = manifest();
+    expect(value.incidents['9749']).toEqual({
+      release: { workflow: 'native-release-bundle.yml', job: 'decide', step: 'id:page' },
+      preMerge: value.publicationGates.page.preMerge,
+    });
+    delete value.incidents['9749'];
+    expect(() => checkReleaseParity(value, { read })).toThrow('release incidents: unmapped 9749');
+  });
+
   it('maps #8554 to the gates tool-cache fill and its injected-clock download cases', () => {
     const value = manifest();
     expect(value.incidents['8554'].release).toEqual({

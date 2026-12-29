@@ -334,12 +334,15 @@ export function checkColabRun({ runs, sha, readJobs, product, readOutcomes }) {
   const named = `${run.html_url} (attempt ${attempt})`;
   if (run.status !== 'completed')
     return { ok: false, pending: true, reason: `${named} is ${run.status}` };
-  const exemptFiles = (candidate) =>
-    candidate.conclusion === 'failure' &&
-    Number.isSafeInteger(candidate.run_attempt) &&
-    candidate.run_attempt >= 1 &&
-    candidate.run_attempt <= COLAB_MAX_ATTEMPT &&
-    unaffectedByFailure({
+  const exemption = (candidate) => {
+    if (candidate.conclusion !== 'failure' || !product) return {};
+    if (
+      !Number.isSafeInteger(candidate.run_attempt) ||
+      candidate.run_attempt < 1 ||
+      candidate.run_attempt > COLAB_MAX_ATTEMPT
+    )
+      return { reason: 'invalid run attempt' };
+    return unaffectedByFailure({
       product,
       run: candidate,
       sha: colabRunSha(candidate),
@@ -348,6 +351,8 @@ export function checkColabRun({ runs, sha, readJobs, product, readOutcomes }) {
       readJobs,
       readOutcomes,
     });
+  };
+  const hold = (text, reason) => fail(reason ? `${text}. No exemption: ${reason}` : text);
   if (!Number.isSafeInteger(attempt) || attempt < 1 || attempt > COLAB_MAX_ATTEMPT)
     return fail(`${named} passed only after more than the one rerun a tracked flake gets`);
   let reason = `${named} passed`;
@@ -355,14 +360,14 @@ export function checkColabRun({ runs, sha, readJobs, product, readOutcomes }) {
     const problem = colabJobProblem(readJobs(run));
     if (problem) return fail(`${named} ${problem}`);
   } else {
-    const files = exemptFiles(run);
-    if (!files) return fail(`${named} concluded ${run.conclusion}`);
+    const { files, reason: refusal } = exemption(run);
+    if (!files) return hold(`${named} concluded ${run.conclusion}`, refusal);
     reason = `${named} failed outside ${product} in ${files}`;
   }
   const later = latestFullRun(runs);
   if (later.id > run.id && later.conclusion !== 'success') {
-    const files = exemptFiles(later);
-    if (!files) return fail(`${reason}, but a later full run is red: ${later.html_url}`);
+    const { files, reason: refusal } = exemption(later);
+    if (!files) return hold(`${reason}, but a later full run is red: ${later.html_url}`, refusal);
     reason += `. Later ${later.html_url} (attempt ${later.run_attempt}) failed outside ${product} in ${files}`;
   }
   return pass(reason);

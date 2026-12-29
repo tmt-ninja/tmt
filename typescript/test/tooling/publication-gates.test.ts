@@ -864,6 +864,47 @@ describe('the Pages alpha gate (#6938 CI step 1)', () => {
     );
   });
 
+  it('judges both cases on the same shard and explains the first missing evidence (#9749)', () => {
+    const mixed = report('acceptance/hosted-routes.spec.ts');
+    const helper = report('acceptance/topic-link.spec.ts');
+    mixed.tests.push(...helper.tests);
+    mixed.binding.files.push(...helper.binding.files);
+    mixed.binding.unexpected++;
+    for (const product of ['cli', 'remote', 'ops', 'digest']) {
+      const input = { ...isolated, product };
+      const original = { run: mixed.run, tests: mixed.tests };
+      expect(checkColabRun({ ...input, readOutcomes: () => [original] })).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining('No exemption: missing shard binding'),
+      });
+      const decision = checkColabRun({ ...input, readOutcomes: () => [mixed] });
+      expect(decision.ok).toBe(product !== 'remote');
+      expect(decision.reason).toContain(
+        product === 'remote'
+          ? 'failed spec covers this product'
+          : 'acceptance/hosted-routes.spec.ts, acceptance/topic-link.spec.ts'
+      );
+    }
+  });
+
+  it('never copies private evidence, thrown messages or unknown filenames to the decision', () => {
+    for (const [readOutcomes, reason] of [
+      [() => [report('PRIVATE_REPORT_TEXT')], 'unmapped spec'],
+      [
+        () => {
+          throw new Error('PRIVATE_REPORT_TEXT');
+        },
+        'shard artifacts unavailable',
+      ],
+      [() => [{ ...report(), binding: { sha: 'PRIVATE_REPORT_TEXT' } }], 'wrong release cut'],
+    ] as const) {
+      const verdict = checkColabRun({ ...isolated, readOutcomes });
+      expect(verdict.reason).toContain('No exemption: ' + reason);
+      expect(verdict.reason).not.toContain('PRIVATE_REPORT_TEXT');
+      expect(verdict.ok).toBe(false);
+    }
+  });
+
   it('holds all products on missing or unbound evidence, setup or other job failures', () => {
     const sample = report();
     const altered = (changes: object) => ({
@@ -958,7 +999,10 @@ describe('the Pages alpha gate (#6938 CI step 1)', () => {
         reason: expect.stringContaining('runs/3'),
       });
       expect(checkColabRun({ ...input, product: 'remote' }).ok).toBe(false);
-      expect(checkColabRun({ ...input, readOutcomes: () => [report()] }).ok).toBe(false);
+      expect(checkColabRun({ ...input, readOutcomes: () => [report()] })).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining('runs/3. No exemption: wrong release cut'),
+      });
       expect(checkColabRun({ ...input, runs: [first, { ...later, run_attempt: 3 }] }).ok).toBe(
         false
       );

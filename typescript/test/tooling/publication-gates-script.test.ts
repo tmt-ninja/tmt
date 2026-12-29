@@ -23,7 +23,11 @@ import { publishDraft } from '../../scripts/release-publish.mjs';
 import { planReleaseBuilds } from '../../scripts/plan-release-builds.mjs';
 import type { DraftRelease } from '../../scripts/release-draft-assets.mjs';
 import { MAIN_FULL_JOB } from '../../scripts/main-verification.mjs';
-import { COLAB_CUT_JOBS, REQUIRED_CONTEXTS } from '../../scripts/publication-gates.mjs';
+import {
+  checkColabRun,
+  COLAB_CUT_JOBS,
+  REQUIRED_CONTEXTS,
+} from '../../scripts/publication-gates.mjs';
 
 import { writeReleaseWorkspace } from '../support/release-workspace-fixture.js';
 
@@ -205,6 +209,7 @@ interface Scenario {
   mainJob?: string;
   /** The one cut job that did not succeed in those runs. */
   colabSkippedJob?: string;
+  topicCommand?: 'run-tmt' | 'world.tmt' | 'startAgent' | 'unknown';
   acceptance?:
     | 'valid'
     | 'digest'
@@ -219,6 +224,8 @@ interface Scenario {
 // Public job excerpts from #9607. Both export jobs have the same message.
 // Hosted routes had a stack in the log but no errorLocation in the public result.
 const incidents = {
+  // #9749, job 161438783154. Preserve the call sites, never the command output.
+  'topic-link': 'Error: block get failed',
   export:
     "Error: expect(locator).toContainText(expected) failed\nTimeout: 5000ms\nError: element(s) not found\n- Expect \"toContainText\" getByRole('region', { name: 'Export page' }).getByRole('status') with timeout 5000ms", // 160880395128, 160896812670
   chat: 'Error: expect(locator).toHaveText(expected) failed\nExpected: "A different unsent draft."\nReceived: "@board-agentRemove mention: @board-agent · This machine · Online A different unsent draft."\nTimeout:  5000ms', // 159992512118
@@ -233,7 +240,8 @@ const incidents = {
 function acceptanceFailure(
   directory: string,
   cut: string,
-  fault: NonNullable<Scenario['acceptance']>
+  fault: NonNullable<Scenario['acceptance']>,
+  topicCommand?: Scenario['topicCommand']
 ) {
   const incident = Object.hasOwn(incidents, fault);
   const failed = incident ? `acceptance/${fault}.spec.ts` : 'acceptance/page-list-return.spec.ts';
@@ -256,7 +264,7 @@ function acceptanceFailure(
       JSON.stringify({ defaultSeconds: 1, files: {} })
     );
   }
-  const located = fault !== 'setup' && fault !== 'hosted-routes';
+  const located = !topicCommand && fault !== 'setup' && fault !== 'hosted-routes';
   const specs = files.map((file, index) => {
     const location = path.join(app, file);
     writeFileSync(location, '// fixture');
@@ -269,6 +277,57 @@ function acceptanceFailure(
           ? 'Failed to launch browser'
           : 'expect(value).toBe(42)\nTimeout 5000ms exceeded';
     const error = { message: message + ' PRIVATE_CASE_TEXT' };
+    let errorLocation = located ? { file: location, line: 7, column: 3 } : undefined;
+    if (fault === 'setup') errorLocation = { file: path.join(app, 'setup.ts'), line: 7, column: 3 };
+    if (fault === 'topic-link') {
+      const harness = path.join(app, 'acceptance/harness');
+      mkdirSync(harness);
+      copyFileSync(
+        path.join(
+          repositoryRoot,
+          'extensions/tmt-page/typescript/app/acceptance/harness/with-world.ts'
+        ),
+        path.join(harness, 'with-world.ts')
+      );
+      // #9749 at f5a20a9e. Vary the command but keep identical error output.
+      const method =
+        topicCommand === 'world.tmt'
+          ? 'tmt'
+          : topicCommand === 'startAgent'
+            ? 'startAgent'
+            : undefined;
+      const binary =
+        topicCommand === 'run-tmt'
+          ? 'world.binaries.tmt'
+          : topicCommand === 'unknown'
+            ? 'program'
+            : 'world.binaries.colab';
+      const call = method ? `world.${method}(args)` : `run(world, ${binary}, [...args, '--json'])`;
+      writeFileSync(location, '\n'.repeat(50) + `      JSON.parse(${call});`);
+      errorLocation = method
+        ? { file: path.join(harness, 'world.ts'), line: method === 'tmt' ? 387 : 461, column: 11 }
+        : { file: path.join(harness, 'ask.ts'), line: 40, column: 11 };
+      writeFileSync(errorLocation.file, '// helper');
+      // Keep the recorded scenario frame aligned if unrelated source lines move.
+      const scenarioLine =
+        readFileSync(path.join(harness, 'with-world.ts'), 'utf8')
+          .split('\n')
+          .findIndex((line) => line.includes('await scenario(world)')) + 1;
+      expect(scenarioLine).toBeGreaterThan(0);
+      const stack = [
+        error.message,
+        `    at ${method ? `AcceptanceWorld.${method}` : 'run'} (${errorLocation.file}:${errorLocation.line}:11)`,
+        `    at cli (${location}:51:18)`,
+        `    at saved (${location}:74:35)`,
+        `    at ${location}:87:21`,
+        `    at linked (${location}:86:7)`,
+        `    at ${location}:103:18`,
+        `    at runWorld (${harness}/with-world.ts:${scenarioLine}:14)`,
+        `    at withWorld (${harness}/with-world.ts:22:12)`,
+        `    at ${location}:44:3`,
+      ].join('\n');
+      Object.assign(error, { stack, cause: { message: 'PRIVATE_CASE_TEXT' } });
+    }
     return {
       file,
       id: String(index),
@@ -290,19 +349,7 @@ function acceptanceFailure(
                     : 'failed',
               duration: 1,
               errors: !fails ? [] : fault === 'multiple' ? [error, error] : [error],
-              ...(fails
-                ? {
-                    error,
-                    errorLocation:
-                      fault === 'hosted-routes'
-                        ? undefined
-                        : {
-                            file: fault === 'setup' ? path.join(app, 'setup.ts') : location,
-                            line: 7,
-                            column: 3,
-                          },
-                  }
-                : {}),
+              ...(fails ? { error, errorLocation } : {}),
             },
           ],
         },
@@ -345,7 +392,9 @@ function acceptanceFailure(
   const report = JSON.parse(outcomes);
   const location = report.tests.find((test: { file: string }) => test.file === failed).results[0]
     .failure;
-  if (located) expect(location).toMatchObject({ file: failed, line: 7, column: 3 });
+  if (fault === 'topic-link' && located)
+    expect(location).toEqual({ file: failed, line: 51, column: 18 });
+  else if (located) expect(location).toMatchObject({ file: failed, line: 7, column: 3 });
   else expect(location).toBeUndefined();
   if (fault === 'valid') expect(location.timeoutMs).toBe(5000);
   expect(Boolean(report.binding)).toBe(
@@ -534,7 +583,8 @@ function scenario(options: Scenario = {}) {
   );
   const candidate = git('rev-parse', 'HEAD');
   const acceptance =
-    options.acceptance && acceptanceFailure(directory, candidate, options.acceptance);
+    options.acceptance &&
+    acceptanceFailure(directory, candidate, options.acceptance, options.topicCommand);
 
   const assets = (names: string[]) => names.map((name, index) => ({ id: 100 + index, name }));
   const state = {
@@ -742,6 +792,18 @@ function scenario(options: Scenario = {}) {
     uploaded,
     candidate,
     readState,
+    judgePage: (product: string) =>
+      checkColabRun({
+        product,
+        runs: state.colabRuns,
+        sha: candidate,
+        readJobs: () => state.colabJobs,
+        readOutcomes: () => [
+          JSON.parse(
+            readFileSync(path.join(directory, 'colab-acceptance-results/outcomes.json'), 'utf8')
+          ),
+        ],
+      }),
     publication,
     git,
     repo,
@@ -1288,6 +1350,7 @@ describe('publication-gates.mjs page', () => {
     'export',
     'chat',
     'whiteboard-store',
+    'topic-link',
     'hosted-routes',
   ] as const)('checks the exact public ZIP and report (%s)', (acceptance) => {
     const { run, candidate, calls } = scenario({
@@ -1299,10 +1362,21 @@ describe('publication-gates.mjs page', () => {
     expect(outcome.status, outcome.stderr).toBe(0);
     expect(outcome.output).toContain(
       'page_result=' +
-        (['valid', 'export', 'chat', 'whiteboard-store'].includes(acceptance)
+        (['valid', 'export', 'chat', 'whiteboard-store', 'topic-link'].includes(acceptance)
           ? 'success'
           : 'failure')
     );
+    expect(outcome.summary + outcome.output).not.toContain('PRIVATE_CASE_TEXT');
+    if (acceptance === 'digest')
+      expect(outcome.summary).toContain('No exemption: artifact size or digest mismatch');
+    if (acceptance === 'head')
+      expect(outcome.summary).toContain(
+        'No exemption: could not verify tested head and public outcomes'
+      );
+    if (['setup', 'timeout', 'multiple', 'hosted-routes'].includes(acceptance))
+      expect(outcome.summary).toContain('No exemption: missing shard binding');
+    if (acceptance === 'topic-link')
+      expect(outcome.summary).toContain('failed outside cli in acceptance/topic-link.spec.ts');
     if (acceptance === 'valid')
       expect(outcome.summary).toContain(
         'failed outside cli in acceptance/page-list-return.spec.ts'
@@ -1310,6 +1384,23 @@ describe('publication-gates.mjs page', () => {
     expect(calls().some((args) => args[1].endsWith('/actions/artifacts/77/zip'))).toBe(true);
     expect(calls().filter(isWrite)).toEqual([]);
   });
+
+  it.each([undefined, 'run-tmt', 'world.tmt', 'startAgent', 'unknown'] as const)(
+    'narrows a topic-link failure only for the proven Pages command (%s)',
+    (topicCommand) => {
+      const { judgePage } = scenario({
+        page: [{ conclusion: 'failure' }],
+        acceptance: 'topic-link',
+        topicCommand,
+      });
+      for (const product of ['cli', 'remote', 'ops', 'digest', 'driver-herdr', 'page']) {
+        const result = judgePage(product);
+        expect(result.ok, product).toBe(!topicCommand && !['remote', 'page'].includes(product));
+        if (topicCommand && product !== 'page')
+          expect(result.reason).toContain('No exemption: missing shard binding');
+      }
+    }
+  );
 
   it('holds a successful run in which a cut job was skipped', () => {
     const { run, candidate } = scenario({

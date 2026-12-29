@@ -4,14 +4,19 @@ import { ACCEPTANCE_SHARDS, acceptanceShardFiles } from './colab-acceptance-shar
 
 const input = process.env.PLAYWRIGHT_JSON_OUTPUT_FILE;
 const acceptance = path.resolve('extensions/tmt-page/typescript/app/acceptance');
-const sources = new Set(
-  fs.existsSync(acceptance)
-    ? fs
-        .readdirSync(acceptance, { withFileTypes: true })
-        .filter((entry) => entry.isFile())
-        .map((entry) => entry.name)
-    : []
-);
+function sourceFiles(directory) {
+  return new Set(
+    fs.existsSync(directory)
+      ? fs
+          .readdirSync(directory, { withFileTypes: true })
+          .filter((entry) => entry.isFile())
+          .map((entry) => entry.name)
+      : []
+  );
+}
+const sources = sourceFiles(acceptance);
+const harness = path.join(acceptance, 'harness');
+const helpers = sourceFiles(harness);
 const tests = [];
 
 // An attachment's JSON row by exact name, or nothing. Never follows an attachment path.
@@ -194,6 +199,82 @@ function viewerPreview(attachment) {
   return { load, visibility, mint, code, http };
 }
 
+// A helper can also run during world setup or disposal. Only the scenario call
+// in runWorld proves which phase called it. Read a fixed checkout path, never
+// one supplied by a stack. A changed call site loses the exemption safely.
+function scenarioCall(line) {
+  if (!helpers.has('with-world.ts')) return false;
+  const source = path.join(harness, 'with-world.ts');
+  return (
+    fs.readFileSync(source, 'utf8').split('\n')[line - 1]?.trim() ===
+    'result = await scenario(world);'
+  );
+}
+
+function helperCaller(result, specFile) {
+  const { error, errorLocation: origin } = result;
+  if (
+    result.status !== 'failed' ||
+    !Array.isArray(result.errors) ||
+    result.errors.length !== 1 ||
+    typeof error?.stack !== 'string' ||
+    typeof error.message !== 'string' ||
+    !error.message ||
+    /(?:^|\n)\s*at /.test(error.message) ||
+    !error.stack.startsWith(`${error.message}\n`) ||
+    origin?.file !== path.join(harness, 'ask.ts') ||
+    !helpers.has('ask.ts')
+  )
+    return;
+
+  // The message may contain arbitrary output, including apparent stack frames.
+  // Accept only complete V8 frames and a single, exact spec path throughout.
+  let caller;
+  let inScenario = false;
+  const stack = error.stack.slice(error.message.length + 1);
+  if (stack.length > 64 * 1024) return;
+  const frames = stack.split('\n');
+  for (const [index, frame] of frames.entries()) {
+    const match = /^    at (?:(?:[\w. ]+) \((\/[^()]+)\)|(\/[^()]+))$/.exec(frame);
+    const location = match && /^([^:]+):([1-9]\d*):([1-9]\d*)$/.exec(match[1] ?? match[2]);
+    if (!location) return;
+    const [, file, row, col] = location;
+    const line = Number(row);
+    const column = Number(col);
+    if (!Number.isSafeInteger(line) || !Number.isSafeInteger(column)) return;
+    if (index === 0) {
+      if (
+        !frame.startsWith('    at run (') ||
+        file !== origin.file ||
+        line !== origin.line ||
+        column !== origin.column
+      )
+        return;
+      continue;
+    }
+    // run also starts Core and Remote. Require its immediate caller to pass
+    // the Pages binary at this exact source position. Never infer it from
+    // command output, a different call on the line or a later spec frame.
+    if (index === 1) {
+      if (file !== specFile) return;
+      const call = fs
+        .readFileSync(specFile, 'utf8')
+        .split('\n')
+        [line - 1]?.slice(column - 1);
+      if (!call?.startsWith('run(world, world.binaries.colab,')) return;
+      caller = { file, line, column };
+    }
+    // No other launchers in the chain, including world.ts (tmt and startAgent).
+    if (file === specFile) continue;
+    if (file !== path.join(harness, 'with-world.ts')) return;
+    if (frame.startsWith('    at runWorld (')) {
+      if (!caller || inScenario || !scenarioCall(line)) return;
+      inScenario = true;
+    }
+  }
+  if (inScenario) return caller;
+}
+
 // Public diagnostics identify the checked-out assertion, never its private values.
 function outcome(spec, result) {
   const value = { status: result.status, duration: result.duration };
@@ -221,12 +302,13 @@ function outcome(spec, result) {
     if (preview) value.viewerPreview = preview;
   }
   const name = path.basename(spec.file ?? '');
-  const location = result.errorLocation;
+  if (!/^[a-z0-9-]+\.spec\.ts$/.test(name) || !sources.has(name)) return value;
+  const specFile = path.join(acceptance, name);
+  const location =
+    result.errorLocation?.file === specFile ? result.errorLocation : helperCaller(result, specFile);
   if (
-    !/^[a-z0-9-]+\.spec\.ts$/.test(name) ||
-    !sources.has(name) ||
     !location ||
-    location.file !== path.join(acceptance, name) ||
+    location.file !== specFile ||
     !Number.isSafeInteger(location.line) ||
     location.line < 1 ||
     !Number.isSafeInteger(location.column) ||
