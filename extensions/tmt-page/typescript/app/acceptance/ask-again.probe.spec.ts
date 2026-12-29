@@ -6,8 +6,11 @@ import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 test.afterEach(disposeActiveWorlds);
 const ROUNDS = Number(process.env.ROUNDS ?? 3);
 const SLOW = Number(process.env.SLOW ?? 1);
+type Case = { cut?: number; abort?: number; hold?: number };
+const CASES: Case[] = [{}, ...[-300, -100, 0, 30, 80, 150, 300, 600].map((cut) => ({ cut })), ...[1, 2, 3, 4, 5, 6].map((abort) => ({ abort })), ...[1, 2, 3, 4].map((hold) => ({ hold }))];
+for (const fault of CASES)
 for (let round = 1; round <= ROUNDS; round++)
-test(`press after a reload ${round}`, async () => {
+test(`press after a reload ${JSON.stringify(fault)} ${round}`, async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
     const agent = await world.startAgent('waiting-agent');
@@ -16,7 +19,9 @@ test(`press after a reload ${round}`, async () => {
     let armed = false;
     let stored = false;
     let held = 0;
+    let lines: { close(o?: object): Promise<void> }[] = [];
     await reader.context.routeWebSocket(/\/sync/, (ws) => {
+      lines.push(ws);
       const server = ws.connectToServer();
       ws.onMessage((message) => {
         const type = (JSON.parse(String(message)) as { type: string }).type;
@@ -90,15 +95,30 @@ test(`press after a reload ${round}`, async () => {
     });
     await expect(line).toHaveAttribute('data-state', 'undelivered');
     expect(told()).toHaveLength(0);
+    const cutLines = () => { seen.push(`${at()} CUT ${lines.length}`); for (const l of lines) void l.close({ code: 1001 }).catch(() => {}); };
+    if (fault.cut !== undefined && fault.cut < 0) { cutLines(); await page.waitForTimeout(-fault.cut); }
+    let nth = 0;
+    if (fault.abort || fault.hold)
+      await page.route((url) => !/\.(js|css|woff2?|svg|png|ico)$/.test(url.pathname), async (route) => {
+        nth++;
+        if (nth === fault.abort) { seen.push(`${at()} ABORT ${route.request().url().replace(/^https?:..[^/]*/, '').slice(0, 80)}`); return route.abort(); }
+        if (nth === fault.hold) { seen.push(`${at()} HOLD`); await new Promise((r) => setTimeout(r, 3000)); }
+        return route.continue();
+      });
     await notice.getByRole('button', { name: text.askAgain, exact: true }).click();
+    if (fault.cut !== undefined && fault.cut >= 0) { await page.waitForTimeout(fault.cut); cutLines(); }
     seen.push(`${at()} PRESSED`);
-    try {
-      await expect.poll(() => told().length, { timeout: 20_000 }).toBe(1);
-      const alerts = seen.filter((l) => /LOOK/.test(l) && /nothing was sent/.test(l));
-      console.log(`ROUND ${round} ok ${at()} notices ${alerts.length}`);
-    } catch (error) {
-      console.log(`ROUND ${round} LOST\n${seen.join('\n')}\nROWS ${JSON.stringify(agent.rows()).slice(0, 2000)}\nHTML ${(await group.innerHTML()).slice(0, 4000)}\nASKS ${run(world, world.binaries.colab, ['threads', created.pageId, '--json']).slice(0, 3000)}`);
-      throw error;
+    const alert = notice.getByRole('alert');
+    let result = 'SILENT';
+    const until = Date.now() + 20_000;
+    let said = '';
+    while (Date.now() < until) {
+      if (told().length) { result = 'told'; break; }
+      said ||= (await alert.textContent({ timeout: 200 }).catch(() => '')) ?? '';
+      if (said && Date.now() > until - 12_000) { result = 'refused'; break; }
+      await page.waitForTimeout(100);
     }
+    console.log(`RESULT ${JSON.stringify(fault)} ${result} after ${at()} said=${said} notice=${await notice.count()} state=${await line.getAttribute('data-state')}`);
+    if (result === 'SILENT' || (!Object.keys(fault).length && round === 1)) console.log(`DETAIL\n${seen.join('\n')}\nROWS ${JSON.stringify(agent.rows()).slice(0, 1500)}`);
   });
 });
