@@ -2299,7 +2299,7 @@ for(const long of [false,true])test('QA432 full break '+long,async()=>{
  const pos=async()=>[(await notice.boundingBox())!.height,(await group.boundingBox())!.height,(await below.boundingBox())!.y];
  const base=await pos();
  if(long){
- await group.evaluate(el=>{
+ await group.evaluate(()=>{
  const rows:number[]=[];
  (window as any).qaHeights=rows;
  const sample=()=>{if((window as any).qaStop)return;const group=document.querySelector('[data-question-group]');if(group) rows.push(group.getBoundingClientRect().bottom);requestAnimationFrame(sample)};
