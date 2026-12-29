@@ -23,6 +23,7 @@ import {
   test,
   type Locator,
   type Page,
+  type Request,
   type Route,
   type WebSocketRoute,
 } from '@playwright/test';
@@ -1783,6 +1784,10 @@ async function untoldAnswer(world: AcceptanceWorld) {
     [{ id: question }],
   );
   const page = await openPage(door, reader, created);
+  const appends = new Set<Request>();
+  page.on('request', (request) => request.url().endsWith('/append') && appends.add(request));
+  page.on('requestfinished', (request) => appends.delete(request));
+  page.on('requestfailed', (request) => appends.delete(request));
   const group = page.locator('[data-question-group]');
   const line = group.locator('.question-line').first();
   const answers = () =>
@@ -1840,14 +1845,18 @@ async function untoldAnswer(world: AcceptanceWorld) {
     async pressAndBreak(mends = true) {
       let release = () => {};
       const broken = new Promise<void>((resolve) => (release = resolve));
-      let reading = false;
+      const held = new Set<Request>();
       await page.route(/\/append$/, async (route) => {
-        reading = true;
+        held.add(route.request());
         await broken;
         await route.continue();
       });
+      // The press joins a read of the agents that is already on its way. Let that one end first:
+      // else the press is past its read, and the line breaks while the message goes out.
+      await expect.poll(() => [...appends].filter((one) => !held.has(one)).length).toBe(0);
       await again.click();
-      await expect.poll(() => reading).toBe(true);
+      await expect(again).toHaveAttribute('aria-busy', 'true');
+      await expect.poll(() => held.size).toBeGreaterThan(0);
       down = !mends;
       await Promise.all(lines.map((ws) => ws.close({ code: 1001 }).catch(() => {})));
       release();

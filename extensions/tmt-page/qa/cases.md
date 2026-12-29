@@ -1957,6 +1957,8 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** After step 2 the agent has the answer exactly once, without a second press. In step 3 the line
   at the answer says "Not sent. Ask again." within about 10 seconds, stays there after the connection
   is back, and moves nothing below it. The message goes out only with the press in step 4, once.
+  When the connection breaks a moment later, while the message goes out, the line says "Delivery unconfirmed"
+  instead: see QA-403.
 - **Reproduce:** On a version without the fix, "Not delivered" stays, the button is ready again, no word says
   why, and the agent has nothing.
 - **Verify:** 10 rounds out of 10 for steps 2 and 3.
