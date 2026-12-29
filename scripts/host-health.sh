@@ -3,14 +3,15 @@
 #   host-health.sh --gate       two readings about 60 s apart; one final GO or WAIT
 #                               line; a first WAIT returns at once
 #   host-health.sh --gate-once  one reading
-# Exit 0 = GO, 1 = WAIT, 2 = usage. GO needs load1 below the number of cores,
-# memory free >= 20% with normal pressure and swap < 4 GB; a reading that cannot
-# be taken is a WAIT. With --calm after either option load1 must be below 8, for
-# a run that measures time or smoothness.
-# macOS leaves pages in swap long after a peak, so used swap tells of the past and
-# new swap-outs of the present. --gate also needs no swap-outs between its two
-# readings, and then takes 4 GB and more at normal pressure with >= 50% free. One
-# reading cannot show swap-outs, so --gate-once keeps the 4 GB limit.
+# Exit 0 = GO, 1 = WAIT, 2 = usage. Each reading needs load1 below the number of
+# cores and memory free >= 20% with normal pressure; a value that cannot be read is
+# a WAIT. With --calm after either option load1 must be below 8, for a run that
+# measures time or smoothness.
+# Swap: macOS leaves pages there long after a peak, so used swap tells of the past
+# and new swap-outs of the present.
+#   --gate       no swap-outs between the readings; used swap of 4 GB or more also
+#                needs memory free >= 50% on that reading
+#   --gate-once  used swap below 4 GB, as one reading cannot show swap-outs
 # The Codex wait guard pins this file's content (scripts/hooks/codex-wait-guard.mjs).
 set -u
 export LC_ALL=C
@@ -21,7 +22,7 @@ if [ "$#" -eq 2 ] && [ "$2" = --calm ]; then
   set -- "$1"
 fi
 # More pages than this swapped out between the readings of --gate are a WAIT.
-# Provisional: no noise allowed until an idle Mac was measured (#9805).
+# Zero: a quiet Mac swapped out no page in ten minutes (measured for #9805).
 swapout_noise=0
 
 # The pages swapped out since the host started, or nothing if that cannot be read.
@@ -83,7 +84,7 @@ BEGIN {
     if (before == "" || after == "") deny("swap-outs unreadable")
     else if (after + 0 < before + 0) deny("the swap-out counter went backwards")
     else if (after - before > ENVIRON["noise"] + 0)
-      deny(sprintf("swapping out: %.0f pages between the readings", after - before))
+      deny(sprintf("swap-outs between readings: %.0f", after - before))
   }
 
   info = sprintf("load1 %s, memory free %s%% (pressure level %s), swap %s GB, unused %s GB (info)",

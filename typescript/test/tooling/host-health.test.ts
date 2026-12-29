@@ -204,7 +204,7 @@ describe('host-health gate', () => {
       // The used swap is the same on both readings: only the counter shows it.
       const result = gate('--gate', readings, { ...readings, vmstat: vmStat(12346) });
       expect(result).toMatchObject({ status: 1, naps: '60\n' });
-      expect(result.line).toContain('WAIT swapping out: 1 pages between the readings | ');
+      expect(result.line).toContain('WAIT swap-outs between readings: 1 | ');
       expect(result.line).toContain(SECOND);
     });
 
@@ -220,8 +220,10 @@ describe('host-health gate', () => {
         return gate('--gate', { vmstat: vmStat(before) }, { vmstat: vmStat(after) });
       };
       expect(from('0', '0').status).toBe(0);
-      expect(from('99', '100').line).toContain('swapping out: 1 pages');
-      expect(from('999999999999998', '999999999999999').line).toContain('swapping out: 1 pages');
+      expect(from('99', '100').line).toContain('WAIT swap-outs between readings: 1 | ');
+      expect(from('999999999999998', '999999999999999').line).toContain(
+        'WAIT swap-outs between readings: 1 | '
+      );
       expect(from('1000000000000000', '1000000000000000').line).toContain('swap-outs unreadable');
     });
 
