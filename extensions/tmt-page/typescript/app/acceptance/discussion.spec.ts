@@ -1862,6 +1862,11 @@ async function untoldAnswer(world: AcceptanceWorld) {
       release();
     },
     mend: () => (down = false),
+    lines,
+    cut: () => {
+      down = true;
+      for (const ws of lines) void ws.close({ code: 1001 }).catch(() => {});
+    },
   };
 }
 
@@ -2289,3 +2294,61 @@ for (const [clock, ahead] of [
       await inOrder();
     });
   });
+
+/** The line breaks as the nth request after the press goes out; it comes back after a while. */
+test('LOOP95 the line breaks while the message goes out', async () => {
+  test.setTimeout(150_000);
+  await withWorld(async (world) => {
+    const { page, line, notice, told, again, cut, mend } = await untoldAnswer(world);
+    const round = test.info().repeatEachIndex;
+    const nth = round % 8;
+    const back = round % 16 < 8 ? 0 : 4000;
+    const arrived = process.env.HELPER === 'arrived';
+    await expect(again).toBeEnabled();
+    await page.waitForTimeout(1500);
+    const t0 = Date.now();
+    const watch = () => page.evaluate((from) => {
+      const rows: string[] = ((window as any).rows ??= []);
+      const sample = () => {
+        const n = document.querySelector('[data-question-group] [data-testid="recipient-failure"]');
+        const b = n?.querySelector('button');
+        const l = document.querySelector('[data-question-group] .question-line');
+        const now = `${n ? n.textContent : 'NO NOTICE'} | ${b ? (b.matches(':disabled,[aria-disabled=true]') ? 'off' : 'ON') : 'NO BUTTON'} | ${l?.getAttribute('data-state')}`;
+        if (rows.at(-1)?.split(' ms ')[1] !== now) rows.push(`${Date.now() - from} ms ${now}`);
+        requestAnimationFrame(sample);
+      };
+      sample();
+    }, t0);
+    await watch();
+    const ops: string[] = [];
+    let seen = -1;
+    let broke = -1;
+    await page.route(/\/append$/, async (route) => {
+      const at = ++seen;
+      let op = '?';
+      try { op = JSON.parse(route.request().postData() ?? '{}').operation ?? '-'; } catch { op = 'binary'; }
+      if (broke < 0) ops.push(op);
+      if (at !== nth) return void route.continue().catch(() => {});
+      broke = Date.now() - t0;
+      if (arrived) await route.fetch().catch(() => {});
+      cut();
+      await route.abort('connectionfailed').catch(() => {});
+      setTimeout(mend, back);
+    });
+    await again.click();
+    await page.waitForTimeout(35_000 );
+    const rows = await page.evaluate(() => (window as any).rows as string[]);
+    const before = told().length;
+    let after = 'no button';
+    if ((await again.count()) && (await again.isEnabled())) {
+      await again.click();
+      await page.waitForTimeout(6000);
+      after = `pressed: told ${told().length} ${await line.getAttribute('data-state')} ${JSON.stringify(await notice.allTextContents())}`;
+    }
+    page.on('dialog', (dialog) => void dialog.accept());
+    await page.reload();
+    await page.waitForTimeout(6000);
+    const reloaded = `${await line.getAttribute('data-state')} ${JSON.stringify(await notice.allTextContents())} button ${await again.count()} told ${told().length}`;
+    console.log('LOOP95', JSON.stringify({ nth, back, arrived, broke, ops, before, rows, after, reloaded }));
+  });
+});
