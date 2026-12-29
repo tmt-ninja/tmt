@@ -10,8 +10,9 @@ Shortcut caps precede tab and filter labels and show effective configured keys;
 unbound actions have no cap. Selected tabs use a brighter neutral cap.
 Agents holds the whole workspace: a full-width Usage band (global usage and provider
 limits) above two columns. The left column is the squad/member tree; the right
-column shows the selected target as Talk or Measure. `T` opens Talk, `M` opens
-Measure, and `C` opens the selected member's Checklist; controls sit on the
+column shows the selected target as Talk or Measure. `T` opens Talk,
+Actions → **Observed values (Measure)** opens Measure for an agent, and Ctrl-L opens
+the selected member's Checklist; controls sit on the
 pane's top rule. The shell attention bar stays global.
 Use Ctrl+P to find an agent or page. For an agent linked to several squads,
 check the selected room before moving a link or removing the identity.
@@ -65,7 +66,7 @@ TOK 1h from existing HOUR readings, and its now text when admitted; pending
 request previews are never disclosed in the tree. Blocked state alone does not imply waiting. A squad selection messages its
 observed lead; an agent selection uses that exact member. Missing evidence refuses
 rather than choosing another recipient. Search and refresh retain hidden UUID
-anchors. `r` opens Edit for the selected agent or squad with Name focused and the caret at the end. A name-only change shows Enter rename;
+anchors. `e` opens Edit for the selected agent with Name focused and the caret at the end, and the Manage menu for a squad. A name-only change shows Enter rename;
 Enter saves through the same writer. Other kept edits show Enter next and Enter
 moves to Save for explicit review. Esc keeps the draft. Full observed values are
 under Measure. Actions → Member session opens Session for the selected agent;
@@ -331,7 +332,7 @@ End it and delete. Closing the board does not stop a delete that began. Only a p
 A changed identity requires a fresh review. `D` opens Digest and `c` opens
 Timers outside a modal.
 
-On Agents, `r` opens Edit for the selected agent or squad with Name focused and the caret at the end. An agent form has Name,
+On Agents, `e` opens Edit for the selected agent with Name focused and the caret at the end. On a squad `e` opens its Manage menu; squad Edit is the `rename` action, which has no default key there. An agent form has Name,
 AI tool, Model, Effort and Squad; Host and Session stay fixed. The model and effort
 start from the recorded resume settings, with the last observed model shown
 separately. A tool change clears incompatible choices. An empty same-tool choice
@@ -342,14 +343,14 @@ change and one coalesced runtime resume in that order. A requested setting is no
 an observed setting: unavailable model/effort evidence stays Unknown. A copy-only
 host offers Copy command; copying runs nothing and leaves every other edit unsaved.
 
-Squad Edit (`r`) edits Name, Idle alert, After and Hidden. After accepts a typed duration
+Squad Edit edits Name, Idle alert, After and Hidden. After accepts a typed duration
 or the existing 15m/30m/1h/2h presets. Only the selected membership moves; other
 memberships remain. Common pool is offered as a destination only for a single
 membership, where it means leave. From Common pool, choosing a squad adds one.
 Default member S and the separate i shortcut are folded into Edit; squad S still
 shows a hidden squad. The read-only full monitor values remain under Measure's
 Observed values control and named action, including UUID, memberships and long
-values; `r` does not open that reader.
+values; `e` does not open that reader.
 
 Click Checklist in the Talk heading or below the input, or press `Ctrl+L`.
 The dialog keeps the draft and caret. Press Esc or `Ctrl+L` or click outside to close.
@@ -531,8 +532,8 @@ Every filled Run argument stays one argv element with no shell expansion, and
 `ctrl-r` refreshes without discarding entered text. `/` searches. `?` help and the
 footer use the same effective binding table as dispatch: defaults, global `[bind]`,
 host overrides, then section overrides. Compatible explicit bindings keep their
-meaning, including an explicit `f5 = "refresh"` binding. `C = "unbound"` removes the default
-binding of `C` (in `[bind]` it applies to every scope; in a host table, to that host); the footer,
+meaning, including an explicit `f5 = "refresh"` binding. `D = "unbound"` removes the default
+binding of `D` (in `[bind]` it applies to every scope; in a host table, to that host); the footer,
 help and keycaps then show nothing for it. A key no scope binds by default gets a notice instead.
 The **Squad settings** sheet (`,`, then **Squad settings**) lists each action's key under
 `keys` and changes it for you (Enter edits, `r` restores the default). In any Settings or

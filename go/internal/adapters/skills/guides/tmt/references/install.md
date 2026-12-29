@@ -27,9 +27,10 @@ All targets link the same bundled content. No plugin or separate command wrapper
 Installation is non-interactive; `--json` is supported. With no detected provider,
 the shared target is installed and its result omits `agent`. This does not install
 an agent application. An existing `.agents` directory alone is not provider evidence.
-Claude's native skill can be invoked as `/tmt`. Core bundled and verified official
-release publication replaces any existing entry at a catalog skill name in the selected roots, without a prompt, flag,
-backup or content check. Other names and symlink destinations are untouched.
+Claude's native skill can be invoked as `/tmt`. Core bundled
+publication replaces any existing entry at a catalog skill name in the selected roots, without a prompt, flag,
+backup or content check. Verified official release publication replaces it without a prompt or flag too, but keeps
+a real folder of that name and an edited skill, and reports where. Other names and symlink destinations are untouched.
 Plugin settings are never modified.
 Native `{{binary}} upgrade` refreshes recorded managed skills. For a manual binary
 replacement, run `{{binary}} install` again. Reload or restart the agent afterwards.
@@ -129,8 +130,8 @@ do not combine `--to` and `--unpin`. Downgrades are rejected. Pinned products st
 pinned while upgrade can offer other components. Package-manager or unmanaged binaries refuse native updates;
 use their original manager, not an overwrite workaround.
 
-Upgrade also offers missing ops, digest, remote and colab with their bundled skills,
-using setup's inventory and the upgrading CLI's prefix. Colab visibly needs Remote.
+Upgrade also offers missing ops, digest, remote and page with their bundled skills,
+using setup's inventory and the upgrading CLI's prefix. Pages visibly needs Remote.
 A human terminal can select missing items and approve the complete plan once;
 decline/EOF changes nothing, and deselections are not remembered. User-authorized
 `--yes` installs missing official extensions and bundled skills even with JSON or
@@ -159,7 +160,7 @@ shell selects the updated binary. Reload/restart the agent, or read the complete
 `{{binary}} learn --skill` output in an existing conversation.
 
 `{{binary}} storage` (or `--json`) shows what each local store occupies: the data root,
-`tmt.db` with its free pages and auto-vacuum mode, notes, and Colab `space.db`
+`tmt.db` with its free pages and auto-vacuum mode, notes, and Pages `space.db`
 with its backups. It changes nothing. When it reports the one-time `tmt.db`
 compaction as pending, `{{binary}} upgrade` finishes it; the upgrade reports the
 outcome as `databaseCompaction` and never fails because of it.
