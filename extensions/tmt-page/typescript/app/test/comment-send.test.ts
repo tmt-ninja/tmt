@@ -123,3 +123,24 @@ it('tells of a recipient that failed before the next one has answered', async ()
   expect(await sent).toMatchObject([{ agent: 'ada' }]);
   expect(failed).toHaveBeenCalledOnce();
 });
+
+it('a retried message that is in the discussion already is not its own earlier conversation (#9798)', async () => {
+  const earlier = (id: string) => ({
+    ref: { writer: origin.message.writer, id },
+    revision: '1',
+    body: 'Words',
+    deviceName: 'Browser',
+  });
+  const prepare = vi.fn(async (_input: Parameters<AskBinding['prepare']>[0]) => {
+    throw new Error('Stop here');
+  });
+  const other = '90000000-0000-4000-8000-00000000abcd';
+  await sendCommentAsks({ prepare } as unknown as AskBinding, origin, [recipient], {
+    ...input,
+    conversation: { comments: [earlier(other), earlier(origin.message.id)], replies: [] },
+  });
+  const [asked] = prepare.mock.calls[0]!;
+  expect(
+    (asked as { context: typeof origin }).context.conversation?.comments.map(({ ref }) => ref.id),
+  ).toEqual([other]);
+});
