@@ -578,7 +578,7 @@ it('a batch Ask belongs to every question thread it covers, and its reply to the
 
 function files(result: PrepareResult) {
   return {
-    prepare: vi.fn(async () => result),
+    prepareThrough: vi.fn(async () => result),
     committed: vi.fn(),
     stale: vi.fn(),
   };
@@ -699,6 +699,6 @@ it('an Ask that fails afterwards uploads and publishes nothing again', async () 
   expect(prepared[0]?.comment).toBe(recorded);
   expect(result.failures[0]?.input.comment).toBe(recorded);
   // The failure's retry is an Ask over the recorded comment: this Send's one upload and one comment stand.
-  expect(withFiles.prepare).toHaveBeenCalledTimes(1);
+  expect(withFiles.prepareThrough).toHaveBeenCalledTimes(1);
   expect(calls).toHaveLength(1);
 });

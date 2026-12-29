@@ -602,52 +602,58 @@ test('a photo that was cut off on its way is said to be not saved, and one that 
   );
 });
 
-test('a photo whose line breaks in the middle goes on from there with Retry', async () => {
-  await withWorld(
-    async (world) => {
-      const { context, between, path } = await phone(world);
-      const paired = await pair(world, context);
-      await expect(pill(paired)).toContainText('desk', { timeout: 30_000 });
-      await paired.close();
-      const photo = await noisyPhoto(context, 800, 800);
-      const here = await openChat(context, path);
-      const line = here.chat.getByTestId('upload-line');
-      const percent = async () => Number(/(\d+)%/.exec((await line.textContent()) ?? '')?.[1]);
-      // More than half of the photo passes, then nothing does.
-      between.silentAfter(photo.length * 0.6);
-      await sendPhoto(here, photo, 'By train.');
-      await expect.poll(percent, { timeout: 30_000 }).toBeGreaterThan(20);
-      const reached = await between.fellSilent.then(percent);
-      between.comeBack();
-      const failed = here.chat.locator('.comment-echo-failure');
-      await expect(failed).toContainText('Not sent.', { timeout: 30_000 });
-      const seen = here.page.evaluate(
-        () =>
-          new Promise<number>((resolve) => {
-            const look = () => {
-              const said = document.querySelector('[data-testid="upload-line"]')?.textContent ?? '';
-              const now = Number(/(\d+)%/.exec(said)?.[1] ?? 0);
-              if (said) resolve(now);
-              else requestAnimationFrame(look);
-            };
-            look();
-          }),
-      );
-      await here.chat.getByRole('button', { name: 'Retry' }).tap();
-      // What was stored is not sent again.
-      expect(await seen).toBeGreaterThanOrEqual(reached);
-      await expect(line).toHaveText('Photo saved', { timeout: 30_000 });
-      await here.page.close();
-      const { chat } = await openChat(context, path);
-      const image = chat.getByTestId('comment-entry').locator('img');
-      await expect
-        .poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth), {
-          timeout: 30_000,
-        })
-        .toBe(800);
-      await expect(chat.getByTestId('comment-entry')).toHaveCount(1);
-    },
-    undefined,
-    { networkColab: true },
-  );
-});
+for (const back of ['by itself', 'with Retry after a long break'] as const)
+  test(`a photo whose line breaks in the middle goes on from there ${back}`, async () => {
+    await withWorld(
+      async (world) => {
+        const { context, between, path } = await phone(world);
+        const paired = await pair(world, context);
+        await expect(pill(paired)).toContainText('desk', { timeout: 30_000 });
+        await paired.close();
+        const photo = await noisyPhoto(context, 800, 800);
+        const here = await openChat(context, path);
+        const line = here.chat.getByTestId('upload-line');
+        const percent = async () => Number(/(\d+)%/.exec((await line.textContent()) ?? '')?.[1]);
+        // More than half of the photo passes, then nothing does.
+        between.silentAfter(photo.length * 0.6);
+        await sendPhoto(here, photo, 'By train.');
+        await expect.poll(percent, { timeout: 30_000 }).toBeGreaterThan(20);
+        const reached = await between.fellSilent.then(percent);
+        const failed = here.chat.locator('.comment-echo-failure');
+        if (back !== 'by itself')
+          await expect(failed).toContainText('Not sent.', { timeout: 90_000 });
+        // The least percent that the line says from here on, until the photo is saved.
+        const least = here.page.evaluate(
+          () =>
+            new Promise<number>((resolve) => {
+              let least = 100;
+              const look = () => {
+                const said =
+                  document.querySelector('[data-testid="upload-line"]')?.textContent ?? '';
+                if (said === 'Photo saved') return resolve(least);
+                if (said) least = Math.min(least, Number(/(\d+)%/.exec(said)?.[1] ?? 0));
+                requestAnimationFrame(look);
+              };
+              look();
+            }),
+        );
+        between.comeBack();
+        if (back !== 'by itself') await here.chat.getByRole('button', { name: 'Retry' }).tap();
+        // What was stored is not sent again.
+        expect(await least).toBeGreaterThanOrEqual(reached);
+        await expect(failed).toHaveCount(0);
+        await expect(line).toHaveText('Photo saved', { timeout: 30_000 });
+        await here.page.close();
+        const { chat } = await openChat(context, path);
+        const image = chat.getByTestId('comment-entry').locator('img');
+        await expect
+          .poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth), {
+            timeout: 30_000,
+          })
+          .toBe(800);
+        await expect(chat.getByTestId('comment-entry')).toHaveCount(1);
+      },
+      undefined,
+      { networkColab: true },
+    );
+  });

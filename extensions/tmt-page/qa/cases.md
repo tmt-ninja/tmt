@@ -78,13 +78,14 @@ IDs are never reused. A removed case leaves a gap.
   2. Send a photo of about 3 MB with a few words. Read the line under the message.
   3. Close the browser while the line says that the photo uploads. Open the page and Chat again.
   4. Send the photo again. Wait until the line says "Photo saved", then close and open again.
-  5. Send another photo and cut the connection while it uploads. Press Retry when the connection is
-     back.
+  5. Send another photo and cut the connection for a few seconds while it uploads.
+  6. Do step 5 again, and cut it for more than a minute. Press Retry when the connection is back.
 - **Expected:** The message stands in Chat at once, and the line under it says "Uploading photo…" with
   a percent. A computer's browser asks before it leaves; a phone's may not. In step 3 the words are
   back with "Not sent. The photo was not saved: attach it again." In step 4 the line changes and
-  nothing moves, and the photo is there after opening again. In step 5 the message says "Not sent.",
-  and after Retry the percent goes on from where it stopped.
+  nothing moves, and the photo is there after opening again. In step 5 the percent goes on from where
+  it stopped, without a press. In step 6 the message says "Not sent.", and after Retry the percent goes
+  on from where it stopped.
 - **Automated by:** `acceptance/owner-phone.spec.ts` and `e2e/chat-upload.spec.ts` (#9337).
 
 ### QA-003 See an image from Chat on a second device
@@ -2048,3 +2049,23 @@ IDs are never reused. A removed case leaves a gap.
   `e2e/answer-attachments.spec.ts` and `e2e/files-panel.spec.ts`, and "ends the whole Add" in
   `e2e/source-save-look.spec.ts`.
 - **Origin:** #9494
+
+### QA-433 Send while the connection breaks
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. In Chat, write a message to an agent, attach two files, press Send and break the connection at that
+     moment, for example with `tmt page serve` stopped and started at once, or the network switched.
+  2. Do step 1 with a message without files, with an answer to a question that has a file, and with a larger
+     file, so that the connection breaks in the middle of its upload.
+  3. Do step 1 again and keep the connection broken for 40 seconds. Then connect again and press Retry.
+- **Expected:** In steps 1 and 2 one press is enough: the message or answer is on the page once, with all its
+  files, and the agent has it once. In step 3 the row says "Not sent." with Retry and Edit, the text and the
+  files are still there, and Retry sends them once.
+- **Reproduce:** On a version without the fix the row says "Not sent. (ref S10)" with files, or "(ref S12)",
+  within a few seconds, although the page is connected again.
+- **Verify:** 10 rounds out of 10 of step 1.
+- **Automated by:** the tests with #7613 in `acceptance/agent-attachments.spec.ts`,
+  `test/attachment-draft.test.ts` and `test/writer-lost-receipt.test.ts`.
+- **Origin:** #7613

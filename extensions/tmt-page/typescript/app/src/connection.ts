@@ -33,6 +33,7 @@ import {
 import { Frames } from './frames.js';
 import {
   classify,
+  OBJECT_TIMED_OUT,
   RECEIPT_TIMED_OUT,
   REPLY_TIMED_OUT,
   ResumeRejected,
@@ -520,10 +521,7 @@ export class Connection {
       // The caller's own bound is the only deadline. A read that has none (an infinite deadline)
       // ends with its reply or the connection closing, however long a large object takes.
       const timer = Number.isFinite(deadline)
-        ? setTimeout(
-            () => this.close(new Error('Storage unavailable')),
-            deadline - performance.now(),
-          )
+        ? setTimeout(() => this.close(new Error(OBJECT_TIMED_OUT)), deadline - performance.now())
         : undefined;
       this.#objectReplies.set(requestId, { method: request.method, mint, resolve, reject, timer });
       try {

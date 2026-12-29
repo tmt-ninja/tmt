@@ -20,7 +20,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useCreatorDefault } from './creator-default.js';
-import { AttachmentDraft, type PrepareResult } from './attachment-draft.js';
+import { AttachmentDraft, FILES_RECONNECT_MS, type PrepareResult } from './attachment-draft.js';
 import { AttachmentStaleError } from './attachment-service.js';
 import { AttachButton, PendingAttachments } from './attachment-tray.js';
 import { AgentsOffered, useAgentDirectory } from './agent-directory.js';
@@ -83,9 +83,6 @@ export type QuickChatSend = {
   body: string;
   consumed(): void;
 };
-
-/** How long a Retry of a message with files waits for a lost connection to come back. */
-const RETRY_RECONNECT_MS = 30_000;
 
 /** One trusted input. Enter is an explicit effect; disclosure never prepares or sends an intent. */
 export function AnnotationInput({
@@ -602,8 +599,8 @@ export function AnnotationInput({
         });
         // Retry is the explicit second try that each file's own button is in the composer (#9339).
         const ready =
-          uploads && fromUnsentRow ? files.again(RETRY_RECONNECT_MS) : Promise.resolve();
-        prepared = await ready.then(() => files.prepare()).finally(watched);
+          uploads && fromUnsentRow ? files.again(FILES_RECONNECT_MS) : Promise.resolve();
+        prepared = await ready.then(() => files.prepareThrough()).finally(watched);
       }
       if (!prepared.ok) {
         fail('S10');

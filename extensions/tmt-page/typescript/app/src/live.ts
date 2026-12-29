@@ -359,9 +359,8 @@ export class Live implements PageBinding {
     );
     this.#remote = remote;
     this.#current = this.#startOpen();
-    this.#writer = new Writer(
+    this.#writer = this.#startWriter(
       `writer:${bootstrap.space}:${page.pageId}:${page.epoch}:${registration.deviceId}`,
-      () => this.#current,
     );
     this.discussion = new ThreadStore({
       spaceId: bootstrap.space,
@@ -1418,7 +1417,7 @@ export class Live implements PageBinding {
           if (!this.#owns(open) || this.#error !== stopped) return false;
           // #block retired the old writer. Its existing lock/staging owner keeps
           // exact pending envelopes; replacement itself submits nothing.
-          this.#writer = new Writer(this.#writer.key, () => this.#current);
+          this.#writer = this.#startWriter(this.#writer.key);
           this.#error = null;
           this.#publish();
           this.#observe();
@@ -1999,6 +1998,16 @@ export class Live implements PageBinding {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     throw new Error('Page connection unavailable');
+  }
+  /** A lost connection stays `#current` while the page asks Remote why it ended, so a write waits
+   * for the next one instead of taking the lost one for it (#7613). */
+  #startWriter(key: string) {
+    return new Writer(
+      key,
+      () => this.#current,
+      undefined,
+      (lost) => this.#reopened(lost).catch(() => this.#current),
+    );
   }
   /** The admitted page shows the saved source, so the editor's base moves with it. A merged save
    * is saved as a source the editor never held: it is shown once the page holds the digest the

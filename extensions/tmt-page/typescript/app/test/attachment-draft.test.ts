@@ -369,6 +369,100 @@ it('a batch goes on over the next connection: the unconfirmed file is asked for,
   expect(uploads.map((item) => item.filename)).toEqual(['b.txt']);
 });
 
+for (const failure of ['refused', 'unknown'] as const)
+  it(`one message goes on over the next connection after an upload that was ${failure} (#7613)`, async () => {
+    let line: object | undefined = {};
+    const { value, uploads } = binding({
+      line: () => line,
+      settle: vi.fn(async () => {
+        line ??= {};
+      }),
+    });
+    const upload = value.upload;
+    value.upload = vi.fn(async () => {
+      line = undefined;
+      value.upload = upload;
+      throw new AttachmentUploadError(
+        failure === 'refused'
+          ? { kind: 'refused', reason: 'unavailable' }
+          : { kind: 'unknown', original: original() },
+      );
+    });
+    const draft = new AttachmentDraft(() => value);
+    await draft.add([file('a.txt'), file('b.txt')]);
+    const { messageId } = draft.getSnapshot();
+    const done = await draft.prepareThrough(5_000);
+    expect(done.ok && done.attach?.messageId).toBe(messageId);
+    expect(done.ok && done.attach?.stored.map((item) => item.filename)).toEqual(['a.txt', 'b.txt']);
+    // An upload that may have arrived is asked for, never sent again.
+    expect(value.resume).toHaveBeenCalledTimes(failure === 'unknown' ? 1 : 0);
+    expect(uploads.map((item) => item.filename)).toEqual(
+      failure === 'unknown' ? ['b.txt'] : ['a.txt', 'b.txt'],
+    );
+  });
+
+it('one message waits for a connection as long after a long upload, and so long in all (#7613)', async () => {
+  vi.useFakeTimers();
+  try {
+    let line: object | undefined = {};
+    let away = 20_000;
+    const { value } = binding({
+      line: () => line,
+      settle: async () => {
+        if (!line) throw new Error('closed');
+      },
+    });
+    const slow = (lose: boolean) => async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60_000));
+      if (!lose) return { original: original(), filename: 'a.txt', size: 10 };
+      line = undefined;
+      setTimeout(() => (line = {}), away);
+      throw new AttachmentUploadError({ kind: 'refused', reason: 'unavailable' });
+    };
+    const send = async (...losses: boolean[]) => {
+      const draft = new AttachmentDraft(() => value);
+      await draft.add([file('a.txt')]);
+      const upload = vi.fn();
+      for (const lose of losses) upload.mockImplementationOnce(slow(lose));
+      value.upload = upload;
+      const done = draft.prepareThrough(30_000);
+      await vi.advanceTimersByTimeAsync(400_000);
+      return [(await done).ok, upload.mock.calls.length];
+    };
+    expect(await send(true, false)).toEqual([true, 2]);
+    expect(await send(true, true, false)).toEqual([false, 2]);
+    // A machine that never answers loses every connection: that ends too.
+    away = 0;
+    expect(await send(true, true, true, true, false)).toEqual([true, 5]);
+    expect(await send(true, true, true, true, true, false)).toEqual([false, 5]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('one message is told at once what the standing connection refused, and ends with its composer (#7613)', async () => {
+  const line = {};
+  const settle = vi.fn(async () => {});
+  const upload = vi.fn(async () => {
+    throw new AttachmentUploadError({ kind: 'refused', reason: 'unavailable' });
+  });
+  const { value } = binding({ line: () => line, settle, upload });
+  const draft = new AttachmentDraft(() => value);
+  await draft.add([file('a.txt')]);
+  expect(await draft.prepareThrough(5_000)).toEqual({ ok: false, why: 'failed' });
+  expect(upload).toHaveBeenCalledOnce();
+  expect(settle).not.toHaveBeenCalled();
+  // Nothing is left of a composer that closed while its message waited for the connection.
+  draft.retry(draft.getSnapshot().chips[0]!.id);
+  value.line = () => undefined;
+  settle.mockImplementation(async () => {
+    draft.dispose();
+    value.line = () => line;
+  });
+  expect(await draft.prepareThrough(5_000)).toEqual({ ok: false, why: 'failed' });
+  expect(upload).toHaveBeenCalledTimes(2);
+});
+
 it('a connection that stays away leaves every file staged, and a refusal for a reason stays one', async () => {
   const { value } = binding({
     line: () => undefined,
