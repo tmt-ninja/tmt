@@ -311,6 +311,21 @@ export class AttachmentDraft {
       attach: stored.length ? { messageId: this.#messageId, stored } : undefined,
     };
   }
+  /** `prepare` for a message: a connection lost on the way is no answer about a file, so the same
+   * files go on over the next one, for up to `ms` (#7613). Whatever else fails is told at once. */
+  async prepareThrough(ms: number): Promise<PrepareResult> {
+    const messageId = this.#messageId;
+    const until = Date.now() + ms;
+    for (;;) {
+      const line = this.source()?.line?.();
+      const prepared = await this.prepare();
+      if (prepared.ok || prepared.why === 'unread') return prepared;
+      const now = this.source();
+      if (!now?.line || (line && line === now.line())) return prepared;
+      // The composer went away meanwhile: its message is not sent without its files.
+      if (!(await this.reconnected(until)) || this.#messageId !== messageId) return prepared;
+    }
+  }
   /** The connection was lost under `prepare` or the save after it: readies what only that refused,
    * waits until a connection stands, and asks what became of an unconfirmed upload. False when none
    * stands before `until`; an unconfirmed upload is then still to be asked for. */

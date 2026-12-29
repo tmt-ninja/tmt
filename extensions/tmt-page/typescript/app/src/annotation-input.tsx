@@ -84,8 +84,8 @@ export type QuickChatSend = {
   consumed(): void;
 };
 
-/** How long a Retry of a message with files waits for a lost connection to come back. */
-const RETRY_RECONNECT_MS = 30_000;
+/** How long a message with files waits for a lost connection to come back. */
+const FILES_RECONNECT_MS = 30_000;
 
 /** One trusted input. Enter is an explicit effect; disclosure never prepares or sends an intent. */
 export function AnnotationInput({
@@ -602,8 +602,10 @@ export function AnnotationInput({
         });
         // Retry is the explicit second try that each file's own button is in the composer (#9339).
         const ready =
-          uploads && fromUnsentRow ? files.again(RETRY_RECONNECT_MS) : Promise.resolve();
-        prepared = await ready.then(() => files.prepare()).finally(watched);
+          uploads && fromUnsentRow ? files.again(FILES_RECONNECT_MS) : Promise.resolve();
+        prepared = await ready
+          .then(() => files.prepareThrough(FILES_RECONNECT_MS))
+          .finally(watched);
       }
       if (!prepared.ok) {
         fail('S10');
