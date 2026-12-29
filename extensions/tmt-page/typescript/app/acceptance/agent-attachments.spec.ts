@@ -266,7 +266,7 @@ test('one Send records an answer with its file once, the line lost as the file b
 
 /** Goes silent at the first write after `arm`, which the serve has when `stored`: no reply comes, and
  * no new line stands for `seconds`. */
-async function silent(context: BrowserContext, seconds: number, stored = true) {
+async function silent(context: BrowserContext | Page, seconds: number, stored = true) {
   let armed = false;
   let back = 0;
   await context.routeWebSocket(/\/sync/, (tab) => {
@@ -436,7 +436,7 @@ for (const kind of ['Chat message', 'Chat message of a closed Chat', 'answer'] a
       const author = await pairBrowser(world, 'tabs-author', { talk: true });
       // Chat closes on a row that says "Not sent": its tab goes on all the same.
       const closed = kind === 'Chat message of a closed Chat';
-      const line = await silent(author.context, closed ? 60 : 18);
+      let line!: Awaited<ReturnType<typeof silent>>;
       const question = '10000000-0000-4000-8000-000000019803';
       const asks = kind === 'answer';
       const created = createPage(
@@ -446,17 +446,22 @@ for (const kind of ['Chat message', 'Chat message of a closed Chat', 'answer'] a
         asks ? agent.pane : undefined,
         asks ? [{ id: question, agent: agent.id }] : undefined,
       );
-      const second = await openPage(door, author, created);
-      const first = await openPage(door, author, created);
+      // The tab that was live first writes for both. Only its line goes silent.
+      const first = await openPage(door, author, created, async (page) => {
+        line = await silent(page, closed ? 60 : 18);
+      });
+      await expectLive(first, 30_000);
       const place = (page: Page) =>
         asks ? page.locator('[data-question-group]') : page.getByTestId('chat-panel');
-      if (asks) {
-        await expect(place(second).getByLabel('Your answer', { exact: true })).toBeVisible();
-        await place(first).getByLabel('Your answer', { exact: true }).fill('Only words');
-      } else {
-        await openChat(second);
-        await composeChat(first, agent, 'Only words');
-      }
+      const openSecond = async () => {
+        const page = await openPage(door, author, created);
+        await expectLive(page, 30_000);
+        if (!asks) await openChat(page);
+        return page;
+      };
+      let second = closed ? undefined : await openSecond();
+      if (asks) await place(first).getByLabel('Your answer', { exact: true }).fill('Only words');
+      else await composeChat(first, agent, 'Only words');
       line.arm();
       await place(first)
         .getByRole('button', { name: /^Send(?: answer)?(?: · to .+)?$/ })
@@ -465,13 +470,15 @@ for (const kind of ['Chat message', 'Chat message of a closed Chat', 'answer'] a
         await expect(place(first).getByRole('button', { name: 'Edit', exact: true })).toBeVisible({
           timeout: 60_000,
         });
+        second = await openSecond();
         await first.keyboard.press('Escape');
         await expect(place(first)).toBeHidden();
       }
       await until(() => agent.received().length === 1, 'the words reached the agent', 100_000);
+      // It was the first tab's line that was lost, with the message stored.
       expect(line.cut()).toBe(true);
       if (closed) await openChat(first);
-      for (const page of [first, second]) {
+      for (const page of [first, second!]) {
         if (asks)
           await expect(place(page).locator('.question-line')).toHaveAttribute(
             'data-state',
