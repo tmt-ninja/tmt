@@ -122,3 +122,70 @@ test('Work counts the pages in progress, blocked and done, and follows a page th
       .not.toBe('working');
   });
 });
+
+test('QA427 rapid Work counts the pages in progress, blocked and done, after two reloads', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const agent = await world.startAgent('codex-builder', { driver: 'codex', gated: true });
+    const { page } = await pairBrowser(world, 'work-numbers');
+    const cli = (...args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    cli('project', 'create', 'research');
+    const create = (title: string, ...todos: boolean[]) => {
+      const id = cli('create', '--title', title, '--project', 'research', '--no-open')
+        .pageId as string;
+      const blocks = todos.map((checked, i) => {
+        const [block] = cli('block', 'insert', id, '--type', 'todo', '--text', `Step ${i + 1}`)
+          .blockIds as string[];
+        if (checked) cli('block', 'props', id, block, '--set', 'checked=true');
+        return block;
+      });
+      return { id, blocks };
+    };
+    const blocked = create('Buy the sensor', false);
+    cli('set', blocked.id, '--blocked', 'No budget yet');
+    create('Write the plan', true, true);
+    create('Name the samples', false);
+    const working = create('Build the reader', false);
+    cli('set', working.id, '--owner', agent.name);
+
+    const work = new URL('/page/?view=pages&project=research', door.origin).href;
+    const log:number[]=[];
+    page.on('request',r=>{if(r.url().endsWith('/api/work-activity'))log.push(Date.now())});
+    await page.goto(work);
+    await expect.poll(()=>log.length).toBeGreaterThan(0);
+    await expect.poll(()=>numbers(page)).toEqual(counts(0,0,1,1));
+    console.log("QA427 initial",await numbers(page));
+    world.onFailure(async()=>{await page.screenshot({path:process.env.CAP_DIR+'/failure-'+test.info().repeatEachIndex+'.png'})});
+    // The agent has a turn of its own and does not end it.
+    const sent = await world.tmt(['talk', agent.name, 'Build the reader', '--detach', '--json']);
+    expect(sent.code, sent.stderr).toBe(0);
+    const status = JSON.stringify({
+      version: 1,
+      operation: 'identities.status',
+      input: { identityIds: [agent.id] },
+    });
+    await expect
+      .poll(async () => (await world.tmt(['api'], { stdin: status })).stdout, {
+        message: 'Core knows that the agent works',
+      })
+      .toContain('"state":"working"');
+
+    const started=page.waitForRequest(r=>r.url().endsWith('/api/work-activity'));
+    await page.reload({waitUntil:'domcontentloaded'});
+    await started;
+    await page.reload({waitUntil:'domcontentloaded'});
+    const row = (title: string) =>
+      page.locator('.work-home-page-row').filter({ has: page.getByRole('link', { name: title }) });
+    const mark = (title: string) => row(title).locator('.tmt-ui-work-dot');
+    await expect.poll(() => numbers(page)).toEqual(counts(1, 0, 1, 1));
+    await expect(mark('Build the reader')).toHaveAttribute('data-state', 'working');
+    console.log('QA427 recovered',await numbers(page),log.map(t=>t-log[0]));
+    await page.screenshot({path:process.env.CAP_DIR+'/work-'+test.info().repeatEachIndex+'.png'});
+    await expect(mark('Buy the sensor')).toHaveAttribute('data-state', 'blocked');
+    await expect(mark('Name the samples')).toHaveAttribute('data-state', 'discussing');
+    await expect(row('Buy the sensor')).toContainText('Blocked: No budget yet');
+
+    fs.writeFileSync(path.join(agent.gate, 'turn.release'), '');
+  });
+});

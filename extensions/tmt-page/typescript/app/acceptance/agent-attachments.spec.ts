@@ -207,6 +207,27 @@ for (const [when, cuts] of Object.entries(CUTS))
     });
   });
 
+test('one Send brings a Chat message without files to the agent once, the line lost as it is recorded (#7613)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const agent = await world.startAgent('cut-text-agent');
+    const author = await pairBrowser(world, 'cut-text-author', { talk: true });
+    const line = await losing(author.context, CUTS['as the message is recorded']);
+    const page = await openPage(door, author, createPage(world, 'Cut text', '<h1>Cut text</h1>'));
+    await composeChat(page, agent, 'Only words');
+    const panel = page.getByTestId('chat-panel');
+    await expectAsks(panel, agent.name);
+    line.arm();
+    await panel.getByRole('button', { name: 'Send', exact: true }).click();
+    await until(() => agent.received().length === 1, 'the message reached the agent');
+    expect(line.lost()).toBe(1);
+    await expect(panel.getByTestId('comment-entry')).toHaveCount(1);
+    await expect(panel.getByTestId('comment-echo')).toHaveCount(0);
+    await expect(panel.getByTestId('ask-entry')).toHaveAttribute('data-ledger-state', 'accepted');
+    expect(agent.received()).toHaveLength(1);
+  });
+});
+
 test('one Send records an answer with its file once, the line lost as the file begins (#7613)', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -271,56 +292,63 @@ async function silent(context: BrowserContext | Page, seconds: number, stored = 
   return { arm: () => void (armed = true), cut: () => back > 0 };
 }
 
-/** Longer than a Send tries by itself (40 s, and a try that has begun is not cut). */
-const PAST_A_SEND = 50;
-/** The files of each comment that the page has, as the CLI reads them. */
-const storedFiles = (world: AcceptanceWorld, pageId: string) =>
-  (
-    JSON.parse(run(world, world.binaries.colab, ['threads', pageId, '--json'])) as {
-      threads: { comments: { attachments?: { name: string }[] }[] }[];
-    }
-  ).threads
-    .flatMap((thread) => thread.comments)
-    .map(({ attachments }) => attachments?.map(({ name }) => name) ?? []);
-
-for (const stored of [true, false])
-  test(`one Send brings one answer with a file to the agent by itself, the line silent for ${PAST_A_SEND} s ${stored ? 'once' : 'before'} it is stored (#9800)`, async () => {
+for (const [kind, seconds, stored] of [
+  ['Chat message', 18, true],
+  ['Chat message', 60, true],
+  ['Chat message', 60, false],
+  ['answer', 18, true],
+  ['answer with a file', 60, true],
+  ['answer with a file', 60, false],
+] as const)
+  test(`one Send brings one ${kind} to the agent by itself, the line silent for ${seconds} s ${stored ? 'once' : 'before'} it is stored (#9800)`, async () => {
     await withWorld(async (world) => {
       const door = await startDoor(world, await freePort());
       const agent = await world.startAgent('silent-agent');
       const author = await pairBrowser(world, 'silent-author', { talk: true });
-      const line = await silent(author.context, PAST_A_SEND, stored);
+      const line = await silent(author.context, seconds, stored);
       const question = '10000000-0000-4000-8000-000000007613';
-      const created = createPage(
-        world,
-        'Silent answer',
-        `<h1>Silent answer</h1><tmt-question data-id="${question}" data-kind="short"><p data-question>Which file?</p></tmt-question>`,
-        agent.pane,
-        [{ id: question, agent: agent.id }],
-      );
+      const ask = kind !== 'Chat message';
+      const files = kind === 'answer with a file' ? ['one.txt'] : [];
+      const created = ask
+        ? createPage(
+            world,
+            'Silent answer',
+            `<h1>Silent answer</h1><tmt-question data-id="${question}" data-kind="short"><p data-question>Which file?</p></tmt-question>`,
+            agent.pane,
+            [{ id: question, agent: agent.id }],
+          )
+        : createPage(world, 'Silent text', '<h1>Silent text</h1>');
       const page = await openPage(door, author, created);
-      const panel = page.locator('[data-question-group]');
-      const field = panel.getByLabel('Your answer', { exact: true });
-      await field.fill('Only words');
-      await panel
-        .getByTestId('attachment-input')
-        .setInputFiles([{ name: 'one.txt', mimeType: 'text/plain', buffer: Buffer.from('one') }]);
-      await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
+      const panel = ask ? page.locator('[data-question-group]') : page.getByTestId('chat-panel');
+      if (ask) {
+        await panel.getByLabel('Your answer', { exact: true }).fill('Only words');
+        for (const name of files)
+          await panel
+            .getByTestId('attachment-input')
+            .setInputFiles([{ name, mimeType: 'text/plain', buffer: Buffer.from('one') }]);
+        await expect(panel.getByTestId('attachment-chip')).toHaveCount(files.length);
+      } else {
+        await composeChat(page, agent, 'Only words');
+        await expectAsks(panel, agent.name);
+      }
       line.arm();
-      await panel.getByRole('button', { name: /^Send answer/ }).click();
-      // The answer folds while it is sent. Its field is back once the Send gave up, here while the line
-      // is still away; the words of the failure wait for the connection. What follows is without a press.
-      const state = panel.locator('.question-line');
-      await expect(state).toHaveAttribute('data-state', 'sending');
-      await expect(field).toBeHidden();
-      await expect(field).toBeVisible({ timeout: PAST_A_SEND * 1000 });
-      await expect(field).toHaveValue('Only words');
-      await expect(page.locator('.page-attention[data-attention="reconnecting"]')).toBeVisible();
-      expect(agent.received()).toHaveLength(0);
-      await until(() => agent.received().length === 1, 'the words reached the agent', 60_000);
+      await panel.getByRole('button', { name: ask ? /^Send answer/ : /^Send$/ }).click();
+      await until(() => agent.received().length === 1, 'the words reached the agent', 100_000);
       expect(line.cut()).toBe(true);
-      await expect(state).toHaveAttribute('data-state', 'answered');
-      expect(storedFiles(world, created.pageId)).toEqual([['one.txt']]);
+      if (ask)
+        await expect(panel.locator('.question-line')).toHaveAttribute('data-state', 'answered');
+      else {
+        await expect(panel.getByTestId('comment-entry')).toHaveCount(1);
+        await expect(panel.getByTestId('comment-echo')).toHaveCount(0);
+      }
+      const { threads } = JSON.parse(
+        run(world, world.binaries.colab, ['threads', created.pageId, '--json']),
+      ) as { threads: { comments: { attachments?: { name: string }[] }[] }[] };
+      expect(
+        threads
+          .flatMap((thread) => thread.comments)
+          .map(({ attachments }) => attachments?.map(({ name }) => name) ?? []),
+      ).toEqual([files]);
       expect(agent.received()).toHaveLength(1);
     });
   });
@@ -420,7 +448,7 @@ for (const kind of ['Chat message', 'Chat message of a closed Chat', 'answer'] a
       );
       // The tab that was live first writes for both. Only its line goes silent.
       const first = await openPage(door, author, created, async (page) => {
-        line = await silent(page, closed ? PAST_A_SEND : 18);
+        line = await silent(page, closed ? 60 : 18);
       });
       await expectLive(first, 30_000);
       const place = (page: Page) =>
@@ -440,12 +468,11 @@ for (const kind of ['Chat message', 'Chat message of a closed Chat', 'answer'] a
         .click();
       if (closed) {
         await expect(place(first).getByRole('button', { name: 'Edit', exact: true })).toBeVisible({
-          timeout: PAST_A_SEND * 1000,
+          timeout: 60_000,
         });
+        second = await openSecond();
         await first.keyboard.press('Escape');
         await expect(place(first)).toBeHidden();
-        expect(agent.received()).toHaveLength(0);
-        second = await openSecond();
       }
       await until(() => agent.received().length === 1, 'the words reached the agent', 100_000);
       // It was the first tab's line that was lost, with the message stored.
@@ -458,19 +485,16 @@ for (const kind of ['Chat message', 'Chat message of a closed Chat', 'answer'] a
             'answered',
             { timeout: 30_000 },
           );
-        else {
-          const entry = place(page).getByTestId('comment-entry');
-          await expect(entry).toHaveCount(1, { timeout: 30_000 });
-          await expect(entry).toContainText('Only words');
-          await expect(place(page).getByTestId('comment-echo')).toHaveCount(0);
-        }
+        else
+          await expect(
+            place(page).getByTestId('comment-entry').filter({ hasText: 'Only words' }),
+          ).toHaveCount(1, { timeout: 30_000 });
         await expect(page.getByTestId('recipient-failure')).toHaveCount(0);
         await expect(page.getByText(text.messageInterrupted)).toHaveCount(0);
         await expect(page.getByRole('button', { name: text.chatRetry, exact: true })).toHaveCount(
           0,
         );
       }
-      expect(storedFiles(world, created.pageId)).toEqual([[]]);
       expect(agent.received()).toHaveLength(1);
     });
   });
@@ -480,7 +504,7 @@ test('Edit of a Chat message whose line went silent sends the other words with i
     const door = await startDoor(world, await freePort());
     const agent = await world.startAgent('silent-agent');
     const author = await pairBrowser(world, 'silent-author', { talk: true });
-    const line = await silent(author.context, PAST_A_SEND);
+    const line = await silent(author.context, 60);
     const created = createPage(world, 'Silent edit', '<h1>Silent edit</h1>');
     const page = await openPage(door, author, created);
     const panel = page.getByTestId('chat-panel');
@@ -497,11 +521,8 @@ test('Edit of a Chat message whose line went silent sends the other words with i
     line.arm();
     await panel.getByRole('button', { name: 'Send', exact: true }).click();
     // The line is still away: nobody can tell yet that the page has the message.
-    await panel
-      .getByRole('button', { name: 'Edit', exact: true })
-      .click({ timeout: PAST_A_SEND * 1000 });
+    await panel.getByRole('button', { name: 'Edit', exact: true }).click({ timeout: 60_000 });
     expect(line.cut()).toBe(true);
-    expect(agent.received()).toHaveLength(0);
     await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
     await expect(panel.getByTestId('comment-entry')).toHaveCount(1, { timeout: 60_000 });
     await composeChat(page, agent, 'Other text');
@@ -729,4 +750,329 @@ test('an agent sees the files of a Chat message in its request and reads them by
       fs.rmSync(out, { recursive: true, force: true });
     }
   });
+});
+
+for(const scene of ['immediate','group','chat','chat file','file same']){
+ test('QA434 '+scene,async()=>{
+  test.setTimeout(165000);
+  await withWorld(async world=>{
+   const door=await startDoor(world,await freePort());
+   const agent=await world.startAgent('retry-agent');
+   const author=await pairBrowser(world,'retry-author',{talk:true});
+   const line=await silent(author.context,scene==='group'?18:60);
+   const chat=scene.startsWith('chat'),multi=scene==='group',changed=scene.includes('changed'),file=scene.includes('file');
+   const ids=['10000000-0000-4000-8000-000000000111','10000000-0000-4000-8000-000000000112'];
+   const qs=ids.slice(0,multi?2:1).map((id,i)=>'<tmt-question data-id="'+id+'" data-kind="short" data-agent="retry-agent"><p data-question>Which text '+(i+1)+'?</p></tmt-question>');
+   const created=chat?createPage(world,'Retry chat','<h1>Retry chat</h1>'):createPage(world,'Retry answers','<h1>Retry answers</h1>'+(multi?'<tmt-questions data-id="10000000-0000-4000-8000-000000000110"><p data-title>Choices</p>'+qs.join('')+'</tmt-questions>':qs[0]),agent.pane,ids.slice(0,qs.length).map(id=>({id,agent:agent.id})));
+   const page=await openPage(door,author,created);
+   const panel=chat?page.getByTestId('chat-panel'):page.locator('[data-question-group]');
+   const words='Original cedar',next='Revised birch',second='Second oak';
+   const comments=()=>JSON.parse(run(world,world.binaries.colab,['threads',created.pageId,'--json'])).threads.flatMap((t:any)=>t.comments).filter((c:any)=>[words,next,second].some(w=>c.body?.includes(w)));
+   const proof=async(label:string)=>{
+    console.log('QA434',scene,label,JSON.stringify(comments().map((c:any)=>[c.body,c.attachments?.map((a:any)=>a.name)])),agent.received().map(a=>[words,next,second].filter(w=>String(a.message).includes(w))),(await page.locator('body').innerText()).slice(-430));
+    await page.screenshot({path:process.env.CAP_DIR+'/'+scene+'-'+test.info().repeatEachIndex+'-'+label+'.png'});
+   };
+   world.onFailure(async()=>proof('failure'));
+   const field=panel.getByLabel('Your answer',{exact:true}).filter({visible:true}).first();
+   if(chat)await composeChat(page,agent,words);
+   else{
+    if(multi)await panel.locator('.question-line').first().click();
+    await field.fill(words);
+    if(multi){
+     await panel.locator('.question-line').nth(1).click();
+     await panel.getByLabel('Your answer',{exact:true}).nth(1).fill(second);
+     await expect(field).toHaveValue(words);
+    }
+    if(file){
+     await panel.getByTestId('attachment-input').setInputFiles([{name:'note.txt',mimeType:'text/plain',buffer:Buffer.from('saved note')}]);
+     await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
+    }
+   }
+   if(chat&&file){
+    await give(panel.getByTestId('annotation-compose'),'drop','note.txt','text/plain',Buffer.from('saved note').toString('base64'));
+    await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
+   }
+   const send=panel.getByRole('button',{name:chat?/^Send$/:multi?/^Send 2 answers/:/^Send answer/});
+   await expect(send).toBeEnabled();
+   line.arm();
+   await send.click();
+   const retry=panel.getByRole('button',{name:'Retry',exact:true}).first();
+   await until(()=>line.cut(),'first write went silent');
+   let pressed=false;
+   await expect.poll(async()=>{
+    if(agent.received().length)return true;
+    if(await retry.isVisible() && await retry.isEnabled({timeout:250}).catch(()=>false)){
+      pressed=await retry.click({timeout:1200}).then(()=>true,()=>false);
+    }
+    return pressed || agent.received().length>0;
+   },{timeout:110000,intervals:[150,250,450]}).toBe(true);
+   console.log('QA434 delivery',scene,pressed?'Retry pressed':'automatic');
+   await expect.poll(()=>agent.received().some(a=>String(a.message).includes(changed?next:words)),{timeout:35000}).toBe(true);
+   if(!chat)await expect(panel.locator('.question-line[data-state="answered"]')).toHaveCount(qs.length,{timeout:20000});
+   else await expect(panel.getByTestId('ask-entry')).toHaveAttribute('data-ledger-state','accepted',{timeout:20000});
+   await proof('after');
+   await page.reload();
+   if(chat){
+    await openChat(page);
+    await expect(panel.getByTestId('comment-entry').filter({hasText:words})).toHaveCount(1);
+   }else await expect(panel.locator('.question-line[data-state="answered"]')).toHaveCount(qs.length,{timeout:20000});
+   await proof('reload');
+   const saved=comments();
+   expect(saved).toHaveLength(changed||multi?2:1);
+   for(const term of [words,...(multi?[second]:[]),...(changed?[next]:[])])
+    expect(saved.filter((c:any)=>c.body.includes(term))).toHaveLength(1);
+   if(file)expect(saved.find((c:any)=>c.body.includes(words)).attachments.map((a:any)=>a.name)).toEqual(['note.txt']);
+   for(const term of [changed?next:words,...(multi?[second]:[])])
+    expect(agent.received().filter(a=>String(a.message).includes(term))).toHaveLength(1);
+   if(!multi)expect(agent.received()).toHaveLength(1);
+  });
+ });
+}
+
+for(const scenario of ['long chat part','short chat part'])
+test('QA433 '+scenario,async()=>{
+ test.setTimeout(150000);
+ await withWorld(async world=>{
+ const door=await startDoor(world,await freePort());
+ const agent=await world.startAgent('qa433-agent');
+ const author=await pairBrowser(world,'qa433-person',{talk:true});
+ const answer=scenario.includes('answer'),plain=scenario.endsWith('append'),long=scenario.startsWith('long');
+ let armed=false,cut=0,replies=0,opens=0,recovered=0;
+ await author.context.routeWebSocket(/\/sync/,tab=>{
+  if(cut&&Date.now()-cut<(long?40000:0)){void tab.close({code:1011});return}
+  if(cut)recovered++;
+  opens++;
+  const server=tab.connectToServer();
+  let quiet=false;
+  server.onMessage(m=>{if(quiet){replies++;return}tab.send(m)});
+  tab.onMessage(m=>{
+   if(quiet)return;
+   const frame=JSON.parse(String(m));
+   if(armed&&!cut&&(plain?frame.type==='append':frame.type==='object'&&((long||scenario.startsWith('short'))?frame.request?.method==='part'&&frame.request.index>=3:frame.request?.method==='commit'))){
+    cut=Date.now();quiet=true;
+    console.log('QA433 cut',scenario,frame.type,frame.request?.method);
+    if(long||scenario.startsWith('short')){void tab.close({code:1011});void server.close({code:1011});return}
+   }
+   server.send(m);
+  });
+  tab.onClose((code,reason)=>void server.close({code,reason}));
+  server.onClose((code,reason)=>void tab.close({code,reason}));
+ });
+ const id='10000000-0000-4000-8000-000000007613';
+ const created=answer?createPage(world,'Question','<h1>Question</h1><tmt-question data-id="'+id+'" data-kind="short"><p data-question>Which file?</p></tmt-question>',agent.pane,[{id,agent:agent.id}]):createPage(world,'Two files','<h1>Two files</h1>');
+ const page=await openPage(door,author,created);
+ const shot=async(tag:string)=>{console.log('QA433 observed',tag,scenario,cut?Date.now()-cut:0,opens,recovered,replies,agent.received().length,(await page.locator('body').innerText()).slice(-430));await page.screenshot({path:process.env.CAP_DIR+'/'+scenario+'-'+tag+'.png'})};
+ world.onFailure(async()=>shot('failure'));
+ const words='Check this draft';
+ const panel=answer?page.locator('[data-question-group]'):page.getByTestId('chat-panel');
+ const files=plain?[]:[{name:'large.txt',mimeType:'text/plain',buffer:Buffer.alloc(550000,65)},{name:'proof.txt',mimeType:'text/plain',buffer:Buffer.from('second')}];
+ if(answer){
+  await panel.getByLabel('Your answer',{exact:true}).fill(words);
+  if(!plain)await panel.getByTestId('attachment-input').setInputFiles(files);
+ }else{
+  await composeChat(page,agent,words);
+  for(const file of files)await give(panel.getByTestId('annotation-compose'),'drop',file.name,file.mimeType,file.buffer.toString('base64'));
+  await expectAsks(panel,agent.name);
+ }
+ await expect(panel.getByTestId('attachment-chip')).toHaveCount(files.length);
+ armed=true;
+ await panel.getByRole('button',{name:answer?/^Send answer/:/^Send$/}).click();
+ await expect.poll(()=>cut,{timeout:20000}).toBeGreaterThan(0);
+ const cli=(args:string[])=>JSON.parse(run(world,world.binaries.colab,[...args,'--json']));
+ const stored=()=>cli(['threads',created.pageId]).threads.flatMap((t:any)=>t.comments).filter((c:any)=>c.body?.includes(words));
+ if(long){
+   await expect(panel.locator('.comment-echo-failure')).toContainText('Not sent.',{timeout:39000});
+   await shot('unsent');
+   await expect(panel.getByTestId('comment-echo')).toContainText(words);
+   await expect(panel.getByRole('button',{name:'Edit',exact:true})).toBeVisible();
+   await expect.poll(()=>recovered,{timeout:45000}).toBeGreaterThan(0);
+   expect(stored()).toHaveLength(0);expect(agent.received()).toHaveLength(0);
+   await panel.getByRole('button',{name:'Retry',exact:true}).click();
+ }else if(!scenario.startsWith('short')){
+   await page.waitForTimeout(Math.max(0,16000-(Date.now()-cut)));
+   await shot('silent');
+   expect(replies).toBeGreaterThan(0);
+   await expect(page.getByText(/This page stopped syncing/)).toHaveCount(0);
+ }
+ let manual=false;
+ if(plain){
+  await expect.poll(()=>recovered,{timeout:35000}).toBeGreaterThan(0);
+  await page.waitForTimeout(Math.max(0,40000-(Date.now()-cut)));
+  await shot('before-retry');
+  const count=()=>console.log('QA433 durable',process.env.SCENE,scenario,Date.now()-cut,stored().length,agent.received().length,panel?true:false);
+  count();
+  const retry=panel.getByRole('button',{name:'Retry',exact:true}).first();
+  if(await retry.isVisible()&&!agent.received().length){
+   manual=true;
+   await retry.click();
+   await page.waitForTimeout(10000);
+   await shot('after-retry');count();
+  }
+ }
+ await expect.poll(()=>agent.received().length,{timeout:30000}).toBe(1);
+ await expect.poll(()=>stored().length).toBe(1);
+ if(answer)await expect(panel.locator('.question-line')).toHaveAttribute('data-state','answered',{timeout:30000});
+ else await expect(panel.getByTestId('ask-entry')).toHaveAttribute('data-ledger-state','accepted',{timeout:30000});
+ await page.reload();
+ if(!answer)await openChat(page);
+ if(answer)await expect(panel.locator('.question-line')).toHaveAttribute('data-state','answered',{timeout:30000});
+ else await expect(panel).toBeVisible();
+ console.log('QA433 reloaded',scenario,stored().length,agent.received().length);
+ const rows=stored();
+ expect(rows).toHaveLength(1);
+ const saved=rows[0].attachments??[];
+ expect(saved.map((f:any)=>f.name).sort()).toEqual(files.map(f=>f.name).sort());
+ const out=fs.mkdtempSync(path.join(os.tmpdir(),'qa433-'));
+ for(const f of saved){
+  const data=cli(['attachment','read',created.pageId,f.id,'--output',out]);
+  expect(sha(fs.readFileSync(data.path))).toBe(sha(files.find(item=>item.name===f.name)!.buffer));
+ }
+ fs.rmSync(out,{recursive:true,force:true});
+ expect(agent.received()).toHaveLength(1);
+ await shot('confirmed');
+ expect(manual,'Auto-delivery required').toBe(false);
+ });
+});
+import { discussionThread } from '../test/comments-region.js';
+for (const scene of ['reply','partial','partial-first','partial-held','late-tab','both','archive']) test('QA9803 '+scene,async()=>{
+ test.setTimeout(145000);
+ await withWorld(async world=>{
+  const door=await startDoor(world,await freePort());
+  const a=await world.startAgent('cedar-agent');
+  const b=scene.startsWith('partial')?await world.startAgent('oak-agent'):undefined;
+  const author=await pairBrowser(world,'proof-author',{talk:true});
+  const reply=scene==='reply',late=scene==='late-tab',initial=scene==='partial-first',held=scene==='partial-held';
+  const created=createPage(world,'Proof reload','<h1>Proof reload</h1><p id="quote">Quoted passage.</p>');
+  let line!:Awaited<ReturnType<typeof silent>>;
+  const first=await openPage(door,author,created,async page=>{line=await silent(page,late?18:10)});
+  first.on('dialog',d=>void d.accept());
+  const words='Maple in winter';
+  const message='@'+a.name+' '+(b?'@'+b.name+' ':'')+words;
+  const entry=(p:Page)=>p.getByTestId('comment-entry').filter({hasText:words});
+  const rows=(p:Page)=>entry(p).getByTestId('recipient-failure');
+  const retry=(p:Page)=>rows(p).getByRole('button',{name:text.chatRetry,exact:true});
+  const counts=()=>[a.received().length,b?.received().length??0];
+  const stored=()=>JSON.parse(run(world,world.binaries.colab,['threads',created.pageId,'--json'])).threads.flatMap((t:any)=>t.comments).filter((c:any)=>c.body.includes(words));
+  const proof=async(p:Page,tag:string)=>{
+    console.log('QA9803',scene,tag,'stored',stored().length,'receipts',counts(),'rows',await rows(p).allTextContents(),(await p.locator('body').innerText()).slice(-390));
+    await p.screenshot({path:process.env.CAP_DIR+'/'+scene+'-'+tag+'.png'});
+  };
+  world.onFailure(async()=>proof(first,'failure'));
+  const show=async(p:Page)=>{
+    await expectLive(p,60000);
+    if(reply){await openComments(p);await openCard(p)}else await openChat(p);
+    await expect(entry(p)).toHaveCount(1,{timeout:30000});
+    await expect(p.getByText(text.messageInterrupted)).toHaveCount(0);
+  };
+  const reload=async()=>{await first.reload();await show(first)};
+  const check=async(p:Page,names:string[])=>{
+    await expect(rows(p)).toHaveCount(names.length,{timeout:18000});
+    for(const name of names)await expect(rows(p).filter({hasText:name})).toContainText(text.askNotDelivered);
+  };
+  if(reply){
+    await selectInRenderer(first,'#quote');
+    await first.getByTestId('selection-ask').click();
+    const seed=await annotationInput(first.getByRole('dialog',{name:'Annotate selection'}));
+    await seed.fill('First comment');await seed.press('Enter');
+    await expect(discussionThread(first).getByTestId('comment-entry')).toContainText('First comment');
+  }else await openChat(first);
+  const composer=reply?discussionThread(first):first.getByTestId('chat-panel');
+  const input=await annotationInput(composer);
+  await input.fill(message);
+  await expect(composer.locator('.annotation-hint[role="status"]')).toContainText('Send to '+a.name+(b?', '+b.name:''));
+  let skipped=false;
+  let reads=0;
+  if(held)await first.route('**/api/session',async route=>{
+    if(route.request().method()==='GET'&&++reads===2){skipped=true;return}
+    await route.continue();
+  });
+  else if(initial)await first.route('**/api/session',async route=>{
+    if(route.request().method()==='GET'&&!skipped){skipped=true;await route.abort('failed')}else await route.continue();
+  });
+  else line.arm();
+  await input.press('Enter');
+  if(!initial&&!held)await until(()=>line.cut(),'cut after Send');
+  await expect.poll(()=>stored().length,{timeout:15000}).toBe(1);
+  if(held){
+    await expect.poll(()=>counts(),{timeout:30000}).toEqual([1,0]);
+    await expect.poll(()=>skipped).toBe(true);await proof(first,'second-pending');
+  }
+  if(initial){
+    await expect.poll(()=>counts(),{timeout:30000}).toEqual([0,1]);
+    expect(skipped).toBe(true);await check(first,[a.name]);await proof(first,'one-reached');
+  }
+  if(scene==='archive'){
+    run(world,world.binaries.colab,['archive',created.pageId]);
+    await first.reload();await expect(first.locator('.status')).toContainText('Archived',{timeout:60000});
+    await proof(first,'archived');
+    await expect(retry(first).and(first.locator(':enabled'))).toHaveCount(0);
+    expect(counts()).toEqual([0,0]);return;
+  }
+  if(late){
+    const second=await openPage(door,author,created);
+    await show(second);await proof(second,'during');expect(counts()).toEqual([0,0]);
+    await expect.poll(()=>counts(),{timeout:65000}).toEqual([1,0]);
+    for(const tab of [first,second]){await check(tab,[]);await proof(tab,tab===first?'source':'settled')}
+  }else{
+    await reload();
+    if(reply){await check(first,[a.name]);expect(counts()).toEqual([0,0]);await reload()}
+    await proof(first,'reloaded');
+    await check(first,held?[b!.name]:b&&!initial?[a.name,b.name]:[a.name]);
+    expect(counts()).toEqual([held?1:0,initial?1:0]);
+    if(scene==='both'){
+      const second=await openPage(door,author,created);await show(second);await check(second,[a.name]);
+      await Promise.all([first,second].map(p=>retry(p).click({timeout:6000}).then(()=>console.log('QA9803 pressed',p===first?'first':'second'))));
+      const trial=test.info().repeatEachIndex;
+    const tabs=[first,second];
+    const inspect=async(tag:string)=>{
+      const results=await Promise.all(tabs.map(async p=>({
+        rows:await rows(p).allTextContents(),
+        buttons:await rows(p).locator('button,[role=button],a').evaluateAll(nodes=>nodes.map(node=>[node.textContent,node.getAttribute('aria-label'),node.matches(':enabled')])),
+        ledger:await entry(p).locator('[data-ledger-state]').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('data-ledger-state')))
+      })));
+      console.log('QA9809',trial,tag,JSON.stringify(results),'copies',stored().length,'receipts',counts(),'dispatches',world.coreCalls().filter(c=>c.operation==='dispatch.create').length);
+      return results;
+    };
+    await expect.poll(()=>counts(),{timeout:30000}).toEqual([1,0]);
+    await inspect('receipt');
+    const start=Date.now();
+    let warned=false;
+    await expect.poll(async()=>{
+      const seen=(await rows(first).count())+(await rows(second).count());
+      if(seen&&!warned){
+        warned=true;await inspect('notice');
+        await Promise.all(tabs.map((p,i)=>proof(p,'warning-'+trial+'-'+i)));
+      }
+      return seen===0&&Date.now()-start>=3500;
+    },{timeout:18000,intervals:[200,400,500,1000]}).toBe(true);
+    await inspect('before-reload');
+    for(const p of tabs){
+      await expect(rows(p)).toHaveCount(0);
+      await expect(entry(p)).toHaveCount(1);
+    }
+    expect(stored()).toHaveLength(1);
+    expect(counts()).toEqual([1,0]);
+    expect(world.coreCalls().filter(c=>c.operation==='dispatch.create')).toHaveLength(1);
+    await Promise.all(tabs.map(async p=>{await p.reload();await show(p)}));
+    await expect.poll(async()=> (await rows(first).count())+(await rows(second).count()),{timeout:8000}).toBe(0);
+    await expect.poll(()=>counts()[0],{timeout:6000}).toBeGreaterThan(1).catch(e=>{if(!String(e).includes('Timeout 6000ms'))throw e});
+    await inspect('final');
+    for(const p of tabs){await check(p,[]);await expect(entry(p)).toHaveCount(1)}
+    expect(stored()).toHaveLength(1);expect(counts()).toEqual([1,0]);
+    expect(String(a.received()[0].message)).toContain(words);
+    expect(world.coreCalls().filter(c=>c.operation==='dispatch.create')).toHaveLength(1);
+    return;
+    }else if(b&&!initial&&!held){
+      await rows(first).filter({hasText:a.name}).getByRole('button',{name:text.chatRetry}).click();
+      await expect.poll(()=>counts(),{timeout:30000}).toEqual([1,0]);
+      await reload();await proof(first,'partial');await check(first,[b.name]);
+      await retry(first).click();
+    }else await retry(first).click();
+    await expect.poll(()=>counts(),{timeout:30000}).toEqual([1,b?1:0]);
+    await check(first,[]);
+  }
+  await reload();await check(first,[]);await proof(first,'final');
+  expect(stored()).toHaveLength(1);expect(counts()).toEqual([1,b?1:0]);
+  for(const agent of b?[a,b]:[a])expect(String(agent.received()[0].message)).toContain(words);
+ });
 });

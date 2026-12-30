@@ -58,7 +58,7 @@ def skills(w):
     return found
 
 
-def start(w, core, own, pinned=False):
+def start(w, core, own, pinned=False, pin_all=False):
     """An account with the old release, as its installer and `tmt extension install` make it."""
     for name in PRODUCTS:
         os.unlink(f'{w.bin}/{name}')
@@ -71,7 +71,7 @@ def start(w, core, own, pinned=False):
         raise NotTested(f'the installer of {core}: {said[-600:]}')
     for name, version in own.items():
         w.must('extension', 'install', name, '--to', version, '--yes', *(['--skills'] if name == 'colab' else []), timeout=120)
-        if not (pinned and name == 'colab'):
+        if not (pinned and (pin_all or name == 'colab')):
             unpin(w, name)
     now = extensions(w)
     if {name: one['version'] for name, one in now.items()} != own or bool(now['colab']['pinned']) != pinned:
@@ -321,5 +321,202 @@ def interrupted(w):
     same(w, made, before)
 
 
+INITIAL = {'ops':'0.1.0-alpha.496','remote':'0.1.0-alpha.484','digest':'0.1.0-alpha.169','colab':'0.1.0-alpha.817'}
+
+def require_mix(w, expected):
+    now=extensions(w)
+    if {k:(r['version'],r['pinned']) for k,r in now.items()} != {k:(v,v) for k,v in expected.items()}:
+        raise Failed('Unexpected inventory or pin: '+str(now))
+
+def core1000(w):
+    if not hosted():
+        raise NotTested('Disposable hosted runner only')
+    core = '5.0.0-alpha.1000'
+    start(w, '5.0.0-alpha.985', INITIAL, pinned=True, pin_all=True)
+    require_mix(w, INITIAL)
+    if w.must('--version').strip() != '5.0.0-alpha.985':
+        raise NotTested('Wrong starting core')
+    made, before = fill(w)
+    installer = w.root + '/core-install.sh'
+    code, out = w.run('curl', '-fsSL', f'{RELEASES}/v{core}/install.sh', '-o', installer, timeout=90)
+    if code:
+        raise NotTested(out[-500:])
+    code, out = w.run('sh', installer, '--no-setup', '--no-skill', timeout=180)
+    if code or w.must('--version').strip() != core:
+        raise Failed(out[-500:])
+    require_mix(w, INITIAL)
+    w.check('tmt-colab' in skills(w), 'Colab skill retained')
+    w.check(content(w, 'colab', made['pageId']) == before, 'page and store unchanged under new Core')
+    w.must('colab', 'stop')
+    w.must('colab', 'serve')
+    restored = until('Colab after restart', lambda: (now := content(w, 'colab', made['pageId']))['blocks'] and now, 30, fault=Failed)
+    w.check(restored == before, 'page and store unchanged after restart')
+    require_mix(w, INITIAL)
+
+
+
+def install_herdr(w):
+    command = r'''(
+set -eu
+case "$(uname -s)-$(uname -m)" in
+Darwin-arm64) target=aarch64-apple-darwin; sum=c63181c9f774d8168e0a182fc2902505002d763afe3e2cde2052820e1ab3b07d ;;
+Linux-x86_64) target=x86_64-unknown-linux-musl; sum=3a41a18540cf9cade6fb174b9f6db03379045c508b64f5875bbd2748512cda8e ;;
+*) exit 1 ;;
+esac
+mkdir -p "$HOME/.local/lib"
+dir=$(mktemp -d "$HOME/.local/lib/herdr-85.XXXXXXXX")
+cd "$dir"
+name=tmt-driver-herdr-$target
+curl -fsSL "https://github.com/tmt-ninja/tmt/releases/download/tmt-driver-herdr-v0.1.0-alpha.85/$name.tar.gz" -o driver.tar.gz
+printf '%s  driver.tar.gz
+' "$sum" | shasum -a 256 -c -
+tar -xzf driver.tar.gz "$name/tmt-driver-herdr"
+tmt driver install "$dir/$name/tmt-driver-herdr" --yes
+tmt driver ls --json
+)'''
+    code, out = w.run('/bin/sh','-c',command,timeout=120)
+    if code: raise Failed(out[-600:])
+    def verify():
+        rows=answer(w,'driver','ls')['drivers']
+        print('Herdr inventory',[(d['name'], d['version'], d['state']) for d in rows],flush=True)
+        if not any(d['name']=='herdr' and d['version']=='0.1.0-alpha.85' and d['state']=='ok' for d in rows):
+            raise Failed('Herdr approval or version changed')
+    verify()
+    return verify
+
+
+def setup9757(w, core, own, pinned=False, pin_all=False):
+    """An account with the old release, as its installer and `tmt extension install` make it."""
+    for name in PRODUCTS:
+        os.unlink(f'{w.bin}/{name}')
+    for name in ('TMT_HOME', 'TMT_EXECUTABLE', 'TMT_HINTS'):
+        del w.env[name]
+    w.env['PATH'] = f'{w.home}/.local/bin:{w.env["PATH"]}'
+    os.makedirs(w.home + '/.claude', exist_ok=True)
+    code, said = w.run('sh', '-c', f'curl -fsSL {RELEASES}/v{core}/install.sh | sh -s -- --no-setup --no-skill', timeout=180)
+    if code:
+        raise NotTested(f'the installer of {core}: {said[-600:]}')
+    for name, version in own.items():
+        w.must('extension', 'install', name, '--to', version, '--yes', *(['--skills'] if name == 'page' else []), timeout=120)
+        if not (pinned and (pin_all or name == 'page')):
+            unpin(w, name)
+    now = extensions(w)
+    if {name: one['version'] for name, one in now.items()} != own or bool(now['page']['pinned']) != pinned:
+        raise NotTested(f'control: the start is not {core} with {own}: {now}')
+    if 'tmt-page' not in skills(w):
+        raise NotTested(f'control: the old release brought no skill: {skills(w)}')
+
+
+def seed9757(w):
+    """What the person has before the upgrade: a page with text, a changed setting, a service that runs."""
+    w.must('page', 'serve','--background')
+    made = until('a page', lambda: answer(w, 'page', 'create', '--title', 'Plan 計畫', '--no-open'), 30)
+    text = json.dumps([{'op': 'insert', 'id': str(uuid.uuid4()), 'type': 'paragraph', 'text': WORDS}])
+    w.must('page', 'block', 'batch', made['pageId'], '--file', '-', text=text)
+    w.must('page', 'stop')  # The setting takes effect with the next start.
+    w.must('page', 'settings', 'page-store', 'on')
+    w.must('page', 'serve','--background')
+    before = until('the page after a start', lambda: (now := content(w, 'page', made['pageId']))['blocks'] and now, 30)
+    if WORDS not in json.dumps(before, ensure_ascii=False) or before['store'] != 'on':
+        raise NotTested(f'control: the old release does not hold the page: {before}')
+    return made, before
+
+
+def page9757(w):
+    import shutil
+    if not hosted(): raise NotTested('hosted only')
+    core='5.0.0-alpha.1020'
+    initial={k:'0.1.0-alpha.'+v for k,v in [('ops','505'),('remote','503'),('digest','186'),('page','846')]}
+    setup9757(w,core,initial,True,True)
+    require_mix(w,initial)
+    verify=install_herdr(w)
+    print('Baseline',core,initial,flush=True)
+    made,before=seed9757(w)
+    probe=answer(w,'page','create','--title','Preview only','--no-open')['pageId']
+    heading=answer(w,'page','block','insert',probe,'--type','heading','--text','Billing','--props','{"level":2,"topic":true}')['blockIds'][0]
+    answer(w,'page','block','insert',probe,'--type','paragraph','--text','Keep these words.')
+    original_blocks=content(w,'page',probe)
+    pid=made['pageId']
+    w.must('page','stop')
+    files=list(__import__('pathlib').Path(w.home).rglob('colab/space.db'))
+    if not files: raise Failed('No synthetic store')
+    import stat
+    def sockets(folder, entries):
+        return [n for n in entries if stat.S_ISSOCK(os.lstat(os.path.join(folder,n)).st_mode)]
+    for index,live in enumerate(sorted(set(f.parent.resolve() for f in files),key=lambda p:len(p.parts),reverse=True)):
+        live.relative_to(__import__('pathlib').Path(w.home).resolve())
+        print('Copy .846',live.relative_to(__import__('pathlib').Path(w.home).resolve()),flush=True)
+        original=w.root+'/seed846-'+str(index)
+        os.rename(live,original)
+        shutil.copytree(original,live,symlinks=True,ignore=sockets)
+    w.must('page','serve','--background')
+    until('copied page',lambda: answer(w,'page','block','ls',pid,'--all'),30,fault=Failed)
+    same(w,made,before)
+    print('Copied .846 store verified',flush=True)
+    browser=Browser(w)
+    try:
+        old=open_devices(w,browser,made)
+        expected=dict(initial,page=os.environ['QA_PAGE_VERSION'])
+        w.must('extension','upgrade','page','--to',expected['page'],'--yes',timeout=300)
+        require_mix(w,expected)
+        print('After upgrade',core,expected,flush=True)
+        now = skills(w)
+        w.check('tmt-page' in now and 'tmt-colab' not in now and 'tmt-design-system' in now,'managed skills transferred')
+        w.check(w.must('page','skill').startswith('---\nname: tmt-page\n'),'embedded skill')
+        same(w,made,before)
+        for device in DEVICES:
+            seen = browser('look', device=device, words=WORDS)
+            w.check(seen.get('seen'), f'{device} open page still visible before restart', seen.get('error'))
+        w.must('page','stop')
+        w.must('page','serve','--background')
+        until('Page after replacement',lambda: answer(w,'page','block','ls',pid,'--all'),30,fault=Failed)
+        same(w,made,before)
+        w.check(content(w,'page',probe)==original_blocks,'marked heading survived upgrade')
+        def snapshot():
+            return (content(w,'page',probe),answer(w,'page','show',probe))
+        start=snapshot()
+        preview=answer(w,'page','topic','convert',probe,'--check')
+        w.check(preview['checkOnly'] and preview['changed'] and preview['topics']==1,'one pending conversion')
+        w.check(snapshot()==start,'topic convert --check left blocks, page and settings unchanged')
+        w.check(answer(w,'page','topic','convert',probe,'--check')==preview and snapshot()==start,'same conversion still pending')
+        def workpage(name):
+            return answer(w,'page','create','--title',name,'--no-open')['pageId']
+        done,asks=workpage('Done'),workpage('Question')
+        packed=answer(w,'page','block','insert',done,'--type','todo','--text','Pack')['blockIds'][0]
+        w.must('page','block','props',done,packed,'--set','checked=true')
+        w.must('page','block','insert',asks,'--type','question','--text','Which day?','--props','{"kind":"short","description":"For the review."}')
+        def live_work():
+            report=answer(w,'page','ls','--work')
+            if not report or report.get('serveLate'): return False
+            rows={r['pageId']:r.get('summary') or {} for r in report['pages']}
+            d=rows.get(done,{})
+            return rows.get(asks,{}).get('status')=='needs-you' and d.get('status')=='done' and d.get('doneAtMs') and d['todos'][0].get('doneAtMs')
+        until('live ls --work --json',live_work,30,fault=Failed)
+        print('Live ls --work --json needs-you, done and both observation times, no fallback',flush=True)
+        print('QA9730 copied marked heading preview twice, unchanged',flush=True)
+        devices_go_on(w,browser,made,old)
+        for device in DEVICES:
+            again = browser('reload',device=device,words=WORDS)
+            w.check(again.get('seen') and '/page/'+made['workNumber'] in again.get('address',''),f'{device} reloads the same page',again.get('error'))
+            kept = browser('drafted', device=device, text=f'{DRAFT} {device}')
+            w.check(f'{DRAFT} {device}' in kept.get('draft',''),f'{device} draft after full reload',kept.get('error'))
+            w.check(browser('dismiss',device=device).get('ok'),f'{device} closes Chat after draft check')
+        post=answer(w,'page','block','insert',pid,'--type','paragraph','--text','After upgrade QA9757')['blockIds'][0]
+        w.must('page','stop')
+        w.must('page','serve','--background')
+        restored=until('restart',lambda: answer(w,'page','block','ls',pid,'--all'),30,fault=Failed)
+        w.check(sum(b['id']==post and b['text']['s']=='After upgrade QA9757' for b in restored['blocks'])==1 and WORDS in json.dumps(restored,ensure_ascii=False),'original and new content once after restart')
+        require_mix(w,expected)
+        verify()
+        w.check(w.must('--version').strip()==core,'Core remains pinned')
+        shots=os.environ['RUNNER_TEMP']+'/qa9757-shots'
+        os.makedirs(shots,exist_ok=True)
+        for device in DEVICES:
+            for theme in ('light','dark'):
+                result=browser('visit',device=device,address=old,theme=theme,words='After upgrade QA9757',shot=f'{shots}/{device}-{theme}.png')
+                w.check(result.get('ok') and WORDS in result.get('body',''),f'{device} {theme} sees both edits',result.get('error'))
+    finally:
+        browser.close()
+
 if __name__ == '__main__':
-    main({'follows': follows, 'pinned': pinned, 'own-skill': own_skill, 'interrupted': interrupted}, __doc__)
+    main({'page9757': page9757, 'follows': follows, 'pinned': pinned, 'own-skill': own_skill, 'interrupted': interrupted}, __doc__)
