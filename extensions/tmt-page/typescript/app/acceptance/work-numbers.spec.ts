@@ -144,8 +144,8 @@ test('QA427 rapid Work counts the pages in progress, blocked and done, after two
     };
     const blocked = create('Buy the sensor', false);
     cli('set', blocked.id, '--blocked', 'No budget yet');
-    const done = create('Write the plan', true, true);
-    const open = create('Name the samples', false);
+    create('Write the plan', true, true);
+    create('Name the samples', false);
     const working = create('Build the reader', false);
     cli('set', working.id, '--owner', agent.name);
 
