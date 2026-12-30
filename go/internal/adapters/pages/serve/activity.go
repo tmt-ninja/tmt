@@ -34,6 +34,12 @@ type failedRead struct {
 // retryAfter is how long the lists leave failed pages alone after a slow failure.
 const retryAfter = 30 * time.Second
 
+// askedCore is the last refresh that ran to its end: when it began, and for whom.
+type askedCore struct {
+	at  time.Time
+	ids []string
+}
+
 type activityCache struct {
 	// The list fold publishes an immutable snapshot under mu.
 	pages map[string]pageDisplay
@@ -43,7 +49,9 @@ type activityCache struct {
 	failed  map[string]failedRead
 	retry   time.Time
 	topics  map[string]pageTopics
+	// refresh is held by the one caller that asks Core, and guards asked.
 	refresh sync.Mutex
+	asked   askedCore
 	mu      sync.Mutex
 	rows    map[string]observation
 }
@@ -119,38 +127,37 @@ func callCore(ctx context.Context, core, operation string, input object, target 
 	return out.Status.Success() && json.Unmarshal(out.Stdout, target) == nil, ""
 }
 
-// waitForActivity takes the refresh lock. While another caller has it, this one
-// uses what is retained, and waits only for an owner that nobody has observed:
-// a caller that went away, as a tab that reads its list again does, retains nothing.
+// waitForActivity takes the refresh lock, and waits for the caller that has it. That
+// one may have asked Core before an agent changed, or go away and retain nothing, so
+// only a refresh that began after this call and asked for the same owners answers it:
+// then callers that wait together ask Core once.
 func (s *Server) waitForActivity(ctx context.Context, ids []string) bool {
-	if s.activity.refresh.TryLock() {
-		return true
-	}
-	observed := func() bool {
-		s.activity.mu.Lock()
-		defer s.activity.mu.Unlock()
-		return !slices.ContainsFunc(ids, func(id string) bool { _, ok := s.activity.rows[id]; return !ok })
-	}
-	for !observed() {
+	came := time.Now()
+	for !s.activity.refresh.TryLock() {
 		select {
 		case <-ctx.Done():
 			return false
 		case <-time.After(20 * time.Millisecond):
 		}
-		if s.activity.refresh.TryLock() {
-			if !observed() {
-				return true
-			}
-			// The caller before this one has just observed them all.
-			s.activity.refresh.Unlock()
-		}
 	}
-	return false
+	last := &s.activity.asked
+	if last.at.After(came) && !slices.ContainsFunc(ids, func(id string) bool { return !slices.Contains(last.ids, id) }) {
+		s.activity.refresh.Unlock()
+		return false
+	}
+	return true
 }
 
-// Never change the observation time on cursor hits or failed reads. An
-// overlapping caller can read retained results while Core is responding.
+// The caller holds the refresh lock. Never change the observation time on cursor
+// hits or failed reads.
 func (s *Server) refreshActivity(ctx context.Context, ids []string) {
+	began := time.Now()
+	defer func() {
+		// A failed read answers those who wait too, one that was given up does not.
+		if ctx.Err() == nil {
+			s.activity.asked = askedCore{began, ids}
+		}
+	}()
 	var current struct{ Cursor *uint64 }
 	if !s.coreAPI(ctx, "changes.cursor", object{}, &current) || current.Cursor == nil {
 		return

@@ -908,13 +908,17 @@ IDs are never reused. A removed case leaves a gap.
      again, and load Work once more. Then make a page with the address of a pull request in a text, load Work, do not
      open the page, and read the line under the numbers.
   4. Start a new version on a space whose pages were done months ago, and open Work.
+  5. Open Work while the agent of step 1 is idle. Give it work and load Work twice in quick succession.
 - **Expected:** In step 2 one page is in progress, one is blocked and one was done in 7 days, and each row has the
   mark of its status. **Now** in the project's order has the working page and the blocked one. In step 3 the
   numbers follow, and the line under them says **1 page not checked yet** without moving what is below it. In step 4 the old pages are not counted as done in 7 days.
+  In step 5 the page of the agent is in progress, without another load or a change of tab.
 - **Reproduce:** On a version without the fix the numbers are 0 and every mark is of a page that is not checked.
 - **Automated by:** `acceptance/work-numbers.spec.ts` for steps 1 to 3, and
-  `TestTheFirstListOfAnOldSpaceStampsTheLastActivity` in the serve for step 4.
-- **Origin:** #9728
+  `TestTheFirstListOfAnOldSpaceStampsTheLastActivity` in the serve for step 4, and
+  `TestAReadThatOverlapsAnOlderOneHearsWhatAnAgentDoesNow` there for step 5. Only
+  `test/use-owner-activity.test.ts` covers a read that fails.
+- **Origin:** #9728, #9811
 
 ### QA-014 Read Work at a glance
 
