@@ -263,6 +263,39 @@ esac
 	}
 }
 
+// A tab that is loaded again asks while its earlier read is still under way. Nothing asks once more
+// after it, so it has to hear what the agent does now (#9811).
+func TestAReadThatOverlapsAnOlderOneHearsWhatAnAgentDoesNow(t *testing.T) {
+	dir := t.TempDir()
+	core, state := filepath.Join(dir, "core"), filepath.Join(dir, "state")
+	must(t, os.WriteFile(core, fmt.Appendf(nil, `#!/bin/sh
+read -r cursor activity <'%s'
+case "$(cat)" in
+*changes.cursor*) echo "{\"cursor\":$cursor}" ;;
+*) echo "{\"identities\":[{\"id\":\"%s\",\"found\":true,\"session\":{\"activity\":{\"state\":\"$activity\",\"lastActivityMs\":null}}}]}" ;;
+esac
+`, state, id(81)), 0700))
+	f := startWithCore(t, core)
+	f.register(t, 4)
+	f.htmlPage(t, id(1), "plan", object{"owner": object{"name": "Agent", "id": id(81)}})
+	f.wholeList(t, id(1))
+	read := func() string {
+		var got struct{ Owners map[string]observation }
+		must(t, json.Unmarshal(f.request(t, "POST", "/api/work-activity", wire(t, object{"owners": []string{id(81)}}), device(t, 4), 200), &got))
+		return got.Owners[id(81)].State
+	}
+	must(t, os.WriteFile(state, []byte("1 idle\n"), 0600))
+	if got := read(); got != "idle" {
+		t.Fatal(got)
+	}
+	must(t, os.WriteFile(state, []byte("2 working\n"), 0600))
+	f.activity.refresh.Lock()
+	time.AfterFunc(100*time.Millisecond, f.activity.refresh.Unlock)
+	if got := read(); got != "working" {
+		t.Fatalf("answered with what was known before: %s", got)
+	}
+}
+
 // Tabs that open together ask Core once, and one that goes away waits no longer.
 func TestOverlappingFirstReadsOfAnAgentAskCoreOnce(t *testing.T) {
 	core, asked := filepath.Join(t.TempDir(), "core"), filepath.Join(t.TempDir(), "asked")
