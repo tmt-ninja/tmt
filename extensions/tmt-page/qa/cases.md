@@ -916,7 +916,8 @@ IDs are never reused. A removed case leaves a gap.
 - **Reproduce:** On a version without the fix the numbers are 0 and every mark is of a page that is not checked.
 - **Automated by:** `acceptance/work-numbers.spec.ts` for steps 1 to 3, and
   `TestTheFirstListOfAnOldSpaceStampsTheLastActivity` in the serve for step 4, and
-  `TestAReadThatOverlapsAnOlderOneHearsWhatAnAgentDoesNow` there for step 5.
+  `TestAReadThatOverlapsAnOlderOneHearsWhatAnAgentDoesNow` there for step 5. Only
+  `test/use-owner-activity.test.ts` covers a read that fails.
 - **Origin:** #9728, #9811
 
 ### QA-014 Read Work at a glance

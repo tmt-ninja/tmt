@@ -8023,7 +8023,9 @@ entry. A remembered project fills an unspecified choice in the filtered views by
 current entry.
 
 Work and the page list may POST `{owners}` to `/api/work-activity`: at most 256 owner ids, when the
-view opens, the tab becomes visible, or another caller re-reads the list. Neither view polls.
+view opens, the tab becomes visible, or another caller re-reads the list. Neither view polls. A read
+that failed or left an owner out is made again after two seconds, three times at most, while the tab
+is visible (#9811).
 The serve answers only for ids some page with a fresh fold names as its owner, after one
 `changes.cursor` read and one `identities.status` read for the owners whose cursor changed:
 `{owners:{<id>:{state,lastActivityMs,observedAtMs}}}`. An owner the read cannot report keeps its
