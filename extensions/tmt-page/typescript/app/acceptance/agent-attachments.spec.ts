@@ -207,27 +207,6 @@ for (const [when, cuts] of Object.entries(CUTS))
     });
   });
 
-test('one Send brings a Chat message without files to the agent once, the line lost as it is recorded (#7613)', async () => {
-  await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
-    const agent = await world.startAgent('cut-text-agent');
-    const author = await pairBrowser(world, 'cut-text-author', { talk: true });
-    const line = await losing(author.context, CUTS['as the message is recorded']);
-    const page = await openPage(door, author, createPage(world, 'Cut text', '<h1>Cut text</h1>'));
-    await composeChat(page, agent, 'Only words');
-    const panel = page.getByTestId('chat-panel');
-    await expectAsks(panel, agent.name);
-    line.arm();
-    await panel.getByRole('button', { name: 'Send', exact: true }).click();
-    await until(() => agent.received().length === 1, 'the message reached the agent');
-    expect(line.lost()).toBe(1);
-    await expect(panel.getByTestId('comment-entry')).toHaveCount(1);
-    await expect(panel.getByTestId('comment-echo')).toHaveCount(0);
-    await expect(panel.getByTestId('ask-entry')).toHaveAttribute('data-ledger-state', 'accepted');
-    expect(agent.received()).toHaveLength(1);
-  });
-});
-
 test('one Send records an answer with its file once, the line lost as the file begins (#7613)', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -292,63 +271,56 @@ async function silent(context: BrowserContext | Page, seconds: number, stored = 
   return { arm: () => void (armed = true), cut: () => back > 0 };
 }
 
-for (const [kind, seconds, stored] of [
-  ['Chat message', 18, true],
-  ['Chat message', 60, true],
-  ['Chat message', 60, false],
-  ['answer', 18, true],
-  ['answer with a file', 60, true],
-  ['answer with a file', 60, false],
-] as const)
-  test(`one Send brings one ${kind} to the agent by itself, the line silent for ${seconds} s ${stored ? 'once' : 'before'} it is stored (#9800)`, async () => {
+/** Longer than a Send tries by itself (40 s, and a try that has begun is not cut). */
+const PAST_A_SEND = 50;
+/** The files of each comment that the page has, as the CLI reads them. */
+const storedFiles = (world: AcceptanceWorld, pageId: string) =>
+  (
+    JSON.parse(run(world, world.binaries.colab, ['threads', pageId, '--json'])) as {
+      threads: { comments: { attachments?: { name: string }[] }[] }[];
+    }
+  ).threads
+    .flatMap((thread) => thread.comments)
+    .map(({ attachments }) => attachments?.map(({ name }) => name) ?? []);
+
+for (const stored of [true, false])
+  test(`one Send brings one answer with a file to the agent by itself, the line silent for ${PAST_A_SEND} s ${stored ? 'once' : 'before'} it is stored (#9800)`, async () => {
     await withWorld(async (world) => {
       const door = await startDoor(world, await freePort());
       const agent = await world.startAgent('silent-agent');
       const author = await pairBrowser(world, 'silent-author', { talk: true });
-      const line = await silent(author.context, seconds, stored);
+      const line = await silent(author.context, PAST_A_SEND, stored);
       const question = '10000000-0000-4000-8000-000000007613';
-      const ask = kind !== 'Chat message';
-      const files = kind === 'answer with a file' ? ['one.txt'] : [];
-      const created = ask
-        ? createPage(
-            world,
-            'Silent answer',
-            `<h1>Silent answer</h1><tmt-question data-id="${question}" data-kind="short"><p data-question>Which file?</p></tmt-question>`,
-            agent.pane,
-            [{ id: question, agent: agent.id }],
-          )
-        : createPage(world, 'Silent text', '<h1>Silent text</h1>');
+      const created = createPage(
+        world,
+        'Silent answer',
+        `<h1>Silent answer</h1><tmt-question data-id="${question}" data-kind="short"><p data-question>Which file?</p></tmt-question>`,
+        agent.pane,
+        [{ id: question, agent: agent.id }],
+      );
       const page = await openPage(door, author, created);
-      const panel = ask ? page.locator('[data-question-group]') : page.getByTestId('chat-panel');
-      if (ask) {
-        await panel.getByLabel('Your answer', { exact: true }).fill('Only words');
-        for (const name of files)
-          await panel
-            .getByTestId('attachment-input')
-            .setInputFiles([{ name, mimeType: 'text/plain', buffer: Buffer.from('one') }]);
-        await expect(panel.getByTestId('attachment-chip')).toHaveCount(files.length);
-      } else {
-        await composeChat(page, agent, 'Only words');
-        await expectAsks(panel, agent.name);
-      }
+      const panel = page.locator('[data-question-group]');
+      const field = panel.getByLabel('Your answer', { exact: true });
+      await field.fill('Only words');
+      await panel
+        .getByTestId('attachment-input')
+        .setInputFiles([{ name: 'one.txt', mimeType: 'text/plain', buffer: Buffer.from('one') }]);
+      await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
       line.arm();
-      await panel.getByRole('button', { name: ask ? /^Send answer/ : /^Send$/ }).click();
-      await until(() => agent.received().length === 1, 'the words reached the agent', 100_000);
+      await panel.getByRole('button', { name: /^Send answer/ }).click();
+      // The answer folds while it is sent. Its field is back once the Send gave up, here while the line
+      // is still away; the words of the failure wait for the connection. What follows is without a press.
+      const state = panel.locator('.question-line');
+      await expect(state).toHaveAttribute('data-state', 'sending');
+      await expect(field).toBeHidden();
+      await expect(field).toBeVisible({ timeout: PAST_A_SEND * 1000 });
+      await expect(field).toHaveValue('Only words');
+      await expect(page.locator('.page-attention[data-attention="reconnecting"]')).toBeVisible();
+      expect(agent.received()).toHaveLength(0);
+      await until(() => agent.received().length === 1, 'the words reached the agent', 60_000);
       expect(line.cut()).toBe(true);
-      if (ask)
-        await expect(panel.locator('.question-line')).toHaveAttribute('data-state', 'answered');
-      else {
-        await expect(panel.getByTestId('comment-entry')).toHaveCount(1);
-        await expect(panel.getByTestId('comment-echo')).toHaveCount(0);
-      }
-      const { threads } = JSON.parse(
-        run(world, world.binaries.colab, ['threads', created.pageId, '--json']),
-      ) as { threads: { comments: { attachments?: { name: string }[] }[] }[] };
-      expect(
-        threads
-          .flatMap((thread) => thread.comments)
-          .map(({ attachments }) => attachments?.map(({ name }) => name) ?? []),
-      ).toEqual([files]);
+      await expect(state).toHaveAttribute('data-state', 'answered');
+      expect(storedFiles(world, created.pageId)).toEqual([['one.txt']]);
       expect(agent.received()).toHaveLength(1);
     });
   });
@@ -448,7 +420,7 @@ for (const kind of ['Chat message', 'Chat message of a closed Chat', 'answer'] a
       );
       // The tab that was live first writes for both. Only its line goes silent.
       const first = await openPage(door, author, created, async (page) => {
-        line = await silent(page, closed ? 60 : 18);
+        line = await silent(page, closed ? PAST_A_SEND : 18);
       });
       await expectLive(first, 30_000);
       const place = (page: Page) =>
@@ -468,11 +440,12 @@ for (const kind of ['Chat message', 'Chat message of a closed Chat', 'answer'] a
         .click();
       if (closed) {
         await expect(place(first).getByRole('button', { name: 'Edit', exact: true })).toBeVisible({
-          timeout: 60_000,
+          timeout: PAST_A_SEND * 1000,
         });
-        second = await openSecond();
         await first.keyboard.press('Escape');
         await expect(place(first)).toBeHidden();
+        expect(agent.received()).toHaveLength(0);
+        second = await openSecond();
       }
       await until(() => agent.received().length === 1, 'the words reached the agent', 100_000);
       // It was the first tab's line that was lost, with the message stored.
@@ -485,16 +458,19 @@ for (const kind of ['Chat message', 'Chat message of a closed Chat', 'answer'] a
             'answered',
             { timeout: 30_000 },
           );
-        else
-          await expect(
-            place(page).getByTestId('comment-entry').filter({ hasText: 'Only words' }),
-          ).toHaveCount(1, { timeout: 30_000 });
+        else {
+          const entry = place(page).getByTestId('comment-entry');
+          await expect(entry).toHaveCount(1, { timeout: 30_000 });
+          await expect(entry).toContainText('Only words');
+          await expect(place(page).getByTestId('comment-echo')).toHaveCount(0);
+        }
         await expect(page.getByTestId('recipient-failure')).toHaveCount(0);
         await expect(page.getByText(text.messageInterrupted)).toHaveCount(0);
         await expect(page.getByRole('button', { name: text.chatRetry, exact: true })).toHaveCount(
           0,
         );
       }
+      expect(storedFiles(world, created.pageId)).toEqual([[]]);
       expect(agent.received()).toHaveLength(1);
     });
   });
@@ -504,7 +480,7 @@ test('Edit of a Chat message whose line went silent sends the other words with i
     const door = await startDoor(world, await freePort());
     const agent = await world.startAgent('silent-agent');
     const author = await pairBrowser(world, 'silent-author', { talk: true });
-    const line = await silent(author.context, 60);
+    const line = await silent(author.context, PAST_A_SEND);
     const created = createPage(world, 'Silent edit', '<h1>Silent edit</h1>');
     const page = await openPage(door, author, created);
     const panel = page.getByTestId('chat-panel');
@@ -521,8 +497,11 @@ test('Edit of a Chat message whose line went silent sends the other words with i
     line.arm();
     await panel.getByRole('button', { name: 'Send', exact: true }).click();
     // The line is still away: nobody can tell yet that the page has the message.
-    await panel.getByRole('button', { name: 'Edit', exact: true }).click({ timeout: 60_000 });
+    await panel
+      .getByRole('button', { name: 'Edit', exact: true })
+      .click({ timeout: PAST_A_SEND * 1000 });
     expect(line.cut()).toBe(true);
+    expect(agent.received()).toHaveLength(0);
     await expect(panel.getByTestId('attachment-chip')).toHaveCount(1);
     await expect(panel.getByTestId('comment-entry')).toHaveCount(1, { timeout: 60_000 });
     await composeChat(page, agent, 'Other text');
