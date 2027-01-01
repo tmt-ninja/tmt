@@ -46,7 +46,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		}
 	}()
 	if launch != nil {
-		recordAgyInputStage(ctx, root, *launch, body)
+		app.recordAgyInputStage(ctx, root, *launch, body)
 	}
 	stop, isStop := agy.DecodeStopCapture(body)
 	var prompt agy.PreInvocation
@@ -923,16 +923,26 @@ func recordUndecodedAgyEvent(ctx context.Context, root home.Root, launch hookCoo
 // recordAgyInputStage is native execute's learning.stage(Input) before any
 // observation. A turn end defers its diagnostics to the Stop capture, so it
 // stages nothing. Only the live launch owner's existing row changes.
-func recordAgyInputStage(ctx context.Context, root home.Root, launch hookCoordinates, body []byte) {
+func (app application) recordAgyInputStage(ctx context.Context, root home.Root, launch hookCoordinates, body []byte) {
 	name := agy.HookEventName(body)
 	if hookTurnEnd("agy", body) || name == "Stop" || name == "Interrupt" || !proveHookLearningOwner(ctx, launch.Owner) {
 		return
 	}
-	writer, err := openExistingHookStore(ctx, root)
-	if err != nil || writer == nil {
-		return
+	writer, shared := app.store.(*storage.Storage)
+	if !shared {
+		opened, err := openExistingHookStore(ctx, root)
+		if err != nil || opened == nil {
+			return
+		}
+		defer opened.Close()
+		writer = opened
 	}
-	defer writer.Close()
+	// The diagnostic never waits into the time a commit needs.
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline.Add(-hookCommitReserve))
+		defer cancel()
+	}
 	_, _ = writer.RecordHookInputStage(ctx, core.HookCaptureLaunch{
 		IdentityID: launch.IdentityID, BindingID: launch.BindingID, OwnerPID: launch.Owner.PID, OwnerStart: launch.Owner.StartIdentity,
 	}, core.DriverAgy, agyBindingRole(body))

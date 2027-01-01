@@ -672,7 +672,8 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   caller it cannot verify is that failure line, not a silent success; a turn end stays
   silent. External caller discovery and server-incarnation verification use the earlier of
   the hook's absolute deadline and each operation's existing cap.
-  Hook storage opens wait at most 500 ms. Verified managed Claude SessionStart,
+  Hook storage opens wait at most 500 ms. Each open checks the migration history, so
+  learning, staging and admitting an Agy event share one open store. Verified managed Claude SessionStart,
   Pi start and embedded Codex lifecycle writes, before or after launch admission, and every
   write of a prompt, which no later event repeats, can use the
   remaining worker budget less 100 ms for commit and context completion. A start that waited

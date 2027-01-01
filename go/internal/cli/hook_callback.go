@@ -211,15 +211,27 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 		}
 	}
 	if report == nil {
+		// Only the event's own handling shares the store, not what follows it.
+		dispatch := app
 		if err == nil && !codexChannel {
 			session, start := hookSession(core.DriverName(provider), body)
 			if provider == "agy" && app.indexedAgyChild(ctx, session) {
 				return hookRun{report: hookReport{context: "{}"}, turnEnd: hookTurnEnd(provider, body), publication: publication}
 			}
-			launch, ok = app.learnHookSession(ctx, root, provider, body, session, start, launch, ok)
+			// Every open checks the whole migration history. An Agy prompt is
+			// learned, staged and admitted in one callback, which another
+			// writer can leave little time for: it opens the store once.
+			if provider == "agy" && session != "" && app.store == nil {
+				if store, err := openExistingHookStore(ctx, root); err == nil && store != nil {
+					defer store.Close()
+					dispatch.store = store
+				}
+			}
+			launch, ok = dispatch.learnHookSession(ctx, root, provider, body, session, start, launch, ok)
+			app.caller = dispatch.caller
 		}
 		budget.payload = body
-		report = app.dispatchHook(ctx, root, inv, provider, body, err, launch, ok)
+		report = dispatch.dispatchHook(ctx, root, inv, provider, body, err, launch, ok)
 	}
 	run := hookRun{report: report, workspace: budget.workspace, started: budget.started, failed: budget.failed || hookReportFailed(report),
 		turnEnd: hookTurnEnd(provider, body), publication: publication, writeFailure: budget.writeFailure}

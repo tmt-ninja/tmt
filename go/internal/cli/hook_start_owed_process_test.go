@@ -5,12 +5,16 @@ package cli
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"modernc.org/sqlite"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
@@ -22,6 +26,26 @@ import (
 )
 
 const slowStartHookEnv = "TMT_TEST_SLOW_START_HOOK"
+
+// hookOpensEnv names a file that gets the process id of a provider hook each
+// time that hook opens the store for its event (storage.OpenExistingCapture).
+// The workspace snapshot that follows its answer opens it without a log limit.
+const hookOpensEnv = "TMT_TEST_HOOK_OPENS"
+
+func recordHookOpens(path string) {
+	sqlite.RegisterConnectionHook(func(_ sqlite.ExecQuerierContext, dsn string) error {
+		if !strings.Contains(dsn, "/"+home.DatabaseName+"?") || !strings.Contains(dsn, "mode=rw&") ||
+			!strings.Contains(dsn, "journal_size_limit") {
+			return nil
+		}
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(file, os.Getpid())
+		return errors.Join(err, file.Close())
+	})
+}
 
 // slowStartStore takes the callback's time away right after a commit. The file
 // slow has one line for each commit until then, from the one that admits the
@@ -73,6 +97,9 @@ func runSlowStartHookCLI(gate string, args []string) int {
 		// hook waits 1.4 seconds for its worker to end, so the worker, which
 		// inherits this, ends when its work does. The last value of an option counts.
 		_ = os.Setenv("GORACE", os.Getenv("GORACE")+" atexit_sleep_ms=0")
+	}
+	if path := os.Getenv(hookOpensEnv); path != "" && len(args) > 0 && args[0] == "__hook" {
+		recordHookOpens(path)
 	}
 	if gate == "" || len(args) == 0 || args[0] != "__hook" {
 		return ProcessMain(args, os.Stdout, os.Stderr)
@@ -296,6 +323,10 @@ func TestAStartWaitsForAnotherWriter(t *testing.T) {
 //
 // #9751: a prompt whose session is not known yet first writes that session.
 // Pi tells it only at a start.
+//
+// #7845: an Agy prompt opened the store three times, two of them after its wait
+// for the other writer. Each open checks the whole migration history, so a slow
+// computer had no time left for the prompt itself.
 func TestAPromptWaitsForAnotherWriter(t *testing.T) {
 	tmt, bin := slowStartTools(t, "claude", "codex", "agy", "pi")
 	for _, tc := range []struct {
@@ -309,6 +340,9 @@ func TestAPromptWaitsForAnotherWriter(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newRestartWorld(t, tmt, bin)
+			opens := filepath.Join(t.TempDir(), "opens")
+			w.server.Run("set-environment", "-g", hookOpensEnv, opens)
+			w.env = append(w.env, hookOpensEnv+"="+opens)
 			pane := w.terminal()
 			w.say(pane, w.tmt+" run --save worker "+tool)
 			w.until("the agent started", func() bool { return len(w.starts()) == 1 })
@@ -341,6 +375,23 @@ func TestAPromptWaitsForAnotherWriter(t *testing.T) {
 				t.Fatal(err)
 			}
 			w.until("the member works", func() bool { return state() == "working" })
+			if tool == "agy" {
+				// An agent's hooks run one after another, and this turn is held: the last is the prompt's.
+				data, err := os.ReadFile(opens)
+				hooks := strings.Fields(string(data))
+				if err != nil || len(hooks) == 0 {
+					t.Fatalf("no hook opened the store: %v", err)
+				}
+				times := 0
+				for _, hook := range hooks {
+					if hook == hooks[len(hooks)-1] {
+						times++
+					}
+				}
+				if times != 1 {
+					t.Errorf("the prompt's hook opened the store %d times, want once", times)
+				}
+			}
 			w.mode(tool+"-work", false)
 			w.until("its turn ended", func() bool { return state() == "idle" })
 		})
